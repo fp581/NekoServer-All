@@ -833,7 +833,12 @@ fn drive_not_mounted_in(fstab: &str, table: &str, path: &Path) -> Option<PathBuf
         .lines()
         .filter(|line| !line.trim_start().starts_with('#'))
         .filter_map(|line| line.split_whitespace().nth(1))
-        .map(|field| PathBuf::from(common::mount_table_name(field)))
+        // Rebuilt from its parts, so "/mnt/photos/" is the mount table's "/mnt/photos".
+        .map(|field| {
+            Path::new(&common::mount_table_name(field))
+                .components()
+                .collect::<PathBuf>()
+        })
         .filter(|mount| mount != Path::new("/") && path.starts_with(mount))
         .find(|mount| {
             common::mount_table_entry_in(table, mount, Path::new("/dev/disk/by-uuid")).is_none()
@@ -1669,14 +1674,16 @@ mod tests {
 
     #[test]
     fn a_restore_never_goes_under_a_drive_that_is_not_mounted() {
-        let fstab = "# media\nUUID=a /srv/media ext4 defaults 0 2\nUUID=b /mnt/extra\\040one ext4 nofail 0 2\nUUID=c / ext4 defaults 0 1\n";
-        let table = "22 1 8:2 / / rw - ext4 /dev/sda2 rw\n40 22 8:17 / /mnt/extra\\040one rw - ext4 /dev/sdb1 rw\n";
+        let fstab = "# media\nUUID=a /srv/media ext4 defaults 0 2\nUUID=b /mnt/extra\\040one ext4 nofail 0 2\nUUID=c / ext4 defaults 0 1\nUUID=d /mnt/photos/ ext4 nofail 0 2\n";
+        let table = "22 1 8:2 / / rw - ext4 /dev/sda2 rw\n40 22 8:17 / /mnt/extra\\040one rw - ext4 /dev/sdb1 rw\n41 22 8:33 / /mnt/photos rw - ext4 /dev/sdc1 rw\n";
         let away = |path: &str| drive_not_mounted_in(fstab, table, Path::new(path));
         assert_eq!(
             away("/srv/media/Restored from Family Nest"),
             Some(PathBuf::from("/srv/media"))
         );
         assert_eq!(away("/mnt/extra one/Restored"), None);
+        // An fstab folder written with a trailing slash is the same folder.
+        assert_eq!(away("/mnt/photos/Album"), None);
         assert_eq!(away("/home/anna/Restored"), None);
     }
 
