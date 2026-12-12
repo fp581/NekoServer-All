@@ -2703,8 +2703,9 @@ fn system_updates(path: &Path) -> Value {
             .filter(|state| ["required", "not_required"].contains(state))
             .unwrap_or("unknown"),
         "restart_reasons": saved["restart_reasons"].as_array().into_iter().flatten().take(5).map(&word).collect::<Vec<_>>(),
-        // A snapshot setup the boot menu can start was found (system_update.rs).
-        "snapshots": saved["snapshots"] == true,
+        // A Linux that updates only as a whole: whether the boot menu can start the
+        // snapshot taken before the monthly system update.
+        "boot_snapshots": saved["boot_snapshots"] == true,
     })
 }
 /// Which of the system's own updates NekoServer installs by itself, for the System tab:

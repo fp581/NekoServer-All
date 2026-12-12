@@ -58,10 +58,11 @@ class DashboardPageTests(unittest.TestCase):
     def test_the_system_tab_says_a_whole_system_linux_has_no_weekly_security_updates(self):
         # On Arch or openSUSE Tumbleweed the weekly night installs nothing, and the monthly
         # one only after a snapshot the boot menu can start.
-        rolling, rolling_off, no_snapshots = page(
-            ('systemUpdatesNote', {'security_weekly': True, 'all_monthly': True, 'rolling': True, 'snapshots': True}),
-            ('systemUpdatesNote', {'security_weekly': True, 'all_monthly': False, 'rolling': True}),
-            ('systemUpdatesNote', {'security_weekly': True, 'all_monthly': True, 'rolling': True}),
+        on = {'security_weekly': True, 'all_monthly': True, 'rolling': True}
+        rolling, rolling_off, no_menu = page(
+            ('systemUpdatesNote', {**on, 'boot_snapshots': True}),
+            ('systemUpdatesNote', {**on, 'all_monthly': False, 'boot_snapshots': True}),
+            ('systemUpdatesNote', on),
         )
         self.assertTrue(rolling.startswith('This Linux updates only as a whole'))
         self.assertNotIn('installs the security updates', rolling)
@@ -70,8 +71,8 @@ class DashboardPageTests(unittest.TestCase):
         # The boot-menu snapshot is the way back after a bad system update, and is said.
         self.assertIn('OS recovery backup: that snapshot, taken before each monthly', rolling)
         self.assertIn('OS recovery backup: none made by NekoServer yet', rolling_off)
-        # Without snapper and a boot menu that lists its snapshots, no snapshot is promised.
-        self.assertIn('OS recovery backup: none made by NekoServer yet', no_snapshots)
+        # Without a snapshot the boot menu can start, none is taken, and none is promised.
+        self.assertIn('OS recovery backup: none made by NekoServer yet', no_menu)
 
     def test_the_system_tab_says_centos_stream_gets_its_security_fixes_monthly(self):
         centos, centos_off = page(

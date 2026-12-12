@@ -12,10 +12,10 @@
 //! On a system that updates as a whole only (Arch, openSUSE Tumbleweed and Slowroll)
 //! security updates alone do not exist, and the monthly update runs only after a snapshot
 //! of the system disk that can be started from the boot menu (snapper with grub-btrfs and
-//! its grub-btrfsd service, limine-snapper-sync, or openSUSE's own): without one, the
-//! updates are left for a person. A restart follows only when an update needs one (a new
-//! kernel), within the night. Afterwards every app that ran before must run again; one
-//! that does not is said.
+//! its grub-btrfsd service, limine-snapper-sync and its service, or openSUSE's own):
+//! without one, the updates are left for a person. A restart follows only when an update
+//! needs one (a new kernel), within the night. Afterwards every app that ran before must
+//! run again; one that does not is said.
 use crate::{
     backup,
     common::{self, Error, Result},
@@ -134,7 +134,7 @@ pub fn plan(family: &str, rolling: bool, kind: Kind, security: &[String], snapsh
         );
     }
     if rolling && !snapshot {
-        return Plan::Skip("Not installed: this Linux updates as a whole, and there is no snapshot of the system disk to start from if an update goes wrong (snapper with grub-btrfs and its grub-btrfsd service, limine-snapper-sync, or openSUSE's own). The Updates page lists them; install them yourself when you are there".into());
+        return Plan::Skip("Not installed: this Linux updates as a whole, and there is no snapshot of the system disk to start from if an update goes wrong (snapper with grub-btrfs and its grub-btrfsd service, limine-snapper-sync and its service, or openSUSE's own). The Updates page lists them; install them yourself when you are there".into());
     }
     let run = match (family, kind) {
         ("debian", Kind::Security) if security.is_empty() => {
@@ -224,20 +224,22 @@ pub(crate) fn startable_snapshots() -> bool {
         60,
     )
     .0 == 0;
-    // grub-btrfs puts a new snapshot in GRUB's menu only through its own service (not on
-    // by default on Arch): pacman never rebuilds that menu.
-    let grub_btrfs = Path::new("/etc/grub.d/41_snapshots-btrfs").exists()
-        && common::probe(
-            &["systemctl", "is-active", "--quiet", "grub-btrfsd.service"],
-            30,
-        )
-        .0 == 0;
+    // grub-btrfs and limine-snapper-sync put a new snapshot in the boot menu only through
+    // their own service (not on by default on Arch): pacman never rebuilds that menu.
+    let served = |tool: &str, unit: &str| {
+        Path::new(tool).exists()
+            && common::probe(&["systemctl", "is-active", "--quiet", unit], 30).0 == 0
+    };
+    let menu_service = served("/etc/grub.d/41_snapshots-btrfs", "grub-btrfsd.service")
+        || served(
+            "/usr/bin/limine-snapper-sync",
+            "limine-snapper-sync.service",
+        );
     let boot_menu = [
-        "/usr/bin/limine-snapper-sync",                   // Limine
-        "/usr/lib/snapper/plugins/grub",                  // openSUSE's own (grub2-snapper-plugin)
+        "/usr/lib/snapper/plugins/grub", // openSUSE's own (grub2-snapper-plugin)
         "/usr/lib/snapper/plugins/10-sdbootutil.snapper", // openSUSE's systemd-boot, GRUB2-BLS
     ];
-    snapper && (grub_btrfs || boot_menu.iter().any(|p| Path::new(p).exists()))
+    snapper && (menu_service || boot_menu.iter().any(|p| Path::new(p).exists()))
 }
 
 /// The snapshot taken before the update, by its number.
@@ -340,16 +342,18 @@ const NEST_WAIT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 /// Seconds the job waits, holding its lock, for the restart it started to stop it.
 const RESTART_WAIT: u64 = 10 * 60;
 
-/// Whether the update time chosen (maintenance "time") leaves an hour of the night. An
-/// update time late in the night (setup allows one up to its end) never does: such a
-/// night only needs to last. It is the time chosen that counts, not when the job starts,
-/// so a long night's work never lets an install begin at the very end.
+/// Whether the update time chosen (maintenance "time") leaves an hour of the night after
+/// an hour for the night's own work (the app updates, the wait for their lock). An update
+/// time later in the night (setup allows one up to its end) does not: such a night only
+/// needs to last, or the install could never start. It is the time chosen that counts,
+/// not when the job starts, so a long night's work never lets an install begin at the
+/// very end.
 fn hour_left(cfg: &Value) -> bool {
     let time = cfg["maintenance"]["time"].as_str().unwrap_or("02:30");
     let end = cfg["maintenance"]["night_end_hour"].as_i64().unwrap_or(6);
     time.split_once(':')
         .and_then(|(h, m)| Some(h.parse::<i64>().ok()? * 3600 + m.parse::<i64>().ok()? * 60))
-        .is_some_and(|at| at + NIGHT_LEFT <= end * 3600)
+        .is_some_and(|at| at + 2 * NIGHT_LEFT <= end * 3600)
 }
 
 pub fn run(a: &Args) -> Result<()> {
@@ -853,17 +857,32 @@ pub fn wanted(cfg: &Value, kind: Kind) -> bool {
 }
 
 /// Start them (their own job, after the night's locks are let go), while the night lasts
-/// (`in_night`); otherwise it is said, so their skipped run is seen in the log.
-pub fn start(kind: Kind, in_night: bool) {
-    if !in_night {
-        println!("System updates: not started, because the night's own work ran past the end of the night; the next night that runs them starts them");
-        return;
-    }
-    // An app's update left broken keeps the maintenance journal, and its way back runs
-    // now or at the hourly retry: these updates would take the jobs' lock first and keep
-    // that app down for hours.
-    if Path::new(*crate::maintenance::JOURNAL).exists() {
-        println!("System updates: not started, because an app's update is being put back first; the next night that runs them starts them");
+/// (`in_night`). Not started, they are recorded as not installed, so the Backups page
+/// never keeps showing the last result for a night that installed nothing.
+pub fn start(kind: Kind, cfgpath: &Path, data: &Path, in_night: bool) {
+    // An app's update left broken (or the monthly check's apps left closed) keeps the
+    // maintenance journal, and its way back runs now or at the hourly retry: these
+    // updates would take the jobs' lock first and keep those apps down for hours.
+    let journal = Path::new(*crate::maintenance::JOURNAL);
+    let why = if !in_night {
+        "the night was over before they could start"
+    } else if !journal.exists() {
+        ""
+    } else if common::json(journal, 2_000_000)["kind"] == "audit" {
+        "the monthly check's apps are being opened again first"
+    } else {
+        "an app's update is being put back first"
+    };
+    if !why.is_empty() {
+        let said = format!("Not installed: {why}, so they wait for {}", kind.next());
+        println!("System updates: {said}");
+        let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+        let partial = restart_still(Some(json!([said])), family(&os).map(|f| f.0));
+        if let Err(e) = backup::execute_with(Some(data), "system_updates", cfgpath, || {
+            Ok(backup::Outcome { partial })
+        }) {
+            println!("System updates: that could not be recorded ({e})");
+        }
         return;
     }
     let unit = format!(
@@ -1042,9 +1061,13 @@ mod tests {
         let check = &source[source.find("fn startable_snapshots(").unwrap()..];
         assert!(check[..check.find("\n}\n").unwrap()]
             .contains("\"/usr/lib/snapper/plugins/10-sdbootutil.snapper\","));
-        // grub-btrfs only with its service on, which puts the new snapshot in the menu.
-        assert!(check.contains("\"grub-btrfsd.service\"]"));
-        assert!(check.contains("snapper && (grub_btrfs || boot_menu"));
+        // grub-btrfs and Limine's sync only with their service on, which puts the new
+        // snapshot in the menu.
+        assert!(
+            check.contains(r#"served("/etc/grub.d/41_snapshots-btrfs", "grub-btrfsd.service")"#)
+        );
+        assert!(check.contains("\"limine-snapper-sync.service\","));
+        assert!(check.contains("snapper && (menu_service || boot_menu"));
         match plan("arch", true, Kind::All, &[], false) {
             Plan::Skip(why) => assert!(why.contains("no snapshot of the system disk"), "{why}"),
             other => panic!("{other:?}"),
@@ -1062,6 +1085,17 @@ mod tests {
                 "--auto-agree-with-licenses"
             ])])
         );
+    }
+
+    /// Not started (the night over, or an app's way back first), they are recorded as not
+    /// installed with the reason that fits, never only said in the log.
+    #[test]
+    fn updates_not_started_are_recorded() {
+        let source = include_str!("system_update.rs");
+        let body = &source[source.find("pub fn start(").unwrap()..];
+        let body = &body[..body.find("systemctl").unwrap()];
+        assert!(body.contains(r#"backup::execute_with(Some(data), "system_updates", cfgpath"#));
+        assert!(body.contains(r#"common::json(journal, 2_000_000)["kind"] == "audit""#));
     }
 
     #[test]
@@ -1083,10 +1117,10 @@ mod tests {
             ("the next update night", "next month's check")
         );
         // The install starts only with an hour of the night left, or with the night still
-        // on when the update time itself leaves less than an hour.
+        // on when the update time leaves less than two hours (one for the night's own work).
         // Counted from the update time chosen, not from when the job starts.
         let at = |time: &str| hour_left(&json!({"maintenance": {"time": time}}));
-        assert!(at("02:30") && at("05:00") && !at("05:01") && !at("05:30"));
+        assert!(at("02:30") && at("04:00") && !at("04:01") && !at("05:00"));
         assert!(!hour_left(
             &json!({"maintenance": {"time": "04:30", "night_end_hour": 5}})
         ));

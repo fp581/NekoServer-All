@@ -4865,7 +4865,12 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
             && ours("audit")
             && crate::system_update::wanted(&cfg, crate::system_update::Kind::All)
         {
-            crate::system_update::start(crate::system_update::Kind::All, night(&cfg));
+            crate::system_update::start(
+                crate::system_update::Kind::All,
+                &cfgpath,
+                &data,
+                night(&cfg),
+            );
         }
         if cut_off {
             // Stopped by its time limit before the snapshot: checking every copy took
@@ -4959,7 +4964,12 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         // as their own job; not while its apps wait to be opened again (system_update::start).
         Ok(()) => {
             if crate::system_update::wanted(&cfg, crate::system_update::Kind::All) {
-                crate::system_update::start(crate::system_update::Kind::All, night(&cfg));
+                crate::system_update::start(
+                    crate::system_update::Kind::All,
+                    &cfgpath,
+                    &data,
+                    night(&cfg),
+                );
             }
             Ok(())
         }
@@ -5613,7 +5623,12 @@ pub fn update_apps(a: &Args) -> Result<()> {
         // itself) still start while the night lasts.
         Err(e) => {
             if crate::system_update::wanted(&cfg, crate::system_update::Kind::Security) {
-                crate::system_update::start(crate::system_update::Kind::Security, night(&cfg));
+                crate::system_update::start(
+                    crate::system_update::Kind::Security,
+                    &cfgpath,
+                    &data,
+                    night(&cfg),
+                );
             }
             return backup::execute_with(Some(&data), "updates", &cfgpath, || {
                 crate::system_update::lock_given_up(e, "the next update night")
@@ -5672,7 +5687,12 @@ pub fn update_apps(a: &Args) -> Result<()> {
     }
     drop((_usb, _lock));
     if system {
-        crate::system_update::start(crate::system_update::Kind::Security, night(&cfg));
+        crate::system_update::start(
+            crate::system_update::Kind::Security,
+            &cfgpath,
+            &data,
+            night(&cfg),
+        );
     }
     if let Some(tag) = release {
         start_release(&cfg, &tag);
@@ -5843,7 +5863,15 @@ fn install_due(
                         false => "nothing was changed".to_string(),
                         true => format!("undone, {app} runs its previous version"),
                     };
-                    failed.push(format!("{app} {version}: {failure}; {after} and the update is tried again next week"));
+                    // A version you chose that fails is not chosen again every week:
+                    // later nights install the newest settled version instead.
+                    let next = if found["approved"] == true {
+                        crate::updates::unchoose(data, &app, &sig)?;
+                        "your choice of this version is dropped, so the update nights go back to the newest settled version"
+                    } else {
+                        "the update is tried again next week"
+                    };
+                    failed.push(format!("{app} {version}: {failure}; {after} and {next}"));
                 }
             }
         }
@@ -7082,12 +7110,12 @@ pub(crate) mod tests {
         // Nor the system's own updates, whichever job starts them.
         let start = include_str!("system_update.rs");
         let start = &start[start.find("pub fn start(").unwrap()..];
-        assert!(start[..start.find("systemctl").unwrap()]
-            .contains("if Path::new(*crate::maintenance::JOURNAL).exists() {"));
+        assert!(start[..start.find("systemctl").unwrap()].contains("} else if !journal.exists() {"));
         // Past the night they are not started, and that is said (system_update::start).
         assert!(!body[..body.find(';').unwrap()].contains("night(&cfg)"));
-        assert!(body.contains("start(crate::system_update::Kind::Security, night(&cfg))"));
-        assert!(source.contains("start(crate::system_update::Kind::All, night(&cfg))"));
+        assert!(body.contains("crate::system_update::Kind::Security,"));
+        assert!(source.contains("crate::system_update::Kind::All,"));
+        assert!(body.contains("&data,\n            night(&cfg),\n"));
     }
     #[test]
     fn update_now_that_cannot_start_writes_its_report() {
@@ -7108,7 +7136,8 @@ pub(crate) mod tests {
             .find("Err(e) if update_now => return reported(e),")
             .unwrap()..];
         let gave_up = &gave_up[..gave_up.find("\n    };\n").unwrap()];
-        assert!(gave_up.contains("start(crate::system_update::Kind::Security, night(&cfg))"));
+        assert!(gave_up.contains("crate::system_update::Kind::Security,"));
+        assert!(gave_up.contains("night(&cfg),"));
         assert!(gave_up.contains("lock_given_up(e, \"the next update night\")"));
         // The resume runs once the locks are held, and its failure is reported too.
         let resume = &body[body.find("if let Err(e) = resume(").unwrap()..];
@@ -9984,7 +10013,7 @@ pub(crate) mod tests {
         let source = include_str!("maintenance.rs");
         let resume = &source[source.find("    if recover {\n        let report").unwrap()..];
         assert!(resume[..resume.find("return Ok(());").unwrap()]
-            .contains("start(crate::system_update::Kind::All, night(&cfg))"));
+            .contains("crate::system_update::Kind::All,"));
     }
     /// The monthly check fails while its apps are started again, and one of them does
     /// not come back healthy: the report must not say "rolled_back" (the page would read
