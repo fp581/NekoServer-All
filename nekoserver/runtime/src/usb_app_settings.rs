@@ -48,17 +48,12 @@ pub(crate) const ENC_ARGS: [&str; 5] = ["-aes-256-ctr", "-pbkdf2", "-iter", "100
 /// private folder on the SSD (`data`) while it is used. Some(words) when the copy is
 /// incomplete for it: no backup password yet, no room, a damaged nightly backup, or a
 /// newest one so old that the nightly app backup has stopped working.
-/// `hold` takes the backups' shared lock (None when the caller already holds it), held
-/// while the snapshot is chosen and copied: the nightly app backup's pruning waits, so
-/// it never removes the snapshot mid-copy.
 pub(crate) fn copy_newest(
     media: &Path,
     usb: &Path,
     key_dir: &Path,
     data: &Path,
-    hold: impl FnOnce() -> Result<Option<fs::File>>,
 ) -> Result<Option<String>> {
-    let _held = hold()?;
     let scratch = data.join("backups/maintenance-work");
     let problem = copy_newest_with(media, usb, key_dir, &scratch, &common::free_bytes)?;
     Ok(problem.or(stale(
@@ -148,7 +143,12 @@ fn copy_newest_with(
     }
     let partial = folder.join(format!(".{name}.partial"));
     common::directory(&partial, 0o700)?;
-    let made = seal(&snapshot, &name, &partial, key_dir, scratch)
+    let made = set_aside(&nightly, &name)
+        .and_then(|aside| {
+            let sealed = seal(&aside, &name, &partial, key_dir, scratch);
+            let _ = fs::remove_dir_all(&aside);
+            sealed
+        })
         .and_then(|()| Ok(fs::rename(&partial, folder.join(&name))?));
     if let Err(e) = made {
         let _ = fs::remove_dir_all(&partial);
@@ -166,6 +166,31 @@ fn copy_newest_with(
         day(&name)
     );
     Ok(None)
+}
+
+/// A hard-linked copy of the nightly snapshot `name`, `<nightly>/.usb-copy`, that the
+/// USB copy reads: the nightly app backup can remove the snapshot meanwhile (keeping one,
+/// it does so each night) and every file stays, with no lock held while a slow or hung
+/// USB drive or NAS is written. Its files are the snapshot's own, so it takes no room.
+fn set_aside(nightly: &Path, name: &str) -> Result<std::path::PathBuf> {
+    let (from, aside) = (nightly.join(name), nightly.join(".usb-copy"));
+    if fs::symlink_metadata(&aside).is_ok() {
+        fs::remove_dir_all(common::safe(&aside)?)?;
+    }
+    let (from_said, aside_said) = (from.to_string_lossy(), aside.to_string_lossy());
+    let args = ["cp", "--archive", "--link", "--", &from_said, &aside_said];
+    let (code, _) = common::command(&args, 3600)?;
+    // The nightly pruning renames a snapshot away before it removes any of its files:
+    // still in place once every file is linked, the copy holds them all.
+    if code != 0 || !from.is_dir() {
+        let _ = fs::remove_dir_all(&aside);
+        return Err(common::failed(
+            &args,
+            code,
+            "could not set the newest nightly app backup aside for the copy (did the nightly app backup remove it meanwhile? the next weekly copy takes the newer one)",
+        ));
+    }
+    Ok(aside)
 }
 
 /// The copies in `folder` other than the one of snapshot `name`.
@@ -551,6 +576,7 @@ mod tests {
         );
         let copy = usb.join(FOLDER).join("snapshot-1700086400000000-2");
         assert_eq!(names(&usb.join(FOLDER)), ["snapshot-1700086400000000-2"]);
+        assert!(!media.join(NIGHTLY).join(".usb-copy").exists());
         for entry in fs::read_dir(&copy).unwrap() {
             let body = fs::read(entry.unwrap().path()).unwrap();
             assert!(!String::from_utf8_lossy(&body).contains("jellyfin-api-key-123"));
@@ -690,17 +716,22 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
-    /// Without the backups' lock nothing is copied: the nightly pruning could remove the
-    /// snapshot half-way through.
+    /// The copy reads a hard-linked copy of the snapshot set aside, never the snapshot
+    /// itself: the nightly pruning can remove it meanwhile without the copy losing a
+    /// file. A snapshot removed while it is set aside is refused, and nothing is left.
     #[test]
-    fn the_app_settings_are_copied_only_under_the_backups_lock() {
-        let root = scratch("held");
-        let (media, usb) = (root.join("hdd"), root.join("usb"));
-        nightly(&media, "snapshot-1700000000000000-1", "secret");
-        let busy = || Err(Error::new("lock busy"));
-        let copied = copy_newest(&media, &usb, &keys(&root), &root.join("ssd"), busy);
-        assert!(copied.is_err());
-        assert!(!usb.join(FOLDER).exists());
+    fn the_snapshot_is_set_aside_so_the_nightly_pruning_can_remove_it() {
+        let root = scratch("aside");
+        let media = root.join("hdd");
+        let name = "snapshot-1700000000000000-1";
+        nightly(&media, name, "secret");
+        let night = media.join(NIGHTLY);
+        let aside = set_aside(&night, name).unwrap();
+        common::remove_snapshot(&night, name).unwrap();
+        let config = aside.join("payload/appdata/jellyfin/config/system.xml");
+        assert_eq!(fs::read(config).unwrap(), b"<ApiKey>secret</ApiKey>");
+        assert!(set_aside(&night, name).is_err());
+        assert!(!aside.exists());
         let _ = fs::remove_dir_all(root);
     }
 
