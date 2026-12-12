@@ -193,7 +193,10 @@ pub fn tick(place: &Place) -> Result<()> {
         return Ok(());
     }
     let settings = read(&place.client_file("settings.json"));
-    let asked = place.client_file("run-now").exists();
+    // Once the hold has ended, a backup runs at once: the page and the alerts no longer
+    // tell anyone to finish a restore that is finished.
+    let asked =
+        place.client_file("run-now").exists() || status["message"] == SETUP_RESTORE_UNFINISHED;
     match due(&settings, &status, &super::local_now(), super::now(), asked) {
         Some(why) => Backup::new(place, invite, settings, status, lock).run(why),
         None => Ok(()),
@@ -1268,6 +1271,13 @@ mod tests {
         let refused = backup_now(&place).unwrap_err().to_string();
         assert_eq!(refused, SETUP_RESTORE_UNFINISHED);
         assert!(!root.join("ran").exists());
+        // Finished (or answered No): the next tick backs up, and the message goes.
+        std::fs::remove_file(place.client_file("restore-original.json")).unwrap();
+        std::fs::remove_file(place.client_file("run-now")).unwrap();
+        tick(&place.for_nest("")).unwrap();
+        assert!(root.join("ran").exists());
+        let status = read(&place.client_file("status.json"));
+        assert_ne!(status["message"], SETUP_RESTORE_UNFINISHED);
         let _ = std::fs::remove_dir_all(&root);
     }
 
