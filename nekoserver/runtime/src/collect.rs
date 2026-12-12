@@ -4537,7 +4537,8 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
     );
     // Whose add left each step failing holds while setup has not run since that add (a
     // setup run at the server, a Drives job or the update night leaves its own failure).
-    let finished = report["finished_at"].as_f64().unwrap_or(0.0);
+    // An add at work, or cut off, has not ended: the setup run since is its own.
+    let finished = report["finished_at"].as_f64().unwrap_or(f64::INFINITY);
     let failed_by = if setup_ran.is_none_or(|ran| ran <= finished) {
         report["failed_by"].take()
     } else {
@@ -5054,6 +5055,11 @@ mod add_apps_tests {
         later["finished_at"] = json!(setup_ran - 60.0);
         fs::write(data.join("reports/jobs/add.json"), later.to_string()).unwrap();
         assert_eq!(shown(0)["state"], "unfinished");
+        // Still at work, or cut off: the setup run since is that add's own.
+        later["finished_at"] = Value::Null;
+        later["status"] = json!("running");
+        fs::write(data.join("reports/jobs/add.json"), later.to_string()).unwrap();
+        assert_eq!(shown(0)["state"], "installed");
         // A step this item's own add left failing stays its own, also when another item's
         // add failed there after it.
         let own = json!({"format": "neko-add-v1", "item": "music_downloads", "status": "fail",
