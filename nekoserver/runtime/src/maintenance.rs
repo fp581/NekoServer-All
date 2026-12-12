@@ -5664,6 +5664,14 @@ pub fn update_apps(a: &Args) -> Result<()> {
     if let Err(e) = resume(&cfgpath, &cfg) {
         return reported(e);
     }
+    // Update now that waited behind the update night, which installed that very version:
+    // nothing is left to do, and the night's report stays as it is.
+    if let Some((app, sig)) = &only {
+        if model(&cfg, app).is_ok_and(|m| crate::updates::signature(&m) == *sig) {
+            println!("{app}: the version you chose is installed already");
+            return Ok(());
+        }
+    }
     let undone = std::cell::Cell::new(false);
     let result = backup::execute_with(Some(&data), "updates", &cfgpath, || {
         no_upgrade()?;
@@ -7194,6 +7202,15 @@ pub(crate) mod tests {
         assert!(body.contains("crate::system_update::Kind::Security,"));
         assert!(source.contains("crate::system_update::Kind::All,"));
         assert!(body.contains("&data,\n            night(&cfg),\n"));
+    }
+    #[test]
+    fn update_now_of_a_version_the_night_installed_keeps_the_nights_report() {
+        let source = include_str!("maintenance.rs");
+        let body = &source[source.find("pub fn update_apps(").unwrap()..];
+        let installed = body.find("crate::updates::signature(&m) == *sig").unwrap();
+        let run = body.find("let result = backup::execute_with(").unwrap();
+        assert!(installed < run);
+        assert!(body[installed..run].contains("return Ok(());"));
     }
     #[test]
     fn update_now_that_cannot_start_writes_its_report() {
