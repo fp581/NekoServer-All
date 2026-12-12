@@ -174,6 +174,7 @@ fn label(id: &str) -> Option<String> {
             "update_check" => "Daily update check",
             "upgrade" => "NekoServer upgrade",
             "system_updates" => "System updates",
+            "system_updates_monthly" => "Monthly system updates",
             "cards" => "Backup cards",
             _ => return None,
         },

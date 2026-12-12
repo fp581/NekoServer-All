@@ -4777,7 +4777,12 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
     // updates only as a whole this night is its only one for them.
     let updates_wait = || {
         if crate::system_update::wanted(&cfg, crate::system_update::Kind::All) {
-            crate::system_update::not_started(&cfgpath, &data, SYSTEM_UPDATES_WAIT);
+            crate::system_update::not_started(
+                crate::system_update::Kind::All,
+                &cfgpath,
+                &data,
+                SYSTEM_UPDATES_WAIT,
+            );
         }
     };
     let reported = |why: Error| -> Result<()> {

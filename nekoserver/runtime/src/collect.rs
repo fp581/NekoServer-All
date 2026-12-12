@@ -70,7 +70,7 @@ fn made_on_this_drive(id: &str, s: &Value, usb: &str) -> bool {
     drive.is_none_or(|drive| drive == usb)
 }
 /// Every monitored job; notify.rs names an alert for each (checked by a test).
-pub(crate) const JOBS: [(&str, &str, &str, f64); 11] = [
+pub(crate) const JOBS: [(&str, &str, &str, f64); 12] = [
     (
         "music",
         "Music library backup",
@@ -133,11 +133,18 @@ pub(crate) const JOBS: [(&str, &str, &str, f64); 11] = [
         f64::MAX,
     ),
     // Started by the update nights (system_update.rs), with no schedule of its own, and
-    // only when updates are waiting: never overdue.
+    // only when updates are waiting: never overdue. The weekly security kind and the
+    // monthly kind each run as their own service and keep their own report.
     (
         "system_updates",
         "System updates",
-        "nekoserver-system-update",
+        "nekoserver-system-update@security",
+        f64::MAX,
+    ),
+    (
+        "system_updates_monthly",
+        "Monthly system updates",
+        "nekoserver-system-update@all",
         f64::MAX,
     ),
 ];
@@ -1588,7 +1595,7 @@ fn utc_seconds(shown: &str) -> Option<f64> {
 /// Whether this job runs on a schedule of its own. The upgrade is started by you only,
 /// so a missing schedule is no fault for it.
 fn scheduled(key: &str) -> bool {
-    !matches!(key, "upgrade" | "system_updates")
+    !matches!(key, "upgrade" | "system_updates" | "system_updates_monthly")
 }
 /// A schedule that stopped while its job is still wanted: switched off, or gone after it
 /// had run. None while it is in place (or systemd could not be asked).
@@ -2036,13 +2043,11 @@ fn first_overdue(success: Option<f64>, installed: Option<f64>, now: f64, max: f6
         None => installed.is_some_and(|t| now - t > max + 86400.0),
     }
 }
-/// The other services a job's run is at work as, which write its report: the system
-/// updates run as one service per kind (nekoserver-system-update@security or @all), and
-/// "Update now" writes the weekly updates' report from its own service
+/// The other services a job's run is at work as, which write its report: "Update now"
+/// writes the weekly updates' report from its own service
 /// (nekoserver-update-now@<app>:<sig>). A run of theirs at work is not cut off.
 fn runs_also_as(unit: &str) -> &'static [&'static str] {
     match unit {
-        "nekoserver-system-update" => &["nekoserver-system-update@*.service"],
         "nekoserver-updates" => &["nekoserver-update-now@*.service"],
         _ => &[],
     }
@@ -6083,13 +6088,16 @@ mod os_tests {
     }
     #[test]
     fn the_system_updates_and_update_now_are_asked_about_the_services_they_run_as() {
-        // Each job in the list names a unit; these two run as other services, which are
-        // asked about before a run is said to be cut off.
+        // Each job in the list names a unit; "Update now" runs as another service, which
+        // is asked about before a run is said to be cut off. Each kind of system updates
+        // is its own service.
         let named = |key: &str| JOBS.iter().find(|j| j.0 == key).unwrap().2;
+        assert_eq!(named("system_updates"), "nekoserver-system-update@security");
         assert_eq!(
-            runs_also_as(named("system_updates")),
-            ["nekoserver-system-update@*.service"]
+            named("system_updates_monthly"),
+            "nekoserver-system-update@all"
         );
+        assert!(runs_also_as(named("system_updates_monthly")).is_empty());
         assert_eq!(
             runs_also_as(named("updates")),
             ["nekoserver-update-now@*.service"]
@@ -6097,7 +6105,8 @@ mod os_tests {
         assert!(runs_also_as(named("applications")).is_empty());
         // The names the jobs really start under.
         let system = include_str!("system_update.rs");
-        assert!(system.contains("nekoserver-system-update@"));
+        assert!(system.contains(r#""nekoserver-system-update@{}.service""#));
+        assert!(system.contains(r#"Kind::All => "system_updates_monthly""#));
         let control = include_str!("control.rs");
         assert!(control.contains("nekoserver-update-now@"));
     }
