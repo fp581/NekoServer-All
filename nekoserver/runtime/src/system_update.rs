@@ -945,9 +945,12 @@ fn last_line(said: &str) -> String {
 }
 
 /// Why a package tool stopped: its last error line (`err`, where apt, dnf, zypper and
-/// pacman write their errors), or its last output line when it wrote no error.
+/// pacman write their errors), or its last output line when it wrote no error. apt's
+/// closing notes ("N: See apt-secure(8) manpage…") name nothing, so they are passed over.
 fn reason(said: &str, err: &str) -> String {
-    last_line(if err.trim().is_empty() { said } else { err })
+    let said = if err.trim().is_empty() { said } else { err };
+    let lines: Vec<&str> = said.lines().filter(|l| !l.starts_with("N: ")).collect();
+    last_line(&lines.join("\n"))
 }
 
 /// Whether the night should start the system updates of `kind` (maintenance.json
@@ -1438,6 +1441,15 @@ mod tests {
         );
         assert_eq!(reason("", ""), "no reason given");
         assert_eq!(reason("Error: nothing to do\n", ""), "Error: nothing to do");
+        // A third-party repository whose key expired: the repository is named.
+        let unsigned = "W: GPG error: https://repo.example InRelease: EXPKEYSIG 1234\n\
+            E: The repository 'https://repo.example stable InRelease' is not signed.\n\
+            N: Updating from such a repository can't be done securely, and is therefore disabled by default.\n\
+            N: See apt-secure(8) manpage for repository creation and user configuration details.\n";
+        assert_eq!(
+            reason("", unsigned),
+            "E: The repository 'https://repo.example stable InRelease' is not signed."
+        );
     }
     #[test]
     fn a_busy_or_cut_off_package_tool_does_not_fail_the_night() {
