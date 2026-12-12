@@ -343,6 +343,8 @@ the nest reachable (shared with your new server's Tailscale account, step 2 abov
    places. What was restored so far is kept. In a folder that was missing or held no files
    (only empty folders or lost+found) before the first try, a file it cut off part-way is written again; a folder that held files keeps them.
 6. Backups go on to the same slot, with the same folders, once the restore has completed.
+   Until then they wait, and **Back up now** too: the Family Nest page and the alerts say
+   so. Run `sudo bash install.sh` to finish the restore, or answer No to it there.
 
 A folder whose place is not on the new server (the home folder of an old Linux user name,
 or a drive that is not connected) is left out, and the others are restored. Setup names the

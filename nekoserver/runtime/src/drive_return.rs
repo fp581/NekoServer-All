@@ -4,7 +4,7 @@
 //! boot, when there is nothing to do): the dead mount is released, the drive mounted
 //! again and checked, and the services NekoServer keeps on its drives started again.
 use crate::{
-    backup,
+    apps, backup,
     common::{self, Error, Result},
     Args,
 };
@@ -208,14 +208,18 @@ fn mount_again(path: &str, uuid: &str, fstype: &str) -> Result<()> {
 
 pub fn run(a: &Args) -> Result<()> {
     common::require_root()?;
-    // A Drives page job, a drive move, a drive check or an upgrade (the operation lock's
-    // holders) stops and starts the drives and the apps itself, and may change the
-    // settings: a drive mounted or an app started in its middle would write where it
-    // copies or checks. Waited for before anything, the settings read included.
+    // A Drives page job, a drive move (drives_job) or setup (the
+    // recovery menu's drive check, an Add, an upgrade) holding the operation lock stops and
+    // starts the drives and the apps itself, and may change the settings: a drive mounted
+    // or an app started in its middle would write where it copies or checks. Waited for
+    // before anything, the settings read included. The lock's other holder, a copy on the
+    // Media folders page that can take hours, never touches the drives: no wait for it.
     let mut told = false;
-    while common::operation_elsewhere(Path::new(*common::OPERATION_LOCK)) {
+    while common::operation_elsewhere(Path::new(*common::OPERATION_LOCK))
+        && (drives_job().is_some() || common::setup_running())
+    {
         if !told {
-            println!("Drive return: a Drives page job, a drive move, a drive check or an upgrade is at work and starts the apps itself; waiting for it to finish");
+            println!("Drive return: a Drives page job, a drive move or setup (a drive check, an Add or an upgrade) is at work and starts the apps itself; waiting for it to finish");
             told = true;
         }
         thread::sleep(Duration::from_secs(10));
@@ -296,6 +300,10 @@ pub fn run(a: &Args) -> Result<()> {
         println!("{}", LEFT_TO_SETUP);
         return Ok(());
     }
+    if let Some(job) = drives_job() {
+        println!("Drive return: the drives are back, but the apps stay stopped. {job}");
+        return Ok(());
+    }
     // The NAS check stopped the apps for a NAS drive that does not take writes: they stay
     // stopped, even when the SSD is plugged in again. That check starts them once every
     // drive takes writes.
@@ -313,6 +321,14 @@ pub fn run(a: &Args) -> Result<()> {
         start_failed_apps("Drive return", &missed);
         crate::shared_folders::check(&cfg);
     })
+}
+
+/// A Drives page job or a drive move, at work or stopped part-way (each keeps its journal
+/// until it is finished): it starts the apps itself. One stopped part-way keeps them
+/// stopped on purpose: started at the new place, what they wrote there would be deleted
+/// by the copy its Try again makes from the old place.
+pub(crate) fn drives_job() -> Option<String> {
+    apps::unfinished_job(&apps::journals()[5..])
 }
 
 /// The apps are started again whatever failed before them: a gateway or Samba that did
@@ -865,6 +881,25 @@ mod tests {
         let source = include_str!("drive_return.rs");
         let run = &source[source.find("pub fn run(").unwrap()..];
         assert!(run.find("operation_elsewhere(").unwrap() < run.find("common::json(").unwrap());
+        // Only those: a copy on the Media folders page holds the same lock for hours.
+        let wait = &run[run.find("while common::operation_elsewhere(").unwrap()..];
+        let wait = &wait[..wait.find('{').unwrap()];
+        assert!(wait.contains("drives_job().is_some() || common::setup_running()"));
+    }
+
+    /// A Drives page job or a drive move stopped part-way keeps the apps stopped once its
+    /// drive is back, or the NAS takes writes again: they are started only past that check.
+    #[test]
+    fn a_stopped_drives_job_keeps_the_apps_stopped_when_its_drive_returns() {
+        let source = include_str!("drive_return.rs");
+        let run = &source[source.find("pub fn run(").unwrap()..];
+        let held = run.find("if let Some(job) = drives_job() {").unwrap();
+        assert!(held < run.find("start_again(&cfgpath").unwrap());
+        // The NAS check too, once the drives there take writes again.
+        let nas = include_str!("nas_watch.rs");
+        let resume = &nas[nas.find("Act::Resume => {").unwrap()..];
+        let asked = resume.find("match drive_return::drives_job() {").unwrap();
+        assert!(asked < resume.find("drive_return::start_again(").unwrap());
     }
 
     /// With the Music group's drive away, Docker cannot start Navidrome and Lidarr (their
