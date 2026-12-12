@@ -286,7 +286,13 @@ impl Restart<'_> {
         }
         let Ok(held) = common::lock(&lock) else {
             self.actions.forget(&key);
-            return refuse("E47", &format!("A backup or the monthly update is running right now. Restarting {name} could disturb it, so wait for it to finish (Backups shows which one), then try again."));
+            // Setup in a terminal holds the same lock, also while it waits at a question.
+            let who = if common::setup_running() {
+                "Setup is running in a terminal on the server (perhaps waiting at a question)"
+            } else {
+                "A backup or the monthly update is running right now (Backups shows which one)"
+            };
+            return refuse("E47", &format!("{who}. Restarting {name} could disturb it, so wait for it to finish, then try again."));
         };
         let (actions, key2, app) = (self.actions.clone(), key.clone(), app.to_string());
         thread::spawn(move || {
@@ -917,7 +923,10 @@ mod tests {
         }
         // Left over with nothing at work: its resume is started now.
         let said = blocking_job_with(&journals, quiet, start).unwrap();
-        assert!(said.contains("starts them again as soon as no other backup"), "{said}");
+        assert!(
+            said.contains("starts them again as soon as no other backup"),
+            "{said}"
+        );
         let resume = "nekoserver-app-resume.service";
         assert_eq!(started.take().as_deref(), Some(resume));
         // A resume that failed is not started again; its log is named instead.
@@ -1227,5 +1236,8 @@ mod tests {
         let start = &source[source.find("pub fn start(self) -> Value {").unwrap()..];
         assert!(start.contains("Err(_) => return refuse(\"E47\", DRIVE_NOT_THERE),"));
         assert!(!DRIVE_NOT_THERE.contains("media drive"));
+        // A setup in a terminal holding the lock is named, not a backup.
+        let busy = &start[start.find("common::lock(&lock) else").unwrap()..];
+        assert!(busy.find("setup_running()").unwrap() < busy.find("A backup").unwrap());
     }
 }
