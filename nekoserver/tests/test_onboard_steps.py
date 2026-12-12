@@ -134,6 +134,8 @@ class FullOnboardingTests(unittest.TestCase):
         self.assertIn('--applications', cmd)
         self.assertNotIn('--download-clients', cmd)
         self.assertNotIn(('seerr:providers', 'pass'), run.written)
+        # Nor is it checked: a Seerr whose login waits has not had its first-run page yet.
+        self.assertEqual(run.checked[0]['media']['services'], ['jellyfin', 'sonarr', 'radarr', 'prowlarr'])
 
     def test_a_connector_that_fails_fails_onboarding(self):
         run = Onboarding(exits={'media-connect.py': 1})('--configure', '--apply')

@@ -1716,6 +1716,13 @@ def run_steps(execute, path, default_state, straight, asking):
         # started meanwhile and did not finish): the reason says what to run.
         said_stopped(stop, output, 'Setup stopped', [str(stop), '', 'The steps finished so far are kept.'])
         return 2
+    except Exception as refused:
+        # Refused after the approval (a restart an update asked for meanwhile, say): the
+        # window, where the person approved, says why. The terminal prints it as ERROR.
+        said_stopped(
+            refused, lambda _line: None, 'Setup stopped', [str(refused), '', 'The steps finished so far are kept.']
+        )
+        raise
 
 
 def run(execute, default_state, prompt=input, output=print, root=ROOT, config=None):
