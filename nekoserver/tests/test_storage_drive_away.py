@@ -369,6 +369,7 @@ class AtTheStartTests(Jobs):
             to='d3',
             change=[['locations', 'photos', 'd3']],
             was='media',
+            stopped=['docker.service'],
         )
         self.unplug('d3')
         self.unplug('media')
@@ -379,9 +380,12 @@ class AtTheStartTests(Jobs):
         self.assertIn('Give it up', last_result(self.root)['advice'])
         self.assertEqual(self.run_job('move', kind='music', to='ssd'), 1)
         self.assertIn('Try again', last_result(self.root)['advice'])
+        self.started.clear()
         self.run_job('give_up')
         self.assertIsNone(saved_journal(self.root))
         self.assertIn('given up', last_result(self.root)['message'])
+        # The apps the stuck finish kept stopped are started again.
+        self.assertIn(['docker.service'], self.started)
         self.assertEqual(
             storage_jobs.waiting(self.root / 'state'),
             [{'job': 'retire', 'kind': 'photos', 'here': 'media', 'id': ID}],

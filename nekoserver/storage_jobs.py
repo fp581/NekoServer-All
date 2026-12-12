@@ -2488,13 +2488,18 @@ def give_up(job, stuck):
             undo_cut_off(cut, stuck)
             words = 'The job was given up and undone: everything is as it was before it.'
         elif cut.action in ('move', 'back'):
+            import migrate
+
             cut.reapply(stuck)
             if undo.get('here') and place_of(cut.config, kind) != undo['here']:
                 wait_for(cut.state, {'job': 'retire', 'kind': kind, 'here': undo['here'], 'id': cut.id})
+            # A finish whose last copy failed kept the apps stopped for itself: nothing else
+            # starts them again once it is given up.
+            migrate.start_again(undo.get('stopped'), out=job.out)
             words = (
-                f'The job was given up. Your {KIND_WORDS.get(kind, kind)} {verb(kind, "are")} on '
-                f'{place_words(place_of(cut.config, kind))}, as the settings say. Run setup again '
-                '(sudo bash install.sh) so every app uses that place.'
+                f'The job was given up and the apps it stopped are started again. Your '
+                f'{KIND_WORDS.get(kind, kind)} {verb(kind, "are")} on {place_words(place_of(cut.config, kind))}, '
+                'as the settings say. Run setup again (sudo bash install.sh) so every app uses that place.'
             )
         elif cut.action == 'delete_old':
             wait_for(cut.state, delete_waits(cut.config, undo))
