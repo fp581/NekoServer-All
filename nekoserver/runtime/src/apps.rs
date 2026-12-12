@@ -211,7 +211,8 @@ fn blocking_job_with(
     let how = if state(resume).trim() == "failed" {
         "starting them again failed too (sudo journalctl -u nekoserver-app-resume.service says why); once that is put right, restart the computer to start them"
     } else if start(resume) {
-        "NekoServer is starting them again now"
+        // The resume waits for any backup or monthly check at work, for up to 3 hours.
+        "NekoServer starts them again as soon as no other backup or check is at work"
     } else {
         "restart the computer to start them"
     };
@@ -916,7 +917,7 @@ mod tests {
         }
         // Left over with nothing at work: its resume is started now.
         let said = blocking_job_with(&journals, quiet, start).unwrap();
-        assert!(said.contains("starting them again now"), "{said}");
+        assert!(said.contains("starts them again as soon as no other backup"), "{said}");
         let resume = "nekoserver-app-resume.service";
         assert_eq!(started.take().as_deref(), Some(resume));
         // A resume that failed is not started again; its log is named instead.
