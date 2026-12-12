@@ -176,13 +176,16 @@ pub fn unfinished_job(journals: &[&Path]) -> Option<String> {
 /// could not start every app it stopped again keeps its record until the next boot or
 /// night, so when neither the backup nor its resume is at work, its resume starts now.
 pub fn blocking_job() -> Option<String> {
-    blocking_job_with(&journals(), crate::assist::unit_active, |unit| {
-        common::probe(&["systemctl", "start", "--no-block", unit], 30).0 == 0
-    })
+    blocking_job_with(
+        &journals(),
+        |unit| common::probe(&["systemctl", "is-active", unit], 10).1,
+        |unit| common::probe(&["systemctl", "start", "--no-block", unit], 30).0 == 0,
+    )
 }
+/// `state` is systemd's answer to `systemctl is-active` (empty when it gave none in time).
 fn blocking_job_with(
     journals: &[&Path; 7],
-    active: impl Fn(&str) -> bool,
+    state: impl Fn(&str) -> String,
     start: impl Fn(&str) -> bool,
 ) -> Option<String> {
     let job = unfinished_job(journals)?;
@@ -192,10 +195,13 @@ fn blocking_job_with(
         return Some(later);
     }
     let resume = "nekoserver-app-resume.service";
+    // Only a clear "inactive" or "failed" means stopped: no answer in time (a busy server)
+    // or "deactivating" (the backup's own resume at work) is not.
+    let stopped = |unit| matches!(state(unit).trim(), "inactive" | "failed");
     if journals[0].exists()
         || !journals[1].exists()
-        || active("nekoserver-app-backup.service")
-        || active(resume)
+        || !stopped("nekoserver-app-backup.service")
+        || !stopped(resume)
     {
         return Some(job);
     }
@@ -889,11 +895,22 @@ mod tests {
             true
         };
         // While the backup or its resume is at work, it finishes on its own.
-        let said = blocking_job_with(&journals, |u| u == "nekoserver-app-backup.service", start);
-        assert!(said.unwrap().contains("on its own"));
-        assert_eq!(started.take(), None);
+        let quiet = |_: &str| "inactive".to_string();
+        for busy in ["active", "deactivating", ""] {
+            let state = |u: &str| {
+                (if u == "nekoserver-app-backup.service" {
+                    busy
+                } else {
+                    "inactive"
+                })
+                .to_string()
+            };
+            let said = blocking_job_with(&journals, state, start);
+            assert!(said.unwrap().contains("on its own"));
+            assert_eq!(started.take(), None);
+        }
         // Left over with nothing at work: its resume is started now.
-        let said = blocking_job_with(&journals, |_| false, start).unwrap();
+        let said = blocking_job_with(&journals, quiet, start).unwrap();
         assert!(said.contains("starting them again now"), "{said}");
         assert_eq!(
             started.take().as_deref(),
@@ -901,18 +918,18 @@ mod tests {
         );
         // An app update waiting to be undone comes first and is left to its own retry.
         journals[0] = &journal;
-        assert!(blocking_job_with(&journals, |_| false, start)
+        assert!(blocking_job_with(&journals, quiet, start)
             .unwrap()
             .starts_with("An app update"));
         assert_eq!(started.take(), None);
         // A Drives change that stopped part-way is named, and the apps stay stopped.
         journals[0] = none;
         journals[6] = &journal;
-        assert!(blocking_job_with(&journals, |_| false, start)
+        assert!(blocking_job_with(&journals, quiet, start)
             .unwrap()
             .starts_with("A change on the Drives page"));
         assert_eq!(started.take(), None);
-        assert_eq!(blocking_job_with(&[none; 7], |_| false, start), None);
+        assert_eq!(blocking_job_with(&[none; 7], quiet, start), None);
         fs::remove_file(&journal).unwrap();
     }
 
