@@ -302,15 +302,7 @@ def prowlarr_proxy(config, on, log=print, opener=None):
             else ''
         )
     try:
-        deadline = time.monotonic() + PROWLARR_WAIT
-        while True:
-            try:
-                current = host_settings(key, opener=opener)
-                break
-            except OSError:
-                if time.monotonic() >= deadline:
-                    raise
-                time.sleep(5)
+        current = prowlarr_host_settings(key, opener)
         changed = proxy_settings(current, on)
         if changed is None:
             if on and current.get('proxyEnabled') and not ours(current):
@@ -318,13 +310,31 @@ def prowlarr_proxy(config, on, log=print, opener=None):
             return ''
         host_settings(key, 'PUT', changed, opener=opener)
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        log(f'Prowlarr: its proxy could not be {"set" if on else "taken away"} ({exc})')
-        # With no VPN file ever kept, no proxy of NekoServer's can be there to take away.
-        if not on and kept(config['data_mount']) is None:
-            return ''
-        return PROWLARR_LATER + ('' if on else '. Until then its searches fail: they still go to the VPN, which is off')
+        return proxy_not_changed(config, on, exc, log)
     log('Prowlarr: ' + ('its searches go through the download VPN' if on else 'its searches no longer use the VPN'))
     return ''
+
+
+def prowlarr_host_settings(key, opener=None):
+    """Prowlarr's host settings, asked again every five seconds for up to PROWLARR_WAIT
+    seconds while it does not answer; the last OSError is raised."""
+    deadline = time.monotonic() + PROWLARR_WAIT
+    while True:
+        try:
+            return host_settings(key, opener=opener)
+        except OSError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(5)
+
+
+def proxy_not_changed(config, on, exc, log):
+    """Prowlarr's proxy could not be changed (`exc`): logged, and what to say about it."""
+    log(f'Prowlarr: its proxy could not be {"set" if on else "taken away"} ({exc})')
+    # With no VPN file ever kept, no proxy of NekoServer's can be there to take away.
+    if not on and kept(config['data_mount']) is None:
+        return ''
+    return PROWLARR_LATER + ('' if on else '. Until then its searches fail: they still go to the VPN, which is off')
 
 
 # ---- what was set up ----------------------------------------------------------------------
