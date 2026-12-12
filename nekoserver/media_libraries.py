@@ -546,13 +546,16 @@ def configure(
     search_and_request=True,
     streamyfin=True,
     streaming=True,
+    plugins=True,
 ):
     """`more`: called with Jellyfin's signed-in client for further libraries (the
     person's own folders, existing_page.libraries); its rows are added to the results.
     `search_and_request`: Jellyfin Enhanced set up and connected to Seerr once Seerr is
     linked (jellyfin_requests.py; onboarding.search_and_request_in_jellyfin).
     `streaming`: P2P Stream set up, to stream what the server does not have
-    (p2p_stream.py; onboarding.streaming)."""
+    (p2p_stream.py; onboarding.streaming).
+    `plugins`: False changes the libraries only and leaves Seerr's link and Jellyfin's
+    plugins as they are (the Media folders page, which must not restart Jellyfin)."""
     if 'jellyfin' not in apps:
         return [row('media_libraries', 'needs_setup', 'Jellyfin is required for this library workflow')]
     stored = account_store.get({'data_mount': str(root)}, 'jellyfin', verified=True)
@@ -573,6 +576,8 @@ def configure(
             return [
                 row('jellyfin:setup', 'fail', 'Authenticated Jellyfin setup failed; rerun after checking the service')
             ]
+        if not plugins:
+            return results
         if 'seerr' in apps:
             sr = factory('seerr')
             try:

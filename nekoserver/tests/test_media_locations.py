@@ -806,6 +806,28 @@ class MediaFoldersTests(unittest.TestCase):
         self.assertIn('Run setup again to connect them', mounted['next'][0])
         self.assertEqual(len(self.pc.settings()['placement']['movies']['extra']), 2)
 
+    def test_a_folder_change_leaves_jellyfins_plugins_alone(self):
+        # Installing a plugin restarts Jellyfin, and P2P Stream set up without Prowlarr loses its sources.
+        import media_libraries
+
+        def untouched(*_):
+            raise AssertionError('a plugin was touched')
+
+        login = {'username': 'a', 'password': 'b'}
+        with (
+            mock.patch.object(media_locations.account_store, 'get', return_value=login),
+            mock.patch.object(media_libraries.account_store, 'get', return_value=login),
+            mock.patch.object(media_libraries, 'jellyfin', return_value=([], 'server', {})),
+            mock.patch.object(media_libraries, 'ensure_readiness_key'),
+            mock.patch.object(existing_page, 'libraries', return_value=lambda jf: []),
+            mock.patch.object(media_locations, 'answering_again'),
+            mock.patch.object(media_libraries, 'streamyfin_rows', untouched),
+            mock.patch.object(media_libraries, 'streaming_rows', untouched),
+        ):
+            out = {'next': [], 'failed': []}
+            media_locations.jellyfin({'data_mount': '/srv/x', 'media_mount': '/srv/m'}, out)
+        self.assertEqual(out, {'next': [], 'failed': []})
+
     def test_the_apps_that_answer_a_failure_are_named_with_their_reason(self):
         out = {'next': [], 'failed': []}
         rows = [

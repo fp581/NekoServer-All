@@ -972,6 +972,7 @@ def jellyfin(config, out):
         username=no_question,
         password=no_question,
         more=existing_page.libraries(config, True),
+        plugins=False,
     )
     shown = [r for r in rows if r['check'].startswith('jellyfin:existing') or r['status'] != 'pass']
     app_rows(shown, out, 'Jellyfin', 'jellyfin')
