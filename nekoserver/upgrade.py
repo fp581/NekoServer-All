@@ -819,6 +819,10 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
     saved = record('going_back', journal)
     config = json.loads(settings_path(settings).read_text())
     removed, stuck = added_units(units_before(saved, previous))
+    # Kept in the record: a way back that then does not pass leaves the newer release
+    # without these services, and 2.0's start-up check reads this list so it never closes
+    # the record on that release as if it had passed.
+    record('going_back', journal, removed=sorted({*saved.get('removed', ()), *removed}))
     for name in removed:
         out(f'Removed {name}: the newer release added it')
     if stuck:

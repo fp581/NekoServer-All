@@ -173,6 +173,22 @@ class UpgradeTests(unittest.TestCase):
         self.assertTrue((self.units / 'nekoserver-dashboard.service').exists())
         self.assertIn(['systemctl', 'disable', '--now', 'nekoserver-foo.timer'], ran)
 
+    def test_a_way_back_that_does_not_pass_records_the_units_it_removed(self):
+        """The newer release's start-up check reads which of its services the way back
+        removed, so it never closes the record on that release without them."""
+        added = self.units / 'nekoserver-foo.timer'
+
+        def setup_adding(project, settings, account, log_file):
+            if 'nekoserver' in str(project):
+                added.write_text('ExecStart=/usr/local/lib/x/v9.9.9/y\n')
+            return self.installer_wrote(log_file, 'START storage') or 2  # a step began
+
+        stopped = lambda argv, **k: subprocess.CompletedProcess(argv, 3 if 'is-active' in argv else 0, '', '')  # noqa: E731
+        with mock.patch.object(upgrade.subprocess, 'run', side_effect=stopped):
+            self.assertEqual(self.upgrade(setup_adding), 2)
+        self.assertEqual(self.journal_phase(), 'back_failed')
+        self.assertEqual(upgrade.read(self.journal)['removed'], ['nekoserver-foo.timer'])
+
     def test_a_newer_service_that_does_not_stop_keeps_the_way_back_from_passing(self):
         """The review of 0.46.3: a failed stop was ignored and the unit's file removed, so
         the check after it missed the newer service that still ran, and the way back said
