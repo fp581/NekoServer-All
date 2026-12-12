@@ -227,17 +227,12 @@ class WizardFlowTests(unittest.TestCase):
 
         sent = []
         refused = RuntimeError('This computer cannot run NekoServer setup: restart needed (sudo reboot)')
+        execute, state, prompt = mock.Mock(side_effect=refused), self.root / 'state', answers('', 'yes')
         with (
             mock.patch.object(setup_progress, 'event', side_effect=lambda kind, **what: sent.append((kind, what))),
             self.assertRaises(RuntimeError),
         ):
-            wizard.run(
-                mock.Mock(side_effect=refused),
-                self.root / 'state',
-                prompt=answers('', 'yes'),
-                output=[].append,
-                root=self.root,
-            )
+            wizard.run(execute, state, prompt=prompt, output=[].append, root=self.root)
         stopped = [what for kind, what in sent if kind == 'finished']
         self.assertEqual(len(stopped), 1)
         self.assertTrue(stopped[0]['stopped'])
