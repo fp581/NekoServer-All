@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.2.10
+
+A safer upgrade to 2.0. When this server upgrades to the next release, it is this release's own upgrade program that runs the new release's setup, checks the result and puts the old release back if needed. So the upgrade to 2.0 follows this release's rules, not 2.0's. This release brings those rules up to 2.0's, so the upgrade to 2.0 no longer fails, or leaves the server needing you, for reasons that have nothing to do with 2.0. Let the update night install 1.2.10 (or press **Upgrade NekoServer**) before 2.0.
+
+### Fixed
+- **A step that only waits for you no longer fails an upgrade.** Tailscale signed out after its 180 days (and the steps that wait on it) counted as a step the upgrade broke: the new release was put back, the way back failed the same check, and the server was left needing you, with app updates and the monthly check stopped. Such a step now does not count, after the upgrade or after the way back.
+- **A step that was already failing before an upgrade no longer fails it.** Phone alerts with the push site down, say: the upgrade failed on it, then the way back failed on it too. The upgrade now notes the steps that were failing before it began, and those steps failing again count neither against the new release nor against the way back. A step only the new release has still counts.
+- **A setup refused before any step ran changes nothing.** When the new release's setup refused to start (a restart waiting after a kernel update, another setup running), the upgrade ran the old release's setup to put it back, which was refused the same way and left the server needing you. The upgrade now stops there and says the server stays on its release.
+- **An upgrade that changed nothing is tried again.** A download cut off, a full SSD or a refusal was recorded like an upgrade that failed and was put back, and the update night then never tried that release again by itself. It now tries it again on the next update night. A release that really failed and was put back is still left to **Upgrade NekoServer**.
+- **An upgrade waits for an unfinished Drives page change**, instead of setting up a release over drives half switched.
+- **The services that finish a monthly update may name a newer release.** When the newer release finished a stuck monthly update for an upgrade and its own setup then failed or was refused, every later setup, Add and drive move refused, saying the server already runs the newer release.
+- The way back keeps in its record which of the new release's services it removed, so 2.0 never takes the server for upgraded when a way back did not pass.
+
+### Tests
+- Setup for real upgrades from **v1.2.9** too.
+
 ## v1.2.9
 
 Streaming in Jellyfin works again from start to end: the TMDB key can be given from the dashboard, the dashboard says when it is missing, and what you find in Jellyfin's search appears in its libraries with posters and plays.

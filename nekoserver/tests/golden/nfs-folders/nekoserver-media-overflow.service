@@ -6,4 +6,4 @@ After=docker.service
 Type=oneshot
 UMask=0077
 TimeoutStartSec=30min
-ExecStart=/usr/bin/python3 -Es /srv/nekoserver/installer/releases/v1.2.9/media_locations.py overflow --config /srv/nekoserver/installer/releases/v1.2.9/config.json --also "/home/amy/NekoServer All/nekoserver/my-config.json"
+ExecStart=/usr/bin/python3 -Es /srv/nekoserver/installer/releases/v1.2.10/media_locations.py overflow --config /srv/nekoserver/installer/releases/v1.2.10/config.json --also "/home/amy/NekoServer All/nekoserver/my-config.json"

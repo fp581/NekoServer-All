@@ -7,4 +7,4 @@ Requires=docker.service
 Type=oneshot
 UMask=0077
 TimeoutStartSec=15min
-ExecStart=/usr/bin/python3 -Es /srv/nekoserver/installer/releases/v1.2.9/p2p_stream.py set-key --config /srv/nekoserver/installer/releases/v1.2.9/config.json
+ExecStart=/usr/bin/python3 -Es /srv/nekoserver/installer/releases/v1.2.10/p2p_stream.py set-key --config /srv/nekoserver/installer/releases/v1.2.10/config.json

@@ -114,6 +114,12 @@ class PreflightTests(unittest.TestCase):
         self.assertIn('git pull', out.getvalue())
         with mock.patch('neko_common.VERSION', '0.47.8'):
             self.assertEqual(capabilities.preflight([], io.StringIO(), root=root, units=units), 0)
+        # A newer release's finish of a stuck monthly update points only its services at
+        # the newer runtime; the server still runs 0.47.8.
+        (units / 'nekoserver-maintenance-retry.service').write_text(
+            f'ExecStart={data}/installer/runtime/v0.47.9/nekoserver-runtime maintenance-resume\n'
+        )
+        self.assertIsNone(capabilities.newer_installed(root, '0.47.8', units))
 
     def test_install_sh_checks_before_the_packages_and_again_before_setup(self):
         script = (Path(installer.ROOT) / 'install.sh').read_text()

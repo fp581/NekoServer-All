@@ -336,9 +336,12 @@ def newer_installed(root=None, version=None, units=None, journal=None):
     from there; the folder you downloaded still holds the old one, so running setup from it
     again would set the old release up over the new one (seen on a VM upgraded from 0.47.6
     to 0.47.8). The release running is the newest runtime copy on the SSD
-    (installer/runtime/v<release>) that an installed service still points at. Not while the
-    upgrade tool itself runs this folder's setup (upgrade_runs_setup_from)."""
+    (installer/runtime/v<release>) that an installed service still points at. The services
+    that finish a monthly update do not count: a newer release's finish points them at its
+    runtime before it tries, and they stay so when the finish or its upgrade stops. Not while
+    the upgrade tool itself runs this folder's setup (upgrade_runs_setup_from)."""
     import native_runtime
+    from modules.maintenance import FINISHING
     from neko_common import VERSION, release_name
 
     root = Path(root or Path(__file__).resolve().parent)
@@ -351,7 +354,7 @@ def newer_installed(root=None, version=None, units=None, journal=None):
         runtimes = native_runtime.release_folders(data / 'installer/runtime')
     except (OSError, ValueError, KeyError, TypeError, StopIteration):
         return None
-    running = [native_runtime.release_number(p.name) for p in runtimes if native_runtime.in_use(p, units)]
+    running = [native_runtime.release_number(p.name) for p in runtimes if native_runtime.in_use(p, units, FINISHING)]
     this = native_runtime.release_number('v' + (version or VERSION))
     newest = max(running, default=None)
     if newest and this and newest > this:

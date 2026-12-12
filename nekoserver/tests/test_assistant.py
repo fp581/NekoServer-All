@@ -752,12 +752,12 @@ class OthersComeFirstTests(unittest.TestCase):
     because of it."""
 
     def test_an_upgrade_never_goes_back_because_of_the_assistant(self):
-        with mock.patch.object(upgrade, 'steps_done', return_value={'media', 'dashboard'}):
+        with mock.patch.object(upgrade, 'step_states', return_value={'media': 'success', 'dashboard': 'success'}):
             reason = upgrade.works_on({}, 'v0.49.0', {'media', 'dashboard', 'assistant'}, lambda v: v, lambda v: [])
         self.assertIsNone(reason)
 
     def test_an_upgrade_still_goes_back_for_any_other_step(self):
-        with mock.patch.object(upgrade, 'steps_done', return_value={'dashboard'}):
+        with mock.patch.object(upgrade, 'step_states', return_value={'dashboard': 'success', 'media': 'failed'}):
             reason = upgrade.works_on({}, 'v0.49.0', {'media', 'dashboard', 'assistant'}, lambda v: v, lambda v: [])
         self.assertEqual(reason, 'these steps worked before and do not now: media')
 

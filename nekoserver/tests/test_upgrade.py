@@ -16,6 +16,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import storage_jobs  # noqa: E402
 import upgrade  # noqa: E402
 from neko_common import VERSION, hold_operation, release_name, release_rank  # noqa: E402
 
@@ -79,6 +80,9 @@ class UpgradeTests(unittest.TestCase):
             patcher = mock.patch.object(upgrade, target, value)
             patcher.start()
             self.addCleanup(patcher.stop)
+        drives = mock.patch.object(storage_jobs, 'STATE', self.dir / 'drives')
+        drives.start()
+        self.addCleanup(drives.stop)
 
     def state(self, steps):
         (self.data / 'installer/state/state.json').write_text(
@@ -155,7 +159,7 @@ class UpgradeTests(unittest.TestCase):
         def setup_adding(project, settings, account, log_file):
             if 'nekoserver' in str(project):
                 added.write_text('ExecStart=/usr/local/lib/x/v9.9.9/y\n')
-            return 2
+            return self.installer_wrote(log_file, 'START storage') or 2  # a step began
 
         ran = []
 
@@ -169,6 +173,22 @@ class UpgradeTests(unittest.TestCase):
         self.assertTrue((self.units / 'nekoserver-dashboard.service').exists())
         self.assertIn(['systemctl', 'disable', '--now', 'nekoserver-foo.timer'], ran)
 
+    def test_a_way_back_that_does_not_pass_records_the_units_it_removed(self):
+        """The newer release's start-up check reads which of its services the way back
+        removed, so it never closes the record on that release without them."""
+        added = self.units / 'nekoserver-foo.timer'
+
+        def setup_adding(project, settings, account, log_file):
+            if 'nekoserver' in str(project):
+                added.write_text('ExecStart=/usr/local/lib/x/v9.9.9/y\n')
+            return self.installer_wrote(log_file, 'START storage') or 2  # a step began
+
+        stopped = lambda argv, **k: subprocess.CompletedProcess(argv, 3 if 'is-active' in argv else 0, '', '')  # noqa: E731
+        with mock.patch.object(upgrade.subprocess, 'run', side_effect=stopped):
+            self.assertEqual(self.upgrade(setup_adding), 2)
+        self.assertEqual(self.journal_phase(), 'back_failed')
+        self.assertEqual(upgrade.read(self.journal)['removed'], ['nekoserver-foo.timer'])
+
     def test_a_newer_service_that_does_not_stop_keeps_the_way_back_from_passing(self):
         """The review of 0.46.3: a failed stop was ignored and the unit's file removed, so
         the check after it missed the newer service that still ran, and the way back said
@@ -179,7 +199,7 @@ class UpgradeTests(unittest.TestCase):
         def setup_adding(project, settings, account, log_file):
             if 'nekoserver' in str(project):
                 added.write_text('ExecStart=/usr/local/lib/x/v9.9.9/y\n')
-                return 2
+                return self.installer_wrote(log_file, 'START storage') or 2  # a step began
             return 0  # the older release's setup works
 
         def systemctl(argv, **k):
@@ -203,7 +223,7 @@ class UpgradeTests(unittest.TestCase):
             ran.append(Path(project).name)
             if 'nekoserver' in str(project):
                 added.write_text('ExecStart=/usr/local/lib/x/v9.9.9/y\n')
-                return 2
+                return self.installer_wrote(log_file, 'START storage') or 2  # a step began
             return 0
 
         def systemctl(argv, **k):
@@ -296,7 +316,7 @@ class UpgradeTests(unittest.TestCase):
         def setup_adding(project, settings, account, log_file):
             if 'nekoserver' in str(project):
                 added.write_text('ExecStart=/usr/local/lib/x/v9.9.9/y %i\n')
-                return 2
+                return self.installer_wrote(log_file, 'START storage') or 2  # a step began
             return 0
 
         ran = []
@@ -367,12 +387,43 @@ class UpgradeTests(unittest.TestCase):
         self.assertIn(f'NekoServer {NEWER} is installed and checked', self.said)
 
     def test_a_monthly_update_the_newer_release_cannot_finish_stops_the_upgrade(self):
+        from modules.maintenance import FINISHING
+
         finish, asked = self.unfinished_monthly_update(finished=False)
-        self.assertEqual(self.upgrade(self.setup(0), finish_run=finish), 2)
+
+        def run(argv, cwd, **kwargs):
+            for name in FINISHING:  # the newer release's finish points them at its runtime
+                (self.units / name).write_text('ExecStart=/srv/installer/runtime/v99.0.0/neko\n')
+            return finish(argv, cwd, **kwargs)
+
+        self.assertEqual(self.upgrade(self.setup(0), finish_run=run), 2)
         self.assertEqual(len(asked), 1)
         self.assertEqual(self.ran, [])
         self.assertFalse(self.journal.exists())
         self.assertIn('could not be finished', self.said[-1])
+        # A drive move (migrate.py) still sees this server run this release.
+        self.assertEqual(upgrade.services_behind(VERSION, self.units), [])
+
+    def test_a_setup_refused_after_the_finish_leaves_no_service_behind(self):
+        """The newer release's finish points the services that finish a monthly update at
+        its own runtime; its setup then refused (a package missing, say), those services
+        do not make this server look like it runs another release."""
+        from modules.maintenance import FINISHING
+
+        finish, asked = self.unfinished_monthly_update(finished=True)
+
+        def run(argv, cwd, **kwargs):
+            for name in FINISHING:
+                (self.units / name).write_text('ExecStart=/srv/installer/runtime/v99.0.0/neko\n')
+            return finish(argv, cwd, **kwargs)
+
+        def refused(project, settings, account, log_file):
+            self.installer_wrote(log_file, 'This release needs a package this system does not have yet')
+            return 4
+
+        self.assertEqual(self.upgrade(refused, finish_run=run), 2)
+        self.assertEqual(upgrade.services_behind(VERSION, self.units), [])
+        self.assertIn(f'The monthly update was finished by {NEWER}; nothing else was changed', self.said[-1])
 
     def test_a_lock_taken_after_the_first_look_never_skips_the_finish(self):
         # The second look asked nothing_at_work again: a lock taken in between came first
@@ -450,9 +501,26 @@ class UpgradeTests(unittest.TestCase):
         self.assertIn(refused, found)
         self.assertTrue(found.startswith('its setup stopped before any step ran'), found)
         restart = 'Restart the PC now (sudo reboot), then run  sudo bash install.sh  again.'
-        self.assertIn('exit code 3', problem(3, restart))
+        self.assertTrue(problem(3, restart).startswith(upgrade.REFUSED + ' (' + restart))
+        # The installer itself stopped after a step began: not a refusal.
+        self.assertIn('exit code 1', problem(1, stamped + 'START photos', 'Traceback'))
         # Only what this run wrote counts: the failed step above belongs to an earlier run.
         self.assertIsNone(problem(installer.WAITING, stamped + FINISHED))
+
+    def test_a_setup_refused_before_any_step_ran_changes_nothing_and_runs_no_older_setup(self):
+        """The new release's install.sh refused (a restart waiting): nothing was changed, so
+        the older setup is not run, and the record goes."""
+        restart = 'Restart the PC now (sudo reboot), then run  sudo bash install.sh  again.'
+
+        def refused(project, settings, account, log_file):
+            self.ran.append(Path(project).name)
+            Path(log_file).write_text(restart + '\n')
+            return 3
+
+        self.assertEqual(self.upgrade(refused), 2)
+        self.assertEqual(self.ran, ['nekoserver'])
+        self.assertFalse(self.journal.exists())
+        self.assertIn('Nothing was changed; this server stays on ' + VERSION, self.said[-1])
 
     def test_a_new_step_that_failed_puts_the_release_you_had_back(self):
         """The check looks only at the steps done before the upgrade, so a step new in the
@@ -495,6 +563,8 @@ class UpgradeTests(unittest.TestCase):
 
         def setup(project, settings, account, log_file):
             code = next(answers, None)
+            if code is not None:
+                self.installer_wrote(log_file, 'START storage')  # a step began
             if code is None:  # the way back: install.sh's own guard, as it runs in that folder
                 out = io.StringIO()
                 code = capabilities.preflight([], out, root=project, units=self.units, journal=self.journal)
@@ -556,6 +626,8 @@ class UpgradeTests(unittest.TestCase):
 
         def setup(project, settings, account, log_file):
             code = next(answers, None)
+            if code is not None:
+                self.installer_wrote(log_file, 'START storage')  # a step began
             if code is None:  # the way back: the 0.47.9 guard, as its install.sh runs it
                 seen.append(old_release_guard_0479.newer_installed(project, VERSION, self.units))
                 seen.append(program.read_text())  # the service's program is still there
@@ -642,7 +714,8 @@ class UpgradeTests(unittest.TestCase):
         ):
             with self.subTest(type(error).__name__), mock.patch.object(upgrade, 'download', side_effect=error):
                 self.said.clear()
-                self.assertEqual(self.upgrade(self.setup(0)), 1)
+                # Nothing was changed (2), never "put back" (1): the update night tries it again.
+                self.assertEqual(self.upgrade(self.setup(0)), 2)
                 self.assertFalse(self.journal.exists())
                 self.assertIn('this server stays on', self.said[-1])
 
@@ -661,7 +734,7 @@ class UpgradeTests(unittest.TestCase):
 
         full = OSError(errno.ENOSPC, 'No space left on device')
         with mock.patch.object(upgrade, 'download', side_effect=full):
-            self.assertEqual(self.upgrade(self.setup(0)), 1)
+            self.assertEqual(self.upgrade(self.setup(0)), 2)
         self.assertFalse(self.journal.exists())
         said = self.said[-1]
         self.assertIn('The SSD is full, so the download of', said)
@@ -672,7 +745,7 @@ class UpgradeTests(unittest.TestCase):
         for payload in (release(NEWER, version='0.0.1'), b'not an archive', release('v0.0.1Beta')):
             with self.subTest(payload=payload[:20]):
                 self.said.clear()
-                self.assertEqual(self.upgrade(self.setup(), payload=payload), 1)
+                self.assertEqual(self.upgrade(self.setup(), payload=payload), 2)
                 self.assertFalse(self.journal.exists())
                 self.assertIn('this server stays on ' + VERSION, self.said[-1])
         self.assertEqual(self.ran, [])
@@ -682,7 +755,7 @@ class UpgradeTests(unittest.TestCase):
             info = tarfile.TarInfo('NekoServer-All-x/escape')
             info.type, info.linkname = tarfile.SYMTYPE, '/etc/passwd'
             bundle.addfile(info)
-        self.assertEqual(self.upgrade(self.setup(), payload=bad.getvalue()), 1)
+        self.assertEqual(self.upgrade(self.setup(), payload=bad.getvalue()), 2)
 
     def test_a_python_without_extraction_filters_unpacks_and_refuses_the_same(self):
         # Deep check 273: Python 3.11.0 to 3.11.3 (Debian 12 has 3.11.2) has no tarfile
@@ -720,7 +793,7 @@ class UpgradeTests(unittest.TestCase):
                         info.type, info.linkname = kind, link
                         bundle.addfile(info)
                     self.said.clear()
-                    self.assertEqual(self.upgrade(self.setup(), payload=bad.getvalue()), 1)
+                    self.assertEqual(self.upgrade(self.setup(), payload=bad.getvalue()), 2)
                     self.assertIn('not a NekoServer release', ' '.join(self.said))
                     self.assertEqual(list(self.dir.rglob('outside')), [])
 
@@ -757,6 +830,11 @@ class UpgradeTests(unittest.TestCase):
         (self.dir / 'none.json').write_text('{}')  # an app update not finished
         self.assertEqual(self.upgrade(self.setup()), 2)
         (self.dir / 'none.json').unlink()
+        (self.dir / 'drives').mkdir()
+        (self.dir / 'drives/journal.json').write_text('{}')  # a Drives page change cut off
+        self.assertEqual(self.upgrade(self.setup()), 2)
+        self.assertIn('Drives page is not finished', self.said[-1])
+        (self.dir / 'drives/journal.json').unlink()
         self.assertEqual(self.upgrade(self.setup(), tag='v0.0.1Beta'), 2)
         self.assertEqual(self.upgrade(self.setup(), tag='v9.9.9Bata'), 2)
         self.assertEqual(self.ran, [])
@@ -775,6 +853,9 @@ class UpgradeTests(unittest.TestCase):
         found = upgrade.works_on(config, NEWER, before, answers, lambda v: [])
         self.assertIn('photos', found)
         self.state({'storage': 'success', 'photos': 'success'})
+        self.assertIsNone(upgrade.works_on(config, NEWER, before, answers, lambda v: []))
+        # A step that now only waits for you (Tailscale signed out, a step waiting on it) is not lost.
+        self.state({'storage': 'needs_setup', 'photos': 'blocked'})
         self.assertIsNone(upgrade.works_on(config, NEWER, before, answers, lambda v: []))
         self.assertIn('dashboard', upgrade.works_on(config, NEWER, before, lambda v: VERSION, lambda v: []))
         behind = upgrade.works_on(config, NEWER, before, answers, lambda v: ['nekoserver-app-backup.service'])
@@ -841,7 +922,7 @@ class UpgradeTests(unittest.TestCase):
 
     def test_a_cut_off_upgrade_is_put_right_at_the_next_start(self):
         upgrade.record('downloading', self.journal, to=NEWER, previous=str(self.previous))
-        self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(), self.journal), 1)
+        self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(), self.journal), 2)
         self.assertFalse(self.journal.exists())
         upgrade.record('installing', self.journal, to=NEWER, previous=str(self.previous), before=['storage'])
         self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(0), self.journal), 1)
@@ -855,6 +936,38 @@ class UpgradeTests(unittest.TestCase):
             f'The upgrade to {NEWER} was cut off before it was checked',
         )
         self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(), self.journal), 0)
+
+    def test_a_step_that_failed_before_the_upgrade_fails_neither_the_upgrade_nor_the_way_back(self):
+        """A step already failing before the upgrade (phone alerts, an outside site down)
+        failing again is not the release's doing: the upgrade passes, and a way back put in
+        motion by another failure passes too, instead of leaving the server needing you. A
+        step only cut off before (left "running") failing in the new release does count."""
+        import installer
+
+        self.state({'storage': 'success', 'notifications': 'failed', 'shows': 'running'})
+        alerts = (installer.STEP_FAILED, 'FAILED notifications: the push site does not answer')
+
+        def run(*answers):
+            answers = iter(answers)
+
+            def setup(project, settings, account, log_file):
+                code, *lines = next(answers)
+                self.installer_wrote(log_file, *lines, FINISHED)
+                return code
+
+            return setup
+
+        self.assertEqual(self.upgrade(run(alerts)), 0)
+        new_step = (installer.STEP_FAILED, 'FAILED shows: the image could not be pulled', alerts[1])
+        self.assertEqual(self.upgrade(run(new_step, alerts)), 1)
+        self.assertFalse(self.journal.exists())
+        # The previous release failing that cut-off step again does not fail the way back.
+        self.assertEqual(self.upgrade(run(new_step, new_step)), 1)
+        self.assertFalse(self.journal.exists())
+        # A step only a newer release has, failed and put back, failing again counts.
+        self.state({'storage': 'success', 'notifications': 'failed', 'foo': 'failed'})
+        newer_step = (installer.STEP_FAILED, 'FAILED foo: it does not work', alerts[1])
+        self.assertEqual(self.upgrade(run(newer_step, alerts)), 1)
 
     def test_the_log_is_named_by_a_release_tag_only_and_stays_in_the_upgrades_folder(self):
         """The record's `to` is read back from a file at a start: only a release tag names
@@ -1131,12 +1244,21 @@ class UpgradeReportTests(unittest.TestCase):
     def test_each_ending_is_reported_as_the_dashboard_reads_it(self):
         passed = self.report(0, 'NekoServer is installed and checked')
         self.assertEqual((passed['status'], passed['last_success']), ('pass', passed['finished_at']))
+        refused = self.report(2, 'not newer; nothing was changed')
+        self.assertEqual(refused['status'], 'partial')
+        # Refused or not downloaded: nothing changed, so the update night tries it again.
+        self.assertTrue(refused['nothing_changed'])
         back = self.report(1, 'This server runs 0.45.7 again')
         self.assertEqual((back['status'], back['missing']), ('partial', ['This server runs 0.45.7 again']))
         # The last success is kept from the run before.
         self.assertEqual(back['last_success'], passed['last_success'])
-        refused = self.report(2, 'not newer; nothing was changed')
-        self.assertEqual(refused['status'], 'partial')
+        # Put back: the update night does not try that release again (updates.rs release_due).
+        self.assertFalse(back['nothing_changed'])
+        # The Upgrade button refused afterwards (a backup at work, the SSD short of room):
+        # the put-back report and its reason stay, so the update night still leaves it.
+        self.assertEqual(self.report(2, 'a backup is at work; nothing was changed'), back)
+        # Refused for another release: that one is tried again.
+        self.assertTrue(self.report(2, 'not newer', unit='nekoserver-upgrade@v999.0.0')['nothing_changed'])
         stuck = self.report(2, 'Putting it back did not pass either', journal=True)
         self.assertEqual((stuck['status'], stuck['reason']), ('fail', 'Putting it back did not pass either'))
 
@@ -1186,9 +1308,11 @@ class UpgradeReportTests(unittest.TestCase):
             now=self.now,
             out=lambda line: None,
         )
-        self.assertEqual(row, 1)
+        self.assertEqual(row, 2)
         report = json.loads(self.path.read_text())
         self.assertEqual(report['status'], 'partial')
+        # Nothing changed: the update night tries that release again.
+        self.assertTrue(report['nothing_changed'])
         self.assertEqual(report['last_success'], earlier['last_success'])
         self.assertIn(f'The upgrade to {NEWER} was cut off while it downloaded', report['missing'][0])
         self.assertIn(f'still runs {VERSION}', report['missing'][0])
