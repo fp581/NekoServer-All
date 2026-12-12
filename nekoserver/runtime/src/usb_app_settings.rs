@@ -35,6 +35,8 @@ const ARCHIVE: &str = "settings.tar.enc";
 const ARCHIVE_KEY: &str = "archive-key.cms";
 /// The nightly app backups on the HDD.
 const NIGHTLY: &str = "backups/media-applications";
+/// The snapshot set aside for a copy at work, in `NIGHTLY` (see set_aside).
+const ASIDE: &str = ".usb-copy";
 /// The nightly app backup's settings, with the media apps it backs up (app_backup.py).
 const APP_GUARD: &str = "/etc/nekoserver-backups/applications.json";
 /// Room kept free on the drive beyond the archive (its size is the snapshot's files and
@@ -173,7 +175,7 @@ fn copy_newest_with(
 /// it does so each night) and every file stays, with no lock held while a slow or hung
 /// USB drive or NAS is written. Its files are the snapshot's own, so it takes no room.
 fn set_aside(nightly: &Path, name: &str) -> Result<std::path::PathBuf> {
-    let (from, aside) = (nightly.join(name), nightly.join(".usb-copy"));
+    let (from, aside) = (nightly.join(name), nightly.join(ASIDE));
     if fs::symlink_metadata(&aside).is_ok() {
         fs::remove_dir_all(common::safe(&aside)?)?;
     }
@@ -191,6 +193,22 @@ fn set_aside(nightly: &Path, name: &str) -> Result<std::path::PathBuf> {
         ));
     }
     Ok(aside)
+}
+
+/// Remove the snapshot a weekly copy cut off part-way left set aside in `nightly`: the
+/// nightly pruning neither counts nor removes it, so it would hold a whole snapshot's
+/// room on the HDD for good. Left alone while a copy holds the USB drive's `lock`.
+pub(crate) fn clear_aside(nightly: &Path, lock: &Path) -> Result<()> {
+    let aside = nightly.join(ASIDE);
+    if fs::symlink_metadata(&aside).is_err() {
+        return Ok(());
+    }
+    let Ok(_no_copy) = common::lock(lock) else {
+        return Ok(());
+    };
+    fs::remove_dir_all(common::safe(&aside)?)?;
+    println!("Backup: removed the app backup a cut-off weekly USB copy had set aside");
+    Ok(())
 }
 
 /// The copies in `folder` other than the one of snapshot `name`.
@@ -576,7 +594,7 @@ mod tests {
         );
         let copy = usb.join(FOLDER).join("snapshot-1700086400000000-2");
         assert_eq!(names(&usb.join(FOLDER)), ["snapshot-1700086400000000-2"]);
-        assert!(!media.join(NIGHTLY).join(".usb-copy").exists());
+        assert!(!media.join(NIGHTLY).join(ASIDE).exists());
         for entry in fs::read_dir(&copy).unwrap() {
             let body = fs::read(entry.unwrap().path()).unwrap();
             assert!(!String::from_utf8_lossy(&body).contains("jellyfin-api-key-123"));
@@ -732,6 +750,27 @@ mod tests {
         assert_eq!(fs::read(config).unwrap(), b"<ApiKey>secret</ApiKey>");
         assert!(set_aside(&night, name).is_err());
         assert!(!aside.exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// What a cut-off copy set aside is removed by the nightly app backup, but never
+    /// while a copy holds the USB drive's lock.
+    #[test]
+    fn a_cut_off_copys_set_aside_snapshot_is_removed_when_no_copy_runs() {
+        let root = scratch("aside-left");
+        let media = root.join("hdd");
+        let name = "snapshot-1700000000000000-1";
+        nightly(&media, name, "secret");
+        let night = media.join(NIGHTLY);
+        let aside = set_aside(&night, name).unwrap();
+        let lock = root.join("usb.lock");
+        let copy_at_work = common::lock(&lock).unwrap();
+        clear_aside(&night, &lock).unwrap();
+        assert!(aside.exists());
+        drop(copy_at_work);
+        clear_aside(&night, &lock).unwrap();
+        assert!(!aside.exists());
+        assert!(night.join(name).exists());
         let _ = fs::remove_dir_all(root);
     }
 

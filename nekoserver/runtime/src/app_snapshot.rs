@@ -832,6 +832,7 @@ fn snapshot(
         // Half-made snapshots of runs that failed or were cut off go first (each is as
         // big as a whole snapshot), then room is made for this one.
         common::clear_leftovers(&root, true)?;
+        crate::usb_app_settings::clear_aside(&root, Path::new(backup::USB_LOCK))?;
         let devices = Devices::of(&common::json(cfgpath, 64000), data)?;
         let mut files = vec![];
         let mut skipped = vec![];
