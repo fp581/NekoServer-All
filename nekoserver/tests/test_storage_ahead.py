@@ -230,6 +230,27 @@ class AskedAheadTests(unittest.TestCase):
         self.assertIn(drive_table.LOOK_AGAIN_SAID, said)
         self.assertIn('\nLooking at the drives again...', said)
 
+    def test_after_an_hour_without_an_answer_the_page_is_not_made_again_for_ever(self):
+        """The 'Drive space' question left at once gives LookAgain each time: setup stops."""
+        import setup_progress
+
+        with (
+            mock.patch.object(setup_progress, 'unanswered', True),
+            mock.patch.object(storage, 'inventory_now', return_value={'blockdevices': []}),
+            mock.patch.object(storage, 'storage_page', return_value=mock.MagicMock()),
+            mock.patch.object(storage, 'resolve_storage_identity'),
+            mock.patch.object(storage, 'wished_places', return_value={}),
+            mock.patch.object(storage, 'wished_installs', return_value={}),
+            mock.patch.object(storage, 'choose_usb'),
+            mock.patch.object(existing_page, 'ask', return_value=False),
+            mock.patch('modules.capacity.ask_ahead', side_effect=[False, False, True]) as asked,
+            mock.patch.object(storage, 'settled'),
+            mock.patch.object(storage, 'lost_ahead'),
+        ):
+            with self.assertRaises(EOFError):
+                storage.drives_ahead(settings(), {}, [].append)
+        self.assertEqual(asked.call_count, 1)
+
     def test_the_drives_chosen_before_back_are_kept_for_the_page_asked_again(self):
         """Back on the review starts the storage page with the person's choices, not setup's own."""
         self.addCleanup(drive_table.BEFORE_BACK.clear)
