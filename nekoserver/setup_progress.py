@@ -17,6 +17,7 @@ import json
 import os
 import re
 import select
+import signal
 import sys
 import termios
 import threading
@@ -34,6 +35,8 @@ _page = None  # a group of questions the window shows as one page (page()), whil
 CONTEXT_LINES = 14
 LONGEST_ANSWER = 4000  # an answer from the window (a provider's cookie can be long)
 POLL = 0.3  # seconds between looks at the terminal and the window while waiting
+FINISH_WAIT = 3600  # seconds setup waits for one answer, holding setup's lock
+_unanswered = None  # inside waiting_at_most_an_hour: whether a question went unanswered for FINISH_WAIT
 
 
 def enable(path=None):
@@ -569,13 +572,51 @@ _plain = {'input': _real_input, 'getpass': _real_getpass}  # how to ask without 
 _watching = False
 
 
+@contextlib.contextmanager
+def waiting_at_most_an_hour(output):
+    """Setup's lock holds up upgrades, Add apps and drive returns while setup waits for
+    an answer, so inside this a question left unanswered for FINISH_WAIT is left as
+    Ctrl+D leaves it (EOFError, which the window's question passes on and an OSError it
+    would not). Each question gets an hour of its own (an_hour_to_answer). Once one went
+    unanswered nobody is there: every later question is left the same way at once, so
+    setup stops even after a question that takes Ctrl+D as "keep what is shown"."""
+    global _unanswered
+
+    def waited_enough(*_):
+        global _unanswered
+        _unanswered = True
+        output('\nNo answer for an hour: setup stops waiting, so upgrades, Add apps and drive returns go on.')
+        raise EOFError
+
+    before = signal.signal(signal.SIGALRM, waited_enough)
+    _unanswered = False
+    signal.alarm(FINISH_WAIT)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        _unanswered = None
+        signal.signal(signal.SIGALRM, before)
+
+
+def an_hour_to_answer():
+    """Called as a question is asked: inside waiting_at_most_an_hour it gets FINISH_WAIT
+    of its own, or EOFError at once when an earlier question went unanswered."""
+    if _unanswered:
+        raise EOFError
+    if _unanswered is False:
+        signal.alarm(FINISH_WAIT)
+
+
 def asking_input(prompt=''):
     """input(), asked in the window too while setup watches its prompts."""
+    an_hour_to_answer()
     return _ask_both(str(prompt), False) if _watching else _real_input(prompt)
 
 
 def asking_getpass(prompt='Password: ', stream=None):
     """getpass.getpass(), asked in the window too (hidden there as well)."""
+    an_hour_to_answer()
     return _ask_both(str(prompt), True) if _watching else _real_getpass(prompt, stream)
 
 

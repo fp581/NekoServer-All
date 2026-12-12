@@ -388,7 +388,7 @@ class RetryAtTheEndTests(unittest.TestCase):
             yield guided_setup.retry_chosen([{'answer': '1'}], False, '', lambda q: (time.sleep(3), '1')[1], print)
 
         started = time.monotonic()
-        with mock.patch.object(wizard, 'FINISH_WAIT', 1):
+        with mock.patch.object(setup_progress, 'FINISH_WAIT', 1):
             code, retried, said = self.end([self.FAILED], left_open())
         self.assertEqual((code, retried), (5, []))
         self.assertLess(time.monotonic() - started, 2.5)
