@@ -1493,6 +1493,7 @@ pub(crate) fn jobs_of(cfg: &Value) -> Vec<(&'static str, &'static str, &'static 
 /// Why a job is intentionally not part of this server now (its app or backup switched
 /// off), or None when its schedule is expected.
 fn retired(cfg: &Value, key: &str) -> Option<&'static str> {
+    use crate::system_update::{wanted, Kind};
     let immich = common::immich_wanted(cfg);
     match key {
         // Music on a drive of its own is copied whatever the switch says
@@ -1530,15 +1531,11 @@ fn retired(cfg: &Value, key: &str) -> Option<&'static str> {
         {
             Some("Switched off: no removable drive was chosen for the offline backup")
         }
-        "system_updates"
-            if !crate::system_update::wanted(cfg, crate::system_update::Kind::Security) =>
-        {
-            Some("Switched off: the weekly security updates are turned off in the settings")
+        "system_updates" if !wanted(cfg, Kind::Security) => {
+            Some("Switched off: the weekly security updates are switched off in setup (\"security_updates\": false)")
         }
-        "system_updates_monthly"
-            if !crate::system_update::wanted(cfg, crate::system_update::Kind::All) =>
-        {
-            Some("Switched off: the monthly system updates are turned off in the settings")
+        "system_updates_monthly" if !wanted(cfg, Kind::All) => {
+            Some("Switched off: the monthly system updates are switched off in setup (\"system_updates_monthly\": false)")
         }
         _ => None,
     }
@@ -1716,7 +1713,7 @@ impl JobSeen {
             unit
         };
         let max = job_max(cfg, key, weekly, base_max);
-        let saved = if ok {
+        let mut saved = if ok {
             common::json(
                 &Path::new(text(&cfg["data_mount"]))
                     .join(format!("reports/jobs/{report_key}.json")),
@@ -1725,6 +1722,9 @@ impl JobSeen {
         } else {
             empty()
         };
+        if let Some(up) = uptime().filter(|_| key.starts_with("system_updates")) {
+            restart_done(&mut saved, now - up);
+        }
         // The upgrade runs as nekoserver-upgrade@<release> (or, after a restart, as the
         // resume service): its report says which, so a run at work is asked about.
         let unit = if key == "upgrade" {
@@ -1822,6 +1822,26 @@ impl JobSeen {
             row["blocked"] = json!(blocked_words(key, drive));
         }
     }
+}
+/// A system updates report written before the computer last started (at `booted`): the
+/// restart it asked for is done, so those lines go, and one with no other line passed.
+/// The monthly report is written once a month, so it would ask for weeks.
+fn restart_done(saved: &mut Value, booted: f64) {
+    let Some(lines) = saved["missing"].as_array().filter(|_| {
+        saved["status"] == "partial" && saved["finished_at"].as_f64().is_some_and(|t| t < booted)
+    }) else {
+        return;
+    };
+    let left: Vec<Value> = lines
+        .iter()
+        .filter(|l| !crate::system_update::asks_restart(l.as_str().unwrap_or("")))
+        .cloned()
+        .collect();
+    if left.is_empty() {
+        saved["status"] = json!("pass");
+        saved["last_success"] = saved["last_partial"].clone();
+    }
+    saved["missing"] = json!(left);
 }
 /// How long (seconds) job `key` may go without a success before it is overdue.
 fn job_max(cfg: &Value, key: &str, weekly: bool, base_max: f64) -> f64 {
@@ -6056,6 +6076,32 @@ mod os_tests {
     }
 
     #[test]
+    fn a_restart_done_since_the_system_updates_is_asked_for_no_more() {
+        let report = |missing: Value| {
+            json!({"status": "partial", "finished_at": 100.0, "last_partial": 100.0,
+                "last_success": 10.0, "missing": missing})
+        };
+        let later = "the computer needs a restart to finish them, but it was not restarted";
+        // Started again since: the restart lines go, and nothing else left reads as passed.
+        let mut saved = report(json!([later]));
+        restart_done(&mut saved, 200.0);
+        assert_eq!(
+            (&saved["status"], &saved["last_success"]),
+            (&json!("pass"), &json!(100.0))
+        );
+        let down = "Not running again after the system updates: jellyfin";
+        let mut saved = report(json!([later, down]));
+        restart_done(&mut saved, 200.0);
+        assert_eq!(
+            (&saved["status"], &saved["missing"]),
+            (&json!("partial"), &json!([down]))
+        );
+        // Not started again since: the report stands.
+        let mut saved = report(json!([later]));
+        restart_done(&mut saved, 50.0);
+        assert_eq!(saved, report(json!([later])));
+    }
+    #[test]
     fn jobs_of_a_switched_off_app_are_retired_not_overdue() {
         let both = json!({"photos":{"deploy_immich":true},"nextcloud":{"enabled":true}});
         for key in ["music", "archive", "database", "external", "host"] {
@@ -6083,6 +6129,10 @@ mod os_tests {
         // The password list and the app settings are copied without either.
         let neither = json!({"photos":{"deploy_immich":false},"music":{"backup_enabled":false}});
         assert_eq!(retired(&neither, "external"), None);
+        // The system updates expected by default: their last failure is an alert.
+        for key in ["system_updates", "system_updates_monthly"] {
+            assert_eq!(retired(&both, key), None, "{key}");
+        }
         assert!(retired(&neither, "music").is_some());
         assert_eq!(retired(&neither, "applications"), None);
         // The media apps left out: their backups are off, the others expected.
