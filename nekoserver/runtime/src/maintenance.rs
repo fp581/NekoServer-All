@@ -3891,7 +3891,7 @@ fn open_up(
     Ok(())
 }
 /// What the monthly checksum check covers: (the HDD photo archive folder, when Immich
-/// is set up; the USB copy's options, when its drive is named and something is copied).
+/// is set up; the USB copy's options, when its drive is named).
 fn copies_to_check(cfg: &Value, cfgpath: &Path) -> (Option<String>, Option<Args>) {
     let photos = &cfg["photos"];
     let immich = common::immich_wanted(cfg);
@@ -3902,7 +3902,7 @@ fn copies_to_check(cfg: &Value, cfgpath: &Path) -> (Option<String>, Option<Args>
         .to_string();
     let uuid = photos["external_backup_uuid"].as_str().unwrap_or("").trim();
     let cloud = cfg["nextcloud"]["enabled"] == true;
-    let usb = (!uuid.is_empty() && (immich || cloud)).then(|| {
+    let usb = (!uuid.is_empty()).then(|| {
         let mut options = std::collections::BTreeMap::new();
         for (key, value) in [
             ("uuid", uuid.to_string()),
@@ -7505,12 +7505,14 @@ pub(crate) mod tests {
         let (archive, usb) = copies_to_check(&cloud, cfgpath);
         assert!(archive.is_none());
         assert!(!usb.unwrap().flag("source"));
-        // No USB drive named, or nothing to copy to it.
+        // No USB drive named.
         let none = json!({"media_mount":"/mnt/m","photos":{"deploy_immich":true}});
         assert!(copies_to_check(&none, cfgpath).1.is_none());
+        // Neither photos nor Nextcloud: the password list and the app settings still go.
         let off = json!({"media_mount":"/mnt/m","photos":{"external_backup_uuid":"cccc-3333"}});
         let (archive, usb) = copies_to_check(&off, cfgpath);
-        assert!(archive.is_none() && usb.is_none());
+        let usb = usb.unwrap();
+        assert!(archive.is_none() && !usb.flag("source") && !usb.flag("cloud"));
     }
     #[test]
     fn a_folder_that_cannot_be_measured_is_said_under_checking_free_space() {

@@ -26,7 +26,7 @@ import re
 from pathlib import Path
 
 import placement
-from modules import app_backup, host_backup, photo_backup, storage
+from modules import app_backup, host_backup, storage
 from neko_common import SHARED, job_times, media_group, media_services, music_backed_up, photo_schedule
 
 DEFAULT, LEAST, MOST = app_backup.KEEP_DEFAULT, app_backup.KEEP_LEAST, app_backup.KEEP_MOST
@@ -299,21 +299,18 @@ def table(config, held=None):
 
 
 def offline_row(config, times, row):
-    """The offline copy's row: weekly only with a drive and something to take (photo_backup:
-    Immich or Nextcloud); a drive chosen without them gets no timer, so no copy is promised."""
+    """The offline copy's row: weekly once a drive is chosen."""
     offline = placement.drive_of(config, placement.OFFLINE, placement.DATA)
     cloud = placement.CLOUD in placement.rows(config)
     copied = ['your photos and videos'] * media_group(config, 'photos') + ['your Nextcloud files'] * cloud
-    what = 'A second copy on a drive you can unplug: ' + ', '.join(copied + ['the app password lists'])
-    takes = any(photo_backup.copies(config))
-    if offline and takes:
+    what = 'A second copy on a drive you can unplug: ' + ', '.join(
+        copied + ['the app password lists', 'the app settings']
+    )
+    if offline:
         row('offline', what, (offline, None), weekly(times), OFFLINE_KEPT, ('as far back as the first copy', None))
         return
-    when = 'never: ' + ('no such drive is set up' if takes else NOTHING_TO_COPY)
-    note = None
-    if takes and not offline:
-        note = OFFLINE_MISSING + (CLOUD_UNPROTECTED if cloud else '')
-    row('offline', what, (offline, None), when, 'nothing', ('nothing', None), note=note)
+    note = OFFLINE_MISSING + (CLOUD_UNPROTECTED if cloud else '')
+    row('offline', what, (offline, None), 'never: no such drive is set up', 'nothing', ('nothing', None), note=note)
 
 
 def music_row(config, times, drive, row):
@@ -346,7 +343,6 @@ OFFLINE_KEPT = (
     'every photo and file, in every version (none is ever removed); of the password lists the newest '
     f"{USB_KEEPS['password_lists']}, of the database copies the newest {USB_KEEPS['database_copies']}"
 )
-NOTHING_TO_COPY = 'there is nothing for it to copy (no Immich, no Nextcloud)'
 DOWNLOADABLE = (
     'Not backed up: no backup job copies them (they are often larger than any backup drive). What Radarr '
     'and Sonarr found can be downloaded again; keep your own copy of anything else.'

@@ -456,15 +456,15 @@ class TableTests(unittest.TestCase):
         config['media_apps'] = {'photos': True, 'movies': False, 'music': False}
         self.assertFalse([key for key in self.rows(config) if key.startswith('not_copied')])
 
-    def test_an_offline_drive_with_nothing_to_copy_promises_no_weekly_copy(self):
-        # With no Immich and no Nextcloud there is nothing to copy, so no "every week".
+    def test_an_offline_drive_without_immich_or_nextcloud_still_copies_weekly(self):
+        # The password list and the app settings go to it every week.
         config = template()
         config['photos']['external_backup_uuid'] = 'usb-0001'
         config['photos']['deploy_immich'] = False
         config['nextcloud'] = {'enabled': False}
         offline = self.rows(config)['offline']
-        self.assertTrue(offline['when'].startswith('never: there is nothing for it to copy'), offline['when'])
-        self.assertEqual(offline['kept'], 'nothing')
+        self.assertNotIn('never', offline['when'])
+        self.assertIn('the app settings', offline['what'])
 
 
 if __name__ == '__main__':

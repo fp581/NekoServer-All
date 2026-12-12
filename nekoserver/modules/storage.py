@@ -3124,12 +3124,7 @@ def choose_usb(context):
     photos = context.config.setdefault('photos', {})
     if photos.get('external_backup_uuid') or not sys.stdin.isatty() or photos.get(OFFLINE_WANTED) is False:
         return
-    from modules.photo_backup import copies, select_external
-
-    if not any(copies(context.config)):
-        # No Immich and no Nextcloud: the weekly copy has nothing to take, so no drive is
-        # asked for it.
-        return
+    from modules.photo_backup import select_external
 
     inventory = inventory_now()
     try:

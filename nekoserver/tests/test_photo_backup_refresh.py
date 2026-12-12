@@ -13,7 +13,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import installer  # noqa: E402
-from neko_common import RELEASE_IN_PATH, VERSION  # noqa: E402
 from modules import photo_backup  # noqa: E402
 
 BIN = '/srv/nekoserver/installer/runtime/v0.39.2/nekoserver-runtime'
@@ -114,15 +113,11 @@ class RefreshTests(unittest.TestCase):
         self.refresh()
         self.assertTrue(any('Password list: not made (Drive check failed)' in line for line in self.logged))
 
-    def test_switched_off_then_an_app_set_up_again_switches_it_on_again(self):
-        """With the copy itself unchanged, a refresh switches the timer on again after it was
-        switched off for having nothing to copy."""
+    def test_a_switched_off_timer_is_switched_on_again(self):
+        """With the copy itself unchanged, a refresh switches the timer on again (one
+        switched off by an older release, with neither Immich nor Nextcloud set up)."""
         self.install()
-        self.config['photos']['deploy_immich'] = False
-        self.refresh()  # switched off
         self.enabled = False
-        self.config['photos']['deploy_immich'] = True  # Immich set up again: the same copy
-        self.calls.reset_mock()
         self.assertTrue(self.refresh())
         self.assertIn(['systemctl', 'enable', '--now', self.timer.name], [c.args[0] for c in self.calls.call_args_list])
 
@@ -140,32 +135,28 @@ class RefreshTests(unittest.TestCase):
         self.assertFalse(self.refresh())
         self.calls.assert_not_called()
 
-    def test_with_nothing_to_copy_any_more_the_weekly_copy_is_switched_off(self):
+    def test_with_neither_immich_nor_nextcloud_the_password_list_and_app_settings_still_go(self):
+        # The USB drive is their only copy that leaves the house.
         self.install()
-        before = self.unit.read_text()
         self.config['photos']['deploy_immich'] = False  # and Nextcloud is off too
-        self.assertFalse(self.refresh())
+        self.assertTrue(self.refresh())
         commands = [c.args[0] for c in self.calls.call_args_list]
-        self.assertIn(['systemctl', 'disable', '--now', self.timer.name], commands)
-        self.assertIn(['systemctl', 'stop', self.unit.name], commands)
-        # Kept (the dashboard shows it switched off), naming this release's folder: left naming
-        # an older one, an upgrade's last check would put the old release back.
-        self.assertEqual(self.unit.read_text(), RELEASE_IN_PATH.sub(f'/v{VERSION}/', before))
-        self.assertIn('switched off', self.logged[-1])
+        self.assertNotIn(['systemctl', 'disable', '--now', self.timer.name], commands)
+        text = self.unit.read_text()
+        self.assertIn('ExecStart=' + BIN + ' weekly ', text)
+        self.assertNotIn('--source', text)
+        self.assertNotIn('--cloud', text)
+        self.assertEqual(
+            self.logged[-1], 'USB backup: the weekly copy now takes the password list and the app settings'
+        )
 
-    def test_the_step_itself_switches_it_off_too(self):
-        self.install()
+    def test_the_step_asks_for_a_drive_with_neither_immich_nor_nextcloud(self):
         self.config['photos']['deploy_immich'] = False
         ctx = mock.Mock(config=self.config, apply=True, log=self.logged.append)
-        with (
-            mock.patch.object(photo_backup, 'SERVICE_UNIT', self.unit),
-            mock.patch.object(photo_backup, 'TIMER_UNIT', self.timer),
-        ):
-            result = photo_backup.run(ctx)
-        self.assertEqual(result['status'], 'unavailable')
-        self.assertIn(
-            ['systemctl', 'disable', '--now', self.timer.name], [c.args[0] for c in self.calls.call_args_list]
-        )
+        waiting = {'status': 'needs_setup'}
+        with mock.patch.object(photo_backup, 'the_drive', return_value=(None, waiting)) as asked:
+            self.assertIs(photo_backup.run(ctx), waiting)
+        asked.assert_called_once()
 
     def test_the_installer_refreshes_it_after_every_run(self):
         self.assertIn('photo_backup', installer.REFRESHED)

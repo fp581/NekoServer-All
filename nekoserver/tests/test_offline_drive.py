@@ -40,16 +40,18 @@ class OfflineDriveTests(unittest.TestCase):
         drive_table.TAKEN_AHEAD.clear()
         self.assertEqual(drive_table.verdict(row, 'usb', {}), '')
 
-    def test_no_drive_is_asked_for_a_weekly_copy_with_nothing_to_take(self):
+    def test_a_drive_is_asked_for_without_immich_or_nextcloud(self):
+        # The weekly copy still takes the password list and the app settings.
         context = types.SimpleNamespace(
             config={'photos': {'deploy_immich': False}, 'nextcloud': {'enabled': False}}, log=lambda _: None
         )
         with (
             mock.patch.object(storage.sys.stdin, 'isatty', return_value=True),
-            mock.patch.object(photo_backup, 'select_external', side_effect=AssertionError('asked')),
+            mock.patch.object(storage, 'inventory_now', return_value=[]),
+            mock.patch.object(photo_backup, 'select_external', return_value=None) as asked,
         ):
             storage.choose_usb(context)
-        self.assertNotIn(storage.OFFLINE_WANTED, context.config['photos'])
+        asked.assert_called_once()
 
     def test_no_drive_connected_that_could_be_one_is_waited_for_not_a_failure(self):
         """With no drive that could be the offline backup the step does not stop setup with

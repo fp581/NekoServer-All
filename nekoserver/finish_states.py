@@ -519,9 +519,7 @@ def app_backup_off(config):
 
 
 def offline_backup_off(config):
-    """The offline copy has nothing to copy, or no removable drive was chosen for it."""
-    if not immich_wanted(config) and not nextcloud_enabled(config):
-        return True
+    """No removable drive was chosen for the offline copy."""
     photos = config.get('photos', {})
     return photos.get('external_backup_wanted') is False and not photos.get('external_backup_uuid')
 

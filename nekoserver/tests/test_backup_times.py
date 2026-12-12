@@ -936,7 +936,7 @@ class OnlyWhatTheServerHasTests(unittest.TestCase):
             'data_mount': self.dir.name,
             'timezone': 'UTC',
             'media_apps': {'movies': True, 'music': False},
-            'photos': {'deploy_immich': False},
+            'photos': {'deploy_immich': False, 'external_backup_wanted': False},
             'nextcloud': {'enabled': False},
         }
         ctx = Ctx(config)
@@ -961,5 +961,5 @@ class OnlyWhatTheServerHasTests(unittest.TestCase):
         self.assertTrue(guided_setup.weekly_copy(config))
         self.assertEqual(
             guided_setup.weekly_words({'photos': {'deploy_immich': False}, 'nextcloud': {'enabled': True}}),
-            'your Nextcloud files',
+            'your Nextcloud files, the password list and the app settings',
         )

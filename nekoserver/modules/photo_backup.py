@@ -21,6 +21,7 @@ from neko_common import (
     forget_last_run,
     host_timezone,
     immich_wanted,
+    listed,
     mount_path,
     relative_path,
     safe_path,
@@ -173,7 +174,8 @@ def select_external(config, inventory, input_fn=None, out_fn=print):
 
 
 def copies(config):
-    """What the weekly USB copy takes: (Immich's photo archive, Nextcloud's files)."""
+    """What the weekly USB copy takes besides the password list and the app settings,
+    which it always takes: (Immich's photo archive, Nextcloud's files)."""
     return (
         immich_wanted(config),
         nextcloud_enabled(config),
@@ -435,10 +437,6 @@ def run(ctx):
         ctx.log('Weekly photo backup available; --apply installs timer with external UUID.')
         return
     photos, cloud = copies(ctx.config)
-    if not (photos or cloud):
-        switch_off(ctx.log)
-        ctx.log('USB backup: neither Immich nor Nextcloud is set up, so there is nothing for it to copy')
-        return {'status': 'unavailable', 'reason': 'Nothing to copy: Immich and Nextcloud are both switched off'}
     uuid, waiting = the_drive(ctx, opts)
     if uuid is None:
         return waiting
@@ -499,27 +497,29 @@ def seal_passwords(binary, guard, log):
 
 
 def switch_off(log, unit=None, timer=None, run=None):
-    """Nothing to copy any more (Immich and Nextcloud both switched off): an installed
-    weekly copy is stopped and its schedule switched off, so it no longer runs with the
-    old selection. Its unit files stay (the dashboard shows the job as switched off) and
+    """No removable drive chosen for the weekly copy: an installed one is stopped and its
+    schedule switched off. Its unit files stay (the dashboard shows the job as switched off) and
     the copies already on the USB drive are kept."""
     from modules._schedules import retire
 
     units = [unit or SERVICE_UNIT, timer or TIMER_UNIT]
     if any(u.exists() for u in units):
         retire(units, run or subprocess.run)
-        log('USB backup: switched off (nothing to copy); the copies on the USB drive stay')
+        log('USB backup: switched off; the copies on the USB drive stay')
 
 
 def what_is_copied(photos, cloud):
-    return ' and '.join(name for name, on in (('Immich photos/videos', photos), ('Nextcloud files', cloud)) if on)
+    """Always the password list and the app settings: the USB drive is their only copy
+    that leaves the house."""
+    names = [name for name, on in (('Immich photos/videos', photos), ('Nextcloud files', cloud)) if on]
+    return listed(names + ['the password list', 'the app settings'])
 
 
 def refresh(config, log, unit=None, timer=None):
     """After every setup run: the installed weekly copy takes what is set up now, so
     Nextcloud (or Immich) added later is on the USB drive from the next week on. The
     program the installed job already runs stays; nothing happens when the copy is not
-    installed or has nothing to copy now."""
+    installed."""
     unit = unit or SERVICE_UNIT
     timer = timer or TIMER_UNIT
     if not unit.is_file():
@@ -530,9 +530,6 @@ def refresh(config, log, unit=None, timer=None):
     uuid = str(opts.get('external_backup_uuid', '')).strip()
     photos, cloud = copies(config)
     if not found or not re.fullmatch(r'[A-Za-z0-9-]{8,80}', uuid):
-        return False
-    if not (photos or cloud):
-        switch_off(log, unit, timer)
         return False
     try:
         source = archive_source(config) if photos else None

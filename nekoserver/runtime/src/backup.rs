@@ -5681,11 +5681,6 @@ impl UsbRun {
         {
             return Err(Error::new("External UUID must differ from primary drives"));
         }
-        if self.source.is_none() && self.cloud.is_none() {
-            return Err(Error::new(
-                "Nothing to copy: give --source, --cloud or both",
-            ));
-        }
         if let Some(source) = &self.source {
             separate(source, &self.dest)?;
         }

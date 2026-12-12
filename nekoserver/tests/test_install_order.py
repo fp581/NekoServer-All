@@ -1853,7 +1853,6 @@ class UsbCopyWithoutImmichTests(unittest.TestCase):
         # --source (the photos) is optional: an empty one is "no photos" (UsbRun::from_args).
         self.assertIn('let source = inside_media("source", "Archive outside media mount")?;', source)
         self.assertIn('"" => Ok(None),', source)
-        self.assertIn('Nothing to copy: give --source, --cloud or both', source)
 
 
 class ImmichSwitchedOffTests(unittest.TestCase):
