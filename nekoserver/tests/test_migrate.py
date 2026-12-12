@@ -145,7 +145,7 @@ class SetupAgainTests(unittest.TestCase):
             with (
                 mock.patch.object(upgrade, 'mount_path', Path),
                 mock.patch.object(migrate, 'mount_path', Path),
-                mock.patch.object(upgrade, 'owner', lambda config: 'neko'),
+                mock.patch.object(upgrade, 'owner', return_value='neko'),
             ):
                 with mock.patch.object(upgrade, 'run_setup', setup('shows')):
                     migrate.setup_again(config, data / 's.json', log_file, out=lambda line: None)
