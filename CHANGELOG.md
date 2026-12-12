@@ -51,9 +51,9 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - The Family Nest page's jobs wait while a Drives job waits to be finished, and every unfinished job names what finishes it; the page can see folders under /home.
 
 #### Setup, logins and media
-- **Setup stops waiting after an hour** at the first pages and the retry list, so it never holds its lock for good.
+- **Setup waits at most an hour for each answer** at the first pages, the "found on this PC" menu, the newer-release question and the retry questions, so it never holds its lock for good.
 - A retried step runs while an update waits for a restart; settings copied in a run stopped before the approval are removed.
-- Connecting the apps waits for Seerr's login and the music listener that setup still has to make; a waiting login is tried again once its administrator's login is right.
+- Connecting the apps waits for Seerr's login that setup still has to make, also when tried again alone, and leaves the music listener to the Music step; a waiting login is tried again once its administrator's login is right.
 - Copying a folder in again copies its files back when their library folder is gone.
 
 #### Download VPN
