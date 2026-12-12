@@ -619,8 +619,9 @@ def added(item, choice, files, config, row, out, setup):
     unwell = ('failed', 'blocked', 'running')
     failing = {s for s, r in after.items() if r.get('status') in unwell}
     owners = {s: who for s, who in row['failed_by'].items() if s in failing}
-    # A step this add left failing is its own; one that failed before it keeps its owner.
-    fresh = [s for s in row['steps'] if s in failing and records.get(s, {}).get('status') not in unwell]
+    # Setup ran every step of the plan again, so a step of the item that it left failing is
+    # this add's, also when it failed before (a cut-off add's Try again, say).
+    fresh = [s for s in row['steps'] if s in failing] if ran is True else []
     row['failed_by'] = owners | dict.fromkeys(fresh, item)
 
 
