@@ -1007,6 +1007,15 @@ pub fn restore(place: &Place) -> Result<()> {
         let (mut not_here, mut left_out) = (String::new(), Vec::new());
         let (target, place_words) = if request["original"] == true {
             (paths, left_out) = original_places(&paths)?;
+            // A folder the cut-off try wrote into, its drive late or unplugged now: left
+            // out, it would keep its half-written file for good once this try completes.
+            let filled = read(&unfinished)["filled"].clone();
+            if let Some(late) = left_out
+                .iter()
+                .find(|p| again && filled.as_array().is_some_and(|f| f.contains(&json!(p))))
+            {
+                return Err(Error::new(&format!("the earlier try was cut off while it restored {late}, whose drive is not here now. Connect that drive and run setup again")));
+            }
             if !left_out.is_empty() {
                 not_here = format!(" Not restored, as they were on a drive (or in an account) this server does not have: {}. Restore those from the dashboard's Family Nest page into a folder you choose.", left_out.join(", "));
             }
@@ -1265,6 +1274,22 @@ mod tests {
         assert_eq!(ended["state"], "completed");
         assert!(ended["message"].as_str().unwrap().contains("written again"));
         assert!(!place.client_file("restore-original.json").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_restore_tried_again_waits_for_the_drive_of_a_folder_it_was_writing() {
+        let (root, place, _) = paired_place("restore-late-drive");
+        let late = "/home/an-old-user-not-here/Album";
+        let unfinished = place.client_file("restore-original.json");
+        write(&unfinished, &json!({"filled": [late]})).unwrap();
+        let request = json!({"snapshot": "ab12", "paths": [late], "original": true});
+        write(&place.client_file("restore-request.json"), &request).unwrap();
+        restore(&place).unwrap();
+        let ended = read(&place.client_file("restore.json"));
+        assert_eq!(ended["state"], "failed");
+        assert!(ended["message"].as_str().unwrap().contains(late), "{ended}");
+        assert!(unfinished.exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 
