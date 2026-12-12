@@ -47,6 +47,24 @@ impl Kind {
             Kind::All => "next month's check",
         }
     }
+    /// The job each kind reports as: the monthly kind has its own, so a weekly night never
+    /// clears a monthly failure or warning (its non-security updates still wait).
+    pub fn job(self) -> &'static str {
+        match self {
+            Kind::Security => "system_updates",
+            Kind::All => "system_updates_monthly",
+        }
+    }
+    /// The service each kind runs as (collect.rs JOBS names it too).
+    fn unit(self) -> String {
+        format!(
+            "nekoserver-system-update@{}.service",
+            match self {
+                Kind::Security => "security",
+                Kind::All => "all",
+            }
+        )
+    }
 }
 
 /// The Linux family, from /etc/os-release, as host.py names it; and whether the system
@@ -380,7 +398,7 @@ pub fn run(a: &Args) -> Result<()> {
         // whose updates were not installed.
         held => {
             let e = held.err().unwrap_or_else(|| Error::new(common::POSTPONED));
-            return backup::execute_with(Some(&data), "system_updates", &cfgpath, || {
+            return backup::execute_with(Some(&data), kind.job(), &cfgpath, || {
                 let given_up = lock_given_up(e, next)?;
                 Ok(backup::Outcome {
                     partial: restart_still(given_up.partial, family(&os).map(|f| f.0)),
@@ -390,7 +408,7 @@ pub fn run(a: &Args) -> Result<()> {
     };
     common::stage("");
     let restarting = std::cell::Cell::new(false);
-    let result = backup::execute_with(Some(&data), "system_updates", &cfgpath, || {
+    let result = backup::execute_with(Some(&data), kind.job(), &cfgpath, || {
         crate::maintenance::no_upgrade()?;
         let Some((family, rolling)) = family(&os) else {
             println!(
@@ -890,9 +908,24 @@ pub fn wanted(cfg: &Value, kind: Kind) -> bool {
     cfg["maintenance"][key] != false
 }
 
+/// Records the system updates of `kind` as not installed tonight (`said` says why), so the
+/// Backups page never keeps showing the last result for a night that installed nothing.
+pub fn not_started(kind: Kind, cfgpath: &Path, data: &Path, said: &str) {
+    println!("System updates: {said}");
+    let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let partial = restart_still(Some(json!([said])), family(&os).map(|f| f.0));
+    // Its service's failure from an earlier night belongs to that night's report: cleared,
+    // so the Backups page shows this report, not "Its service could not run".
+    common::probe(&["systemctl", "reset-failed", &kind.unit()], 15);
+    if let Err(e) = backup::execute_with(Some(data), kind.job(), cfgpath, || {
+        Ok(backup::Outcome { partial })
+    }) {
+        println!("System updates: that could not be recorded ({e})");
+    }
+}
+
 /// Start them (their own job, after the night's locks are let go), while the night lasts
-/// (`in_night`). Not started, they are recorded as not installed, so the Backups page
-/// never keeps showing the last result for a night that installed nothing.
+/// (`in_night`). Not started, they are recorded as not installed (not_started).
 pub fn start(kind: Kind, cfgpath: &Path, data: &Path, in_night: bool) {
     // An app's update left broken (or the monthly check's apps left closed) keeps the
     // maintenance journal, and its way back runs now or at the hourly retry: these
@@ -909,24 +942,9 @@ pub fn start(kind: Kind, cfgpath: &Path, data: &Path, in_night: bool) {
     };
     if !why.is_empty() {
         let said = format!("Not installed: {why}, so they wait for {}", kind.next());
-        println!("System updates: {said}");
-        let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
-        let partial = restart_still(Some(json!([said])), family(&os).map(|f| f.0));
-        if let Err(e) = backup::execute_with(Some(data), "system_updates", cfgpath, || {
-            Ok(backup::Outcome { partial })
-        }) {
-            println!("System updates: that could not be recorded ({e})");
-        }
-        return;
+        return not_started(kind, cfgpath, data, &said);
     }
-    let unit = format!(
-        "nekoserver-system-update@{}.service",
-        if kind == Kind::Security {
-            "security"
-        } else {
-            "all"
-        }
-    );
+    let unit = kind.unit();
     match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
         (0, _) => println!("System updates: started ({unit})"),
         _ => println!(
@@ -1128,8 +1146,12 @@ mod tests {
         let source = include_str!("system_update.rs");
         let body = &source[source.find("pub fn start(").unwrap()..];
         let body = &body[..body.find("systemctl").unwrap()];
-        assert!(body.contains(r#"backup::execute_with(Some(data), "system_updates", cfgpath"#));
+        assert!(body.contains("return not_started(kind, cfgpath, data, &said);"));
         assert!(body.contains(r#"common::json(journal, 2_000_000)["kind"] == "audit""#));
+        let record = &source[source.find("pub fn not_started(").unwrap()..];
+        let record = &record[..record.find("\n}\n").unwrap()];
+        assert!(record.contains("backup::execute_with(Some(data), kind.job(), cfgpath"));
+        assert!(record.contains(r#"["systemctl", "reset-failed", &kind.unit()]"#));
     }
 
     #[test]

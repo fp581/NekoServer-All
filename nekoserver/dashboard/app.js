@@ -695,7 +695,8 @@ const UPDATE_JOBS = new Set([
   'job:updates',
   'job:update_check',
   'job:upgrade',
-  'job:system_updates'
+  'job:system_updates',
+  'job:system_updates_monthly'
 ]);
 /* Which guide explains an alert, by its id. A step of setup that did not finish, a
  * shared folder that does not answer and Tailscale have guides of their own: the general
@@ -742,8 +743,8 @@ function issueCollector() {
 /* The jobs that stop apps for a while, each with the one app it pauses ('' for all): the
  * nightly app backup, the weekly Immich database copy, the weekly USB copy, the monthly
  * run, the weekly update night (each app is stopped while its new version goes in), a
- * NekoServer upgrade (its setup restarts the apps) and the system updates (a new Docker
- * package restarts every app). */
+ * NekoServer upgrade (its setup restarts the apps) and the weekly and monthly system updates
+ * (a new Docker package restarts every app). */
 const APP_STOPPING_JOBS = new Map([
   ['applications', ''],
   ['database', 'immich'],
@@ -751,7 +752,8 @@ const APP_STOPPING_JOBS = new Map([
   ['maintenance', ''],
   ['updates', ''],
   ['upgrade', ''],
-  ['system_updates', '']
+  ['system_updates', ''],
+  ['system_updates_monthly', '']
 ]);
 function alertIssues(s, add) {
   /* A drive move, an add (its setup restarts apps) and a Media folders change pause every
@@ -1303,9 +1305,16 @@ function jobName(job) {
   return text(job?.name, text(job?.id, 'A backup'));
 }
 /* The jobs in the readings that are not backups: their finishing is no copy to celebrate. */
-const NOT_BACKUPS = new Set(['maintenance', 'updates', 'update_check', 'upgrade', 'system_updates']);
+const NOT_BACKUPS = new Set([
+  'maintenance',
+  'updates',
+  'update_check',
+  'upgrade',
+  'system_updates',
+  'system_updates_monthly'
+]);
 /* Those of them that make no copy at all (the monthly run makes its snapshot). */
-const COPIES_NOTHING = new Set(['updates', 'update_check', 'upgrade', 'system_updates']);
+const COPIES_NOTHING = new Set(['updates', 'update_check', 'upgrade', 'system_updates', 'system_updates_monthly']);
 /* A backup whose last good copy moved on since the page last looked, or that has its first
  * one; never on the page's first look (opening the page does not celebrate an old copy),
  * never twice for the same copy. */
