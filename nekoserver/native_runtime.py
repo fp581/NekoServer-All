@@ -280,14 +280,16 @@ def release_number(name):
     return release_rank(name) if name.startswith('v') else None
 
 
-def in_use(folder, units=SYSTEMD_UNITS):
+def in_use(folder, units=SYSTEMD_UNITS, skip=()):
     """Some installed service definition, or a drop-in for one, still names this folder:
     Docker's start guard is named only in docker.service.d, and Docker does not start
-    without it."""
+    without it. The unit files named in `skip` do not count."""
     # The folder as a whole path part: "/v2.0.0" is also the start of "/v2.0.0-beta.3/", so a
     # plain text match took a beta's units for the release's (and kept its folders for good).
     named = re.compile(re.escape(str(folder).rstrip('/')) + r'(?=/|\s|$|["\'])', re.MULTILINE)
     for unit in [*Path(units).glob('*'), *Path(units).glob('*.d/*')]:
+        if unit.name in skip:
+            continue
         try:
             if unit.is_file() and named.search(unit.read_text(errors='replace')):
                 return True

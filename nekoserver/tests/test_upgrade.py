@@ -367,12 +367,43 @@ class UpgradeTests(unittest.TestCase):
         self.assertIn(f'NekoServer {NEWER} is installed and checked', self.said)
 
     def test_a_monthly_update_the_newer_release_cannot_finish_stops_the_upgrade(self):
+        from modules.maintenance import FINISHING
+
         finish, asked = self.unfinished_monthly_update(finished=False)
-        self.assertEqual(self.upgrade(self.setup(0), finish_run=finish), 2)
+
+        def run(argv, cwd, **kwargs):
+            for name in FINISHING:  # the newer release's finish points them at its runtime
+                (self.units / name).write_text('ExecStart=/srv/installer/runtime/v99.0.0/neko\n')
+            return finish(argv, cwd, **kwargs)
+
+        self.assertEqual(self.upgrade(self.setup(0), finish_run=run), 2)
         self.assertEqual(len(asked), 1)
         self.assertEqual(self.ran, [])
         self.assertFalse(self.journal.exists())
         self.assertIn('could not be finished', self.said[-1])
+        # A drive move (migrate.py) still sees this server run this release.
+        self.assertEqual(upgrade.services_behind(VERSION, self.units), [])
+
+    def test_a_setup_refused_after_the_finish_leaves_no_service_behind(self):
+        """The newer release's finish points the services that finish a monthly update at
+        its own runtime; its setup then refused (a package missing, say), those services
+        do not make this server look like it runs another release."""
+        from modules.maintenance import FINISHING
+
+        finish, asked = self.unfinished_monthly_update(finished=True)
+
+        def run(argv, cwd, **kwargs):
+            for name in FINISHING:
+                (self.units / name).write_text('ExecStart=/srv/installer/runtime/v99.0.0/neko\n')
+            return finish(argv, cwd, **kwargs)
+
+        def refused(project, settings, account, log_file):
+            self.installer_wrote(log_file, 'This release needs a package this system does not have yet')
+            return 4
+
+        self.assertEqual(self.upgrade(refused, finish_run=run), 2)
+        self.assertEqual(upgrade.services_behind(VERSION, self.units), [])
+        self.assertIn(f'The monthly update was finished by {NEWER}; nothing else was changed', self.said[-1])
 
     def test_a_lock_taken_after_the_first_look_never_skips_the_finish(self):
         # The second look asked nothing_at_work again: a lock taken in between came first

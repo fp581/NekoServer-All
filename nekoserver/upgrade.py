@@ -476,9 +476,15 @@ def dashboard_version(config, version, timeout=10):
 def services_behind(version, units=UNITS):
     """NekoServer's installed services and timers whose definition names another
     release's files (each release has its own folder: /v<version>/): every backup worker,
-    the dashboard and the rest must run `version`."""
+    the dashboard and the rest must run `version`. Not the services that finish a monthly
+    update: a newer release's finish points them at its runtime before it tries, and they
+    stay so when the finish or its upgrade stops."""
+    from modules.maintenance import FINISHING
+
     behind = []
     for unit in installed_units(units):
+        if unit.name in FINISHING:
+            continue
         try:
             text = unit.read_text(errors='replace') if unit.is_file() else ''
         except OSError:
