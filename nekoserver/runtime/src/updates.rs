@@ -512,9 +512,8 @@ pub(crate) fn put_back(data: &Path, tag: &str) -> bool {
         common::REPORT_LIMIT,
     );
     last["tag"] == tag
-        && (last["put_back_before"] == true
-            || last["nothing_changed"] != true
-                && ["partial", "fail"].contains(&last["status"].as_str().unwrap_or("")))
+        && ["partial", "fail"].contains(&last["status"].as_str().unwrap_or(""))
+        && (last["nothing_changed"] != true || last["put_back_before"] == true)
 }
 /// Whether the last upgrade to `tag` was refused before it changed anything (a restart
 /// waiting, a full SSD) and the system updates have not run since: the update night then

@@ -1056,8 +1056,9 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
     release: the apps work) or "fail" (it needs you: the record is still there). An upgrade
     that changed nothing says so ("nothing_changed"), so the update night tries that
     release again; one put back it does not, and every later report of that release says
-    so ("put_back_before") until one passes. The reason is the last thing the upgrade said. The report is written only to the SSD
-    when it is mounted, and a report that can't be written never stops the upgrade."""
+    so ("put_back_before"). The reason is the last thing the upgrade said. The report is
+    written only to the SSD when it is mounted, and a report that can't be written never
+    stops the upgrade."""
     path = ssd(config) / REPORT
     try:
         old = json.loads(path.read_text())
