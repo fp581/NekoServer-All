@@ -1533,6 +1533,16 @@ fn retired(cfg: &Value, key: &str) -> Option<&'static str> {
         {
             Some("Switched off: no removable drive was chosen for the offline backup")
         }
+        "system_updates"
+            if !crate::system_update::wanted(cfg, crate::system_update::Kind::Security) =>
+        {
+            Some("Switched off: the weekly security updates are turned off in the settings")
+        }
+        "system_updates_monthly"
+            if !crate::system_update::wanted(cfg, crate::system_update::Kind::All) =>
+        {
+            Some("Switched off: the monthly system updates are turned off in the settings")
+        }
         _ => None,
     }
 }
@@ -6054,6 +6064,13 @@ mod os_tests {
         let usb_after_all = json!({"photos":{"deploy_immich":true,"external_backup_wanted":false,
             "external_backup_uuid":"cccc-3333"},"nextcloud":{"enabled":true}});
         assert_eq!(retired(&usb_after_all, "external"), None);
+        // Each kind of system update is switched off on its own.
+        let weekly_off = json!({"maintenance":{"security_updates":false}});
+        assert!(retired(&weekly_off, "system_updates").is_some());
+        assert_eq!(retired(&weekly_off, "system_updates_monthly"), None);
+        let monthly_off = json!({"maintenance":{"system_updates_monthly":false}});
+        assert!(retired(&monthly_off, "system_updates_monthly").is_some());
+        assert_eq!(retired(&monthly_off, "system_updates"), None);
         let neither = json!({"photos":{"deploy_immich":false},"music":{"backup_enabled":false}});
         assert!(retired(&neither, "external").is_some());
         assert!(retired(&neither, "music").is_some());
