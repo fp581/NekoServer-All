@@ -1097,25 +1097,32 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
     finally:
         last = said[-1] if said else 'the upgrade stopped without saying why'
         row['finished_at'] = now()
-        if code == 0:
-            row.update(status='pass', last_success=row['finished_at'])
-        elif code == 2 and journal.exists():
-            row.update(status='fail', reason=last)
-        else:
-            row.update(status='partial', missing=[last], last_partial=row['finished_at'], nothing_changed=code == 2)
-        # Refused after this release was put back: its put-back report stays, with the
-        # reason it failed, so the update night still does not try it again by itself
-        # (the same rule as updates.rs put_back).
-        if (
-            row.get('nothing_changed')
-            and isinstance(old, dict)
-            and old.get('tag') == tag
-            and old.get('status') in ('partial', 'fail')
-            and not old.get('nothing_changed')
-        ):
-            row = old
+        row = ended_report(row, old, tag, code, last, journal)
         keep_report(path, row)
     return code
+
+
+def ended_report(row, old, tag, code, last, journal):
+    """The report of the upgrade that ended with `code`, `last` the last thing it said; or
+    the `old` report it must not replace."""
+    if code == 0:
+        row.update(status='pass', last_success=row['finished_at'])
+    elif code == 2 and journal.exists():
+        row.update(status='fail', reason=last)
+    else:
+        row.update(status='partial', missing=[last], last_partial=row['finished_at'], nothing_changed=code == 2)
+    # Refused after this release was put back: its put-back report stays, with the
+    # reason it failed, so the update night still does not try it again by itself
+    # (the same rule as updates.rs put_back).
+    if (
+        row.get('nothing_changed')
+        and isinstance(old, dict)
+        and old.get('tag') == tag
+        and old.get('status') in ('partial', 'fail')
+        and not old.get('nothing_changed')
+    ):
+        return old
+    return row
 
 
 def keep_report(path, row):
