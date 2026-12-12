@@ -388,9 +388,12 @@ class StepTests(unittest.TestCase):
             store['seerr'] = {'state': 'planned', 'allow_create': True}
             self.assertTrue(onboarding.logins_not_verified(ctx))
             store['seerr'] = store['jellyfin']
-            # The music listener waits for the Navidrome administrator's login.
+            # The music listener still to be made is the Music step's, not this one's.
             store['navidrome_listener'] = {'state': 'planned', 'allow_create': True}
-            self.assertTrue(onboarding.logins_not_verified(ctx))
+            self.assertFalse(onboarding.logins_not_verified(ctx))
+            import onboard
+
+            self.assertEqual(onboard.readiness_exit([{'check': 'navidrome:catalogue', 'status': 'needs_setup'}]), 0)
             store['navidrome_listener'] = store['jellyfin']
             store['qbittorrent'] = {'state': 'needs_setup', 'allow_create': False}
             self.assertTrue(onboarding.logins_not_verified(ctx))

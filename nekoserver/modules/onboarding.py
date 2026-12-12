@@ -52,15 +52,14 @@ def logins_not_verified(ctx):
     this step signs in with (Jellyfin's for the libraries, qBittorrent's for the download
     clients) that is not verified yet, or one setup has still to make: connected first,
     Seerr's first-run page would be finished by hand, with an account setup can never
-    sign in to afterwards, and the music check would ask for a Navidrome listener made
-    by hand.
+    sign in to afterwards.
     The other apps are reached with their API keys, and a login changed in the app
     itself (one setup made before) does not hold it up either."""
     if not account_store.enabled(ctx.config):
         return False
     apps = set(account_store.selected(ctx.config, ['media']))
     required = {'jellyfin', 'qbittorrent'} & apps
-    to_make = [account_store.get(ctx.config, app) for app in {'seerr', 'navidrome_listener'} & apps]
+    to_make = [account_store.get(ctx.config, app) for app in {'seerr'} & apps]
     return any(not account_store.get(ctx.config, app, verified=True) for app in required) or any(
         entry and entry['allow_create'] and entry['state'] != 'verified' for entry in to_make
     )
