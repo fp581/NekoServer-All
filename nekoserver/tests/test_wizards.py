@@ -207,6 +207,21 @@ class WizardFlowTests(unittest.TestCase):
         self.assertFalse(any('keep running as they are' in line for line in out))
         self.assertTrue(any('apps is not connected. Connect it' in line for line in out))
 
+    def test_stopped_after_an_hour_without_an_answer_the_window_says_why(self):
+        import setup_progress
+
+        sent = []
+        with (
+            mock.patch.object(wizard.neko_common, 'server_exists', return_value=False),
+            mock.patch.object(setup_progress, 'unanswered', True),
+            mock.patch.object(setup_progress, 'event', side_effect=lambda kind, **what: sent.append((kind, what))),
+        ):
+            wizard.run(mock.Mock(), self.root / 'state', prompt=answers('no'), output=[].append, root=self.root)
+        stopped = [what for kind, what in sent if kind == 'finished']
+        self.assertEqual(len(stopped), 1)
+        self.assertTrue(stopped[0]['stopped'])
+        self.assertIn('No answer for an hour', stopped[0]['lines'][0])
+
     def test_saying_no_when_this_pc_could_not_be_looked_at_says_nothing_was_changed(self):
         out = []
         with (
