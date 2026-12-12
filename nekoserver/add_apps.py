@@ -199,8 +199,10 @@ def nest_not_here():
 
 def tv_not_here(config):
     """Why Steam on your TV can't be set up on this PC, or None. A Flatpak Steam counts as
-    Steam: the TV step uses it. Every package the step would install must be offered by the
-    repositories switched on, and on Arch it must already be installed."""
+    Steam: the TV step uses it. On Arch every package the step would install must already
+    be installed. Elsewhere the repositories are not asked here, as that refreshes the
+    package lists on every setup run: the add's TV step says what to switch on, and its
+    Try again looks again."""
     import host
     from modules import tv
 
@@ -213,6 +215,8 @@ def tv_not_here(config):
         return reason
     if not tv.has_desktop():
         return tv.NO_DESKTOP
+    if family.name != 'arch':
+        return None
     try:
         flatpak = tv.flatpak_steam(tv.desktop_user(config)[1])
     except (OSError, RuntimeError):
@@ -229,14 +233,12 @@ def tv_not_here(config):
         unoffered.remove('steam-devices')
     enable = f'To get {", ".join(unoffered)}, {tv.steam_source(family)}. ' if unoffered else ''
     # The TV step installs whatever of its packages is missing, and an add can't on Arch.
-    if family.name == 'arch' and missing:
+    if missing:
         return (
             f'Steam on your TV needs packages that are not installed yet: {", ".join(missing)}. '
             f'{enable}{host.ARCH_NEW_PACKAGES} '
             'On its first page, switch Steam on your TV on.'
         )
-    if unoffered:
-        return f'Steam on your TV needs packages the repositories switched on here do not offer. {enable}Then come back here to add it.'
     return None
 
 
@@ -548,6 +550,7 @@ def add(item, choice, settings, also=None, out=print, setup=run_setup, now=time.
             # refusal, with its Try again (collect.rs last_add).
             unwell = earlier.get('status') in ('fail', 'needs_you', 'running')
             row['earlier'] = earlier if unwell else earlier.get('earlier')
+            row['failed_by'] = earlier.get('failed_by', {})
             write_report(config, row)
         return row
     with held:
@@ -578,7 +581,12 @@ def added(item, choice, files, config, row, out, setup):
     # this item's add did not end well compares with the first add's "before", because a
     # problem that add left is not one that was there before it.
     earlier = last_report(config)
+    # Whose add left each step failing, kept while the step fails: a card that shares the
+    # step (Movies and Music's "Also find and download", the media step) is not blamed for
+    # another item's failure (collect.rs add_state).
+    row['failed_by'] = earlier.get('failed_by', {})
     earlier = earlier.get('earlier') or {} if earlier.get('status') == 'refused' else earlier
+    records = upgrade.step_records(config)
     if (
         earlier.get('item') == item
         and earlier.get('status') in ('fail', 'needs_you', 'running')
@@ -588,7 +596,6 @@ def added(item, choice, files, config, row, out, setup):
     else:
         # Only the steps outcome() forgives when they are as they were: the connecting
         # ones and the logins. The collector's last_add forgives the same ones by this.
-        records = upgrade.step_records(config)
         kept = [s for s in row['steps'] if s in records and (s in connecting(item) or s == 'accounts')]
         row['before'] = {s: {k: records[s].get(k) for k in ('status', 'reason')} for s in kept}
     write_report(config, row)
@@ -606,8 +613,15 @@ def added(item, choice, files, config, row, out, setup):
         stopped = ['Setup ran for more than six hours and was stopped. Try again carries on where it stopped.']
     except (OSError, subprocess.SubprocessError) as exc:
         ran = f'it could not start ({exc})'
-    status, said, links = outcome(item, plan, upgrade.step_records(config), read_settings(settings), ran, row['before'])
+    after = upgrade.step_records(config)
+    status, said, links = outcome(item, plan, after, read_settings(settings), ran, row['before'])
     row.update(status=status, said=stopped + said, links=links)
+    unwell = ('failed', 'blocked', 'running')
+    failing = {s for s, r in after.items() if r.get('status') in unwell}
+    owners = {s: who for s, who in row['failed_by'].items() if s in failing}
+    # A step this add left failing is its own; one that failed before it keeps its owner.
+    fresh = [s for s in row['steps'] if s in failing and records.get(s, {}).get('status') not in unwell]
+    row['failed_by'] = owners | dict.fromkeys(fresh, item)
 
 
 def instance_of(item, choice):
