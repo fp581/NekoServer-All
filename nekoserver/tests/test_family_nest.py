@@ -200,6 +200,25 @@ class RestorePointTests(unittest.TestCase):
             self.assertNotIn(family_nest.TICK_TIMER, [word for command in commands[:-1] for word in command])
             self.assertEqual(commands[-1], ['systemctl', 'enable', '--now', family_nest.TICK_TIMER])
 
+    def test_setup_stopped_with_its_restore_unfinished_keeps_the_timer_on(self):
+        """The nest's side (mounts, tidy-up, its backup service) runs from the timer, so setup
+        stopped part-way still enables it; this home's backups wait (client.rs tick)."""
+        with tempfile.TemporaryDirectory() as folder:
+            folder = self.paired_folder(folder)
+            config = {'data_mount': str(folder), 'family_nest': {'restore_offered': False}}
+            ctx = SimpleNamespace(log=mock.Mock(), config=config, apply=True)
+            runs = []
+
+            def stopped(*_):
+                runs.append(family_nest.subprocess.run)
+                (folder / 'client' / family_nest.ORIGINAL_RESTORE).write_text('{}')
+                raise KeyboardInterrupt
+
+            with self.assertRaises(KeyboardInterrupt):
+                self.setup_run(ctx, folder, offer_restore=mock.Mock(side_effect=stopped))
+            commands = [call.args[0] for call in runs[0].call_args_list]
+            self.assertEqual(commands[-1], ['systemctl', 'enable', '--now', family_nest.TICK_TIMER])
+
     def test_a_restore_that_left_folders_out_is_said_as_restored_in_part(self):
         said = []
         ctx = SimpleNamespace(log=said.append, config={})

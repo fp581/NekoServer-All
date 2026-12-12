@@ -504,6 +504,19 @@ fn paired_with(place: &Place, text: &str) -> Result<()> {
     }
     let invite = Invite::from_text(text)?;
     let same_slot = client::paired(place).is_some_and(|now| now.same_slot(&invite));
+    // Two pairings with one slot would show two copies where there is one.
+    if let Some(other) = place
+        .nests()
+        .iter()
+        .filter(|id| **id != place.nest)
+        .filter_map(|id| client::paired(&place.for_nest(id)))
+        .find(|other| other.same_slot(&invite))
+    {
+        return Err(Error::new(&format!(
+            "This invite is the one of {}, which this server backs up to already. Ask another family member for their nest's invite",
+            other.from
+        )));
+    }
     // A backup at work would write the old nest's results over the new pairing's clean
     // state; one waiting to try again goes to the new nest instead, or ends when its nest
     // was forgotten during the wait (client.rs try_again).
@@ -1031,6 +1044,23 @@ mod tests {
         paired_with(&p, &invite).unwrap();
         assert!(p.client_file("kit.json").exists());
         assert_eq!(read(&p.client_file("status.json"))["last_success"]["at"], 5);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_invite_of_a_nest_already_paired_is_not_paired_as_one_more() {
+        let root = std::env::temp_dir().join(format!("neko-pair-twice-{}", std::process::id()));
+        let first = place(&root);
+        std::fs::create_dir_all(first.client()).unwrap();
+        let invite = crate::nest::invite::tests::sample().to_text();
+        paired_with(&first, &invite).unwrap();
+        let second = first.for_nest("n2");
+        std::fs::create_dir_all(second.client()).unwrap();
+        let refused = paired_with(&second, &invite).unwrap_err().to_string();
+        assert!(refused.contains("backs up to already"), "{refused}");
+        assert!(!second.pairing_file().exists());
+        // The same nest's invite pasted again is kept as it was.
+        paired_with(&first, &invite).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
     }
 

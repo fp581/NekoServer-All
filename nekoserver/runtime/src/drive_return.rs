@@ -208,6 +208,18 @@ fn mount_again(path: &str, uuid: &str, fstype: &str) -> Result<()> {
 
 pub fn run(a: &Args) -> Result<()> {
     common::require_root()?;
+    // A Drives page job, a drive move, a drive check or an upgrade (the operation lock's
+    // holders) stops and starts the drives and the apps itself, and may change the
+    // settings: a drive mounted or an app started in its middle would write where it
+    // copies or checks. Waited for before anything, the settings read included.
+    let mut told = false;
+    while common::operation_elsewhere(Path::new(*common::OPERATION_LOCK)) {
+        if !told {
+            println!("Drive return: a Drives page job, a drive move, a drive check or an upgrade is at work and starts the apps itself; waiting for it to finish");
+            told = true;
+        }
+        thread::sleep(Duration::from_secs(10));
+    }
     let cfgpath = a.path("config")?;
     let cfg = common::json(&cfgpath, 64000);
     let mut drives: Vec<(PathBuf, String, String)> = vec![];
@@ -845,6 +857,16 @@ mod tests {
         let resumed = body.find("finish_interrupted_jobs(installed").unwrap();
         assert!(taken < started && started < released && released < resumed);
     }
+    /// A Drives page job, a drive move or a drive check is waited for before a drive is
+    /// mounted or an app started, and before the settings it may change are read. The NAS
+    /// check does not wait: the recovery menu's drive check starts it, holding the lock.
+    #[test]
+    fn nothing_is_mounted_or_started_while_a_drives_job_is_at_work() {
+        let source = include_str!("drive_return.rs");
+        let run = &source[source.find("pub fn run(").unwrap()..];
+        assert!(run.find("operation_elsewhere(").unwrap() < run.find("common::json(").unwrap());
+    }
+
     /// With the Music group's drive away, Docker cannot start Navidrome and Lidarr (their
     /// folders there are missing, and never made in its place). Once the drive is back,
     /// exactly those are started; never one stopped on purpose.
