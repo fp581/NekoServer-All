@@ -545,11 +545,12 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
     wanted = questions.yes_no('nest_restore', prompt)
     if not wanted:
         mark_restore_offered(ctx)
-        # An earlier restore that did not finish is not asked about again either. One at
-        # work (from the dashboard's Family Nest page) keeps its result, which its card shows.
+        # Setup's earlier restore that did not finish is not asked about again either. One
+        # at work (from the dashboard's Family Nest page) keeps its result, which its card shows.
+        client = nest_folder(ctx.config) / 'client'
+        (client / 'restore-original.json').unlink(missing_ok=True)
         if not restore_running():
-            for name in ('restore.json', 'restore-original.json'):
-                (nest_folder(ctx.config) / 'client' / name).unlink(missing_ok=True)
+            (client / 'restore.json').unlink(missing_ok=True)
         return
     folder = nest_folder(ctx.config)
     # Setup's restore into the folders' own places started and did not finish (the job keeps

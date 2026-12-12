@@ -267,11 +267,14 @@ class RestorePointTests(unittest.TestCase):
 
     def test_no_to_the_restore_keeps_the_result_of_a_restore_at_work(self):
         """A restore from the dashboard's Family Nest page runs while setup asks: a "no"
-        leaves its result, so its card still shows it and a second Restore is refused."""
+        leaves its result, so its card still shows it and a second Restore is refused. The
+        mark of setup's own earlier restore goes, so the next run does not take the
+        dashboard's restore for a cut-off one of setup's."""
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
             (folder / 'client').mkdir()
             (folder / 'client' / 'restore.json').write_text('{"state": "running"}')
+            (folder / 'client' / 'restore-original.json').write_text('{}')
             ctx = SimpleNamespace(log=mock.Mock(), config={'family_nest': {'restore_offered': False}})
             with (
                 mock.patch.object(family_nest, 'nest_folder', return_value=folder),
@@ -281,6 +284,7 @@ class RestorePointTests(unittest.TestCase):
             ):
                 family_nest.offer_restore(ctx, '/bin/runtime')
             self.assertTrue((folder / 'client' / 'restore.json').exists())
+            self.assertFalse(family_nest.unfinished_restore(folder))
 
     def test_a_retried_restore_reuses_the_pairing_and_stops_setup_while_the_nest_is_away(self):
         import json
