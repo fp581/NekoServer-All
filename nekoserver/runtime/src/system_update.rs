@@ -340,16 +340,17 @@ const NEST_WAIT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 /// Seconds the job waits, holding its lock, for the restart it started to stop it.
 const RESTART_WAIT: u64 = 10 * 60;
 
-/// Whether the update time chosen (maintenance "time") leaves an hour of the night. An
-/// update time late in the night (setup allows one up to its end) never does: such a
-/// night only needs to last. It is the time chosen that counts, not when the job starts,
+/// Whether the update time chosen (maintenance "time") leaves an hour of the night after
+/// an hour for the night's own work (the app updates, the wait for their lock). An update
+/// time later in the night (setup allows one up to its end) does not: such a night only
+/// needs to last, or the install could never start. It is the time chosen that counts, not when the job starts,
 /// so a long night's work never lets an install begin at the very end.
 fn hour_left(cfg: &Value) -> bool {
     let time = cfg["maintenance"]["time"].as_str().unwrap_or("02:30");
     let end = cfg["maintenance"]["night_end_hour"].as_i64().unwrap_or(6);
     time.split_once(':')
         .and_then(|(h, m)| Some(h.parse::<i64>().ok()? * 3600 + m.parse::<i64>().ok()? * 60))
-        .is_some_and(|at| at + NIGHT_LEFT <= end * 3600)
+        .is_some_and(|at| at + 2 * NIGHT_LEFT <= end * 3600)
 }
 
 pub fn run(a: &Args) -> Result<()> {
@@ -1112,7 +1113,7 @@ mod tests {
         // on when the update time itself leaves less than an hour.
         // Counted from the update time chosen, not from when the job starts.
         let at = |time: &str| hour_left(&json!({"maintenance": {"time": time}}));
-        assert!(at("02:30") && at("05:00") && !at("05:01") && !at("05:30"));
+        assert!(at("02:30") && at("04:00") && !at("04:01") && !at("05:00"));
         assert!(!hour_left(
             &json!({"maintenance": {"time": "04:30", "night_end_hour": 5}})
         ));
