@@ -879,6 +879,19 @@ const RESTART_LATER: &str = "the computer needs a restart to finish them, but it
 /// needed.
 const RESTART_STILL: &str = "the computer still needs a restart to finish earlier updates. Restart it when nobody is using the server (the System tab on the Updates page says it is needed)";
 
+/// Whether a line of a system updates report asks for the restart (RESTART_LATER,
+/// RESTART_STILL, or one restart_scheduled could not schedule): a start of the computer
+/// since has done it.
+pub(crate) fn asks_restart(line: &str) -> bool {
+    [
+        "the computer needs a restart",
+        "the computer still needs a restart",
+        "the restart could not be scheduled:",
+    ]
+    .iter()
+    .any(|start| line.starts_with(start))
+}
+
 /// The `partial` lines of a night that installs nothing, with RESTART_STILL while the
 /// restart an earlier run left for later is still needed: said until it happens.
 fn restart_still(partial: Option<Value>, family: Option<&str>) -> Option<Value> {
@@ -1542,6 +1555,16 @@ mod tests {
         assert!(baseline < run.find("installing the system updates").unwrap());
     }
 
+    #[test]
+    fn every_line_that_asks_for_the_restart_is_known_as_one() {
+        let unscheduled = restart_scheduled(1, "Access denied").unwrap_err();
+        for line in [RESTART_LATER, RESTART_STILL, &unscheduled] {
+            assert!(asks_restart(line), "{line}");
+        }
+        assert!(!asks_restart(
+            "Not running again after the system updates: jellyfin"
+        ));
+    }
     #[test]
     fn a_restart_still_needed_is_said_when_nothing_is_installed() {
         let source = include_str!("system_update.rs");
