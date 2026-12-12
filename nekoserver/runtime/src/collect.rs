@@ -4529,9 +4529,12 @@ fn add_state(
     if let Some(why) = item["not_here"].as_str() {
         return ("not_here", Some(chars(why, 400)));
     }
-    if let Some((_, state, reason)) = last.filter(|(id, ..)| item["id"] == id.as_str()) {
+    if let Some((_, state, reason, _)) = last.filter(|(id, ..)| item["id"] == id.as_str()) {
         return (state, reason.clone());
     }
+    // The last add of another item failed in a step this item shares (Movies and Music's
+    // "Also find and download" are all the media step): that failure is the other item's.
+    let others_failure = last.is_some_and(|(.., steps)| steps.contains(&item["step"]));
     let record = &states[text(&item["step"])];
     let status = text(&record["status"]);
     let reason = record["reason"].as_str().map(|r| chars(r, 400));
@@ -4546,7 +4549,7 @@ fn add_state(
         let here = if apps.is_empty() {
             matches!(status, "success" | "needs_setup")
         } else {
-            !matches!(status, "failed" | "blocked" | "running")
+            (others_failure || !matches!(status, "failed" | "blocked" | "running"))
                 && apps.iter().all(|app| set_up(data, text(app)))
         };
         return match (here, status) {
@@ -4565,9 +4568,9 @@ fn add_state(
         _ => ("terminal", None),
     }
 }
-type LastAdd = (String, &'static str, Option<String>);
+type LastAdd = (String, &'static str, Option<String>, Vec<Value>);
 /// How the last add ended, when it did not end well: (its item, the state its card shows,
-/// the first thing it said). A failed add shows "unfinished" and one that waits for you
+/// the first thing it said, its own steps). A failed add shows "unfinished" and one that waits for you
 /// "needs_you", whatever the files say (an app's Compose file is there before Docker starts
 /// it). It holds until a later add replaces the report, or setup runs again (its state file,
 /// `setup_ran`, is newer than the add's end) and leaves every one of the item's own steps
@@ -4635,6 +4638,7 @@ fn last_add(
         text(&report["item"]).to_string(),
         state,
         said.map(|s| chars(s, 400)),
+        report["steps"].as_array().cloned().unwrap_or_default(),
     ))
 }
 /// Whether setup was cut off in a step of the add's plan: one still left "running" in
@@ -4965,6 +4969,13 @@ mod add_apps_tests {
         .unwrap();
         assert_eq!(shown(0)["state"], "unfinished");
         assert_eq!(shown(0)["reason"], "Docker did not start it");
+        // The same failure from a failed add of another item of the media step (Music's
+        // "Also find and download") is that item's: this one, set up long ago, stays.
+        let other = json!({"format": "neko-add-v1", "item": "music_downloads", "status": "fail",
+            "finished_at": setup_ran + 5.0, "steps": ["media"], "said": ["Lidarr did not download"]});
+        fs::write(data.join("reports/jobs/add.json"), other.to_string()).unwrap();
+        assert_eq!(shown(0)["state"], "installed");
+        fs::remove_file(data.join("reports/jobs/add.json")).unwrap();
         // A step a power cut stopped part-way stays "running": not finished either.
         fs::write(&state_file, r#"{"media": {"status": "running"}}"#).unwrap();
         assert_eq!(shown(0)["state"], "unfinished");
