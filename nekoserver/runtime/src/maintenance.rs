@@ -5843,7 +5843,15 @@ fn install_due(
                         false => "nothing was changed".to_string(),
                         true => format!("undone, {app} runs its previous version"),
                     };
-                    failed.push(format!("{app} {version}: {failure}; {after} and the update is tried again next week"));
+                    // A version you chose that fails is not chosen again every week:
+                    // later nights install the newest settled version instead.
+                    let next = if found["approved"] == true {
+                        crate::updates::unchoose(data, &app, &sig)?;
+                        "your choice of this version is dropped, so the update nights go back to the newest settled version"
+                    } else {
+                        "the update is tried again next week"
+                    };
+                    failed.push(format!("{app} {version}: {failure}; {after} and {next}"));
                 }
             }
         }
