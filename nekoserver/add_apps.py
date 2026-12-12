@@ -220,7 +220,7 @@ def tv_not_here(config):
     wanted = tv.wanted_packages(config.get('tv', {}), tv.graphics(), bool(tv.browser()), flatpak=bool(flatpak))
     missing = [p for p in wanted if not family.installed(p)]
     try:
-        unoffered = [p for p in missing if not family.available(p) or (p == 'steam' and not tv.steam_ready(family))]
+        unoffered = tv.unoffered(family, missing)
     except (OSError, RuntimeError):
         unoffered = []  # the package lists could not be read: the TV step says what is missing
     # Flatpak Steam runs without steam-devices: the step leaves it out when it is not offered.

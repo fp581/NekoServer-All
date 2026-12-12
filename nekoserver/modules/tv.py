@@ -420,6 +420,12 @@ def steam_ready(family):
     return family.name != 'debian' or 'i386' in family.foreign_architectures()
 
 
+def unoffered(family, packages):
+    """Those of `packages` the repositories switched on here do not offer, Steam among
+    them while they can't supply its 32-bit side (steam_ready)."""
+    return [p for p in packages if not family.available(p) or (p == 'steam' and not steam_ready(family))]
+
+
 def available():
     """TV setup can run on this PC: its Linux has Steam and the PC has a desktop. The
     same decision as the step itself (not_possible), so acceptance never asks for TV
@@ -641,7 +647,7 @@ def packages_installed(ctx, family, packages, flatpak):
     what to switch on when the repositories here do not offer them
     (nothing is changed then). Flatpak Steam runs without steam-devices."""
     missing = [p for p in packages if not family.installed(p)]
-    unavailable = [p for p in missing if not family.available(p) or (p == 'steam' and not steam_ready(family))]
+    unavailable = unoffered(family, missing)
     if flatpak and 'steam-devices' in unavailable:
         # Flatpak Steam runs without it; only some controllers need its rules.
         ctx.log(
