@@ -5807,29 +5807,9 @@ fn install_due(
             }
             continue;
         };
-        if only.is_none() && !night(cfg) {
-            failed.push(format!(
-                "{app}: the night ended first; it is updated on the next update night"
-            ));
+        let Some(candidate) = ready_candidate(cfg, data, &app, &found, &work, only, &mut failed)?
+        else {
             continue;
-        }
-        let candidate = match load_candidate(cfg, data, &app, &found, &work) {
-            Ok(Some(c)) => Candidate {
-                anytime: only.is_some(),
-                ..c
-            },
-            Ok(None) => {
-                let said = forget_changed(data, &app)?;
-                // Update now installed nothing: not a success.
-                if only.is_some() {
-                    failed.push(said);
-                }
-                continue;
-            }
-            Err(e) => {
-                failed.push(format!("{app}: {e}"));
-                continue;
-            }
         };
         let (sig, version) = (candidate.sig.clone(), candidate.version.clone());
         println!(
@@ -5868,13 +5848,7 @@ fn install_due(
                     break;
                 }
                 tidy_after_failure(cfg);
-                // Nothing was installed: its snapshot goes, so the Updates page never lists
-                // it as an update that was undone.
-                if !installed && !rolled_back(phase) {
-                    if let Some(snapshot) = journal["snapshot"].as_str() {
-                        let _ = fs::remove_dir_all(snapshot);
-                    }
-                }
+                drop_unused_snapshot(&journal, installed, phase);
                 if installed {
                     crate::updates::installed(data, &app, &sig)?;
                     done.push(format!("{app} {version}"));
@@ -5891,6 +5865,53 @@ fn install_due(
         }
     }
     night_outcome(&done, &failed)
+}
+/// The update of `app` to `found`, ready to install. None, with why added to `failed`,
+/// when the night has ended, when setup changed the app since the check (the version is
+/// forgotten, and said only for Update now) or when it could not be read. `only`: "Update
+/// now", which runs at any hour.
+fn ready_candidate(
+    cfg: &Value,
+    data: &Path,
+    app: &str,
+    found: &Value,
+    work: &Path,
+    only: Option<(&str, &str)>,
+    failed: &mut Vec<String>,
+) -> Result<Option<Candidate>> {
+    if only.is_none() && !night(cfg) {
+        failed.push(format!(
+            "{app}: the night ended first; it is updated on the next update night"
+        ));
+        return Ok(None);
+    }
+    match load_candidate(cfg, data, app, found, work) {
+        Ok(Some(c)) => Ok(Some(Candidate {
+            anytime: only.is_some(),
+            ..c
+        })),
+        Ok(None) => {
+            let said = forget_changed(data, app)?;
+            // Update now installed nothing: not a success.
+            if only.is_some() {
+                failed.push(said);
+            }
+            Ok(None)
+        }
+        Err(e) => {
+            failed.push(format!("{app}: {e}"));
+            Ok(None)
+        }
+    }
+}
+/// A failed update that installed nothing: its snapshot goes, so the Updates page never
+/// lists it as an update that was undone.
+fn drop_unused_snapshot(journal: &Value, installed: bool, phase: Option<&str>) {
+    if !installed && !rolled_back(phase) {
+        if let Some(snapshot) = journal["snapshot"].as_str() {
+            let _ = fs::remove_dir_all(snapshot);
+        }
+    }
 }
 /// The version of `app` to install: exactly the one chosen with Update now (`only`), else
 /// the one due tonight. None when none is waiting with its downloaded settings.
@@ -7097,11 +7118,15 @@ pub(crate) mod tests {
         assert!(deferred < due.find("undone, {app} runs its previous version").unwrap());
         // Nor is that of any other update that installed nothing.
         let gone = due
-            .find(
-                "if !installed && !rolled_back(phase) {\n                    if let Some(snapshot)",
-            )
+            .find("drop_unused_snapshot(&journal, installed, phase);")
             .unwrap();
-        assert!(gone < deferred && due[gone..deferred].contains("fs::remove_dir_all(snapshot)"));
+        assert!(gone < deferred);
+        let drop = &source[source.find("fn drop_unused_snapshot(").unwrap()..];
+        let drop = &drop[..drop.find("\n}\n").unwrap()];
+        assert!(
+            drop.contains("if !installed && !rolled_back(phase) {\n        if let Some(snapshot)")
+        );
+        assert!(drop.contains("fs::remove_dir_all(snapshot)"));
         // One that stopped before its install (no journal yet, or while the app was being
         // stopped) changed nothing, and says so.
         assert!(due.contains("let after = match rolled_back(phase) {"));
