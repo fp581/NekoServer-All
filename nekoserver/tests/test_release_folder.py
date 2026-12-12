@@ -197,6 +197,9 @@ class InstallScriptTests(unittest.TestCase):
         self.assertIn('[[ -t 0 && -z "${NEKOSERVER_KEEP_SYSTEM:-}${NEKOSERVER_RELEASE_CHECKED:-}" ]]', script)
         self.assertIn('NEKOSERVER_RELEASE_CHECKED=1 exec bash "$ROOT/install.sh" "$@"', script)
         self.assertEqual(release_folder.UPDATED, 10)
+        # Nobody answered: setup stops there.
+        self.assertIn('if ((code == 11)); then\n      exit 0', script)
+        self.assertEqual(release_folder.UNANSWERED, 11)
 
     def test_the_same_list_as_the_dashboard(self):
         rust = (ROOT / 'runtime/src/updates.rs').read_text()
