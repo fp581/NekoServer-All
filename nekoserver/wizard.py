@@ -1748,6 +1748,7 @@ def run(execute, default_state, prompt=input, output=print, root=ROOT, config=No
     straight = goes_straight_on(found, choice)
     if straight:
         output('Going on with what was left: ' + ', '.join(title(step) for step in found.get('waiting') or []) + '.')
+    go = False
     try:
         try:
             with setup_progress.waiting_at_most_an_hour(output):
@@ -1790,8 +1791,8 @@ def run(execute, default_state, prompt=input, output=print, root=ROOT, config=No
             window.stop()
         setup_progress.disable()
         setup_stages.end()
-    if created and not go:
-        # Stopped before the approval: the next run copies the settings again, with what
-        # the dashboard changed meanwhile, instead of this unapproved copy.
-        path.unlink(missing_ok=True)
+        if created and not go:
+            # Stopped before the approval, a hung-up terminal too: the next run copies the
+            # settings again, with what the dashboard changed meanwhile, not this copy.
+            path.unlink(missing_ok=True)
     return exit_code
