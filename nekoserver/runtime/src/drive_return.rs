@@ -208,18 +208,20 @@ fn mount_again(path: &str, uuid: &str, fstype: &str) -> Result<()> {
 
 pub fn run(a: &Args) -> Result<()> {
     common::require_root()?;
-    // A Drives page job, a drive move (drives_job) or setup (the
-    // recovery menu's drive check, an Add, an upgrade) holding the operation lock stops and
-    // starts the drives and the apps itself, and may change the settings: a drive mounted
-    // or an app started in its middle would write where it copies or checks. Waited for
-    // before anything, the settings read included. The lock's other holder, a copy on the
-    // Media folders page that can take hours, never touches the drives: no wait for it.
+    // An upgrade, a Drives page job, a drive move (each keeps its journal while at work) or
+    // setup (the recovery menu's drive check, an Add) holding the operation lock stops and
+    // starts the drives and the apps itself, and may change the settings: a drive mounted,
+    // an app started or a job's recovery service run in its middle would write where it
+    // copies or checks. An upgrade holds the lock outside setup too (its download, its
+    // check, its way back). Waited for before anything, the settings read included. The
+    // lock's other holder, a copy on the Media folders page that can take hours, never
+    // touches the drives: no wait for it.
     let mut told = false;
     while common::operation_elsewhere(Path::new(*common::OPERATION_LOCK))
-        && (drives_job().is_some() || common::setup_running())
+        && (apps::unfinished_job(&apps::journals()[4..]).is_some() || common::setup_running())
     {
         if !told {
-            println!("Drive return: a Drives page job, a drive move or setup (a drive check, an Add or an upgrade) is at work and starts the apps itself; waiting for it to finish");
+            println!("Drive return: an upgrade, a Drives page job, a drive move or setup (a drive check or an Add) is at work and starts the apps itself; waiting for it to finish");
             told = true;
         }
         thread::sleep(Duration::from_secs(10));
@@ -884,7 +886,10 @@ mod tests {
         // Only those: a copy on the Media folders page holds the same lock for hours.
         let wait = &run[run.find("while common::operation_elsewhere(").unwrap()..];
         let wait = &wait[..wait.find('{').unwrap()];
-        assert!(wait.contains("drives_job().is_some() || common::setup_running()"));
+        // An upgrade's journal (index 4) too: it holds the lock outside setup as well.
+        assert!(wait.contains(
+            "apps::unfinished_job(&apps::journals()[4..]).is_some() || common::setup_running()"
+        ));
     }
 
     /// A Drives page job or a drive move stopped part-way keeps the apps stopped once its
