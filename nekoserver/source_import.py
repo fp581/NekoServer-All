@@ -563,17 +563,21 @@ def planned_copies(
     `known`: the names (relative to the source) of the files copied by earlier imports,
     which are not copied again while their show, movie or artist folder is still in the
     library, even when Sonarr, Radarr or Lidarr renamed, replaced or deleted them there
-    since (still_in_library). With that folder gone (a new library drive), they are copied
-    again. Each file listed now is added to it."""
+    since. With that folder gone (a new library drive), they are copied again. A file lying
+    loose in the source has the library folder itself as its folder: its copy counts as
+    still there while any file or folder of this source's earlier copies is (another
+    source's files in a new library folder do not count). Each file listed now is added to it."""
     found = listed_files(folder, unfinished_files(folder, downloading, leftovers))
     entries, first, stable = [], {}, {}
     known = set() if known is None else known
+    kept = any((target / Path(name).parts[0]).exists() for name in known)
     for found_path, _ in sorted(found):
         current = safe_path(found_path)
         dest = safe_path(target / current.relative_to(folder))
         relative = current.relative_to(folder)
         name = shown_name(relative)
-        copied_before = name in known and still_in_library(target, relative)
+        home_kept = (target / relative.parts[0]).exists() if len(relative.parts) > 1 else kept
+        copied_before = name in known and home_kept
         known.add(name)
         # lstat: the file itself (strict_files found it a regular file, never a symlink).
         stat = current.lstat()
@@ -589,16 +593,6 @@ def planned_copies(
             first[same_file] = dest
         entries.append((current, dest, stat))
     return entries
-
-
-def still_in_library(target, relative):
-    """Whether the show, movie or artist folder of the source's file `relative` is still
-    in the library. A file lying loose in the source has the library folder itself as its
-    folder: there while it holds anything, as setup makes it again, empty, on a new
-    library drive."""
-    if len(relative.parts) > 1:
-        return (target / relative.parts[0]).exists()
-    return target.is_dir() and any(target.iterdir())
 
 
 def already_there(current, dest, folder, apply, conflicts, same_file, first):

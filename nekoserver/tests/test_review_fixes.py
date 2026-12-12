@@ -2474,6 +2474,25 @@ class ImportLayoutTests(unittest.TestCase):
         self.assertTrue((self.media / 'library/tv/Show B/e1.mkv').is_file())
         self.assertTrue((self.media / 'library/tv/Show A/Season 01/e1.mkv').is_file())
 
+    def test_a_second_folder_copied_again_into_a_new_library_brings_back_its_loose_files(self):
+        import source_import
+
+        other = Path(self.tmp.name) / 'other-tv'
+        other.mkdir()
+        (other / 'second.mkv').write_bytes(b'second')
+        second = {**self.entry, 'path': str(other)}
+        (self.source / 'first.mkv').write_bytes(b'first')
+        finished, files = {}, {}
+        for entry in (self.entry, second):
+            source_import.import_one(entry, self.media, True, (None, None), None, finished, files=files)
+        # A new library drive: the first folder is copied in again before the second.
+        shutil.rmtree(self.media / 'library/tv')
+        (self.media / 'library/tv').mkdir()
+        for entry in (self.entry, second):
+            source_import.import_one(entry, self.media, True, (None, None), None, finished, True, files=files)
+        self.assertTrue((self.media / 'library/tv/first.mkv').is_file())
+        self.assertTrue((self.media / 'library/tv/second.mkv').is_file())
+
     def test_moving_up_never_replaces_what_appeared_meanwhile(self):
         import neko_common
 
