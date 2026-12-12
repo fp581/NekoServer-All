@@ -13,10 +13,15 @@ install.sh then starts again with the new files.
 
   python3 release_folder.py
 
+  python3 release_folder.py server-newer
+
 Exit 0: go on with this folder. Exit 10: the folder now holds the newer release; run
 install.sh again. Exit 11: nobody answered for an hour; setup stops, as it would at its
 own next question. Nothing else here stops setup: no internet, GitHub not answering, a
-folder git cannot update are said in a line, and setup goes on with the files it has."""
+folder git cannot update are said in a line, and setup goes on with the files it has.
+With server-newer, exit 1 when the server already runs a newer release than this folder
+(the dashboard or an update night upgraded it): setup from here would put the older
+release back over it, so it stops and says where to get the newer one."""
 
 import json
 import os
@@ -27,8 +32,19 @@ import sys
 import urllib.request
 from pathlib import Path
 
+import install_state
 import setup_progress
-from neko_common import BUNDLE_MANIFEST, MY_SETTINGS, RELEASE_NUMBER, SHARED, VERSION, tag_rank
+from neko_common import (
+    BUNDLE_MANIFEST,
+    MY_SETTINGS,
+    RELEASE_NUMBER,
+    SHARED,
+    SYSTEMD_UNITS,
+    VERSION,
+    release_name,
+    release_rank,
+    tag_rank,
+)
 
 ROOT = Path(__file__).resolve().parent
 # The list the dashboard's daily check reads (runtime/src/updates.rs RELEASES).
@@ -191,5 +207,26 @@ def check(root=ROOT, ask=input, opener=urllib.request.urlopen, run=subprocess.ru
     return UPDATED if brought_up_to_date(root, tag, run) else 0
 
 
+def server_newer(root=ROOT, units=SYSTEMD_UNITS):
+    """1 with the words said when the server runs a newer release than this folder holds
+    (the one most of its services name, install_state.installed_version), else 0. The copy
+    kept on the SSD is never refused: it finishes a way back to its release on purpose."""
+    if (root / BUNDLE_MANIFEST).is_file():
+        return 0
+    named = install_state.unit_versions(units)[1]
+    running = install_state.installed_version({'unit_versions': named, 'kept_versions': []})
+    if running is None or running <= release_rank(VERSION):
+        return 0
+    newer = release_name(running)
+    print(
+        f'This PC already runs NekoServer {newer}, and this folder holds the older {VERSION}: setup from here '
+        f'would put {VERSION} back. Get {newer} (git fetch --tags && git checkout v{newer} in this folder, or '
+        f'download it from {PAGE}) or use the copy kept on the app SSD (installer/releases/v{newer}), then run  '
+        'sudo bash install.sh  there.',
+        file=sys.stderr,
+    )
+    return 1
+
+
 if __name__ == '__main__':
-    sys.exit(check())
+    sys.exit(server_newer() if sys.argv[1:] == ['server-newer'] else check())
