@@ -259,10 +259,14 @@ def kept_release(config, folder):
     return path
 
 
+# The installer's record of its steps on the SSD, written (and synced) as each step starts.
+STEPS = 'installer/state/state.json'
+
+
 def step_records(config):
     """Each setup step's record on the SSD: {name: record}; {} when there is none to read."""
     try:
-        states = json.loads((ssd(config) / 'installer/state/state.json').read_text())
+        states = json.loads((ssd(config) / STEPS).read_text())
     except (OSError, ValueError, KeyError, RuntimeError):
         return {}
     return {name: s for name, s in states.items() if isinstance(s, dict)} if isinstance(states, dict) else {}
@@ -887,7 +891,7 @@ def show_hidden(home):
 
 
 def resume(settings, out=print, setup=run_setup, journal=JOURNAL):
-    """At boot: an upgrade that was cut off. One cut off while it downloaded changed
+    """At boot: an upgrade that was cut off. One cut off before its setup began changed
     nothing; one cut off while it set up or checked the new release is put back on the
     release it had (the new one may be half set up). It waits for the operation lock."""
     with hold_operation(OPERATION_LOCK, wait=True):
@@ -904,17 +908,25 @@ def resume_held(settings, out, setup, journal):
             out(f'The upgrade record {journal} is not readable; look at it, then remove it')
             return 2
         return 0
-    if saved.get('phase') == 'downloading':
+    phase = saved.get('phase')
+    config = None if phase == 'downloading' else json.loads(settings_path(settings).read_text())
+    # Cut off while install.sh still fetched or compiled the background program: no step
+    # was recorded since the record said "installing", so nothing was set up, as when it
+    # was cut off while it downloaded, and the older setup is not run again.
+    try:
+        began = phase != 'installing' or (ssd(config) / STEPS).stat().st_mtime >= float(saved.get('at'))
+    except (OSError, TypeError, ValueError, KeyError, RuntimeError):
+        began = True
+    if phase == 'downloading' or not began:
         journal.unlink(missing_ok=True)
         out(
-            f'The upgrade to {saved.get("to") or "a newer release"} was cut off while it downloaded; nothing had '
+            f'The upgrade to {saved.get("to") or "a newer release"} was cut off before its setup began; nothing had '
             f'changed and this server still runs {VERSION}. Start the upgrade again from the Updates page'
         )
         # 2, not 0: nothing was upgraded, so the report says "partial", not "pass", and the
         # dashboard never shows a cut-off upgrade as a success. Nothing changed either, so
         # the update night tries that release again.
         return 2
-    config = json.loads(settings_path(settings).read_text())
     if settled(config, out, journal, saved=saved):
         return 0
     previous = kept_release(config, saved.get('previous', ''))
