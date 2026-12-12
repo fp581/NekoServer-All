@@ -2466,8 +2466,9 @@ class ImportLayoutTests(unittest.TestCase):
         self.assertFalse((self.media / 'library/tv/Show B/e1.mkv').exists())
         self.assertFalse((self.media / 'library/tv/Show A/Season 01/e1.mkv').exists())
         self.assertFalse((self.media / 'library/tv/loose.mkv').exists())
-        # A new, empty library drive: everything is copied in again.
+        # A new, empty library drive (setup makes the library folder again): everything is copied in again.
         shutil.rmtree(self.media / 'library/tv')
+        (self.media / 'library/tv').mkdir()
         row = source_import.import_one(self.entry, self.media, True, (None, None), None, finished, True, files=files)
         self.assertTrue((self.media / 'library/tv/loose.mkv').is_file())
         self.assertTrue((self.media / 'library/tv/Show B/e1.mkv').is_file())
