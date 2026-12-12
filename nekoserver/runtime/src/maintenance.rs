@@ -6496,9 +6496,10 @@ pub(crate) mod tests {
         // The Upgrade button does not wait for it either.
         let control = include_str!("control.rs");
         let button = &control[control.find("fn start_upgrade(").unwrap()..];
+        let button = &button[..button.find("drive_missing(").unwrap()];
         assert!(
             button.find("journals[0] = Path::new(\"\")").unwrap()
-                < button.find("unfinished_job(").unwrap()
+                < button.find("blocking_job(&journals, None)").unwrap()
         );
         assert!(include_str!("apps.rs").contains("[\n        Path::new(*maintenance::JOURNAL),"));
     }

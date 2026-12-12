@@ -1926,10 +1926,11 @@ fn start_upgrade(config: &Path, tag: &str) -> Value {
         );
     }
     // An interrupted monthly update is left out: upgrade.py has the newer release finish it
-    // first, which is the way on when this release can't finish it.
+    // first, which is the way on when this release can't finish it. An app backup's record
+    // is said as for Update now (blocking_job), as no upgrade finishes it.
     let mut journals = apps::journals();
     journals[0] = Path::new("");
-    if let Some(job) = apps::unfinished_job(&journals) {
+    if let Some(job) = apps::blocking_job(&journals, None) {
         return refuse("E47", &format!("{job}. Try again after that."));
     }
     if let Some(drive) = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
@@ -1977,7 +1978,7 @@ fn start_add(config: &Path, request: &Value) -> Value {
     if let Some(why) = listed.and_then(|i| i["not_here"].as_str()) {
         return refuse("E42", &format!("It can't be added on this server: {why}"));
     }
-    if let Some(job) = apps::blocking_job() {
+    if let Some(job) = apps::blocking_job(&apps::journals(), None) {
         return refuse("E47", &format!("{job}. Try again after that."));
     }
     if let Some(drive) = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
@@ -2056,7 +2057,7 @@ fn start_update_job(config: &Path, op: &str, app: &str, sig: &str) -> Value {
         }
         format!("nekoserver-update-now@{app}:{sig}.service")
     };
-    if let Some(job) = apps::blocking_job() {
+    if let Some(job) = apps::blocking_job(&apps::journals(), None) {
         return refuse("E47", &format!("{job}. Try again after that."));
     }
     let started = common::probe(&["systemctl", "start", "--no-block", &unit], 30).0 == 0;
