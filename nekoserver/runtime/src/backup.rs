@@ -4398,7 +4398,8 @@ fn other_part(path: &Path, fstype: &str, found: &str, wanted: &str) -> String {
 }
 /// The keys of "locations" and "installed" ("photos", "immich"...) whose extra drives
 /// this job reads, set at its start by a job that reads only those (`reads_only`): another
-/// extra drive that is away (films on d3, unplugged) then does not stop it. Unset, as for
+/// extra drive that is away or failing (films on d3, unplugged) then does not stop it, but
+/// the one the backups are on always does (`reads`). Unset, as for
 /// every other job, each drive in use must be there.
 static READS_ONLY: std::sync::OnceLock<&[&str]> = std::sync::OnceLock::new();
 pub(crate) fn reads_only(needs: &'static [&'static str]) {
