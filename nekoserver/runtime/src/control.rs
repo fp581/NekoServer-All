@@ -1714,8 +1714,8 @@ fn start_recommended_sources(config: &Path, answer: &str) -> Value {
     if let Some(refused) = job_drive_missing(&common::json(config, 64000)) {
         return refused;
     }
-    // Only a job that keeps the apps stopped with no lock held (an upgrade, a drive move, a
-    // Drives change) refuses: the service itself waits for a backup or an app update.
+    // Only a job that can leave the apps stopped with no lock held (an upgrade, a drive
+    // move, a Drives change) refuses: a backup or an app update starts them again itself.
     if let Some(job) = apps::unfinished_job(&apps::journals()[4..]) {
         return refuse("E47", &format!("{job}. Try again after that."));
     }
@@ -1782,8 +1782,8 @@ fn start_streaming_key(config: &Path, key: &str) -> Value {
     if let Some(refused) = job_drive_missing(&cfg) {
         return refused;
     }
-    // Only a job that keeps the apps stopped with no lock held (an upgrade, a drive move, a
-    // Drives change) refuses: the service itself waits for a backup or an app update.
+    // Only a job that can leave the apps stopped with no lock held (an upgrade, a drive
+    // move, a Drives change) refuses: a backup or an app update starts them again itself.
     if let Some(job) = apps::unfinished_job(&apps::journals()[4..]) {
         return refuse("E47", &format!("{job}. Try again after that."));
     }
@@ -1827,8 +1827,8 @@ fn download_vpn(config: &Path, request: &Value) -> Value {
     if let Some(refused) = job_drive_missing(&cfg) {
         return refused;
     }
-    // Only a job that keeps the apps stopped with no lock held (an upgrade, a drive move, a
-    // Drives change) refuses: the service itself waits for a backup or an app update.
+    // Only a job that can leave the apps stopped with no lock held (an upgrade, a drive
+    // move, a Drives change) refuses: a backup or an app update starts them again itself.
     if let Some(job) = apps::unfinished_job(&apps::journals()[4..]) {
         return refuse("E47", &format!("{job}. Try again after that."));
     }
@@ -2629,8 +2629,8 @@ mod tests {
             // while a job left unfinished keeps the apps stopped (a Drives move, say).
             if button != "\"run_job\" => {" {
                 let waits = start.find("unfinished_job(").unwrap();
-                // These three wait in their service for a backup or an app update, so only
-                // the last three journals (upgrade, drive move, Drives change) refuse them.
+                // A backup or an app update does not refuse these three: only the last
+                // three journals (upgrade, drive move, Drives change) do.
                 let only_moves = "unfinished_job(&apps::journals()[4..])";
                 let moves = [
                     "fn start_recommended_sources(",
