@@ -302,17 +302,17 @@ pub fn grow(place: &Place, id: &str, quota_gb: u64) -> Result<String> {
             "The slot is not mounted. Restart the server, or check the media drive",
         ));
     }
-    let extra = (quota_gb - now_gb) * 1_000_000_000;
+    let image = image_of(place, id);
+    let extra = room_still_needed(&image, quota_gb)?;
     let (_, free) = common::room(&place.images)?;
     if free < extra + 2_000_000_000 {
         return Err(Error::new(&format!(
-            "The drive has {} free, not enough for {} GB more and some room to spare",
+            "The drive has {} free, not enough for {} more and some room to spare",
             super::size_words(free),
-            quota_gb - now_gb
+            super::size_words(extra)
         )));
     }
     common::stage("setting the slot's new room aside");
-    let image = image_of(place, id);
     let file = OpenOptions::new()
         .write(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
@@ -355,6 +355,12 @@ pub fn grow(place: &Place, id: &str, quota_gb: u64) -> Result<String> {
         Ok(())
     })?;
     Ok(id.to_string())
+}
+
+/// The bytes a slot's image still takes from the drive to hold `quota_gb`: a grow cut off
+/// after it made the image bigger (before slots.json says so) has set that room aside.
+fn room_still_needed(image: &Path, quota_gb: u64) -> Result<u64> {
+    Ok((quota_gb * 1_000_000_000).saturating_sub(fs::symlink_metadata(image)?.len()))
 }
 
 /// Remove the slot `id` and every backup in it: its login first (so nothing can reach
@@ -1041,6 +1047,15 @@ pub fn tick(place: &Place) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_grow_cut_off_after_the_image_grew_asks_only_for_the_room_still_needed() {
+        let image = std::env::temp_dir().join(format!("neko-grow-{}.img", std::process::id()));
+        fs::File::create(&image).unwrap().set_len(1_100_000_000).unwrap();
+        assert_eq!(room_still_needed(&image, 1).unwrap(), 0);
+        assert_eq!(room_still_needed(&image, 2).unwrap(), 900_000_000);
+        let _ = fs::remove_file(&image);
+    }
 
     #[test]
     fn a_slot_tidied_up_today_is_not_tidied_up_again() {
