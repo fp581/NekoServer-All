@@ -5707,15 +5707,19 @@ pub fn update_apps(a: &Args) -> Result<()> {
     // An app left broken keeps its journal, and the service's stop step tries its way
     // back now: an upgrade started beside it would be refused, and the security updates
     // wait for it (system_update::start), so both wait a week. An upgrade record still
-    // open (its way back failed) or a move left part-way (no_upgrade) starts no release
-    // either: upgrade.py would refuse it, so the night never says it upgrades tonight and
-    // the security updates never wait for an upgrade that never runs.
+    // open (its way back failed), a move left part-way (no_upgrade) or a Drives page
+    // change left part-way starts no release either: upgrade.py would refuse it, so the
+    // night never says it upgrades tonight and the security updates never wait for an
+    // upgrade that never runs.
     let security = crate::system_update::wanted(&cfg, crate::system_update::Kind::Security);
-    let release =
-        (only.is_none() && night(&cfg) && !Path::new(*JOURNAL).exists() && no_upgrade().is_ok())
-            .then(|| crate::updates::release_due(&cfg, &data, common::now()))
-            .flatten()
-            .filter(|tag| !(security && crate::updates::refused_since_system_updates(&data, tag)));
+    let release = (only.is_none()
+        && night(&cfg)
+        && !Path::new(*JOURNAL).exists()
+        && no_upgrade().is_ok()
+        && !crate::storage::JOURNAL.exists())
+    .then(|| crate::updates::release_due(&cfg, &data, common::now()))
+    .flatten()
+    .filter(|tag| !(security && crate::updates::refused_since_system_updates(&data, tag)));
     let system = only.is_none() && release.is_none() && security;
     if let Some(tag) = release.as_ref().filter(|_| security) {
         crate::system_update::not_started(
@@ -7213,14 +7217,16 @@ pub(crate) mod tests {
         let body = &source[source.find("let system = only.is_none()").unwrap()..];
         assert!(!body[..body.find(';').unwrap()].contains("result.is_ok()"));
         // Nor NekoServer's own release.
-        let release = &source[source
-            .find("let release =\n        (only.is_none()")
-            .unwrap()..];
+        let release = &source[source.find("let release = (only.is_none()\n").unwrap()..];
         assert!(!release[..release.find(';').unwrap()].contains("result.is_ok()"));
         // But not beside the way back of an app left broken (the stop step's resume).
         assert!(release[..release.find(';').unwrap()].contains("!Path::new(*JOURNAL).exists()"));
         // Nor beside an upgrade record or a move left part-way, which upgrade.py refuses.
         assert!(release[..release.find(';').unwrap()].contains("&& no_upgrade().is_ok()"));
+        // Nor beside a Drives page change left part-way, which upgrade.py refuses too.
+        assert!(
+            release[..release.find(';').unwrap()].contains("&& !crate::storage::JOURNAL.exists())")
+        );
         // Nor the system's own updates, whichever job starts them.
         let start = include_str!("system_update.rs");
         let start = &start[start.find("pub fn start(").unwrap()..];

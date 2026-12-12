@@ -116,6 +116,14 @@ show_stop_note() {
   fi
   rm -f -- "$stop_note"
 }
+# The build tools are needed only because the release's ready-made runtime could not be
+# downloaded (a short network problem, say), and the next run downloads it again. Said
+# last, so an upgrade from the dashboard is not taken as refused until a run in a
+# terminal (Arch's new packages, which the update night never tries again).
+no_build_tools() {
+  echo "The release's ready-made background program could not be downloaded, and the tools to build it could not be installed (above). The next run tries the download again." >&2
+  exit 1
+}
 # Where the system update downloads packages; its disk is checked before updating.
 system_path=/var/cache/pacman
 [[ -d "$system_path" ]] || system_path=/
@@ -330,7 +338,7 @@ if "$apply"; then
     fi
     if python3 "$ROOT/native_runtime.py" needs-build && ! python3 "$ROOT/native_runtime.py" take-release-build; then
       echo "Building this release's background program to finish the monthly update (needs the internet)."
-      python3 "$ROOT/host.py" toolchain
+      python3 "$ROOT/host.py" toolchain || no_build_tools
       NEKOSERVER_BUILD_AS_ROOT=1 python3 "$ROOT/runtime/build.py"
     fi
     # (set -e ends the script with its failure; the one setup start stays at the end.)
@@ -633,7 +641,7 @@ if "$apply" && ! "$recover" && python3 "$ROOT/native_runtime.py" needs-build &&
   # the first time and after each update: git keeps its sources, not the binary.
   echo "Building NekoServer's background program for this PC."
   echo 'Setup installs the build tools it needs, then compiles the runtime. This can take several minutes and needs internet access.'
-  python3 "$ROOT/host.py" toolchain
+  python3 "$ROOT/host.py" toolchain || no_build_tools
   builder=''
   if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]] && [[ "$(stat -c %U "$ROOT")" == "$SUDO_USER" ]]; then
     # The release folder is the person's own: built as them, with their cargo cache.
