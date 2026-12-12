@@ -4,7 +4,7 @@
 //! boot, when there is nothing to do): the dead mount is released, the drive mounted
 //! again and checked, and the services NekoServer keeps on its drives started again.
 use crate::{
-    backup,
+    apps, backup,
     common::{self, Error, Result},
     Args,
 };
@@ -208,14 +208,19 @@ fn mount_again(path: &str, uuid: &str, fstype: &str) -> Result<()> {
 
 pub fn run(a: &Args) -> Result<()> {
     common::require_root()?;
-    // A Drives page job, a drive move, a drive check or an upgrade (the operation lock's
-    // holders) stops and starts the drives and the apps itself, and may change the
-    // settings: a drive mounted or an app started in its middle would write where it
-    // copies or checks. Waited for before anything, the settings read included.
+    // A Drives page job, a drive move (each keeps its journal while at work) or setup (the
+    // recovery menu's drive check, an Add, an upgrade) holding the operation lock stops and
+    // starts the drives and the apps itself, and may change the settings: a drive mounted
+    // or an app started in its middle would write where it copies or checks. Waited for
+    // before anything, the settings read included. The lock's other holder, a copy on the
+    // Media folders page that can take hours, never touches the drives: no wait for it.
+    let moving = || apps::unfinished_job(&apps::journals()[5..]);
     let mut told = false;
-    while common::operation_elsewhere(Path::new(*common::OPERATION_LOCK)) {
+    while common::operation_elsewhere(Path::new(*common::OPERATION_LOCK))
+        && (moving().is_some() || common::setup_running())
+    {
         if !told {
-            println!("Drive return: a Drives page job, a drive move, a drive check or an upgrade is at work and starts the apps itself; waiting for it to finish");
+            println!("Drive return: a Drives page job, a drive move or setup (a drive check, an Add or an upgrade) is at work and starts the apps itself; waiting for it to finish");
             told = true;
         }
         thread::sleep(Duration::from_secs(10));
@@ -865,6 +870,11 @@ mod tests {
         let source = include_str!("drive_return.rs");
         let run = &source[source.find("pub fn run(").unwrap()..];
         assert!(run.find("operation_elsewhere(").unwrap() < run.find("common::json(").unwrap());
+        // Only those: a copy on the Media folders page holds the same lock for hours.
+        let wait = &run[run.find("while common::operation_elsewhere(").unwrap()..];
+        let wait = &wait[..wait.find('{').unwrap()];
+        assert!(wait.contains("moving().is_some() || common::setup_running()"));
+        assert!(run.find("let moving = || apps::unfinished_job(&apps::journals()[5..]);").is_some());
     }
 
     /// With the Music group's drive away, Docker cannot start Navidrome and Lidarr (their
