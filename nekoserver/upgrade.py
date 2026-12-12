@@ -24,6 +24,7 @@ it got, so a power cut at any point is put right at the next start):
    (kept on the SSD), so the server is back on the release it had."""
 
 import argparse
+import datetime as dt
 import errno
 import http.client
 import json
@@ -429,7 +430,7 @@ def setup_problem(setup, project, settings, account, log_file, failing=()):
 # or the end), which install.sh's own refusals never reach.
 FAILED_LINE = re.compile(r'^\[[^\]\n]*\] (FAILED .*)$', re.MULTILINE)
 FINISHED_LINE = re.compile(r'^\[[^\]\n]*\] Finished: ', re.MULTILINE)
-STARTED_LINE = re.compile(r'^\[[^\]\n]*\] (START |Finished: )', re.MULTILINE)
+STARTED_LINE = re.compile(r'^\[([^\]\n]*)\] (START |Finished: )', re.MULTILINE)
 # A setup that changed nothing: install.sh refused (a pending restart, the setup lock).
 REFUSED = 'its setup stopped before any step ran'
 
@@ -1038,9 +1039,35 @@ def settle_after_setup(config, out=print, journal=JOURNAL, check=None):
     if numbers(VERSION) >= numbers(str(saved['to'])):
         row.update(status='pass', last_success=row['finished_at'])
     else:
-        row.update(status='partial', missing=said[-1:], last_partial=row['finished_at'], last_success=None)
+        # A try cut off before its setup began installed nothing of it, so the update night
+        # still tries that release (updates.rs put_back).
+        row.update(
+            status='partial',
+            missing=said[-1:],
+            last_partial=row['finished_at'],
+            last_success=None,
+            nothing_changed=not setup_began(config, saved),
+        )
     keep_report(ssd(config) / REPORT, row)
     return True
+
+
+def setup_began(config, saved):
+    """After a person's setup run: whether the upgrade in the record `saved` got as far as
+    its setup's steps. One cut off while install.sh still fetched or compiled the
+    background program wrote no START line to the upgrade's log since the record said
+    "installing" (or no log at all), so nothing was set up. resume_held asks the steps'
+    state file instead, which the installer saves at once, but a person's setup has
+    rewritten it since; the log, which only the upgrade writes, still tells."""
+    if saved.get('phase') != 'installing':
+        return True
+    try:
+        log = upgrade_log(ssd(config) / UPGRADES, saved.get('to'))
+        said = log.read_text(errors='replace') if log.exists() else ''
+        since = int(float(saved['at']))
+        return any(dt.datetime.fromisoformat(stamp).timestamp() >= since for stamp, _ in STARTED_LINE.findall(said))
+    except (OSError, KeyError, TypeError, ValueError, RuntimeError):
+        return True
 
 
 # The upgrade's report, beside the other jobs' (the dashboard's "last upgrade" line and

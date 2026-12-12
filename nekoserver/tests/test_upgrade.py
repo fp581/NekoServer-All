@@ -3,6 +3,7 @@ is that release, runs its setup without questions and without a system update, c
 the result, and puts the previous release back when anything fails."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import datetime
 import io
 import json
 import os
@@ -1162,6 +1163,20 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(row['tag'], NEWER)  # the update night does not try it again
         self.assertEqual(row['missing'], [self.said[-1]])
         self.assertFalse(upgrade.settle_after_setup(config, self.said.append, self.journal))  # none left
+        # Cut off before its setup began, and set up again by hand on the release it had:
+        # nothing of it was installed, so the update night still tries it. Once a step had
+        # started (its START line in the upgrade's log), it does not.
+        upgrade.record('installing', self.journal, to=NEWER, previous=str(self.previous), before=['storage'])
+        with mock.patch.object(upgrade, 'keep_report') as kept:
+            self.assertTrue(upgrade.settle_after_setup(config, self.said.append, self.journal))
+        self.assertTrue(kept.call_args.args[1]['nothing_changed'])
+        at = upgrade.record('installing', self.journal, to=NEWER, previous=str(self.previous), before=['storage'])['at']
+        log = upgrade.upgrade_log(self.data / upgrade.UPGRADES, NEWER)
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text(f'[{datetime.datetime.fromtimestamp(at, datetime.UTC).isoformat()}] START storage\n')
+        with mock.patch.object(upgrade, 'keep_report') as kept:
+            self.assertTrue(upgrade.settle_after_setup(config, self.said.append, self.journal))
+        self.assertFalse(kept.call_args.args[1]['nothing_changed'])
         # Some other release than the two the record names: left for the resume service.
         older = self.data / 'installer/releases/v0.1.0'
         upgrade.record('failed', self.journal, to=NEWER, previous=str(older))
