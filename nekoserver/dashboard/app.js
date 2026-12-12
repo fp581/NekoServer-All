@@ -7754,25 +7754,10 @@ function systemUpdateRow(u) {
 function systemUpdatesNote(sys) {
   const weekly = sys?.security_weekly !== false,
     monthly = sys?.all_monthly !== false;
-  const rolling =
-    'This Linux updates only as a whole, so there are no security updates alone for the weekly update night.';
-  const installs = sys?.rolling
-    ? monthly
-      ? rolling +
-        ' NekoServer installs all system updates on the monthly night (the 1st), once that night’s own work went well, and only after a snapshot of the system disk that the boot menu can start (snapper with grub-btrfs and its grub-btrfsd service on, limine-snapper-sync and its service on, or openSUSE’s own). Without one, it leaves them for you.'
-      : rolling +
-        ' The monthly system updates are switched off in setup ("system_updates_monthly": false), so NekoServer does not install system updates. Update the system yourself.'
-    : sys?.centos
-      ? monthly
-        ? 'CentOS Stream publishes no security notices, so NekoServer installs all its system updates, security fixes included, on the monthly night (the 1st), once that night’s own work went well.'
-        : 'CentOS Stream publishes no security notices, so there are no security updates alone for the weekly update night, and the monthly system updates are switched off in setup ("system_updates_monthly": false). Update the system yourself.'
-      : weekly && monthly
-        ? 'NekoServer installs the security updates on the weekly update night and all system updates on the monthly night (the 1st), each once that night’s own work went well.'
-        : weekly
-          ? 'NekoServer installs the security updates on the weekly update night, once that night’s own work went well. The other system updates are switched off in setup ("system_updates_monthly": false): install those yourself.'
-          : monthly
-            ? 'NekoServer installs all system updates on the monthly night (the 1st), once that night’s own work went well. The weekly security updates are switched off in setup ("security_updates": false).'
-            : 'NekoServer does not install system updates: both are switched off in setup ("security_updates" and "system_updates_monthly": false). Update the system yourself.';
+  let installs;
+  if (sys?.rolling) installs = rollingUpdatesNote(monthly);
+  else if (sys?.centos) installs = centosUpdatesNote(monthly);
+  else installs = updateNightsNote(weekly, monthly);
   const recovery =
     sys?.rolling && monthly && sys?.boot_snapshots
       ? ' OS recovery backup: that snapshot, taken before each monthly system update. After a bad update, start the computer from it in the boot menu.'
@@ -7782,6 +7767,36 @@ function systemUpdatesNote(sys) {
     ' The app snapshots cannot undo a Linux, kernel or Docker upgrade, and a major distribution upgrade (a new Ubuntu release, say) is a separate job. Running  sudo bash install.sh  also installs what NekoServer needs: on Arch that updates the whole system.' +
     recovery
   );
+}
+/* What NekoServer installs of a Linux that updates only as a whole. */
+function rollingUpdatesNote(monthly) {
+  const rolling =
+    'This Linux updates only as a whole, so there are no security updates alone for the weekly update night.';
+  if (monthly)
+    return (
+      rolling +
+      ' NekoServer installs all system updates on the monthly night (the 1st), once that night’s own work went well, and only after a snapshot of the system disk that the boot menu can start (snapper with grub-btrfs and its grub-btrfsd service on, limine-snapper-sync and its service on, or openSUSE’s own). Without one, it leaves them for you.'
+    );
+  return (
+    rolling +
+    ' The monthly system updates are switched off in setup ("system_updates_monthly": false), so NekoServer does not install system updates. Update the system yourself.'
+  );
+}
+/* What NekoServer installs of CentOS Stream, which publishes no security notices. */
+function centosUpdatesNote(monthly) {
+  if (monthly)
+    return 'CentOS Stream publishes no security notices, so NekoServer installs all its system updates, security fixes included, on the monthly night (the 1st), once that night’s own work went well.';
+  return 'CentOS Stream publishes no security notices, so there are no security updates alone for the weekly update night, and the monthly system updates are switched off in setup ("system_updates_monthly": false). Update the system yourself.';
+}
+/* What NekoServer installs on the weekly and monthly update nights of any other Linux. */
+function updateNightsNote(weekly, monthly) {
+  if (weekly && monthly)
+    return 'NekoServer installs the security updates on the weekly update night and all system updates on the monthly night (the 1st), each once that night’s own work went well.';
+  if (weekly)
+    return 'NekoServer installs the security updates on the weekly update night, once that night’s own work went well. The other system updates are switched off in setup ("system_updates_monthly": false): install those yourself.';
+  if (monthly)
+    return 'NekoServer installs all system updates on the monthly night (the 1st), once that night’s own work went well. The weekly security updates are switched off in setup ("security_updates": false).';
+  return 'NekoServer does not install system updates: both are switched off in setup ("security_updates" and "system_updates_monthly": false). Update the system yourself.';
 }
 function systemTab(s) {
   const sys = s.system_updates;
