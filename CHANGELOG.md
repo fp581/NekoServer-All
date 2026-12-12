@@ -4,6 +4,39 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+### Bug hunt fixes, round 12
+
+#### Add apps and the dashboard
+- **The VPN switch, the TMDB key and the download sources work during backups and app updates**; they wait only for an upgrade, a drive move or a Drives page job.
+- Steam on your TV asks the repositories only on Arch; during the Immich or USB copy only the paused app's alert says it may be expected.
+- A failed shared step marks Not finished only the add that failed it.
+
+#### Setup, logins and media
+- **An hour with no answer ends setup cleanly** at the storage page, the newer-release question and every later question, and the setup window says why it stopped.
+- Connecting the apps goes on when only qBittorrent's or Seerr's login is not checked yet, and names the app left out; a Basic login the app never asked for is no longer counted as verified.
+- Copying a folder in again copies loose files into a new, empty library folder; a folder copy stays at work when systemd answers slowly.
+
+#### Download VPN
+- Setup restarts the VPN for a waiting WireGuard file even when another app fails.
+
+#### Upgrades
+- **A refused retry of a put-back release shows its own reason** and still keeps the release put back, also when the retry is cut off by a restart.
+
+#### Backups
+- **The weekly USB copy takes the app settings without the backups' lock**, from a set-aside copy of the newest nightly backup, so a hung USB drive or share no longer holds up the nightly backups.
+
+#### Monthly check and system updates
+- **A chosen app version refused before anything changed stays chosen**; only a version installed and undone is dropped.
+- The monthly system updates have their own row on the Backups page, and are recorded as not installed when the monthly check does not pass; the security updates are recorded as not installed on a night that upgrades NekoServer.
+
+#### Family Nest
+- **A family member is not changed while their app cannot list its libraries**, and the form keeps their libraries ticked while the app is silent.
+- A restore whose cut-off folder's drive is gone restores the other folders; the nest's timer stays on when setup stops during its restore.
+- A family slot that is not mounted raises an alert; a slot can be made bigger after a grow was cut off; an invite to a nest this server already backs up to is refused.
+
+#### Drives and recovery
+- Drive return waits for a Drives job, a move or a drive check before starting the apps; giving up a move names the apps that did not start again.
+
 ## v2.0.0-rc.9
 
 Three more rounds of bug hunting through the code (rounds 9 to 11), and three problems found by the owner's review: about 130 more real problems fixed, each with a test and checked again by a second review. No new features.
