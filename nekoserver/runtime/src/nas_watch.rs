@@ -265,6 +265,12 @@ pub fn run(a: &crate::Args) -> Result<()> {
                 println!("NAS watch: the drives take writes again; setup is running and starts the apps itself");
                 return Ok(());
             }
+            // Never in the middle of an upgrade: the apps' start runs its resume service,
+            // which would write over its report. Held, and tried again in a minute.
+            if drive_return::upgrade_at_work() {
+                println!("NAS watch: the drives take writes again; the apps stay held while an upgrade is at work");
+                return Ok(());
+            }
             let data = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))?;
             let media = common::mount_path(cfg["media_mount"].as_str().unwrap_or(""))?;
             // The right drives first: until they are, the apps stay held (tried again in a
@@ -503,6 +509,8 @@ mod tests {
         // return.
         let before = &resume[..started];
         assert!(before.contains("crate::backup::guard_present(&cfgpath, &data, &media)?;"));
+        // Nor in the middle of an upgrade, as at a drive's return.
+        assert!(before.contains("if drive_return::upgrade_at_work() {"));
         assert!(!before.contains(concat!("crate::backup::guard(", "&cfgpath")));
     }
     #[test]
