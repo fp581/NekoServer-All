@@ -106,6 +106,9 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **A Btrfs mirror replacement never stops the apps or holds back their start**; a copy it cannot follow lets go and names the balance to run.
 - A backup started once setup's restore finishes runs at once and keeps its own words on the card; Immich and Nextcloud installs find the release when GitHub limits its API.
 
+#### Found by the review of round 17's own changes
+- The answer to the new recommended download sources waits again for a Jellyfin update left to be undone: it also gives the sources to streaming in Jellyfin.
+
 ## v2.0.0-rc.10
 
 Three more rounds of bug hunting through the code (rounds 12 to 14): about 95 more real problems fixed, each with a test and checked again by a second review. The upgrade from 1.2.10 is now tested for real on every change. No new features.

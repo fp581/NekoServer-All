@@ -1746,13 +1746,17 @@ fn update_night(cfg: &Value, next_run_at: Option<f64>) -> String {
     };
     format!("{day} night")
 }
+/// The apps an answer to the recommended download sources writes into: Prowlarr, the apps
+/// it hands its sources to, and Jellyfin, whose streaming finds what it plays through them
+/// (media-connect.py --indexers, p2p_stream.refresh_sources).
+const SOURCES_WRITE_INTO: [&str; 5] = ["prowlarr", "sonarr", "radarr", "lidarr", "jellyfin"];
 /// The answer to the new recommended download sources, given to setup's own step.
 fn start_recommended_sources(config: &Path, answer: &str) -> Value {
     if let Some(refused) = job_drive_missing(&common::json(config, 64000)) {
         return refused;
     }
-    let sources = ["prowlarr", "sonarr", "radarr", "lidarr"];
-    if let Some(refused) = job_waits(apps::Change::Settings(&sources), &apps::journals()) {
+    let sources = &SOURCES_WRITE_INTO;
+    if let Some(refused) = job_waits(apps::Change::Settings(sources), &apps::journals()) {
         return refused;
     }
     let unit = format!("nekoserver-recommended-sources@{answer}.service");
@@ -3246,6 +3250,9 @@ mod tests {
         // An update of an app the change does not write into puts back nothing of it.
         fs::write(&journal, r#"{"models": {"immich": {}}}"#).unwrap();
         assert!(asked("add").is_none(), "an Immich update");
+        // The recommended sources reach Jellyfin's streaming too: its update is waited for.
+        fs::write(&journal, r#"{"models": {"jellyfin": {}}}"#).unwrap();
+        assert!(job_waits(apps::Change::Settings(&SOURCES_WRITE_INTO), &journals).is_some());
         fs::remove_file(&journal).unwrap();
         let source = include_str!("control.rs");
         let media = &source[source.find("fn media_request(").unwrap()..];
