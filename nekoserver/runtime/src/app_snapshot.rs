@@ -549,9 +549,20 @@ pub fn run(a: &Args) -> Result<()> {
         resume()?;
         backup::no_unfinished_update()?;
         // The media apps first; then Nextcloud, which runs whether
-        // their backup went well or not, and whose failure leaves theirs as it is.
-        let apps =
-            (!names.is_empty()).then(|| snapshot(&job.cfgpath, &job.data, &job.media, &names));
+        // their backup went well or not, and whose failure leaves theirs as it is. The
+        // apps are stopped only when they may be started again (apps::Change::Start): a
+        // drive move or Drives change left unfinished skips them tonight, and says why.
+        let apps = (!names.is_empty()).then(|| match crate::drive_return::drives_job() {
+            Some(job) => Ok(backup::Outcome {
+                partial: done_in_part(
+                    Some(format!(
+                        "The apps were not backed up tonight, and none was stopped: {job}"
+                    )),
+                    None,
+                ),
+            }),
+            None => snapshot(&job.cfgpath, &job.data, &job.media, &names),
+        });
         let note = if cloud {
             nextcloud_nightly::run(&job.cfgpath, &job.data, &job.media)
         } else {
@@ -942,7 +953,8 @@ mod tests {
         assert!(written < cleared && cleared < body.find("stop_cleanly(").unwrap());
     }
     /// Never in the middle of a drive move or Drives change, nor at a boot after one was
-    /// cut off: those jobs are not refused while the record is there.
+    /// cut off: those jobs are not refused while the record is there. So the night's run
+    /// asks before it stops the apps, never only after, which would leave them stopped.
     #[test]
     fn the_resume_waits_for_a_drives_job() {
         let source = include_str!("app_snapshot.rs");
@@ -951,6 +963,9 @@ mod tests {
             resume.find("drive_return::drives_job()").unwrap()
                 < resume.find("restart(service, id").unwrap()
         );
+        let run = &source[source.find("pub fn run(").unwrap()..];
+        let asked = run.find("drive_return::drives_job()").unwrap();
+        assert!(asked < run.find("None => snapshot(").unwrap());
     }
     /// Nextcloud alone is enough for the nightly job; with neither Nextcloud nor a media
     /// app, it is refused.

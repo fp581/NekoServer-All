@@ -183,7 +183,8 @@ pub enum Change<'a> {
     Settings,
     /// Writes where a drive job copies, or holds a drive it lets go of: the Family Nest's jobs.
     Drives,
-    /// Starts apps that are stopped: a drive's return, the NAS check, the app backup's resume.
+    /// Starts apps that are stopped: a drive's return, the NAS check, and the nightly app
+    /// backup, which stops the apps only when it may start them again.
     Start,
 }
 
