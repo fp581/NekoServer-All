@@ -1222,7 +1222,7 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
             return refused;
         }
         drop(gate);
-        let held = apps_held(op, Path::new(*common::OPERATION_LOCK));
+        let held = apps_held(op, request, Path::new(*common::OPERATION_LOCK));
         if let Some(refused) = held.or_else(|| nest_waits(op, &apps::journals())) {
             return refused;
         }
@@ -1329,11 +1329,12 @@ const NEST_JOBS: [&str; 7] = [
 /// place. A Family Nest job would too (a restore into a folder already copied), or hold a
 /// drive the job must let go of; a family library change would be cut off when an Add or a
 /// Media folders change restarts the apps it writes into. Looking (state, checks, the
-/// Drives page) goes on.
-fn apps_held(op: &str, operation_lock: &Path) -> Option<Value> {
+/// Drives page, a Media folders look) goes on.
+fn apps_held(op: &str, request: &Value, operation_lock: &Path) -> Option<Value> {
     let changes =
         CHANGES_APPS.contains(&op) || NEST_JOBS.contains(&op) || NEST_LIBRARY.contains(&op);
-    (changes && assist::held(operation_lock)).then(|| {
+    let looks = op == "app_media_change" && request["change"] == "look";
+    (changes && !looks && assist::held(operation_lock)).then(|| {
         let adding = common::probe(
             &[
                 "systemctl",
@@ -1397,7 +1398,7 @@ fn repair_held(kind: &str, operation_lock: &Path) -> Option<Value> {
         "update_app" => "app_update_run",
         _ => return None,
     };
-    apps_held(op, operation_lock)
+    apps_held(op, &Value::Null, operation_lock)
 }
 
 /// Why a page that always needs the PIN refuses: no PIN chosen yet (`needs` names the
@@ -1412,7 +1413,7 @@ fn pin_page_refused(gate: &mut Gate, request: &Value, needs: &str) -> Option<Val
 
 /// Restart a server app, or close a desktop app (the PIN is already checked).
 fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
-    if let Some(refused) = apps_held(op, Path::new(*common::OPERATION_LOCK)) {
+    if let Some(refused) = apps_held(op, request, Path::new(*common::OPERATION_LOCK)) {
         return refused;
     }
     let process = || {
@@ -3121,7 +3122,7 @@ mod tests {
         // SAFETY: flock on a descriptor this test owns, as the Python job takes it.
         assert_eq!(unsafe { libc::flock(holder.as_raw_fd(), libc::LOCK_EX) }, 0);
         for op in CHANGES_APPS.iter().chain(&NEST_JOBS).chain(&NEST_LIBRARY) {
-            let refused = apps_held(op, &lock).expect(op);
+            let refused = apps_held(op, &Value::Null, &lock).expect(op);
             assert_eq!(refused["error"], "E47", "{op}");
             assert!(refused["message"].as_str().unwrap().contains("drives job"));
         }
@@ -3133,8 +3134,13 @@ mod tests {
             "desktop_close",
             "nest_state",
         ] {
-            assert!(apps_held(op, &lock).is_none(), "{op}");
+            assert!(apps_held(op, &Value::Null, &lock).is_none(), "{op}");
         }
+        // A look at the media folders changes nothing (media_locations.py takes no lock).
+        let look = json!({"change": "look"});
+        assert!(apps_held("app_media_change", &look, &lock).is_none());
+        let add = json!({"change": "add"});
+        assert!(apps_held("app_media_change", &add, &lock).is_some());
         // Ask Neko: an approved restart, update or update check is refused too; asking
         // and checking a repair only look, and a backup run has job_blocked of its own.
         for kind in ["restart_app", "update_app", "update_check"] {
@@ -3146,17 +3152,17 @@ mod tests {
         }
         assert!(repair_held("run_job", &lock).is_none());
         for op in ["app_ask", "app_assist_check"] {
-            assert!(apps_held(op, &lock).is_none(), "{op}");
+            assert!(apps_held(op, &Value::Null, &lock).is_none(), "{op}");
         }
         drop(holder);
         assert!(repair_held("restart_app", &lock).is_none());
         assert!(
-            apps_held("app_restart", &lock).is_none(),
+            apps_held("app_restart", &Value::Null, &lock).is_none(),
             "let go: allowed again"
         );
         fs::remove_file(&lock).unwrap();
         assert!(
-            apps_held("app_restart", &lock).is_none(),
+            apps_held("app_restart", &Value::Null, &lock).is_none(),
             "no lock file: nothing at work"
         );
     }
