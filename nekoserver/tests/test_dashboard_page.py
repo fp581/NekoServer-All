@@ -301,12 +301,16 @@ class DashboardPageTests(unittest.TestCase):
 
     def test_a_timer_systemd_was_too_busy_to_tell_about_is_not_off(self):
         """When systemd answers too slowly, the collector sends the timer as not known
-        ("known": false). Home then lists no "schedule is off" and Backups stays "All OK"."""
+        ("known": false). Home then lists no "schedule is off", Backups stays "All OK" and the card
+        says its next run is not known, not "No schedule"."""
         unknown = {'installed': False, 'active': False, 'known': False}
         weekly = {'id': 'weekly', 'name': 'Weekly', 'status': 'pass', 'last_success': 1000.0, 'timer': unknown}
-        issues, copies = page(('collectIssues', status(backups=[weekly])), ('recentCopies', [weekly]))
+        issues, copies, card = page(
+            ('collectIssues', status(backups=[weekly])), ('recentCopies', [weekly]), ('nextRun', unknown)
+        )
         self.assertEqual([i['id'] for i in issues], [])
         self.assertEqual(copies[1], 'All OK')
+        self.assertEqual(card, 'Next run: not known right now')
 
     def test_an_app_card_names_its_update_still_waiting_to_be_put_back(self):
         """An update its journal still names (left broken, tried again each hour) is the

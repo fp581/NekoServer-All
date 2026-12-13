@@ -2582,6 +2582,7 @@ function nextRun(timer) {
     [
       [numeric(timer.next_run_at) && timer.next_run_at > 0, 'Next run: ' + localTime(timer.next_run_at)],
       [timer.next_run, 'Next run: ' + text(timer.next_run)],
+      [timer.known === false, 'Next run: not known right now'],
       [timer.installed, 'No next run scheduled']
     ],
     'No schedule'
