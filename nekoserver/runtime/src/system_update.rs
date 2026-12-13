@@ -462,22 +462,9 @@ pub fn run(a: &Args) -> Result<()> {
         // installed (a check against no list would pass whatever stayed down).
         let before = running_containers().map_err(|why| no_baseline(&why, next))?;
         before_install(family, snapshot_ok)?;
-        let mut tool_asks_restart = false;
-        let mut printed = String::new();
         // A package tool that stops part-way (apt's exit 100) leaves what it installed
         // before: the restart it needs and the apps are still looked at below.
-        let mut stopped = None;
-        for command in &commands {
-            common::stage("installing the system updates");
-            let argv: Vec<&str> = command.iter().map(String::as_str).collect();
-            match install_command(&argv, &mut printed) {
-                Ok(asks) => tool_asks_restart |= asks,
-                Err(e) => {
-                    stopped = Some(e);
-                    break;
-                }
-            }
-        }
+        let (tool_asks_restart, printed, stopped) = install_all(&commands);
         // As the System tab checks it: Fedora, RHEL and openSUSE keep the old kernels and
         // write no flag file, so a new kernel there is found by comparing kernels or by
         // asking dnf or zypper.
@@ -561,16 +548,7 @@ pub fn run(a: &Args) -> Result<()> {
                 30,
             );
         }
-        if let Some(e) = stopped {
-            let mut said = vec![e.to_string()];
-            if restart {
-                said.push(
-                    "the updates installed before it need a restart, once that is put right".into(),
-                );
-            }
-            said.extend(left_over(&After::Nothing, &Ok(()), &missing));
-            return Err(Error::new(&said.join("; ")));
-        }
+        stopped_part_way(stopped, restart, &missing)?;
         let mut left = left_over(&after, &scheduled, &missing);
         left.extend(crate::system_check::unsupported(&os, common::now()));
         // Without a restart now it is still said: the next restart (a power cut) needs the
@@ -691,6 +669,45 @@ fn install_command(argv: &[&str], printed: &mut String) -> Result<bool> {
             }
         }
     }
+}
+
+/// Runs the install commands in turn. Returns whether a package tool asks for a restart,
+/// what the tools said, and the error of the one that stopped part-way, if one did: the
+/// commands after it are not run.
+fn install_all(commands: &[Vec<String>]) -> (bool, String, Option<Error>) {
+    let mut tool_asks_restart = false;
+    let mut printed = String::new();
+    let mut stopped = None;
+    for command in commands {
+        common::stage("installing the system updates");
+        let argv: Vec<&str> = command.iter().map(String::as_str).collect();
+        match install_command(&argv, &mut printed) {
+            Ok(asks) => tool_asks_restart |= asks,
+            Err(e) => {
+                stopped = Some(e);
+                break;
+            }
+        }
+    }
+    (tool_asks_restart, printed, stopped)
+}
+
+/// The night's failure when an install stopped part-way (`stopped`): what stopped it, the
+/// restart the updates installed before it need, and the apps not running again.
+fn stopped_part_way(
+    stopped: Option<Error>,
+    restart: bool,
+    missing: &std::result::Result<Vec<String>, String>,
+) -> Result<()> {
+    let Some(e) = stopped else {
+        return Ok(());
+    };
+    let mut said = vec![e.to_string()];
+    if restart {
+        said.push("the updates installed before it need a restart, once that is put right".into());
+    }
+    said.extend(left_over(&After::Nothing, &Ok(()), missing));
+    Err(Error::new(&said.join("; ")))
 }
 
 /// Waits up to NEST_WAIT for a Family Nest backup or restore, or a weekly USB copy, at
@@ -1226,13 +1243,24 @@ mod tests {
     fn an_install_that_stopped_part_way_still_checks_the_restart_and_the_apps() {
         let source = include_str!("system_update.rs");
         assert!(!source.contains(&["install_command(&argv, &mut printed)", "?"].concat()));
-        let after = &source[source
-            .find("Err(e) => {\n                    stopped = Some(e);")
+        let install = &source[source.find("fn install_all(").unwrap()..];
+        assert!(install[..install.find("\n}\n").unwrap()]
+            .contains("Err(e) => {\n                stopped = Some(e);\n                break;"));
+        let run = &source[source.find("pub fn run(").unwrap()..];
+        let after = &run[run
+            .find("let (tool_asks_restart, printed, stopped) = install_all(&commands);")
             .unwrap()..];
         let checked = after.find("let missing = running_containers()").unwrap();
-        assert!(checked < after.find("if let Some(e) = stopped {").unwrap());
+        assert!(
+            checked
+                < after
+                    .find("stopped_part_way(stopped, restart, &missing)?;")
+                    .unwrap()
+        );
         assert!(after.contains("let restart_now = restart && stopped.is_none();"));
-        assert!(after.contains("said.extend(left_over(&After::Nothing, &Ok(()), &missing));"));
+        let part_way = &source[source.find("fn stopped_part_way(").unwrap()..];
+        assert!(part_way[..part_way.find("\n}\n").unwrap()]
+            .contains("said.extend(left_over(&After::Nothing, &Ok(()), missing));"));
     }
 
     #[test]
@@ -1270,7 +1298,7 @@ mod tests {
             body[first..].contains("if late && !skips {\n            return Ok(backup::Outcome {")
         );
         assert!(body.find("let skips = ").unwrap() < first);
-        let install = body.find("installing the system updates").unwrap();
+        let install = body.find("install_all(&commands)").unwrap();
         assert!(lock < first && first < install);
         let restart = body.find("\"shutdown\",").unwrap();
         let guard = body
@@ -1562,7 +1590,7 @@ mod tests {
         let run =
             &source[source.find("pub fn run(").unwrap()..source.find("fn last_line").unwrap()];
         let looked = run.rfind("crate::maintenance::night(&cfg)").unwrap();
-        assert!(looked > run.find("installing the system updates").unwrap());
+        assert!(looked > run.find("install_all(&commands)").unwrap());
         assert!(looked < run.find("\"shutdown\"").unwrap());
     }
 
@@ -1628,7 +1656,7 @@ mod tests {
             .find("running_containers().map_err(|why| no_baseline(&why, next))?")
             .unwrap();
         assert!(baseline < run.find("take_snapshot()").unwrap());
-        assert!(baseline < run.find("installing the system updates").unwrap());
+        assert!(baseline < run.find("install_all(&commands)").unwrap());
     }
 
     #[test]
