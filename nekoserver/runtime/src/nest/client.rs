@@ -614,6 +614,13 @@ impl<'a> Backup<'a> {
         let Some(invite) = paired_now(self.place).filter(|_| kept) else {
             return Ok(false);
         };
+        // A restore started during the wait holds this try too, or it would save
+        // half-restored folders as the newest restore point: the next tick tries again
+        // once the hold ends.
+        if let Some(why) = backup_held(self.place) {
+            self.say("waiting_retry", why)?;
+            return Ok(false);
+        }
         if !invite.same_slot(&self.invite) {
             self.status = json!({"attempt": 0, "missing_folders": self.status["missing_folders"]});
         }
@@ -1583,6 +1590,31 @@ mod tests {
         .unwrap();
         let refused = backup_now(&place).unwrap_err().to_string();
         assert!(refused.starts_with("A restore is running"), "{refused}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_restore_started_during_the_wait_holds_the_next_try() {
+        let (root, place, invite) = paired_place("held-retry");
+        let lock = common::lock(&place.client_file("backup.lock")).unwrap();
+        let ended = Ended {
+            kind: Kind::Network,
+            snapshot: String::new(),
+            reason: "no route".into(),
+            unreadable: vec![],
+            unreadable_count: 0,
+            data_added: 0,
+            files_new: 0,
+        };
+        let mark = json!({"state": "running", "at": super::super::now()});
+        write(&place.client_file("restore.json"), &mark).unwrap();
+        // "Back up now" ends the wait at once.
+        write(&place.client_file("run-now"), &json!({})).unwrap();
+        let mut backup = Backup::new(&place, invite, json!({}), json!({}), lock);
+        assert!(!backup.try_again(&ended).unwrap());
+        let status = read(&place.client_file("status.json"));
+        assert_eq!(status["state"], "waiting_retry");
+        assert_eq!(status["message"], RESTORE_AT_WORK);
         let _ = std::fs::remove_dir_all(&root);
     }
 
