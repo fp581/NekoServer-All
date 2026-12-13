@@ -179,7 +179,7 @@ class KeptSettingsTests(unittest.TestCase):
         is said as an app that stopped answering, never as "an account of its own"."""
         self.keep('navidrome')  # even where a kept login would be the usual advice
         entry = {'username': 'neko-admin', 'state': 'verified', 'allow_create': True}
-        for code in (0, 500, 502, 503):
+        for code in (0, 502, 503):
             lines, pending = [], []
             with mock.patch.object(account_setup.store, 'update'):
                 account_setup.not_verified(
@@ -190,6 +190,16 @@ class KeptSettingsTests(unittest.TestCase):
             self.assertIn('setup then tries its saved login again', lines[0])
             self.assertNotIn('an account of its own', lines[0])
             self.assertEqual('HTTP' in lines[0], bool(code))  # the answer's number, when there was an answer
+        # An app that is running but answers with its own server error on every try is
+        # said as that: its login is kept, and nobody is told it stopped answering.
+        lines, pending = [], []
+        with mock.patch.object(account_setup.store, 'update') as update:
+            account_setup.not_verified(
+                self.config, 'navidrome', entry, account_setup.HTTPFailure(500), lines.append, pending
+            )
+        update.assert_called_once_with(self.config, 'navidrome', state='verified')
+        self.assertIn('answers with a server error (HTTP 500) on every try', lines[0])
+        self.assertNotIn('stopped answering', lines[0])
         # A login the app refused is still said as before.
         lines = []
         with mock.patch.object(account_setup.store, 'update'):
