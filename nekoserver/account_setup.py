@@ -850,24 +850,28 @@ def provision(config, apps, output=print, client_factory=Client):
             pending.append(app)
             continue
         output(store.APPS[app][0] + ': checking account setup')
-        server_errors = 0
-        for attempt in range(1, TRIES + 1):
-            exc = one_check(config, app, entry, output, client_factory, restarting=attempt > 1)
-            if exc is None:
-                break
-            server_errors += server_error(exc)
-            if attempt < TRIES and (stopped_answering(exc) or server_error(exc)):
-                # The app answered, then stopped part-way (it restarted: an upgrade or a
-                # plugin's settings can restart it) or gave its own error (it may only be
-                # busy). The step changed nothing, so it is waited for and tried once more.
-                said = (
-                    'it answered with a server error' if server_error(exc) else 'it stopped answering part-way through'
-                )
-                output(f'{store.APPS[app][0]}: {said}; waiting for it and trying again')
-                continue
-            not_verified(config, app, entry, exc, output, pending, broken=server_errors == TRIES)
-            break
+        check_with_tries(config, app, entry, output, client_factory, pending)
     return pending
+
+
+def check_with_tries(config, app, entry, output, client_factory, pending):
+    """One app's account step, tried up to TRIES times; one that still fails is added to
+    `pending` and said (not_verified)."""
+    server_errors = 0
+    for attempt in range(1, TRIES + 1):
+        exc = one_check(config, app, entry, output, client_factory, restarting=attempt > 1)
+        if exc is None:
+            return
+        server_errors += server_error(exc)
+        if attempt < TRIES and (stopped_answering(exc) or server_error(exc)):
+            # The app answered, then stopped part-way (it restarted: an upgrade or a
+            # plugin's settings can restart it) or gave its own error (it may only be
+            # busy). The step changed nothing, so it is waited for and tried once more.
+            said = 'it answered with a server error' if server_error(exc) else 'it stopped answering part-way through'
+            output(f'{store.APPS[app][0]}: {said}; waiting for it and trying again')
+            continue
+        not_verified(config, app, entry, exc, output, pending, broken=server_errors == TRIES)
+        return
 
 
 # How many times one app's step is tried when the app stops answering part-way through, or
