@@ -2626,8 +2626,10 @@ def worked(job):
 
 
 def mirror_result(job, fields, power_cut=False):
+    """The journal is mirror_add's to clear: a Btrfs copy it cannot follow keeps it for the
+    next start, which finishes the copy and mirrors what was written meanwhile."""
     job.result(fields['state'], fields['message'], fields.get('advice'), fields.get('power_cut', power_cut))
-    job.done()
+    (job.folder / PROGRESS).unlink(missing_ok=True)
     return 0 if fields['state'] in ('done', 'resumed') else 1
 
 
@@ -2944,15 +2946,12 @@ def finish_held(job, saved):
 
 def finish_mirror(job, saved):
     """A Btrfs replacement a power cut stopped: Btrfs goes on with it by itself; it is
-    waited for here (after the start, never holding it up) and the balance run. The journal
-    is mirror_add's to clear: a pool that is not open keeps it for the next start."""
+    waited for here (after the start, never holding it up) and the balance run."""
     import mirror_add
 
     fields = mirror_add.finish(saved, mirror_context(job))
     state = 'resumed' if fields['state'] == 'done' else fields['state']
-    job.result(state, fields['message'], fields.get('advice'), power_cut=True)
-    (job.folder / PROGRESS).unlink(missing_ok=True)
-    return 0 if state == 'resumed' else 1
+    return mirror_result(job, {**fields, 'state': state}, power_cut=True)
 
 
 def main(argv=None):

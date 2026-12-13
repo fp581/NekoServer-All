@@ -52,11 +52,11 @@ REPLACE_WORDS = (
     ('% done', 'running'),
 )
 OVER = ('never', 'finished', 'canceled')
-# What a replace that is over left behind when the pool still misses a drive.
+# What a replace that is over (or paused) left behind when the pool still misses a drive.
 NOT_WHOLE = {
     'never': 'Btrfs did not start copying onto the new drive, so nothing was changed in the pool. The new drive was erased; see RECOVERY.md, "A drive of a Btrfs pool failed".',
     'canceled': 'The copy onto the new drive was cancelled, so the pool still misses a drive. Add the new drive again from the Drives page.',
-    'suspended': 'Btrfs paused the copy onto the new drive. Restart the server: Btrfs goes on with it when the pool opens, and the dashboard shows the pool rebuilding until it is done.',
+    'suspended': 'Btrfs paused the copy onto the new drive. Restart the server: Btrfs goes on with it when the pool opens, and the dashboard then finishes it.',
     'finished': 'Btrfs says the copy ended, but the pool still misses a drive, so your data is not on two drives yet. See RECOVERY.md, "A drive of a Btrfs pool failed".',
 }
 # Kernel names and Btrfs's numbers are ASCII digits (str.isdigit() also takes "²").
@@ -456,12 +456,13 @@ def finish_btrfs(array, member, ctx):
     """Wait for Btrfs's replace, then mirror what was written meanwhile (RECOVERY.md).
     Done only on the kernel's own "finished" and a pool that misses no device."""
     how, said = wait_replace(array, ctx)
-    if how == 'unknown':
-        # Btrfs may well go on copying: the journal stays, so no other job is taken, and
-        # the next start finishes this one (`finish`).
+    if how in ('unknown', 'suspended'):
+        # Btrfs may well go on copying (a paused copy goes on when the pool opens): the
+        # journal stays, so no other job is taken, and the next start finishes this one
+        # (`finish`), with the balance.
         return {
             'state': 'failed',
-            'message': 'The copy onto the new drive could not be followed. Btrfs goes on with it by itself; restart the server, and the dashboard then finishes it.',
+            'message': NOT_WHOLE.get(how, 'The copy onto the new drive could not be followed. Btrfs goes on with it by itself; restart the server, and the dashboard then finishes it.'),
             # The journal holds every other Drives job until this finishes: if it never
             # does, the person can look for themselves.
             'advice': (

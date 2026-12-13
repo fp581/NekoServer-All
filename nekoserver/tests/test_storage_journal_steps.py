@@ -719,7 +719,8 @@ class MirrorJournalTests(Marked):
         self.answer = {}
         fake = mock.Mock()
         fake.Context = lambda **named: named
-        fake.resume = lambda saved, ctx: self.answer
+        # mirror_add.resume clears the journal of every job it resumes.
+        fake.resume = lambda saved, ctx: ctx['clear']() or self.answer
         fake.finish = lambda saved, ctx: self.answer
         fake.run_job = lambda request, ctx: self.answer
         patch = mock.patch.dict(sys.modules, mirror_add=fake)
@@ -749,6 +750,13 @@ class MirrorJournalTests(Marked):
         job = self.job('mirror_add', array='md-md0')
         self.assertEqual(storage_jobs.mirror_result(job, self.answer), 0)
         self.assertFalse(last_result(self.root)['power_cut'])
+
+    def test_a_copy_mirror_add_cannot_follow_keeps_its_journal_for_the_next_start(self):
+        self.answer = {'state': 'failed', 'message': 'Restart the server, and the dashboard then finishes it.'}
+        self.cut(True)
+        job = self.job('mirror_add', array='md-md0')
+        self.assertEqual(storage_jobs.mirror_result(job, self.answer), 1)
+        self.assertTrue(saved_journal(self.root)['committed'])
 
     def test_a_committed_mirror_job_is_waited_for_after_the_start(self):
         for answer, state, code in (('done', 'resumed', 0), ('failed', 'failed', 1)):
