@@ -4,6 +4,10 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+## v2.0.0-rc.11
+
+Three more rounds of bug hunting through the code (rounds 15 to 17): about 100 more real problems fixed, each with a test and checked again by a second review, and each round's own changes reviewed for side effects. The rules for what waits while another job is at work or was left unfinished are now one table. Immich, Nextcloud and Navidrome are installed for real on every change, with a backup restored to prove it. No new features.
+
 ### Bug hunt fixes, round 15
 
 #### Add apps and the dashboard
