@@ -42,6 +42,39 @@ Changes merged after the newest tag below go here, one plain line each, until th
 #### Found by the review of round 15's own changes
 - A Family Nest backup that was waiting to try again when setup's restore into the folders' own places was left unfinished says so as a failure again, on Needs attention and the phone, instead of showing a wait that never ends.
 
+### Bug hunt fixes, round 16
+
+#### One rule for what waits for an unfinished job
+- **What may start while another job is at work or left unfinished is now one shared rule**, asked by every button, nightly job and drive return, so they can no longer disagree.
+- Media folders changes and the extra-room switch wait for an unfinished app update, upgrade, drive move or Drives page job; family library changes wait while an app update waits to be undone.
+- The nightly app backup leaves the apps running, and says so, while a Drives page job is unfinished, instead of stopping them.
+
+#### Add apps, control service and dashboard
+- "Bring back one file" says a look that was cut off did not finish, with Look again, instead of "Nothing in this folder".
+- An old copy-on-write slot's card gives advice that fits the drive's free room; the card and fan dialogs ask for the PIN when the unlock has run out.
+
+#### Setup, logins, media and the download VPN
+- **A qBittorrent that blocks this PC for a while keeps its saved login**, instead of being treated as a wrong password.
+- An app is called broken only when every sign-in try got a server error; a copied Media folder with files left out leaves the copy list, and the left-out files are named under "What to do next".
+
+#### Upgrades
+- **An upgrade keeps running when Docker restarts or a USB media drive drops out for a moment.**
+- A step that was already waiting before an upgrade (Tailscale signed out, say) no longer fails the upgrade or its way back.
+
+#### Backups
+- Restart and the other dashboard buttons answer at once just after a start with an Extra drive unplugged; only the scheduled jobs wait for a late drive.
+
+#### Monthly check and system updates
+- **An app that runs but does not answer is left out of the monthly snapshot**, and a later, smaller snapshot no longer replaces the month's full one.
+- A Seerr that is down no longer holds back other apps' updates; an update's first media check waits for the hourly one; an update's image clean-up keeps pinned images.
+- The system updates are called partial only for updates a person must install (not held or phased ones), and dnf's skipped updates are named.
+- An Extra drive holding the backups stops only the jobs that use the backups; NekoServer removes its own older system-disk snapshots (Arch and CachyOS); the restart wait lets go of the jobs' lock when a USB copy starts.
+
+#### Family Nest, drives and recovery
+- **The nest keeps the newest backup of each folder** (one on a drive that is often unplugged, say) while the keep rule still keeps backups that old.
+- Nest backups say why they wait while a restore runs, and the card shows its earlier status, failure included, once the hold ends.
+- A Btrfs mirror job keeps its record when its copy cannot be followed, so the next start finishes it.
+
 ## v2.0.0-rc.10
 
 Three more rounds of bug hunting through the code (rounds 12 to 14): about 95 more real problems fixed, each with a test and checked again by a second review. The upgrade from 1.2.10 is now tested for real on every change. No new features.
