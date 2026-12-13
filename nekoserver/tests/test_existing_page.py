@@ -438,6 +438,20 @@ class CopyTests(unittest.TestCase):
             self.assertEqual(ctx.config[existing_page.COPIES], wanted)
             self.assertIn('Your own folder /mnt/tank/music was not copied: ', ctx.logs[-1])
             self.assertIn('Setup tries again at its next run.', ctx.logs[-1])
+
+    def test_a_copy_that_left_files_out_stays_on_the_list(self):
+        """Files still being written, or with names that cannot be used, were left out: the
+        folder is not done, and the page shows why (media_locations.copy_waiting)."""
+        wanted = [{'holds': 'movies', 'path': '/mnt/tank/films'}]
+        for left_out in ({'still_downloading': 1}, {'skipped_names': 2}):
+            ctx = context(**{existing_page.COPIES: list(wanted)})
+            row = {'status': 'copied', 'copied': 10, 'reason': '1 file was still being downloaded', **left_out}
+            with (
+                mock.patch.object(existing_media, 'copy_preview', return_value=dict(self.SHOWN)),
+                mock.patch.object(existing_media, 'copy_now', return_value=row),
+            ):
+                self.assertEqual(existing_page.copy(ctx), wanted)
+            self.assertIn('/mnt/tank/films was not copied whole: 1 file was still being downloaded', ctx.logs[-1])
             self.assertFalse(any(line.startswith('Copied into the library') for line in ctx.logs))
 
 

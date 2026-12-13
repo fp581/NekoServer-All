@@ -372,12 +372,17 @@ def copied_one(ctx, config, folder):
     except (RuntimeError, OSError, TypeError, source_import.DriveGone) as problem:
         ctx.log(f'Your own folder {path} was not copied: {problem}. Setup tries again at its next run.')
         return False
-    if row.get('status') not in COPIED:
+    copied = row.get('status') in COPIED
+    if not copied or row.get('still_downloading') or row.get('skipped_names'):
         # The import said why it stopped (no room, the drive away, a file that could
-        # not be read) without raising: the folder stays on the list, so a run after
-        # fixing it copies it.
+        # not be read), or which files it left out (still being written, a name that
+        # cannot be used), without raising: the folder stays on the list, so a run after
+        # fixing it copies them.
         why = row.get('reason') or 'the copy did not finish'
-        ctx.log(f'Your own folder {path} was not copied: {why}. Setup tries again at its next run.')
+        ctx.log(
+            f"Your own folder {path} was not copied{' whole' if copied else ''}: {why}. "
+            'Setup tries again at its next run.'
+        )
         return False
     ctx.log(
         f"Copied into the library: {row.get('copied', 0)} files from {path}"
