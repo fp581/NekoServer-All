@@ -4595,8 +4595,14 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
             shown
         })
         .collect::<Vec<_>>();
+    let mut job = add_job(data, setup_ran, ran_until, &states, active);
+    // A failed add that a setup run since has put right (last_add finds none of its steps
+    // open) has no box either: its card says Installed.
+    if last.is_none() && matches!(job["status"].as_str(), Some("fail" | "needs_you")) {
+        job = Value::Null;
+    }
     json!({"items": items, "remove": cfg["add_apps"]["remove"], "last": last.map(|(id, ..)| id),
-        "job": add_job(data, setup_ran, ran_until, &states, active)})
+        "job": job})
 }
 /// One part's state: "installed", "needs_you" (set up, with something left that only a
 /// person can do: `reason`), "unfinished" (switched on, its setup did not finish),
@@ -5029,6 +5035,8 @@ mod add_apps_tests {
         assert_eq!(shown(0)["state"], "installed");
         report("media_music", "fail", setup_ran - 60.0);
         assert_eq!(shown(0)["state"], "installed");
+        // Its box at the top goes too, as the card shows no failure.
+        assert!(add_apps(&cfg, Some(&data), &|_| false)["job"].is_null());
         // Setup run again since leaves the add's waiting login: the card still needs you.
         let waiting = json!({"format": "neko-add-v1", "item": "media_music", "status": "needs_you",
             "finished_at": setup_ran - 60.0, "steps": ["media", "accounts"], "said": ["Logins: pending"]});
@@ -5037,6 +5045,10 @@ mod add_apps_tests {
             "accounts": {"status": "needs_setup", "reason": "Account setup pending for: navidrome"}}"#).unwrap();
         assert_eq!(shown(0)["state"], "needs_you");
         assert_eq!(shown(0)["reason"], "Account setup pending for: navidrome");
+        assert_eq!(
+            add_apps(&cfg, Some(&data), &|_| false)["job"]["status"],
+            "needs_you"
+        );
         // A login that waited for another app before the add is not the add's doing.
         fs::write(
             &state_file,
