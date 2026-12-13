@@ -4537,8 +4537,14 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
     );
     // Whose add left each step failing holds while setup has not run since that add (a
     // setup run at the server, a Drives job or the update night leaves its own failure).
-    // An add at work, or cut off, has not ended: the setup run since is its own.
-    let finished = report["finished_at"].as_f64().unwrap_or(f64::INFINITY);
+    // An add at work has not ended. One a restart or power cut stopped ended with the last
+    // line its setup run wrote in the add's log (add_apps.py failed_by reads it the same).
+    let ran_until = modified_at(&data.join(text(&common::SHARED["add_apps"]["log"])));
+    let finished = match report["finished_at"].as_f64() {
+        Some(at) => at,
+        None if add_at_work(&report, active) => f64::INFINITY,
+        None => ran_until.unwrap_or(f64::INFINITY),
+    };
     let failed_by = if setup_ran.is_none_or(|ran| ran <= finished) {
         report["failed_by"].take()
     } else {
@@ -5055,11 +5061,26 @@ mod add_apps_tests {
         later["finished_at"] = json!(setup_ran - 60.0);
         fs::write(data.join("reports/jobs/add.json"), later.to_string()).unwrap();
         assert_eq!(shown(0)["state"], "unfinished");
-        // Still at work, or cut off: the setup run since is that add's own.
+        // Cut off by a restart: the setup run that wrote the add's log last is its own,
+        // a setup run after it is not.
         later["finished_at"] = Value::Null;
         later["status"] = json!("running");
         fs::write(data.join("reports/jobs/add.json"), later.to_string()).unwrap();
+        fs::create_dir_all(data.join("installer/adds")).unwrap();
+        let log = fs::File::create(data.join("installer/adds/add.log")).unwrap();
+        let at = |secs: f64| std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(secs);
+        log.set_modified(at(setup_ran + 1.0)).unwrap();
         assert_eq!(shown(0)["state"], "installed");
+        log.set_modified(at(setup_ran - 60.0)).unwrap();
+        assert_eq!(shown(0)["state"], "unfinished");
+        // Still at work: the setup run since is that add's own.
+        later["unit"] = json!("nekoserver-add@nextcloud.service");
+        fs::write(data.join("reports/jobs/add.json"), later.to_string()).unwrap();
+        let at_work = add_apps(&cfg, Some(&data), &|unit| {
+            unit == "nekoserver-add@nextcloud.service"
+        });
+        assert_eq!(at_work["items"][0]["state"], "installed");
+        fs::remove_file(data.join("installer/adds/add.log")).unwrap();
         // A step this item's own add left failing stays its own, also when another item's
         // add failed there after it.
         let own = json!({"format": "neko-add-v1", "item": "music_downloads", "status": "fail",
