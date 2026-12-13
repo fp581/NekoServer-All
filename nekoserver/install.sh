@@ -29,7 +29,7 @@ worth_retrying() {
   fi
 }
 retrying() {
-  local program="$1" attempt=1 waited=0 code output
+  local program="$1" attempt=1 waited=0 code output broken
   output=$(mktemp)
   while :; do
     # (In a || list, so a failure here is judged below instead of ending the script.)
@@ -60,8 +60,22 @@ retrying() {
       echo 'None of the package sources could be reached (the lines above say why); going on with the lists from before, which may be out of date. If installing fails next, check that this PC is online, then run setup again.'
     fi
   fi
-  if grep -qiE "$clock_pattern" "$output"; then
+  # The sources a failure names: apt's "E: The repository '...' does not have a Release
+  # file" (an extra source with nothing for this version of the system) or "... is not
+  # signed" (its signing key expired), dnf's "Failed to download metadata for repo '...'".
+  broken=''
+  if ((code != 0)) && [[ "$program" != env ]]; then
+    broken=$(grep -oE "(^E: The repository|for repo(sitory)?) ['\"][^'\"]+['\"]" "$output" | grep -oE "['\"][^'\"]+['\"]" | sort -u | paste -sd ' ' -) || true
+  fi
+  if [[ -n "$broken" && "$program" == apt-get ]] && grep -qE '^(Hit|Get):' "$output" && ! grep -E '^E: ' "$output" | grep -qv "^E: The repository '"; then
+    # apt refreshed every other source and leaves the broken one out: going on, as for
+    # zypper's skipped repositories.
+    echo "The package source $broken is broken (the lines above say why) and was left out; going on with the other sources. Turn it off (its line under /etc/apt/sources.list.d/) if you no longer need it." >&2
+    code=0
+  elif grep -qiE "$clock_pattern" "$output"; then
     echo "This PC's clock looks wrong (check the date and time with  timedatectl): let the network set it (sudo timedatectl set-ntp true), wait a minute, then run  sudo bash install.sh  again." >&2
+  elif [[ -n "$broken" ]]; then
+    echo "Setup stopped because the package source $broken failed (the lines above say why). Check that this PC is online; if it is, that source is broken (an extra one left from an older system, or one whose signing key expired): turn it off, then run  sudo bash install.sh  again." >&2
   elif ((code != 0)) && [[ "$program" != env ]] && worth_retrying "$code" "$output"; then
     # Three tries and the source still did not answer: say what to do, not only the package
     # manager's own lines (apt's say "Failed to fetch").
