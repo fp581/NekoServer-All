@@ -1019,7 +1019,7 @@ pub fn job_blocked(operation_lock: &Path, active: &dyn Fn(&str) -> bool) -> Opti
     if held(operation_lock) {
         return Some("A NekoServer upgrade or a move to a new drive is under way".into());
     }
-    if let Some(job) = apps::blocking_job(&apps::journals(), None) {
+    if let Some(job) = apps::waits_for(apps::Change::Apps(None), &apps::journals()) {
         return Some(job);
     }
     collect::JOBS

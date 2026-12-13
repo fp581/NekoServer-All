@@ -260,20 +260,11 @@ def nothing_at_work(lock=SETUP_LOCK, recovery=None):
     copied with them. A copy of this file from another release than the server runs is
     refused too: setup after the switch runs this file's release, which would put an older
     one back or not be kept on the SSD at all."""
-    import storage_jobs
     import upgrade
 
-    for path, what in (
-        (MAINTENANCE_JOURNAL, 'An app update or the monthly check is not finished yet'),
-        (UPGRADE_JOURNAL, 'A NekoServer upgrade is at work'),
-        (JOURNAL, 'A move to another drive is not finished yet (sudo python3 migrate.py resume)'),
-        (
-            storage_jobs.STATE / storage_jobs.JOURNAL,
-            'A change on the Drives page is not finished yet (restart the computer)',
-        ),
-    ):
-        if Path(path).exists():
-            return what
+    unfinished = unfinished_job()
+    if unfinished:
+        return unfinished
     behind = upgrade.services_behind(VERSION)
     if behind:
         return (
@@ -287,6 +278,26 @@ def nothing_at_work(lock=SETUP_LOCK, recovery=None):
             (recovery, upgrade.SHARED_LOCK_HELD),
         ]
     )
+
+
+def unfinished_job():
+    """The words of an app update, upgrade, drive move or Drives page change at work or left
+    unfinished, or None: the jobs a change that writes into the apps, or moves a drive, waits
+    for (the runtime's apps::waits_for, rows Settings and Drives)."""
+    import storage_jobs
+
+    for path, what in (
+        (MAINTENANCE_JOURNAL, 'An app update or the monthly check is not finished yet'),
+        (UPGRADE_JOURNAL, 'A NekoServer upgrade is at work'),
+        (JOURNAL, 'A move to another drive is not finished yet (sudo python3 migrate.py resume)'),
+        (
+            storage_jobs.STATE / storage_jobs.JOURNAL,
+            'A change on the Drives page is not finished yet (restart the computer)',
+        ),
+    ):
+        if Path(path).exists():
+            return what
+    return None
 
 
 def recovery_lock(config):

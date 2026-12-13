@@ -6562,7 +6562,9 @@ pub(crate) mod tests {
         let button = &button[..button.find("drive_missing(").unwrap()];
         assert!(
             button.find("journals[0] = Path::new(\"\")").unwrap()
-                < button.find("blocking_job(&journals, None)").unwrap()
+                < button
+                    .find("job_waits(apps::Change::Apps(None), &journals)")
+                    .unwrap()
         );
         assert!(include_str!("apps.rs").contains("[\n        Path::new(*maintenance::JOURNAL),"));
     }

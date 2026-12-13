@@ -28,6 +28,7 @@ sys.path.insert(0, str(ROOT))
 import existing_media  # noqa: E402
 import existing_page  # noqa: E402
 import media_locations  # noqa: E402
+import migrate  # noqa: E402
 import source_import  # noqa: E402
 
 # One stand-in for findmnt, mount, umount, systemctl and docker: what it is called as
@@ -179,6 +180,8 @@ class PC:
             mock.patch.object(media_locations, 'verify_storage', return_value=None),
             mock.patch.object(media_locations, 'SETUP_LOCK', self.locks / 'setup.lock'),
             mock.patch.object(media_locations, 'OPERATION_LOCK', self.locks / 'operation.lock'),
+            # This PC's own unfinished jobs never answer for the stand-in's.
+            mock.patch.object(migrate, 'unfinished_job', return_value=None),
         ]
         for patch in patches:
             patch.start()
@@ -1332,6 +1335,27 @@ class DriveFolderTests(unittest.TestCase):
         self.assertEqual({k: v for k, v in request.items() if k != 'id'},
                          {'change': 'target', 'kind': 'tv', 'target': 'tv', 'full': True})  # fmt: skip
         self.assertRegex(request['id'], r'^[0-9a-f]{16}$')
+
+    def test_a_change_waits_for_an_unfinished_update_or_drives_job_and_so_does_the_timer(self):
+        """A change restarts the media apps and writes into their settings: never while an
+        app update waits to be undone, or a Drives change stopped part-way."""
+        self.assertEqual(self.make(downloads=False, when_full=True)['state'], 'done')
+        shown = (self.pc.control / 'result.json').read_bytes()
+        before = self.pc.settings()
+        restarts = [c for c in self.pc.calls() if c.startswith('docker compose')]
+        words = 'A change on the Drives page is not finished yet (restart the computer)'
+        with mock.patch.object(migrate, 'unfinished_job', return_value=words):
+            answer = self.pc.ask(change='add', kind='movies', path=str(self.pc.films), how='in_place', downloads=True)
+            self.assertEqual(answer['state'], 'refused')
+            self.assertEqual(answer['message'], words + '. Try again once it has finished.')
+            shown = (self.pc.control / 'result.json').read_bytes()
+            request = self.pc.control / 'overflow-request.json'
+            request.write_text(json.dumps({'change': 'target', 'id': 'fedcba9876543210', 'kind': 'movies',
+                                           'target': 'movies', 'full': True}))  # fmt: skip
+            self.assertEqual(media_locations.run(self.pc.kept, request, self.pc.own, quiet=True), 0)
+        self.assertEqual((self.pc.control / 'result.json').read_bytes(), shown)
+        self.assertEqual(self.pc.settings(), before)
+        self.assertEqual([c for c in self.pc.calls() if c.startswith('docker compose')], restarts)
 
     def test_the_timers_run_refused_leaves_the_persons_last_answer_on_the_page(self):
         """The timer's switch, refused while a backup runs, never writes its "Try again once
