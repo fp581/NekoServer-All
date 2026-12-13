@@ -2290,7 +2290,7 @@ fn capitalised(text: &str) -> String {
         .unwrap_or_default()
 }
 /// Seconds since the computer started (None when /proc can't say).
-fn uptime() -> Option<f64> {
+pub(crate) fn uptime() -> Option<f64> {
     fs::read_to_string("/proc/uptime")
         .ok()?
         .split_whitespace()

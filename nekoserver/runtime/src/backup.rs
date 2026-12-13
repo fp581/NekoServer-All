@@ -4406,10 +4406,15 @@ pub(crate) fn reads_only(needs: &'static [&'static str]) {
     let _ = READS_ONLY.set(needs);
 }
 pub fn guard(cfgpath: &Path, data: &Path, media: &Path) -> Result<()> {
-    if let Some(needs) = READS_ONLY.get() {
-        return guard_using(cfgpath, data, media, needs);
-    }
     let c = common::json(cfgpath, 64000);
+    for name in common::drives_watched(&c) {
+        while may_come_up(&placed_folder(&c, &name)?, crate::collect::uptime()) {
+            std::thread::sleep(Duration::from_secs(5));
+        }
+    }
+    if let Some(needs) = READS_ONLY.get() {
+        return guard_using(&c, data, media, needs);
+    }
     let mut ids = main_drives(&c, data, media)?;
     // Every other drive something is placed on (or that holds a folder the Media folders
     // page made) is the one setup chose, too: a job never reads or writes a folder of a
@@ -4420,6 +4425,16 @@ pub fn guard(cfgpath: &Path, data: &Path, media: &Path) -> Result<()> {
         distinct(&mut ids, checked_drive(&c, &name, &folder)?)?;
     }
     installed_in_place(&c, data, &[])
+}
+/// Seconds after the start of the computer a drive mounted with nofail may still come up:
+/// setup's x-systemd.device-timeout (90 s) and the start before it.
+const LATE_DRIVE_SECONDS: f64 = 150.0;
+/// Nothing is mounted at `folder` yet while the computer has run less than
+/// LATE_DRIVE_SECONDS (`uptime`): a job the start catches up (a night missed while the PC
+/// was off) waits for a USB disk still spinning up instead of refusing it as away.
+fn may_come_up(folder: &Path, uptime: Option<f64>) -> bool {
+    uptime.is_some_and(|up| up < LATE_DRIVE_SECONDS)
+        && matches!(common::drive_at(folder, 10), Ok(None))
 }
 /// The guard for bringing the apps back (drive_return.rs): the SSD and the HDD as
 /// `guard` checks them, and each other drive something is placed on either away (nothing
@@ -4444,21 +4459,20 @@ pub(crate) fn guard_present(cfgpath: &Path, data: &Path, media: &Path) -> Result
 /// `guard` for a job that reads only the extra drives named for `needs`: one of these
 /// failing its check stops it. Another drive failing its check (away, shut down after
 /// errors, another disk in its place) does not: it is left out, with a line saying why.
-fn guard_using(cfgpath: &Path, data: &Path, media: &Path, needs: &[&str]) -> Result<()> {
-    let c = common::json(cfgpath, 64000);
-    let mut ids = main_drives(&c, data, media)?;
+fn guard_using(c: &Value, data: &Path, media: &Path, needs: &[&str]) -> Result<()> {
+    let mut ids = main_drives(c, data, media)?;
     let mut unused = vec![];
-    for name in common::drives_watched(&c) {
-        match checked_drive(&c, &name, &placed_folder(&c, &name)?) {
+    for name in common::drives_watched(c) {
+        match checked_drive(c, &name, &placed_folder(c, &name)?) {
             Ok(id) => distinct(&mut ids, id)?,
-            Err(e) if !reads(&c, needs, &name) => {
+            Err(e) if !reads(c, needs, &name) => {
                 println!("Left out, as this job does not use it: {e}");
                 unused.push(name);
             }
             Err(e) => return Err(e),
         }
     }
-    installed_in_place(&c, data, &unused)
+    installed_in_place(c, data, &unused)
 }
 /// A job that reads what `needs` names reads drive `name`. Every job writes into the
 /// backups folder, so the drive the backups are moved to counts for each one.
@@ -11058,6 +11072,23 @@ mod tests {
             assert!(!body(start).contains("drives_in_use"), "{start}");
         }
     }
+    /// A placed drive with nothing mounted yet is waited for only just after the start of
+    /// the computer (a USB disk spinning up while a missed night is caught up), never later.
+    #[test]
+    fn a_drive_missing_just_after_the_start_is_waited_for() {
+        let folder = scratch("late-drive");
+        if crate::common::drive_at(&folder, 10).is_err() {
+            println!("skipped: findmnt is not here");
+            return;
+        }
+        assert!(may_come_up(&folder, Some(30.0)));
+        assert!(!may_come_up(&folder, Some(LATE_DRIVE_SECONDS)));
+        assert!(!may_come_up(&folder, None));
+        assert!(!may_come_up(Path::new("/"), Some(30.0)));
+        let guard = include_str!("backup.rs");
+        let guard = &guard[guard.find("pub fn guard(").unwrap()..];
+        assert!(guard.find("may_come_up(").unwrap() < guard.find("guard_using(").unwrap());
+    }
     /// An Extra drive that is away (films on d3, unplugged) stops only the jobs that read
     /// it: the photo copies, the settings backup and the weekly USB copy go on.
     #[test]
@@ -11079,13 +11110,13 @@ mod tests {
             let from = &source[source.find(start).unwrap()..];
             from[..from.find("\n}\n").unwrap()].to_string()
         };
-        assert!(body("pub fn guard(").contains("guard_using(cfgpath, data, media, needs)"));
+        assert!(body("pub fn guard(").contains("guard_using(&c, data, media, needs)"));
         // A drive it does not read that is mounted but fails its check (shut down after
         // errors, another disk in its place) is left out too, not only one that is away.
         let using = body("fn guard_using(");
         assert!(!using.contains("guard_present"), "{using}");
         assert!(
-            using.contains("Err(e) if !reads(&c, needs, &name) =>"),
+            using.contains("Err(e) if !reads(c, needs, &name) =>"),
             "{using}"
         );
         for (job, needs) in [
