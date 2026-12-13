@@ -575,18 +575,34 @@ pub fn run(a: &Args) -> Result<()> {
         left.extend(failed_step.map(|line| format!("A step after the install failed ({line}): if it wrote the boot files, the computer might not start again. Look at what the package tool said (a full /boot is the usual cause) and put it right")));
         // apt-get update still ends with 0 then, and the updates from there wait.
         left.extend(not_fetched.map(|line| format!("Some package lists could not be downloaded ({line}), so the newest updates from there were not installed; they wait for {next}")));
-        // apt never installs an update that takes another package away (the System tab
-        // still lists it): named, so it is installed by hand.
-        let held = listed_after(&printed, "The following packages have been kept back:");
-        // autoremove's packages other than old kernels: a person may use one of them.
-        let removed: Vec<String> =
-            listed_after(&printed, "The following packages will be REMOVED:")
-                .into_iter()
-                .map(|name| name.trim_end_matches('*').to_string())
-                .filter(|name| !name.starts_with("linux-"))
-                .collect();
-        left.extend((!removed.is_empty()).then(|| format!("Removed with their settings, as no package needs them any more: {}. Put back one you use with  sudo apt install <name>", removed.join(", "))));
-        left.extend((!held.is_empty()).then(|| format!("Held back by apt, as installing them takes another package away: {}. Install them yourself when you are there (sudo apt full-upgrade shows what it takes away first)", held.join(", "))));
+        // An update the package tool left out turns the night partial only when a person
+        // must choose to install it: apt's kept-back ones that a full upgrade installs (it
+        // takes another package away) and the ones dnf skipped (a conflict, or a package
+        // they need is missing). Updates kept back as set (Ubuntu's phased ones, a held
+        // or locked package, another vendor's) and what autoremove took away are only
+        // noted in the log.
+        let kept = listed_after(&printed, "The following packages have been kept back:");
+        let full_upgrade = if kept.is_empty() {
+            String::new()
+        } else {
+            common::probe(&["apt-get", "-s", "full-upgrade"], 300).1
+        };
+        let choose = installed_by(&full_upgrade, &kept);
+        let skipped = dnf_skipped(&printed);
+        let mut noted: Vec<String> = kept.into_iter().filter(|n| !choose.contains(n)).collect();
+        noted.extend(listed_after(&printed, "will NOT be installed:"));
+        if !noted.is_empty() {
+            println!("System updates: kept back as set (phased, held, locked or another vendor's), nothing to do: {}", noted.join(", "));
+        }
+        let removed = listed_after(&printed, "The following packages will be REMOVED:");
+        if !removed.is_empty() {
+            println!(
+                "System updates: removed, as no package needs them any more: {}",
+                removed.join(", ")
+            );
+        }
+        left.extend((!choose.is_empty()).then(|| format!("Held back by apt, as installing them takes another package away: {}. Install them yourself when you are there (sudo apt full-upgrade shows what it takes away first)", choose.join(", "))));
+        left.extend((!skipped.is_empty()).then(|| format!("Not installed by dnf, as they conflict with another package or one they need is missing: {}. Install them yourself when you are there (sudo dnf upgrade --allowerasing shows what it takes away first)", skipped.join(", "))));
         Ok(backup::Outcome {
             partial: (!left.is_empty()).then(|| json!(left)),
         })
@@ -1009,15 +1025,45 @@ fn last_line(said: &str) -> String {
         .to_string()
 }
 
-/// The package names apt or dpkg lists on the indented lines after `heading`, a line of
-/// its own ("The following packages have been kept back:", say).
+/// The package names apt, dpkg or zypper lists on the indented lines after the line that
+/// ends with `heading` ("The following packages have been kept back:", say).
 fn listed_after(said: &str, heading: &str) -> Vec<String> {
     said.lines()
-        .skip_while(|line| line.trim() != heading)
+        .skip_while(|line| !line.trim().ends_with(heading))
         .skip(1)
         .take_while(|line| line.starts_with(' '))
         .flat_map(str::split_whitespace)
         .map(str::to_string)
+        .collect()
+}
+
+/// Those of `kept` that apt's dry run of a full upgrade (`dry_run`) installs ("Inst <name>").
+fn installed_by(dry_run: &str, kept: &[String]) -> Vec<String> {
+    let installs: Vec<&str> = dry_run
+        .lines()
+        .filter_map(|line| line.strip_prefix("Inst "))
+        .filter_map(|rest| rest.split_whitespace().next())
+        .collect();
+    kept.iter()
+        .filter(|name| installs.contains(&name.as_str()))
+        .cloned()
+        .collect()
+}
+
+/// The packages dnf skipped: the first column of its "Skipping packages with conflicts:"
+/// and "Skipping packages with broken dependencies:" tables.
+fn dnf_skipped(said: &str) -> Vec<String> {
+    ["with conflicts:", "with broken dependencies:"]
+        .iter()
+        .flat_map(|heading| {
+            said.lines()
+                .skip_while(move |line| line.trim() != format!("Skipping packages {heading}"))
+                .skip(1)
+                .skip_while(|line| line.starts_with('('))
+                .take_while(|line| line.starts_with(' '))
+                .filter_map(|line| line.split_whitespace().next())
+                .map(str::to_string)
+        })
         .collect()
 }
 
@@ -1681,19 +1727,21 @@ mod tests {
             "The following packages have been kept back:"
         )
         .is_empty());
-        let source = include_str!("system_update.rs");
-        let run =
-            &source[source.find("pub fn run(").unwrap()..source.find("fn last_line").unwrap()];
-        assert!(run.contains(
-            "let held = listed_after(&printed, \"The following packages have been kept back:\");"
-        ));
-        // What autoremove took away, other than old kernels, is named too.
-        let removed = "The following packages will be REMOVED:\n  linux-image-6.1.0-25-amd64* python3-pip* \n0 upgraded, 0 newly installed, 2 to remove";
+        // Only those a full upgrade installs need a person: a phased or held one does not.
+        let kept = listed_after(said, "The following packages have been kept back:");
+        let dry_run = "Inst libnvidia-gl-535 [535.1] (535.2 Ubuntu:22.04/jammy-updates [amd64])\nRemv nvidia-dkms-525 [525.1]\nConf libnvidia-gl-535 (535.2)\n";
+        assert_eq!(installed_by(dry_run, &kept), ["libnvidia-gl-535"]);
+        assert!(installed_by("", &kept).is_empty());
+        // zypper's list of updates it leaves out (locks, another vendor's).
+        let zypper = "The following 2 package updates will NOT be installed:\n  ffmpeg-6 vlc\n\n";
         assert_eq!(
-            listed_after(removed, "The following packages will be REMOVED:"),
-            ["linux-image-6.1.0-25-amd64*", "python3-pip*"]
+            listed_after(zypper, "will NOT be installed:"),
+            ["ffmpeg-6", "vlc"]
         );
-        assert!(run.contains(".filter(|name| !name.starts_with(\"linux-\"))"));
+        // dnf's skipped packages, below its hint line.
+        let dnf = "Upgrading:\n kernel x86_64 6.11 updates 1 M\nSkipping packages with conflicts:\n(add '--best --allowerasing' to command line to force their upgrade):\n ffmpeg-libs  x86_64  7.0-1  rpmfusion-free  9 M\nSkipping packages with broken dependencies:\n akmod-nvidia x86_64 565-1 rpmfusion-nonfree 40 k\n\nTransaction Summary\n";
+        assert_eq!(dnf_skipped(dnf), ["ffmpeg-libs", "akmod-nvidia"]);
+        assert!(dnf_skipped("Upgrading:\n kernel x86_64 6.11 updates 1 M\n").is_empty());
     }
 
     #[test]
