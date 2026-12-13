@@ -34,7 +34,6 @@ Each check prints PASS or FAIL with what it saw (never a password or a key); exi
 one failed."""
 
 import base64
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -214,11 +213,18 @@ def make_playlist(config, name):
     sign-in: the password never goes on the address)."""
     import account_setup
     import account_store
+    import music_client
 
     entry = account_store.get(config, 'navidrome')
-    salt = secrets.token_hex(8)
-    token = hashlib.md5((entry['password'] + salt).encode()).hexdigest()  # Subsonic's own scheme
-    query = {'u': entry['username'], 't': token, 's': salt, 'v': '1.16.1', 'c': 'nekoserver-lab', 'f': 'json'}
+    signed = music_client.credential(entry['username'], entry['password'])  # Subsonic's own token and salt
+    query = {
+        'u': signed['user'],
+        't': signed['token'],
+        's': signed['salt'],
+        'v': '1.16.1',
+        'c': 'nekoserver-lab',
+        'f': 'json',
+    }
     endpoint = '/rest/createPlaylist.view?' + urllib.parse.urlencode({**query, 'name': name})
     try:
         said = account_setup.Client('navidrome').call(endpoint).get('subsonic-response', {})
