@@ -11220,6 +11220,8 @@ mod tests {
                 );
             }
         }
+        let run = body(include_str!("system_update.rs"), "pub fn run(");
+        assert!(run.contains("backup::recorded(a, kind.job(), backup::guard("));
         // The photo copy's first drive check is the one inside its run, so it is recorded.
         let run = body(include_str!("backup.rs"), "pub fn preservation(");
         let start = run.find("execute_with(").unwrap();
@@ -11272,7 +11274,7 @@ mod tests {
             ),
             (
                 include_str!("system_update.rs").to_string(),
-                "backup::reads_only(&[]);\n    backup::guard(&cfgpath, &data, &media)?;",
+                "backup::reads_only(&[]);\n    backup::recorded(a, kind.job(), backup::guard(",
             ),
         ] {
             assert!(job.contains(needs), "{needs}");
