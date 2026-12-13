@@ -3289,7 +3289,18 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
             .filter_map(Value::as_str)
             .collect();
         let message = text(&nest["message"]).to_string();
+        // A hold (nest::client::backup_held) is no fault of the connection: it says itself
+        // what ends it.
+        let held = [
+            crate::nest::client::RESTORE_AT_WORK,
+            crate::nest::client::SETUP_RESTORE_UNFINISHED,
+        ]
+        .contains(&message.as_str());
         let (title, detail) = match (failed, stale, last) {
+            (true, _, _) if held => (
+                format!("Backups to {who} wait for setup's restore"),
+                message,
+            ),
             (true, _, _) => (format!("Backups to {who} failed"), message),
             (false, true, Some(at)) => (
                 format!(
@@ -3323,8 +3334,7 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
                     "No folders are chosen for it. Choose them on the Family Nest page.".to_string()
                 }
                 "" => "The Family Nest page says why, and has Test the connection.".to_string(),
-                // The backups wait for a restore, not for the connection.
-                said if said == crate::nest::client::RESTORE_AT_WORK => said.to_string(),
+                said if held => said.to_string(),
                 said => format!("{said} The Family Nest page has Test the connection."),
             },
         );
@@ -9089,6 +9099,8 @@ mod split_tests {
             {"id": "n6", "from": "Cy", "state": "uploading", "paired_at": (8 * day) as f64},
             {"id": "n7", "from": "Ana", "state": "completed", "last_success": 9 * day,
                 "missing_folders": ["/srv/usb/Photos"]},
+            {"id": "n8", "from": "Eve", "state": "failed", "last_success": 9 * day,
+                "message": crate::nest::client::SETUP_RESTORE_UNFINISHED},
         ]}});
         let mut out = Alerts::default();
         nest_backup_alerts(&mut out, &s);
@@ -9099,8 +9111,13 @@ mod split_tests {
                 "Backups to Dana failed",
                 "No backup to the family nest for 5 days",
                 "Nothing is backed up to Ari yet",
-                "Backups to Ana leave folders out"
+                "Backups to Ana leave folders out",
+                "Backups to Eve wait for setup's restore"
             ]
+        );
+        assert_eq!(
+            out.0[4]["detail"],
+            crate::nest::client::SETUP_RESTORE_UNFINISHED
         );
         assert_eq!(out.0[1]["detail"], crate::nest::client::RESTORE_AT_WORK);
         assert!(out.0[2]["detail"]
