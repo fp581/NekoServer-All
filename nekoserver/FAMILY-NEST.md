@@ -279,7 +279,9 @@ On the nest, under the slot, open **Change size or remove**:
 - A slot on a Btrfs media drive made by an older NekoServer says so on its card: its room
   is copy-on-write, so its backups can fail once other files fill the drive. Make a new
   slot for that family member, send them its invite, and remove the old slot once their
-  backups reach the new one.
+  backups reach the new one. When a second slot of that size does not fit on the drive,
+  the card says so: free room first, or remove the old slot and make it again, which
+  loses its backups.
 
 ## Old backups (on the nest)
 

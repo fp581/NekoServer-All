@@ -136,6 +136,18 @@ class LastBackupTests(unittest.TestCase):
         self.assertIn('copy-on-write on this Btrfs drive', old)
         self.assertIn('Make a new slot for Amy', old)
 
+    def test_a_copy_on_write_slot_never_asks_for_a_new_slot_the_drive_would_refuse(self):
+        # host.rs create refuses a slot bigger than the room: the advice says what can be done.
+        slot = {'id': 's1', 'name': 'Amy', 'usage': {'mounted': True}, 'quota_gb': 1500, 'copy_on_write': True}
+        [full, roomy] = page(
+            ('nestSlot', {'host': {'room_gb': 1000}, 'slot': slot}),
+            ('nestSlot', {'host': {'room_gb': 1500}, 'slot': slot}),
+        )
+        self.assertNotIn('Make a new slot for Amy', full)
+        self.assertIn('does not fit beside it now (1000 GB free)', full)
+        self.assertIn('its backups are lost', full)
+        self.assertIn('Make a new slot for Amy', roomy)
+
 
 class GuideNamesTests(unittest.TestCase):
     """The guides call the two sides by their role (the nest, the family member), never by

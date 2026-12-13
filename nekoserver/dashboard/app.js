@@ -3962,13 +3962,26 @@ function nestSlotCard(h, slot) {
     );
   }
   if (slot.copy_on_write) {
+    const who = text(slot.name, 'the family member');
+    // A new slot of the same size must fit beside this one (room_gb), or the advice
+    // could not be followed.
+    const fits = !numeric(h.room_gb) || !numeric(slot.quota_gb) || h.room_gb >= slot.quota_gb;
     card.append(
       el(
         'p',
         'reason',
-        'This slot was made by an older NekoServer, which left its image copy-on-write on this Btrfs drive. Once other files fill the drive, its backups can fail. Make a new slot for ' +
-          text(slot.name, 'the family member') +
-          ', send them its invite, and remove this one once their backups reach the new one.'
+        'This slot was made by an older NekoServer, which left its image copy-on-write on this Btrfs drive. Once other files fill the drive, its backups can fail. ' +
+          (fits
+            ? 'Make a new slot for ' +
+              who +
+              ', send them its invite, and remove this one once their backups reach the new one.'
+            : 'A new slot of the same size does not fit beside it now (' +
+              h.room_gb +
+              ' GB free). Free room on the drive and then make a new slot for ' +
+              who +
+              ', or remove this slot and make it again: its backups are lost, and the next backup from ' +
+              who +
+              ' starts again from the beginning.')
       )
     );
   }
