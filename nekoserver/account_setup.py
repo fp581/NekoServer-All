@@ -845,9 +845,12 @@ def provision(config, apps, output=print, client_factory=Client):
                 break
             if attempt < TRIES and (stopped_answering(exc) or server_error(exc)):
                 # The app answered, then stopped part-way (it restarted: an upgrade or a
-                # plugin's settings can restart it). The step changed nothing, so it is
-                # waited for again and tried once more.
-                output(f'{store.APPS[app][0]}: it stopped answering part-way through; waiting for it and trying again')
+                # plugin's settings can restart it) or gave its own error (it may only be
+                # busy). The step changed nothing, so it is waited for and tried once more.
+                said = (
+                    'it answered with a server error' if server_error(exc) else 'it stopped answering part-way through'
+                )
+                output(f'{store.APPS[app][0]}: {said}; waiting for it and trying again')
                 continue
             not_verified(config, app, entry, exc, output, pending)
             break
@@ -987,7 +990,7 @@ def not_verified(config, app, entry, exc, output, pending):
     advice = what_to_do(app, entry, answered=login_refused)
     if server_error(exc):
         reason = SERVER_ERROR_SAID
-        advice = f'Run  sudo bash install.sh  again once {store.APPS[app][0]} works in its own page again.'
+        advice = 'Run  sudo bash install.sh  again once the app works in its own page.'
     if isinstance(exc, WaitsForLogin):
         admin = store.APPS[WAITS_FOR[app]][0]
         advice = f'Do what the line of {admin} says first: once that login is right, this one is tried again with it.'
