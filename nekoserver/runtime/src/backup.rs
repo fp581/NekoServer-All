@@ -3574,8 +3574,8 @@ fn execute_keeping<F: FnOnce() -> Result<Outcome>>(
     let now = common::now();
     let mut row = running_row(name, now, &old);
     common::atomic_json(&path, &row)?;
-    // After the report says "running", so a HDD that takes no writes is the job's reason.
-    let result = hdd_takes_writes(cfg).and_then(|()| operation());
+    // After the report says "running", so a drive that takes no writes is the job's reason.
+    let result = backup_drives_take_writes(cfg).and_then(|()| operation());
     row["finished_at"] = json!(common::now());
     let row = report_that_fits(settled_report(row, &old, &result, keeps));
     // The report lives on the SSD: with the SSD gone it cannot be written, and the job's
@@ -3807,13 +3807,24 @@ fn no_writes_said(key: &str, path: &Path, shut_down: bool, read_only: bool) -> O
         crate::collect::check_drive_choice()
     ))
 }
-/// Before a job writes anything: the HDD takes new files, like the SSD before it (a drive
-/// that only holds films or music is never written by the backups). Otherwise a drive
-/// Linux turned read-only makes the job fail part-way with only "Read-only file system
-/// (os error 30)".
-fn hdd_takes_writes(cfgpath: &Path) -> Result<()> {
-    let hdd = drive_mount(&common::json(cfgpath, 64000), "media_hdd", "media_mount")?;
-    no_writes("media_hdd", &hdd, false).map_or(Ok(()), |why| Err(Error::new(&why)))
+/// Before a job writes anything: the drives the backups write into take new files, like
+/// the SSD before them (a drive that only holds films or music is never written by the
+/// backups). Otherwise a drive Linux turned read-only makes the job fail part-way with
+/// only "Read-only file system (os error 30)", naming no drive.
+fn backup_drives_take_writes(cfgpath: &Path) -> Result<()> {
+    let written = backup_drives(&common::json(cfgpath, 64000))?;
+    let why = written.iter().find_map(|(key, path)| no_writes(key, path, false));
+    why.map_or(Ok(()), |why| Err(Error::new(&why)))
+}
+/// The drives every backup writes into, as (key, mount folder): the HDD, and the Extra
+/// drive the backups were moved to on the Drives page.
+fn backup_drives(c: &Value) -> Result<Vec<(String, PathBuf)>> {
+    let mut written = vec![("media_hdd".to_string(), drive_mount(c, "media_hdd", "media_mount")?)];
+    let moved = c["locations"]["backups"].as_str().unwrap_or("");
+    if common::extra_drive(c, moved) {
+        written.push((moved.to_string(), placed_folder(c, moved)?));
+    }
+    Ok(written)
 }
 /// A job interrupted while running is recorded as failed.
 /// A cut-off snapshot left something to finish: its resume journal, or a report still
@@ -11286,7 +11297,14 @@ mod tests {
         let body = &source[source.find("fn execute_keeping<").unwrap()..];
         let running = body.find("running_row(").unwrap();
         assert!(body.find("ssd_takes_writes(data)?").unwrap() < running);
-        assert!(running < body.find("hdd_takes_writes(cfg)").unwrap());
+        assert!(running < body.find("backup_drives_take_writes(cfg)").unwrap());
+        // The backups moved to Extra drive d4: d4 is checked too, by its own name.
+        let mut c = json!({"media_mount": "/mnt/nekoserver-media", "storage": {"d4": {"uuid": "d4"}}});
+        let keys = |c: &Value| backup_drives(c).unwrap().into_iter().map(|(k, _)| k).collect::<Vec<_>>();
+        assert_eq!(keys(&c), ["media_hdd"]);
+        c["locations"]["backups"] = json!("d4");
+        assert_eq!(keys(&c), ["media_hdd", "d4"]);
+        assert_eq!(backup_drives(&c).unwrap()[1].1, common::drive_folder(&c, "d4").unwrap());
         let checked = &source[source.find("pub(crate) fn checked_drive(").unwrap()..];
         assert!(
             checked.find("no_writes(key, path, true)").unwrap()
