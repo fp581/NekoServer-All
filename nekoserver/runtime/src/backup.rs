@@ -3773,6 +3773,7 @@ pub fn open_job(a: &crate::Args, limit: usize) -> Result<Job> {
     let cfg = common::json(&cfgpath, limit);
     let data = drive_mount(&cfg, "data_ssd", "data_mount")?;
     let media = drive_mount(&cfg, "media_hdd", "media_mount")?;
+    wait_for_late_drives(&cfgpath)?;
     guard(&cfgpath, &data, &media)?;
     Ok(Job {
         cfgpath,
@@ -4121,6 +4122,7 @@ fn no_unfinished_update_at(journal: &Path) -> Result<()> {
 /// Setup holds the same lock while it changes apps (also while it waits at a question):
 /// a job that is still waiting for setup after the 3 hours is postponed, not failed.
 pub fn coordinate(cfgpath: &Path, data: &Path, media: &Path) -> Result<fs::File> {
+    wait_for_late_drives(cfgpath)?;
     guard(cfgpath, data, media)?;
     ssd_takes_writes(data)?;
     let held = recovery_lock(data)?;
@@ -4443,11 +4445,6 @@ pub(crate) fn reads_only(needs: &'static [&'static str]) {
 }
 pub fn guard(cfgpath: &Path, data: &Path, media: &Path) -> Result<()> {
     let c = common::json(cfgpath, 64000);
-    for name in common::drives_watched(&c) {
-        while may_come_up(&placed_folder(&c, &name)?, crate::collect::uptime()) {
-            std::thread::sleep(Duration::from_secs(5));
-        }
-    }
     if let Some(needs) = READS_ONLY.get() {
         return guard_using(&c, data, media, needs);
     }
@@ -4471,6 +4468,24 @@ const LATE_DRIVE_SECONDS: f64 = 150.0;
 fn may_come_up(folder: &Path, uptime: Option<f64>) -> bool {
     uptime.is_some_and(|up| up < LATE_DRIVE_SECONDS)
         && matches!(common::drive_at(folder, 10), Ok(None))
+}
+/// Waits for each placed drive this job reads that `may_come_up`. Only the scheduled
+/// jobs wait (open_job, coordinate and the photo copy), before their first drive check: a
+/// dashboard button's check never does, so it answers at once.
+fn wait_for_late_drives(cfgpath: &Path) -> Result<()> {
+    let c = common::json(cfgpath, 64000);
+    for name in common::drives_watched(&c) {
+        if READS_ONLY
+            .get()
+            .is_some_and(|needs| !reads(&c, needs, &name))
+        {
+            continue;
+        }
+        while may_come_up(&placed_folder(&c, &name)?, crate::collect::uptime()) {
+            std::thread::sleep(Duration::from_secs(5));
+        }
+    }
+    Ok(())
 }
 /// The guard for bringing the apps back (drive_return.rs): the SSD and the HDD as
 /// `guard` checks them, and each other drive something is placed on either away (nothing
@@ -5328,6 +5343,7 @@ pub fn preservation(a: &Args) -> Result<()> {
     let data = common::mount_path(a.get("data")?)?;
     let media = common::mount_path(a.get("media")?)?;
     let cfg = a.path("config")?;
+    wait_for_late_drives(&cfg)?;
     guard_data(&cfg, &data)?;
     // The recovery lock first: the monthly run holds it while it checks the archive
     // (and then waits for this lock), so taking them the other way round could deadlock.
@@ -11129,7 +11145,8 @@ mod tests {
         }
     }
     /// A placed drive with nothing mounted yet is waited for only just after the start of
-    /// the computer (a USB disk spinning up while a missed night is caught up), never later.
+    /// the computer (a USB disk spinning up while a missed night is caught up), never later,
+    /// and only by a scheduled job: a dashboard button's drive check answers at once.
     #[test]
     fn a_drive_missing_just_after_the_start_is_waited_for() {
         let folder = scratch("late-drive");
@@ -11141,9 +11158,21 @@ mod tests {
         assert!(!may_come_up(&folder, Some(LATE_DRIVE_SECONDS)));
         assert!(!may_come_up(&folder, None));
         assert!(!may_come_up(Path::new("/"), Some(30.0)));
-        let guard = include_str!("backup.rs");
-        let guard = &guard[guard.find("pub fn guard(").unwrap()..];
-        assert!(guard.find("may_come_up(").unwrap() < guard.find("guard_using(").unwrap());
+        let source = include_str!("backup.rs");
+        let body = |start: &str| {
+            let from = &source[source.find(start).unwrap()..];
+            from[..from.find("\n}\n").unwrap()].to_string()
+        };
+        let guard = body("pub fn guard(");
+        assert!(!guard.contains("sleep(") && !guard.contains("wait_for_late_drives("));
+        for (job, check) in [
+            ("pub fn open_job(", "guard("),
+            ("pub fn coordinate(", "guard("),
+            ("pub fn preservation(", "guard_data("),
+        ] {
+            let job = body(job);
+            assert!(job.find("wait_for_late_drives(").unwrap() < job.find(check).unwrap());
+        }
     }
     /// A nightly or weekly job refused before its run (a drive away or failing its check)
     /// says why in its own report, not only that its service could not run.
