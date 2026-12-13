@@ -314,6 +314,26 @@ class InstallerFlowTests(unittest.TestCase):
         self.assertEqual(log.count('START storage'), 2, log)
         self.assertFalse((default / 'install.log').exists())
 
+    def test_a_drives_step_that_fails_after_mounting_the_ssd_keeps_this_runs_records_there(self):
+        """The end of setup reads the SSD's step records once the SSD is mounted: a
+        Drives step that mounted it and then failed must leave this run's records there,
+        not the last good run's, or the finishing screen counts every step as done."""
+        mounted = self.root / 'mounted'
+        step = f'DEPENDENCIES = []\ndef run(ctx):\n    open({str(mounted)!r}, "w").close()\n    raise RuntimeError("no backup times")\n'
+        (self.root / 'modules' / 'storage.py').write_text(step)
+        default = self.root / 'default-state'
+        on_ssd = self.root / 'data_mount/installer/state/state.json'
+        on_ssd.parent.mkdir(parents=True)
+        on_ssd.write_text(json.dumps({'storage': {'status': 'success'}}))  # the last good run
+        with (
+            mock.patch.object(installer, 'DEFAULT_STATE', default),
+            mock.patch.object(installer, 'mounted_here', side_effect=lambda path: mounted.exists()),
+            mock.patch('config_checks.validate'),
+            mock.patch('builtins.print'),
+        ):
+            installer._execute(self.args(module='storage', state_dir=str(default)), self.root)
+        self.assertEqual(json.loads(on_ssd.read_text())['storage']['status'], 'failed')
+
     def test_the_setup_log_starts_anew_past_its_size_and_keeps_the_one_before(self):
         """install.log gets a run's lines from every upgrade and "Run setup again", so it is
         kept to a size limit."""

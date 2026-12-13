@@ -842,7 +842,9 @@ def running(config, app):
     return True
 
 
-def provision(config, apps, output=print, client_factory=Client):
+def provision(config, apps, output=print, client_factory=Client, failures=None):
+    """The apps whose login is still not verified. `failures`, when given, gets each
+    checked app's error by name (finish_pending reads it)."""
     pending = []
     for app in apps:
         entry = store.get(config, app)
@@ -850,13 +852,15 @@ def provision(config, apps, output=print, client_factory=Client):
             pending.append(app)
             continue
         output(store.APPS[app][0] + ': checking account setup')
-        check_with_tries(config, app, entry, output, client_factory, pending)
+        exc = check_with_tries(config, app, entry, output, client_factory, pending)
+        if exc is not None and failures is not None:
+            failures[app] = exc
     return pending
 
 
 def check_with_tries(config, app, entry, output, client_factory, pending):
     """One app's account step, tried up to TRIES times; one that still fails is added to
-    `pending` and said (not_verified)."""
+    `pending` and said (not_verified), and its error is returned (None once verified)."""
     server_errors = 0
     for attempt in range(1, TRIES + 1):
         exc = one_check(config, app, entry, output, client_factory, restarting=attempt > 1)
@@ -871,7 +875,7 @@ def check_with_tries(config, app, entry, output, client_factory, pending):
             output(f'{store.APPS[app][0]}: {said}; waiting for it and trying again')
             continue
         not_verified(config, app, entry, exc, output, pending, broken=server_errors == TRIES)
-        return
+        return exc
 
 
 # How many times one app's step is tried when the app stops answering part-way through, or

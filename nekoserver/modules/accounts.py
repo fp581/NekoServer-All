@@ -24,9 +24,10 @@ def run(ctx):
         # Only this step is running (the accounts profile, or a retry): every app set up
         # in the settings, never an app switched off since (its saved login stays saved).
         apps = account_store.selected(ctx.config, ('media', 'photos', 'nextcloud'))
+    failures = {}
     with lock(ctx.config):
-        pending = account_setup.provision(ctx.config, apps, output=ctx.log)
-    pending = finish_pending(ctx, pending)
+        pending = account_setup.provision(ctx.config, apps, output=ctx.log, failures=failures)
+    pending = finish_pending(ctx, pending, failures)
     if pending:
         return {
             'status': 'needs_setup',
@@ -49,14 +50,21 @@ def where_saved(config):
     ]
 
 
-def finish_pending(ctx, pending):
-    """Keep saved choices; open manual setup only for accounts the API could not finish."""
+def finish_pending(ctx, pending, failures=None):
+    """Keep saved choices; open manual setup only for accounts the API could not finish.
+    `failures`: each checked app's error, from provision."""
     remaining = []
     for app in pending:
-        if account_setup.WAITS_FOR.get(app) in remaining or not account_setup.running(ctx.config, app):
-            # Its app never started, or its step needs an administrator login still not
+        failure = (failures or {}).get(app)
+        if (
+            account_setup.WAITS_FOR.get(app) in remaining
+            or not account_setup.running(ctx.config, app)
+            or (isinstance(failure, account_setup.NotRunning) and not isinstance(failure, account_setup.WaitsForLogin))
+        ):
+            # Its app never started or is not ready (qBittorrent blocking this PC after
+            # wrong passwords, say), or its step needs an administrator login still not
             # right: no page in the browser can finish it. Left pending (the provision
-            # line said why), and tried again once the app runs or that login is right.
+            # line said why), and tried again once the app is ready or that login is right.
             remaining.append(app)
             continue
 
