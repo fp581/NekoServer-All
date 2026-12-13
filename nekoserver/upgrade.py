@@ -796,7 +796,16 @@ def refusal_before_start(tag, config, lock, journal, recovery):
     short = room_short(config)
     if short:
         return short
-    busy = nothing_at_work(lock=lock, journal=journal, recovery=recovery, monthly=False) or restart_pending()
+    # The update night lets go of the backups' lock only once this run holds the operation
+    # lock (maintenance.rs start_release), and a backup that takes it after that gives way
+    # to the upgrade: so that lock held is looked at again for up to a minute.
+    waited = 0
+    while (busy := nothing_at_work(lock=lock, journal=journal, recovery=recovery, monthly=False)) == SHARED_LOCK_HELD:
+        if waited >= 60:
+            break
+        time.sleep(5)
+        waited += 5
+    busy = busy or restart_pending()
     if busy:
         return busy + '; the upgrade did not start, nothing was changed. Try again later.'
     return None

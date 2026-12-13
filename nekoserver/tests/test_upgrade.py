@@ -461,6 +461,23 @@ class UpgradeTests(unittest.TestCase):
             self.assertEqual(self.upgrade(self.setup(0), finish_run=finish), 0)
         self.assertEqual(len(asked), 1)
 
+    def test_the_backups_lock_the_update_night_hands_over_is_waited_for(self):
+        # The night lets go of it once this run holds the operation lock; a backup taking it
+        # then gives way. A backup still holding it after a minute refuses the upgrade.
+        held = upgrade.SHARED_LOCK_HELD
+        for looks, refused in (([held, held, None], False), ([held] * 20, True)):
+            with self.subTest(refused=refused):
+                answers = iter(looks)
+                with (
+                    mock.patch.object(upgrade, 'room_short', return_value=None),
+                    mock.patch.object(upgrade, 'restart_pending', return_value=None),
+                    mock.patch.object(upgrade, 'nothing_at_work', side_effect=lambda **kw: next(answers)),
+                    mock.patch.object(upgrade.time, 'sleep') as slept,
+                ):
+                    reason = upgrade.refusal_before_start(NEWER, {}, None, None, None)
+                self.assertEqual(reason is not None, refused)
+                self.assertEqual(slept.call_count, 12 if refused else 2)
+
     def test_setup_at_work_is_waited_for_before_a_monthly_update_is_finished(self):
         finish, asked = self.unfinished_monthly_update(finished=True)
         with mock.patch.object(upgrade, 'restart_pending', return_value='This computer waits for a restart'):

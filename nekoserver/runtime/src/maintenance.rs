@@ -4926,12 +4926,11 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
             // A night job's stop step (systemd sets SERVICE_RESULT only there) that cannot
             // finish it either: a newer release that is due finishes it first (upgrade.py);
             // without it the server would stay stuck. Started from here, the last step of
-            // the night, which lets go of the lock and ends at once: the upgrade then finds
-            // neither at work.
+            // the night, which hands the lock over to it (start_release) and ends at once.
             if std::env::var_os("SERVICE_RESULT").is_some() && night(&cfg) {
                 if let Some(tag) = crate::updates::release_due(&cfg, &data, common::now()) {
-                    drop(_lock);
                     start_release(&cfg, &tag);
+                    drop(_lock);
                 }
             }
             return Err(e);
@@ -5852,6 +5851,9 @@ pub fn update_apps(a: &Args) -> Result<()> {
             &format!("Not installed: NekoServer upgrades to {tag} tonight, so they wait for the next update night"),
         );
     }
+    if let Some(tag) = release {
+        start_release(&cfg, &tag);
+    }
     drop((_usb, _lock));
     if system {
         crate::system_update::start(
@@ -5861,18 +5863,26 @@ pub fn update_apps(a: &Args) -> Result<()> {
             night(&cfg),
         );
     }
-    if let Some(tag) = release {
-        start_release(&cfg, &tag);
-    }
     result
 }
 /// Said when the update night could start only after the night was over.
 const NIGHT_USED_UP: &str = "Not installed: the night was over before the other jobs at work let the app updates start, so they wait for the next update night";
-/// Starts the upgrade to NekoServer's release `tag` (upgrade.py, as its own service).
+/// Starts the upgrade to NekoServer's release `tag` (upgrade.py, as its own service) and
+/// waits, up to a minute, until it holds the operation lock. Only then does the night let
+/// go of the backups' lock: a backup waiting for the night gives way to an upgrade at work,
+/// instead of taking the lock first and having the upgrade refused.
 fn start_release(cfg: &Value, tag: &str) {
     let unit = format!("nekoserver-upgrade@{tag}.service");
     match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
-        (0, _) => println!("NekoServer: upgrading to {tag}, which has waited {} (the Updates page shows how far it is)", common::plural(crate::updates::settle_days(cfg), "day", "days")),
+        (0, _) => {
+            println!("NekoServer: upgrading to {tag}, which has waited {} (the Updates page shows how far it is)", common::plural(crate::updates::settle_days(cfg), "day", "days"));
+            let started = std::time::Instant::now();
+            while !common::operation_elsewhere(Path::new(*common::OPERATION_LOCK))
+                && started.elapsed() < std::time::Duration::from_secs(60)
+            {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+        }
         _ => println!("NekoServer: the upgrade to {tag} could not be started; the next update night tries again, or press Upgrade NekoServer on the dashboard"),
     }
 }
@@ -6610,8 +6620,11 @@ pub(crate) mod tests {
         let stop = &source[source.find("pub fn run(a: &Args, recover: bool)").unwrap()..];
         let failed = &stop[stop.find("Err(e) if recover =>").unwrap()..];
         let failed = &failed[..failed.find("return Err(e)").unwrap()];
-        assert!(failed.find("SERVICE_RESULT").unwrap() < failed.find("drop(_lock)").unwrap());
-        assert!(failed.find("drop(_lock)").unwrap() < failed.find("start_release(").unwrap());
+        // It hands the lock over: started first, let go of once the upgrade is at work.
+        assert!(failed.find("SERVICE_RESULT").unwrap() < failed.find("start_release(").unwrap());
+        assert!(failed.find("start_release(").unwrap() < failed.find("drop(_lock)").unwrap());
+        let night = &night[night.find("let system = only.is_none()").unwrap()..];
+        assert!(night.find("start_release(").unwrap() < night.find("drop((_usb, _lock))").unwrap());
         // The Upgrade button does not wait for it either.
         let control = include_str!("control.rs");
         let button = &control[control.find("fn start_upgrade(").unwrap()..];
