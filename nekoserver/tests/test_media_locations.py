@@ -1338,9 +1338,9 @@ class DriveFolderTests(unittest.TestCase):
 
     def test_a_change_waits_for_an_unfinished_update_or_drives_job_and_so_does_the_timer(self):
         """A change restarts the media apps and writes into their settings: never while an
-        app update waits to be undone, or a Drives change stopped part-way."""
+        app update waits to be undone, or a Drives change stopped part-way. The timer's
+        switch says so on the page (and so in an alert): that can last for days."""
         self.assertEqual(self.make(downloads=False, when_full=True)['state'], 'done')
-        shown = (self.pc.control / 'result.json').read_bytes()
         before = self.pc.settings()
         restarts = [c for c in self.pc.calls() if c.startswith('docker compose')]
         words = 'A change on the Drives page is not finished yet (restart the computer)'
@@ -1348,12 +1348,13 @@ class DriveFolderTests(unittest.TestCase):
             answer = self.pc.ask(change='add', kind='movies', path=str(self.pc.films), how='in_place', downloads=True)
             self.assertEqual(answer['state'], 'refused')
             self.assertEqual(answer['message'], words + '. Try again once it has finished.')
-            shown = (self.pc.control / 'result.json').read_bytes()
             request = self.pc.control / 'overflow-request.json'
             request.write_text(json.dumps({'change': 'target', 'id': 'fedcba9876543210', 'kind': 'movies',
                                            'target': 'movies', 'full': True}))  # fmt: skip
             self.assertEqual(media_locations.run(self.pc.kept, request, self.pc.own, quiet=True), 0)
-        self.assertEqual((self.pc.control / 'result.json').read_bytes(), shown)
+        said = json.loads((self.pc.control / 'result.json').read_text())
+        self.assertEqual(said['state'], 'partial')
+        self.assertIn('the switch to the extra room waits while a change on the Drives page', said['message'])
         self.assertEqual(self.pc.settings(), before)
         self.assertEqual([c for c in self.pc.calls() if c.startswith('docker compose')], restarts)
 

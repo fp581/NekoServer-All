@@ -82,6 +82,11 @@ class Refusal(RuntimeError):
     """A change that is not made, with why in the person's words. Nothing was changed."""
 
 
+class SwitchWaits(Refusal):
+    """The extra-room timer's switch held back by a job left unfinished, which can last for
+    days: said on the page, and so in an alert, though nobody pressed for it."""
+
+
 # ---- what is said --------------------------------------------------------------------------
 
 BUSY = FACTS['busy']  # the control service says the same (media_folders.rs)
@@ -1349,7 +1354,7 @@ def change_or_refuse(settings, asked, folder, out, steps, lock):
         raise Refusal(BACKUP_RUNNING if 'backup or monthly update is running' in str(exc) else str(exc)) from None
 
 
-def refuse_while_busy(held, look, config):
+def refuse_while_busy(held, asked, config):
     """A change is refused while setup runs, while another operation holds the lock (`held`
     is None then), or while an update of a media app, an upgrade, drive move or Drives
     change is left unfinished: it restarts the media apps and writes into their settings,
@@ -1357,14 +1362,21 @@ def refuse_while_busy(held, look, config):
     A look is never refused."""
     import migrate
 
-    unfinished = migrate.unfinished_job(neko_common.media_services(config))
-    reason = (
-        held_lock_reason([(SETUP_LOCK, SETUP_RUNNING)])
-        or (None if held else OPERATION_BUSY + '. Try again once that has finished.')
-        or (unfinished and unfinished + '. Try again once it has finished.')
+    if asked['change'] == 'look':
+        return
+    reason = held_lock_reason([(SETUP_LOCK, SETUP_RUNNING)]) or (
+        None if held else OPERATION_BUSY + '. Try again once that has finished.'
     )
-    if reason and not look:
+    if reason:
         raise Refusal(reason)
+    unfinished = migrate.unfinished_job(neko_common.media_services(config))
+    if unfinished and asked.get('full'):
+        raise SwitchWaits(
+            'The drive new downloads go to is full, and they still go to it: the switch to the extra room waits '
+            f'while {unfinished[0].lower()}{unfinished[1:]}. It is made within ten minutes once that has finished.'
+        )
+    if unfinished:
+        raise Refusal(unfinished + '. Try again once it has finished.')
 
 
 def run(settings_path, request, also=None, steps=None, lock=apps_lock, available=None, quiet=False):
@@ -1375,7 +1387,8 @@ def run(settings_path, request, also=None, steps=None, lock=apps_lock, available
     (a backup at work, setup running) is only logged, and nothing is written before the
     change is under way: the page shows the last answer, and the person's own answer must
     not be replaced by "Try again once it has finished" for a change they never asked
-    for, every ten minutes of a backup night."""
+    for, every ten minutes of a backup night. A switch held back by a job left unfinished
+    is said all the same (SwitchWaits): that can last for days."""
     # Every file this run touches is beside the request: its path (from the command
     # line) is taken only as the real path of a .json file, and the folder from it.
     real = os.path.realpath(request)
@@ -1400,12 +1413,13 @@ def run(settings_path, request, also=None, steps=None, lock=apps_lock, available
             held = None if look else hold_operation(OPERATION_LOCK)
             with held or contextlib.nullcontext():
                 settings = Settings(settings_path, also)
-                refuse_while_busy(held, look, settings.config)
+                refuse_while_busy(held, asked, settings.config)
                 change_or_refuse(settings, asked, folder, out, steps, lock)
                 out['kinds'] = page_state(settings.config, available)
     except Refusal as refused:
-        out.update(state='refused', message=str(refused))
-        if str(refused) == BUSY or quiet:
+        waits = isinstance(refused, SwitchWaits)
+        out.update(state='partial' if waits else 'refused', message=str(refused))
+        if str(refused) == BUSY or (quiet and not waits):
             # The run at work writes the answer (or, for a quiet one, the person's last
             # answer stays shown): this one leaves it alone.
             print(f'Media folders: refused: {refused}')
