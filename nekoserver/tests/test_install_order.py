@@ -1967,7 +1967,7 @@ class AccountRepairTests(unittest.TestCase):
             mock.patch.object(accounts, 'lock', return_value=mock.MagicMock()),
             mock.patch.object(account_store, 'load', return_value=saved),
             mock.patch.object(
-                account_setup, 'provision', side_effect=lambda cfg, apps, output: provisioned.extend(apps) or []
+                account_setup, 'provision', side_effect=lambda cfg, apps, output, **_: provisioned.extend(apps) or []
             ),
         ):
             self.assertIsNone(accounts.run(ctx))
