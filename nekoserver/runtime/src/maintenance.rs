@@ -3228,16 +3228,23 @@ fn media_ready(
                 || (group == "readiness"
                     && manual.contains(&key.as_str())
                     && result == "needs_setup")
-                || only.is_some_and(|app| {
-                    // Another app's row about this one counts only while that app is
-                    // up: a Seerr that is down is Seerr's own hiccup.
-                    let owner = key.split(':').next().unwrap_or_default();
-                    let about = key.split(':').any(|part| part == app)
-                        || (app == "jellyfin" && key == "seerr:current_libraries");
-                    !about || (owner != app && report["services"][owner]["result"] != "pass")
-                })
             {
                 continue;
+            }
+            if let Some(app) = only {
+                // Another app's row about this one counts only while that app is up: a
+                // Seerr that is down is Seerr's own hiccup. Whether a person finished that
+                // row is then unknown, so it may still wait for one after the update.
+                let owner = key.split(':').next().unwrap_or_default();
+                let about = key.split(':').any(|part| part == app)
+                    || (app == "jellyfin" && key == "seerr:current_libraries");
+                let owner_down = owner != app && report["services"][owner]["result"] != "pass";
+                if about && owner_down {
+                    person.push(format!("{key}: needs_setup"));
+                }
+                if !about || owner_down {
+                    continue;
+                }
             }
             let said = format!("{key}: {result}");
             match waiting {
@@ -9100,6 +9107,18 @@ pub(crate) mod tests {
             assert!(media_ready(&report("fail", "pass"), None, Some(app)).is_ok());
         }
         assert!(media_ready(&full("pass", "fail", "pass"), None, Some("sonarr")).is_err());
+        // A link Seerr's restart hid before the update may still wait for a person after
+        // it, but may not fail.
+        let waiting = media_ready(&report("fail", "pass"), None, Some("sonarr")).unwrap();
+        let unfinished = full("pass", "needs_setup", "pass");
+        assert!(media_ready(&unfinished, Some(&waiting), Some("sonarr")).is_ok());
+        assert!(media_ready(&report("pass", "pass"), Some(&waiting), Some("sonarr")).is_ok());
+        assert!(media_ready(
+            &full("pass", "fail", "pass"),
+            Some(&waiting),
+            Some("sonarr")
+        )
+        .is_err());
         // Navidrome's own update is held to its own row.
         assert!(media_ready(&report("fail", "pass"), Some(&[]), Some("navidrome")).is_ok());
         assert!(media_ready(&report("pass", "fail"), Some(&[]), Some("navidrome")).is_err());
