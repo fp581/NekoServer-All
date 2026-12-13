@@ -704,9 +704,9 @@ def setup_again(config, settings, log_file, out=print, said=None, strict=False):
     service and backup learns the new drive (upgrade.py runs it the same way). `said` is
     what it tells first (home_address.py says why it runs). RuntimeError with why when it
     did not work. A step that failed, waited for you or was cut off before this run
-    failing again is not the drive change's doing, so it does not count, unless `strict`: the Drives page's
-    jobs need every failed step, because their refused_place reads them to undo a refused
-    move."""
+    failing again is not the drive change's doing, so it does not count, unless `strict`:
+    the Drives page's jobs need every failed step, because their refused_place reads them
+    to undo a refused move."""
     import upgrade
 
     bundle = upgrade.kept_release(config, mount_path(config['data_mount']) / 'installer/releases' / ('v' + VERSION))
