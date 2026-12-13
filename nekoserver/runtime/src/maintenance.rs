@@ -3229,8 +3229,12 @@ fn media_ready(
                     && manual.contains(&key.as_str())
                     && result == "needs_setup")
                 || only.is_some_and(|app| {
-                    !key.split(':').any(|part| part == app)
-                        && !(app == "jellyfin" && key == "seerr:current_libraries")
+                    // Another app's row about this one counts only while that app is
+                    // up: a Seerr that is down is Seerr's own hiccup.
+                    let owner = key.split(':').next().unwrap_or_default();
+                    let about = key.split(':').any(|part| part == app)
+                        || (app == "jellyfin" && key == "seerr:current_libraries");
+                    !about || (owner != app && report["services"][owner]["result"] != "pass")
                 })
             {
                 continue;
@@ -8988,18 +8992,24 @@ pub(crate) mod tests {
     }
     #[test]
     fn a_media_apps_update_is_held_only_to_its_own_rows() {
-        let report = |seerr: &str, navidrome: &str| {
+        let full = |seerr: &str, libraries: &str, navidrome: &str| {
             json!({"services":{"jellyfin":{"result":"pass"},"seerr":{"result":seerr},"navidrome":{"result":navidrome}},
-                "integrations":{},"readiness":{"seerr:current_libraries":{"result":seerr},"jellyfin:current_libraries":{"result":"pass"}}})
+                "integrations":{},"readiness":{"seerr:current_libraries":{"result":libraries},"seerr:provider:sonarr":{"result":libraries},"jellyfin:current_libraries":{"result":"pass"}}})
         };
+        let report = |seerr: &str, navidrome: &str| full(seerr, seerr, navidrome);
         // Navidrome failing does not undo a good Jellyfin update...
         assert!(media_ready(&report("pass", "fail"), Some(&[]), Some("jellyfin")).is_ok());
-        // ...but Seerr's libraries, which come from Jellyfin, do.
-        let said = media_ready(&report("fail", "pass"), Some(&[]), Some("jellyfin"))
+        // ...but Seerr's libraries, which come from Jellyfin, do while Seerr is up.
+        let said = media_ready(&full("pass", "fail", "pass"), Some(&[]), Some("jellyfin"))
             .unwrap_err()
             .to_string();
         assert!(said.contains("seerr:current_libraries: fail"), "{said}");
-        assert!(!said.contains("seerr: fail"), "{said}");
+        assert!(!said.contains("seerr: "), "{said}");
+        // A Seerr that is down holds back neither Jellyfin nor Sonarr.
+        for app in ["jellyfin", "sonarr"] {
+            assert!(media_ready(&report("fail", "pass"), None, Some(app)).is_ok());
+        }
+        assert!(media_ready(&full("pass", "fail", "pass"), None, Some("sonarr")).is_err());
         // Navidrome's own update is held to its own row.
         assert!(media_ready(&report("fail", "pass"), Some(&[]), Some("navidrome")).is_ok());
         assert!(media_ready(&report("pass", "fail"), Some(&[]), Some("navidrome")).is_err());
