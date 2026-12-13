@@ -692,11 +692,22 @@ fn install_command(argv: &[&str], printed: &mut String) -> Result<bool> {
             Ended::NeedsRestart => return Ok(true),
             Ended::RunAgain if again => again = false,
             Ended::RunAgain | Ended::Failed => {
+                // apt's last line ("Sub-process /usr/bin/dpkg returned an error code")
+                // names no package; dpkg lists the ones it could not set up before it.
+                let failed = listed_after(
+                    &format!("{said}\n{}", common::last_errors()),
+                    "Errors were encountered while processing:",
+                );
+                let failed = if failed.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (could not be set up: {})", failed.join(", "))
+                };
                 return Err(Error::new(&format!(
-                    "{} stopped: {}",
+                    "{} stopped: {}{failed}",
                     argv[0],
                     reason(&said, &common::last_stderr())
-                )))
+                )));
             }
         }
     }
@@ -1642,6 +1653,20 @@ mod tests {
         let looked = run.rfind("crate::maintenance::night(&cfg)").unwrap();
         assert!(looked > run.find("install_all(&commands)").unwrap());
         assert!(looked < run.find("\"shutdown\"").unwrap());
+    }
+
+    #[test]
+    fn the_packages_dpkg_could_not_set_up_are_named() {
+        let said = "Setting up nvidia-dkms-535 (535.183-0ubuntu1) ...\nError! Bad return status for module build on kernel: 6.8.0-50-generic (x86_64)\ndpkg: error processing package nvidia-dkms-535 (--configure):\nErrors were encountered while processing:\n nvidia-dkms-535\n nvidia-driver-535\nE: Sub-process /usr/bin/dpkg returned an error code (1)\n";
+        assert_eq!(
+            listed_after(said, "Errors were encountered while processing:"),
+            ["nvidia-dkms-535", "nvidia-driver-535"]
+        );
+        let source = include_str!("system_update.rs");
+        let install = &source[source.find("fn install_command(").unwrap()..];
+        let install = &install[..install.find("\n}\n").unwrap()];
+        assert!(install.contains("\"Errors were encountered while processing:\","));
+        assert!(install.contains("\"{} stopped: {}{failed}\","));
     }
 
     #[test]
