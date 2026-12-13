@@ -751,6 +751,12 @@ class MirrorJournalTests(Marked):
         self.assertEqual(storage_jobs.mirror_result(job, self.answer), 0)
         self.assertFalse(last_result(self.root)['power_cut'])
 
+    def test_a_look_past_its_time_limit_is_an_answer_not_a_crash(self):
+        """A `btrfs replace status` that hangs is read as "could not be followed"."""
+        rc, said = storage_jobs.ran(['sleep', '5'], timeout=0.1)
+        self.assertNotEqual(rc, 0)
+        self.assertIn('timed out', said)
+
     def test_a_copy_mirror_add_cannot_follow_keeps_its_journal_for_the_next_start(self):
         self.answer = {'state': 'failed', 'message': 'Restart the server, and the dashboard then finishes it.'}
         self.cut(True)

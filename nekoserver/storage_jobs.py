@@ -2259,12 +2259,13 @@ WORK = {'use': use, 'release': release, 'move': move, 'back': back, 'delete_old'
 
 
 def ran(argv, timeout=None):
-    """(exit code, what it said) of a command, for mirror_add: a missing tool says so."""
+    """(exit code, what it said) of a command, for mirror_add: a missing tool, or one past
+    its time limit, says so."""
     import subprocess
 
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
-    except OSError as error:
+    except (OSError, subprocess.TimeoutExpired) as error:
         return 127, str(error)
     return done.returncode, done.stdout + done.stderr
 
