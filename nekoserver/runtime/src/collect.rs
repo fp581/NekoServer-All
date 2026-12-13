@@ -3976,21 +3976,21 @@ fn media_alerts(out: &mut Alerts, s: &Value) {
     }
 }
 /// Downloads through a VPN is on but the VPN is not connected: gluetun's firewall lets
-/// none of qBittorrent's traffic out (the kill switch), so downloads wait. Not while
-/// qBittorrent's whole project is stopped (a monthly check's snapshot, an update, a hold
-/// for a drive): the VPN is stopped with it, and qBittorrent's own alert says so.
+/// none of qBittorrent's traffic out (the kill switch), so downloads wait. Only while
+/// qBittorrent runs or waits for its VPN (running, restarting, created): with its whole
+/// project stopped or taken down (a monthly check's snapshot, an update, a switch whose
+/// start Docker refused), the VPN is gone with it, and qBittorrent's own alert says so.
 fn vpn_alerts(out: &mut Alerts, s: &Value) {
-    let stopped = s["applications"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|a| a["id"] == "qbittorrent" && a["state"] == "exited");
+    let stopped = s["applications"].as_array().into_iter().flatten().any(|a| {
+        a["id"] == "qbittorrent"
+            && !["running", "restarting", "created"].contains(&text(&a["state"]))
+    });
     if s["download_vpn"]["state"] == "down" && !stopped {
         out.add(
             VPN_DOWN.into(),
             "warning",
             "Downloads stopped: the download VPN is not connected".into(),
-            "qBittorrent sends nothing while its VPN is down, so nothing is downloaded from your home address. On Your apps, the Downloads through a VPN card says more. The VPN provider may be down, or the VPN file or its login may be out of date: give a new file from your provider there. Free VPN plans often refuse downloads like these. To download without the VPN, switch it off on that card.",
+            "qBittorrent sends nothing while its VPN is down, so nothing is downloaded from your home address. On Your apps, the Downloads through a VPN card says more. The VPN provider may be down, or the VPN file or its login may be out of date: give a new file from your provider there. If the card says qBittorrent could not be set up, the VPN never started: fix what the card names, then switch the VPN off and on again. Free VPN plans often refuse downloads like these. To download without the VPN, switch it off on that card.",
         );
     }
     // Switched one way and set up the other once the change was done (download_vpn.rs
@@ -5524,7 +5524,9 @@ mod vpn_tests {
             .iter()
             .any(|a| a["id"] == VPN_DOWN)
         };
-        assert!(!with_app("exited"));
+        for gone in ["exited", "missing", "dead", "not_set_up"] {
+            assert!(!with_app(gone), "{gone}");
+        }
         assert!(with_app("created"));
         assert!(with_app("running"));
         assert!(alerts(&json!({}))
