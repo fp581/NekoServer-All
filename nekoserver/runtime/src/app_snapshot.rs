@@ -851,7 +851,7 @@ fn snapshot(
         &json!({"format":"neko-app-resume-v1","containers":running}),
     )?;
     // A resume that failed on an earlier record is not this one's: cleared, so the
-    // dashboard's buttons start the resume for this record (apps::blocking_job).
+    // dashboard's buttons start the resume for this record (apps::waits_for).
     common::probe(
         &["systemctl", "reset-failed", "nekoserver-app-resume.service"],
         15,

@@ -283,7 +283,7 @@ def nothing_at_work(lock=SETUP_LOCK, recovery=None):
 def unfinished_job():
     """The words of an app update, upgrade, drive move or Drives page change at work or left
     unfinished, or None: the jobs a change that writes into the apps, or moves a drive, waits
-    for (the runtime's apps::waits_for, rows Settings and Drives)."""
+    for (the runtime's apps::waits_for, row Settings)."""
     import storage_jobs
 
     for path, what in (
