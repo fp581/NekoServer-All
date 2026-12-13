@@ -313,15 +313,14 @@ class InstallScriptTests(unittest.TestCase):
         text = re.sub(r'(?m)^(\s*)python3 "\$ROOT/host.py" repair$', r'\1echo REPAIR >> "$LOG"', text)
         # The runtime build: asked for with NEEDS_BUILD=1, and logged instead of run.
         text = text.replace('python3 "$ROOT/native_runtime.py" needs-build', '[ -n "${NEEDS_BUILD:-}" ]')
-        # The release build's runtime: taken with RELEASE_BUILD=1, and logged.
+        # The release build's runtime: taken with RELEASE_BUILD=1, else refused with
+        # TAKE_CODE (2: it could not be downloaded), and logged.
         text = text.replace(
             'python3 "$ROOT/native_runtime.py" take-release-build',
-            '{ echo TAKE >> "$LOG" && [ -n "${RELEASE_BUILD:-}" ]; }',
+            '( echo TAKE >> "$LOG"; [ -n "${RELEASE_BUILD:-}" ] || exit "${TAKE_CODE:-1}" )',
         )
-        # The build tools: installed unless NO_TOOLS=1, and logged.
-        text = text.replace(
-            'python3 "$ROOT/host.py" toolchain', '{ echo TOOLCHAIN >> "$LOG" && [ -z "${NO_TOOLS:-}" ]; }'
-        )
+        # The build tools: installed unless NO_TOOLS names host.py's exit code, and logged.
+        text = text.replace('python3 "$ROOT/host.py" toolchain', '( echo TOOLCHAIN >> "$LOG"; exit "${NO_TOOLS:-0}" )')
         text = re.sub(
             r'(?m)^(\s*)(runuser -u "\$builder" -- env HOME="[^"]*" |NEKOSERVER_BUILD_AS_ROOT=1 )python3 "\$ROOT/runtime/build.py"$',
             r'\1echo "BUILD \2" >> "$LOG"',
@@ -476,14 +475,22 @@ class InstallScriptTests(unittest.TestCase):
         # The download failed and the build tools cannot be installed (Arch from the
         # dashboard): the last line says the next run downloads it again, so the upgrade's
         # report does not take it for a refusal that only a run in a terminal clears.
-        os.environ['NO_TOOLS'] = '1'
+        os.environ.update(NO_TOOLS='1', TAKE_CODE='2')
         result, log = self.run_script(self.root)
-        os.environ.pop('NO_TOOLS')
         self.assertEqual(result.returncode, 1)
         self.assertNotIn('BUILD', log)
         last = result.stderr.strip().splitlines()[-1]
         self.assertIn('The next run tries the download again', last)
         self.assertTrue(upgrade.ended_report({'finished_at': 1}, 2, last, self.root / 'no-record')['nothing_changed'])
+        # Refused for another reason (a folder with changes of its own), or stopped with
+        # Ctrl+C: host.py's own words stay last, not a download that never failed.
+        for take, tools in (('1', '1'), ('2', '130')):
+            os.environ.update(NO_TOOLS=tools, TAKE_CODE=take)
+            result, log = self.run_script(self.root)
+            self.assertEqual(result.returncode, int(tools))
+            self.assertNotIn('download again', result.stderr)
+        os.environ.pop('NO_TOOLS')
+        os.environ.pop('TAKE_CODE')
         # The release build's runtime matches these sources: nothing is compiled.
         os.environ['RELEASE_BUILD'] = '1'
         self.addCleanup(os.environ.pop, 'RELEASE_BUILD', None)
