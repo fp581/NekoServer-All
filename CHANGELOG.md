@@ -77,6 +77,35 @@ Changes merged after the newest tag below go here, one plain line each, until th
 #### Found by the review of round 16's own changes
 - The Media folders page shows your folders again while an app update, upgrade, drive move or Drives page job is unfinished: only a change waits for it, never a look.
 
+### Bug hunt fixes, round 17
+
+#### One rule for what waits for an unfinished job
+- **A settings change waits only for an update of an app it writes into**: a failed Immich update no longer holds back the TMDB key, a family library or a Media folders change; the VPN switch waits for Prowlarr as well as qBittorrent.
+- Family library changes wait while another job (an add, an upgrade, a Drives job) is at work; a Media folders look is never refused for it; the extra-room switch says on the page why it waits.
+
+#### Add apps, control service and dashboard
+- Backups held by setup's unfinished restore say they wait for it, not that they failed; an old copy-on-write slot made again says to send the new invite.
+- The Add apps box goes away once a later setup run has finished the add; Home no longer says a backup's schedule is off when systemd answers slowly; the VPN-down alert shows only while qBittorrent is there to use it.
+
+#### Setup, logins, media and the download VPN
+- **A Drives step that fails after mounting the SSD, or is tried again, keeps this setup's step records**, so the finishing screen no longer counts every step as done.
+- A blocked qBittorrent gets no "Finish it in the browser" step; a refused retry says why and goes back to the list instead of stopping setup.
+
+#### Upgrades
+- **One broken extra package source no longer stops an upgrade**: setup goes past it and names it.
+- The update night hands its jobs lock to the upgrade it starts, so a waiting backup can no longer refuse it; a way back after a power cut keeps the folder it runs from, and one waiting for a restart waits instead of failing.
+
+#### Backups
+- The update check and the resume after a power cut wait for a late Extra drive; the password list and the system updates no longer need an Extra drive they do not use, and a system update refused for the HDD says why.
+
+#### Monthly check and system updates
+- **An app is left out of the monthly snapshot only when it is down again**, and its last monthly snapshot is kept; an app update is no longer undone because Seerr was restarting.
+- A package manager past its time limit is asked to stop, never killed; a newer kernel calls for a restart only when a restart would start it.
+
+#### Family Nest, drives and installs
+- **A Btrfs mirror replacement never stops the apps or holds back their start**; a copy it cannot follow lets go and names the balance to run.
+- A backup started once setup's restore finishes runs at once and keeps its own words on the card; Immich and Nextcloud installs find the release when GitHub limits its API.
+
 ## v2.0.0-rc.10
 
 Three more rounds of bug hunting through the code (rounds 12 to 14): about 95 more real problems fixed, each with a test and checked again by a second review. The upgrade from 1.2.10 is now tested for real on every change. No new features.
