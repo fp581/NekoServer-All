@@ -490,10 +490,16 @@ pub fn run(a: &Args) -> Result<()> {
         let restart_now = restart && stopped.is_none();
         // The weekly USB copy needs the jobs' lock for its Nextcloud and settings steps:
         // let go while the restart waits for it, and taken again (at once, or no restart).
+        // A Family Nest job never takes it: kept, so the backups waiting behind these
+        // updates do not take it meanwhile.
         if restart_now && backup_elsewhere(&nest) {
-            drop(lock.take());
+            if common::operation_elsewhere(Path::new(crate::backup::USB_LOCK)) {
+                drop(lock.take());
+            }
             wait_for_backups(&nest);
-            lock = crate::maintenance::job_lock_within(&data, std::time::Duration::ZERO).ok();
+            if lock.is_none() {
+                lock = crate::maintenance::job_lock_within(&data, std::time::Duration::ZERO).ok();
+            }
         }
         // The night is looked at again now: waiting for the lock and installing can take
         // hours, and a restart is never started once people may be using the server.
@@ -1351,9 +1357,12 @@ mod tests {
         assert!(body.contains("\"+1\"") && RESTART_WAIT > 60);
         // The weekly USB copy waited for needs the lock itself: let go during that wait, and
         // with it not taken again at once, no restart.
+        // A Family Nest job does not need it: kept then.
         let wait = body.find("wait_for_backups(&nest);").unwrap();
-        assert!(body[..wait].ends_with("drop(lock.take());\n            "));
-        assert!(body[wait..].contains("job_lock_within(&data, std::time::Duration::ZERO).ok()"));
+        assert!(body[..wait].ends_with(
+            "if common::operation_elsewhere(Path::new(crate::backup::USB_LOCK)) {\n                drop(lock.take());\n            }\n            "
+        ));
+        assert!(body[wait..].contains("if lock.is_none() {\n                lock = crate::maintenance::job_lock_within(&data, std::time::Duration::ZERO).ok();"));
         assert!(body[wait..].contains("&& lock.is_some()"));
         assert!(body.trim_end().ends_with("result"));
     }
