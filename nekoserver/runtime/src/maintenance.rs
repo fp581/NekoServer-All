@@ -3271,17 +3271,16 @@ fn integrations(
     let exe = exe.to_string_lossy();
     let config = cfgpath.to_string_lossy();
     let output = report.to_string_lossy();
-    let mut args = vec![
+    // --checking waits for an hourly check at work, before the snapshot as well as after.
+    let args = [
         &*exe,
         "media-health",
         "--config",
         &*config,
         "--output",
         &*output,
+        "--checking",
     ];
-    if waiting.is_some() {
-        args.push("--checking");
-    }
     let (code, _) = common::command(&args, 900)?;
     // 2: a row failed, 3: a row needs setup; the report names them either way.
     if ![0, 2, 3].contains(&code) {
@@ -8989,6 +8988,14 @@ pub(crate) mod tests {
             None
         )
         .is_err());
+    }
+    #[test]
+    fn every_maintenance_media_check_waits_for_the_hourly_one() {
+        let source = include_str!("maintenance.rs");
+        let body = &source[source.find("fn integrations(").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        assert!(body.contains("\"--checking\",\n    ];"));
+        assert!(!body.contains("if waiting"));
     }
     #[test]
     fn a_media_apps_update_is_held_only_to_its_own_rows() {
