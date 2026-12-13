@@ -644,7 +644,11 @@ class AddRunTests(unittest.TestCase):
         os.utime(state / 'state.json', (report['started_at'] + 60,) * 2)
         os.utime(add_apps.log_path(config), (report['started_at'] + 61,) * 2)
         self.assertEqual(add_apps.failed_by(config, cut_off), {'media': ['media_music', 'movies_downloads']})
-        os.utime(state / 'state.json', (report['started_at'] + 62,) * 2)
+        # A power cut may have lost the log's last seconds: a minute past its last line is
+        # still the add's own run.
+        os.utime(state / 'state.json', (report['started_at'] + 100,) * 2)
+        self.assertEqual(add_apps.failed_by(config, cut_off), {'media': ['media_music', 'movies_downloads']})
+        os.utime(state / 'state.json', (report['started_at'] + 122,) * 2)
         self.assertEqual(add_apps.failed_by(config, cut_off), {})
         # A setup run since the last add (at the server, say) leaves a failure of its own.
         report = json.loads((self.data / 'reports/jobs/add.json').read_text())

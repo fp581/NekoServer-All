@@ -4539,8 +4539,10 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
     // setup run at the server, a Drives job or the update night leaves its own failure).
     // An add at work has not ended. One a restart or power cut stopped ended with the last
     // line its setup run wrote in the add's log (add_apps.py failed_by reads it the same).
-    let ran_until =
-        modified_at(&data.join(text(&common::SHARED["add_apps"]["log"]))).unwrap_or(f64::INFINITY);
+    // A power cut loses the log's last seconds (setup syncs its state file, not its log),
+    // so the add's run is taken to reach a minute past that line.
+    let ran_until = modified_at(&data.join(text(&common::SHARED["add_apps"]["log"])))
+        .map_or(f64::INFINITY, |at| at + 60.0);
     let finished = match report["finished_at"].as_f64() {
         Some(at) => at,
         None if add_at_work(&report, active) => f64::INFINITY,
@@ -4715,7 +4717,7 @@ fn last_add(
 /// Whether setup was cut off in a step of the add's plan: one still left "running" in
 /// `states` (a power cut), or one stopped since the add began (a restart or shutdown stops
 /// setup as Ctrl+C does: the step is recorded "failed" and keeps its start). A step started
-/// after `ran_until`, when the add's setup run wrote its log last, is a later run's.
+/// after `ran_until`, where the add's setup run ends (add_apps says how), is a later run's.
 fn step_cut_off(report: &Value, states: &Value, ran_until: f64) -> bool {
     let began = report["started_at"].as_f64().unwrap_or(f64::MAX);
     report["plan"]
@@ -5076,7 +5078,11 @@ mod add_apps_tests {
         let at = |secs: f64| std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(secs);
         log.set_modified(at(setup_ran + 1.0)).unwrap();
         assert_eq!(shown(0)["state"], "installed");
-        log.set_modified(at(setup_ran - 60.0)).unwrap();
+        // A power cut may have lost the log's last seconds: a setup run within a minute
+        // of its last line is still the add's own.
+        log.set_modified(at(setup_ran - 30.0)).unwrap();
+        assert_eq!(shown(0)["state"], "installed");
+        log.set_modified(at(setup_ran - 120.0)).unwrap();
         assert_eq!(shown(0)["state"], "unfinished");
         // Still at work: the setup run since is that add's own.
         later["unit"] = json!("nekoserver-add@nextcloud.service");
@@ -5143,6 +5149,10 @@ mod add_apps_tests {
         )
         .unwrap();
         assert_eq!(shown(0)["state"], "installed");
+        // A power cut seconds after that step began lost the log's line for it: the step
+        // is still the add's own, cut off.
+        log.set_modified(at(1_796_637_590.0)).unwrap();
+        assert_eq!(shown(0)["state"], "unfinished");
         fs::remove_dir_all(&data).unwrap();
     }
 

@@ -376,14 +376,15 @@ def failed_by(config, report):
     has not run since that add ended: a setup run at the server, by a Drives job or on the
     update night leaves a failure that is no one's (collect.rs add_apps reads it the same).
     An add a restart or power cut stopped ended with the last line its setup run wrote in
-    the add's log."""
+    the add's log. A power cut loses the log's last seconds (setup syncs its state file,
+    not its log), so the add's run is taken to reach a minute past that line."""
     import upgrade
 
     finished = report.get('finished_at')
     try:
         setup_ran = (upgrade.ssd(config) / upgrade.STEPS).stat().st_mtime
         if finished is None:
-            finished = log_path(config).stat().st_mtime
+            finished = log_path(config).stat().st_mtime + 60
     except (OSError, RuntimeError):
         setup_ran = 0
     return report.get('failed_by', {}) if finished is None or setup_ran <= finished else {}
