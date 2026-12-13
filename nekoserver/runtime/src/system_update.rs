@@ -167,7 +167,7 @@ pub fn plan(family: &str, rolling: bool, kind: Kind, security: &[String], snapsh
         // the ones nothing needs any more are removed after (apt keeps the running kernel
         // and the newest), or /boot fills up and later kernel updates fail. autoremove
         // also removes any other package apt brought in for one that no longer needs it:
-        // the night names those (run).
+        // the night's log names those (run).
         ("debian", Kind::All) => vec![
             apt(&["upgrade", "--with-new-pkgs"]),
             apt(&["autoremove", "--purge"]),
@@ -313,11 +313,11 @@ fn take_snapshot() -> Result<String> {
 }
 
 /// The numbers of NekoServer's own snapshots in snapper's list ("number | description"
-/// rows), oldest first.
+/// rows, split by "│" instead under a UTF-8 language setting), oldest first.
 fn own_snapshots(listed: &str) -> Vec<String> {
     listed
         .lines()
-        .filter_map(|line| line.split_once('|'))
+        .filter_map(|line| line.split_once(['|', '│']))
         .filter(|(_, description)| description.trim() == SNAPSHOT_NAME)
         .map(|(number, _)| number.trim().to_string())
         .collect()
@@ -797,9 +797,10 @@ fn stopped_part_way(
 
 /// Waits up to NEST_WAIT for a Family Nest backup or restore, or a weekly USB copy, at
 /// work to finish. The weekly USB copy needs the jobs' `lock` for its Nextcloud and
-/// settings steps: let go as soon as it is seen at work, also when it starts during the
-/// wait, and taken again after (at once, or no restart). A Family Nest job never takes it: kept, so the backups
-/// waiting behind these updates do not take it meanwhile.
+/// settings steps: it is let go as soon as the copy is seen at work, also when the copy
+/// starts during the wait, and the caller takes it again (at once, or no restart). A
+/// Family Nest job never takes it: kept then, so the backups waiting behind these updates
+/// do not take it meanwhile.
 fn wait_for_backups(nest: &Value, lock: &mut Option<std::fs::File>) {
     let waited = std::time::Instant::now();
     while backup_elsewhere(nest) && waited.elapsed() < NEST_WAIT {
@@ -1754,7 +1755,7 @@ mod tests {
 
     #[test]
     fn only_the_newest_two_own_snapshots_are_kept() {
-        let listed = " # | Description\n---+--------------------------------------------\n 0 | current\n 4 | NekoServer: before the monthly system update\n 5 | pre\n 9 | NekoServer: before the monthly system update\n12 | NekoServer: before the monthly system update\n";
+        let listed = " # | Description\n---+--------------------------------------------\n 0 | current\n 4 | NekoServer: before the monthly system update\n 5 | pre\n 9 │ NekoServer: before the monthly system update\n12 │ NekoServer: before the monthly system update\n";
         assert_eq!(own_snapshots(listed), ["4", "9", "12"]);
         let source = include_str!("system_update.rs");
         let take = &source[source.find("fn take_snapshot(").unwrap()..];
