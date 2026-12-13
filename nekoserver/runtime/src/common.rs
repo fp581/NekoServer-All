@@ -1664,7 +1664,20 @@ pub fn failed(args: &[&str], code: i32, what: &str) -> Error {
         }
     ))
 }
+/// The package managers: never killed (see `command`), as setup's host.run_command.
+const PACKAGE_TOOLS: [&str; 5] = ["pacman", "apt-get", "dpkg", "dnf", "zypper"];
+/// How long a package manager asked to stop as Ctrl+C asks gets before SIGTERM.
+pub const STOP_GRACE: u64 = 300;
+/// Runs a program and returns its exit code and output, killing it when it runs out of
+/// `timeout` seconds or prints more than 2 MB. A package manager is never killed:
+/// killed, it can leave half-installed packages behind. Its output past 2 MB is
+/// dropped, and when it runs out of time it is asked to stop (see `stop_patiently`).
 pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
+    let program = Path::new(args[0])
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let patient = PACKAGE_TOOLS.contains(&program.as_str());
     let mut cmd = Command::new(args[0]);
     cmd.args(&args[1..])
         .stdin(Stdio::null())
@@ -1709,16 +1722,28 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
     let overflow = Arc::new(AtomicBool::new(false));
     let flag = overflow.clone();
     let read = thread::spawn(move || {
+        let mut stdout = stdout;
         let mut b = Vec::new();
-        let result = stdout.take(2_000_001).read_to_end(&mut b);
+        let result = (&mut stdout).take(2_000_001).read_to_end(&mut b);
         if b.len() > 2_000_000 {
             flag.store(true, Ordering::Relaxed);
+            if patient {
+                let _ = std::io::copy(&mut stdout, &mut std::io::sink());
+            }
         }
         result.map(|_| b)
     });
     let start = Instant::now();
     let status = loop {
-        if overflow.load(Ordering::Relaxed) || start.elapsed() >= Duration::from_secs(timeout) {
+        let late = start.elapsed() >= Duration::from_secs(timeout);
+        if patient && late {
+            stop_patiently(&mut child, pid);
+            return Err(Error::new(&format!(
+                "{program} was still at work after {} minutes, NekoServer's time limit for it, so it was asked to stop and let finish the step it was on",
+                timeout / 60
+            )));
+        }
+        if !patient && (overflow.load(Ordering::Relaxed) || late) {
             unsafe {
                 libc::kill(-pid, libc::SIGKILL);
             }
@@ -1744,13 +1769,33 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
         .ok_or_else(|| Error::new("Command output did not finish"))??;
     let tail = joined(errors, Duration::from_secs(5)).unwrap_or_default();
     LAST_STDERR.with(|last| *last.borrow_mut() = String::from_utf8_lossy(&tail).into_owned());
-    if output.len() > 2_000_000 {
+    if output.len() > 2_000_000 && !patient {
         return Err(Error::new("Oversized command output"));
     }
     Ok((
         status.code().unwrap_or(-1),
         String::from_utf8_lossy(&output).into_owned(),
     ))
+}
+/// Asks a package manager to stop as Ctrl+C does (pacman, dnf and zypper then finish or
+/// undo the step they are on), sends SIGTERM after STOP_GRACE seconds, and waits for it
+/// however long it takes. Only the package manager itself is asked: a dpkg it started
+/// goes on to the end, as it must.
+fn stop_patiently(child: &mut std::process::Child, pid: i32) {
+    unsafe {
+        libc::kill(pid, libc::SIGINT);
+    }
+    let asked = Instant::now();
+    let mut terminated = false;
+    while matches!(child.try_wait(), Ok(None)) {
+        if !terminated && asked.elapsed() >= Duration::from_secs(STOP_GRACE) {
+            unsafe {
+                libc::kill(pid, libc::SIGTERM);
+            }
+            terminated = true;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
 }
 /// A thread's result if it ends within `max`; None (it is left to finish alone) if not.
 pub fn joined<T>(handle: thread::JoinHandle<T>, max: Duration) -> Option<T> {
@@ -2453,6 +2498,37 @@ mod lock_tests {
             error.contains("sh exited with 3") && error.contains("No space left on device"),
             "{error}"
         );
+    }
+    /// A package manager that runs out of time is asked to stop as Ctrl+C asks, never
+    /// killed, and the error names it; one that prints more than 2 MB goes on to the end.
+    #[test]
+    fn a_package_manager_is_asked_to_stop_never_killed() {
+        let root = scratch("package-tool");
+        private(&root);
+        let dnf = root.join("dnf");
+        let note = root.join("asked");
+        fs::write(
+            &dnf,
+            format!(
+                "#!/bin/sh\ntrap 'echo asked > {}; exit 1' INT\nwhile :; do sleep 0.1; done\n",
+                note.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&dnf, fs::Permissions::from_mode(0o755)).unwrap();
+        let error = command(&[&dnf.to_string_lossy()], 1)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.starts_with("dnf was still at work after 0 minutes"),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(&note).unwrap(), "asked\n");
+        let pacman = root.join("pacman");
+        fs::write(&pacman, "#!/bin/sh\nhead -c 3000000 /dev/zero\nexit 0\n").unwrap();
+        fs::set_permissions(&pacman, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(command(&[&pacman.to_string_lossy()], 30).unwrap().0, 0);
+        fs::remove_dir_all(&root).unwrap();
     }
     /// Each thread's failure names its own command's error output, even when another
     /// thread runs a command in between. Cargo runs the tests on many threads, and the

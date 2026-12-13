@@ -390,8 +390,8 @@ pub(crate) const LISTS_WAIT: std::time::Duration = std::time::Duration::from_sec
 const DPKG_WAIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 /// Seconds the package lists may take to refresh.
 const REFRESH_LIMIT: u64 = 30 * 60;
-/// Seconds one install command may take.
-const INSTALL_LIMIT: u64 = 4 * 3600;
+/// Seconds one install command may take, its stop when it runs out of time included.
+const INSTALL_LIMIT: u64 = 4 * 3600 - common::STOP_GRACE;
 /// How many times, 30 seconds apart, the apps are looked at after the install.
 const APPS_BACK_LOOKS: u64 = 6;
 /// The longest wait for a Family Nest job or a weekly USB copy to finish before the restart.
@@ -1514,6 +1514,7 @@ mod tests {
             + 600
             + DPKG_WAIT.as_secs().max(600)
             + INSTALL_LIMIT
+            + common::STOP_GRACE
             + 30 * APPS_BACK_LOOKS
             + NEST_WAIT.as_secs()
             + RESTART_WAIT;
