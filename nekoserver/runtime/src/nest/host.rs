@@ -823,8 +823,11 @@ pub fn preview(place: &Place, slot: &Value) -> Result<Value> {
             "--dry-run",
             "--json",
             "--no-lock",
+            // By home only: a folder added to or taken off the list (or a drive away for
+            // a night) changes a backup's paths, and a group of its own would keep its
+            // newest backups, and their room, for good.
             "--group-by",
-            "host,paths",
+            "host",
             "--keep-daily",
             &d,
             "--keep-weekly",
@@ -1220,6 +1223,11 @@ mod tests {
         assert_eq!(p["remove"].as_array().unwrap().len(), 1);
         assert_eq!(p["remove"][0]["id"], "r1");
         assert_eq!(p["policy"]["monthly"], 6);
+        // Grouped by home only, so backups of folders taken off the list age out.
+        let source = include_str!("host.rs");
+        let dry_run = &source[source.find("pub fn preview(").unwrap()..];
+        assert!(dry_run[..dry_run.find("\n}\n").unwrap()]
+            .contains("\"--group-by\",\n            \"host\",\n"));
     }
 
     #[test]
