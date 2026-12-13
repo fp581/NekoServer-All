@@ -825,14 +825,16 @@ def run_context(args, config, log, as_read, plan, previous):
     return ctx
 
 
-def moves_to_the_ssd(args, name, states):
+def moves_to_the_ssd(args, config, name, states):
     """Whether the state and the log move onto the SSD now: the storage step has just
-    mounted it, in a run with --apply that keeps its state in the usual place."""
+    run, in a run with --apply that keeps its state in the usual place, and passed or
+    left the SSD mounted. A storage step that mounts the SSD and then fails on a later
+    question still moves them, as the end of setup reads the SSD's file once it is there."""
     return (
         name == 'storage'
-        and states[name]['status'] == 'success'
         and args.apply
         and Path(args.state_dir).expanduser() == DEFAULT_STATE
+        and (states[name]['status'] == 'success' or mounted_here(os.path.realpath(config['data_mount'])))
     )
 
 
@@ -862,7 +864,7 @@ class Run:
         result = tried_step(name, self.modules, self.ctx, self.states, self.state_path, log, self.args.apply)
         record_outcome(name, result, self.states, self.complete_status, self.tally, log)
         setup_progress.step(name, self.states[name]['status'], self.states[name].get('reason', ''))
-        if moves_to_the_ssd(self.args, name, self.states):
+        if moves_to_the_ssd(self.args, self.config, name, self.states):
             self.states, self.state_path = state_to_the_ssd(self.config, self.states, plan, name, log, self.state_path)
             setup_progress.event('log', path=str(log.path))
         atomic_json_write(self.state_path, self.states)
