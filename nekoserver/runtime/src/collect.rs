@@ -4531,6 +4531,16 @@ fn upgrade_progress(journal: &Path, progress: &Path) -> Value {
 /// catalogue), each part with its state now, from its setup step's record (an app is here
 /// once setup wrote its Compose file and its step did not fail since) and from how the last
 /// add of it ended; and the add at work or the last one. Not said while the SSD is missing.
+///
+/// What an add did is told by one rule: its own setup run lasts from its start to its end,
+/// which is its `finished_at`, none yet while its service is at work, and for an add a
+/// restart or power cut stopped, a minute past the last line its setup wrote in the add's
+/// log (a power cut loses the log's last seconds; setup syncs its state file, not its log).
+/// The steps that run left failing are booked to the add (`failed_by`, add_apps.py reads it
+/// the same) only while no setup has run since that end; after one (at the server, a Drives
+/// job, the update night) a failure is no one's, and every card that shares the step shows
+/// it. A cut-off add stays "stopped part-way" while a step of its plan that its own run
+/// started is still running or was stopped (step_cut_off).
 fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> Value {
     let Some(data) = data else {
         return Value::Null;
@@ -4542,12 +4552,7 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
         &data.join(text(&common::SHARED["add_apps"]["report"])),
         200_000,
     );
-    // Whose add left each step failing holds while setup has not run since that add (a
-    // setup run at the server, a Drives job or the update night leaves its own failure).
-    // An add at work has not ended. One a restart or power cut stopped ended with the last
-    // line its setup run wrote in the add's log (add_apps.py failed_by reads it the same).
-    // A power cut loses the log's last seconds (setup syncs its state file, not its log),
-    // so the add's run is taken to reach a minute past that line.
+    // Where the add's own setup run ends (see above).
     let ran_until = modified_at(&data.join(text(&common::SHARED["add_apps"]["log"])))
         .map_or(f64::INFINITY, |at| at + 60.0);
     let finished = match report["finished_at"].as_f64() {
