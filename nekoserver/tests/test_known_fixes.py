@@ -331,9 +331,10 @@ class RetryAtTheEndTests(unittest.TestCase):
         self.assertEqual(ran, {'system': 0, 'recovery': 1, 'media': 1, 'samba': 0})
         self.assertTrue(all(record['status'] == 'success' for record in states.values()), states)
 
-    def end(self, runs, answers, most=3):
+    def end(self, runs, answers, most=3, refused=None):
         """wizard.retry_unfinished with the state files `runs` gives in turn (the first is
-        the run's own); returns (exit code, the steps retried, what was said)."""
+        the run's own), or each retry `refused`; returns (exit code, the steps retried,
+        what was said)."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         setup_progress.enable()
@@ -350,6 +351,8 @@ class RetryAtTheEndTests(unittest.TestCase):
         def execute(args):
             retried.append(args.retry_step)
             self.assertIsNone(args.profile)
+            if refused:
+                raise refused
             state.write_text(json.dumps(left.pop(0)))
             return 5
 
@@ -387,6 +390,15 @@ class RetryAtTheEndTests(unittest.TestCase):
         self.assertEqual(rows[0]['fix']['id'], 'docker_down')
         self.assertIsNone(rows[1]['fix'])
         self.assertEqual(said[0], '\nThese steps are not finished. Each can be tried now:')
+
+    def test_a_refused_retry_is_said_and_the_list_comes_again(self):
+        busy = RuntimeError('An app update is running right now')
+        code, retried, said = self.end([self.FAILED], ['1', ''], refused=busy)
+        self.assertEqual((code, retried), (1, ['docker']))
+        self.assertIn('\nDocker: Not tried again: An app update is running right now', said)
+        self.assertEqual([row['title'] for row in said[-1]], ['Docker', 'Tailscale'])
+        card = setup_progress.last('step')
+        self.assertEqual((card['name'], card['status']), ('docker', 'failed'))
 
     def test_enter_alone_finishes_and_the_code_stays(self):
         code, retried, _ = self.end([self.FAILED], [''])
