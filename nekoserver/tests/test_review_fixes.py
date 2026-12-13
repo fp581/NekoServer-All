@@ -894,6 +894,24 @@ class SetupDownloadTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'answered HTTP 404'):
             neko_common.fetch(gone, 'Downloading Immich v9.9.9\'s compose file', 1000, opener=missing)
 
+    def test_a_limited_api_finds_the_latest_release_on_the_web_page(self):
+        import urllib.error
+
+        from modules import nextcloud, photos
+
+        def opener(request, timeout=0):
+            if 'api.github.com' in request.full_url:
+                raise urllib.error.HTTPError(request.full_url, 403, 'rate limit exceeded', {}, io.BytesIO())
+            self.assertEqual(request.get_method(), 'HEAD')
+            project = request.full_url.split('github.com/')[1].split('/releases')[0]
+            landed = mock.MagicMock()
+            landed.__enter__.return_value.geturl.return_value = f'https://github.com/{project}/releases/tag/v32.0.3'
+            return landed
+
+        self.assertEqual(photos.resolve_immich_version('auto', opener), 'v32.0.3')
+        with mock.patch('urllib.request.urlopen', opener):
+            self.assertEqual(nextcloud.resolve_image('auto'), 'nextcloud:32-apache')
+
     def test_a_good_answer_is_returned_with_a_user_agent(self):
         seen = []
 

@@ -192,8 +192,7 @@ pub fn tick(place: &Place) -> Result<()> {
         };
         if status["message"] != why || status["state"] != state {
             if status.get("before_hold").is_none() {
-                status["before_hold"] =
-                    json!({"state": status["state"], "message": status["message"]});
+                status["before_hold"] = before_hold(&status);
             }
             status["state"] = json!(state);
             status["message"] = json!(why);
@@ -203,22 +202,16 @@ pub fn tick(place: &Place) -> Result<()> {
     }
     let settings = read(&place.client_file("settings.json"));
     let mut asked = place.client_file("run-now").exists();
-    // A status held by an earlier version has no before_hold: it said "Backed up" if its
-    // last backup did not fail, and nothing otherwise.
     let ended = match status.as_object_mut().and_then(|f| f.remove("before_hold")) {
         Some(before) => Some(before),
-        None if status["message"] == SETUP_RESTORE_UNFINISHED => Some(
-            match status["last_success"].is_object() && status["error_kind"].is_null() {
-                true => json!({"state": "completed", "message": "Backed up."}),
-                false => json!({}),
-            },
-        ),
+        None if status["message"] == SETUP_RESTORE_UNFINISHED => Some(before_hold(&status)),
         None => None,
     };
     if let Some(before) = ended {
-        // Once setup's restore has finished, a backup runs at once where the schedule runs
-        // them (folders chosen, a time not "off").
-        if status["message"] == SETUP_RESTORE_UNFINISHED {
+        // Once setup's restore has finished (run to the end, or answered No to), a backup
+        // runs at once where the schedule runs them (folders chosen, a time not "off").
+        let setups = read(&place.for_nest("").client_file("restore.json"))["original"] == true;
+        if setups || status["message"] == SETUP_RESTORE_UNFINISHED {
             asked |= settings["time"] != "off" && !folders(&settings).is_empty();
         }
         if let Some(fields) = status.as_object_mut() {
@@ -234,6 +227,19 @@ pub fn tick(place: &Place) -> Result<()> {
     match due(&settings, &status, &super::local_now(), super::now(), asked) {
         Some(why) => Backup::new(place, invite, settings, status, lock).run(why),
         None => Ok(()),
+    }
+}
+
+/// What the card says again once a hold ends: what it said before. A status setup's
+/// unfinished restore held already has no note of that (an earlier version kept none): it
+/// said "Backed up." if its last backup did not fail, and nothing otherwise.
+fn before_hold(status: &Value) -> Value {
+    if status["message"] != SETUP_RESTORE_UNFINISHED {
+        json!({"state": status["state"], "message": status["message"]})
+    } else if status["last_success"].is_object() && status["error_kind"].is_null() {
+        json!({"state": "completed", "message": "Backed up."})
+    } else {
+        json!({})
     }
 }
 
@@ -1376,6 +1382,46 @@ mod tests {
         assert!(root.join("ran").exists());
         let status = read(&place.client_file("status.json"));
         assert_ne!(status["message"], SETUP_RESTORE_UNFINISHED);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn setups_restore_finished_after_an_upgrade_backs_up_at_once() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, place, _) = paired_place("restore-finished");
+        let restic = root.join("no-restic");
+        std::fs::write(
+            &restic,
+            format!("#!/bin/sh\ntouch {}/ran\n", root.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let settings = json!({"folders": [root.display().to_string()]});
+        write(&place.client_file("settings.json"), &settings).unwrap();
+        // Held by an earlier version, which kept no note of what it said before; setup's
+        // restore then runs again to finish it. Today's scheduled backup is done, so only
+        // the backup at once can run.
+        let today = super::super::local_now().0;
+        let held = json!({"state": "failed", "message": SETUP_RESTORE_UNFINISHED, "last_success": {"at": 5}, "last_scheduled_day": today});
+        write(&place.client_file("status.json"), &held).unwrap();
+        write(&place.client_file("restore-original.json"), &json!({})).unwrap();
+        let mark = json!({"state": "running", "original": true, "at": super::super::now()});
+        write(&place.client_file("restore.json"), &mark).unwrap();
+        tick_when_free(&place.for_nest(""));
+        // What comes back once the restore ends is what the card said before setup's
+        // hold, never the hold's failure.
+        let status = read(&place.client_file("status.json"));
+        assert_eq!(status["message"], RESTORE_AT_WORK);
+        assert_eq!(status["before_hold"]["message"], "Backed up.");
+        // Finished: a backup runs at once.
+        std::fs::remove_file(place.client_file("restore-original.json")).unwrap();
+        write(
+            &place.client_file("restore.json"),
+            &json!({"state": "completed", "original": true}),
+        )
+        .unwrap();
+        tick_when_free(&place.for_nest(""));
+        assert!(root.join("ran").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 
