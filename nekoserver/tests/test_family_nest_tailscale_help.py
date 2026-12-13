@@ -136,6 +136,18 @@ class LastBackupTests(unittest.TestCase):
         self.assertIn('copy-on-write on this Btrfs drive', old)
         self.assertIn('Make a new slot for Amy', old)
 
+    def test_a_copy_on_write_slot_never_asks_for_a_new_slot_the_drive_would_refuse(self):
+        # host.rs create refuses a slot bigger than the room: the advice says what can be done.
+        slot = {'id': 's1', 'name': 'Amy', 'usage': {'mounted': True}, 'quota_gb': 1500, 'copy_on_write': True}
+        [full, roomy] = page(
+            ('nestSlot', {'host': {'room_gb': 1000}, 'slot': slot}),
+            ('nestSlot', {'host': {'room_gb': 1500}, 'slot': slot}),
+        )
+        self.assertNotIn('Make a new slot for Amy', full)
+        self.assertIn('does not fit beside it now (1000 GB free)', full)
+        self.assertIn('its backups are lost', full)
+        self.assertIn('Make a new slot for Amy', roomy)
+
 
 class GuideNamesTests(unittest.TestCase):
     """The guides call the two sides by their role (the nest, the family member), never by
@@ -273,6 +285,20 @@ class BringBackOneFileTests(unittest.TestCase):
             ('nestBrowse', {'browse': {}, 'point': self.POINT, 'target': '/srv/r', 'click': 'Look inside', 'id': 'n2'})
         )
         self.assertEqual(self.sent(answer)[0][1]['nest'], 'n2')
+
+    def test_a_look_that_was_cut_off_is_never_called_an_empty_folder(self):
+        # The mark page.rs settle_cut_off_jobs leaves: no entries, no error, a message.
+        cut = {
+            'snapshot': 'ab12',
+            'path': '/srv/photos',
+            'running': False,
+            'state': 'failed',
+            'message': 'This stopped before it finished (the server may have restarted). Try again.',
+        }
+        [answer] = page(('nestBrowse', {'browse': cut, 'point': self.POINT, 'target': '/srv/r', 'click': 'Look again'}))
+        self.assertNotIn('Nothing in this folder', answer['words'])
+        self.assertIn('This stopped before it finished', answer['words'])
+        self.assertEqual(self.sent(answer)[0][1]['path'], '/srv/photos')
 
     def test_up_goes_to_the_folder_above_but_never_above_the_backed_up_one(self):
         [inside] = page(('nestBrowse', {'browse': self.LISTED, 'point': self.POINT, 'target': '/srv/r', 'click': 'Up'}))

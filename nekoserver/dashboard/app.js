@@ -2904,7 +2904,7 @@ function pollCards() {
     }, 2000);
   }
 }
-/* Start a check or a take-back; its words come from the server. */
+/* Start a check or a take-back, or enrol a card; its words come from the server. */
 async function startCardsTask(op, body) {
   const answer = await postControl(op, body);
   $('dialog').close();
@@ -2973,16 +2973,7 @@ function enrolDialog(d, next) {
   label.prepend(tick);
   const go = button(
     'Use this as card ' + next,
-    async () => {
-      const answer = await postControl('cards-enrol', { mount: d.mount, number: next, acknowledged: tick.checked });
-      $('dialog').close();
-      if (answer.ok) {
-        toast(text(answer.message, 'The card is ready.'));
-        await lookForCards();
-        return;
-      }
-      toast(controlMessage(answer));
-    },
+    () => startCardsTask('cards-enrol', { mount: d.mount, number: next, acknowledged: tick.checked }),
     'button'
   );
   const cancel = button('Cancel', () => $('dialog').close(), 'button secondary');
@@ -3708,8 +3699,13 @@ function nestBrowseBox(c, point, target) {
     return box;
   }
   box.append(nestBrowseCrumbs(seen, tops, into));
-  if (seen.error) {
-    box.append(el('p', 'reason', 'This folder could not be listed: ' + text(seen.error)));
+  // A look that was cut off carries only the message the page wrote (page.rs
+  // settle_cut_off_jobs), and no list: it never says the folder is empty.
+  if (seen.error || seen.message) {
+    box.append(
+      el('p', 'reason', 'This folder could not be listed: ' + text(seen.error || seen.message)),
+      button('Look again', () => into(seen.path), 'button small secondary')
+    );
     return box;
   }
   const entries = list(seen.entries);
@@ -3957,13 +3953,26 @@ function nestSlotCard(h, slot) {
     );
   }
   if (slot.copy_on_write) {
+    const who = text(slot.name, 'the family member');
+    // A new slot of the same size must fit beside this one (room_gb), or the advice
+    // could not be followed.
+    const fits = !numeric(h.room_gb) || !numeric(slot.quota_gb) || h.room_gb >= slot.quota_gb;
     card.append(
       el(
         'p',
         'reason',
-        'This slot was made by an older NekoServer, which left its image copy-on-write on this Btrfs drive. Once other files fill the drive, its backups can fail. Make a new slot for ' +
-          text(slot.name, 'the family member') +
-          ', send them its invite, and remove this one once their backups reach the new one.'
+        'This slot was made by an older NekoServer, which left its image copy-on-write on this Btrfs drive. Once other files fill the drive, its backups can fail. ' +
+          (fits
+            ? 'Make a new slot for ' +
+              who +
+              ', send them its invite, and remove this one once their backups reach the new one.'
+            : 'A new slot of the same size does not fit beside it now (' +
+              h.room_gb +
+              ' GB free). Free room on the drive and then make a new slot for ' +
+              who +
+              ', or remove this slot and make it again: its backups are lost, and the next backup from ' +
+              who +
+              ' starts again from the beginning.')
       )
     );
   }
@@ -5220,6 +5229,17 @@ async function change(op, body) {
   toast(controlMessage(answer));
   return false;
 }
+/* A fan dialog whose unlock ran out while it was open (12 hours, or the control service
+   restarted): the PIN is asked, the `requests` ([op, body] each) are sent again, and
+   `done` is said once every one is accepted. */
+function unlockAndSend(requests, done) {
+  unlockDialog(async () => {
+    const sent = await Promise.all(requests.map(([op, body]) => change(op, body)));
+    if (sent.every(Boolean)) {
+      toast(done);
+    }
+  });
+}
 function canChange() {
   if (state.controlError) {
     return false;
@@ -5925,20 +5945,26 @@ function groupDialog(groupId = null) {
         return;
       }
       const setting = groupId ? object(g.setting) : groupStart(fans, members);
-      save.disabled = true;
-      const answer = await postControl('fan-group', {
+      const request = {
         ...(groupId ? { group: groupId } : {}),
         name: name.value.trim(),
         outputs: members,
         setting: { ...setting, name: '' }
-      });
+      };
+      const done = groupId ? 'Group saved.' : 'Group made. Its fans share one setting now.';
+      save.disabled = true;
+      const answer = await postControl('fan-group', request);
       save.disabled = false;
+      if (answer.error === 'E43' && state.control?.access?.pin_set) {
+        unlockAndSend([['fan-group', request]], done);
+        return;
+      }
       if (!answer.ok) {
         said.say(controlMessage(answer));
         return;
       }
       $('dialog').close();
-      toast(groupId ? 'Group saved.' : 'Group made. Its fans share one setting now.');
+      toast(done);
       void load('control');
     },
     'button'
@@ -6012,14 +6038,19 @@ function copyDialog(card) {
       const requests = copyRequests(fans, settingFrom(card.draft), chosen);
       const answers = await Promise.all(requests.map(([op, body]) => postControl(op, body)));
       const failed = answers.filter(answer => !answer.ok).map(controlMessage);
+      const done = 'Copied to ' + plural(chosen.length, 'place') + '.';
       go.disabled = false;
       void load('control');
+      if (answers.some(answer => answer.error === 'E43') && state.control?.access?.pin_set) {
+        unlockAndSend(requests, done);
+        return;
+      }
       if (failed.length) {
         said.say(failed.join(' '));
         return;
       }
       $('dialog').close();
-      toast('Copied to ' + plural(chosen.length, 'place') + '.');
+      toast(done);
     },
     'button'
   );
@@ -6047,15 +6078,21 @@ function renameDialog(kind, id, current, fallback) {
   form.append(label, save);
   form.addEventListener('submit', async e => {
     e.preventDefault();
+    const request = { kind, id, name: input.value.trim() };
+    const done = request.name ? 'Name saved.' : 'Name removed.';
     save.disabled = true;
-    const answer = await postControl('fan-name', { kind, id, name: input.value.trim() });
+    const answer = await postControl('fan-name', request);
     save.disabled = false;
+    if (answer.error === 'E43' && state.control?.access?.pin_set) {
+      unlockAndSend([['fan-name', request]], done);
+      return;
+    }
     if (!answer.ok) {
       said.say(controlMessage(answer));
       return;
     }
     $('dialog').close();
-    toast(input.value.trim() ? 'Name saved.' : 'Name removed.');
+    toast(done);
     void load('control');
   });
   openDialog('FANS', kind === 'fan' ? 'Name this fan' : 'Name this output', [

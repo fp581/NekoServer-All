@@ -135,7 +135,8 @@ const DETAILED = new Set([
   'nestTwoAsks',
   'nestRestorePick',
   'nestTypedSave',
-  'libraryMarkMany'
+  'libraryMarkMany',
+  'unlockRanOut'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -189,7 +190,11 @@ const ASK_PAGE = [
   // A nest's Restore card (nestRestorePick below).
   'nestRestoreCard',
   // The Family Nest page drawn while someone types (nestTypedSave below).
-  'renderNest'
+  'renderNest',
+  // A dialog whose unlock ran out while it was open (unlockRanOut below).
+  'enrolDialog',
+  'renameDialog',
+  'loading'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -987,6 +992,44 @@ SPECIAL.addRetry = async ({ item, s }) => {
   await buttonNamed(byId('dialog-content'), 'Add').clicked();
   await settle();
   return { ticked: tick ? tick.checked : null, sent: sent.filter(([path]) => path === '/api/control/app-add') };
+};
+
+/* A dialog whose unlock ran out while it was open: its button pressed (the server refuses
+   that first request with E43), then the PIN typed into the dialog that opens.
+   argument: 'enrol' (Use this as card 2) or 'rename' (Name this fan). The dialog then
+   shown, and the requests sent. */
+SPECIAL.unlockRanOut = async which => {
+  const byId = keptPage();
+  // The page's look at the control service after a change is left out: it would draw
+  // the whole page, which this stand-in does not have.
+  app.loading.control = true;
+  let refused = false;
+  const sent = server(path => {
+    if (path === '/api/control/unlock') return { ok: true, token: 't' };
+    if (!refused) {
+      refused = true;
+      return { ok: false, error: 'E43', message: 'Enter your PIN to change this' };
+    }
+    return { ok: true, message: 'Done.' };
+  });
+  const submit = form => form.clicked({ preventDefault() {} });
+  if (which === 'enrol') {
+    app.enrolDialog({ mount: '/run/media/amy/CARD' }, 2);
+    await buttonNamed(byId('dialog-content'), 'Use this as card 2').clicked();
+  } else {
+    app.renameDialog('fan', 'f1', 'Old', 'Fan 1');
+    await submit(find(byId('dialog-content'), n => n.tag === 'form'));
+  }
+  await settle();
+  const asked = byId('dialog-title').textContent;
+  const unlock = find(byId('dialog-content'), n => n.tag === 'form');
+  if (unlock) {
+    find(unlock, n => n.tag === 'input').value = '1234';
+    await submit(unlock);
+    await settle();
+  }
+  app.loading.control = false;
+  return { asked, sent: sent.map(([path]) => path) };
 };
 
 /* The card on the Apps page that takes the TMDB key, for a reading: every word it shows. */

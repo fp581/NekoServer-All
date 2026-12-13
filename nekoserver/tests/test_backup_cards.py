@@ -258,6 +258,16 @@ class PageTests(unittest.TestCase):
         )
         self.assertEqual(said[2]['said'], 'Card 1 of your set.')
 
+    def test_an_unlock_that_ran_out_while_a_dialog_was_open_asks_the_pin_and_sends_again(self):
+        # Use this as card N, and a fan dialog: E43 opens Unlock changes, never a bare code.
+        enrol, rename = page(('unlockRanOut', 'enrol'), ('unlockRanOut', 'rename'))
+        self.assertEqual(enrol['asked'], 'Unlock changes')
+        self.assertEqual(
+            enrol['sent'][:3], ['/api/control/cards-enrol', '/api/control/unlock', '/api/control/cards-enrol']
+        )
+        self.assertEqual(rename['asked'], 'Unlock changes')
+        self.assertEqual(rename['sent'], ['/api/control/fan-name', '/api/control/unlock', '/api/control/fan-name'])
+
 
 RUNTIME = ROOT / 'runtime/bin/nekoserver-runtime'
 BROWSER = ROOT / 'tests' / 'dashboard_browser.mjs'
