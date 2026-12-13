@@ -1324,6 +1324,16 @@ mod tests {
         (root, place, invite)
     }
 
+    /// `tick`, once backup.lock is free: a test beside this one whose child was forked
+    /// while the last tick held the lock keeps its descriptor (and the lock) until the
+    /// child runs its program, and a tick that finds the lock held does nothing.
+    fn tick_when_free(place: &Place) {
+        drop(
+            common::lock_wait(&place.client_file("backup.lock"), Duration::from_secs(10)).unwrap(),
+        );
+        tick(place).unwrap();
+    }
+
     #[test]
     fn no_backup_runs_while_setups_restore_into_place_is_unfinished() {
         use std::os::unix::fs::PermissionsExt;
@@ -1394,7 +1404,7 @@ mod tests {
             write(&place.client_file("settings.json"), &settings).unwrap();
             let held = json!({"state": "failed", "message": SETUP_RESTORE_UNFINISHED, "last_success": {"at": 5}});
             write(&place.client_file("status.json"), &held).unwrap();
-            tick(&place.for_nest("")).unwrap();
+            tick_when_free(&place.for_nest(""));
             assert!(!root.join("ran").exists());
             assert_eq!(
                 read(&place.client_file("status.json")),
@@ -1406,19 +1416,19 @@ mod tests {
                 &json!({"state": "failed", "message": SETUP_RESTORE_UNFINISHED}),
             )
             .unwrap();
-            tick(&place.for_nest("")).unwrap();
+            tick_when_free(&place.for_nest(""));
             assert_eq!(read(&place.client_file("status.json")), json!({}));
             // A backup that failed before the hold still says so once the hold ends.
             let full = json!({"state": "failed", "message": "The nest is full.", "error_kind": "storage_full", "last_success": {"at": 5}});
             write(&place.client_file("status.json"), &full).unwrap();
             write(&place.client_file("restore-original.json"), &json!({})).unwrap();
-            tick(&place.for_nest("")).unwrap();
+            tick_when_free(&place.for_nest(""));
             assert_eq!(
                 read(&place.client_file("status.json"))["message"],
                 SETUP_RESTORE_UNFINISHED
             );
             std::fs::remove_file(place.client_file("restore-original.json")).unwrap();
-            tick(&place.for_nest("")).unwrap();
+            tick_when_free(&place.for_nest(""));
             assert_eq!(read(&place.client_file("status.json")), full);
         }
         let _ = std::fs::remove_dir_all(&root);
