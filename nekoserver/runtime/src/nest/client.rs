@@ -183,9 +183,10 @@ pub fn tick(place: &Place) -> Result<()> {
         return Ok(());
     }
     let mut status = status_now(place, super::now())?;
-    // Said on the page and in the alerts, or the backups would stop with no word of why.
+    // Said on the page and in the alerts, or the backups would stop with no word of why
+    // (a try that was waiting may have said it as a wait: try_again).
     if let Some(why) = held {
-        if status["message"] != why {
+        if status["message"] != why || status["state"] != "failed" {
             status["state"] = json!("failed");
             status["message"] = json!(why);
             write(&place.client_file("status.json"), &status)?;
@@ -1633,6 +1634,18 @@ mod tests {
         let status = read(&place.client_file("status.json"));
         assert_eq!(status["state"], "waiting_retry");
         assert_eq!(status["message"], RESTORE_AT_WORK);
+        // Setup's restore into the folders' places left unfinished holds the try as well.
+        // Only setup finishes it, so the next tick says it as a failure, which reaches
+        // Needs attention and the phone, not as a wait that ends by itself.
+        std::fs::remove_file(place.client_file("restore.json")).unwrap();
+        write(&place.client_file("restore-original.json"), &json!({})).unwrap();
+        write(&place.client_file("run-now"), &json!({})).unwrap();
+        assert!(!backup.try_again(&ended).unwrap());
+        drop(backup);
+        tick(&place.for_nest("")).unwrap();
+        let status = read(&place.client_file("status.json"));
+        assert_eq!(status["state"], "failed");
+        assert_eq!(status["message"], SETUP_RESTORE_UNFINISHED);
         let _ = std::fs::remove_dir_all(&root);
     }
 

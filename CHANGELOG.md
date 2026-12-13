@@ -39,6 +39,9 @@ Changes merged after the newest tag below go here, one plain line each, until th
 #### Drives and recovery
 - **Drives page jobs and drive moves are no longer refused while the app backup's record is left**; the app backup's way back waits for them instead.
 
+#### Found by the review of round 15's own changes
+- A Family Nest backup that was waiting to try again when setup's restore into the folders' own places was left unfinished says so as a failure again, on Needs attention and the phone, instead of showing a wait that never ends.
+
 ## v2.0.0-rc.10
 
 Three more rounds of bug hunting through the code (rounds 12 to 14): about 95 more real problems fixed, each with a test and checked again by a second review. The upgrade from 1.2.10 is now tested for real on every change. No new features.
