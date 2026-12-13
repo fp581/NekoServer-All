@@ -245,6 +245,7 @@ pub fn state(place: &Place) -> Value {
                     "id": id, "name": slot["name"], "quota_gb": slot["quota_gb"], "login": slot["login"],
                     "created": slot["created"], "retention": slot["retention"],
                     "usage": host::usage(place, &id),
+                    "copy_on_write": host::copy_on_write(&host::image_of(place, &id)),
                     "last_backup": host::last_backup(&host::mount_of(place, &id)),
                     "preview": read(&place.host_file(&format!("preview-{id}.json"))),
                     "maintenance": maintenance["slots"][&id],

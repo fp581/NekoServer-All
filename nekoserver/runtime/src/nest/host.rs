@@ -183,6 +183,25 @@ fn reserve(path: &Path, bytes: u64) -> Result<()> {
     }
 }
 
+/// Whether a slot's image is copy-on-write on Btrfs: one made before reserve() set it
+/// aside no-copy-on-write, which chattr cannot change once the image holds backups.
+pub fn copy_on_write(image: &Path) -> bool {
+    const FS_NOCOW_FL: libc::c_long = 0x0080_0000;
+    let Ok(file) = fs::File::open(image) else {
+        return false;
+    };
+    let fd = file.as_raw_fd();
+    let mut filesystem: libc::statfs = unsafe { std::mem::zeroed() };
+    let mut flags: libc::c_long = 0;
+    // SAFETY: an open file of ours, and buffers of the types the calls fill.
+    unsafe {
+        libc::fstatfs(fd, &mut filesystem) == 0
+            && filesystem.f_type as u32 == libc::BTRFS_SUPER_MAGIC as u32
+            && libc::ioctl(fd, libc::FS_IOC_GETFLAGS, &mut flags) == 0
+            && flags & FS_NOCOW_FL == 0
+    }
+}
+
 /// Where family members reach the backup service, for a new invite: the nest's own
 /// Tailscale machine once it is signed in (sharing it lets them reach the backup service
 /// only), else this server's own address. (address, Tailscale name, whether
@@ -1069,6 +1088,11 @@ mod tests {
         reserve(&image, 1_000_000).unwrap();
         let btrfs = common::findmnt("FSTYPE", "--target", &image, 30).unwrap();
         let (_, flags) = common::probe(&["lsattr", &image.display().to_string()], 30);
+        assert!(!copy_on_write(&image));
+        let _ = fs::remove_file(&image);
+        // An image made before that is copy-on-write on Btrfs, and the slot's card says so.
+        fs::File::create(&image).unwrap();
+        assert_eq!(copy_on_write(&image), btrfs.as_deref() == Some("btrfs"));
         let _ = fs::remove_file(&image);
         if btrfs.as_deref() == Some("btrfs") {
             assert!(

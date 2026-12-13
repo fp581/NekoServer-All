@@ -3954,6 +3954,17 @@ function nestSlotCard(h, slot) {
       )
     );
   }
+  if (slot.copy_on_write) {
+    card.append(
+      el(
+        'p',
+        'reason',
+        'This slot was made by an older NekoServer, which left its image copy-on-write on this Btrfs drive. Once other files fill the drive, its backups can fail. Make a new slot for ' +
+          text(slot.name, 'the family member') +
+          ', send them its invite, and remove this one once their backups reach the new one.'
+      )
+    );
+  }
   card.append(...nestUsage(usage, bytes(usage.used) + ' of ' + bytes(usage.total) + ' used'));
   card.append(...nestLastBackup(h, slot));
   if (slot.invite_waiting) {
