@@ -261,8 +261,14 @@ pub fn run(a: &crate::Args) -> Result<()> {
             save(&record)
         }
         Act::Resume => {
-            if common::setup_running() {
-                println!("NAS watch: the drives take writes again; setup is running and starts the apps itself");
+            // An upgrade holds the operation lock outside setup too (its download, its check,
+            // its way back between two setup runs). Started in its middle, the apps' restart
+            // could fail its check, and its resume service would report it on its own.
+            if common::setup_running()
+                || common::operation_elsewhere(Path::new(*common::OPERATION_LOCK))
+                    && crate::apps::unfinished_job(&crate::apps::journals()[4..5]).is_some()
+            {
+                println!("NAS watch: the drives take writes again; setup or an upgrade is at work; the apps are started once it has ended (looked at again in a minute)");
                 return Ok(());
             }
             let data = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))?;
@@ -461,6 +467,16 @@ fn save(record: &Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// An upgrade at work keeps the apps held, as setup does: the start it would run
+    /// restarts the dashboard in the middle of the upgrade's check and starts the
+    /// upgrade's resume service, which would report the upgrade on its own.
+    #[test]
+    fn the_apps_are_not_started_in_the_middle_of_an_upgrade() {
+        let source = include_str!("nas_watch.rs");
+        let resume = &source[source.find("Act::Resume => {").unwrap()..];
+        let waits = resume.find("apps::journals()[4..5]").unwrap();
+        assert!(waits < resume.find("drive_return::start_again(").unwrap());
+    }
     /// A look at the folder of a share whose server stopped answering waits for as long as
     /// the share is away, so listing the drives must not look at it, or "waits" is never
     /// said. The folders above are still checked for links; the folder itself is looked at
