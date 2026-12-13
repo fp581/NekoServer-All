@@ -5815,8 +5815,8 @@ pub fn update_apps(a: &Args) -> Result<()> {
     }
     // NekoServer's own new release, once it has waited the settle days: started after
     // the apps' night, also when an app's update failed (that app is tried again next
-    // week, and the release does not depend on it), and after this run lets go of its
-    // locks (the upgrade takes them itself). It checks the result and puts the previous
+    // week, and the release does not depend on it), and before this run lets go of its
+    // locks (start_release hands them over). It checks the result and puts the previous
     // release back when it fails, as Upgrade NekoServer on the dashboard does.
     // Only while the night lasts: the apps' updates can take hours, and an upgrade started
     // after them (a build, two setup runs, every app restarted twice) began in the morning
