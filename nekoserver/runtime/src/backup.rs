@@ -9737,7 +9737,7 @@ mod tests {
         let error = make_room_with(&root, 50, &stuck, &size, &short).unwrap_err();
         assert_eq!(
             error.to_string(),
-            "short: 10 free. Before it failed, 1 older snapshot was removed to make room on the HDD, so 2 backups are left: free space on the HDD"
+            "short: 10 free. Before it failed, 1 older snapshot was removed to make room on the drive the backups are on, so 2 backups are left: free space there"
         );
         // What a snapshot takes on the drive is measured from its files.
         fs::write(root.join("snapshot-300-1/big.db"), vec![7u8; 1 << 20]).unwrap();
