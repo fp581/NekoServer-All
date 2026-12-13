@@ -299,6 +299,15 @@ class DashboardPageTests(unittest.TestCase):
         source = (ROOT / 'runtime/src/collect.rs').read_text()
         self.assertIn('row["scheduled"] = json!(false)', source)
 
+    def test_a_timer_systemd_was_too_busy_to_tell_about_is_not_off(self):
+        """When systemd answers too slowly, the collector sends the timer as not known
+        ("known": false). Home then lists no "schedule is off" and Backups stays "All OK"."""
+        unknown = {'installed': False, 'active': False, 'known': False}
+        weekly = {'id': 'weekly', 'name': 'Weekly', 'status': 'pass', 'last_success': 1000.0, 'timer': unknown}
+        issues, copies = page(('collectIssues', status(backups=[weekly])), ('recentCopies', [weekly]))
+        self.assertEqual([i['id'] for i in issues], [])
+        self.assertEqual(copies[1], 'All OK')
+
     def test_an_app_card_names_its_update_still_waiting_to_be_put_back(self):
         """An update its journal still names (left broken, tried again each hour) is the
         card's last one, not the older update before it."""

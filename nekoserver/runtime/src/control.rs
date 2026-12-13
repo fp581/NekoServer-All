@@ -1712,7 +1712,7 @@ fn update_now(config: &Path, app: &str, sig: &str) -> Value {
         guarded_ssd(config, &cfg).and_then(|data| crate::updates::approve(&data, app, sig));
     match chosen {
         Ok(version) => {
-            let next = crate::collect::timer_of("nekoserver-updates").0["next_run_at"].as_f64();
+            let next = crate::collect::timer_of("nekoserver-updates")["next_run_at"].as_f64();
             json!({"ok": true, "message": format!("{app} {version} is installed at the next update night ({}), with a snapshot first.", update_night(&cfg, next))})
         }
         Err(e) => refuse("E42", &e.to_string()),

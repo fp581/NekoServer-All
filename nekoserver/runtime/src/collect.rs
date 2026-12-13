@@ -1558,8 +1558,9 @@ fn restore_tests(cfg: &Value, key: &str) -> Value {
     };
     json!(tests)
 }
-/// The backup's timer as the dashboard shows it, and whether systemd could be asked.
-pub(crate) fn timer_of(unit: &str) -> (Value, bool) {
+/// The backup's timer as the dashboard shows it, with whether systemd could be asked
+/// (`known`): a slow systemd says nothing about the schedule.
+pub(crate) fn timer_of(unit: &str) -> Value {
     let (code, s) = probe(
         &[
             "systemctl",
@@ -1578,10 +1579,8 @@ pub(crate) fn timer_of(unit: &str) -> (Value, bool) {
         .filter(|s| !s.is_empty())
         .map(|s| chars(s, 80));
     let at = next.as_deref().and_then(utc_seconds);
-    (
-        json!({"installed":code==0&&fields.get("LoadState")==Some(&"loaded"),"active":fields.get("ActiveState")==Some(&"active"),"next_run":next,"next_run_at":at}),
-        code == 0 && fields.contains_key("LoadState"),
-    )
+    json!({"installed":code==0&&fields.get("LoadState")==Some(&"loaded"),"active":fields.get("ActiveState")==Some(&"active"),"next_run":next,"next_run_at":at,
+        "known":code==0&&fields.contains_key("LoadState")})
 }
 /// The time systemd prints ("Sun 2026-11-01 03:00:00 UTC"; programs run with TZ=UTC, see
 /// common::command) as seconds since 1970, so the page can show it in the household's own
@@ -1692,8 +1691,6 @@ struct JobSeen {
     success: Value,
     start: Value,
     timer: Value,
-    /// Whether its timer's state could be read.
-    known: bool,
     stale: bool,
 }
 impl JobSeen {
@@ -1742,7 +1739,7 @@ impl JobSeen {
         let start = num(&saved["started_at"], 0.0, now + 60.0);
         // Never succeeded: due one interval (plus a day) after its schedule was set up.
         let installed = timer_installed_at(&unit);
-        let (timer, known) = timer_of(&unit);
+        let timer = timer_of(&unit);
         let stale = if status == "running" {
             // A run with no start time can't be judged as fresh.
             start.as_f64().is_none_or(|t| now - t > max)
@@ -1765,7 +1762,6 @@ impl JobSeen {
             success,
             start,
             timer,
-            known,
             stale,
         }
     }
@@ -1787,7 +1783,7 @@ impl JobSeen {
         } else {
             schedule_stopped(
                 &self.timer,
-                self.known && scheduled(self.key),
+                self.timer["known"] == true && scheduled(self.key),
                 !self.success.is_null(),
             )
         };
