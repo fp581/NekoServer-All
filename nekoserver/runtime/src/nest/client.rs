@@ -359,7 +359,18 @@ struct Ended {
 }
 
 impl<'a> Backup<'a> {
-    fn new(place: &'a Place, invite: Invite, settings: Value, status: Value, lock: File) -> Self {
+    fn new(
+        place: &'a Place,
+        invite: Invite,
+        settings: Value,
+        mut status: Value,
+        lock: File,
+    ) -> Self {
+        // What the card said before a restore's hold is never put back over this backup's
+        // own words, whether it starts at the next tick or at "Back up now".
+        if let Some(fields) = status.as_object_mut() {
+            fields.remove("before_hold");
+        }
         Backup {
             place,
             invite,
@@ -1654,7 +1665,7 @@ mod tests {
 
     #[test]
     fn a_restore_at_work_says_the_backups_wait_for_it() {
-        let (root, place, _) = paired_place("restore-holds");
+        let (root, place, invite) = paired_place("restore-holds");
         let before = json!({"state": "completed", "message": "Backed up. 1.2 GB new.", "last_success": {"at": 5}});
         write(&place.client_file("status.json"), &before).unwrap();
         let mark = json!({"state": "running", "at": super::super::now()});
@@ -1667,6 +1678,21 @@ mod tests {
         std::fs::remove_file(place.client_file("restore.json")).unwrap();
         tick(&place.for_nest("")).unwrap();
         assert_eq!(read(&place.client_file("status.json")), before);
+        // "Back up now" pressed between the restore's end and the next tick keeps its own
+        // words once that tick comes.
+        write(&place.client_file("restore.json"), &mark).unwrap();
+        tick(&place.for_nest("")).unwrap();
+        std::fs::remove_file(place.client_file("restore.json")).unwrap();
+        let lock = common::lock(&place.client_file("backup.lock")).unwrap();
+        let status = read(&place.client_file("status.json"));
+        let mut backup = Backup::new(&place, invite, json!({}), status, lock);
+        backup.say("failed", "The nest is full.").unwrap();
+        drop(backup);
+        tick(&place.for_nest("")).unwrap();
+        assert_eq!(
+            read(&place.client_file("status.json"))["message"],
+            "The nest is full."
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
