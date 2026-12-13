@@ -985,7 +985,7 @@ def not_verified(config, app, entry, exc, output, pending, broken=False):
     """An account step that failed with `exc`: added to `pending`, and said with its
     reason and what to do. `broken`: the app gave its own server error (500) on every try;
     a 500 after tries that got no answer is an app still starting, said as that."""
-    silent = stopped_answering(exc) or (server_error(exc) and not broken)
+    silent = stopped_answering(exc) or server_error(exc)
     login_refused = answered(exc)
     # Only a login the app answered and refused needs setting up again. An app that never
     # ran, or did not answer in time, refused nothing: its login keeps the state it had, so

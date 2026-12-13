@@ -449,7 +449,12 @@ class CopyTests(unittest.TestCase):
         films = {'holds': 'movies', 'path': '/mnt/tank/films'}
         music = {'holds': 'music', 'path': '/mnt/tank/music'}
         rows = {
-            '/mnt/tank/films': {'status': 'copied', 'copied': 10, 'reason': '2 files were left out', 'skipped_names': 2},
+            '/mnt/tank/films': {
+                'status': 'copied',
+                'copied': 10,
+                'reason': '2 files were left out',
+                'skipped_names': 2,
+            },
             '/mnt/tank/music': {'status': 'needs_setup', 'reason': 'Source folder not found: connect the drive'},
         }
         out = {'next': [], 'failed': [], 'log': []}
