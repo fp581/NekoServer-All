@@ -1489,7 +1489,6 @@ fn held_by(path: &Path, setup: &Path) -> bool {
     })
 }
 /// Whether setup (`sudo bash install.sh`) is running: some process holds its lock.
-/// Read-only, like held_by: a setup starting this moment is never kept from its lock.
 pub fn setup_running() -> bool {
     // Unit tests never read this PC's own setup lock (as apps::journals): a setup or an
     // install test holding it on the same PC would answer before the check a test is
@@ -1497,16 +1496,23 @@ pub fn setup_running() -> bool {
     if cfg!(test) {
         return false;
     }
-    setup_held(Path::new(*SETUP_LOCK))
+    setup_held(Path::new(*SETUP_LOCK), fs::read_link("/proc/1/exe").is_ok())
 }
 /// install.sh takes its lock with the flock command on a descriptor bash keeps
 /// (`flock -n 9`): the lock's owner is that command, gone at once, so the kernel leaves
 /// the lock out of /proc/locks (a lock whose owner is no process is hidden there), and
 /// /proc/locks cannot tell. The descriptor can: bash and every setup program inherit it,
 /// and its fdinfo carries the lock for as long as it is held. So every process's open
-/// files are looked at for one on the lock file that holds a lock.
-fn setup_held(setup: &Path) -> bool {
+/// files are looked at for one on the lock file that holds a lock: read-only, like
+/// held_by, so a setup starting this moment is never kept from its lock.
+/// `may_look`: whether this process may look at root's open files. The control service
+/// may not (its group is its own and it has no CAP_SYS_PTRACE), so it tries the lock
+/// instead, without waiting, and lets it go at once.
+fn setup_held(setup: &Path, may_look: bool) -> bool {
     use std::os::unix::fs::MetadataExt;
+    if !may_look {
+        return crate::assist::held(setup);
+    }
     let Ok(meta) = fs::metadata(setup) else {
         return false;
     };
@@ -3077,6 +3083,7 @@ sys.stdin.read()",
     #[test]
     fn a_running_setup_is_recognised_by_its_lock_alone() {
         let setup = scratch("setup-running").join("setup.lock");
+        let setup_held = |path: &Path| setup_held(path, true);
         assert!(!setup_held(&setup), "no lock file yet");
         fs::write(&setup, b"").unwrap();
         assert!(!setup_held(&setup), "a lock file nobody holds");
@@ -3105,6 +3112,41 @@ sys.stdin.read()",
         shell.kill().unwrap();
         shell.wait().unwrap();
         assert!(!setup_held(&setup));
+    }
+    /// The control service may not look at root's open files: it tries setup's lock. A
+    /// holder made undumpable hides its open files from this process, as root's setup
+    /// hides them from the control service.
+    #[test]
+    fn a_service_that_may_not_look_tries_setups_lock() {
+        let setup = scratch("setup-tried").join("setup.lock");
+        assert!(!setup_held(&setup, false), "no lock file yet");
+        fs::write(&setup, b"").unwrap();
+        assert!(!setup_held(&setup, false), "a lock file nobody holds");
+        let mut hidden = std::process::Command::new("python3")
+            .arg("-c")
+            .arg(
+                "import ctypes, fcntl, sys, time\n\
+                 ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)\n\
+                 f = open(sys.argv[1], 'a'); fcntl.flock(f, fcntl.LOCK_EX); time.sleep(30)",
+            )
+            .arg(&setup)
+            .spawn()
+            .unwrap();
+        let waited = Instant::now();
+        while !setup_held(&setup, false) && waited.elapsed() < Duration::from_secs(5) {
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(
+            setup_held(&setup, false),
+            "held by a process it may not look at"
+        );
+        hidden.kill().unwrap();
+        hidden.wait().unwrap();
+        assert!(!setup_held(&setup, false));
+        let source = include_str!("common.rs");
+        assert!(source.contains(
+            r#"setup_held(Path::new(*SETUP_LOCK), fs::read_link("/proc/1/exe").is_ok())"#
+        ));
     }
     /// Setup holding the lock on a real filesystem: the folder in NEKO_LOCKDIR (a Btrfs
     /// subvolume, say; skipped without it). This process holds the shared lock there and

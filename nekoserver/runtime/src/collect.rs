@@ -4537,14 +4537,23 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
     );
     // Whose add left each step failing holds while setup has not run since that add (a
     // setup run at the server, a Drives job or the update night leaves its own failure).
-    // An add at work, or cut off, has not ended: the setup run since is its own.
-    let finished = report["finished_at"].as_f64().unwrap_or(f64::INFINITY);
+    // An add at work has not ended. One a restart or power cut stopped ended with the last
+    // line its setup run wrote in the add's log (add_apps.py failed_by reads it the same).
+    // A power cut loses the log's last seconds (setup syncs its state file, not its log),
+    // so the add's run is taken to reach a minute past that line.
+    let ran_until = modified_at(&data.join(text(&common::SHARED["add_apps"]["log"])))
+        .map_or(f64::INFINITY, |at| at + 60.0);
+    let finished = match report["finished_at"].as_f64() {
+        Some(at) => at,
+        None if add_at_work(&report, active) => f64::INFINITY,
+        None => ran_until,
+    };
     let failed_by = if setup_ran.is_none_or(|ran| ran <= finished) {
         report["failed_by"].take()
     } else {
         Value::Null
     };
-    let last = last_add(report, setup_ran, &states, active);
+    let last = last_add(report, setup_ran, ran_until, &states, active);
     let items = cfg["add_apps"]["items"]
         .as_array()
         .into_iter()
@@ -4573,7 +4582,7 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
         })
         .collect::<Vec<_>>();
     json!({"items": items, "remove": cfg["add_apps"]["remove"], "last": last.map(|(id, ..)| id),
-        "job": add_job(data, setup_ran, &states, active)})
+        "job": add_job(data, setup_ran, ran_until, &states, active)})
 }
 /// One part's state: "installed", "needs_you" (set up, with something left that only a
 /// person can do: `reason`), "unfinished" (switched on, its setup did not finish),
@@ -4646,6 +4655,7 @@ type LastAdd = (String, &'static str, Option<String>);
 fn last_add(
     mut report: Value,
     setup_ran: Option<f64>,
+    ran_until: f64,
     states: &Value,
     active: &dyn Fn(&str) -> bool,
 ) -> Option<LastAdd> {
@@ -4658,7 +4668,7 @@ fn last_add(
     }
     let cut_off = report["status"] == "running"
         && !add_at_work(&report, active)
-        && step_cut_off(&report, states);
+        && step_cut_off(&report, states, ran_until);
     let mut state = match text(&report["status"]) {
         "fail" => "unfinished",
         "needs_you" => "needs_you",
@@ -4706,14 +4716,16 @@ fn last_add(
 }
 /// Whether setup was cut off in a step of the add's plan: one still left "running" in
 /// `states` (a power cut), or one stopped since the add began (a restart or shutdown stops
-/// setup as Ctrl+C does: the step is recorded "failed" and keeps its start).
-fn step_cut_off(report: &Value, states: &Value) -> bool {
+/// setup as Ctrl+C does: the step is recorded "failed" and keeps its start). A step started
+/// after `ran_until`, where the add's setup run ends (add_apps says how), is a later run's.
+fn step_cut_off(report: &Value, states: &Value, ran_until: f64) -> bool {
     let began = report["started_at"].as_f64().unwrap_or(f64::MAX);
     report["plan"]
         .as_array()
         .into_iter()
         .flatten()
         .map(|row| &states[text(&row[0])])
+        .filter(|r| !started_since(r, ran_until))
         .any(|r| r["status"] == "running" || (r["status"] == "failed" && started_since(r, began)))
 }
 /// Whether the step of `record` was started at `began` or later.
@@ -4730,6 +4742,7 @@ fn started_since(record: &Value, began: f64) -> bool {
 fn add_job(
     data: &Path,
     setup_ran: Option<f64>,
+    ran_until: f64,
     states: &Value,
     active: &dyn Fn(&str) -> bool,
 ) -> Value {
@@ -4741,7 +4754,7 @@ fn add_job(
     let mut status = text(&report["status"]);
     if status == "running" && !add_at_work(&report, active) {
         let began = report["started_at"].as_f64().unwrap_or(f64::MAX);
-        if setup_ran.is_some_and(|ran| ran > began) && !step_cut_off(&report, states) {
+        if setup_ran.is_some_and(|ran| ran > began) && !step_cut_off(&report, states, ran_until) {
             return Value::Null;
         }
         status = "stopped";
@@ -5055,11 +5068,30 @@ mod add_apps_tests {
         later["finished_at"] = json!(setup_ran - 60.0);
         fs::write(data.join("reports/jobs/add.json"), later.to_string()).unwrap();
         assert_eq!(shown(0)["state"], "unfinished");
-        // Still at work, or cut off: the setup run since is that add's own.
+        // Cut off by a restart: the setup run that wrote the add's log last is its own,
+        // a setup run after it is not.
         later["finished_at"] = Value::Null;
         later["status"] = json!("running");
         fs::write(data.join("reports/jobs/add.json"), later.to_string()).unwrap();
+        fs::create_dir_all(data.join("installer/adds")).unwrap();
+        let log = fs::File::create(data.join("installer/adds/add.log")).unwrap();
+        let at = |secs: f64| std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(secs);
+        log.set_modified(at(setup_ran + 1.0)).unwrap();
         assert_eq!(shown(0)["state"], "installed");
+        // A power cut may have lost the log's last seconds: a setup run within a minute
+        // of its last line is still the add's own.
+        log.set_modified(at(setup_ran - 30.0)).unwrap();
+        assert_eq!(shown(0)["state"], "installed");
+        log.set_modified(at(setup_ran - 120.0)).unwrap();
+        assert_eq!(shown(0)["state"], "unfinished");
+        // Still at work: the setup run since is that add's own.
+        later["unit"] = json!("nekoserver-add@nextcloud.service");
+        fs::write(data.join("reports/jobs/add.json"), later.to_string()).unwrap();
+        let at_work = add_apps(&cfg, Some(&data), &|unit| {
+            unit == "nekoserver-add@nextcloud.service"
+        });
+        assert_eq!(at_work["items"][0]["state"], "installed");
+        fs::remove_file(data.join("installer/adds/add.log")).unwrap();
         // A step this item's own add left failing stays its own, also when another item's
         // add failed there after it.
         let own = json!({"format": "neko-add-v1", "item": "music_downloads", "status": "fail",
@@ -5104,6 +5136,23 @@ mod add_apps_tests {
             add_apps(&cfg, Some(&data), &|_| false)["job"]["status"],
             "stopped"
         );
+        // A step a setup run after the add's own (which wrote the add's log last, the day
+        // before) stopped, or a power cut left running, is that later run's.
+        let log = fs::File::create(data.join("installer/adds/add.log")).unwrap();
+        log.set_modified(at(1_796_550_000.0)).unwrap();
+        assert_eq!(shown(0)["state"], "installed");
+        assert!(add_apps(&cfg, Some(&data), &|_| false)["job"].is_null());
+        fs::write(
+            &state_file,
+            r#"{"media": {"status": "success"}, "gateway_lan": {"status": "running",
+            "started_at": "2026-12-07T10:00:00+00:00"}}"#,
+        )
+        .unwrap();
+        assert_eq!(shown(0)["state"], "installed");
+        // A power cut seconds after that step began lost the log's line for it: the step
+        // is still the add's own, cut off.
+        log.set_modified(at(1_796_637_590.0)).unwrap();
+        assert_eq!(shown(0)["state"], "unfinished");
         fs::remove_dir_all(&data).unwrap();
     }
 
@@ -5157,10 +5206,13 @@ mod add_apps_tests {
         // A step left "running" by a run before this add (started at 100) is not its step.
         let left =
             json!({"media": {"status": "running", "started_at": "1970-01-01T00:01:39+00:00"}});
-        assert_eq!(add_job(&data, None, &left, &at_work)["step"], Value::Null);
+        assert_eq!(
+            add_job(&data, None, f64::INFINITY, &left, &at_work)["step"],
+            Value::Null
+        );
         let states = json!({"system": {"status": "success"},
             "media": {"status": "running", "started_at": "1970-01-01T00:01:40.5+00:00"}});
-        let job = add_job(&data, None, &states, &at_work);
+        let job = add_job(&data, None, f64::INFINITY, &states, &at_work);
         assert_eq!(job["status"], "running");
         assert_eq!(
             job["step"],
@@ -5173,7 +5225,7 @@ mod add_apps_tests {
         assert_eq!(job["links"], json!([]), "only https links");
         assert!(job["guide"].as_str().unwrap().ends_with("MUSIC.md"));
         // Its service gone (a restart cut it off): stopped, with no step to show.
-        let cut = add_job(&data, None, &states, &|_| false);
+        let cut = add_job(&data, None, f64::INFINITY, &states, &|_| false);
         assert_eq!(cut["status"], "stopped");
         assert_eq!(cut["step"], Value::Null);
         assert_eq!(cut["choice"], Value::Null, "this add had no tick");
@@ -5183,7 +5235,7 @@ mod add_apps_tests {
             "said": ["Steam on your TV: Sign in to Steam on the TV"],
             "links": [{"label": "Tailscale machines", "url": "https://login.tailscale.com/admin/machines"}]});
         fs::write(data.join("reports/jobs/add.json"), done.to_string()).unwrap();
-        let ended = add_job(&data, None, &states, &|_| false);
+        let ended = add_job(&data, None, f64::INFINITY, &states, &|_| false);
         assert_eq!(ended["status"], "needs_you");
         assert_eq!(ended["choice"], false);
         assert_eq!(
@@ -5195,14 +5247,20 @@ mod add_apps_tests {
         let refused = json!({"format": "neko-add-v1", "item": "tv", "status": "refused",
             "said": ["A backup or an app update is running. Nothing was changed."]});
         fs::write(data.join("reports/jobs/add.json"), refused.to_string()).unwrap();
-        assert_eq!(add_job(&data, None, &states, &|_| false)["log"], json!([]));
+        assert_eq!(
+            add_job(&data, None, f64::INFINITY, &states, &|_| false)["log"],
+            json!([])
+        );
         // Another file's format is no add of this page's.
         fs::write(
             data.join("reports/jobs/add.json"),
             r#"{"format":"x","status":"running"}"#,
         )
         .unwrap();
-        assert_eq!(add_job(&data, None, &states, &|_| true), Value::Null);
+        assert_eq!(
+            add_job(&data, None, f64::INFINITY, &states, &|_| true),
+            Value::Null
+        );
         fs::remove_dir_all(&data).unwrap();
     }
 }
