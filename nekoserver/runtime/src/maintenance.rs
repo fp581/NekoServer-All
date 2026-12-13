@@ -3229,16 +3229,23 @@ fn media_ready(
                 || (group == "readiness"
                     && manual.contains(&key.as_str())
                     && result == "needs_setup")
-                || only.is_some_and(|app| {
-                    // Another app's row about this one counts only while that app is
-                    // up: a Seerr that is down is Seerr's own hiccup.
-                    let owner = key.split(':').next().unwrap_or_default();
-                    let about = key.split(':').any(|part| part == app)
-                        || (app == "jellyfin" && key == "seerr:current_libraries");
-                    !about || (owner != app && report["services"][owner]["result"] != "pass")
-                })
             {
                 continue;
+            }
+            if let Some(app) = only {
+                // Another app's row about this one counts only while that app is up: a
+                // Seerr that is down is Seerr's own hiccup. Whether a person finished that
+                // row is then unknown, so it may still wait for one after the update.
+                let owner = key.split(':').next().unwrap_or_default();
+                let about = key.split(':').any(|part| part == app)
+                    || (app == "jellyfin" && key == "seerr:current_libraries");
+                let owner_down = owner != app && report["services"][owner]["result"] != "pass";
+                if about && owner_down {
+                    person.push(format!("{key}: needs_setup"));
+                }
+                if !about || owner_down {
+                    continue;
+                }
             }
             let said = format!("{key}: {result}");
             match waiting {
@@ -3408,14 +3415,21 @@ fn prune_unfinished(
     }
     Ok(())
 }
-/// Keep the newest `keep` complete monthly snapshots on the HDD (0 keeps everything).
+/// Keep the newest `keep` complete monthly snapshots on the HDD (0 keeps everything),
+/// and the newest one holding each of `apps` (those set up now) beyond them.
 /// A run is complete once its restore test passed; an incomplete one is removed once
 /// `keep` complete runs newer than it are kept, and reported until then. Folders that
 /// are not the worker's own are never deleted. Monthly copies on the SSD (older releases
 /// kept them there) are removed once the same run (identical manifest) is on the HDD.
 /// The USB drive is not touched here: the weekly USB job retires the old monthly copies
 /// there.
-fn prune_monthly(data: &Path, media: &Path, keep: u64, current: Option<&str>) -> Result<Value> {
+fn prune_monthly(
+    data: &Path,
+    media: &Path,
+    keep: u64,
+    current: Option<&str>,
+    apps: &[String],
+) -> Result<Value> {
     let journal = load(Path::new(*JOURNAL)).ok();
     let protected = |run: &str| Some(run) == current || journal_names(journal.as_ref(), run);
     let hdd = media.join("backups/monthly");
@@ -3426,7 +3440,14 @@ fn prune_monthly(data: &Path, media: &Path, keep: u64, current: Option<&str>) ->
         .collect();
     let mut removed = vec![];
     let complete = one_per_month((data, &hdd), complete, &protected, &mut removed)?;
-    let (kept, held_back) = prune_hdd((data, media), &complete, keep, &protected, &mut removed)?;
+    let (kept, held_back) = prune_hdd(
+        (data, media),
+        &complete,
+        keep,
+        apps,
+        &protected,
+        &mut removed,
+    )?;
     reclaim_ssd_copies(data, &hdd, &complete, &protected, &mut removed)?;
     let unmanaged: Vec<String> = monthly_runs(media)?
         .into_iter()
@@ -3485,12 +3506,13 @@ fn one_per_month(
     Ok(kept)
 }
 /// The HDD's monthly runs beyond the newest `keep` complete ones removed (none while
-/// `keep` is 0, or while a kept one is damaged): the runs kept, and why older ones were
-/// held back.
+/// `keep` is 0, or while a kept one is damaged), except the newest one holding an app of
+/// `apps`: the runs kept, and why older ones were held back.
 fn prune_hdd(
     (data, media): (&Path, &Path),
     complete: &[String],
     keep: u64,
+    apps: &[String],
     protected: &dyn Fn(&str) -> bool,
     removed: &mut Vec<Value>,
 ) -> Result<(Vec<String>, Option<String>)> {
@@ -3514,8 +3536,17 @@ fn prune_hdd(
         return Ok((complete.to_vec(), None));
     }
     let mut kept = vec![];
-    for run in &complete[..cut] {
-        if protected(run) {
+    let holds = |r: &String, app: &String| run_of(&hdd.join(r), app);
+    for (i, run) in complete[..cut].iter().enumerate() {
+        // An app left out of the newer runs (down on those monthly nights) keeps its
+        // last snapshot.
+        let last = apps
+            .iter()
+            .find(|app| holds(run, app) && !complete[i + 1..].iter().any(|r| holds(r, app)));
+        if let Some(app) = last {
+            println!("Monthly retention: {run} kept, the only monthly snapshot of {app}");
+        }
+        if protected(run) || last.is_some() {
             kept.push(run.clone());
             continue;
         }
@@ -4269,20 +4300,12 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     let data = Path::new(string(cfg, "data_mount")?);
     let media = Path::new(string(cfg, "media_mount")?);
     let names = match plan {
-        // An app left stopped, restarting or not answering is left out, so the others
-        // still get their snapshot. Its model is written for the health check into a
-        // folder clear_work removes.
-        Plan::Audit => {
-            let check = data.join("backups/maintenance-work/health");
-            common::directory(&check, 0o700)?;
-            apps_running(names(cfg)?, &mut notes, &|name| {
-                let mut m = model(cfg, name)?;
-                containers(name, &mut m)?;
-                let file = check.join(format!("{name}.json"));
-                common::atomic_json(&file, &m)?;
-                health(&file, &format!("neko-{name}"), name, 30, false, &check)
-            })?
-        }
+        // An app left stopped or restarting is left out, so the others still get their
+        // snapshot. One that runs is checked for health with the others (running_models),
+        // with the files that check needs, and a failure there is tried again next night.
+        Plan::Audit => apps_running(names(cfg)?, &mut notes, &|name| {
+            model(cfg, name).and_then(|mut m| containers(name, &mut m).map(drop))
+        })?,
         Plan::Update(c) => vec![c.app.clone()],
     };
     let folder = media.join(if audit { MONTHLY_FOLDER } else { UPDATE_FOLDER });
@@ -4467,7 +4490,13 @@ fn pruned_after(
 ) -> Value {
     let pruned = mounts(cfgpath, cfg, false).and_then(|_| {
         if audit {
-            prune_monthly(data, media, keep_snapshots(cfg), Some(run))
+            prune_monthly(
+                data,
+                media,
+                keep_snapshots(cfg),
+                Some(run),
+                &names_or_none(cfg)?,
+            )
         } else {
             prune_updates(data, media, app, Some(run))
         }
@@ -4519,7 +4548,7 @@ fn room(
     let app_bytes = size(data, &paths.0)?;
     let media_bytes = size(media, &paths.1)?;
     let mut retention = if audit {
-        prune_monthly(data, media, keep_snapshots(cfg), None)?
+        prune_monthly(data, media, keep_snapshots(cfg), None, &names_or_none(cfg)?)?
     } else {
         prune_updates(data, media, &names[0], None)?
     };
@@ -7172,11 +7201,12 @@ pub(crate) mod tests {
         let e = apps_running(vec!["immich".into()], &mut notes, &running).unwrap_err();
         assert!(e.to_string().contains("immich (immich-machine-learning)"));
         assert!(notes.is_empty());
-        // An app whose containers run but which does not answer is left out too.
+        // Only whether its containers run decides: the health check is running_models',
+        // which has the snapshot's config.json (Nextcloud's admin); its failure is retried.
         let source = include_str!("maintenance.rs");
-        let audit = &source[source.find("Plan::Audit => {").unwrap()..];
+        let audit = &source[source.find("Plan::Audit => apps_running(").unwrap()..];
         let audit = &audit[..audit.find("Plan::Update(c)").unwrap()];
-        assert!(audit.contains("health(&file, &format!(\"neko-{name}\"), name, 30, false, &check)"));
+        assert!(audit.contains("containers(name, &mut m)") && !audit.contains("health("));
     }
     #[test]
     fn apps_are_pinned_by_image_id_never_by_tag() {
@@ -8671,7 +8701,7 @@ pub(crate) mod tests {
         ] {
             snapshot(&root, "hdd", run, true);
         }
-        let report = prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None).unwrap();
+        let report = prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None, &[]).unwrap();
         assert_eq!(runs(&root, "hdd"), [october, november, december[2].clone()]);
         let same_month = report["removed"]
             .as_array()
@@ -8696,7 +8726,7 @@ pub(crate) mod tests {
             manifest["apps"] = apps;
             common::atomic_json(&path, &manifest).unwrap();
         }
-        prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None).unwrap();
+        prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None, &[]).unwrap();
         assert_eq!(runs(&root, "hdd"), [day(1), day(2)]);
         fs::remove_dir_all(root).unwrap();
     }
@@ -8713,7 +8743,7 @@ pub(crate) mod tests {
             b"bit rot",
         )
         .unwrap();
-        let report = prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None).unwrap();
+        let report = prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None, &[]).unwrap();
         assert_eq!(runs(&root, "hdd"), [day(1), day(2)]);
         assert!(report["removed"].as_array().unwrap().is_empty());
         fs::remove_dir_all(root).unwrap();
@@ -8731,7 +8761,7 @@ pub(crate) mod tests {
             snapshot(&root, "hdd", run, true);
         }
         snapshot(&root, "usb", "1500864000000000-1", false);
-        let report = prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None).unwrap();
+        let report = prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None, &[]).unwrap();
         // Runs a month or more apart: the newest three stay.
         assert_eq!(
             runs(&root, "hdd"),
@@ -8747,6 +8777,33 @@ pub(crate) mod tests {
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
+    fn the_last_monthly_snapshot_of_an_app_left_out_since_is_kept() {
+        let root = scratch("last-of-app");
+        let all = [
+            "1500864000000000-1",
+            "1531104000000000-1",
+            "1561344000000000-1",
+            "1591584000000000-1",
+            "1773024000000000-1",
+        ];
+        for (i, run) in all.iter().enumerate() {
+            snapshot(&root, "hdd", run, true);
+            let dir = root.join("hdd/backups/monthly").join(run);
+            fs::write(dir.join("jellyfin-old.json"), b"{}").unwrap();
+            // Immich was down on the last three monthly nights.
+            if i < 2 {
+                fs::write(dir.join("immich-old.json"), b"{}").unwrap();
+            }
+        }
+        let apps = ["jellyfin".to_string(), "immich".to_string()];
+        prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None, &apps).unwrap();
+        assert_eq!(runs(&root, "hdd"), all[1..]);
+        // An app no longer set up keeps nothing beyond the newest three.
+        prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None, &apps[..1]).unwrap();
+        assert_eq!(runs(&root, "hdd"), all[2..]);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
     fn a_retired_run_takes_the_failed_update_data_it_set_aside_with_it() {
         let root = scratch("failed");
         let ssd = root.join("ssd");
@@ -8758,7 +8815,7 @@ pub(crate) mod tests {
         }
         fs::create_dir_all(ssd.join("appdata/jellyfin")).unwrap();
         fs::create_dir_all(ssd.join("appdata/notes.neko-failed-1500864000000000-1-keep")).unwrap();
-        prune_monthly(&ssd, &root.join("hdd"), 1, None).unwrap();
+        prune_monthly(&ssd, &root.join("hdd"), 1, None, &[]).unwrap();
         assert!(!ssd
             .join("appdata/jellyfin.neko-failed-1500864000000000-1")
             .exists());
@@ -8788,6 +8845,7 @@ pub(crate) mod tests {
             &root.join("hdd"),
             1,
             Some("1531104000000000-1"),
+            &[],
         )
         .unwrap();
         assert_eq!(
@@ -8815,7 +8873,7 @@ pub(crate) mod tests {
         snapshot(&root, "hdd", "1531104000000000-1", true);
         snapshot(&root, "hdd", "1561344000000000-1", true);
         // Only two complete runs of the three kept: the unfinished one may still matter.
-        prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None).unwrap();
+        prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None, &[]).unwrap();
         assert_eq!(
             runs(&root, "hdd"),
             [
@@ -8830,6 +8888,7 @@ pub(crate) mod tests {
             &root.join("hdd"),
             1,
             Some("1515984000000000-1"),
+            &[],
         )
         .unwrap();
         assert_eq!(
@@ -8842,7 +8901,7 @@ pub(crate) mod tests {
             <fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755),
         )
         .unwrap();
-        let report = prune_monthly(&root.join("ssd"), &root.join("hdd"), 1, None).unwrap();
+        let report = prune_monthly(&root.join("ssd"), &root.join("hdd"), 1, None, &[]).unwrap();
         assert_eq!(
             runs(&root, "hdd"),
             ["1515984000000000-1", "1561344000000000-1"]
@@ -8872,7 +8931,7 @@ pub(crate) mod tests {
             ]
         );
         // Keep 2: the run made while the clock was far ahead goes first.
-        prune_monthly(&root.join("ssd"), &root.join("hdd"), 2, None).unwrap();
+        prune_monthly(&root.join("ssd"), &root.join("hdd"), 2, None, &[]).unwrap();
         assert_eq!(
             runs(&root, "hdd"),
             ["1500864000000000-1", "1531104000000000-1"]
@@ -8901,7 +8960,8 @@ pub(crate) mod tests {
         snapshot(&root, "hdd", "150-1", false);
         snapshot(&root, "hdd", "200-1", true);
         snapshot(&root, "hdd", "250-1", false);
-        let mut retention = prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None).unwrap();
+        let mut retention =
+            prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None, &[]).unwrap();
         assert_eq!(
             retention["incomplete_not_removed"],
             json!(["150-1", "250-1"])
@@ -8931,7 +8991,7 @@ pub(crate) mod tests {
             b"different",
         )
         .unwrap();
-        prune_monthly(&root.join("ssd"), &root.join("hdd"), 0, None).unwrap();
+        prune_monthly(&root.join("ssd"), &root.join("hdd"), 0, None, &[]).unwrap();
         assert_eq!(
             runs(&root, "hdd"),
             ["1500864000000000-1", "1531104000000000-1"]
@@ -8950,12 +9010,12 @@ pub(crate) mod tests {
             snapshot(&root, "hdd", run, true);
         }
         fs::write(root.join("hdd/backups/monthly/300-1/data.tar"), b"bit rot").unwrap();
-        let report = prune_monthly(&root.join("ssd"), &root.join("hdd"), 1, None).unwrap();
+        let report = prune_monthly(&root.join("ssd"), &root.join("hdd"), 1, None, &[]).unwrap();
         assert_eq!(runs(&root, "hdd"), ["100-1", "200-1", "300-1"]);
         assert!(report["held_back"].as_str().unwrap().contains("300-1"));
         // Once the newest is intact again, retention removes the older ones as usual.
         snapshot_archives(&root.join("hdd/backups/monthly/300-1"), "300-1");
-        prune_monthly(&root.join("ssd"), &root.join("hdd"), 1, None).unwrap();
+        prune_monthly(&root.join("ssd"), &root.join("hdd"), 1, None, &[]).unwrap();
         assert_eq!(runs(&root, "hdd"), ["300-1"]);
         fs::remove_dir_all(root).unwrap();
     }
@@ -8973,7 +9033,7 @@ pub(crate) mod tests {
             b"bit rot",
         )
         .unwrap();
-        prune_monthly(&root.join("ssd"), &root.join("hdd"), 0, None).unwrap();
+        prune_monthly(&root.join("ssd"), &root.join("hdd"), 0, None, &[]).unwrap();
         // Only 100-1 has a verified HDD copy, so only its SSD copy is reclaimed.
         assert_eq!(runs(&root, "ssd"), ["200-1", "300-1"]);
         assert_eq!(runs(&root, "hdd"), ["100-1", "200-1", "300-1"]);
@@ -9048,6 +9108,18 @@ pub(crate) mod tests {
             assert!(media_ready(&report("fail", "pass"), None, Some(app)).is_ok());
         }
         assert!(media_ready(&full("pass", "fail", "pass"), None, Some("sonarr")).is_err());
+        // A link Seerr's restart hid before the update may still wait for a person after
+        // it, but may not fail.
+        let waiting = media_ready(&report("fail", "pass"), None, Some("sonarr")).unwrap();
+        let unfinished = full("pass", "needs_setup", "pass");
+        assert!(media_ready(&unfinished, Some(&waiting), Some("sonarr")).is_ok());
+        assert!(media_ready(&report("pass", "pass"), Some(&waiting), Some("sonarr")).is_ok());
+        assert!(media_ready(
+            &full("pass", "fail", "pass"),
+            Some(&waiting),
+            Some("sonarr")
+        )
+        .is_err());
         // Navidrome's own update is held to its own row.
         assert!(media_ready(&report("fail", "pass"), Some(&[]), Some("navidrome")).is_ok());
         assert!(media_ready(&report("pass", "fail"), Some(&[]), Some("navidrome")).is_err());

@@ -65,7 +65,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - Restart and the other dashboard buttons answer at once just after a start with an Extra drive unplugged; only the scheduled jobs wait for a late drive.
 
 #### Monthly check and system updates
-- **An app that runs but does not answer is left out of the monthly snapshot**, and a later, smaller snapshot no longer replaces the month's full one.
+- A later, smaller monthly snapshot no longer replaces the month's full one, and an app left out of the newer ones keeps its last monthly snapshot.
 - A Seerr that is down no longer holds back other apps' updates; an update's first media check waits for the hourly one; an update's image clean-up keeps pinned images.
 - The system updates are called partial only for updates a person must install (not held or phased ones), and dnf's skipped updates are named.
 - An Extra drive holding the backups stops only the jobs that use the backups; NekoServer removes its own older system-disk snapshots (Arch and CachyOS); the restart wait lets go of the jobs' lock when a USB copy starts.
