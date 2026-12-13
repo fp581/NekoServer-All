@@ -389,9 +389,10 @@ fn inventory(selected: &[Source]) -> Result<Inventory> {
     }
     Ok((files, missing, skipped))
 }
-/// The settings backup's message when the HDD is too full: the drive, what is free and
-/// what is needed, in the GB of the `host_backup.minimum_free_gb` setting.
-fn short_of_space(media: &Path, have: u128, needed: u128, reserve: u64) -> String {
+/// The settings backup's message when the drive the backups are on (`drive`,
+/// backup::backups_drive) is too full: what is free and what is needed, in the GB of the
+/// `host_backup.minimum_free_gb` setting.
+fn short_of_space(drive: &str, have: u128, needed: u128, reserve: u64) -> String {
     let gb = |b: u128| {
         let g = b as f64 / (1u64 << 30) as f64;
         if g < 10.0 {
@@ -401,8 +402,7 @@ fn short_of_space(media: &Path, have: u128, needed: u128, reserve: u64) -> Strin
         }
     };
     format!(
-        "Not enough space on the HDD ({}) for the nightly settings backup: {} GB free, about {} GB needed (the settings files plus the {} GB reserve from host_backup.minimum_free_gb). Free up space there",
-        media.display(),
+        "Not enough space on the {drive} for the nightly settings backup: {} GB free, about {} GB needed (the settings files plus the {} GB reserve from host_backup.minimum_free_gb). Free up space there",
         gb(have),
         gb(needed),
         reserve >> 30
@@ -430,10 +430,11 @@ fn written(name: &str, files: &[Value], root: &Path, left_out: &[String]) -> Str
 pub fn run(a: &Args) -> Result<()> {
     // This PC's own settings: of the Extra drives, only the one the backups are on stops it.
     backup::reads_only(&[]);
-    let job = backup::open_job(a, 128000)?;
+    let job = backup::recorded(a, "host", backup::open_job(a, 128000))?;
     let selected = sources(&job.cfg, &job.media)?;
     let _lock = common::lock(Path::new(LOCK))?;
-    let _recovery = backup::coordinate(&job.cfgpath, &job.data, &job.media)?;
+    let coordinated = backup::coordinate(&job.cfgpath, &job.data, &job.media);
+    let _recovery = backup::recorded(a, "host", coordinated)?;
     // Not held back by an unfinished monthly update: it never rolls these settings
     // back, so they are saved as they are. A Samba that a cut-off run left stopped and
     // that does not start is the night's reason in the report.
@@ -477,8 +478,8 @@ fn managed_samba() -> Result<(bool, &'static str)> {
 fn never_set_up(state: &str, settings_there: bool) -> bool {
     !settings_there && state != "active"
 }
-/// Room on the HDD for every file and the reserve setup chose.
-fn room_for(cfg: &Value, root: &Path, files: &[Value], media: &Path) -> Result<()> {
+/// Room on the drive the backups are on for every file and the reserve setup chose.
+fn room_for(cfg: &Value, root: &Path, files: &[Value]) -> Result<()> {
     let total = files.iter().try_fold(0u64, |n, r| {
         n.checked_add(r["size"].as_u64().unwrap_or(0))
             .ok_or_else(|| Error::new("Snapshot too large"))
@@ -492,7 +493,8 @@ fn room_for(cfg: &Value, root: &Path, files: &[Value], media: &Path) -> Result<(
     let have = common::free_bytes(root)?;
     let needed = total as u128 + reserve as u128;
     if have < needed {
-        return Err(Error::new(&short_of_space(media, have, needed, reserve)));
+        let drive = backup::backups_drive(cfg);
+        return Err(Error::new(&short_of_space(&drive, have, needed, reserve)));
     }
     Ok(())
 }
@@ -633,7 +635,7 @@ fn snapshot(
         let _hdd = common::expect_drive(media)?;
         let (mut files, missing, skipped) = inventory(selected)?;
         let root = host_root(media)?;
-        room_for(cfg, &root, &files, media)?;
+        room_for(cfg, &root, &files)?;
         let stage = backup::stage_snapshot(&root)?;
         copy_files(&mut files, selected, &stage.payload)?;
         unchanged_while_copied(&files, &missing, selected)?;
@@ -687,7 +689,7 @@ mod tests {
     #[test]
     fn a_full_hdd_names_the_drive_and_the_space() {
         let said = short_of_space(
-            Path::new("/mnt/nekoserver-media"),
+            "HDD (/mnt/nekoserver-media)",
             64 << 20,
             (2 << 30) + (10 << 20),
             2 << 30,
@@ -987,29 +989,28 @@ mod split_helpers {
             json!({"size": 20}),
             json!({"kind": "directory"}),
         ];
-        let cfg = |reserve: Value| json!({"host_backup": {"minimum_free_bytes": reserve}});
-        let media = Path::new("/mnt/media");
+        let cfg = |reserve: Value| json!({"host_backup": {"minimum_free_bytes": reserve}, "media_mount": "/mnt/media"});
         let said = |r: Result<()>| r.unwrap_err().to_string();
         assert_eq!(
-            said(room_for(&json!({}), &root, &files, media)),
+            said(room_for(&json!({}), &root, &files)),
             "Free-space reserve required"
         );
         for reserve in [gib - 1, 1024 * gib + 1] {
             assert_eq!(
-                said(room_for(&cfg(json!(reserve)), &root, &files, media)),
+                said(room_for(&cfg(json!(reserve)), &root, &files)),
                 "Invalid free-space reserve"
             );
         }
         let huge = [json!({"size": u64::MAX}), json!({"size": 1})];
         assert_eq!(
-            said(room_for(&cfg(json!(gib)), &root, &huge, media)),
+            said(room_for(&cfg(json!(gib)), &root, &huge)),
             "Snapshot too large"
         );
         // More than any drive holds: the message names the drive.
         let big = [json!({"size": u64::MAX / 2})];
-        assert!(said(room_for(&cfg(json!(gib)), &root, &big, media)).contains("/mnt/media"));
+        assert!(said(room_for(&cfg(json!(gib)), &root, &big)).contains("/mnt/media"));
         if common::free_bytes(&root).unwrap() > 2 * gib as u128 {
-            room_for(&cfg(json!(gib)), &root, &files, media).unwrap();
+            room_for(&cfg(json!(gib)), &root, &files).unwrap();
         }
         fs::remove_dir_all(root).unwrap();
     }
@@ -1093,7 +1094,7 @@ mod split_tests {
         let root = std::env::temp_dir();
         let reserve = |bytes: u64| json!({"host_backup":{"minimum_free_bytes":bytes}});
         let said = |bytes: u64| {
-            room_for(&reserve(bytes), &root, &[], &root)
+            room_for(&reserve(bytes), &root, &[])
                 .err()
                 .map(|e| e.to_string())
         };

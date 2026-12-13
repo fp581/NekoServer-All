@@ -82,7 +82,8 @@ pub(crate) fn run(cfgpath: &Path, data: &Path, media: &Path) -> Result<Option<St
     }
     common::clear_leftovers(&root, true)?;
     let needed = needed(data, &root);
-    let removed = backup::make_room(&root, needed, &|have| short_of_space(media, have, needed))?;
+    let drive = backup::backups_drive(&settings);
+    let removed = backup::make_room(&root, needed, &|have| short_of_space(&drive, have, needed))?;
     let env = data.join("compose/nextcloud/.env");
     let dump = |dest: &Path| {
         backup::database_of("nextcloud", &compose, &env, dest, true)?
@@ -145,11 +146,12 @@ fn needed(data: &Path, root: &Path) -> u128 {
     tree + last_dump + common::RESERVE
 }
 
-fn short_of_space(media: &Path, have: u128, needed: u128) -> String {
+/// The message when the drive the backups are on (`drive`, backup::backups_drive) is
+/// too full for the Nextcloud backup.
+fn short_of_space(drive: &str, have: u128, needed: u128) -> String {
     let gb = |b: u128| format!("{:.1}", b as f64 / (1u64 << 30) as f64);
     format!(
-        "Not enough space on the HDD ({}) for the nightly Nextcloud backup: {} GB free, about {} GB needed (its database copy and settings plus 2 GB kept free)",
-        media.display(),
+        "Not enough space on the {drive} for the nightly Nextcloud backup: {} GB free, about {} GB needed (its database copy and settings plus 2 GB kept free)",
         gb(have),
         gb(needed)
     )
@@ -320,7 +322,7 @@ mod tests {
             self.running.borrow_mut().retain(|(_, i)| i != id);
             Ok(())
         }
-        fn start(&self, service: &str, id: &str) -> Result<()> {
+        fn start(&self, service: &str, id: &str, _: std::time::SystemTime) -> Result<()> {
             self.done.borrow_mut().push(format!("start {}", &id[..1]));
             self.running
                 .borrow_mut()
@@ -584,7 +586,9 @@ mod tests {
         // Two removed early for room leave fewer than the three the settings keep.
         let removed = names[..2].to_vec();
         let note = short_note(&hdd, &removed, 3).unwrap().unwrap();
-        assert!(note.starts_with("Nextcloud backups: the HDD was short of space"));
+        assert!(
+            note.starts_with("Nextcloud backups: the drive the backups are on was short of space")
+        );
         assert_eq!(short_note(&hdd, &removed, 2).unwrap(), None);
         let _ = fs::remove_dir_all(&root);
     }
