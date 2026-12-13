@@ -757,7 +757,7 @@ class MirrorJournalTests(Marked):
         self.assertNotEqual(rc, 0)
         self.assertIn('timed out', said)
 
-    def test_a_copy_mirror_add_cannot_follow_keeps_its_journal_for_the_next_start(self):
+    def test_a_mirror_pool_not_open_keeps_its_journal_for_the_next_start(self):
         self.answer = {'state': 'failed', 'message': 'The pool is not open. Restart the server once more.'}
         self.cut(True)
         job = self.job('mirror_add', array='md-md0')

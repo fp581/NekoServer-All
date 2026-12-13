@@ -505,7 +505,7 @@ class Btrfs(unittest.TestCase):
             self.assertFalse(any(a.startswith('btrfs balance') for a in stand.asked), said)
             self.assertEqual(stand.slept, waits, said)
 
-    def test_a_rebuild_that_cannot_be_followed_holds_the_page_three_starts_at_most(self):
+    def test_a_rebuild_whose_pool_is_not_open_holds_the_page_three_starts_at_most(self):
         stand = Stand('/nonexistent', self.dev, answers=self.answers(findmnt=(1, '')))
         cut = {'phase': 'rebuild', 'request': POOL, 'undo': {'array': f'btrfs-{UUID}', 'member': 'ata-NEW_S9'}}
         for runs in range(1, mirror_add.HOLD_RUNS + 1):

@@ -543,8 +543,9 @@ def resume(journal, ctx):
 
 def finish(journal, ctx):
     """A Btrfs rebuild started before a restart: waited for and balanced. Nothing is erased
-    and no replace is started. A pool not open keeps the journal for the next start, but for HOLD_RUNS starts at most: the page is never held for
-    good (a replace still at work keeps the pool shown as rebuilding, so nothing is offered)."""
+    and no replace is started. A pool not open keeps the journal for the next start, but for
+    HOLD_RUNS starts at most: the page is never held for good (a replace still at work keeps
+    the pool shown as rebuilding, so nothing is offered)."""
     undo = journal.get('undo') or {}
     array = find((journal.get('request') or {}).get('array'), ctx.run, ctx.sys_block)
     if array is None:

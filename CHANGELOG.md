@@ -73,7 +73,6 @@ Changes merged after the newest tag below go here, one plain line each, until th
 #### Family Nest, drives and recovery
 - **The nest keeps the newest backup of each folder** (one on a drive that is often unplugged, say) while the keep rule still keeps backups that old.
 - Nest backups say why they wait while a restore runs, and the card shows its earlier status, failure included, once the hold ends.
-- A Btrfs mirror job keeps its record when its copy cannot be followed, so the next start finishes it.
 
 #### Found by the review of round 16's own changes
 - The Media folders page shows your folders again while an app update, upgrade, drive move or Drives page job is unfinished: only a change waits for it, never a look.
