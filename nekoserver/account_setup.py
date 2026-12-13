@@ -850,10 +850,12 @@ def provision(config, apps, output=print, client_factory=Client):
             pending.append(app)
             continue
         output(store.APPS[app][0] + ': checking account setup')
+        server_errors = 0
         for attempt in range(1, TRIES + 1):
             exc = one_check(config, app, entry, output, client_factory, restarting=attempt > 1)
             if exc is None:
                 break
+            server_errors += server_error(exc)
             if attempt < TRIES and (stopped_answering(exc) or server_error(exc)):
                 # The app answered, then stopped part-way (it restarted: an upgrade or a
                 # plugin's settings can restart it) or gave its own error (it may only be
@@ -863,7 +865,7 @@ def provision(config, apps, output=print, client_factory=Client):
                 )
                 output(f'{store.APPS[app][0]}: {said}; waiting for it and trying again')
                 continue
-            not_verified(config, app, entry, exc, output, pending)
+            not_verified(config, app, entry, exc, output, pending, broken=server_errors == TRIES)
             break
     return pending
 
@@ -979,10 +981,11 @@ def answered(exc):
     )
 
 
-def not_verified(config, app, entry, exc, output, pending):
+def not_verified(config, app, entry, exc, output, pending, broken=False):
     """An account step that failed with `exc`: added to `pending`, and said with its
-    reason and what to do."""
-    silent = stopped_answering(exc)
+    reason and what to do. `broken`: the app gave its own server error (500) on every try;
+    a 500 after tries that got no answer is an app still starting, said as that."""
+    silent = stopped_answering(exc) or (server_error(exc) and not broken)
     login_refused = answered(exc)
     # Only a login the app answered and refused needs setting up again. An app that never
     # ran, or did not answer in time, refused nothing: its login keeps the state it had, so
@@ -1001,7 +1004,7 @@ def not_verified(config, app, entry, exc, output, pending):
         # (The answer's number stays in the line, for whoever reads the log.)
         reason = STOPPED_ANSWERING + (f' (HTTP {exc.code})' if exc.code else '')
     advice = what_to_do(app, entry, answered=login_refused)
-    if server_error(exc):
+    if broken:
         reason = SERVER_ERROR_SAID
         advice = 'Run  sudo bash install.sh  again once the app works in its own page.'
     if isinstance(exc, WaitsForLogin):
