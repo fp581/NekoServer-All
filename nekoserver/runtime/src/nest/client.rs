@@ -218,17 +218,22 @@ pub fn tick(place: &Place) -> Result<()> {
     }
 }
 
-/// Whether a backup to any nest is at work now: its job holds that nest's backup.lock and
-/// is not only waiting to try again (a nest asleep at night keeps it waiting for hours, and
-/// a restart then only cuts off that wait: the next tick tries again).
+/// Whether a backup to this nest is at work: its job holds the nest's backup.lock and is
+/// not only waiting to try again. A nest asleep at night keeps a backup waiting for hours,
+/// and a restart only cuts that wait off: the next tick tries again.
+pub fn backup_running(place: &Place) -> bool {
+    let lock = place.client_file("backup.lock");
+    lock.exists()
+        && common::lock(&lock).is_err()
+        && read(&place.client_file("status.json"))["state"] != "waiting_retry"
+}
+
+/// Whether a backup to any nest is at work now (see backup_running).
 pub fn backup_at_work(place: &Place) -> bool {
-    place.nests().iter().any(|id| {
-        let nest = place.for_nest(id);
-        let lock = nest.client_file("backup.lock");
-        lock.exists()
-            && common::lock(&lock).is_err()
-            && read(&nest.client_file("status.json"))["state"] != "waiting_retry"
-    })
+    place
+        .nests()
+        .iter()
+        .any(|id| backup_running(&place.for_nest(id)))
 }
 
 /// What a job's "running" mark says once the job was cut off.
