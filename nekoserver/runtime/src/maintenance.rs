@@ -256,6 +256,7 @@ pub(crate) fn night_in(cfg: &Value, ahead: libc::time_t) -> bool {
 fn mounts(cfgpath: &Path, cfg: &Value, external: bool) -> Result<()> {
     let data = common::mount_path(string(cfg, "data_mount")?)?;
     let media = common::mount_path(string(cfg, "media_mount")?)?;
+    backup::wait_for_late_drives(cfgpath)?;
     backup::guard(cfgpath, &data, &media)?;
     if external {
         let ext = common::mount_path(string(cfg, "external_backup_mount")?)?;

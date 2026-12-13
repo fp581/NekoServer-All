@@ -3587,7 +3587,8 @@ fn execute_keeping<F: FnOnce() -> Result<Outcome>>(
     let mut row = running_row(name, now, &old);
     common::atomic_json(&path, &row)?;
     // After the report says "running", so a drive that takes no writes is the job's reason.
-    let result = backup_drives_take_writes(cfg).and_then(|()| operation());
+    let result =
+        backup_drives_take_writes(cfg, READS_ONLY.get().copied()).and_then(|()| operation());
     row["finished_at"] = json!(common::now());
     let row = report_that_fits(settled_report(row, &old, &result, keeps));
     // The report lives on the SSD: with the SSD gone it cannot be written, and the job's
@@ -3823,16 +3824,16 @@ fn no_writes_said(key: &str, path: &Path, shut_down: bool, read_only: bool) -> O
 /// Before a job writes anything: the drives the backups write into take new files, like
 /// the SSD before them (a drive that only holds films or music is never written by the
 /// backups). Otherwise a drive Linux turned read-only makes the job fail part-way with
-/// only "Read-only file system (os error 30)", naming no drive.
-fn backup_drives_take_writes(cfgpath: &Path) -> Result<()> {
+/// only "Read-only file system (os error 30)", naming no drive. A job that names what it
+/// uses (`needs`, from reads_only) without the backups, as the system updates, writes no
+/// backup and is not held back.
+fn backup_drives_take_writes(cfgpath: &Path, needs: Option<&[&str]>) -> Result<()> {
+    if needs.is_some_and(|needs| !needs.contains(&"backups")) {
+        return Ok(());
+    }
     let c = common::json(cfgpath, 64000);
-    let written = backup_drives(&c)?;
-    // The Extra drive the backups were moved to, only for a job that uses them.
-    let why = written
+    let why = backup_drives(&c)?
         .iter()
-        .filter(|(key, _)| {
-            key == "media_hdd" || READS_ONLY.get().is_none_or(|needs| reads(&c, needs, key))
-        })
         .find_map(|(key, path)| no_writes(key, path, false));
     why.map_or(Ok(()), |why| Err(Error::new(&why)))
 }
@@ -4474,9 +4475,10 @@ fn may_come_up(folder: &Path, uptime: Option<f64>) -> bool {
         && matches!(common::drive_at(folder, 10), Ok(None))
 }
 /// Waits for each placed drive this job reads that `may_come_up`. Only the scheduled
-/// jobs wait (open_job, coordinate and the photo copy), before their first drive check: a
-/// dashboard button's check never does, so it answers at once.
-fn wait_for_late_drives(cfgpath: &Path) -> Result<()> {
+/// jobs wait (open_job, coordinate, the photo copy and the maintenance jobs' `mounts`),
+/// before their first drive check: a dashboard button's check never does, so it answers
+/// at once.
+pub(crate) fn wait_for_late_drives(cfgpath: &Path) -> Result<()> {
     let c = common::json(cfgpath, 64000);
     for name in common::drives_watched(&c) {
         if READS_ONLY
@@ -4530,7 +4532,7 @@ fn guard_using(c: &Value, data: &Path, media: &Path, needs: &[&str]) -> Result<(
     installed_in_place(c, data, &unused)
 }
 /// A job that uses what `needs` names ("backups" for the backups folder) uses drive
-/// `name`: it must be there (`guard`) and, for the backups, take new files.
+/// `name`: it must be there (`guard`).
 fn reads(c: &Value, needs: &[&str], name: &str) -> bool {
     needs
         .iter()
@@ -11176,6 +11178,11 @@ mod tests {
             let job = body(job);
             assert!(job.find("wait_for_late_drives(").unwrap() < job.find(check).unwrap());
         }
+        // The update check and the resume after a power cut, caught up at the start.
+        let mounts = include_str!("maintenance.rs");
+        let mounts = &mounts[mounts.find("fn mounts(").unwrap()..];
+        let mounts = &mounts[..mounts.find("\n}\n").unwrap()];
+        assert!(mounts.find("wait_for_late_drives(").unwrap() < mounts.find("guard(").unwrap());
     }
     /// A nightly or weekly job refused before its run (a drive away or failing its check)
     /// says why in its own report, not only that its service could not run.
@@ -11213,6 +11220,8 @@ mod tests {
                 );
             }
         }
+        let run = body(include_str!("system_update.rs"), "pub fn run(");
+        assert!(run.contains("backup::recorded(a, kind.job(), backup::guard("));
         // The photo copy's first drive check is the one inside its run, so it is recorded.
         let run = body(include_str!("backup.rs"), "pub fn preservation(");
         let start = run.find("execute_with(").unwrap();
@@ -11265,7 +11274,7 @@ mod tests {
             ),
             (
                 include_str!("system_update.rs").to_string(),
-                "backup::reads_only(&[]);\n    backup::guard(&cfgpath, &data, &media)?;",
+                "backup::reads_only(&[]);\n    backup::recorded(a, kind.job(), backup::guard(",
             ),
         ] {
             assert!(job.contains(needs), "{needs}");
@@ -11421,11 +11430,13 @@ mod tests {
         let body = &source[source.find("fn execute_keeping<").unwrap()..];
         let running = body.find("running_row(").unwrap();
         assert!(body.find("ssd_takes_writes(data)?").unwrap() < running);
-        assert!(running < body.find("backup_drives_take_writes(cfg)").unwrap());
-        // The Extra drive the backups are on, only for a job that uses them (`reads`).
-        let takes = &source[source.find("fn backup_drives_take_writes(").unwrap()..];
-        let takes = &takes[..takes.find("\n}\n").unwrap()];
-        assert!(takes.contains("READS_ONLY.get().is_none_or(|needs| reads(&c, needs, key))"));
+        assert!(running < body.find("backup_drives_take_writes(cfg").unwrap());
+        // The backup drives, only for a job that uses the backups: the HDD named by settings
+        // that cannot be read stops every other job, and never the system updates.
+        let unread = scratch("takes-writes").join("settings.json");
+        assert!(backup_drives_take_writes(&unread, None).is_err());
+        assert!(backup_drives_take_writes(&unread, Some(&["backups"])).is_err());
+        assert!(backup_drives_take_writes(&unread, Some(&[])).is_ok());
         // The backups moved to Extra drive d4: d4 is checked too, by its own name.
         let mut c =
             json!({"media_mount": "/mnt/nekoserver-media", "storage": {"d4": {"uuid": "d4"}}});
