@@ -273,3 +273,65 @@ jobs:
             docker logs --tail 200 "$name" 2>&1 || true
             echo "::endgroup::"
           done
+
+  real-home:
+    # Setup itself, as a person runs it, with photos, files and music in place of films and
+    # shows (nekoserver/lab/real_home.py says what it checks): Immich, Nextcloud and
+    # Navidrome on a PC with one disk, each running, answering and taking setup's login;
+    # then the nightly app backup, run by its own unit, restored into new folders and
+    # compared. A fresh install only.
+    name: Setup for real (photos, files and music)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: The settings of a person with one disk who chose photos, files and music
+        working-directory: nekoserver
+        run: python3 lab/real_home.py config
+
+      - name: A PC whose Docker holds nothing yet
+        # As in real-setup: setup never takes over a Docker that holds someone's things.
+        run: |
+          sudo systemctl stop docker.socket docker.service
+          sudo rm -rf /var/lib/docker
+          sudo systemctl start docker.service
+          df -h /
+
+      - name: No fstab line for a disk this runner does not have
+        # As in real-setup: Azure's temporary disk at /mnt, which some runners lack.
+        run: |
+          if ! mountpoint -q /mnt; then
+            sudo sed -i -E '/^\S+\s+\/mnt\s/d' /etc/fstab
+            sudo systemctl daemon-reload
+            sudo systemctl reset-failed mnt.mount || true
+          fi
+
+      - name: Install, at a terminal
+        # Answered as in real-setup (lab/at_a_terminal.py): Enter at every question, "no"
+        # to a yes or no with no recommended answer. Every step must finish.
+        working-directory: nekoserver
+        timeout-minutes: 60
+        run: sudo NEKOSERVER_RELEASE_CHECKED=1 SUDO_USER="$(id -un)" python3 lab/at_a_terminal.py
+
+      - name: Check Immich, Nextcloud and Navidrome
+        working-directory: nekoserver
+        run: sudo python3 lab/real_home.py check
+
+      - name: The nightly app backup, restored into new folders
+        working-directory: nekoserver
+        run: sudo python3 lab/real_home.py backup
+
+      - name: Setup's log and the apps, when something failed
+        if: failure()
+        run: |
+          sudo tail -n 300 /srv/nekoserver/installer/state/install.log || true
+          systemctl --failed --no-pager || true
+          sudo journalctl -u nekoserver-app-backup.service -n 60 --no-pager || true
+          df -h / || true
+          docker ps -a --format '{{.Names}} {{.Image}} {{.Status}}' || true
+          for name in $(docker ps -a --format '{{.Names}}' | grep -E 'immich|nextcloud|navidrome'); do
+            echo "::group::$name"
+            docker logs --tail 200 "$name" 2>&1 || true
+            echo "::endgroup::"
+          done
