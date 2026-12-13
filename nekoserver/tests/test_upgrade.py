@@ -1069,6 +1069,20 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(0), self.journal), 2)
         self.assertEqual(upgrade.read(self.journal)['phase'], 'back_failed')
 
+    def test_a_way_back_refused_for_a_restart_owed_waits_for_the_restart(self):
+        # A system update during the upgrade asked for a restart: the older setup refuses
+        # before any step until then, and the resume service at the next start finishes it.
+        self.cut_off(to=NEWER, previous=str(self.previous), before=['storage'])
+
+        def refused(project, settings, account, log_file):
+            self.installer_wrote(log_file, 'An earlier system update needs a restart first')
+            return 3
+
+        with mock.patch.object(upgrade, 'restart_pending', return_value='This computer waits for a restart'):
+            self.assertEqual(upgrade.resume(self.settings, self.said.append, refused, self.journal), 2)
+        self.assertEqual(upgrade.read(self.journal)['phase'], 'going_back')
+        self.assertIn('restart the computer, and the way back finishes by itself', self.said[-1])
+
     def test_a_release_installed_by_hand_over_a_failed_upgrade_is_not_put_back(self):
         """After a failed upgrade, the person may set up the newer release by hand. A server
         that runs the release the upgrade was for, whole, is done: the resume service must not
