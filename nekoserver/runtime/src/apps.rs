@@ -179,7 +179,7 @@ pub enum Change<'a> {
     /// Check for updates, Run now.
     Apps(Option<&'a str>),
     /// Writes into the apps' own settings while they run: the TMDB key, the download
-    /// sources, the VPN switch, a Media folders change.
+    /// sources, the VPN switch, a Media folders change, the family library.
     Settings,
     /// Writes where a drive job copies, or holds a drive it lets go of: the Family Nest's jobs.
     Drives,

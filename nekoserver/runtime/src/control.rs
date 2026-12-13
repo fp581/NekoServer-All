@@ -1348,10 +1348,25 @@ fn apps_held(op: &str, operation_lock: &Path) -> Option<Value> {
     })
 }
 
-/// A Family Nest job, refused while a job it waits for is at work or left unfinished
-/// (apps::waits_for); looking goes on.
+/// The Family Nest page's requests that write into Jellyfin, Navidrome and Seerr.
+const NEST_LIBRARY: [&str; 4] = [
+    "nest_library_add",
+    "nest_library_change",
+    "nest_library_remove",
+    "nest_library_mark",
+];
+
+/// A Family Nest job, or a family library change, refused while a job it waits for is at
+/// work or left unfinished (apps::waits_for); looking goes on.
 fn nest_waits(op: &str, journals: &[&Path; 7]) -> Option<Value> {
-    job_waits(apps::Change::Drives, journals).filter(|_| NEST_JOBS.contains(&op))
+    let change = if NEST_JOBS.contains(&op) {
+        apps::Change::Drives
+    } else if NEST_LIBRARY.contains(&op) {
+        apps::Change::Settings
+    } else {
+        return None;
+    };
+    job_waits(change, journals)
 }
 
 /// The refusal of a change that waits for another job (apps::waits_for), in its words.
@@ -3154,6 +3169,16 @@ mod tests {
             nest_waits("nest_state", &journals).is_none(),
             "looking goes on"
         );
+        // The family library writes into the apps: a failed app update waiting to be
+        // undone would put their settings back over it.
+        for op in NEST_LIBRARY {
+            let refused = nest_waits(op, &backup_or_update).expect(op);
+            assert!(refused["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("An app update"));
+        }
+        assert!(nest_waits("nest_library", &backup_or_update).is_none());
         fs::remove_file(&journal).unwrap();
     }
 
