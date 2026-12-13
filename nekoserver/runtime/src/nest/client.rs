@@ -1056,19 +1056,7 @@ pub fn restore(place: &Place) -> Result<()> {
             |p: &String| again && filled.as_array().is_some_and(|f| f.contains(&json!(p)));
         let (target, place_words) = if request["original"] == true {
             (paths, left_out) = original_places(&paths)?;
-            if !left_out.is_empty() {
-                not_here = format!(" Not restored, as they were on a drive (or in an account) this server does not have: {}. Restore those from the dashboard's Family Nest page into a folder you choose.", left_out.join(", "));
-            }
-            // A folder the cut-off try wrote into, its drive gone now, may keep a half-written
-            // file. The other folders still go back: that drive may never return.
-            let late: Vec<&str> = left_out
-                .iter()
-                .filter(|p| cut_off(p))
-                .map(String::as_str)
-                .collect();
-            if !late.is_empty() {
-                not_here += &format!(" The earlier try was cut off while it restored {}: a file there may be half written, so once its drive is back, restore it into a new folder and keep that copy.", late.join(", "));
-            }
+            not_here = not_here_words(&left_out, cut_off);
             if !again {
                 let filled: Vec<&String> = paths
                     .iter()
@@ -1126,6 +1114,27 @@ pub fn restore(place: &Place) -> Result<()> {
         }
     }
     write(&result_path, &state)
+}
+
+/// What setup's restore into the folders' own places says of the folders it left out
+/// (`left_out`, on a drive or in an account this server does not have): nothing when
+/// there are none.
+fn not_here_words(left_out: &[String], cut_off: impl Fn(&String) -> bool) -> String {
+    let mut not_here = String::new();
+    if !left_out.is_empty() {
+        not_here = format!(" Not restored, as they were on a drive (or in an account) this server does not have: {}. Restore those from the dashboard's Family Nest page into a folder you choose.", left_out.join(", "));
+    }
+    // A folder the cut-off try wrote into, its drive gone now, may keep a half-written
+    // file. The other folders still go back: that drive may never return.
+    let late: Vec<&str> = left_out
+        .iter()
+        .filter(|p| cut_off(p))
+        .map(String::as_str)
+        .collect();
+    if !late.is_empty() {
+        not_here += &format!(" The earlier try was cut off while it restored {}: a file there may be half written, so once its drive is back, restore it into a new folder and keep that copy.", late.join(", "));
+    }
+    not_here
 }
 
 /// The restore's `state` once it completed with `done`. Setup's restore into the folders'
