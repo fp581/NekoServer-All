@@ -3197,7 +3197,13 @@ fn nextcloud_reached(snapshot: &Path, to: u64) -> Result<()> {
 /// needs_setup"), less the playback checks only a person can witness. Before the snapshot
 /// (`waiting` None), a connection a person has yet to finish (needs_setup) is no reason
 /// to stop, and those rows are returned; after the update, only those same rows may wait.
-fn media_ready(report: &Value, waiting: Option<&[String]>) -> Result<Vec<String>> {
+/// An app's update (`only`) is held only to that app's rows and the links to it, never to
+/// another media app's hiccup (Seerr's libraries come from Jellyfin).
+fn media_ready(
+    report: &Value,
+    waiting: Option<&[String]>,
+    only: Option<&str>,
+) -> Result<Vec<String>> {
     let manual = [
         "end_to_end_media",
         "navidrome:authenticated_playback_or_transfer",
@@ -3222,6 +3228,10 @@ fn media_ready(report: &Value, waiting: Option<&[String]>) -> Result<Vec<String>
                 || (group == "readiness"
                     && manual.contains(&key.as_str())
                     && result == "needs_setup")
+                || only.is_some_and(|app| {
+                    !key.split(':').any(|part| part == app)
+                        && !(app == "jellyfin" && key == "seerr:current_libraries")
+                })
             {
                 continue;
             }
@@ -3241,7 +3251,12 @@ fn media_ready(report: &Value, waiting: Option<&[String]>) -> Result<Vec<String>
 
 /// The media apps' connections, checked before the snapshot (`waiting` None) and after
 /// the update (`waiting`: what the first check found waiting for a person). See media_ready.
-fn integrations(cfgpath: &Path, cfg: &Value, waiting: Option<&[String]>) -> Result<Vec<String>> {
+fn integrations(
+    cfgpath: &Path,
+    cfg: &Value,
+    waiting: Option<&[String]>,
+    only: Option<&str>,
+) -> Result<Vec<String>> {
     // Its own stage, so a failure here is not reported as "while checking free space".
     common::stage("checking the connections between the media apps");
     if common::media_services(cfg).is_empty() {
@@ -3268,7 +3283,7 @@ fn integrations(cfgpath: &Path, cfg: &Value, waiting: Option<&[String]>) -> Resu
     if ![0, 2, 3].contains(&code) {
         return Err(Error::new(&format!("Live automated media connections are not ready (the media check stopped with code {code})")));
     }
-    media_ready(&load(&report)?, waiting)
+    media_ready(&load(&report)?, waiting, only)
 }
 
 fn keep_snapshots(cfg: &Value) -> u64 {
@@ -4263,10 +4278,20 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     // or an update of one of them. Immich and Nextcloud are in none, so a media app's
     // hiccup during their update never undoes it.
     let media_run = audit || common::media_services(cfg).contains(&names[0].as_str());
-    let waiting = if media_run {
-        integrations(cfgpath, cfg, None)?
+    let only = (!audit).then_some(names[0].as_str());
+    let (media_run, waiting) = if media_run {
+        match integrations(cfgpath, cfg, None, only) {
+            Ok(waiting) => (true, waiting),
+            // The monthly check updates nothing: a connection that does not work is
+            // said, every app's snapshot still taken, and it is not checked again after.
+            Err(e) if audit => {
+                notes.push(e.to_string());
+                (false, vec![])
+            }
+            Err(e) => return Err(e),
+        }
     } else {
-        vec![]
+        (false, vec![])
     };
     no_other_writers(&rows, data, media, &paths)?;
     // The new version was downloaded by the daily check, while the apps ran: the
@@ -4360,7 +4385,7 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
                 signed_in_again(data, &names[0])?;
             }
             if media_run {
-                integrations(cfgpath, cfg, Some(&waiting))?;
+                integrations(cfgpath, cfg, Some(&waiting), only)?;
             }
             mounts(cfgpath, cfg, false)
         },
@@ -7224,6 +7249,8 @@ pub(crate) mod tests {
         ));
         assert_eq!(body.matches("integrations(cfgpath, cfg").count(), 2);
         assert_eq!(body.matches("if media_run {\n").count(), 2);
+        // The monthly check says a connection that does not work, and still snapshots.
+        assert!(body.contains("Err(e) if audit => {\n                notes.push(e.to_string());"));
     }
     #[test]
     fn a_run_put_right_at_boot_finishes_only_its_own_report() {
@@ -8844,17 +8871,17 @@ pub(crate) mod tests {
     #[test]
     fn monthly_manual_playback_does_not_block_healthy_automation() {
         let report = json!({"services":{"navidrome":{"result":"pass"}},"integrations":{},"readiness":{"navidrome:catalogue":{"result":"pass"},"end_to_end_media":{"result":"needs_setup"},"navidrome:authenticated_playback_or_transfer":{"result":"needs_setup"}}});
-        assert!(media_ready(&report, None).unwrap().is_empty());
+        assert!(media_ready(&report, None, None).unwrap().is_empty());
     }
     #[test]
     fn a_step_only_a_person_can_finish_never_holds_the_runs_up() {
         let row = |state: &str| json!({"services":{"seerr":{"result":"pass"}},"integrations":{},"readiness":{"seerr:current_libraries":{"result":state}}});
         // Before the snapshot it waits for a person, and is named.
-        let waiting = media_ready(&row("needs_setup"), None).unwrap();
+        let waiting = media_ready(&row("needs_setup"), None, None).unwrap();
         assert_eq!(waiting, ["seerr:current_libraries: needs_setup"]);
         // After the update the same row may still wait; one that passed before may not.
-        assert!(media_ready(&row("needs_setup"), Some(&waiting)).is_ok());
-        let said = media_ready(&row("needs_setup"), Some(&[]))
+        assert!(media_ready(&row("needs_setup"), Some(&waiting), None).is_ok());
+        let said = media_ready(&row("needs_setup"), Some(&[]), None)
             .unwrap_err()
             .to_string();
         assert!(
@@ -8863,7 +8890,9 @@ pub(crate) mod tests {
         );
         // A failure blocks, and is named.
         for state in ["fail", "warning"] {
-            let said = media_ready(&row(state), None).unwrap_err().to_string();
+            let said = media_ready(&row(state), None, None)
+                .unwrap_err()
+                .to_string();
             assert!(
                 said.contains(&format!("seerr:current_libraries: {state}")),
                 "{said}"
@@ -8872,12 +8901,33 @@ pub(crate) mod tests {
         // An app's own service is never only waiting for a person.
         let service =
             json!({"services":{"seerr":{"result":"needs_setup"}},"integrations":{},"readiness":{}});
-        assert!(media_ready(&service, None).is_err());
+        assert!(media_ready(&service, None, None).is_err());
         assert!(media_ready(
             &json!({"services":{},"integrations":{},"readiness":{}}),
+            None,
             None
         )
         .is_err());
+    }
+    #[test]
+    fn a_media_apps_update_is_held_only_to_its_own_rows() {
+        let report = |seerr: &str, navidrome: &str| {
+            json!({"services":{"jellyfin":{"result":"pass"},"seerr":{"result":seerr},"navidrome":{"result":navidrome}},
+                "integrations":{},"readiness":{"seerr:current_libraries":{"result":seerr},"jellyfin:current_libraries":{"result":"pass"}}})
+        };
+        // Navidrome failing does not undo a good Jellyfin update...
+        assert!(media_ready(&report("pass", "fail"), Some(&[]), Some("jellyfin")).is_ok());
+        // ...but Seerr's libraries, which come from Jellyfin, do.
+        let said = media_ready(&report("fail", "pass"), Some(&[]), Some("jellyfin"))
+            .unwrap_err()
+            .to_string();
+        assert!(said.contains("seerr:current_libraries: fail"), "{said}");
+        assert!(!said.contains("seerr: fail"), "{said}");
+        // Navidrome's own update is held to its own row.
+        assert!(media_ready(&report("fail", "pass"), Some(&[]), Some("navidrome")).is_ok());
+        assert!(media_ready(&report("pass", "fail"), Some(&[]), Some("navidrome")).is_err());
+        // The monthly check (no one app) is held to every row.
+        assert!(media_ready(&report("pass", "fail"), None, None).is_err());
     }
     #[test]
     fn root_scope_excludes_downloads_and_includes_all_state() {
