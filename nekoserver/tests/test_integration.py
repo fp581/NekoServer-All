@@ -452,7 +452,8 @@ class InstallScriptTests(unittest.TestCase):
     def test_any_other_apt_failure_stops_at_once(self):
         self.use_debian()
         self.flaky_apt(
-            "E: The repository 'http://example.invalid/debian trixie Release' does not have a Release file.", failures='9'
+            "E: The repository 'http://example.invalid/debian trixie Release' does not have a Release file.",
+            failures='9',
         )
         result, log = self.run_script(self.root, replace=[('sleep 20', 'sleep 0')])
         self.assertEqual(result.returncode, 100)
