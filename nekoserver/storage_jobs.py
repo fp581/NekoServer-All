@@ -2627,8 +2627,8 @@ def worked(job):
 
 
 def mirror_result(job, fields, power_cut=False):
-    """The journal is mirror_add's to clear: a Btrfs copy it cannot follow keeps it for the
-    next start, which finishes the copy and mirrors what was written meanwhile."""
+    """The journal is mirror_add's to clear: a start that finds the pool not open keeps it
+    for the next start, which finishes the copy and mirrors what was written meanwhile."""
     job.result(fields['state'], fields['message'], fields.get('advice'), fields.get('power_cut', power_cut))
     (job.folder / PROGRESS).unlink(missing_ok=True)
     return 0 if fields['state'] in ('done', 'resumed') else 1

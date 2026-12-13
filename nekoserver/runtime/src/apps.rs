@@ -208,7 +208,9 @@ pub enum Change<'a> {
 /// (2) A failed app update puts the app's settings back from its snapshot.
 /// (3) An upgrade at work holds the operation lock, which these wait for.
 /// (4) One stopped part-way keeps the apps stopped on purpose: started at the new place,
-/// what they wrote there would be deleted by the copy its Try again makes.
+/// what they wrote there would be deleted by the copy its Try again makes. A mirror's
+/// replacement drive is not held: once its Btrfs copy has started, it runs with the pool
+/// open and the apps running (mirror_add.py), however long it takes.
 pub fn waits_for(change: Change, journals: &[&Path; 7]) -> Option<String> {
     let skipped: &[usize] = match change {
         Change::Apps(restarting) => {
@@ -226,6 +228,13 @@ pub fn waits_for(change: Change, journals: &[&Path; 7]) -> Option<String> {
     let mut asked = *journals;
     for i in skipped {
         asked[*i] = Path::new("");
+    }
+    let drives = common::json(journals[6], 64000);
+    if matches!(change, Change::Start)
+        && drives["job"] == "mirror_add"
+        && drives["committed"] == true
+    {
+        asked[6] = Path::new("");
     }
     unfinished_job(&asked[4..]).or_else(|| unfinished_job(&asked))
 }
@@ -994,6 +1003,18 @@ mod tests {
                 "job {at}"
             );
         }
+        // A mirror's Btrfs copy, once started, never holds the apps' start; before that,
+        // and for every other change, its record holds as any Drives job's.
+        let mut journals = [none; 7];
+        journals[6] = &journal;
+        for (committed, starts) in [(true, true), (false, false)] {
+            let record = json!({"job": "mirror_add", "committed": committed});
+            fs::write(&journal, record.to_string()).unwrap();
+            assert_eq!(waits_for(Change::Start, &journals).is_none(), starts);
+            assert!(waits_for(Change::Drives, &journals).is_some());
+            assert!(waits_for(Change::Settings, &journals).is_some());
+        }
+        fs::write(&journal, "{}").unwrap();
         // A drive move or Drives change left unfinished is named before an app update.
         let journals = [&*journal, none, none, none, none, none, &*journal];
         let said = waits_for(Change::Settings, &journals).unwrap();

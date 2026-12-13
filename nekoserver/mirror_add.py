@@ -10,9 +10,13 @@ partition table of its own: the drive is checked and laid out there, by the one 
   --add <it>`. The rebuild runs on by itself (and on after a restart): the job ends once it
   has started, and the dashboard shows the array's "rebuilding x %".
 - Btrfs: `btrfs replace start <missing devid> <it> <mount>`, waited for, then the balance
-  RECOVERY.md names (mirrors anything written while the drive was missing). A power cut
-  during either: the boot job starts this job again, which waits for the replace (Btrfs goes
-  on with it by itself) and runs the balance.
+  RECOVERY.md names (mirrors anything written while the drive was missing). Btrfs copies
+  with the pool open and the apps running, so this job never stops them nor holds back
+  their start (apps.rs waits_for, storage_jobs.py retry). Its journal lasts only while a run
+  follows the copy: a run that cannot follow it to its end lets go (Btrfs goes on by itself,
+  the Drives page shows the pool rebuilding, and its words name the balance to run). A
+  power cut during either: the next start (or Try again) follows it on, with the apps
+  running; a start that finds the pool not open keeps the journal, HOLD_RUNS starts at most.
 
 Commands are lists, never a shell. Tests give `run` and the /sys folder: no disk is touched.
 """
@@ -40,7 +44,7 @@ END_METADATA = ('0.90', '1.0')
 STATUS_LIMIT = 120
 # How many looks 10 s apart a replace may still say "Never started" after its start.
 NEVER_LOOKS = 30
-# How many starts a Btrfs rebuild's journal may hold the page while its state can't be read.
+# How many starts a Btrfs rebuild's journal may hold the page while its pool is not open.
 HOLD_RUNS = 3
 # `btrfs replace status` words, in the order they are looked for, and the states that are over.
 REPLACE_WORDS = (
@@ -52,12 +56,13 @@ REPLACE_WORDS = (
     ('% done', 'running'),
 )
 OVER = ('never', 'finished', 'canceled')
+BALANCE_LATER = 'Then run the balance RECOVERY.md names ("A drive of a Btrfs pool failed"), so what was written meanwhile is on both drives too.'
 # What a replace that is over, paused or unreadable left behind when the pool still misses a drive.
 NOT_WHOLE = {
     'never': 'Btrfs did not start copying onto the new drive, so nothing was changed in the pool. The new drive was erased; see RECOVERY.md, "A drive of a Btrfs pool failed".',
     'canceled': 'The copy onto the new drive was cancelled, so the pool still misses a drive. Add the new drive again from the Drives page.',
-    'suspended': 'Btrfs paused the copy onto the new drive. Restart the server: Btrfs goes on with it when the pool opens, and the dashboard then finishes it.',
-    'unknown': 'The copy onto the new drive could not be followed. Btrfs goes on with it by itself; restart the server, and the dashboard then finishes it.',
+    'suspended': f'Btrfs paused the copy onto the new drive. Restart the server: Btrfs goes on with it when the pool opens, and the Drives page shows the pool rebuilding until it is done. {BALANCE_LATER}',
+    'unknown': f'The copy onto the new drive could not be followed. Btrfs goes on with it by itself, and the Drives page shows the pool rebuilding until it is done. {BALANCE_LATER}',
     'finished': 'Btrfs says the copy ended, but the pool still misses a drive, so your data is not on two drives yet. See RECOVERY.md, "A drive of a Btrfs pool failed".',
 }
 # Kernel names and Btrfs's numbers are ASCII digits (str.isdigit() also takes "²").
@@ -457,21 +462,8 @@ def finish_btrfs(array, member, ctx):
     """Wait for Btrfs's replace, then mirror what was written meanwhile (RECOVERY.md).
     Done only on the kernel's own "finished" and a pool that misses no device."""
     how, said = wait_replace(array, ctx)
-    if how in ('unknown', 'suspended'):
-        # Btrfs may well go on copying (a paused copy goes on when the pool opens): the
-        # journal stays, so no other job is taken, and the next start finishes this one
-        # (`finish`), with the balance.
-        return {
-            'state': 'failed',
-            'message': NOT_WHOLE[how],
-            # The journal holds every other Drives job until this finishes: if it never
-            # does, the person can look for themselves.
-            'advice': (
-                f'If this comes back after a restart, run `sudo btrfs replace status {array["mount"]}` '
-                '(RECOVERY.md, "A drive of a Btrfs pool failed"). Btrfs said: ' + last_words(said)
-            ),
-        }
-    # Every other state is over for this job: the journal goes, so the page is never held.
+    # Every state is over for this job: the journal goes, so nothing waits for it. A copy
+    # Btrfs still makes goes on by itself, and the page shows the pool rebuilding.
     ctx.clear()
     # A pool whole again counts, whatever the replace record says: a cut after the replace
     # ended leaves no record at the next mount ("Never started").
@@ -551,8 +543,7 @@ def resume(journal, ctx):
 
 def finish(journal, ctx):
     """A Btrfs rebuild started before a restart: waited for and balanced. Nothing is erased
-    and no replace is started. A pool not open, or a replace that cannot be read, keeps the
-    journal for the next start, but for HOLD_RUNS starts at most: the page is never held for
+    and no replace is started. A pool not open keeps the journal for the next start, but for HOLD_RUNS starts at most: the page is never held for
     good (a replace still at work keeps the pool shown as rebuilding, so nothing is offered)."""
     undo = journal.get('undo') or {}
     array = find((journal.get('request') or {}).get('array'), ctx.run, ctx.sys_block)
@@ -570,7 +561,7 @@ def finish(journal, ctx):
         ctx.clear()
         return {
             'state': 'failed',
-            'message': f'The copy onto the new drive could not be followed in {HOLD_RUNS} starts, so the Drives page lets go of it. See RECOVERY.md, "A drive of a Btrfs pool failed".',
+            'message': f'The pool was not open in {HOLD_RUNS} starts, so the Drives page lets go of the copy onto the new drive. See RECOVERY.md, "A drive of a Btrfs pool failed".',
             'advice': 'Run `sudo btrfs replace status <the pool folder>` to see how it stands.',
         }
     ctx.journal('rebuild', committed=True, undo={**undo, 'runs': runs})
