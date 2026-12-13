@@ -355,6 +355,7 @@ def copy_said(shown):
 
 # An import row that means the folder is in the library (source_import.import_one).
 COPIED = ('copied', 'imported_earlier')
+LEFT_OUT = 'Copied into the library, with files left out'
 
 
 def copied_one(ctx, config, folder):
@@ -372,20 +373,19 @@ def copied_one(ctx, config, folder):
     except (RuntimeError, OSError, TypeError, source_import.DriveGone) as problem:
         ctx.log(f'Your own folder {path} was not copied: {problem}. Setup tries again at its next run.')
         return False
-    copied = row.get('status') in COPIED
-    if not copied or row.get('still_downloading') or row.get('skipped_names'):
+    if row.get('status') not in COPIED:
         # The import said why it stopped (no room, the drive away, a file that could
-        # not be read), or which files it left out (still being written, a name that
-        # cannot be used), without raising: the folder stays on the list, so a run after
-        # fixing it copies them.
+        # not be read) without raising: the folder stays on the list, so a run after
+        # fixing it copies it.
         why = row.get('reason') or 'the copy did not finish'
-        ctx.log(
-            f"Your own folder {path} was not copied{' whole' if copied else ''}: {why}. "
-            'Setup tries again at its next run.'
-        )
+        ctx.log(f'Your own folder {path} was not copied: {why}. Setup tries again at its next run.')
         return False
+    # Files left out (a name that cannot be used, an old ".part" file) may never become
+    # copyable, so they keep no folder on the list: the reason names them and says how
+    # to copy them, and the Media folders page shows it as a next step.
+    left_out = row.get('still_downloading') or row.get('skipped_names')
     ctx.log(
-        f"Copied into the library: {row.get('copied', 0)} files from {path}"
+        f"{LEFT_OUT if left_out else 'Copied into the library'}: {row.get('copied', 0)} files from {path}"
         + (f" ({row['reason']})" if row.get('reason') else '')
     )
     return True

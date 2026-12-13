@@ -1134,15 +1134,18 @@ def restart_apps(ctx, steps, out):
 
 
 def copy_waiting(ctx, steps, out):
-    """The folders waiting to be copied into the library, copied; one that was not is said."""
+    """The folders waiting to be copied into the library, copied; one that was not is
+    said, and one copied with files left out is a next step."""
     logged = len(out['log'])
     try:
         left = steps['copy'](ctx)
     except Exception as exc:
         left = [exc]
+    said = out['log'][logged:]
+    out['next'] += [line for line in said if line.startswith(existing_page.LEFT_OUT)]
     if left:
-        said = [line for line in out['log'][logged:] if 'was not copied' in line]
-        failed(out, 'copy', said[-1] if said else left[-1])
+        not_copied = [line for line in said if line.startswith('Your own folder ')]
+        failed(out, 'copy', not_copied[-1] if not_copied else left[-1])
 
 
 def tell_each_app(config, kinds, settings, out, steps, apps):
