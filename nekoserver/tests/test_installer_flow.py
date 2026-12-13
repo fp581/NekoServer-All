@@ -314,6 +314,30 @@ class InstallerFlowTests(unittest.TestCase):
         self.assertEqual(log.count('START storage'), 2, log)
         self.assertFalse((default / 'install.log').exists())
 
+    def test_a_retried_drives_step_keeps_this_setups_records_over_the_ssds_older_ones(self):
+        """A new system disk with the old SSD: Tailscale waits on this system, so the SSD's
+        "done" from the earlier system must not come back when a retry of Drives passes."""
+        (self.root / 'modules' / 'storage.py').write_text('DEPENDENCIES = []\ndef run(ctx):\n    pass\n')
+        default = self.root / 'default-state'
+        default.mkdir(mode=0o700)
+        waiting = {'status': 'needs_setup', 'reason': 'Sign in to Tailscale'}
+        (default / 'state.json').write_text(
+            json.dumps({'tailscale': waiting, 'storage': {'status': 'failed', 'reason': 'slow drive'}})
+        )
+        ssd_state = self.root / 'data_mount' / 'installer' / 'state'
+        ssd_state.mkdir(parents=True, mode=0o700)
+        (ssd_state / 'state.json').write_text(json.dumps({'tailscale': {'status': 'success'}}))
+        with (
+            mock.patch.object(installer, 'DEFAULT_STATE', default),
+            mock.patch('config_checks.validate'),
+            mock.patch.object(installer.os.path, 'ismount', return_value=False),
+            mock.patch('builtins.print'),
+        ):
+            installer._execute(self.args(module=None, retry_step='storage', state_dir=str(default)), self.root)
+        moved = json.loads((ssd_state / 'state.json').read_text())
+        self.assertEqual(moved['storage']['status'], 'success')
+        self.assertEqual(moved['tailscale'], waiting)
+
     def test_the_setup_log_starts_anew_past_its_size_and_keeps_the_one_before(self):
         """install.log gets a run's lines from every upgrade and "Run setup again", so it is
         kept to a size limit."""
