@@ -1349,15 +1349,15 @@ def change_or_refuse(settings, asked, folder, out, steps, lock):
         raise Refusal(BACKUP_RUNNING if 'backup or monthly update is running' in str(exc) else str(exc)) from None
 
 
-def refuse_while_busy(held, look):
+def refuse_while_busy(held, look, config):
     """A change is refused while setup runs, while another operation holds the lock (`held`
-    is None then), or while an app update, upgrade, drive move or Drives change is left
-    unfinished: it restarts the media apps and writes into their settings, which an
-    update's undo would put back, and a half-moved drive must keep them stopped. A look is
-    never refused."""
+    is None then), or while an update of a media app, an upgrade, drive move or Drives
+    change is left unfinished: it restarts the media apps and writes into their settings,
+    which an update's undo would put back, and a half-moved drive must keep them stopped.
+    A look is never refused."""
     import migrate
 
-    unfinished = migrate.unfinished_job()
+    unfinished = migrate.unfinished_job(neko_common.media_services(config))
     reason = (
         held_lock_reason([(SETUP_LOCK, SETUP_RUNNING)])
         or (None if held else OPERATION_BUSY + '. Try again once that has finished.')
@@ -1399,8 +1399,8 @@ def run(settings_path, request, also=None, steps=None, lock=apps_lock, available
             look = asked['change'] == 'look'
             held = None if look else hold_operation(OPERATION_LOCK)
             with held or contextlib.nullcontext():
-                refuse_while_busy(held, look)
                 settings = Settings(settings_path, also)
+                refuse_while_busy(held, look, settings.config)
                 change_or_refuse(settings, asked, folder, out, steps, lock)
                 out['kinds'] = page_state(settings.config, available)
     except Refusal as refused:

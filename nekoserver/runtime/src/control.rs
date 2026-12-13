@@ -1362,7 +1362,7 @@ fn nest_waits(op: &str, journals: &[&Path; 7]) -> Option<Value> {
     let change = if NEST_JOBS.contains(&op) {
         apps::Change::Drives
     } else if NEST_LIBRARY.contains(&op) {
-        apps::Change::Settings
+        apps::Change::Settings(&["jellyfin", "navidrome", "seerr"])
     } else {
         return None;
     };
@@ -1525,7 +1525,7 @@ fn media_request(service: &Arc<Service>, config: &Path, op: &str, request: &Valu
         if connected.is_err() {
             return refuse("E47", "The app SSD is not connected, so your media folders can't be changed now. Nothing was changed. Connect it (or restart the server), then try again.");
         }
-        if let Some(refused) = media_change_waits(request, &apps::journals()) {
+        if let Some(refused) = media_change_waits(request, &cfg, &apps::journals()) {
             return refused;
         }
     }
@@ -1535,11 +1535,14 @@ fn media_request(service: &Arc<Service>, config: &Path, op: &str, request: &Valu
 /// A Media folders change restarts the media apps and writes into their settings, so it
 /// waits as the TMDB key does. A look changes nothing and never waits (as in
 /// media_locations.py), or the page could not show the folders while a job is unfinished.
-fn media_change_waits(request: &Value, journals: &[&Path; 7]) -> Option<Value> {
+fn media_change_waits(request: &Value, cfg: &Value, journals: &[&Path; 7]) -> Option<Value> {
     if request["change"] == "look" {
         return None;
     }
-    job_waits(apps::Change::Settings, journals)
+    job_waits(
+        apps::Change::Settings(&common::media_services(cfg)),
+        journals,
+    )
 }
 /// A request of the Drives page (the PIN is already checked). A job needs the app SSD:
 /// the code that runs it, and the settings, are kept there.
@@ -1744,7 +1747,8 @@ fn start_recommended_sources(config: &Path, answer: &str) -> Value {
     if let Some(refused) = job_drive_missing(&common::json(config, 64000)) {
         return refused;
     }
-    if let Some(refused) = job_waits(apps::Change::Settings, &apps::journals()) {
+    let sources = ["prowlarr", "sonarr", "radarr", "lidarr"];
+    if let Some(refused) = job_waits(apps::Change::Settings(&sources), &apps::journals()) {
         return refused;
     }
     let unit = format!("nekoserver-recommended-sources@{answer}.service");
@@ -1810,7 +1814,7 @@ fn start_streaming_key(config: &Path, key: &str) -> Value {
     if let Some(refused) = job_drive_missing(&cfg) {
         return refused;
     }
-    if let Some(refused) = job_waits(apps::Change::Settings, &apps::journals()) {
+    if let Some(refused) = job_waits(apps::Change::Settings(&["jellyfin"]), &apps::journals()) {
         return refused;
     }
     if let Err(said) = keep_streaming_key(&data, key) {
@@ -1853,7 +1857,7 @@ fn download_vpn(config: &Path, request: &Value) -> Value {
     if let Some(refused) = job_drive_missing(&cfg) {
         return refused;
     }
-    if let Some(refused) = job_waits(apps::Change::Settings, &apps::journals()) {
+    if let Some(refused) = job_waits(apps::Change::Settings(&["qbittorrent"]), &apps::journals()) {
         return refused;
     }
     if let Some(text) = file {
@@ -2666,8 +2670,7 @@ mod tests {
                 ];
                 assert_eq!(
                     changes.contains(&button),
-                    start.find("job_waits(apps::Change::Settings, &apps::journals())")
-                        == Some(waits),
+                    start.find("job_waits(apps::Change::Settings(") == Some(waits),
                     "{button}"
                 );
                 assert!(waits < start.find("systemctl").unwrap(), "{button}");
@@ -3187,6 +3190,13 @@ mod tests {
                 .starts_with("An app update"));
         }
         assert!(nest_waits("nest_library", &backup_or_update).is_none());
+        // A failed update of an app the library never writes into holds none of it back.
+        fs::write(&journal, r#"{"models": {"immich": {}}}"#).unwrap();
+        for op in NEST_LIBRARY {
+            assert!(nest_waits(op, &backup_or_update).is_none(), "{op}");
+        }
+        fs::write(&journal, r#"{"models": {"navidrome": {}}}"#).unwrap();
+        assert!(nest_waits("nest_library_add", &backup_or_update).is_some());
         fs::remove_file(&journal).unwrap();
     }
 
@@ -3199,7 +3209,7 @@ mod tests {
         let waits = |at: usize| {
             let mut journals = [none; 7];
             journals[at] = &journal;
-            job_waits(apps::Change::Settings, &journals)
+            job_waits(apps::Change::Settings(&["jellyfin"]), &journals)
         };
         assert!(waits(1).is_none(), "an app backup");
         // A failed app update waiting to be undone would wipe what the service writes.
@@ -3213,15 +3223,20 @@ mod tests {
         // look at them changes nothing, so it goes on.
         let mut journals = [none; 7];
         journals[0] = &journal;
-        let asked = |change: &str| media_change_waits(&json!({ "change": change }), &journals);
+        let cfg = json!({"media": {"services": ["jellyfin"]}});
+        let asked =
+            |change: &str| media_change_waits(&json!({ "change": change }), &cfg, &journals);
         assert!(asked("add").is_some(), "a change");
         assert!(asked("look").is_none(), "a look");
+        // An update of an app the change does not write into puts back nothing of it.
+        fs::write(&journal, r#"{"models": {"immich": {}}}"#).unwrap();
+        assert!(asked("add").is_none(), "an Immich update");
         fs::remove_file(&journal).unwrap();
         let source = include_str!("control.rs");
         let media = &source[source.find("fn media_request(").unwrap()..];
         assert!(
             media
-                .find("media_change_waits(request, &apps::journals())")
+                .find("media_change_waits(request, &cfg, &apps::journals())")
                 .unwrap()
                 < media.find("media_folders::answer(").unwrap()
         );

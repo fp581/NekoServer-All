@@ -178,9 +178,9 @@ pub enum Change<'a> {
     /// Stops and starts apps: Restart (of the app it names), Update now, Add, Upgrade,
     /// Check for updates, Run now.
     Apps(Option<&'a str>),
-    /// Writes into the apps' own settings while they run: the TMDB key, the download
-    /// sources, the VPN switch, a Media folders change, the family library.
-    Settings,
+    /// Writes into the settings of the apps it names while they run: the TMDB key, the
+    /// download sources, the VPN switch, a Media folders change, the family library.
+    Settings(&'a [&'a str]),
     /// Writes where a drive job copies, or holds a drive it lets go of: the Family Nest's jobs.
     Drives,
     /// Starts apps that are stopped: a drive's return, the NAS check, and the nightly app
@@ -205,7 +205,9 @@ pub enum Change<'a> {
 /// until the next boot or night, so when neither the backup nor its resume is at work, its
 /// resume starts now. One that already failed starts again only for Restart of an app it
 /// names: the owner's way to try once more after putting the cause right.
-/// (2) A failed app update puts the app's settings back from its snapshot.
+/// (2) A failed app update puts the app's settings back from its snapshot, so only an
+/// update of an app the change names waits (the monthly check names them all; a journal
+/// that names none is waited for).
 /// (3) An upgrade at work holds the operation lock, which these wait for.
 /// (4) One stopped part-way keeps the apps stopped on purpose: started at the new place,
 /// what they wrote there would be deleted by the copy its Try again makes.
@@ -219,7 +221,8 @@ pub fn waits_for(change: Change, journals: &[&Path; 7]) -> Option<String> {
                 |unit| common::probe(&["systemctl", "start", "--no-block", unit], 30).0 == 0,
             )
         }
-        Change::Settings => &[1, 2, 3],
+        Change::Settings(apps) if updates_none_of(journals[0], apps) => &[0, 1, 2, 3],
+        Change::Settings(_) => &[1, 2, 3],
         Change::Drives => &[0, 1, 2, 3],
         Change::Start => &[0, 1, 2, 3, 4],
     };
@@ -228,6 +231,13 @@ pub fn waits_for(change: Change, journals: &[&Path; 7]) -> Option<String> {
         asked[*i] = Path::new("");
     }
     unfinished_job(&asked[4..]).or_else(|| unfinished_job(&asked))
+}
+/// Whether the app update's journal names the apps it stopped and snapshotted ("models"),
+/// none of them one of `apps`: its undo then puts back nothing these write.
+fn updates_none_of(journal: &Path, apps: &[&str]) -> bool {
+    common::json(journal, 2_000_000)["models"]
+        .as_object()
+        .is_some_and(|m| !m.is_empty() && !apps.iter().any(|app| m.contains_key(*app)))
 }
 /// `state` is systemd's answer to `systemctl is-active` (empty when it gave none in time).
 fn blocking_job_with(
@@ -960,7 +970,7 @@ mod tests {
         // Columns: app update, app backup, host backup, Immich, upgrade, move, Drives.
         let table = [
             (
-                Change::Settings,
+                Change::Settings(&["jellyfin"]),
                 [true, false, false, false, true, true, true],
             ),
             (
@@ -996,9 +1006,23 @@ mod tests {
         }
         // A drive move or Drives change left unfinished is named before an app update.
         let journals = [&*journal, none, none, none, none, none, &*journal];
-        let said = waits_for(Change::Settings, &journals).unwrap();
+        let said = waits_for(Change::Settings(&[]), &journals).unwrap();
         assert!(said.starts_with("A change on the Drives page"), "{said}");
-        assert_eq!(waits_for(Change::Settings, &[none; 7]), None);
+        assert_eq!(waits_for(Change::Settings(&[]), &[none; 7]), None);
+        // A Settings change waits only for an update of an app it names, or the monthly
+        // check (which names them all); a journal that names none is waited for (above).
+        let update = |models: &str| {
+            fs::write(&journal, format!(r#"{{"models": {models}}}"#)).unwrap();
+            let journals = [&*journal, none, none, none, none, none, none];
+            waits_for(Change::Settings(&["jellyfin", "seerr"]), &journals).is_some()
+        };
+        assert!(!update(r#"{"immich": {}}"#), "an Immich update");
+        assert!(update(r#"{"seerr": {}}"#), "a Seerr update");
+        assert!(
+            update(r#"{"immich": {}, "jellyfin": {}}"#),
+            "the monthly check"
+        );
+        assert!(update("{}"), "no apps named");
         fs::remove_file(&journal).unwrap();
     }
 
