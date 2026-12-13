@@ -196,13 +196,18 @@ pub fn tick(place: &Place) -> Result<()> {
     let mut asked = place.client_file("run-now").exists();
     // Once the hold has ended, the page and the alerts no longer tell anyone to finish a
     // restore that is finished: a backup runs at once where the schedule runs them (folders
-    // chosen, a time not "off"), and otherwise the hold's words go.
+    // chosen, a time not "off"), and otherwise the hold's words go (a nest with backups
+    // says it has them, not "No backup has run yet").
     if status["message"] == SETUP_RESTORE_UNFINISHED {
         asked |= settings["time"] != "off" && !folders(&settings).is_empty();
         if !asked {
             if let Some(fields) = status.as_object_mut() {
                 fields.remove("state");
                 fields.remove("message");
+                if fields.contains_key("last_success") {
+                    fields.insert("state".into(), json!("completed"));
+                    fields.insert("message".into(), json!("Backed up."));
+                }
             }
             write(&place.client_file("status.json"), &status)?;
         }
@@ -1369,8 +1374,16 @@ mod tests {
             assert!(!root.join("ran").exists());
             assert_eq!(
                 read(&place.client_file("status.json")),
-                json!({"last_success": {"at": 5}})
+                json!({"last_success": {"at": 5}, "state": "completed", "message": "Backed up."})
             );
+            // One with no backup yet says so.
+            write(
+                &place.client_file("status.json"),
+                &json!({"state": "failed", "message": SETUP_RESTORE_UNFINISHED}),
+            )
+            .unwrap();
+            tick(&place.for_nest("")).unwrap();
+            assert_eq!(read(&place.client_file("status.json")), json!({}));
         }
         let _ = std::fs::remove_dir_all(&root);
     }
