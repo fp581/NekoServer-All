@@ -3970,9 +3970,9 @@ function nestSlotCard(h, slot) {
               h.room_gb +
               ' GB free). Free room on the drive and then make a new slot for ' +
               who +
-              ', or remove this slot and make it again: its backups are lost, and the next backup from ' +
+              ', or remove this slot and make it again: its backups are lost. Either way, send ' +
               who +
-              ' starts again from the beginning.')
+              " the new slot's invite to paste under Pair with a new invite; until then their backups fail.")
       )
     );
   }

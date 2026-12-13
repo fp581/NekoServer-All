@@ -281,7 +281,7 @@ On the nest, under the slot, open **Change size or remove**:
   slot for that family member, send them its invite, and remove the old slot once their
   backups reach the new one. When a second slot of that size does not fit on the drive,
   the card says so: free room first, or remove the old slot and make it again, which
-  loses its backups.
+  loses its backups. Either way the family member needs the new slot's invite.
 
 ## Old backups (on the nest)
 
