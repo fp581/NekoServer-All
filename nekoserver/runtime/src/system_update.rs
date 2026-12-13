@@ -558,6 +558,10 @@ pub fn run(a: &Args) -> Result<()> {
         left.extend(failed_step.map(|line| format!("A step after the install failed ({line}): if it wrote the boot files, the computer might not start again. Look at what the package tool said (a full /boot is the usual cause) and put it right")));
         // apt-get update still ends with 0 then, and the updates from there wait.
         left.extend(not_fetched.map(|line| format!("Some package lists could not be downloaded ({line}), so the newest updates from there were not installed; they wait for {next}")));
+        // apt never installs an update that takes another package away (the System tab
+        // still lists it): named, so it is installed by hand.
+        let held = listed_after(&printed, "The following packages have been kept back:");
+        left.extend((!held.is_empty()).then(|| format!("Held back by apt, as installing them takes another package away: {}. Install them yourself when you are there (sudo apt full-upgrade shows what it takes away first)", held.join(", "))));
         Ok(backup::Outcome {
             partial: (!left.is_empty()).then(|| json!(left)),
         })
@@ -969,6 +973,18 @@ fn last_line(said: &str) -> String {
         .last()
         .unwrap_or("no reason given")
         .to_string()
+}
+
+/// The package names apt or dpkg lists on the indented lines after `heading`, a line of
+/// its own ("The following packages have been kept back:", say).
+fn listed_after(said: &str, heading: &str) -> Vec<String> {
+    said.lines()
+        .skip_while(|line| line.trim() != heading)
+        .skip(1)
+        .take_while(|line| line.starts_with(' '))
+        .flat_map(str::split_whitespace)
+        .map(str::to_string)
+        .collect()
 }
 
 /// Why a package tool stopped: its last error line (`err`, where apt, dnf, zypper and
@@ -1594,6 +1610,26 @@ mod tests {
         let looked = run.rfind("crate::maintenance::night(&cfg)").unwrap();
         assert!(looked > run.find("install_all(&commands)").unwrap());
         assert!(looked < run.find("\"shutdown\"").unwrap());
+    }
+
+    #[test]
+    fn updates_apt_held_back_are_named() {
+        let said = "Reading package lists...\nCalculating upgrade...\nThe following packages have been kept back:\n  nvidia-driver-535 libnvidia-gl-535\n  docker-ce\n0 upgraded, 0 newly installed, 0 to remove and 3 not upgraded.\n";
+        assert_eq!(
+            listed_after(said, "The following packages have been kept back:"),
+            ["nvidia-driver-535", "libnvidia-gl-535", "docker-ce"]
+        );
+        assert!(listed_after(
+            "0 upgraded\n",
+            "The following packages have been kept back:"
+        )
+        .is_empty());
+        let source = include_str!("system_update.rs");
+        let run =
+            &source[source.find("pub fn run(").unwrap()..source.find("fn last_line").unwrap()];
+        assert!(run.contains(
+            "let held = listed_after(&printed, \"The following packages have been kept back:\");"
+        ));
     }
 
     #[test]
