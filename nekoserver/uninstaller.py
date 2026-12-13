@@ -1926,23 +1926,7 @@ def _no_cut_off_job(plan, call):
     for job, (path, unit) in neko_common.RECOVERY.items():
         record = str(path)
         if job != 'maintenance' and plan.at(record).exists():
-            # Not only "failed": with a drive it needs missing, docker.service (RequiresMountsFor=)
-            # is never started, so it stays "inactive" and never fails. A
-            # Docker still starting ("activating", just after a boot) is not: the job is about
-            # to finish by itself, and its record must not be set aside then.
-            docker = _unit_state(DOCKER_SERVICE, call)
-            down = docker in STOPPED
-            failed = not down and _unit_state(unit, call) == 'failed'
-            raise Stopped(
-                'A NekoServer job is not finished: its record ' + record + ' is still there, and '
-                'removing NekoServer now would delete what finishes it. Run  sudo systemctl start '
-                + unit
-                + '  (or restart the computer) and let it finish.'
-                + (DOCKER_DOWN.format(state=docker) if down else '')
-                + (JOB_FAILED.format(unit=unit) if failed else '')
-                + (SET_ASIDE.format(record=record) if down or failed else '')
-                + NOTHING_DELETED
-            )
+            raise Stopped(_job_not_finished(record, unit, call))
     import migrate
     import storage_jobs
 
@@ -1955,6 +1939,28 @@ def _no_cut_off_job(plan, call):
                 f'A change of drives is not finished yet: its record {record} is still there, and removing '
                 f'NekoServer now would delete what finishes it. To finish it, {finish}.' + NOTHING_DELETED
             )
+
+
+def _job_not_finished(record, unit, call):
+    """What is said when a NekoServer job's recovery record is still there: how to let its
+    resume service (unit) finish it, and how to go on when that cannot work now."""
+    # Not only "failed": with a drive it needs missing, docker.service (RequiresMountsFor=)
+    # is never started, so it stays "inactive" and never fails. A
+    # Docker still starting ("activating", just after a boot) is not: the job is about
+    # to finish by itself, and its record must not be set aside then.
+    docker = _unit_state(DOCKER_SERVICE, call)
+    down = docker in STOPPED
+    failed = not down and _unit_state(unit, call) == 'failed'
+    return (
+        'A NekoServer job is not finished: its record ' + record + ' is still there, and '
+        'removing NekoServer now would delete what finishes it. Run  sudo systemctl start '
+        + unit
+        + '  (or restart the computer) and let it finish.'
+        + (DOCKER_DOWN.format(state=docker) if down else '')
+        + (JOB_FAILED.format(unit=unit) if failed else '')
+        + (SET_ASIDE.format(record=record) if down or failed else '')
+        + NOTHING_DELETED
+    )
 
 
 def _before_the_questions(plan, call):
