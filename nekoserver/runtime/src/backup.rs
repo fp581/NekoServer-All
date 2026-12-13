@@ -3813,13 +3813,18 @@ fn no_writes_said(key: &str, path: &Path, shut_down: bool, read_only: bool) -> O
 /// only "Read-only file system (os error 30)", naming no drive.
 fn backup_drives_take_writes(cfgpath: &Path) -> Result<()> {
     let written = backup_drives(&common::json(cfgpath, 64000))?;
-    let why = written.iter().find_map(|(key, path)| no_writes(key, path, false));
+    let why = written
+        .iter()
+        .find_map(|(key, path)| no_writes(key, path, false));
     why.map_or(Ok(()), |why| Err(Error::new(&why)))
 }
 /// The drives every backup writes into, as (key, mount folder): the HDD, and the Extra
 /// drive the backups were moved to on the Drives page.
 fn backup_drives(c: &Value) -> Result<Vec<(String, PathBuf)>> {
-    let mut written = vec![("media_hdd".to_string(), drive_mount(c, "media_hdd", "media_mount")?)];
+    let mut written = vec![(
+        "media_hdd".to_string(),
+        drive_mount(c, "media_hdd", "media_mount")?,
+    )];
     let moved = c["locations"]["backups"].as_str().unwrap_or("");
     if common::extra_drive(c, moved) {
         written.push((moved.to_string(), placed_folder(c, moved)?));
@@ -11299,12 +11304,22 @@ mod tests {
         assert!(body.find("ssd_takes_writes(data)?").unwrap() < running);
         assert!(running < body.find("backup_drives_take_writes(cfg)").unwrap());
         // The backups moved to Extra drive d4: d4 is checked too, by its own name.
-        let mut c = json!({"media_mount": "/mnt/nekoserver-media", "storage": {"d4": {"uuid": "d4"}}});
-        let keys = |c: &Value| backup_drives(c).unwrap().into_iter().map(|(k, _)| k).collect::<Vec<_>>();
+        let mut c =
+            json!({"media_mount": "/mnt/nekoserver-media", "storage": {"d4": {"uuid": "d4"}}});
+        let keys = |c: &Value| {
+            backup_drives(c)
+                .unwrap()
+                .into_iter()
+                .map(|(k, _)| k)
+                .collect::<Vec<_>>()
+        };
         assert_eq!(keys(&c), ["media_hdd"]);
         c["locations"]["backups"] = json!("d4");
         assert_eq!(keys(&c), ["media_hdd", "d4"]);
-        assert_eq!(backup_drives(&c).unwrap()[1].1, common::drive_folder(&c, "d4").unwrap());
+        assert_eq!(
+            backup_drives(&c).unwrap()[1].1,
+            common::drive_folder(&c, "d4").unwrap()
+        );
         let checked = &source[source.find("pub(crate) fn checked_drive(").unwrap()..];
         assert!(
             checked.find("no_writes(key, path, true)").unwrap()
