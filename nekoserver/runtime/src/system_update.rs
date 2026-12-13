@@ -519,16 +519,7 @@ pub fn run(a: &Args) -> Result<()> {
             return Err(Error::new(&format!("The updates were installed, but a step after them failed ({line}), so the computer was not restarted: a new kernel's boot files may not have been written, and it might not start again. Look at what the package tool said (a full /boot is the usual cause), put it right, then restart")));
         }
         common::stage("checking every app runs again");
-        // Some apps come back later than others (qBittorrent waits for its VPN, Immich for
-        // its database): looked at every 30 seconds until all run, APPS_BACK_LOOKS times.
-        let mut missing = Ok(vec![]);
-        for _ in 0..APPS_BACK_LOOKS {
-            std::thread::sleep(std::time::Duration::from_secs(30));
-            missing = running_containers().map(|after| not_back(&before, &after));
-            if missing.as_ref().is_ok_and(Vec::is_empty) {
-                break;
-            }
-        }
+        let missing = apps_back(&before);
         // A Family Nest backup or restore, or a weekly USB copy, does not hold the jobs' lock
         // for its whole run and can take hours: the restart waits a while for it, and is
         // left for later rather than cut it off.
@@ -565,13 +556,8 @@ pub fn run(a: &Args) -> Result<()> {
                     30,
                 );
                 let scheduled = restart_scheduled(code, &said);
-                match &scheduled {
-                    Ok(()) => {
-                        restarting.set(true);
-                        println!("System updates: installed; the computer restarts in a minute to finish them (a new kernel or system library)");
-                    }
-                    Err(why) => println!("System updates: installed; {why}"),
-                }
+                restarting.set(scheduled.is_ok());
+                say_restart(&scheduled);
                 scheduled
             }
             After::Later => {
@@ -605,34 +591,7 @@ pub fn run(a: &Args) -> Result<()> {
         left.extend(failed_step.map(|line| format!("A step after the install failed ({line}): if it wrote the boot files, the computer might not start again. Look at what the package tool said (a full /boot is the usual cause) and put it right")));
         // apt-get update still ends with 0 then, and the updates from there wait.
         left.extend(not_fetched.map(|line| format!("Some package lists could not be downloaded ({line}), so the newest updates from there were not installed; they wait for {next}")));
-        // An update the package tool left out turns the night partial only when a person
-        // must choose to install it: apt's kept-back ones that a full upgrade installs (it
-        // takes another package away) and the ones dnf skipped (a conflict, or a package
-        // they need is missing). Updates kept back as set (Ubuntu's phased ones, a held
-        // or locked package, another vendor's) and what autoremove took away are only
-        // noted in the log.
-        let kept = listed_after(&printed, "The following packages have been kept back:");
-        let full_upgrade = if kept.is_empty() {
-            String::new()
-        } else {
-            common::probe(&["apt-get", "-s", "full-upgrade"], 300).1
-        };
-        let choose = installed_by(&full_upgrade, &kept);
-        let skipped = dnf_skipped(&printed);
-        let mut noted: Vec<String> = kept.into_iter().filter(|n| !choose.contains(n)).collect();
-        noted.extend(listed_after(&printed, "will NOT be installed:"));
-        if !noted.is_empty() {
-            println!("System updates: kept back as set (phased, held, locked or another vendor's), nothing to do: {}", noted.join(", "));
-        }
-        let removed = listed_after(&printed, "The following packages will be REMOVED:");
-        if !removed.is_empty() {
-            println!(
-                "System updates: removed, as no package needs them any more: {}",
-                removed.join(", ")
-            );
-        }
-        left.extend((!choose.is_empty()).then(|| format!("Held back by apt, as installing them takes another package away: {}. Install them yourself when you are there (sudo apt full-upgrade shows what it takes away first)", choose.join(", "))));
-        left.extend((!skipped.is_empty()).then(|| format!("Not installed by dnf, as they conflict with another package or one they need is missing: {}. Install them yourself when you are there (sudo dnf upgrade --allowerasing shows what it takes away first)", skipped.join(", "))));
+        left.extend(left_by_package_tools(&printed));
         Ok(backup::Outcome {
             partial: (!left.is_empty()).then(|| json!(left)),
         })
@@ -644,6 +603,62 @@ pub fn run(a: &Args) -> Result<()> {
         std::thread::sleep(std::time::Duration::from_secs(RESTART_WAIT));
     }
     result
+}
+
+/// The apps of `before` not running again after the install. Some come back later than
+/// others (qBittorrent waits for its VPN, Immich for its database): looked at every 30
+/// seconds until all run, APPS_BACK_LOOKS times.
+fn apps_back(before: &[String]) -> std::result::Result<Vec<String>, String> {
+    let mut missing = Ok(vec![]);
+    for _ in 0..APPS_BACK_LOOKS {
+        std::thread::sleep(std::time::Duration::from_secs(30));
+        missing = running_containers().map(|after| not_back(before, &after));
+        if missing.as_ref().is_ok_and(Vec::is_empty) {
+            break;
+        }
+    }
+    missing
+}
+
+/// What the job's log says once the restart was asked for (`scheduled`) or could not be.
+fn say_restart(scheduled: &std::result::Result<(), String>) {
+    match scheduled {
+        Ok(()) => println!("System updates: installed; the computer restarts in a minute to finish them (a new kernel or system library)"),
+        Err(why) => println!("System updates: installed; {why}"),
+    }
+}
+
+/// The updates the package tools left out (in `printed`, what they said) that a person
+/// must choose to install, in the night's report: apt's kept-back ones that a full
+/// upgrade installs (it takes another package away) and the ones dnf skipped (a
+/// conflict, or a package they need is missing). Updates kept back as set (Ubuntu's
+/// phased ones, a held or locked package, another vendor's) and what autoremove took
+/// away are only noted in the log.
+fn left_by_package_tools(printed: &str) -> Vec<String> {
+    let kept = listed_after(printed, "The following packages have been kept back:");
+    let full_upgrade = if kept.is_empty() {
+        String::new()
+    } else {
+        common::probe(&["apt-get", "-s", "full-upgrade"], 300).1
+    };
+    let choose = installed_by(&full_upgrade, &kept);
+    let skipped = dnf_skipped(printed);
+    let mut noted: Vec<String> = kept.into_iter().filter(|n| !choose.contains(n)).collect();
+    noted.extend(listed_after(printed, "will NOT be installed:"));
+    if !noted.is_empty() {
+        println!("System updates: kept back as set (phased, held, locked or another vendor's), nothing to do: {}", noted.join(", "));
+    }
+    let removed = listed_after(printed, "The following packages will be REMOVED:");
+    if !removed.is_empty() {
+        println!(
+            "System updates: removed, as no package needs them any more: {}",
+            removed.join(", ")
+        );
+    }
+    let mut left = vec![];
+    left.extend((!choose.is_empty()).then(|| format!("Held back by apt, as installing them takes another package away: {}. Install them yourself when you are there (sudo apt full-upgrade shows what it takes away first)", choose.join(", "))));
+    left.extend((!skipped.is_empty()).then(|| format!("Not installed by dnf, as they conflict with another package or one they need is missing: {}. Install them yourself when you are there (sudo dnf upgrade --allowerasing shows what it takes away first)", skipped.join(", "))));
+    left
 }
 
 /// Refreshes the package lists, unless the night installs nothing whatever they say
@@ -1385,10 +1400,11 @@ mod tests {
         let after = &run[run
             .find("let (tool_asks_restart, printed, stopped) = install_all(&commands);")
             .unwrap()..];
-        let checked = after.find("missing = running_containers()").unwrap();
+        let checked = after.find("let missing = apps_back(&before);").unwrap();
         // An app still starting at the first look is looked at again, minutes on.
-        assert!(after[..checked].ends_with(
-            "for _ in 0..APPS_BACK_LOOKS {\n            std::thread::sleep(std::time::Duration::from_secs(30));\n            "
+        let back = &source[source.find("fn apps_back(").unwrap()..];
+        assert!(back[..back.find("missing = running_containers()").unwrap()].ends_with(
+            "for _ in 0..APPS_BACK_LOOKS {\n        std::thread::sleep(std::time::Duration::from_secs(30));\n        "
         ));
         assert!(
             checked
@@ -1461,7 +1477,7 @@ mod tests {
         let body = &body[..body.find("\n}\n").unwrap()];
         let lock = body.find("let lock = ").unwrap();
         let report = body.find("let result = backup::execute_with(").unwrap();
-        let scheduled = body.find("restarting.set(true);").unwrap();
+        let scheduled = body.find("restarting.set(scheduled.is_ok());").unwrap();
         let reported = body.find("\n    });\n").unwrap();
         let wait = body
             .find("std::thread::sleep(std::time::Duration::from_secs(RESTART_WAIT))")
