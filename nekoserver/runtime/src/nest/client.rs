@@ -213,11 +213,16 @@ pub fn tick(place: &Place) -> Result<()> {
     }
 }
 
-/// Whether a backup to any nest is at work now: its job holds that nest's backup.lock.
+/// Whether a backup to any nest is at work now: its job holds that nest's backup.lock and
+/// is not only waiting to try again (a nest asleep at night keeps it waiting for hours, and
+/// a restart then only cuts off that wait: the next tick tries again).
 pub fn backup_at_work(place: &Place) -> bool {
     place.nests().iter().any(|id| {
-        let lock = place.for_nest(id).client_file("backup.lock");
-        lock.exists() && common::lock(&lock).is_err()
+        let nest = place.for_nest(id);
+        let lock = nest.client_file("backup.lock");
+        lock.exists()
+            && common::lock(&lock).is_err()
+            && read(&nest.client_file("status.json"))["state"] != "waiting_retry"
     })
 }
 
@@ -1662,6 +1667,13 @@ mod tests {
         assert!(!backup_at_work(&place));
         let held = common::lock(&place.client_file("backup.lock")).unwrap();
         assert!(backup_at_work(&place));
+        // Only waiting to try again: a restart may cut that wait off.
+        write(
+            &place.client_file("status.json"),
+            &json!({"state": "waiting_retry"}),
+        )
+        .unwrap();
+        assert!(!backup_at_work(&place));
         drop(held);
         assert!(!backup_at_work(&place));
         let _ = std::fs::remove_dir_all(&root);
