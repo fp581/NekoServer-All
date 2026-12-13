@@ -1327,9 +1327,12 @@ const NEST_JOBS: [&str; 7] = [
 /// Refused while another program holds the operation lock: a Drives job stops Docker and
 /// the apps while it moves their files, and an app started then would write onto the old
 /// place. A Family Nest job would too (a restore into a folder already copied), or hold a
-/// drive the job must let go of. Looking (state, checks, the Drives page) goes on.
+/// drive the job must let go of; a family library change would be cut off when an Add or a
+/// Media folders change restarts the apps it writes into. Looking (state, checks, the
+/// Drives page) goes on.
 fn apps_held(op: &str, operation_lock: &Path) -> Option<Value> {
-    let changes = CHANGES_APPS.contains(&op) || NEST_JOBS.contains(&op);
+    let changes =
+        CHANGES_APPS.contains(&op) || NEST_JOBS.contains(&op) || NEST_LIBRARY.contains(&op);
     (changes && assist::held(operation_lock)).then(|| {
         let adding = common::probe(
             &[
@@ -3117,7 +3120,7 @@ mod tests {
         let holder = fs::File::open(&lock).unwrap();
         // SAFETY: flock on a descriptor this test owns, as the Python job takes it.
         assert_eq!(unsafe { libc::flock(holder.as_raw_fd(), libc::LOCK_EX) }, 0);
-        for op in CHANGES_APPS.iter().chain(&NEST_JOBS) {
+        for op in CHANGES_APPS.iter().chain(&NEST_JOBS).chain(&NEST_LIBRARY) {
             let refused = apps_held(op, &lock).expect(op);
             assert_eq!(refused["error"], "E47", "{op}");
             assert!(refused["message"].as_str().unwrap().contains("drives job"));
