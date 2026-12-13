@@ -85,6 +85,12 @@ fn resume() -> Result<()> {
     }
     // Written once, just before the backup stopped the apps.
     let stopped_at = fs::metadata(path)?.modified()?;
+    // A drive move or Drives change at work holds the operation lock, which the backups'
+    // lock gives way to; one stopped part-way keeps the apps stopped on purpose until it
+    // is finished, so the apps are not started at a half-moved place.
+    if let Some(job) = crate::drive_return::drives_job() {
+        return Err(Error::new(&job));
+    }
     let mut problems = vec![];
     for row in rows {
         let service = row["service"].as_str().unwrap_or("");
@@ -913,6 +919,17 @@ mod tests {
         let source = include_str!("host_snapshot.rs");
         let run = &source[source.find("pub fn run(").unwrap()..];
         assert!(run.find("execute_with(").unwrap() < run.find("resume()?").unwrap());
+    }
+    /// Never in the middle of a drive move or Drives change, nor at a boot after one was
+    /// cut off: those jobs are not refused while the record is there.
+    #[test]
+    fn the_resume_waits_for_a_drives_job() {
+        let source = include_str!("app_snapshot.rs");
+        let resume = &source[source.find("fn resume() ").unwrap()..];
+        assert!(
+            resume.find("drive_return::drives_job()").unwrap()
+                < resume.find("restart(service, id").unwrap()
+        );
     }
     /// Nextcloud alone is enough for the nightly job; with neither Nextcloud nor a media
     /// app, it is refused.
