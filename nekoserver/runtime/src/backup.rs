@@ -3551,6 +3551,20 @@ pub fn execute_with<F: FnOnce() -> Result<Outcome>>(
 ) -> Result<()> {
     execute_keeping(data, name, cfg, &gave_way, operation)
 }
+/// A job refused before its run (`open_job` or `coordinate`: a drive away or failing its
+/// check) has the refusal in its report `name` too, as `execute` records one during the
+/// run: otherwise the dashboard says only that its service could not run.
+pub fn recorded<T>(a: &Args, name: &str, ready: Result<T>) -> Result<T> {
+    let refusal = match ready {
+        Ok(ready) => return Ok(ready),
+        Err(e) => e,
+    };
+    let cfg = a.path("config")?;
+    let Ok(data) = drive_mount(&common::json(&cfg, 64000), "data_ssd", "data_mount") else {
+        return Err(refusal);
+    };
+    Err(execute(Some(&data), name, &cfg, || Err(refusal)).expect_err("a refusal"))
+}
 /// `execute_with`, where an error `keeps` accepts leaves the report as it was before the
 /// run instead of recording a failure (every job keeps it for one that gave way).
 fn execute_keeping<F: FnOnce() -> Result<Outcome>>(
@@ -5309,7 +5323,6 @@ pub fn preservation(a: &Args) -> Result<()> {
     // Immich left stopped by a weekly run that was cut off is started again first; it
     // needs only the SSD, so a HDD still missing fails the run after that, not before.
     resume_immich(&IMMICH_DOCKER, Path::new(IMMICH.journal()))?;
-    guard(&cfg, &data, &media)?;
     execute_with(
         Some(&data),
         if a.flag("db-backup") {
@@ -11104,6 +11117,47 @@ mod tests {
         let guard = include_str!("backup.rs");
         let guard = &guard[guard.find("pub fn guard(").unwrap()..];
         assert!(guard.find("may_come_up(").unwrap() < guard.find("guard_using(").unwrap());
+    }
+    /// A nightly or weekly job refused before its run (a drive away or failing its check)
+    /// says why in its own report, not only that its service could not run.
+    #[test]
+    fn a_job_refused_before_its_run_says_why_in_its_report() {
+        let root = scratch("refused-before-run");
+        let cfg = root.join("settings.json");
+        fs::write(&cfg, "{}").unwrap();
+        let a = Args([("config".to_string(), cfg.display().to_string())].into());
+        assert_eq!(recorded(&a, "host", Ok(7)).unwrap(), 7);
+        // With no SSD to write the report on, the refusal is returned as it was.
+        let refused = recorded::<()>(&a, "host", Err(Error::new("The drive d4 is away")));
+        assert_eq!(refused.unwrap_err().to_string(), "The drive d4 is away");
+        let body = |source: &str, start: &str| {
+            let from = &source[source.find(start).unwrap()..];
+            from[..from.find("\n}\n").unwrap()].to_string()
+        };
+        for (source, name) in [
+            (include_str!("host_snapshot.rs"), "\"host\""),
+            (include_str!("app_snapshot.rs"), "\"applications\""),
+            (include_str!("music_backup.rs"), "\"music\""),
+        ] {
+            let run = body(source, "pub fn run(");
+            assert_eq!(
+                run.matches(&format!("backup::recorded(a, {name}")).count(),
+                2
+            );
+            let steps = run.lines().filter(|line| {
+                line.contains("backup::open_job(") || line.contains("backup::coordinate(")
+            });
+            for line in steps {
+                assert!(
+                    line.contains("recorded(") || !line.ends_with(")?;"),
+                    "{line}"
+                );
+            }
+        }
+        // The photo copy's first drive check is the one inside its run, so it is recorded.
+        let run = body(include_str!("backup.rs"), "pub fn preservation(");
+        let start = run.find("execute_with(").unwrap();
+        assert!(!run[..start].contains("guard(&cfg"), "{run}");
     }
     /// An Extra drive that is away (films on d3, unplugged) stops only the jobs that read
     /// it: the photo copies, the settings backup and the weekly USB copy go on.

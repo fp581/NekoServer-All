@@ -531,10 +531,11 @@ fn selected(cfg: &Value) -> Result<Vec<String>> {
     Ok(names)
 }
 pub fn run(a: &Args) -> Result<()> {
-    let job = backup::open_job(a, 64000)?;
+    let job = backup::recorded(a, "applications", backup::open_job(a, 64000))?;
     let names = selected(&job.cfg)?;
     let _lock = common::lock(Path::new(LOCK))?;
-    let _recovery_lock = backup::coordinate(&job.cfgpath, &job.data, &job.media)?;
+    let coordinated = backup::coordinate(&job.cfgpath, &job.data, &job.media);
+    let _recovery_lock = backup::recorded(a, "applications", coordinated)?;
     let cloud = job.cfg["nextcloud"] == true;
     let result = backup::execute_with(Some(&job.data), "applications", &job.cfgpath, || {
         // Apps a cut-off run left stopped are started first; one that does not start is
