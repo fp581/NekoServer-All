@@ -19,19 +19,21 @@ ARR = {
     app: (version, app_port(app))
     for app, version in (('sonarr', 'v3'), ('radarr', 'v3'), ('lidarr', 'v1'), ('prowlarr', 'v1'))
 }
+# What Seerr tells anyone: whether it is set up, and whether password sign-in is on. It is
+# also Seerr's health page: its /api/v1/status first asks GitHub for releases, and hangs
+# while the home internet is down.
+SEERR_PUBLIC = '/api/v1/settings/public'
 HEALTH = {
     'jellyfin': '/System/Info/Public',
     'navidrome': '/ping',
     'qbittorrent': '/api/v2/app/version',
     'immich': '/api/server/ping',
-    'seerr': '/api/v1/status',
+    'seerr': SEERR_PUBLIC,
     'nextcloud': '/status.php',
 }
 # Navidrome's sign-in, and its list of users (the administrator's).
 NAVIDROME_LOGIN = '/auth/login'
 NAVIDROME_USERS = '/api/user/'
-# What Seerr tells anyone: whether it is set up, and whether password sign-in is on.
-SEERR_PUBLIC = '/api/v1/settings/public'
 # A Docker container's id, in its short or full form.
 CONTAINER_ID = r'[a-f0-9]{12,64}'
 

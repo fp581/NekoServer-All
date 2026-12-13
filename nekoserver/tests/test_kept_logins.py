@@ -208,6 +208,13 @@ class KeptSettingsTests(unittest.TestCase):
             )
         self.assertIn('Choose c instead only if Navidrome administrator already had an account', lines[0])
 
+    def test_waiting_for_seerr_never_asks_the_internet(self):
+        """Seerr's /api/v1/status asks GitHub first, so it hangs while the home internet is
+        down; its public settings need nothing from outside."""
+        client = mock.Mock()
+        account_setup.wait('seerr', client)
+        client.call.assert_called_once_with('/api/v1/settings/public', raw=True)
+
     def test_a_slow_app_keeps_the_state_of_its_login(self):
         """An app that did not answer in time, or that Docker could not show, refused
         nothing: a verified login stays verified, and only a refused one needs setup."""
