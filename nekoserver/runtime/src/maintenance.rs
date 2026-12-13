@@ -3452,12 +3452,23 @@ fn one_per_month(
     removed: &mut Vec<Value>,
 ) -> Result<Vec<String>> {
     let mut kept: Vec<String> = vec![];
-    // Newest first: the newest run of each month stays.
+    let apps =
+        |run: &str| common::json(&hdd.join(run).join("manifest.json"), 2_000_000)["apps"].clone();
+    // Newest first: the newest run of each month stays, unless it left out an app the
+    // older one holds (that app was down that night).
     for run in complete.into_iter().rev() {
         let newer_same_month = kept
             .iter()
             .find(|k| run_month(k).is_some() && run_month(k) == run_month(&run));
-        let replaced = newer_same_month.is_some_and(|newer| verify(&hdd.join(newer)).is_ok());
+        let replaced = newer_same_month.is_some_and(|newer| {
+            let holds = apps(newer);
+            verify(&hdd.join(newer)).is_ok()
+                && apps(&run)
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .all(|app| holds.as_array().is_some_and(|h| h.contains(app)))
+        });
         if replaced && !protected(&run) {
             remove_run(&hdd.join(&run))?;
             removed.push(json!({"run":run,"drive":"hdd","same_month":true}));
@@ -8619,6 +8630,24 @@ pub(crate) mod tests {
             .filter(|r| r["same_month"] == true)
             .count();
         assert_eq!(same_month, 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn an_older_run_of_the_month_stays_while_the_newer_one_left_an_app_out() {
+        let root = scratch("partial-month");
+        let day = |d: i64| format!("{}-1", (1_764_547_200 + d * 86_400) * 1_000_000);
+        for (d, apps) in [(1, json!(["immich", "jellyfin"])), (2, json!(["jellyfin"]))] {
+            snapshot(&root, "hdd", &day(d), true);
+            let path = root
+                .join("hdd/backups/monthly")
+                .join(day(d))
+                .join("manifest.json");
+            let mut manifest = common::json(&path, 2_000_000);
+            manifest["apps"] = apps;
+            common::atomic_json(&path, &manifest).unwrap();
+        }
+        prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None).unwrap();
+        assert_eq!(runs(&root, "hdd"), [day(1), day(2)]);
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
