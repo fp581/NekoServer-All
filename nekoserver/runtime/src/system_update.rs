@@ -261,7 +261,12 @@ pub(crate) fn startable_snapshots() -> bool {
     snapper && (menu_service || boot_menu.iter().any(|p| Path::new(p).exists()))
 }
 
-/// The snapshot taken before the update, by its number.
+/// The description of NekoServer's own snapshots of the system disk.
+const SNAPSHOT_NAME: &str = "NekoServer: before the monthly system update";
+
+/// The snapshot taken before the update, by its number. NekoServer's older ones go but
+/// the one before it: snapper removes them only through its clean-up timer, which Arch
+/// leaves off, and each one keeps every file deleted since on the system disk.
 fn take_snapshot() -> Result<String> {
     let (code, said) = common::command(
         &[
@@ -275,7 +280,7 @@ fn take_snapshot() -> Result<String> {
             "number",
             "--print-number",
             "--description",
-            "NekoServer: before the monthly system update",
+            SNAPSHOT_NAME,
         ],
         600,
     )?;
@@ -285,7 +290,37 @@ fn take_snapshot() -> Result<String> {
             said.trim()
         )));
     }
+    let (_, listed) = common::probe(
+        &[
+            "snapper",
+            "-c",
+            "root",
+            "list",
+            "--columns",
+            "number,description",
+        ],
+        60,
+    );
+    let own = own_snapshots(&listed);
+    if own.len() > 2 {
+        let mut delete = vec!["snapper", "-c", "root", "delete"];
+        delete.extend(own[..own.len() - 2].iter().map(String::as_str));
+        if common::probe(&delete, 600).0 != 0 {
+            println!("System updates: NekoServer's older snapshots of the system disk could not be removed (sudo snapper list shows them)");
+        }
+    }
     Ok(said.trim().to_string())
+}
+
+/// The numbers of NekoServer's own snapshots in snapper's list ("number | description"
+/// rows), oldest first.
+fn own_snapshots(listed: &str) -> Vec<String> {
+    listed
+        .lines()
+        .filter_map(|line| line.split_once('|'))
+        .filter(|(_, description)| description.trim() == SNAPSHOT_NAME)
+        .map(|(number, _)| number.trim().to_string())
+        .collect()
 }
 
 /// The containers running now, by name; or why Docker did not say (never "none"). One
@@ -1714,6 +1749,16 @@ mod tests {
             install.contains("listed_after(&told, \"Errors were encountered while processing:\")")
         );
         assert!(install.contains("\"{} stopped: {}{failed}\","));
+    }
+
+    #[test]
+    fn only_the_newest_two_own_snapshots_are_kept() {
+        let listed = " # | Description\n---+--------------------------------------------\n 0 | current\n 4 | NekoServer: before the monthly system update\n 5 | pre\n 9 | NekoServer: before the monthly system update\n12 | NekoServer: before the monthly system update\n";
+        assert_eq!(own_snapshots(listed), ["4", "9", "12"]);
+        let source = include_str!("system_update.rs");
+        let take = &source[source.find("fn take_snapshot(").unwrap()..];
+        let take = &take[..take.find("\n}\n").unwrap()];
+        assert!(take.contains("delete.extend(own[..own.len() - 2]"));
     }
 
     #[test]
