@@ -764,6 +764,15 @@ class MirrorJournalTests(Marked):
         self.assertEqual(storage_jobs.mirror_result(job, self.answer), 1)
         self.assertTrue(saved_journal(self.root)['committed'])
 
+    def test_try_again_follows_a_mirror_copy_with_the_apps_running(self):
+        """Btrfs copies with the pool open: Try again stops nothing for the hours it waits."""
+        self.answer = {'state': 'done', 'message': 'Both drives again.'}
+        self.cut(True)
+        with mock.patch.object(migrate, 'stop_writers') as stop:
+            self.assertEqual(self.run_job('retry'), 0)
+        stop.assert_not_called()
+        self.assertEqual(last_result(self.root)['state'], 'resumed')
+
     def test_a_committed_mirror_job_is_waited_for_after_the_start(self):
         for answer, state, code in (('done', 'resumed', 0), ('failed', 'failed', 1)):
             with self.subTest(answer=answer):

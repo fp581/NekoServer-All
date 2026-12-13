@@ -2418,7 +2418,8 @@ def retry(job):
     """A job the start could not finish, tried again now (its drives back): the start's own
     steps, the resume then the finish, in this run, under the operation lock and with the
     apps stopped, as at the start before Docker (the resume copies the new place back,
-    deletes the staging, and moves folders the apps use)."""
+    deletes the staging, and moves folders the apps use); a mirror's replacement drive
+    leaves them running."""
     import migrate
     from neko_common import OPERATION_LOCK, hold_operation
 
@@ -2438,8 +2439,9 @@ def retry(job):
         def note(units):
             noted[:] = units
 
+        rebuild = (read_state(JOURNAL, job.state) or {}).get('job') == 'mirror_add'
         try:
-            stopped = migrate.stop_writers(out=job.out, note=note, own=left_alone())
+            stopped = [] if rebuild else migrate.stop_writers(out=job.out, note=note, own=left_alone())
         except RuntimeError as error:
             migrate.start_again(noted, out=job.out)
             job.result('failed', f'{error}. Nothing was changed.', TRY_LATER)
