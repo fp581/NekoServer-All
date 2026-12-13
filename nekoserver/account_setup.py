@@ -19,19 +19,21 @@ ARR = {
     app: (version, app_port(app))
     for app, version in (('sonarr', 'v3'), ('radarr', 'v3'), ('lidarr', 'v1'), ('prowlarr', 'v1'))
 }
+# What Seerr tells anyone: whether it is set up, and whether password sign-in is on. It is
+# also Seerr's health page: its /api/v1/status first asks GitHub for releases, and hangs
+# while the home internet is down.
+SEERR_PUBLIC = '/api/v1/settings/public'
 HEALTH = {
     'jellyfin': '/System/Info/Public',
     'navidrome': '/ping',
     'qbittorrent': '/api/v2/app/version',
     'immich': '/api/server/ping',
-    'seerr': '/api/v1/status',
+    'seerr': SEERR_PUBLIC,
     'nextcloud': '/status.php',
 }
 # Navidrome's sign-in, and its list of users (the administrator's).
 NAVIDROME_LOGIN = '/auth/login'
 NAVIDROME_USERS = '/api/user/'
-# What Seerr tells anyone: whether it is set up, and whether password sign-in is on.
-SEERR_PUBLIC = '/api/v1/settings/public'
 # A Docker container's id, in its short or full form.
 CONTAINER_ID = r'[a-f0-9]{12,64}'
 
@@ -190,7 +192,7 @@ def wait(app, client, seconds=60):
         except HTTPFailure as exc:
             if exc.code in (401, 403):
                 return
-            if exc.code not in NO_ANSWER:
+            if exc.code not in NO_ANSWER and exc.code != SERVER_ERROR:
                 raise
             if time.monotonic() >= deadline:
                 raise NotAnswering(exc.code, seconds) from None
@@ -801,11 +803,19 @@ def what_to_do(app, entry, answered=True):
 
 ODD_ANSWER = 'the app answered in a form setup does not know'
 # No reply at all (0: nothing came in time, or the connection was refused), or the reply
-# of an app, or of something in front of it, that is not ready or busy (500, 502, 503).
-NO_ANSWER = (0, 500, 502, 503)
+# of something in front of an app that is not ready (502, 503).
+NO_ANSWER = (0, 502, 503)
+# The app's own error. While its health page gives it, the app is not ready yet (wait).
+# Once that page answers, a 500 in the step is tried again (the app may only be busy for a
+# moment); a 500 on every try is an app that is broken, not a login that is wrong.
+SERVER_ERROR = 500
 STOPPED_ANSWERING = (
     'it stopped answering part-way through (it may be starting again, or this PC or its drive is very busy); '
     'nothing was changed'
+)
+SERVER_ERROR_SAID = (
+    'it is running, but answers with a server error (HTTP 500) on every try; nothing was changed. The app '
+    'itself may be broken (an update that could not update its database, say): its own log says why'
 )
 
 
@@ -833,11 +843,14 @@ def provision(config, apps, output=print, client_factory=Client):
             exc = one_check(config, app, entry, output, client_factory, restarting=attempt > 1)
             if exc is None:
                 break
-            if attempt < TRIES and stopped_answering(exc):
+            if attempt < TRIES and (stopped_answering(exc) or server_error(exc)):
                 # The app answered, then stopped part-way (it restarted: an upgrade or a
-                # plugin's settings can restart it). The step changed nothing, so it is
-                # waited for again and tried once more.
-                output(f'{store.APPS[app][0]}: it stopped answering part-way through; waiting for it and trying again')
+                # plugin's settings can restart it) or gave its own error (it may only be
+                # busy). The step changed nothing, so it is waited for and tried once more.
+                said = (
+                    'it answered with a server error' if server_error(exc) else 'it stopped answering part-way through'
+                )
+                output(f'{store.APPS[app][0]}: {said}; waiting for it and trying again')
                 continue
             not_verified(config, app, entry, exc, output, pending)
             break
@@ -849,8 +862,13 @@ TRIES = 3
 
 
 def stopped_answering(exc):
-    """The app gave no answer, or its "not ready" (500, 502, 503), in the middle of its step."""
+    """The app gave no answer, or its "not ready" (502, 503), in the middle of its step."""
     return isinstance(exc, HTTPFailure) and exc.code in NO_ANSWER and not isinstance(exc, NotAnswering)
+
+
+def server_error(exc):
+    """The app, its health page answering, gave its own error (500) in the middle of its step."""
+    return isinstance(exc, HTTPFailure) and exc.code == SERVER_ERROR and not isinstance(exc, NotAnswering)
 
 
 # How often a restarting app's container is looked for again.
@@ -939,10 +957,12 @@ def account_step(config, app, client, entry, client_factory, opened):
 
 def answered(exc):
     """Whether the app answered before `exc`: False when it never ran, gave no answer in
-    time, or Docker itself failed or was too slow. Only an answered failure says anything
+    time, gave its own server error, or Docker itself failed or was too slow. Only an answered failure says anything
     about the login."""
     return not (
-        stopped_answering(exc) or isinstance(exc, (NotAnswering, NotRunning, OSError, subprocess.SubprocessError))
+        stopped_answering(exc)
+        or server_error(exc)
+        or isinstance(exc, (NotAnswering, NotRunning, OSError, subprocess.SubprocessError))
     )
 
 
@@ -968,6 +988,9 @@ def not_verified(config, app, entry, exc, output, pending):
         # (The answer's number stays in the line, for whoever reads the log.)
         reason = STOPPED_ANSWERING + (f' (HTTP {exc.code})' if exc.code else '')
     advice = what_to_do(app, entry, answered=login_refused)
+    if server_error(exc):
+        reason = SERVER_ERROR_SAID
+        advice = 'Run  sudo bash install.sh  again once the app works in its own page.'
     if isinstance(exc, WaitsForLogin):
         admin = store.APPS[WAITS_FOR[app]][0]
         advice = f'Do what the line of {admin} says first: once that login is right, this one is tried again with it.'

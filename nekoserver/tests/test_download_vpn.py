@@ -466,6 +466,11 @@ class ProwlarrTests(unittest.TestCase):
             self.assertIs(read()['prowlarr_pending'], True)
             download_vpn.say_on_card(config, '')  # setup changed it since
             self.assertIs(read()['prowlarr_pending'], False)
+            # A new VPN file that waited for the lock keeps waiting: connecting the apps
+            # alone never says it is in use.
+            download_vpn.report(config, True, f'{download_vpn.NOTHING_CHANGED} yet: a backup was still running')
+            download_vpn.say_on_card(config, '')
+            self.assertTrue(download_vpn.change_waits(folder))
 
     def test_the_settings_are_saved_whole(self):
         sent = []

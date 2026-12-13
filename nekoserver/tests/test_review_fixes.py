@@ -950,29 +950,31 @@ class AccountSetupReasonTests(unittest.TestCase):
                 pass
 
         entry = {'username': 'admin', 'password': 'hunter2hunter2', 'state': 'verified', 'allow_create': False}
-        answers = iter([account_setup.HTTPFailure(0), 'verified again'])
+        # No answer, or the app's own error while it is busy: each is said as what it is.
+        for code, said in ((0, 'it stopped answering part-way through'), (500, 'it answered with a server error')):
+            answers = iter([account_setup.HTTPFailure(code), 'verified again'])
 
-        def step(*args, **kwargs):
-            answer = next(answers)
-            if isinstance(answer, Exception):
-                raise answer
-            return None
+            def step(*args, **kwargs):
+                answer = next(answers)
+                if isinstance(answer, Exception):
+                    raise answer
+                return None
 
-        logged, waited = [], []
-        with (
-            mock.patch.object(account_setup.store, 'get', return_value=entry),
-            mock.patch.object(account_setup.store, 'update'),
-            mock.patch.object(account_setup, 'verify_project'),
-            mock.patch.object(account_setup, 'wait', side_effect=lambda *a: waited.append(a[0])),
-            mock.patch.object(account_setup, 'account_step', side_effect=step),
-        ):
-            pending = account_setup.provision(
-                {'data_mount': '/srv/x'}, ['jellyfin'], output=logged.append, client_factory=lambda app: Client()
-            )
-        self.assertEqual(pending, [])
-        self.assertEqual(waited, ['jellyfin', 'jellyfin'])  # waited for before each try
-        self.assertTrue(any('waiting for it and trying again' in line for line in logged))
-        self.assertEqual(logged[-1], 'Jellyfin administrator: verified')
+            logged, waited = [], []
+            with (
+                mock.patch.object(account_setup.store, 'get', return_value=entry),
+                mock.patch.object(account_setup.store, 'update'),
+                mock.patch.object(account_setup, 'verify_project'),
+                mock.patch.object(account_setup, 'wait', side_effect=lambda *a: waited.append(a[0])),
+                mock.patch.object(account_setup, 'account_step', side_effect=step),
+            ):
+                pending = account_setup.provision(
+                    {'data_mount': '/srv/x'}, ['jellyfin'], output=logged.append, client_factory=lambda app: Client()
+                )
+            self.assertEqual(pending, [])
+            self.assertEqual(waited, ['jellyfin', 'jellyfin'])  # waited for before each try
+            self.assertIn(f'Jellyfin administrator: {said}; waiting for it and trying again', logged)
+            self.assertEqual(logged[-1], 'Jellyfin administrator: verified')
 
     def test_an_app_docker_says_is_not_running_while_it_restarts_is_waited_for(self):
         """Jellyfin answered 503 part-way through, then for a moment Docker listed no running

@@ -3978,9 +3978,16 @@ fn media_alerts(out: &mut Alerts, s: &Value) {
     }
 }
 /// Downloads through a VPN is on but the VPN is not connected: gluetun's firewall lets
-/// none of qBittorrent's traffic out (the kill switch), so downloads wait.
+/// none of qBittorrent's traffic out (the kill switch), so downloads wait. Not while
+/// qBittorrent's whole project is stopped (a monthly check's snapshot, an update, a hold
+/// for a drive): the VPN is stopped with it, and qBittorrent's own alert says so.
 fn vpn_alerts(out: &mut Alerts, s: &Value) {
-    if s["download_vpn"]["state"] == "down" {
+    let stopped = s["applications"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|a| a["id"] == "qbittorrent" && a["state"] == "exited");
+    if s["download_vpn"]["state"] == "down" && !stopped {
         out.add(
             VPN_DOWN.into(),
             "warning",
@@ -5492,6 +5499,19 @@ mod vpn_tests {
         for quiet in ["up", "starting", "off", "unknown"] {
             assert!(raised(quiet).is_empty(), "{quiet}");
         }
+        // qBittorrent's project stopped on purpose stops its VPN too: nothing to replace.
+        // qBittorrent still waiting for its VPN to start (created) is blocked by it.
+        let with_app = |state: &str| {
+            alerts(&json!({"download_vpn": {"state": "down"},
+                "applications": [{"id": "qbittorrent", "name": "qBittorrent", "state": state}]}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["id"] == VPN_DOWN)
+        };
+        assert!(!with_app("exited"));
+        assert!(with_app("created"));
+        assert!(with_app("running"));
         assert!(alerts(&json!({}))
             .as_array()
             .unwrap()

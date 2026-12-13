@@ -5077,6 +5077,9 @@ enum Signin {
     /// The app is not running, gave no answer in time, or said "not ready" while it
     /// restarts: that says nothing about its login, so it is asked again.
     NotChecked,
+    /// The app runs but answered the sign-in with its own server error: asked again, as
+    /// it may only be busy, and taken as refused when it does so on every try.
+    ServerError,
     /// No saved login to try, or the tool could not run.
     Unknown,
 }
@@ -5085,10 +5088,12 @@ fn signin_answer(code: i32) -> Signin {
         0 => Signin::Yes,
         1 => Signin::Refused,
         4 => Signin::NotChecked,
+        5 => Signin::ServerError,
         _ => Signin::Unknown,
     }
 }
-/// How many times an app that could not be checked is asked, a minute apart.
+/// How many times an app that could not be checked, or gave a server error, is asked, a
+/// minute apart.
 const SIGNIN_TRIES: u32 = 3;
 /// Whether `app` takes its saved login (account-setup.py signin, of this release): Some
 /// answer, or None when there is no saved login to try (accounts off, or none for it),
@@ -5118,7 +5123,11 @@ fn signs_in(data: &Path, app: &str) -> Option<bool> {
         let last = said.trim().lines().last().unwrap_or("").to_string();
         match signin_answer(code) {
             Signin::Yes => return Some(true),
-            Signin::Refused => {
+            Signin::NotChecked | Signin::ServerError if attempt < SIGNIN_TRIES => {
+                println!("{app}: {last}; asking again in a minute");
+                std::thread::sleep(std::time::Duration::from_secs(60));
+            }
+            Signin::Refused | Signin::ServerError => {
                 let why = if last.is_empty() {
                     "the saved login was refused"
                 } else {
@@ -5126,10 +5135,6 @@ fn signs_in(data: &Path, app: &str) -> Option<bool> {
                 };
                 println!("{app}: {why}");
                 return Some(false);
-            }
-            Signin::NotChecked if attempt < SIGNIN_TRIES => {
-                println!("{app}: {last}; asking again in a minute");
-                std::thread::sleep(std::time::Duration::from_secs(60));
             }
             Signin::NotChecked | Signin::Unknown => return None,
         }
@@ -7498,6 +7503,7 @@ pub(crate) mod tests {
         assert_eq!(signin_answer(0), Signin::Yes);
         assert_eq!(signin_answer(1), Signin::Refused);
         assert_eq!(signin_answer(4), Signin::NotChecked);
+        assert_eq!(signin_answer(5), Signin::ServerError);
         assert_eq!(signin_answer(3), Signin::Unknown);
         assert_eq!(signin_answer(-1), Signin::Unknown);
     }
