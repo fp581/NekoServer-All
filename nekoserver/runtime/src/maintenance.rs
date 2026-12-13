@@ -1027,9 +1027,10 @@ fn containers(name: &str, model: &mut Value) -> Result<Vec<Value>> {
         ])?;
         let ids = ids.split_whitespace().collect::<Vec<_>>();
         if ids.len() != 1 {
-            return Err(Error::new(
-                "Exactly one managed container per service required",
-            ));
+            return Err(Error::new(&format!(
+                "The app {name} ({service}) needs exactly one container, and has {}",
+                ids.len()
+            )));
         }
         let info: Value = serde_json::from_str(&docker(&["inspect", ids[0]])?)?;
         let c = &info[0];
@@ -1040,9 +1041,9 @@ fn containers(name: &str, model: &mut Value) -> Result<Vec<Value>> {
             || c["Config"]["Labels"]["com.docker.compose.service"] != *service
             || !image_id(c["Image"].as_str().unwrap_or(""))
         {
-            return Err(Error::new(
-                "Managed application is not in a healthy running baseline",
-            ));
+            return Err(Error::new(&format!(
+                "The app {name} ({service}) is not running as set up (stopped, paused, restarting or changed by hand)"
+            )));
         }
         // The running model must really use the declared persistent mounts.
         for volume in v["volumes"]
@@ -4216,7 +4217,7 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     // The night window, except for an update you started yourself.
     let in_window = || matches!(plan, Plan::Update(c) if c.anytime) || night(cfg);
     let data_root = Path::new(string(cfg, "data_mount")?);
-    let (notes, postponed) = checks_first(cfgpath, cfg, audit, data_root)?;
+    let (mut notes, postponed) = checks_first(cfgpath, cfg, audit, data_root)?;
     // A server without apps has nothing to snapshot: its copies are checked, and the
     // monthly system updates still start.
     if audit && names_or_none(cfg)?.is_empty() {
@@ -4238,7 +4239,9 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     let data = Path::new(string(cfg, "data_mount")?);
     let media = Path::new(string(cfg, "media_mount")?);
     let names = match plan {
-        Plan::Audit => names(cfg)?,
+        Plan::Audit => apps_running(names(cfg)?, &mut notes, &|name| {
+            model(cfg, name).and_then(|mut m| containers(name, &mut m).map(drop))
+        })?,
         Plan::Update(c) => vec![c.app.clone()],
     };
     let folder = media.join(if audit { MONTHLY_FOLDER } else { UPDATE_FOLDER });
@@ -4552,6 +4555,27 @@ fn no_room(
             " from maintenance.minimum_free_gb"
         }
     ))
+}
+/// The apps the monthly check snapshots: those of `names` running as set up (`running`).
+/// An app that is down (stopped, or restarting again and again) is left out and named in
+/// `notes`, so it does not cost every other app its snapshot; when none runs, it fails.
+fn apps_running(
+    names: Vec<String>,
+    notes: &mut Vec<String>,
+    running: &dyn Fn(&str) -> Result<()>,
+) -> Result<Vec<String>> {
+    let (mut up, mut down) = (vec![], vec![]);
+    for name in names {
+        match running(&name) {
+            Ok(_) => up.push(name),
+            Err(e) => down.push(format!("left out of the monthly snapshot: {e}")),
+        }
+    }
+    if up.is_empty() {
+        return Err(Error::new(&down.join("; ")));
+    }
+    notes.extend(down);
+    Ok(up)
 }
 /// The apps' models as they run now, each saved in the snapshot folder (`<app>-old.json`)
 /// and checked to be healthy, with the containers to stop.
@@ -7024,6 +7048,32 @@ pub(crate) mod tests {
                 < commit.find("\"result.json\"").unwrap()
         );
         let _ = fs::remove_dir_all(root);
+    }
+    #[test]
+    fn an_app_that_is_down_is_left_out_of_the_monthly_snapshot_and_named() {
+        let running = |name: &str| -> Result<()> {
+            match name {
+                "immich" => Err(Error::new(
+                    "The app immich (immich-machine-learning) is not running as set up",
+                )),
+                _ => Ok(()),
+            }
+        };
+        let mut notes = vec!["checksum check: passed".to_string()];
+        let names = vec!["jellyfin".to_string(), "immich".to_string()];
+        assert_eq!(
+            apps_running(names, &mut notes, &running).unwrap(),
+            ["jellyfin"]
+        );
+        assert_eq!(
+            notes[1],
+            "left out of the monthly snapshot: The app immich (immich-machine-learning) is not running as set up"
+        );
+        // With no app running there is nothing to snapshot: the check fails, naming why.
+        let mut notes = vec![];
+        let e = apps_running(vec!["immich".into()], &mut notes, &running).unwrap_err();
+        assert!(e.to_string().contains("immich (immich-machine-learning)"));
+        assert!(notes.is_empty());
     }
     #[test]
     fn apps_are_pinned_by_image_id_never_by_tag() {
