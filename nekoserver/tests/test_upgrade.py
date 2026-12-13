@@ -970,6 +970,30 @@ class UpgradeTests(unittest.TestCase):
         )
         self.assertEqual(upgrade.resume(self.settings, self.said.append, run(), self.journal), 0)
 
+    def test_a_step_waiting_before_the_upgrade_fails_neither_the_upgrade_nor_the_way_back(self):
+        """Tailscale signed out before the upgrade (its steps waiting for you), signed in
+        again meanwhile: its step now runs for real and may fail for reasons of its own.
+        That is no more the release's doing than a step that failed before."""
+        import installer
+
+        self.state({'storage': 'success', 'tailscale': 'needs_setup', 'gateway_tailnet': 'blocked'})
+        tailnet = (installer.STEP_FAILED, 'FAILED tailscale: the certificate request timed out')
+
+        def run(*answers):
+            answers = iter(answers)
+
+            def setup(project, settings, account, log_file):
+                code, *lines = next(answers)
+                self.installer_wrote(log_file, *lines, FINISHED)
+                return code
+
+            return setup
+
+        self.assertEqual(self.upgrade(run(tailnet)), 0)
+        other = (installer.STEP_FAILED, 'FAILED storage: the drive is full', tailnet[1])
+        self.assertEqual(self.upgrade(run(other, tailnet)), 1)
+        self.assertFalse(self.journal.exists())
+
     def test_the_log_is_named_by_a_release_tag_only_and_stays_in_the_upgrades_folder(self):
         """The record's `to` is read back from a file at a start: only a release tag names
         the log, anything else gets resume.log, and a link at the log's name to a file
