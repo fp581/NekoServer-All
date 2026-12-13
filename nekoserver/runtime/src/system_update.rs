@@ -686,7 +686,8 @@ fn install_command(argv: &[&str], printed: &mut String) -> Result<bool> {
             .saturating_sub(started.elapsed().as_secs())
             .max(60);
         let (code, said) = common::command(argv, left)?;
-        printed.push_str(&format!("{said}\n{}\n", common::last_errors()));
+        let told = format!("{said}\n{}\n", common::last_errors());
+        printed.push_str(&told);
         match ended(argv[0], code) {
             Ended::Done => return Ok(false),
             Ended::NeedsRestart => return Ok(true),
@@ -694,10 +695,7 @@ fn install_command(argv: &[&str], printed: &mut String) -> Result<bool> {
             Ended::RunAgain | Ended::Failed => {
                 // apt's last line ("Sub-process /usr/bin/dpkg returned an error code")
                 // names no package; dpkg lists the ones it could not set up before it.
-                let failed = listed_after(
-                    &format!("{said}\n{}", common::last_errors()),
-                    "Errors were encountered while processing:",
-                );
+                let failed = listed_after(&told, "Errors were encountered while processing:");
                 let failed = if failed.is_empty() {
                     String::new()
                 } else {
@@ -1665,7 +1663,9 @@ mod tests {
         let source = include_str!("system_update.rs");
         let install = &source[source.find("fn install_command(").unwrap()..];
         let install = &install[..install.find("\n}\n").unwrap()];
-        assert!(install.contains("\"Errors were encountered while processing:\","));
+        assert!(
+            install.contains("listed_after(&told, \"Errors were encountered while processing:\")")
+        );
         assert!(install.contains("\"{} stopped: {}{failed}\","));
     }
 
