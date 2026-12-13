@@ -1417,15 +1417,8 @@ def run(settings_path, request, also=None, steps=None, lock=apps_lock, available
                 change_or_refuse(settings, asked, folder, out, steps, lock)
                 out['kinds'] = page_state(settings.config, available)
     except Refusal as refused:
-        waits = isinstance(refused, SwitchWaits)
-        out.update(state='partial' if waits else 'refused', message=str(refused))
-        if str(refused) == BUSY or (quiet and not waits):
-            # The run at work writes the answer (or, for a quiet one, the person's last
-            # answer stays shown): this one leaves it alone.
-            print(f'Media folders: refused: {refused}')
+        if not refusal_said(refused, out, quiet, settings_path, available):
             return 0
-        with contextlib.suppress(RuntimeError, OSError):
-            out['kinds'] = page_state(read_settings(settings_path), available)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         out.update(state='failed', message=f'Something went wrong: {exc}. Nothing more was changed. Run setup again.')
     out['log'] = out['log'][-40:]
@@ -1434,6 +1427,20 @@ def run(settings_path, request, also=None, steps=None, lock=apps_lock, available
         neko_common.fresh_readings()  # the Drives page shows the folders made on its drives
     print(f'Media folders: {out["state"]}: {out["message"]}')
     return 0
+
+
+def refusal_said(refused, out, quiet, settings_path, available):
+    """`out` filled in with a refusal, with the page as it is now; False when this run
+    leaves the answer alone: the run at work writes it (or, for a quiet one, the person's
+    last answer stays shown)."""
+    waits = isinstance(refused, SwitchWaits)
+    out.update(state='partial' if waits else 'refused', message=str(refused))
+    if str(refused) == BUSY or (quiet and not waits):
+        print(f'Media folders: refused: {refused}')
+        return False
+    with contextlib.suppress(RuntimeError, OSError):
+        out['kinds'] = page_state(read_settings(settings_path), available)
+    return True
 
 
 def look(settings_path):
