@@ -3555,15 +3555,13 @@ pub fn execute_with<F: FnOnce() -> Result<Outcome>>(
 /// check) has the refusal in its report `name` too, as `execute` records one during the
 /// run: otherwise the dashboard says only that its service could not run.
 pub fn recorded<T>(a: &Args, name: &str, ready: Result<T>) -> Result<T> {
-    let refusal = match ready {
-        Ok(ready) => return Ok(ready),
-        Err(e) => e,
+    let Err(refusal) = ready else {
+        return ready;
     };
+    // With no SSD to write the report on, the refusal is returned as it was.
     let cfg = a.path("config")?;
-    let Ok(data) = drive_mount(&common::json(&cfg, 64000), "data_ssd", "data_mount") else {
-        return Err(refusal);
-    };
-    Err(execute(Some(&data), name, &cfg, || Err(refusal)).expect_err("a refusal"))
+    let data = drive_mount(&common::json(&cfg, 64000), "data_ssd", "data_mount").ok();
+    Err(execute(data.as_deref(), name, &cfg, || Err(refusal)).expect_err("a refusal"))
 }
 /// `execute_with`, where an error `keeps` accepts leaves the report as it was before the
 /// run instead of recording a failure (every job keeps it for one that gave way).
