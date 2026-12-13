@@ -3323,6 +3323,8 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
                     "No folders are chosen for it. Choose them on the Family Nest page.".to_string()
                 }
                 "" => "The Family Nest page says why, and has Test the connection.".to_string(),
+                // The backups wait for a restore, not for the connection.
+                said if said == crate::nest::client::RESTORE_AT_WORK => said.to_string(),
                 said => format!("{said} The Family Nest page has Test the connection."),
             },
         );
@@ -9080,7 +9082,8 @@ mod split_tests {
         let s = json!({"generated_at": (10 * day) as f64, "nest": {"backups": [
             {"id": "", "from": "Gran", "state": "completed", "last_success": 9 * day},
             {"id": "n2", "from": "Dana", "state": "failed", "message": "The nest refused this home's login.", "last_success": 9 * day},
-            {"id": "n3", "from": "", "state": "waiting_retry", "last_success": 5 * day},
+            {"id": "n3", "from": "", "state": "waiting_retry", "last_success": 5 * day,
+                "message": crate::nest::client::RESTORE_AT_WORK},
             {"id": "n4", "from": "Ari", "state": "idle", "paired_at": (8 * day) as f64, "no_folders": true},
             {"id": "n5", "from": "Bo", "state": "idle", "paired_at": (10 * day - 60) as f64},
             {"id": "n6", "from": "Cy", "state": "uploading", "paired_at": (8 * day) as f64},
@@ -9099,6 +9102,7 @@ mod split_tests {
                 "Backups to Ana leave folders out"
             ]
         );
+        assert_eq!(out.0[1]["detail"], crate::nest::client::RESTORE_AT_WORK);
         assert!(out.0[2]["detail"]
             .as_str()
             .unwrap()
