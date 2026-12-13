@@ -356,6 +356,8 @@ const DPKG_WAIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 const REFRESH_LIMIT: u64 = 30 * 60;
 /// Seconds one install command may take.
 const INSTALL_LIMIT: u64 = 4 * 3600;
+/// How many times, 30 seconds apart, the apps are looked at after the install.
+const APPS_BACK_LOOKS: u64 = 6;
 /// The longest wait for a Family Nest job or a weekly USB copy to finish before the restart.
 const NEST_WAIT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 /// Seconds the job waits, holding its lock, for the restart it started to stop it.
@@ -480,8 +482,16 @@ pub fn run(a: &Args) -> Result<()> {
             return Err(Error::new(&format!("The updates were installed, but a step after them failed ({line}), so the computer was not restarted: a new kernel's boot files may not have been written, and it might not start again. Look at what the package tool said (a full /boot is the usual cause), put it right, then restart")));
         }
         common::stage("checking every app runs again");
-        std::thread::sleep(std::time::Duration::from_secs(60));
-        let missing = running_containers().map(|after| not_back(&before, &after));
+        // Some apps come back later than others (qBittorrent waits for its VPN, Immich for
+        // its database): looked at every 30 seconds until all run, APPS_BACK_LOOKS times.
+        let mut missing = Ok(vec![]);
+        for _ in 0..APPS_BACK_LOOKS {
+            std::thread::sleep(std::time::Duration::from_secs(30));
+            missing = running_containers().map(|after| not_back(&before, &after));
+            if missing.as_ref().is_ok_and(Vec::is_empty) {
+                break;
+            }
+        }
         // A Family Nest backup or restore, or a weekly USB copy, does not hold the jobs' lock
         // for its whole run and can take hours: the restart waits a while for it, and is
         // left for later rather than cut it off.
@@ -1283,7 +1293,11 @@ mod tests {
         let after = &run[run
             .find("let (tool_asks_restart, printed, stopped) = install_all(&commands);")
             .unwrap()..];
-        let checked = after.find("let missing = running_containers()").unwrap();
+        let checked = after.find("missing = running_containers()").unwrap();
+        // An app still starting at the first look is looked at again, minutes on.
+        assert!(after[..checked].ends_with(
+            "for _ in 0..APPS_BACK_LOOKS {\n            std::thread::sleep(std::time::Duration::from_secs(30));\n            "
+        ));
         assert!(
             checked
                 < after
@@ -1378,7 +1392,7 @@ mod tests {
     #[test]
     fn the_job_fits_within_its_service_time_limit() {
         // The lock wait, the wait for another refresh, the refresh, the simulated upgrade (10 minutes), the snapshot
-        // (rolling Linux only) or the wait for another dpkg (Debian only), one install, the minute of checks, the wait for a Family Nest
+        // (rolling Linux only) or the wait for another dpkg (Debian only), one install, the looks at the apps, the wait for a Family Nest
         // backup and the wait for the restart,
         // against the unit's limit.
         let unit = include_str!("../../modules/maintenance.py");
@@ -1390,7 +1404,7 @@ mod tests {
             + 600
             + DPKG_WAIT.as_secs().max(600)
             + INSTALL_LIMIT
-            + 60
+            + 30 * APPS_BACK_LOOKS
             + NEST_WAIT.as_secs()
             + RESTART_WAIT;
         assert!(longest < 7 * 3600, "{longest} seconds");
