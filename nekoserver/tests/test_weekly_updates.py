@@ -94,6 +94,18 @@ class ScheduleTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, key):
                 maintenance.options(settings)
 
+    def test_an_upgrade_is_not_stopped_by_docker_or_a_media_drive_that_drops_out(self):
+        units = maintenance.definitions(config(), BIN, GUARD)
+        data, media = config()['data_mount'], config()['media_mount']
+        for name in ('nekoserver-upgrade@.service', maintenance.UPGRADE_RESUME):
+            unit = units[name]
+            self.assertIn('Wants=docker.service', unit)
+            self.assertNotIn('Requires=docker.service', unit)
+            self.assertIn(f'RequiresMountsFor={data}\n', unit)
+        self.assertNotIn(media, units['nekoserver-upgrade@.service'])
+        # The way back waits at boot for the media drive the setup it runs needs.
+        self.assertIn(f'RequiresMountsFor={media}\n', units[maintenance.UPGRADE_RESUME])
+
     def test_settling_days_and_the_update_day_are_checked(self):
         self.assertEqual(maintenance.options(config(settle_days=3))['settle_days'], 3)
         for bad in (0, 31, '7', True):
