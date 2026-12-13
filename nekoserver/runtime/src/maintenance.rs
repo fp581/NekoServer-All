@@ -4023,7 +4023,7 @@ fn clear_night_ran_out(data: &Path) {
     let _ = fs::remove_file(data.join(NIGHT_MARKER));
 }
 /// Said when the night ended before the apps were stopped: nothing was changed.
-const NIGHT_BEFORE_STOP: &str = "Night window ended before the apps were stopped (checking every copy took the night), so no monthly snapshot was taken and nothing was updated this month. Next month the snapshot and updates go first and the check waits a month";
+const NIGHT_BEFORE_STOP: &str = "Night window ended before the apps were stopped (checking every copy took the night), so no monthly snapshot was taken and nothing was updated. The next try takes the snapshot and updates first, and the check of every copy waits for next month's run";
 /// Waits between tries of a download refused for now (a busy registry, GitHub's hourly
 /// limit, a dropped connection), in seconds.
 const PULL_WAITS: &[u64] = &[30, 90, 240];
@@ -4427,7 +4427,7 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     finish(data, media, notes)
 }
 /// The monthly check's first step, before anything else: every backup copy compared
-/// with its checksum (an update has no such step). When last month's night ran out
+/// with its checksum (an update has no such step). When the last try's night ran out
 /// before the apps could be stopped (checking every copy of a big library takes long),
 /// the check waits a month so the snapshot is taken this time. Returns the run's notes
 /// and whether the check was postponed.
@@ -4441,9 +4441,9 @@ fn checks_first(
         return Ok((vec![], false));
     }
     if night_ran_out(data_root) {
-        println!("Monthly check: last month's night ran out during the checksum check, so this month the snapshot goes first; the check runs next month");
+        println!("Monthly check: the last try ran out of night during the checksum check, so this try takes the snapshot first; the check runs next month");
         return Ok((
-            vec!["checksum check of every copy: postponed to next month (last month's night ran out during it)".to_string()],
+            vec!["checksum check of every copy: postponed to next month (the last try ran out of night during it)".to_string()],
             true,
         ));
     }
@@ -10686,6 +10686,11 @@ pub(crate) mod tests {
         assert_eq!(RETRY_ENV, "NEKOSERVER_MAINTENANCE_RETRY");
         // A night that ran out before the stop is said as it is (no snapshot either).
         assert!(NIGHT_BEFORE_STOP.contains("no monthly snapshot was taken"));
+        // The next try may be tomorrow night: neither text says it is next month.
+        assert!(NIGHT_BEFORE_STOP.contains("The next try takes the snapshot and updates first"));
+        let first = &source[source.find("fn checks_first(").unwrap()..];
+        assert!(first[..first.find("\n}\n").unwrap()]
+            .contains("(the last try ran out of night during it)"));
         assert!(run.contains("if said == NIGHT_BEFORE_STOP"));
     }
     #[test]
