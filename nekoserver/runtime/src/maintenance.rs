@@ -4756,10 +4756,8 @@ fn clean_images(
     let media = Path::new(string(cfg, "media_mount")?);
     let mut older = previous_images(media, run, app);
     older.extend(recorded_images(data));
-    let mut stay = crate::updates::waiting_images(data);
-    for other in names(cfg)?.iter().filter(|n| n.as_str() != app) {
-        stay.extend(last_replaced(media, run, other));
-    }
+    let others: Vec<String> = names(cfg)?.into_iter().filter(|n| n != app).collect();
+    let stay = still_needed(data, media, run, &others);
     let waiting: Vec<String> = older.intersection(&stay).cloned().collect();
     older.retain(|id| !stay.contains(id));
     let own = own_repositories(updated, &image_tags);
@@ -5469,11 +5467,7 @@ fn no_download_room(
 /// Returns those removed. The ones still needed stay noted for a later clean-up.
 fn clean_downloads(data: &Path, media: &Path, models: &Value, names: &[String]) -> Vec<String> {
     let noted = recorded_images(data);
-    let mut stay = crate::updates::waiting_images(data);
-    for name in names {
-        stay.extend(last_replaced(media, "", name));
-    }
-    stay.extend(pinned_images(data));
+    let stay = still_needed(data, media, "", names);
     let older: std::collections::BTreeSet<String> = noted.difference(&stay).cloned().collect();
     let own = own_repositories(models, &image_tags);
     let removed = prune_images(&older, models, &json!({}), &|id| {
@@ -5486,6 +5480,21 @@ fn clean_downloads(data: &Path, media: &Path, models: &Value, names: &[String]) 
         println!("Update check: could not note the downloaded images for the next clean-up ({e})");
     }
     removed
+}
+/// The images a clean-up never removes: a version waiting to install, the way back of
+/// each of `apps` (what its last update before `run` replaced), and every pinned image.
+fn still_needed(
+    data: &Path,
+    media: &Path,
+    run: &str,
+    apps: &[String],
+) -> std::collections::BTreeSet<String> {
+    let mut stay = crate::updates::waiting_images(data);
+    for app in apps {
+        stay.extend(last_replaced(media, run, app));
+    }
+    stay.extend(pinned_images(data));
+    stay
 }
 /// Every image the apps' pins name (compose/<app>/maintenance-images.json), also those of
 /// an app switched off: setup starts it from them when it is added back.
@@ -7472,11 +7481,13 @@ pub(crate) mod tests {
         fs::create_dir_all(root.join("compose/lidarr")).unwrap();
         let pins = json!({"services": {"lidarr": {"image": pinned}}});
         common::atomic_json(&root.join("compose/lidarr/maintenance-images.json"), &pins).unwrap();
-        assert_eq!(pinned_images(&root), [pinned].into());
-        let clean = &source[source.find("fn clean_downloads(").unwrap()..];
-        assert!(
-            clean[..clean.find("let older").unwrap()].contains("stay.extend(pinned_images(data));")
-        );
+        assert_eq!(pinned_images(&root), [pinned.clone()].into());
+        // Both clean-ups, the daily check's and an update's, keep it.
+        assert!(still_needed(&root, &root.join("hdd"), "", &[]).contains(&pinned));
+        for clean in ["fn clean_downloads(", "fn clean_images("] {
+            let clean = &source[source.find(clean).unwrap()..];
+            assert!(clean[..clean.find("let own").unwrap()].contains("still_needed(data, media,"));
+        }
         let _ = fs::remove_dir_all(root);
         // An update's clean-up keeps noting the images still waiting, for that clean-up.
         let clean = &source[source.find("fn clean_images(").unwrap()..];
@@ -7559,8 +7570,7 @@ pub(crate) mod tests {
         let source = include_str!("maintenance.rs");
         let commit = &source[source.find("fn clean_images(").unwrap()..];
         let commit = &commit[..commit.find("let own = ").unwrap()];
-        assert!(commit.contains("crate::updates::waiting_images(data)"));
-        assert!(commit.contains("last_replaced(media, run, other)"));
+        assert!(commit.contains("still_needed(data, media, run, &others)"));
         let _ = fs::remove_dir_all(root);
     }
     #[test]
