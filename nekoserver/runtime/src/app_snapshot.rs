@@ -832,6 +832,12 @@ fn snapshot(
         Path::new(*JOURNAL),
         &json!({"format":"neko-app-resume-v1","containers":running}),
     )?;
+    // A resume that failed on an earlier record is not this one's: cleared, so the
+    // dashboard's buttons start the resume for this record (apps::blocking_job).
+    common::probe(
+        &["systemctl", "reset-failed", "nekoserver-app-resume.service"],
+        15,
+    );
     let result = (|| {
         stop_cleanly(&running, &containers)?;
         backup::guard(cfgpath, data, media)?;
@@ -913,6 +919,18 @@ mod tests {
         let source = include_str!("host_snapshot.rs");
         let run = &source[source.find("pub fn run(").unwrap()..];
         assert!(run.find("execute_with(").unwrap() < run.find("resume()?").unwrap());
+    }
+    /// A new record of stopped apps clears the resume's failure on an earlier one, so
+    /// the dashboard does not say "starting them again failed too" from an old night.
+    #[test]
+    fn a_new_record_clears_an_old_failed_resume() {
+        let source = include_str!("app_snapshot.rs");
+        let body = &source[source.find("\nfn snapshot(").unwrap()..];
+        let written = body.find("neko-app-resume-v1").unwrap();
+        let cleared = body
+            .find(r#"["systemctl", "reset-failed", "nekoserver-app-resume.service"]"#)
+            .unwrap();
+        assert!(written < cleared && cleared < body.find("stop_cleanly(").unwrap());
     }
     /// Nextcloud alone is enough for the nightly job; with neither Nextcloud nor a media
     /// app, it is refused.

@@ -209,7 +209,8 @@ fn blocking_job_with(
     {
         return Some(job);
     }
-    // A resume that already failed fails the same way again (a missing drive, an app
+    // A resume that already failed on this record (the app backup clears an older
+    // failure when it writes a new one) fails the same way again (a missing drive, an app
     // switched off): it is not started again on every press, only by Restart of an app
     // the record names, once the owner has put the cause right.
     let named: Vec<&str> = common::json(journals[1], 64000)["containers"]
