@@ -115,9 +115,12 @@ def tell_progress(**state):
 def take_release_build(project, get=fetch, run=subprocess.run, say=print):
     """Put the release build's runtime and its record in this folder (runtime/bin and
     build.json), when it can be downloaded and passes every check; True then. Otherwise
-    says why in one line and changes nothing: install.sh compiles it."""
+    says why in one line and changes nothing: install.sh compiles it. False when it is not
+    of this folder or this PC, None when it could not be downloaded (the next run tries
+    again)."""
     root = Path(project) / 'runtime'
     url = lambda name: RELEASE_DOWNLOAD.format(version=VERSION, name=name)  # noqa: E731
+    offline = False
     try:
         record = json.loads(get(url(RELEASE_RECORD), 'The runtime\'s build record', LARGEST_RECORD, timeout=60))
         problem = record_problem(root, record)
@@ -125,7 +128,7 @@ def take_release_build(project, get=fetch, run=subprocess.run, say=print):
             blob = get(url(RELEASE_BINARY), 'The release\'s runtime', LARGEST_RUNTIME, timeout=600)
             problem = binary_problem(record, blob)
     except (RuntimeError, OSError, ValueError) as exc:
-        problem = f'it could not be downloaded ({exc})'
+        problem, offline = f'it could not be downloaded ({exc})', True
     if problem is None:
         (root / 'bin').mkdir(exist_ok=True)
         trial = root / 'bin' / ('.' + NAME + '.download')
@@ -141,7 +144,7 @@ def take_release_build(project, get=fetch, run=subprocess.run, say=print):
         trial.unlink(missing_ok=True)
         problem = 'it does not start on this PC'
     say(f'The release\'s ready-made runtime is not used: {problem}. It is compiled here instead.')
-    return False
+    return None if offline else False
 
 
 def hand_over(root):
@@ -809,11 +812,12 @@ def acceptance_checks(config, modules):
 
 if __name__ == '__main__':
     # install.sh asks: exit 0 when the runtime must be built (none yet, or other sources);
-    # take-release-build: exit 0 when the release build's runtime is now in place.
+    # take-release-build: exit 0 when the release build's runtime is now in place, 2 when
+    # it could not be downloaded.
     here = Path(__file__).resolve().parent
     if sys.argv[1:] == ['needs-build']:
         sys.exit(0 if build_needed(here) else 1)
     if sys.argv[1:] == ['take-release-build']:
-        sys.exit(0 if take_release_build(here) else 1)
+        sys.exit({True: 0, None: 2}.get(take_release_build(here), 1))
     print('usage: python3 native_runtime.py needs-build | take-release-build', file=sys.stderr)
     sys.exit(2)

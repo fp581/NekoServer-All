@@ -116,13 +116,24 @@ show_stop_note() {
   fi
   rm -f -- "$stop_note"
 }
-# The build tools are needed only because the release's ready-made runtime could not be
-# downloaded (a short network problem, say), and the next run downloads it again. Said
-# last, so an upgrade from the dashboard is not taken as refused until a run in a
-# terminal (Arch's new packages, which the update night never tries again).
+# The release's ready-made runtime put in this folder (native_runtime.py); its exit code
+# is kept, 2 when it could not be downloaded.
+take_release_build() {
+  taken=0
+  python3 "$ROOT/native_runtime.py" take-release-build || taken=$?
+  return "$taken"
+}
+# The build tools could not be installed; host.py said why. When they were needed only
+# because the ready-made runtime could not be downloaded (a short network problem, say),
+# the next run downloads it again: said last, so an upgrade from the dashboard is not
+# taken as refused until a run in a terminal (Arch's new packages, which the update night
+# never tries again). Otherwise host.py's own reason stays last, and Ctrl+C ends quietly.
 no_build_tools() {
-  echo "The release's ready-made background program could not be downloaded, and the tools to build it could not be installed (above). The next run tries the download again." >&2
-  exit 1
+  local code=$?
+  if [[ "$taken" == 2 && "$code" != 130 ]]; then
+    echo "The release's ready-made background program could not be downloaded, and the tools to build it could not be installed (above). The next run tries the download again." >&2
+  fi
+  exit "$code"
 }
 # Where the system update downloads packages; its disk is checked before updating.
 system_path=/var/cache/pacman
@@ -336,7 +347,7 @@ if "$apply"; then
       echo 'No monthly update is waiting to be finished. Run  sudo bash install.sh  as usual.'
       exit 0
     fi
-    if python3 "$ROOT/native_runtime.py" needs-build && ! python3 "$ROOT/native_runtime.py" take-release-build; then
+    if python3 "$ROOT/native_runtime.py" needs-build && ! take_release_build; then
       echo "Building this release's background program to finish the monthly update (needs the internet)."
       python3 "$ROOT/host.py" toolchain || no_build_tools
       NEKOSERVER_BUILD_AS_ROOT=1 python3 "$ROOT/runtime/build.py"
@@ -636,7 +647,7 @@ fi
 # The release build's runtime is downloaded when it matches this folder's sources
 # exactly (native_runtime.take_release_build); otherwise it is compiled here.
 if "$apply" && ! "$recover" && python3 "$ROOT/native_runtime.py" needs-build &&
-  ! python3 "$ROOT/native_runtime.py" take-release-build; then
+  ! take_release_build; then
   # NekoServer's own background program (the Rust runtime) is built here, on this PC,
   # the first time and after each update: git keeps its sources, not the binary.
   echo "Building NekoServer's background program for this PC."
