@@ -146,6 +146,8 @@ class LastBackupTests(unittest.TestCase):
         self.assertNotIn('Make a new slot for Amy', full)
         self.assertIn('does not fit beside it now (1000 GB free)', full)
         self.assertIn('its backups are lost', full)
+        # A remade slot has a new login, so the old invite is refused until the new one is pasted.
+        self.assertIn("send Amy the new slot's invite", full)
         self.assertIn('Make a new slot for Amy', roomy)
 
 
