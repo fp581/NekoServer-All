@@ -1558,8 +1558,9 @@ fn restore_tests(cfg: &Value, key: &str) -> Value {
     };
     json!(tests)
 }
-/// The backup's timer as the dashboard shows it, and whether systemd could be asked.
-pub(crate) fn timer_of(unit: &str) -> (Value, bool) {
+/// The backup's timer as the dashboard shows it, with whether systemd could be asked
+/// (`known`): a slow systemd says nothing about the schedule.
+pub(crate) fn timer_of(unit: &str) -> Value {
     let (code, s) = probe(
         &[
             "systemctl",
@@ -1578,10 +1579,8 @@ pub(crate) fn timer_of(unit: &str) -> (Value, bool) {
         .filter(|s| !s.is_empty())
         .map(|s| chars(s, 80));
     let at = next.as_deref().and_then(utc_seconds);
-    (
-        json!({"installed":code==0&&fields.get("LoadState")==Some(&"loaded"),"active":fields.get("ActiveState")==Some(&"active"),"next_run":next,"next_run_at":at}),
-        code == 0 && fields.contains_key("LoadState"),
-    )
+    json!({"installed":code==0&&fields.get("LoadState")==Some(&"loaded"),"active":fields.get("ActiveState")==Some(&"active"),"next_run":next,"next_run_at":at,
+        "known":code==0&&fields.contains_key("LoadState")})
 }
 /// The time systemd prints ("Sun 2026-11-01 03:00:00 UTC"; programs run with TZ=UTC, see
 /// common::command) as seconds since 1970, so the page can show it in the household's own
@@ -1692,8 +1691,6 @@ struct JobSeen {
     success: Value,
     start: Value,
     timer: Value,
-    /// Whether its timer's state could be read.
-    known: bool,
     stale: bool,
 }
 impl JobSeen {
@@ -1742,7 +1739,7 @@ impl JobSeen {
         let start = num(&saved["started_at"], 0.0, now + 60.0);
         // Never succeeded: due one interval (plus a day) after its schedule was set up.
         let installed = timer_installed_at(&unit);
-        let (timer, known) = timer_of(&unit);
+        let timer = timer_of(&unit);
         let stale = if status == "running" {
             // A run with no start time can't be judged as fresh.
             start.as_f64().is_none_or(|t| now - t > max)
@@ -1765,7 +1762,6 @@ impl JobSeen {
             success,
             start,
             timer,
-            known,
             stale,
         }
     }
@@ -1787,7 +1783,7 @@ impl JobSeen {
         } else {
             schedule_stopped(
                 &self.timer,
-                self.known && scheduled(self.key),
+                self.timer["known"] == true && scheduled(self.key),
                 !self.success.is_null(),
             )
         };
@@ -3990,21 +3986,21 @@ fn media_alerts(out: &mut Alerts, s: &Value) {
     }
 }
 /// Downloads through a VPN is on but the VPN is not connected: gluetun's firewall lets
-/// none of qBittorrent's traffic out (the kill switch), so downloads wait. Not while
-/// qBittorrent's whole project is stopped (a monthly check's snapshot, an update, a hold
-/// for a drive): the VPN is stopped with it, and qBittorrent's own alert says so.
+/// none of qBittorrent's traffic out (the kill switch), so downloads wait. Only while
+/// qBittorrent runs or waits for its VPN (running, restarting, created): with its whole
+/// project stopped or taken down (a monthly check's snapshot, an update, a switch whose
+/// start Docker refused), the VPN is gone with it, and qBittorrent's own alert says so.
 fn vpn_alerts(out: &mut Alerts, s: &Value) {
-    let stopped = s["applications"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|a| a["id"] == "qbittorrent" && a["state"] == "exited");
+    let stopped = s["applications"].as_array().into_iter().flatten().any(|a| {
+        a["id"] == "qbittorrent"
+            && !["running", "restarting", "created"].contains(&text(&a["state"]))
+    });
     if s["download_vpn"]["state"] == "down" && !stopped {
         out.add(
             VPN_DOWN.into(),
             "warning",
             "Downloads stopped: the download VPN is not connected".into(),
-            "qBittorrent sends nothing while its VPN is down, so nothing is downloaded from your home address. On Your apps, the Downloads through a VPN card says more. The VPN provider may be down, or the VPN file or its login may be out of date: give a new file from your provider there. Free VPN plans often refuse downloads like these. To download without the VPN, switch it off on that card.",
+            "qBittorrent sends nothing while its VPN is down, so nothing is downloaded from your home address. On Your apps, the Downloads through a VPN card says more. The VPN provider may be down, or the VPN file or its login may be out of date: give a new file from your provider there. If the card says qBittorrent could not be set up, the VPN never started: fix what the card names, then switch the VPN off and on again. Free VPN plans often refuse downloads like these. To download without the VPN, switch it off on that card.",
         );
     }
     // Switched one way and set up the other once the change was done (download_vpn.rs
@@ -4605,8 +4601,14 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
             shown
         })
         .collect::<Vec<_>>();
+    let mut job = add_job(data, setup_ran, ran_until, &states, active);
+    // A failed add that a setup run since has put right (last_add finds none of its steps
+    // open) has no box either: its card says Installed.
+    if last.is_none() && matches!(job["status"].as_str(), Some("fail" | "needs_you")) {
+        job = Value::Null;
+    }
     json!({"items": items, "remove": cfg["add_apps"]["remove"], "last": last.map(|(id, ..)| id),
-        "job": add_job(data, setup_ran, ran_until, &states, active)})
+        "job": job})
 }
 /// One part's state: "installed", "needs_you" (set up, with something left that only a
 /// person can do: `reason`), "unfinished" (switched on, its setup did not finish),
@@ -5039,6 +5041,8 @@ mod add_apps_tests {
         assert_eq!(shown(0)["state"], "installed");
         report("media_music", "fail", setup_ran - 60.0);
         assert_eq!(shown(0)["state"], "installed");
+        // Its box at the top goes too, as the card shows no failure.
+        assert!(add_apps(&cfg, Some(&data), &|_| false)["job"].is_null());
         // Setup run again since leaves the add's waiting login: the card still needs you.
         let waiting = json!({"format": "neko-add-v1", "item": "media_music", "status": "needs_you",
             "finished_at": setup_ran - 60.0, "steps": ["media", "accounts"], "said": ["Logins: pending"]});
@@ -5047,6 +5051,10 @@ mod add_apps_tests {
             "accounts": {"status": "needs_setup", "reason": "Account setup pending for: navidrome"}}"#).unwrap();
         assert_eq!(shown(0)["state"], "needs_you");
         assert_eq!(shown(0)["reason"], "Account setup pending for: navidrome");
+        assert_eq!(
+            add_apps(&cfg, Some(&data), &|_| false)["job"]["status"],
+            "needs_you"
+        );
         // A login that waited for another app before the add is not the add's doing.
         fs::write(
             &state_file,
@@ -5526,7 +5534,9 @@ mod vpn_tests {
             .iter()
             .any(|a| a["id"] == VPN_DOWN)
         };
-        assert!(!with_app("exited"));
+        for gone in ["exited", "missing", "dead", "not_set_up"] {
+            assert!(!with_app(gone), "{gone}");
+        }
         assert!(with_app("created"));
         assert!(with_app("running"));
         assert!(alerts(&json!({}))

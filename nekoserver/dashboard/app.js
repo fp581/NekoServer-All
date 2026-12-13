@@ -945,7 +945,8 @@ function backupIssues(s, add) {
         unit
       );
     } // a backup that has not run yet is no problem: Home's "Getting started" says when it will
-    if (!onDemand(job) && (timer.installed || numeric(job.last_success)) && !timer.active) {
+    // A timer systemd was too busy to tell about is not known to be off (timer.known).
+    if (!onDemand(job) && timer.known !== false && (timer.installed || numeric(job.last_success)) && !timer.active) {
       add(
         'timer:' + job.id,
         name + ' schedule is off',
@@ -2434,7 +2435,7 @@ function protectionItem(label, [st, title], detail) {
 function recentCopies(all) {
   const jobs = copyJobs(all);
   const bad = jobs.filter(j => ['fail', 'partial', 'stale'].includes(j.status)).length;
-  const unscheduled = j => !onDemand(j) && (!j.timer?.installed || !j.timer?.active);
+  const unscheduled = j => !onDemand(j) && j.timer?.known !== false && (!j.timer?.installed || !j.timer?.active);
   const unchecked = !jobs.length || jobs.some(j => !numeric(j.last_success) || unscheduled(j));
   const [starting] = onlyFirstRuns(jobs);
   return firstOf(
@@ -2551,7 +2552,8 @@ function backupBadge(job, fresh) {
     return badge('unknown', 'Old reading');
   }
   // Only a job that has never run says so: a first upgrade running or failed shows that.
-  const notSetUp = job.status === 'unknown' && !job.timer?.installed && !numeric(job.last_success);
+  const notSetUp =
+    job.status === 'unknown' && job.timer?.known !== false && !job.timer?.installed && !numeric(job.last_success);
   if (job.status === 'disabled') {
     return badge('disabled', 'Switched off');
   }
@@ -2580,6 +2582,7 @@ function nextRun(timer) {
     [
       [numeric(timer.next_run_at) && timer.next_run_at > 0, 'Next run: ' + localTime(timer.next_run_at)],
       [timer.next_run, 'Next run: ' + text(timer.next_run)],
+      [timer.known === false, 'Next run: not known right now'],
       [timer.installed, 'No next run scheduled']
     ],
     'No schedule'
