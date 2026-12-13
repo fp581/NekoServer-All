@@ -3845,6 +3845,14 @@ fn backup_drives(c: &Value) -> Result<Vec<(String, PathBuf)>> {
     }
     Ok(written)
 }
+/// The drive the backups are on, as the messages that ask to free space there name it:
+/// "HDD (<its folder>)", or "drive d4 (<its folder>)" once they were moved to d4.
+pub(crate) fn backups_drive(c: &Value) -> String {
+    match backup_drives(c).unwrap_or_default().pop() {
+        Some((key, folder)) => format!("{} ({})", drive_called(&key), folder.display()),
+        None => "HDD".to_string(),
+    }
+}
 /// A job interrupted while running is recorded as failed.
 /// A cut-off snapshot left something to finish: its resume journal, or a report still
 /// saying "running" (cut off before it wrote a journal).
@@ -4044,7 +4052,7 @@ pub fn failed_after_room(root: &Path, removed: &[String], error: Error) -> Error
         .map(|found| found.len())
         .unwrap_or(0);
     Error::new(&format!(
-        "{error}. Before it failed, {} removed to make room on the HDD, so {} left: free space on the HDD",
+        "{error}. Before it failed, {} removed to make room on the drive the backups are on, so {} left: free space there",
         common::plural(removed.len(), "older snapshot was", "older snapshots were"),
         common::plural(left, "backup is", "backups are"),
     ))
@@ -4075,7 +4083,7 @@ pub fn short_history(root: &Path, removed: &[String], keep: u64) -> Result<Optio
         "older application snapshots were",
     );
     Ok(Some(json!([format!(
-        "the HDD was short of space, so {count} removed to make room for tonight's snapshot; {remain}"
+        "the drive the backups are on was short of space, so {count} removed to make room for tonight's snapshot; {remain}"
     )])))
 }
 /// Check the drives, take the lock monthly maintenance and the other jobs hold, then
@@ -9668,7 +9676,7 @@ mod tests {
         let said = short_history(&root, &removed, 0).unwrap().unwrap();
         assert_eq!(
             said[0],
-            "the HDD was short of space, so 1 older application snapshot was removed to make room for tonight's snapshot; 2 snapshots remain"
+            "the drive the backups are on was short of space, so 1 older application snapshot was removed to make room for tonight's snapshot; 2 snapshots remain"
         );
         assert_eq!(short_history(&root, &[], 0).unwrap(), None);
         // The backup then fails: its reason says the older one went for nothing, and is
@@ -9676,7 +9684,7 @@ mod tests {
         let failed = failed_after_room(&root, &removed, Error::new("Source changed"));
         assert_eq!(
             failed.to_string(),
-            "Source changed. Before it failed, 1 older snapshot was removed to make room on the HDD, so 2 backups are left: free space on the HDD"
+            "Source changed. Before it failed, 1 older snapshot was removed to make room on the drive the backups are on, so 2 backups are left: free space there"
         );
         let plain = failed_after_room(&root, &[], Error::new("Source changed"));
         assert_eq!(plain.to_string(), "Source changed");

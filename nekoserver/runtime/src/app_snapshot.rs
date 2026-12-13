@@ -625,13 +625,13 @@ fn current_checkpoint(saved: &Value, version: &str, root: &str) -> Option<Value>
     updated["docker_version"] = json!(version);
     Some(updated)
 }
-/// The nightly app backup's message when the HDD is too full: what is free and what is
-/// needed. `backup::make_room` adds what became of the older app backups.
-fn short_of_space(media: &Path, have: u128, needed: u128) -> String {
+/// The nightly app backup's message when the drive the backups are on (`drive`,
+/// backup::backups_drive) is too full: what is free and what is needed.
+/// `backup::make_room` adds what became of the older app backups.
+fn short_of_space(drive: &str, have: u128, needed: u128) -> String {
     let gb = |b: u128| format!("{:.1}", b as f64 / (1u64 << 30) as f64);
     format!(
-        "Not enough space on the HDD ({}) for the nightly app backup: {} GB free, about {} GB needed (the app files plus 2 GB kept free)",
-        media.display(),
+        "Not enough space on the {drive} for the nightly app backup: {} GB free, about {} GB needed (the app files plus 2 GB kept free)",
         gb(have),
         gb(needed)
     )
@@ -848,7 +848,8 @@ fn snapshot(
         // big as a whole snapshot), then room is made for this one.
         common::clear_leftovers(&root, true)?;
         crate::usb_app_settings::clear_aside(&root, Path::new(backup::USB_LOCK))?;
-        let devices = Devices::of(&common::json(cfgpath, 64000), data)?;
+        let settings = common::json(cfgpath, 64000);
+        let devices = Devices::of(&settings, data)?;
         let mut files = vec![];
         let mut skipped = vec![];
         listing(data, names, &devices, &mut files, &mut skipped)?;
@@ -857,8 +858,9 @@ fn snapshot(
             .map(|r| r["size"].as_u64().unwrap_or(0) as u128)
             .sum::<u128>()
             + common::RESERVE;
+        let drive = backup::backups_drive(&settings);
         let removed =
-            backup::make_room(&root, needed, &|have| short_of_space(media, have, needed))?;
+            backup::make_room(&root, needed, &|have| short_of_space(&drive, have, needed))?;
         // From here a failure comes after older snapshots may have been removed for room:
         // it says so (`failed_after_room`), not only why it failed.
         let made = (|| -> Result<(u64, Option<String>)> {
@@ -1164,8 +1166,13 @@ mod tests {
     }
     #[test]
     fn a_full_hdd_message_says_what_is_free_and_needed() {
-        let said = short_of_space(Path::new("/mnt/media"), 1 << 29, 3 << 30);
-        assert!(said.contains("HDD (/mnt/media)"), "{said}");
+        let mut c = json!({"media_mount": "/mnt/media", "storage": {"d4": {"uuid": "d4"}}});
+        let said = short_of_space(&backup::backups_drive(&c), 1 << 29, 3 << 30);
+        assert!(said.contains("on the HDD (/mnt/media)"), "{said}");
+        // The backups moved to Extra drive d4: the message names d4, where space is short.
+        c["locations"]["backups"] = json!("d4");
+        let said = short_of_space(&backup::backups_drive(&c), 1 << 29, 3 << 30);
+        assert!(said.contains("on the drive d4 (/mnt/"), "{said}");
         assert!(said.contains("0.5 GB free, about 3.0 GB needed"), "{said}");
     }
     #[test]
