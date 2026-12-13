@@ -210,7 +210,9 @@ pub enum Change<'a> {
 /// that names none is waited for).
 /// (3) An upgrade at work holds the operation lock, which these wait for.
 /// (4) One stopped part-way keeps the apps stopped on purpose: started at the new place,
-/// what they wrote there would be deleted by the copy its Try again makes.
+/// what they wrote there would be deleted by the copy its Try again makes. A mirror's
+/// replacement drive is not held: once its Btrfs copy has started, it runs with the pool
+/// open and the apps running (mirror_add.py), however long it takes.
 pub fn waits_for(change: Change, journals: &[&Path; 7]) -> Option<String> {
     let skipped: &[usize] = match change {
         Change::Apps(restarting) => {
@@ -229,6 +231,13 @@ pub fn waits_for(change: Change, journals: &[&Path; 7]) -> Option<String> {
     let mut asked = *journals;
     for i in skipped {
         asked[*i] = Path::new("");
+    }
+    let drives = common::json(journals[6], 64000);
+    if matches!(change, Change::Start)
+        && drives["job"] == "mirror_add"
+        && drives["committed"] == true
+    {
+        asked[6] = Path::new("");
     }
     unfinished_job(&asked[4..]).or_else(|| unfinished_job(&asked))
 }
@@ -965,24 +974,76 @@ mod tests {
     #[test]
     fn each_change_waits_for_the_jobs_its_row_names() {
         let journal = std::env::temp_dir().join(format!("neko-table-{}", std::process::id()));
-        fs::write(&journal, "{}").unwrap();
         let none = Path::new("/nonexistent/neko-tests/journal.json");
-        // Columns: app update, app backup, host backup, Immich, upgrade, move, Drives.
+        let media = Change::Settings(&["jellyfin", "seerr"]);
+        let models = |apps: &str| format!(r#"{{"models": {apps}}}"#);
+        let mirror = |committed: bool| json!({"job": "mirror_add", "committed": committed});
+        // Each row: a change, the record every job's journal holds, and whether the
+        // change waits for the job. Columns: app update, app backup, host backup, Immich,
+        // upgrade, move, Drives.
         let table = [
             (
-                Change::Settings(&["jellyfin"]),
+                media,
+                "{}".to_string(),
+                [true, false, false, false, true, true, true],
+            ),
+            // (2) A Settings change waits only for an update of an app it names, or the
+            // monthly check (which names them all); a journal naming none is waited for.
+            (
+                media,
+                models(r#"{"immich": {}}"#),
+                [false, false, false, false, true, true, true],
+            ),
+            (
+                media,
+                models(r#"{"seerr": {}}"#),
+                [true, false, false, false, true, true, true],
+            ),
+            (
+                media,
+                models(r#"{"immich": {}, "jellyfin": {}}"#),
+                [true, false, false, false, true, true, true],
+            ),
+            (
+                media,
+                models("{}"),
                 [true, false, false, false, true, true, true],
             ),
             (
                 Change::Drives,
+                "{}".to_string(),
                 [false, false, false, false, true, true, true],
             ),
             (
                 Change::Start,
+                "{}".to_string(),
                 [false, false, false, false, false, true, true],
             ),
+            // (4) A mirror's Btrfs copy, once started, never holds the apps' start; before
+            // that, and for every other change, its record holds as any Drives job's.
+            (
+                Change::Start,
+                mirror(true).to_string(),
+                [false, false, false, false, false, true, false],
+            ),
+            (
+                Change::Start,
+                mirror(false).to_string(),
+                [false, false, false, false, false, true, true],
+            ),
+            (
+                Change::Drives,
+                mirror(true).to_string(),
+                [false, false, false, false, true, true, true],
+            ),
+            (
+                media,
+                mirror(true).to_string(),
+                [true, false, false, false, true, true, true],
+            ),
         ];
-        for (row, (change, waits)) in table.into_iter().enumerate() {
+        for (row, (change, record, waits)) in table.into_iter().enumerate() {
+            fs::write(&journal, record).unwrap();
             for (at, waits) in waits.into_iter().enumerate() {
                 let mut journals = [none; 7];
                 journals[at] = &journal;
@@ -993,6 +1054,7 @@ mod tests {
                 );
             }
         }
+        fs::write(&journal, "{}").unwrap();
         // The Apps row waits for every one of them (the app backup's record starts its
         // resume, tested below).
         for at in 0..7 {
@@ -1009,20 +1071,6 @@ mod tests {
         let said = waits_for(Change::Settings(&[]), &journals).unwrap();
         assert!(said.starts_with("A change on the Drives page"), "{said}");
         assert_eq!(waits_for(Change::Settings(&[]), &[none; 7]), None);
-        // A Settings change waits only for an update of an app it names, or the monthly
-        // check (which names them all); a journal that names none is waited for (above).
-        let update = |models: &str| {
-            fs::write(&journal, format!(r#"{{"models": {models}}}"#)).unwrap();
-            let journals = [&*journal, none, none, none, none, none, none];
-            waits_for(Change::Settings(&["jellyfin", "seerr"]), &journals).is_some()
-        };
-        assert!(!update(r#"{"immich": {}}"#), "an Immich update");
-        assert!(update(r#"{"seerr": {}}"#), "a Seerr update");
-        assert!(
-            update(r#"{"immich": {}, "jellyfin": {}}"#),
-            "the monthly check"
-        );
-        assert!(update("{}"), "no apps named");
         fs::remove_file(&journal).unwrap();
     }
 

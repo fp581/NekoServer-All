@@ -440,8 +440,9 @@ class Btrfs(unittest.TestCase):
         self.assertEqual(stand.phases, [('erase', False), ('add', False), ('rebuild', True)])
         self.assertEqual(stand.journals[2][2]['member'], 'ata-NEW_S9')
 
-    def test_a_replace_that_cannot_be_followed_keeps_the_journal(self):
-        """Btrfs may still be copying: no other job may be taken, so the journal stays."""
+    def test_a_replace_that_cannot_be_followed_lets_go_and_names_the_balance(self):
+        """Btrfs goes on copying by itself with the apps running: no journal holds them,
+        and the words say what to run once it is done."""
         stand = Stand(
             '/nonexistent',
             self.dev,
@@ -449,11 +450,9 @@ class Btrfs(unittest.TestCase):
         )
         result = mirror_add.run_job(POOL, stand.ctx)
         self.assertEqual(result['state'], 'failed')
-        self.assertIn('restart the server', result['message'])
-        self.assertEqual(stand.cleared, 0)
-        # If it never comes back, the person is told how to look themselves.
-        self.assertIn('btrfs replace status /mnt/nekoserver-media', result['advice'])
-        self.assertIn('RECOVERY.md', result['advice'])
+        self.assertIn('shows the pool rebuilding', result['message'])
+        self.assertIn('run the balance RECOVERY.md names', result['message'])
+        self.assertEqual(stand.cleared, 1)
         self.assertIn('timed out', result['advice'])
 
     def test_a_replace_that_never_starts_is_a_failure_not_a_copy(self):
@@ -486,13 +485,11 @@ class Btrfs(unittest.TestCase):
             self.assertEqual(mirror_add.btrfs_pool(stand.run, UUID)['rebuilding'], at_work, said)
 
     def test_every_end_of_a_replace_lets_go_of_the_page(self):
-        """Over with the pool not whole: failed with its own words, journal cleared, no balance.
-        Only a paused copy or an answer that can't be read keeps the journal (Btrfs may be
-        copying), so the next start finishes it with the balance."""
+        """Over, paused or not whole: failed with its own words, journal cleared, no balance."""
         at = 'Started on 24.Nov 10:00:00, {} on 24.Nov 10:30:00 at 41.0%, 0 write errs, 0 uncorr. read errs\n'
         for said, words, waits, cleared in (
             ((0, at.format('canceled')), 'Add the new drive again', 0, 1),
-            ((0, at.format('suspended')), 'Restart the server', mirror_add.NEVER_LOOKS, 0),
+            ((0, at.format('suspended')), 'Restart the server', mirror_add.NEVER_LOOKS, 1),
             ((0, 'Never started\n'), 'did not start copying', mirror_add.NEVER_LOOKS, 1),
             (FINISHED, 'still misses a drive', 0, 1),
         ):
@@ -508,7 +505,7 @@ class Btrfs(unittest.TestCase):
             self.assertFalse(any(a.startswith('btrfs balance') for a in stand.asked), said)
             self.assertEqual(stand.slept, waits, said)
 
-    def test_a_rebuild_that_cannot_be_followed_holds_the_page_three_starts_at_most(self):
+    def test_a_rebuild_whose_pool_is_not_open_holds_the_page_three_starts_at_most(self):
         stand = Stand('/nonexistent', self.dev, answers=self.answers(findmnt=(1, '')))
         cut = {'phase': 'rebuild', 'request': POOL, 'undo': {'array': f'btrfs-{UUID}', 'member': 'ata-NEW_S9'}}
         for runs in range(1, mirror_add.HOLD_RUNS + 1):
@@ -519,7 +516,7 @@ class Btrfs(unittest.TestCase):
             cut = {**cut, 'undo': stand.journals[-1][2]}
         last = mirror_add.finish(cut, stand.ctx)
         self.assertEqual(last['state'], 'failed')
-        self.assertIn('lets go of it', last['message'])
+        self.assertIn('lets go of the copy', last['message'])
         self.assertEqual(stand.cleared, 1)
         self.assertFalse(any(a.startswith('btrfs replace start') for a in stand.asked))
 

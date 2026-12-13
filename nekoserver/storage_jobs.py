@@ -2259,12 +2259,13 @@ WORK = {'use': use, 'release': release, 'move': move, 'back': back, 'delete_old'
 
 
 def ran(argv, timeout=None):
-    """(exit code, what it said) of a command, for mirror_add: a missing tool says so."""
+    """(exit code, what it said) of a command, for mirror_add: a missing tool, or one past
+    its time limit, says so."""
     import subprocess
 
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
-    except OSError as error:
+    except (OSError, subprocess.TimeoutExpired) as error:
         return 127, str(error)
     return done.returncode, done.stdout + done.stderr
 
@@ -2417,7 +2418,8 @@ def retry(job):
     """A job the start could not finish, tried again now (its drives back): the start's own
     steps, the resume then the finish, in this run, under the operation lock and with the
     apps stopped, as at the start before Docker (the resume copies the new place back,
-    deletes the staging, and moves folders the apps use)."""
+    deletes the staging, and moves folders the apps use); a mirror's replacement drive
+    leaves them running."""
     import migrate
     from neko_common import OPERATION_LOCK, hold_operation
 
@@ -2437,8 +2439,9 @@ def retry(job):
         def note(units):
             noted[:] = units
 
+        rebuild = (read_state(JOURNAL, job.state) or {}).get('job') == 'mirror_add'
         try:
-            stopped = migrate.stop_writers(out=job.out, note=note, own=left_alone())
+            stopped = [] if rebuild else migrate.stop_writers(out=job.out, note=note, own=left_alone())
         except RuntimeError as error:
             migrate.start_again(noted, out=job.out)
             job.result('failed', f'{error}. Nothing was changed.', TRY_LATER)
@@ -2626,8 +2629,8 @@ def worked(job):
 
 
 def mirror_result(job, fields, power_cut=False):
-    """The journal is mirror_add's to clear: a Btrfs copy it cannot follow keeps it for the
-    next start, which finishes the copy and mirrors what was written meanwhile."""
+    """The journal is mirror_add's to clear: a start that finds the pool not open keeps it
+    for the next start, which finishes the copy and mirrors what was written meanwhile."""
     job.result(fields['state'], fields['message'], fields.get('advice'), fields.get('power_cut', power_cut))
     (job.folder / PROGRESS).unlink(missing_ok=True)
     return 0 if fields['state'] in ('done', 'resumed') else 1
