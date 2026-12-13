@@ -4305,16 +4305,7 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     let media_run = audit || common::media_services(cfg).contains(&names[0].as_str());
     let only = (!audit).then_some(names[0].as_str());
     let (media_run, waiting) = if media_run {
-        match integrations(cfgpath, cfg, None, only) {
-            Ok(waiting) => (true, waiting),
-            // The monthly check updates nothing: a connection that does not work is
-            // said, every app's snapshot still taken, and it is not checked again after.
-            Err(e) if audit => {
-                notes.push(e.to_string());
-                (false, vec![])
-            }
-            Err(e) => return Err(e),
-        }
+        first_media_check(cfgpath, cfg, only, &mut notes)?
     } else {
         (false, vec![])
     };
@@ -4434,22 +4425,53 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     // Done while the journal still says "committed": checking the snapshots kept can
     // take long, and a run cut off here (a restart, the time limit) is then finished as
     // the installed update it is, not reported as a failure rolled back.
-    retention["after_update"] = match mounts(cfgpath, cfg, false).and_then(|_| {
-        if audit {
-            prune_monthly(data, media, keep_snapshots(cfg), Some(&run))
-        } else {
-            prune_updates(data, media, &names[0], Some(&run))
-        }
-    }) {
-        Ok(report) => report,
-        Err(e) => json!({"status":"skipped","reason":e.to_string()}),
-    };
+    retention["after_update"] = pruned_after(cfgpath, cfg, (data, media), &names[0], &run, audit);
     // The monthly check updated nothing, so no image was replaced.
     if !audit {
         retention["images_removed"] = json!(clean_images(cfg, &run, &names[0], &updated, &models)?);
     }
     let _ = common::atomic_json(&snapshot.join("retention.json"), &retention);
     finish(data, media, notes)
+}
+/// The media apps' connections, checked before the snapshot of a run that touches a media
+/// app (`only`: the app an update updates; None for the monthly check). Ok((whether they
+/// are checked again after the update, what the check found waiting for a person)). The
+/// monthly check updates nothing: a connection that does not work is said in `notes`,
+/// every app's snapshot is still taken, and it is not checked again after.
+fn first_media_check(
+    cfgpath: &Path,
+    cfg: &Value,
+    only: Option<&str>,
+    notes: &mut Vec<String>,
+) -> Result<(bool, Vec<String>)> {
+    match integrations(cfgpath, cfg, None, only) {
+        Ok(waiting) => Ok((true, waiting)),
+        Err(e) if only.is_none() => {
+            notes.push(e.to_string());
+            Ok((false, vec![]))
+        }
+        Err(e) => Err(e),
+    }
+}
+/// The snapshots kept, once the run is committed (`run`): the monthly check's (`audit`)
+/// or app `app`'s updates', on the SSD (`data`) and the HDD (`media`). Best effort: the
+/// report of what was removed, or why nothing was.
+fn pruned_after(
+    cfgpath: &Path,
+    cfg: &Value,
+    (data, media): (&Path, &Path),
+    app: &str,
+    run: &str,
+    audit: bool,
+) -> Value {
+    let pruned = mounts(cfgpath, cfg, false).and_then(|_| {
+        if audit {
+            prune_monthly(data, media, keep_snapshots(cfg), Some(run))
+        } else {
+            prune_updates(data, media, app, Some(run))
+        }
+    });
+    pruned.unwrap_or_else(|e| json!({"status":"skipped","reason":e.to_string()}))
 }
 /// The monthly check's first step, before anything else: every backup copy compared
 /// with its checksum (an update has no such step). When the last try's night ran out
@@ -7302,10 +7324,16 @@ pub(crate) mod tests {
         assert!(body.contains(
             "let media_run = audit || common::media_services(cfg).contains(&names[0].as_str());"
         ));
-        assert_eq!(body.matches("integrations(cfgpath, cfg").count(), 2);
+        assert_eq!(body.matches("integrations(cfgpath, cfg").count(), 1);
         assert_eq!(body.matches("if media_run {\n").count(), 2);
+        assert!(body.contains("first_media_check(cfgpath, cfg, only, &mut notes)?"));
         // The monthly check says a connection that does not work, and still snapshots.
-        assert!(body.contains("Err(e) if audit => {\n                notes.push(e.to_string());"));
+        let first = &source[source.find("fn first_media_check(").unwrap()..];
+        let first = &first[..first.find("\n}\n").unwrap()];
+        assert!(first.contains("integrations(cfgpath, cfg, None, only)"));
+        assert!(
+            first.contains("Err(e) if only.is_none() => {\n            notes.push(e.to_string());")
+        );
     }
     #[test]
     fn a_run_put_right_at_boot_finishes_only_its_own_report() {
