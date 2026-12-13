@@ -1,8 +1,8 @@
 [Unit]
 Description=NekoServer upgrade to %i
-RequiresMountsFor=/srv/nekoserver /mnt/nekoserver-media
+RequiresMountsFor=/srv/nekoserver
 After=docker.service
-Requires=docker.service
+Wants=docker.service
 [Service]
 Type=oneshot
 UMask=0077

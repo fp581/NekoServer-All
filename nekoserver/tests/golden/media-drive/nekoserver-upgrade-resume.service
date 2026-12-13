@@ -1,8 +1,9 @@
 [Unit]
 Description=NekoServer finish an interrupted upgrade
-RequiresMountsFor=/srv/nekoserver /mnt/nekoserver-media
+RequiresMountsFor=/mnt/nekoserver-media
+RequiresMountsFor=/srv/nekoserver
 After=docker.service
-Requires=docker.service
+Wants=docker.service
 ConditionPathExists=/etc/nekoserver-backups/upgrade.json
 [Service]
 Type=oneshot
