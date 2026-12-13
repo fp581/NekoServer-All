@@ -163,10 +163,11 @@ pub fn plan(family: &str, rolling: bool, kind: Kind, security: &[String], snapsh
             install.extend(security.iter().cloned());
             vec![install]
         }
-        // Never removes a package a person or another package needs; new ones an update
-        // needs come in. Each kernel update is a new package, so the ones nothing needs
-        // any more are removed after (apt keeps the running kernel and the newest), or
-        // /boot fills up and later kernel updates fail.
+        // New packages an update needs come in. Each kernel update is a new package, so
+        // the ones nothing needs any more are removed after (apt keeps the running kernel
+        // and the newest), or /boot fills up and later kernel updates fail. autoremove
+        // also removes any other package apt brought in for one that no longer needs it:
+        // the night names those (run).
         ("debian", Kind::All) => vec![
             apt(&["upgrade", "--with-new-pkgs"]),
             apt(&["autoremove", "--purge"]),
@@ -355,6 +356,8 @@ const DPKG_WAIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 const REFRESH_LIMIT: u64 = 30 * 60;
 /// Seconds one install command may take.
 const INSTALL_LIMIT: u64 = 4 * 3600;
+/// How many times, 30 seconds apart, the apps are looked at after the install.
+const APPS_BACK_LOOKS: u64 = 6;
 /// The longest wait for a Family Nest job or a weekly USB copy to finish before the restart.
 const NEST_WAIT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 /// Seconds the job waits, holding its lock, for the restart it started to stop it.
@@ -382,7 +385,9 @@ pub fn run(a: &Args) -> Result<()> {
     let data = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))?;
     let media = common::mount_path(cfg["media_mount"].as_str().unwrap_or(""))?;
     // The drives first: with the apps drive away its folder is a plain one on the system
-    // disk, and the report (and the lock) would be written there.
+    // disk, and the report (and the lock) would be written there. An extra drive away or
+    // failing (films on a USB drive) does not hold them back: they never read it.
+    backup::reads_only(&[]);
     backup::guard(&cfgpath, &data, &media)?;
     let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
     // Never beside a backup, an app update or the monthly check (their lock, waited for),
@@ -477,8 +482,16 @@ pub fn run(a: &Args) -> Result<()> {
             return Err(Error::new(&format!("The updates were installed, but a step after them failed ({line}), so the computer was not restarted: a new kernel's boot files may not have been written, and it might not start again. Look at what the package tool said (a full /boot is the usual cause), put it right, then restart")));
         }
         common::stage("checking every app runs again");
-        std::thread::sleep(std::time::Duration::from_secs(60));
-        let missing = running_containers().map(|after| not_back(&before, &after));
+        // Some apps come back later than others (qBittorrent waits for its VPN, Immich for
+        // its database): looked at every 30 seconds until all run, APPS_BACK_LOOKS times.
+        let mut missing = Ok(vec![]);
+        for _ in 0..APPS_BACK_LOOKS {
+            std::thread::sleep(std::time::Duration::from_secs(30));
+            missing = running_containers().map(|after| not_back(&before, &after));
+            if missing.as_ref().is_ok_and(Vec::is_empty) {
+                break;
+            }
+        }
         // A Family Nest backup or restore, or a weekly USB copy, does not hold the jobs' lock
         // for its whole run and can take hours: the restart waits a while for it, and is
         // left for later rather than cut it off.
@@ -488,10 +501,16 @@ pub fn run(a: &Args) -> Result<()> {
         let restart_now = restart && stopped.is_none();
         // The weekly USB copy needs the jobs' lock for its Nextcloud and settings steps:
         // let go while the restart waits for it, and taken again (at once, or no restart).
+        // A Family Nest job never takes it: kept, so the backups waiting behind these
+        // updates do not take it meanwhile.
         if restart_now && backup_elsewhere(&nest) {
-            drop(lock.take());
+            if common::operation_elsewhere(Path::new(crate::backup::USB_LOCK)) {
+                drop(lock.take());
+            }
             wait_for_backups(&nest);
-            lock = crate::maintenance::job_lock_within(&data, std::time::Duration::ZERO).ok();
+            if lock.is_none() {
+                lock = crate::maintenance::job_lock_within(&data, std::time::Duration::ZERO).ok();
+            }
         }
         // The night is looked at again now: waiting for the lock and installing can take
         // hours, and a restart is never started once people may be using the server.
@@ -556,6 +575,18 @@ pub fn run(a: &Args) -> Result<()> {
         left.extend(failed_step.map(|line| format!("A step after the install failed ({line}): if it wrote the boot files, the computer might not start again. Look at what the package tool said (a full /boot is the usual cause) and put it right")));
         // apt-get update still ends with 0 then, and the updates from there wait.
         left.extend(not_fetched.map(|line| format!("Some package lists could not be downloaded ({line}), so the newest updates from there were not installed; they wait for {next}")));
+        // apt never installs an update that takes another package away (the System tab
+        // still lists it): named, so it is installed by hand.
+        let held = listed_after(&printed, "The following packages have been kept back:");
+        // autoremove's packages other than old kernels: a person may use one of them.
+        let removed: Vec<String> =
+            listed_after(&printed, "The following packages will be REMOVED:")
+                .into_iter()
+                .map(|name| name.trim_end_matches('*').to_string())
+                .filter(|name| !name.starts_with("linux-"))
+                .collect();
+        left.extend((!removed.is_empty()).then(|| format!("Removed with their settings, as no package needs them any more: {}. Put back one you use with  sudo apt install <name>", removed.join(", "))));
+        left.extend((!held.is_empty()).then(|| format!("Held back by apt, as installing them takes another package away: {}. Install them yourself when you are there (sudo apt full-upgrade shows what it takes away first)", held.join(", "))));
         Ok(backup::Outcome {
             partial: (!left.is_empty()).then(|| json!(left)),
         })
@@ -655,17 +686,26 @@ fn install_command(argv: &[&str], printed: &mut String) -> Result<bool> {
             .saturating_sub(started.elapsed().as_secs())
             .max(60);
         let (code, said) = common::command(argv, left)?;
-        printed.push_str(&format!("{said}\n{}\n", common::last_errors()));
+        let told = format!("{said}\n{}\n", common::last_errors());
+        printed.push_str(&told);
         match ended(argv[0], code) {
             Ended::Done => return Ok(false),
             Ended::NeedsRestart => return Ok(true),
             Ended::RunAgain if again => again = false,
             Ended::RunAgain | Ended::Failed => {
+                // apt's last line ("Sub-process /usr/bin/dpkg returned an error code")
+                // names no package; dpkg lists the ones it could not set up before it.
+                let failed = listed_after(&told, "Errors were encountered while processing:");
+                let failed = if failed.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (could not be set up: {})", failed.join(", "))
+                };
                 return Err(Error::new(&format!(
-                    "{} stopped: {}",
+                    "{} stopped: {}{failed}",
                     argv[0],
                     reason(&said, &common::last_stderr())
-                )))
+                )));
             }
         }
     }
@@ -969,6 +1009,18 @@ fn last_line(said: &str) -> String {
         .to_string()
 }
 
+/// The package names apt or dpkg lists on the indented lines after `heading`, a line of
+/// its own ("The following packages have been kept back:", say).
+fn listed_after(said: &str, heading: &str) -> Vec<String> {
+    said.lines()
+        .skip_while(|line| line.trim() != heading)
+        .skip(1)
+        .take_while(|line| line.starts_with(' '))
+        .flat_map(str::split_whitespace)
+        .map(str::to_string)
+        .collect()
+}
+
 /// Why a package tool stopped: its last error line (`err`, where apt, dnf, zypper and
 /// pacman write their errors), or its last output line when it wrote no error. apt's
 /// closing notes ("N: See apt-secure(8) manpage…") name nothing, so they are passed over.
@@ -1250,7 +1302,11 @@ mod tests {
         let after = &run[run
             .find("let (tool_asks_restart, printed, stopped) = install_all(&commands);")
             .unwrap()..];
-        let checked = after.find("let missing = running_containers()").unwrap();
+        let checked = after.find("missing = running_containers()").unwrap();
+        // An app still starting at the first look is looked at again, minutes on.
+        assert!(after[..checked].ends_with(
+            "for _ in 0..APPS_BACK_LOOKS {\n            std::thread::sleep(std::time::Duration::from_secs(30));\n            "
+        ));
         assert!(
             checked
                 < after
@@ -1333,16 +1389,19 @@ mod tests {
         assert!(body.contains("\"+1\"") && RESTART_WAIT > 60);
         // The weekly USB copy waited for needs the lock itself: let go during that wait, and
         // with it not taken again at once, no restart.
+        // A Family Nest job does not need it: kept then.
         let wait = body.find("wait_for_backups(&nest);").unwrap();
-        assert!(body[..wait].ends_with("drop(lock.take());\n            "));
-        assert!(body[wait..].contains("job_lock_within(&data, std::time::Duration::ZERO).ok()"));
+        assert!(body[..wait].ends_with(
+            "if common::operation_elsewhere(Path::new(crate::backup::USB_LOCK)) {\n                drop(lock.take());\n            }\n            "
+        ));
+        assert!(body[wait..].contains("if lock.is_none() {\n                lock = crate::maintenance::job_lock_within(&data, std::time::Duration::ZERO).ok();"));
         assert!(body[wait..].contains("&& lock.is_some()"));
         assert!(body.trim_end().ends_with("result"));
     }
     #[test]
     fn the_job_fits_within_its_service_time_limit() {
         // The lock wait, the wait for another refresh, the refresh, the simulated upgrade (10 minutes), the snapshot
-        // (rolling Linux only) or the wait for another dpkg (Debian only), one install, the minute of checks, the wait for a Family Nest
+        // (rolling Linux only) or the wait for another dpkg (Debian only), one install, the looks at the apps, the wait for a Family Nest
         // backup and the wait for the restart,
         // against the unit's limit.
         let unit = include_str!("../../modules/maintenance.py");
@@ -1354,7 +1413,7 @@ mod tests {
             + 600
             + DPKG_WAIT.as_secs().max(600)
             + INSTALL_LIMIT
-            + 60
+            + 30 * APPS_BACK_LOOKS
             + NEST_WAIT.as_secs()
             + RESTART_WAIT;
         assert!(longest < 7 * 3600, "{longest} seconds");
@@ -1595,6 +1654,49 @@ mod tests {
     }
 
     #[test]
+    fn the_packages_dpkg_could_not_set_up_are_named() {
+        let said = "Setting up nvidia-dkms-535 (535.183-0ubuntu1) ...\nError! Bad return status for module build on kernel: 6.8.0-50-generic (x86_64)\ndpkg: error processing package nvidia-dkms-535 (--configure):\nErrors were encountered while processing:\n nvidia-dkms-535\n nvidia-driver-535\nE: Sub-process /usr/bin/dpkg returned an error code (1)\n";
+        assert_eq!(
+            listed_after(said, "Errors were encountered while processing:"),
+            ["nvidia-dkms-535", "nvidia-driver-535"]
+        );
+        let source = include_str!("system_update.rs");
+        let install = &source[source.find("fn install_command(").unwrap()..];
+        let install = &install[..install.find("\n}\n").unwrap()];
+        assert!(
+            install.contains("listed_after(&told, \"Errors were encountered while processing:\")")
+        );
+        assert!(install.contains("\"{} stopped: {}{failed}\","));
+    }
+
+    #[test]
+    fn updates_apt_held_back_are_named() {
+        let said = "Reading package lists...\nCalculating upgrade...\nThe following packages have been kept back:\n  nvidia-driver-535 libnvidia-gl-535\n  docker-ce\n0 upgraded, 0 newly installed, 0 to remove and 3 not upgraded.\n";
+        assert_eq!(
+            listed_after(said, "The following packages have been kept back:"),
+            ["nvidia-driver-535", "libnvidia-gl-535", "docker-ce"]
+        );
+        assert!(listed_after(
+            "0 upgraded\n",
+            "The following packages have been kept back:"
+        )
+        .is_empty());
+        let source = include_str!("system_update.rs");
+        let run =
+            &source[source.find("pub fn run(").unwrap()..source.find("fn last_line").unwrap()];
+        assert!(run.contains(
+            "let held = listed_after(&printed, \"The following packages have been kept back:\");"
+        ));
+        // What autoremove took away, other than old kernels, is named too.
+        let removed = "The following packages will be REMOVED:\n  linux-image-6.1.0-25-amd64* python3-pip* \n0 upgraded, 0 newly installed, 2 to remove";
+        assert_eq!(
+            listed_after(removed, "The following packages will be REMOVED:"),
+            ["linux-image-6.1.0-25-amd64*", "python3-pip*"]
+        );
+        assert!(run.contains(".filter(|name| !name.starts_with(\"linux-\"))"));
+    }
+
+    #[test]
     fn a_restart_that_could_not_be_scheduled_is_said_with_the_apps_still_down() {
         let down = Ok(words(&["jellyfin"]));
         // Scheduled: the apps start again with the computer, nothing is left to say.
@@ -1648,14 +1750,14 @@ mod tests {
             left,
             ["Whether every app runs again after the system updates is not known: docker ps: timeout"]
         );
-        // The list is taken before anything is installed.
-        let source = include_str!("system_update.rs");
-        let run = &source
-            [source.find("pub fn run(").unwrap()..source.find("fn restart_scheduled").unwrap()];
+        // The list is taken before anything is installed: in run's own body, before the
+        // snapshot (before_install) and the install.
+        let run = &source[source.find("pub fn run(").unwrap()..];
+        let run = &run[..run.find("\n}\n").unwrap()];
         let baseline = run
             .find("running_containers().map_err(|why| no_baseline(&why, next))?")
             .unwrap();
-        assert!(baseline < run.find("take_snapshot()").unwrap());
+        assert!(baseline < run.find("before_install(family, snapshot_ok)?;").unwrap());
         assert!(baseline < run.find("install_all(&commands)").unwrap());
     }
 

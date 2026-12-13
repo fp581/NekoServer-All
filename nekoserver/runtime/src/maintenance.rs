@@ -1027,9 +1027,10 @@ fn containers(name: &str, model: &mut Value) -> Result<Vec<Value>> {
         ])?;
         let ids = ids.split_whitespace().collect::<Vec<_>>();
         if ids.len() != 1 {
-            return Err(Error::new(
-                "Exactly one managed container per service required",
-            ));
+            return Err(Error::new(&format!(
+                "The app {name} ({service}) needs exactly one container, and has {}",
+                ids.len()
+            )));
         }
         let info: Value = serde_json::from_str(&docker(&["inspect", ids[0]])?)?;
         let c = &info[0];
@@ -1040,9 +1041,9 @@ fn containers(name: &str, model: &mut Value) -> Result<Vec<Value>> {
             || c["Config"]["Labels"]["com.docker.compose.service"] != *service
             || !image_id(c["Image"].as_str().unwrap_or(""))
         {
-            return Err(Error::new(
-                "Managed application is not in a healthy running baseline",
-            ));
+            return Err(Error::new(&format!(
+                "The app {name} ({service}) is not running as set up (stopped, paused, restarting or changed by hand)"
+            )));
         }
         // The running model must really use the declared persistent mounts.
         for volume in v["volumes"]
@@ -3196,7 +3197,13 @@ fn nextcloud_reached(snapshot: &Path, to: u64) -> Result<()> {
 /// needs_setup"), less the playback checks only a person can witness. Before the snapshot
 /// (`waiting` None), a connection a person has yet to finish (needs_setup) is no reason
 /// to stop, and those rows are returned; after the update, only those same rows may wait.
-fn media_ready(report: &Value, waiting: Option<&[String]>) -> Result<Vec<String>> {
+/// An app's update (`only`) is held only to that app's rows and the links to it, never to
+/// another media app's hiccup (Seerr's libraries come from Jellyfin).
+fn media_ready(
+    report: &Value,
+    waiting: Option<&[String]>,
+    only: Option<&str>,
+) -> Result<Vec<String>> {
     let manual = [
         "end_to_end_media",
         "navidrome:authenticated_playback_or_transfer",
@@ -3221,6 +3228,10 @@ fn media_ready(report: &Value, waiting: Option<&[String]>) -> Result<Vec<String>
                 || (group == "readiness"
                     && manual.contains(&key.as_str())
                     && result == "needs_setup")
+                || only.is_some_and(|app| {
+                    !key.split(':').any(|part| part == app)
+                        && !(app == "jellyfin" && key == "seerr:current_libraries")
+                })
             {
                 continue;
             }
@@ -3240,7 +3251,12 @@ fn media_ready(report: &Value, waiting: Option<&[String]>) -> Result<Vec<String>
 
 /// The media apps' connections, checked before the snapshot (`waiting` None) and after
 /// the update (`waiting`: what the first check found waiting for a person). See media_ready.
-fn integrations(cfgpath: &Path, cfg: &Value, waiting: Option<&[String]>) -> Result<Vec<String>> {
+fn integrations(
+    cfgpath: &Path,
+    cfg: &Value,
+    waiting: Option<&[String]>,
+    only: Option<&str>,
+) -> Result<Vec<String>> {
     // Its own stage, so a failure here is not reported as "while checking free space".
     common::stage("checking the connections between the media apps");
     if common::media_services(cfg).is_empty() {
@@ -3267,7 +3283,7 @@ fn integrations(cfgpath: &Path, cfg: &Value, waiting: Option<&[String]>) -> Resu
     if ![0, 2, 3].contains(&code) {
         return Err(Error::new(&format!("Live automated media connections are not ready (the media check stopped with code {code})")));
     }
-    media_ready(&load(&report)?, waiting)
+    media_ready(&load(&report)?, waiting, only)
 }
 
 fn keep_snapshots(cfg: &Value) -> u64 {
@@ -4007,7 +4023,7 @@ fn clear_night_ran_out(data: &Path) {
     let _ = fs::remove_file(data.join(NIGHT_MARKER));
 }
 /// Said when the night ended before the apps were stopped: nothing was changed.
-const NIGHT_BEFORE_STOP: &str = "Night window ended before the apps were stopped (checking every copy took the night), so no monthly snapshot was taken and nothing was updated this month. Next month the snapshot and updates go first and the check waits a month";
+const NIGHT_BEFORE_STOP: &str = "Night window ended before the apps were stopped (checking every copy took the night), so no monthly snapshot was taken and nothing was updated. The next try takes the snapshot and updates first, and the check of every copy waits for next month's run";
 /// Waits between tries of a download refused for now (a busy registry, GitHub's hourly
 /// limit, a dropped connection), in seconds.
 const PULL_WAITS: &[u64] = &[30, 90, 240];
@@ -4216,7 +4232,7 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     // The night window, except for an update you started yourself.
     let in_window = || matches!(plan, Plan::Update(c) if c.anytime) || night(cfg);
     let data_root = Path::new(string(cfg, "data_mount")?);
-    let (notes, postponed) = checks_first(cfgpath, cfg, audit, data_root)?;
+    let (mut notes, postponed) = checks_first(cfgpath, cfg, audit, data_root)?;
     // A server without apps has nothing to snapshot: its copies are checked, and the
     // monthly system updates still start.
     if audit && names_or_none(cfg)?.is_empty() {
@@ -4238,7 +4254,9 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     let data = Path::new(string(cfg, "data_mount")?);
     let media = Path::new(string(cfg, "media_mount")?);
     let names = match plan {
-        Plan::Audit => names(cfg)?,
+        Plan::Audit => apps_running(names(cfg)?, &mut notes, &|name| {
+            model(cfg, name).and_then(|mut m| containers(name, &mut m).map(drop))
+        })?,
         Plan::Update(c) => vec![c.app.clone()],
     };
     let folder = media.join(if audit { MONTHLY_FOLDER } else { UPDATE_FOLDER });
@@ -4260,10 +4278,20 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     // or an update of one of them. Immich and Nextcloud are in none, so a media app's
     // hiccup during their update never undoes it.
     let media_run = audit || common::media_services(cfg).contains(&names[0].as_str());
-    let waiting = if media_run {
-        integrations(cfgpath, cfg, None)?
+    let only = (!audit).then_some(names[0].as_str());
+    let (media_run, waiting) = if media_run {
+        match integrations(cfgpath, cfg, None, only) {
+            Ok(waiting) => (true, waiting),
+            // The monthly check updates nothing: a connection that does not work is
+            // said, every app's snapshot still taken, and it is not checked again after.
+            Err(e) if audit => {
+                notes.push(e.to_string());
+                (false, vec![])
+            }
+            Err(e) => return Err(e),
+        }
     } else {
-        vec![]
+        (false, vec![])
     };
     no_other_writers(&rows, data, media, &paths)?;
     // The new version was downloaded by the daily check, while the apps ran: the
@@ -4357,7 +4385,7 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
                 signed_in_again(data, &names[0])?;
             }
             if media_run {
-                integrations(cfgpath, cfg, Some(&waiting))?;
+                integrations(cfgpath, cfg, Some(&waiting), only)?;
             }
             mounts(cfgpath, cfg, false)
         },
@@ -4399,7 +4427,7 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     finish(data, media, notes)
 }
 /// The monthly check's first step, before anything else: every backup copy compared
-/// with its checksum (an update has no such step). When last month's night ran out
+/// with its checksum (an update has no such step). When the last try's night ran out
 /// before the apps could be stopped (checking every copy of a big library takes long),
 /// the check waits a month so the snapshot is taken this time. Returns the run's notes
 /// and whether the check was postponed.
@@ -4413,9 +4441,9 @@ fn checks_first(
         return Ok((vec![], false));
     }
     if night_ran_out(data_root) {
-        println!("Monthly check: last month's night ran out during the checksum check, so this month the snapshot goes first; the check runs next month");
+        println!("Monthly check: the last try ran out of night during the checksum check, so this try takes the snapshot first; the check runs next month");
         return Ok((
-            vec!["checksum check of every copy: postponed to next month (last month's night ran out during it)".to_string()],
+            vec!["checksum check of every copy: postponed to next month (the last try ran out of night during it)".to_string()],
             true,
         ));
     }
@@ -4552,6 +4580,27 @@ fn no_room(
             " from maintenance.minimum_free_gb"
         }
     ))
+}
+/// The apps the monthly check snapshots: those of `names` running as set up (`running`).
+/// An app that is down (stopped, or restarting again and again) is left out and named in
+/// `notes`, so it does not cost every other app its snapshot; when none runs, it fails.
+fn apps_running(
+    names: Vec<String>,
+    notes: &mut Vec<String>,
+    running: &dyn Fn(&str) -> Result<()>,
+) -> Result<Vec<String>> {
+    let (mut up, mut down) = (vec![], vec![]);
+    for name in names {
+        match running(&name) {
+            Ok(_) => up.push(name),
+            Err(e) => down.push(format!("left out of the monthly snapshot: {e}")),
+        }
+    }
+    if up.is_empty() {
+        return Err(Error::new(&down.join("; ")));
+    }
+    notes.extend(down);
+    Ok(up)
 }
 /// The apps' models as they run now, each saved in the snapshot folder (`<app>-old.json`)
 /// and checked to be healthy, with the containers to stop.
@@ -5625,6 +5674,19 @@ pub fn update_apps(a: &Args) -> Result<()> {
             Err::<backup::Outcome, _>(why)
         })
     };
+    // The security updates are their own job, which checks its own drives and waits for
+    // the lock itself: on the update night they still start while the night lasts when
+    // the apps' updates cannot run.
+    let security = || {
+        if !update_now && crate::system_update::wanted(&cfg, crate::system_update::Kind::Security) {
+            crate::system_update::start(
+                crate::system_update::Kind::Security,
+                &cfgpath,
+                &data,
+                night(&cfg),
+            );
+        }
+    };
     let ready = (|| {
         mounts(&cfgpath, &cfg, false)?;
         // "Update now" for one app (the dashboard starts nekoserver-update-now@<app>:<sig>):
@@ -5633,7 +5695,10 @@ pub fn update_apps(a: &Args) -> Result<()> {
     })();
     let only = match ready {
         Ok(only) => only,
-        Err(e) => return reported(e),
+        Err(e) => {
+            security();
+            return reported(e);
+        }
     };
     // Both the USB drive's lock and the backups' one, never one held while waiting for
     // the other (see both_locks): a weekly copy takes them in one order, the monthly run
@@ -5650,17 +5715,9 @@ pub fn update_apps(a: &Args) -> Result<()> {
         Ok(locks) => locks,
         Err(e) if update_now => return reported(e),
         // The night's wait gave up, or gave way to setup or a page's job: the Updates page
-        // says so, and the security updates (their own job, which waits for the lock
-        // itself) still start while the night lasts.
+        // says so, and the security updates still start.
         Err(e) => {
-            if crate::system_update::wanted(&cfg, crate::system_update::Kind::Security) {
-                crate::system_update::start(
-                    crate::system_update::Kind::Security,
-                    &cfgpath,
-                    &data,
-                    night(&cfg),
-                );
-            }
+            security();
             return backup::execute_with(Some(&data), "updates", &cfgpath, || {
                 crate::system_update::lock_given_up(e, "the next update night")
             });
@@ -7031,6 +7088,32 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(root);
     }
     #[test]
+    fn an_app_that_is_down_is_left_out_of_the_monthly_snapshot_and_named() {
+        let running = |name: &str| -> Result<()> {
+            match name {
+                "immich" => Err(Error::new(
+                    "The app immich (immich-machine-learning) is not running as set up",
+                )),
+                _ => Ok(()),
+            }
+        };
+        let mut notes = vec!["checksum check: passed".to_string()];
+        let names = vec!["jellyfin".to_string(), "immich".to_string()];
+        assert_eq!(
+            apps_running(names, &mut notes, &running).unwrap(),
+            ["jellyfin"]
+        );
+        assert_eq!(
+            notes[1],
+            "left out of the monthly snapshot: The app immich (immich-machine-learning) is not running as set up"
+        );
+        // With no app running there is nothing to snapshot: the check fails, naming why.
+        let mut notes = vec![];
+        let e = apps_running(vec!["immich".into()], &mut notes, &running).unwrap_err();
+        assert!(e.to_string().contains("immich (immich-machine-learning)"));
+        assert!(notes.is_empty());
+    }
+    #[test]
     fn apps_are_pinned_by_image_id_never_by_tag() {
         let root = std::env::temp_dir().join(format!("neko-pins-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -7179,6 +7262,8 @@ pub(crate) mod tests {
         ));
         assert_eq!(body.matches("integrations(cfgpath, cfg").count(), 2);
         assert_eq!(body.matches("if media_run {\n").count(), 2);
+        // The monthly check says a connection that does not work, and still snapshots.
+        assert!(body.contains("Err(e) if audit => {\n                notes.push(e.to_string());"));
     }
     #[test]
     fn a_run_put_right_at_boot_finishes_only_its_own_report() {
@@ -7269,7 +7354,11 @@ pub(crate) mod tests {
         for step in ["mounts(", "update_now_target("] {
             assert!(early.contains(step), "{step}");
         }
-        assert!(body.contains("Err(e) => return reported(e),"));
+        // On the update night the security updates still start (they check their own
+        // drives: an extra films drive away does not stop them).
+        assert!(
+            body.contains("Err(e) => {\n            security();\n            return reported(e);")
+        );
         assert!(body.contains("Err(e) if update_now => return reported(e),"));
         // The night's wait for the locks that ends is reported too, and the security
         // updates still start.
@@ -7277,8 +7366,11 @@ pub(crate) mod tests {
             .find("Err(e) if update_now => return reported(e),")
             .unwrap()..];
         let gave_up = &gave_up[..gave_up.find("\n    };\n").unwrap()];
-        assert!(gave_up.contains("crate::system_update::Kind::Security,"));
-        assert!(gave_up.contains("night(&cfg),"));
+        assert!(gave_up.contains("security();"));
+        let security = &body[body.find("let security = || {").unwrap()..];
+        let security = &security[..security.find("\n    };\n").unwrap()];
+        assert!(security.contains("if !update_now && crate::system_update::wanted("));
+        assert!(security.contains("crate::system_update::Kind::Security,"));
         assert!(gave_up.contains("lock_given_up(e, \"the next update night\")"));
         // The resume runs once the locks are held, and its failure is reported too.
         let resume = &body[body.find("if let Err(e) = resume(").unwrap()..];
@@ -8800,17 +8892,17 @@ pub(crate) mod tests {
     #[test]
     fn monthly_manual_playback_does_not_block_healthy_automation() {
         let report = json!({"services":{"navidrome":{"result":"pass"}},"integrations":{},"readiness":{"navidrome:catalogue":{"result":"pass"},"end_to_end_media":{"result":"needs_setup"},"navidrome:authenticated_playback_or_transfer":{"result":"needs_setup"}}});
-        assert!(media_ready(&report, None).unwrap().is_empty());
+        assert!(media_ready(&report, None, None).unwrap().is_empty());
     }
     #[test]
     fn a_step_only_a_person_can_finish_never_holds_the_runs_up() {
         let row = |state: &str| json!({"services":{"seerr":{"result":"pass"}},"integrations":{},"readiness":{"seerr:current_libraries":{"result":state}}});
         // Before the snapshot it waits for a person, and is named.
-        let waiting = media_ready(&row("needs_setup"), None).unwrap();
+        let waiting = media_ready(&row("needs_setup"), None, None).unwrap();
         assert_eq!(waiting, ["seerr:current_libraries: needs_setup"]);
         // After the update the same row may still wait; one that passed before may not.
-        assert!(media_ready(&row("needs_setup"), Some(&waiting)).is_ok());
-        let said = media_ready(&row("needs_setup"), Some(&[]))
+        assert!(media_ready(&row("needs_setup"), Some(&waiting), None).is_ok());
+        let said = media_ready(&row("needs_setup"), Some(&[]), None)
             .unwrap_err()
             .to_string();
         assert!(
@@ -8819,7 +8911,9 @@ pub(crate) mod tests {
         );
         // A failure blocks, and is named.
         for state in ["fail", "warning"] {
-            let said = media_ready(&row(state), None).unwrap_err().to_string();
+            let said = media_ready(&row(state), None, None)
+                .unwrap_err()
+                .to_string();
             assert!(
                 said.contains(&format!("seerr:current_libraries: {state}")),
                 "{said}"
@@ -8828,12 +8922,33 @@ pub(crate) mod tests {
         // An app's own service is never only waiting for a person.
         let service =
             json!({"services":{"seerr":{"result":"needs_setup"}},"integrations":{},"readiness":{}});
-        assert!(media_ready(&service, None).is_err());
+        assert!(media_ready(&service, None, None).is_err());
         assert!(media_ready(
             &json!({"services":{},"integrations":{},"readiness":{}}),
+            None,
             None
         )
         .is_err());
+    }
+    #[test]
+    fn a_media_apps_update_is_held_only_to_its_own_rows() {
+        let report = |seerr: &str, navidrome: &str| {
+            json!({"services":{"jellyfin":{"result":"pass"},"seerr":{"result":seerr},"navidrome":{"result":navidrome}},
+                "integrations":{},"readiness":{"seerr:current_libraries":{"result":seerr},"jellyfin:current_libraries":{"result":"pass"}}})
+        };
+        // Navidrome failing does not undo a good Jellyfin update...
+        assert!(media_ready(&report("pass", "fail"), Some(&[]), Some("jellyfin")).is_ok());
+        // ...but Seerr's libraries, which come from Jellyfin, do.
+        let said = media_ready(&report("fail", "pass"), Some(&[]), Some("jellyfin"))
+            .unwrap_err()
+            .to_string();
+        assert!(said.contains("seerr:current_libraries: fail"), "{said}");
+        assert!(!said.contains("seerr: fail"), "{said}");
+        // Navidrome's own update is held to its own row.
+        assert!(media_ready(&report("fail", "pass"), Some(&[]), Some("navidrome")).is_ok());
+        assert!(media_ready(&report("pass", "fail"), Some(&[]), Some("navidrome")).is_err());
+        // The monthly check (no one app) is held to every row.
+        assert!(media_ready(&report("pass", "fail"), None, None).is_err());
     }
     #[test]
     fn root_scope_excludes_downloads_and_includes_all_state() {
@@ -10592,6 +10707,11 @@ pub(crate) mod tests {
         assert_eq!(RETRY_ENV, "NEKOSERVER_MAINTENANCE_RETRY");
         // A night that ran out before the stop is said as it is (no snapshot either).
         assert!(NIGHT_BEFORE_STOP.contains("no monthly snapshot was taken"));
+        // The next try may be tomorrow night: neither text says it is next month.
+        assert!(NIGHT_BEFORE_STOP.contains("The next try takes the snapshot and updates first"));
+        let first = &source[source.find("fn checks_first(").unwrap()..];
+        assert!(first[..first.find("\n}\n").unwrap()]
+            .contains("(the last try ran out of night during it)"));
         assert!(run.contains("if said == NIGHT_BEFORE_STOP"));
     }
     #[test]
