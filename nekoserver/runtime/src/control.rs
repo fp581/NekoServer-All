@@ -1517,8 +1517,7 @@ fn guarded_ssd(config: &Path, cfg: &Value) -> Result<PathBuf> {
     Ok(data)
 }
 /// A request of the Media folders page (the PIN is already checked). A change needs the
-/// app SSD: the code that makes it, and the settings, are kept there. It restarts the
-/// media apps and writes into their settings, so it waits as the TMDB key does.
+/// app SSD: the code that makes it, and the settings, are kept there.
 fn media_request(service: &Arc<Service>, config: &Path, op: &str, request: &Value) -> Value {
     let cfg = common::json(config, 64000);
     if op == "app_media_change" {
@@ -1526,12 +1525,21 @@ fn media_request(service: &Arc<Service>, config: &Path, op: &str, request: &Valu
         if connected.is_err() {
             return refuse("E47", "The app SSD is not connected, so your media folders can't be changed now. Nothing was changed. Connect it (or restart the server), then try again.");
         }
-        if let Some(refused) = job_waits(apps::Change::Settings, &apps::journals()) {
+        if let Some(refused) = media_change_waits(request, &apps::journals()) {
             return refused;
         }
     }
     media_folders::answer(&service.media, op, request, &cfg)
         .unwrap_or_else(|| refuse("E42", "Request not supported"))
+}
+/// A Media folders change restarts the media apps and writes into their settings, so it
+/// waits as the TMDB key does. A look changes nothing and never waits (as in
+/// media_locations.py), or the page could not show the folders while a job is unfinished.
+fn media_change_waits(request: &Value, journals: &[&Path; 7]) -> Option<Value> {
+    if request["change"] == "look" {
+        return None;
+    }
+    job_waits(apps::Change::Settings, journals)
 }
 /// A request of the Drives page (the PIN is already checked). A job needs the app SSD:
 /// the code that runs it, and the settings, are kept there.
@@ -3201,13 +3209,19 @@ mod tests {
             .unwrap()
             .starts_with("An app update"));
         assert!(waits(6).is_some(), "a Drives change");
+        // A Media folders change restarts the media apps and tells them their folders; a
+        // look at them changes nothing, so it goes on.
+        let mut journals = [none; 7];
+        journals[0] = &journal;
+        let asked = |change: &str| media_change_waits(&json!({ "change": change }), &journals);
+        assert!(asked("add").is_some(), "a change");
+        assert!(asked("look").is_none(), "a look");
         fs::remove_file(&journal).unwrap();
-        // A Media folders change restarts the media apps and tells them their folders.
         let source = include_str!("control.rs");
         let media = &source[source.find("fn media_request(").unwrap()..];
         assert!(
             media
-                .find("job_waits(apps::Change::Settings, &apps::journals())")
+                .find("media_change_waits(request, &apps::journals())")
                 .unwrap()
                 < media.find("media_folders::answer(").unwrap()
         );

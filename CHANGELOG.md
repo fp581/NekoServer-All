@@ -75,6 +75,9 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - Nest backups say why they wait while a restore runs, and the card shows its earlier status, failure included, once the hold ends.
 - A Btrfs mirror job keeps its record when its copy cannot be followed, so the next start finishes it.
 
+#### Found by the review of round 16's own changes
+- The Media folders page shows your folders again while an app update, upgrade, drive move or Drives page job is unfinished: only a change waits for it, never a look.
+
 ## v2.0.0-rc.10
 
 Three more rounds of bug hunting through the code (rounds 12 to 14): about 95 more real problems fixed, each with a test and checked again by a second review. The upgrade from 1.2.10 is now tested for real on every change. No new features.
