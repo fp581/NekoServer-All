@@ -1750,14 +1750,14 @@ mod tests {
             left,
             ["Whether every app runs again after the system updates is not known: docker ps: timeout"]
         );
-        // The list is taken before anything is installed.
-        let source = include_str!("system_update.rs");
-        let run = &source
-            [source.find("pub fn run(").unwrap()..source.find("fn restart_scheduled").unwrap()];
+        // The list is taken before anything is installed: in run's own body, before the
+        // snapshot (before_install) and the install.
+        let run = &source[source.find("pub fn run(").unwrap()..];
+        let run = &run[..run.find("\n}\n").unwrap()];
         let baseline = run
             .find("running_containers().map_err(|why| no_baseline(&why, next))?")
             .unwrap();
-        assert!(baseline < run.find("take_snapshot()").unwrap());
+        assert!(baseline < run.find("before_install(family, snapshot_ok)?;").unwrap());
         assert!(baseline < run.find("install_all(&commands)").unwrap());
     }
 
