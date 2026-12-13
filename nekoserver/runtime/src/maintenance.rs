@@ -3229,8 +3229,12 @@ fn media_ready(
                     && manual.contains(&key.as_str())
                     && result == "needs_setup")
                 || only.is_some_and(|app| {
-                    !key.split(':').any(|part| part == app)
-                        && !(app == "jellyfin" && key == "seerr:current_libraries")
+                    // Another app's row about this one counts only while that app is
+                    // up: a Seerr that is down is Seerr's own hiccup.
+                    let owner = key.split(':').next().unwrap_or_default();
+                    let about = key.split(':').any(|part| part == app)
+                        || (app == "jellyfin" && key == "seerr:current_libraries");
+                    !about || (owner != app && report["services"][owner]["result"] != "pass")
                 })
             {
                 continue;
@@ -3267,17 +3271,16 @@ fn integrations(
     let exe = exe.to_string_lossy();
     let config = cfgpath.to_string_lossy();
     let output = report.to_string_lossy();
-    let mut args = vec![
+    // --checking waits for an hourly check at work, before the snapshot as well as after.
+    let args = [
         &*exe,
         "media-health",
         "--config",
         &*config,
         "--output",
         &*output,
+        "--checking",
     ];
-    if waiting.is_some() {
-        args.push("--checking");
-    }
     let (code, _) = common::command(&args, 900)?;
     // 2: a row failed, 3: a row needs setup; the report names them either way.
     if ![0, 2, 3].contains(&code) {
@@ -3452,12 +3455,23 @@ fn one_per_month(
     removed: &mut Vec<Value>,
 ) -> Result<Vec<String>> {
     let mut kept: Vec<String> = vec![];
-    // Newest first: the newest run of each month stays.
+    let apps =
+        |run: &str| common::json(&hdd.join(run).join("manifest.json"), 2_000_000)["apps"].clone();
+    // Newest first: the newest run of each month stays, unless it left out an app the
+    // older one holds (that app was down that night).
     for run in complete.into_iter().rev() {
         let newer_same_month = kept
             .iter()
             .find(|k| run_month(k).is_some() && run_month(k) == run_month(&run));
-        let replaced = newer_same_month.is_some_and(|newer| verify(&hdd.join(newer)).is_ok());
+        let replaced = newer_same_month.is_some_and(|newer| {
+            let holds = apps(newer);
+            verify(&hdd.join(newer)).is_ok()
+                && apps(&run)
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .all(|app| holds.as_array().is_some_and(|h| h.contains(app)))
+        });
         if replaced && !protected(&run) {
             remove_run(&hdd.join(&run))?;
             removed.push(json!({"run":run,"drive":"hdd","same_month":true}));
@@ -4254,9 +4268,20 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     let data = Path::new(string(cfg, "data_mount")?);
     let media = Path::new(string(cfg, "media_mount")?);
     let names = match plan {
-        Plan::Audit => apps_running(names(cfg)?, &mut notes, &|name| {
-            model(cfg, name).and_then(|mut m| containers(name, &mut m).map(drop))
-        })?,
+        // An app left stopped, restarting or not answering is left out, so the others
+        // still get their snapshot. Its model is written for the health check into a
+        // folder clear_work removes.
+        Plan::Audit => {
+            let check = data.join("backups/maintenance-work/health");
+            common::directory(&check, 0o700)?;
+            apps_running(names(cfg)?, &mut notes, &|name| {
+                let mut m = model(cfg, name)?;
+                containers(name, &mut m)?;
+                let file = check.join(format!("{name}.json"));
+                common::atomic_json(&file, &m)?;
+                health(&file, &format!("neko-{name}"), name, 30, false, &check)
+            })?
+        }
         Plan::Update(c) => vec![c.app.clone()],
     };
     let folder = media.join(if audit { MONTHLY_FOLDER } else { UPDATE_FOLDER });
@@ -4756,10 +4781,8 @@ fn clean_images(
     let media = Path::new(string(cfg, "media_mount")?);
     let mut older = previous_images(media, run, app);
     older.extend(recorded_images(data));
-    let mut stay = crate::updates::waiting_images(data);
-    for other in names(cfg)?.iter().filter(|n| n.as_str() != app) {
-        stay.extend(last_replaced(media, run, other));
-    }
+    let others: Vec<String> = names(cfg)?.into_iter().filter(|n| n != app).collect();
+    let stay = still_needed(data, media, run, &others);
     let waiting: Vec<String> = older.intersection(&stay).cloned().collect();
     older.retain(|id| !stay.contains(id));
     let own = own_repositories(updated, &image_tags);
@@ -5469,11 +5492,7 @@ fn no_download_room(
 /// Returns those removed. The ones still needed stay noted for a later clean-up.
 fn clean_downloads(data: &Path, media: &Path, models: &Value, names: &[String]) -> Vec<String> {
     let noted = recorded_images(data);
-    let mut stay = crate::updates::waiting_images(data);
-    for name in names {
-        stay.extend(last_replaced(media, "", name));
-    }
-    stay.extend(pinned_images(data));
+    let stay = still_needed(data, media, "", names);
     let older: std::collections::BTreeSet<String> = noted.difference(&stay).cloned().collect();
     let own = own_repositories(models, &image_tags);
     let removed = prune_images(&older, models, &json!({}), &|id| {
@@ -5486,6 +5505,21 @@ fn clean_downloads(data: &Path, media: &Path, models: &Value, names: &[String]) 
         println!("Update check: could not note the downloaded images for the next clean-up ({e})");
     }
     removed
+}
+/// The images a clean-up never removes: a version waiting to install, the way back of
+/// each of `apps` (what its last update before `run` replaced), and every pinned image.
+fn still_needed(
+    data: &Path,
+    media: &Path,
+    run: &str,
+    apps: &[String],
+) -> std::collections::BTreeSet<String> {
+    let mut stay = crate::updates::waiting_images(data);
+    for app in apps {
+        stay.extend(last_replaced(media, run, app));
+    }
+    stay.extend(pinned_images(data));
+    stay
 }
 /// Every image the apps' pins name (compose/<app>/maintenance-images.json), also those of
 /// an app switched off: setup starts it from them when it is added back.
@@ -7115,6 +7149,11 @@ pub(crate) mod tests {
         let e = apps_running(vec!["immich".into()], &mut notes, &running).unwrap_err();
         assert!(e.to_string().contains("immich (immich-machine-learning)"));
         assert!(notes.is_empty());
+        // An app whose containers run but which does not answer is left out too.
+        let source = include_str!("maintenance.rs");
+        let audit = &source[source.find("Plan::Audit => {").unwrap()..];
+        let audit = &audit[..audit.find("Plan::Update(c)").unwrap()];
+        assert!(audit.contains("health(&file, &format!(\"neko-{name}\"), name, 30, false, &check)"));
     }
     #[test]
     fn apps_are_pinned_by_image_id_never_by_tag() {
@@ -7474,11 +7513,13 @@ pub(crate) mod tests {
         fs::create_dir_all(root.join("compose/lidarr")).unwrap();
         let pins = json!({"services": {"lidarr": {"image": pinned}}});
         common::atomic_json(&root.join("compose/lidarr/maintenance-images.json"), &pins).unwrap();
-        assert_eq!(pinned_images(&root), [pinned].into());
-        let clean = &source[source.find("fn clean_downloads(").unwrap()..];
-        assert!(
-            clean[..clean.find("let older").unwrap()].contains("stay.extend(pinned_images(data));")
-        );
+        assert_eq!(pinned_images(&root), [pinned.clone()].into());
+        // Both clean-ups, the daily check's and an update's, keep it.
+        assert!(still_needed(&root, &root.join("hdd"), "", &[]).contains(&pinned));
+        for clean in ["fn clean_downloads(", "fn clean_images("] {
+            let clean = &source[source.find(clean).unwrap()..];
+            assert!(clean[..clean.find("let own").unwrap()].contains("still_needed(data, media,"));
+        }
         let _ = fs::remove_dir_all(root);
         // An update's clean-up keeps noting the images still waiting, for that clean-up.
         let clean = &source[source.find("fn clean_images(").unwrap()..];
@@ -7561,8 +7602,7 @@ pub(crate) mod tests {
         let source = include_str!("maintenance.rs");
         let commit = &source[source.find("fn clean_images(").unwrap()..];
         let commit = &commit[..commit.find("let own = ").unwrap()];
-        assert!(commit.contains("crate::updates::waiting_images(data)"));
-        assert!(commit.contains("last_replaced(media, run, other)"));
+        assert!(commit.contains("still_needed(data, media, run, &others)"));
         let _ = fs::remove_dir_all(root);
     }
     #[test]
@@ -8614,6 +8654,24 @@ pub(crate) mod tests {
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
+    fn an_older_run_of_the_month_stays_while_the_newer_one_left_an_app_out() {
+        let root = scratch("partial-month");
+        let day = |d: i64| format!("{}-1", (1_764_547_200 + d * 86_400) * 1_000_000);
+        for (d, apps) in [(1, json!(["immich", "jellyfin"])), (2, json!(["jellyfin"]))] {
+            snapshot(&root, "hdd", &day(d), true);
+            let path = root
+                .join("hdd/backups/monthly")
+                .join(day(d))
+                .join("manifest.json");
+            let mut manifest = common::json(&path, 2_000_000);
+            manifest["apps"] = apps;
+            common::atomic_json(&path, &manifest).unwrap();
+        }
+        prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None).unwrap();
+        assert_eq!(runs(&root, "hdd"), [day(1), day(2)]);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
     fn an_older_run_of_the_month_stays_while_the_newer_one_is_damaged() {
         let root = scratch("damaged-month");
         let day = |d: i64| format!("{}-1", (1_764_547_200 + d * 86_400) * 1_000_000);
@@ -8934,19 +8992,33 @@ pub(crate) mod tests {
         .is_err());
     }
     #[test]
+    fn every_maintenance_media_check_waits_for_the_hourly_one() {
+        let source = include_str!("maintenance.rs");
+        let body = &source[source.find("fn integrations(").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        assert!(body.contains("\"--checking\",\n    ];"));
+        assert!(!body.contains("if waiting"));
+    }
+    #[test]
     fn a_media_apps_update_is_held_only_to_its_own_rows() {
-        let report = |seerr: &str, navidrome: &str| {
+        let full = |seerr: &str, libraries: &str, navidrome: &str| {
             json!({"services":{"jellyfin":{"result":"pass"},"seerr":{"result":seerr},"navidrome":{"result":navidrome}},
-                "integrations":{},"readiness":{"seerr:current_libraries":{"result":seerr},"jellyfin:current_libraries":{"result":"pass"}}})
+                "integrations":{},"readiness":{"seerr:current_libraries":{"result":libraries},"seerr:provider:sonarr":{"result":libraries},"jellyfin:current_libraries":{"result":"pass"}}})
         };
+        let report = |seerr: &str, navidrome: &str| full(seerr, seerr, navidrome);
         // Navidrome failing does not undo a good Jellyfin update...
         assert!(media_ready(&report("pass", "fail"), Some(&[]), Some("jellyfin")).is_ok());
-        // ...but Seerr's libraries, which come from Jellyfin, do.
-        let said = media_ready(&report("fail", "pass"), Some(&[]), Some("jellyfin"))
+        // ...but Seerr's libraries, which come from Jellyfin, do while Seerr is up.
+        let said = media_ready(&full("pass", "fail", "pass"), Some(&[]), Some("jellyfin"))
             .unwrap_err()
             .to_string();
         assert!(said.contains("seerr:current_libraries: fail"), "{said}");
-        assert!(!said.contains("seerr: fail"), "{said}");
+        assert!(!said.contains("seerr: "), "{said}");
+        // A Seerr that is down holds back neither Jellyfin nor Sonarr.
+        for app in ["jellyfin", "sonarr"] {
+            assert!(media_ready(&report("fail", "pass"), None, Some(app)).is_ok());
+        }
+        assert!(media_ready(&full("pass", "fail", "pass"), None, Some("sonarr")).is_err());
         // Navidrome's own update is held to its own row.
         assert!(media_ready(&report("fail", "pass"), Some(&[]), Some("navidrome")).is_ok());
         assert!(media_ready(&report("pass", "fail"), Some(&[]), Some("navidrome")).is_err());

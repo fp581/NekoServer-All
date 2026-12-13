@@ -167,7 +167,7 @@ pub fn plan(family: &str, rolling: bool, kind: Kind, security: &[String], snapsh
         // the ones nothing needs any more are removed after (apt keeps the running kernel
         // and the newest), or /boot fills up and later kernel updates fail. autoremove
         // also removes any other package apt brought in for one that no longer needs it:
-        // the night names those (run).
+        // the night's log names those (run).
         ("debian", Kind::All) => vec![
             apt(&["upgrade", "--with-new-pkgs"]),
             apt(&["autoremove", "--purge"]),
@@ -261,7 +261,12 @@ pub(crate) fn startable_snapshots() -> bool {
     snapper && (menu_service || boot_menu.iter().any(|p| Path::new(p).exists()))
 }
 
-/// The snapshot taken before the update, by its number.
+/// The description of NekoServer's own snapshots of the system disk.
+const SNAPSHOT_NAME: &str = "NekoServer: before the monthly system update";
+
+/// The snapshot taken before the update, by its number. NekoServer's older ones go but
+/// the one before it: snapper removes them only through its clean-up timer, which Arch
+/// leaves off, and each one keeps every file deleted since on the system disk.
 fn take_snapshot() -> Result<String> {
     let (code, said) = common::command(
         &[
@@ -275,7 +280,7 @@ fn take_snapshot() -> Result<String> {
             "number",
             "--print-number",
             "--description",
-            "NekoServer: before the monthly system update",
+            SNAPSHOT_NAME,
         ],
         600,
     )?;
@@ -285,7 +290,37 @@ fn take_snapshot() -> Result<String> {
             said.trim()
         )));
     }
+    let (_, listed) = common::probe(
+        &[
+            "snapper",
+            "-c",
+            "root",
+            "list",
+            "--columns",
+            "number,description",
+        ],
+        60,
+    );
+    let own = own_snapshots(&listed);
+    if own.len() > 2 {
+        let mut delete = vec!["snapper", "-c", "root", "delete"];
+        delete.extend(own[..own.len() - 2].iter().map(String::as_str));
+        if common::probe(&delete, 600).0 != 0 {
+            println!("System updates: NekoServer's older snapshots of the system disk could not be removed (sudo snapper list shows them)");
+        }
+    }
     Ok(said.trim().to_string())
+}
+
+/// The numbers of NekoServer's own snapshots in snapper's list ("number | description"
+/// rows, split by "│" instead under a UTF-8 language setting), oldest first.
+fn own_snapshots(listed: &str) -> Vec<String> {
+    listed
+        .lines()
+        .filter_map(|line| line.split_once(['|', '│']))
+        .filter(|(_, description)| description.trim() == SNAPSHOT_NAME)
+        .map(|(number, _)| number.trim().to_string())
+        .collect()
 }
 
 /// The containers running now, by name; or why Docker did not say (never "none"). One
@@ -385,8 +420,9 @@ pub fn run(a: &Args) -> Result<()> {
     let data = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))?;
     let media = common::mount_path(cfg["media_mount"].as_str().unwrap_or(""))?;
     // The drives first: with the apps drive away its folder is a plain one on the system
-    // disk, and the report (and the lock) would be written there. An extra drive away or
-    // failing (films on a USB drive) does not hold them back: they never read it.
+    // disk, and the report (and the lock) would be written there. An extra drive away,
+    // failing or read-only (films or the backups on a USB drive) does not hold them back:
+    // they never use it.
     backup::reads_only(&[]);
     backup::guard(&cfgpath, &data, &media)?;
     let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
@@ -499,15 +535,8 @@ pub fn run(a: &Args) -> Result<()> {
         // An install that stopped part-way is never finished by a restart: what stopped it
         // is put right first.
         let restart_now = restart && stopped.is_none();
-        // The weekly USB copy needs the jobs' lock for its Nextcloud and settings steps:
-        // let go while the restart waits for it, and taken again (at once, or no restart).
-        // A Family Nest job never takes it: kept, so the backups waiting behind these
-        // updates do not take it meanwhile.
         if restart_now && backup_elsewhere(&nest) {
-            if common::operation_elsewhere(Path::new(crate::backup::USB_LOCK)) {
-                drop(lock.take());
-            }
-            wait_for_backups(&nest);
+            wait_for_backups(&nest, &mut lock);
             if lock.is_none() {
                 lock = crate::maintenance::job_lock_within(&data, std::time::Duration::ZERO).ok();
             }
@@ -575,18 +604,34 @@ pub fn run(a: &Args) -> Result<()> {
         left.extend(failed_step.map(|line| format!("A step after the install failed ({line}): if it wrote the boot files, the computer might not start again. Look at what the package tool said (a full /boot is the usual cause) and put it right")));
         // apt-get update still ends with 0 then, and the updates from there wait.
         left.extend(not_fetched.map(|line| format!("Some package lists could not be downloaded ({line}), so the newest updates from there were not installed; they wait for {next}")));
-        // apt never installs an update that takes another package away (the System tab
-        // still lists it): named, so it is installed by hand.
-        let held = listed_after(&printed, "The following packages have been kept back:");
-        // autoremove's packages other than old kernels: a person may use one of them.
-        let removed: Vec<String> =
-            listed_after(&printed, "The following packages will be REMOVED:")
-                .into_iter()
-                .map(|name| name.trim_end_matches('*').to_string())
-                .filter(|name| !name.starts_with("linux-"))
-                .collect();
-        left.extend((!removed.is_empty()).then(|| format!("Removed with their settings, as no package needs them any more: {}. Put back one you use with  sudo apt install <name>", removed.join(", "))));
-        left.extend((!held.is_empty()).then(|| format!("Held back by apt, as installing them takes another package away: {}. Install them yourself when you are there (sudo apt full-upgrade shows what it takes away first)", held.join(", "))));
+        // An update the package tool left out turns the night partial only when a person
+        // must choose to install it: apt's kept-back ones that a full upgrade installs (it
+        // takes another package away) and the ones dnf skipped (a conflict, or a package
+        // they need is missing). Updates kept back as set (Ubuntu's phased ones, a held
+        // or locked package, another vendor's) and what autoremove took away are only
+        // noted in the log.
+        let kept = listed_after(&printed, "The following packages have been kept back:");
+        let full_upgrade = if kept.is_empty() {
+            String::new()
+        } else {
+            common::probe(&["apt-get", "-s", "full-upgrade"], 300).1
+        };
+        let choose = installed_by(&full_upgrade, &kept);
+        let skipped = dnf_skipped(&printed);
+        let mut noted: Vec<String> = kept.into_iter().filter(|n| !choose.contains(n)).collect();
+        noted.extend(listed_after(&printed, "will NOT be installed:"));
+        if !noted.is_empty() {
+            println!("System updates: kept back as set (phased, held, locked or another vendor's), nothing to do: {}", noted.join(", "));
+        }
+        let removed = listed_after(&printed, "The following packages will be REMOVED:");
+        if !removed.is_empty() {
+            println!(
+                "System updates: removed, as no package needs them any more: {}",
+                removed.join(", ")
+            );
+        }
+        left.extend((!choose.is_empty()).then(|| format!("Held back by apt, as installing them takes another package away: {}. Install them yourself when you are there (sudo apt full-upgrade shows what it takes away first)", choose.join(", "))));
+        left.extend((!skipped.is_empty()).then(|| format!("Not installed by dnf, as they conflict with another package or one they need is missing: {}. Install them yourself when you are there (sudo dnf upgrade --allowerasing shows what it takes away first)", skipped.join(", "))));
         Ok(backup::Outcome {
             partial: (!left.is_empty()).then(|| json!(left)),
         })
@@ -751,10 +796,17 @@ fn stopped_part_way(
 }
 
 /// Waits up to NEST_WAIT for a Family Nest backup or restore, or a weekly USB copy, at
-/// work to finish.
-fn wait_for_backups(nest: &Value) {
+/// work to finish. The weekly USB copy needs the jobs' `lock` for its Nextcloud and
+/// settings steps: it is let go as soon as the copy is seen at work, also when the copy
+/// starts during the wait, and the caller takes it again (at once, or no restart). A
+/// Family Nest job never takes it: kept then, so the backups waiting behind these updates
+/// do not take it meanwhile.
+fn wait_for_backups(nest: &Value, lock: &mut Option<std::fs::File>) {
     let waited = std::time::Instant::now();
     while backup_elsewhere(nest) && waited.elapsed() < NEST_WAIT {
+        if common::operation_elsewhere(Path::new(crate::backup::USB_LOCK)) {
+            drop(lock.take());
+        }
         common::stage(
             "waiting for a Family Nest job or the weekly USB copy to finish before the restart",
         );
@@ -1009,15 +1061,45 @@ fn last_line(said: &str) -> String {
         .to_string()
 }
 
-/// The package names apt or dpkg lists on the indented lines after `heading`, a line of
-/// its own ("The following packages have been kept back:", say).
+/// The package names apt, dpkg or zypper lists on the indented lines after the line that
+/// ends with `heading` ("The following packages have been kept back:", say).
 fn listed_after(said: &str, heading: &str) -> Vec<String> {
     said.lines()
-        .skip_while(|line| line.trim() != heading)
+        .skip_while(|line| !line.trim().ends_with(heading))
         .skip(1)
         .take_while(|line| line.starts_with(' '))
         .flat_map(str::split_whitespace)
         .map(str::to_string)
+        .collect()
+}
+
+/// Those of `kept` that apt's dry run of a full upgrade (`dry_run`) installs ("Inst <name>").
+fn installed_by(dry_run: &str, kept: &[String]) -> Vec<String> {
+    let installs: Vec<&str> = dry_run
+        .lines()
+        .filter_map(|line| line.strip_prefix("Inst "))
+        .filter_map(|rest| rest.split_whitespace().next())
+        .collect();
+    kept.iter()
+        .filter(|name| installs.contains(&name.as_str()))
+        .cloned()
+        .collect()
+}
+
+/// The packages dnf skipped: the first column of its "Skipping packages with conflicts:"
+/// and "Skipping packages with broken dependencies:" tables.
+fn dnf_skipped(said: &str) -> Vec<String> {
+    ["with conflicts:", "with broken dependencies:"]
+        .iter()
+        .flat_map(|heading| {
+            said.lines()
+                .skip_while(move |line| line.trim() != format!("Skipping packages {heading}"))
+                .skip(1)
+                .skip_while(|line| line.starts_with('('))
+                .take_while(|line| line.starts_with(' '))
+                .filter_map(|line| line.split_whitespace().next())
+                .map(str::to_string)
+        })
         .collect()
 }
 
@@ -1390,10 +1472,12 @@ mod tests {
         // The weekly USB copy waited for needs the lock itself: let go during that wait, and
         // with it not taken again at once, no restart.
         // A Family Nest job does not need it: kept then.
-        let wait = body.find("wait_for_backups(&nest);").unwrap();
-        assert!(body[..wait].ends_with(
-            "if common::operation_elsewhere(Path::new(crate::backup::USB_LOCK)) {\n                drop(lock.take());\n            }\n            "
-        ));
+        let wait = body.find("wait_for_backups(&nest, &mut lock);").unwrap();
+        let waits = &source[source.find("fn wait_for_backups(").unwrap()..];
+        let pass = &waits[waits.find("while backup_elsewhere(nest)").unwrap()..];
+        assert!(
+            pass.find("drop(lock.take());").unwrap() < pass.find("std::thread::sleep").unwrap()
+        );
         assert!(body[wait..].contains("if lock.is_none() {\n                lock = crate::maintenance::job_lock_within(&data, std::time::Duration::ZERO).ok();"));
         assert!(body[wait..].contains("&& lock.is_some()"));
         assert!(body.trim_end().ends_with("result"));
@@ -1670,6 +1754,16 @@ mod tests {
     }
 
     #[test]
+    fn only_the_newest_two_own_snapshots_are_kept() {
+        let listed = " # | Description\n---+--------------------------------------------\n 0 | current\n 4 | NekoServer: before the monthly system update\n 5 | pre\n 9 │ NekoServer: before the monthly system update\n12 │ NekoServer: before the monthly system update\n";
+        assert_eq!(own_snapshots(listed), ["4", "9", "12"]);
+        let source = include_str!("system_update.rs");
+        let take = &source[source.find("fn take_snapshot(").unwrap()..];
+        let take = &take[..take.find("\n}\n").unwrap()];
+        assert!(take.contains("delete.extend(own[..own.len() - 2]"));
+    }
+
+    #[test]
     fn updates_apt_held_back_are_named() {
         let said = "Reading package lists...\nCalculating upgrade...\nThe following packages have been kept back:\n  nvidia-driver-535 libnvidia-gl-535\n  docker-ce\n0 upgraded, 0 newly installed, 0 to remove and 3 not upgraded.\n";
         assert_eq!(
@@ -1681,19 +1775,21 @@ mod tests {
             "The following packages have been kept back:"
         )
         .is_empty());
-        let source = include_str!("system_update.rs");
-        let run =
-            &source[source.find("pub fn run(").unwrap()..source.find("fn last_line").unwrap()];
-        assert!(run.contains(
-            "let held = listed_after(&printed, \"The following packages have been kept back:\");"
-        ));
-        // What autoremove took away, other than old kernels, is named too.
-        let removed = "The following packages will be REMOVED:\n  linux-image-6.1.0-25-amd64* python3-pip* \n0 upgraded, 0 newly installed, 2 to remove";
+        // Only those a full upgrade installs need a person: a phased or held one does not.
+        let kept = listed_after(said, "The following packages have been kept back:");
+        let dry_run = "Inst libnvidia-gl-535 [535.1] (535.2 Ubuntu:22.04/jammy-updates [amd64])\nRemv nvidia-dkms-525 [525.1]\nConf libnvidia-gl-535 (535.2)\n";
+        assert_eq!(installed_by(dry_run, &kept), ["libnvidia-gl-535"]);
+        assert!(installed_by("", &kept).is_empty());
+        // zypper's list of updates it leaves out (locks, another vendor's).
+        let zypper = "The following 2 package updates will NOT be installed:\n  ffmpeg-6 vlc\n\n";
         assert_eq!(
-            listed_after(removed, "The following packages will be REMOVED:"),
-            ["linux-image-6.1.0-25-amd64*", "python3-pip*"]
+            listed_after(zypper, "will NOT be installed:"),
+            ["ffmpeg-6", "vlc"]
         );
-        assert!(run.contains(".filter(|name| !name.starts_with(\"linux-\"))"));
+        // dnf's skipped packages, below its hint line.
+        let dnf = "Upgrading:\n kernel x86_64 6.11 updates 1 M\nSkipping packages with conflicts:\n(add '--best --allowerasing' to command line to force their upgrade):\n ffmpeg-libs  x86_64  7.0-1  rpmfusion-free  9 M\nSkipping packages with broken dependencies:\n akmod-nvidia x86_64 565-1 rpmfusion-nonfree 40 k\n\nTransaction Summary\n";
+        assert_eq!(dnf_skipped(dnf), ["ffmpeg-libs", "akmod-nvidia"]);
+        assert!(dnf_skipped("Upgrading:\n kernel x86_64 6.11 updates 1 M\n").is_empty());
     }
 
     #[test]

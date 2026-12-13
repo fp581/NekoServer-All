@@ -796,8 +796,8 @@ fn own_data_mounted(app: &str, mounts: &[Value], expected: &Path) -> bool {
         Path::new(text(&m["Source"])) == expected && m["Destination"] == target && m["RW"] == true
     })
 }
-/// `checking`: a monthly update is checking the apps before it commits, with the
-/// library mounts of the apps that import, move or delete media made read-only.
+/// `checking`: a maintenance run is checking the apps; before it commits, the library
+/// mounts of the apps that import, move or delete media may be read-only.
 /// `music`: the drive that holds the music library and its downloads (setup's choice).
 fn inspect(app: &str, data: &Path, media: &Path, music: &Path, checking: bool) -> Result<Value> {
     let filter = format!("label=com.docker.compose.project=neko-{app}");
@@ -1009,9 +1009,9 @@ pub fn run(a: &Args) -> Result<()> {
             "Media report must use its fixed private destination",
         ));
     }
-    // An update's own check (before it is committed) waits for an hourly check at work
-    // to end: failing at once would undo a good update. The hourly check itself simply
-    // skips its hour.
+    // A maintenance run's check (before its snapshot and before it commits) waits for
+    // an hourly check at work to end: failing at once would refuse or undo a good
+    // update. The hourly check itself simply skips its hour.
     let lock = Path::new("/run/nekoserver-media-health.lock");
     let _lock = if a.flag("checking") {
         common::lock_wait(lock, std::time::Duration::from_secs(10 * 60))?

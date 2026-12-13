@@ -429,7 +429,7 @@ fn written(name: &str, files: &[Value], root: &Path, left_out: &[String]) -> Str
 }
 pub fn run(a: &Args) -> Result<()> {
     // This PC's own settings: of the Extra drives, only the one the backups are on stops it.
-    backup::reads_only(&[]);
+    backup::reads_only(&["backups"]);
     let job = backup::recorded(a, "host", backup::open_job(a, 128000))?;
     let selected = sources(&job.cfg, &job.media)?;
     let _lock = common::lock(Path::new(LOCK))?;
