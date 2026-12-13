@@ -439,20 +439,37 @@ class CopyTests(unittest.TestCase):
             self.assertIn('Your own folder /mnt/tank/music was not copied: ', ctx.logs[-1])
             self.assertIn('Setup tries again at its next run.', ctx.logs[-1])
 
-    def test_a_copy_that_left_files_out_stays_on_the_list(self):
-        """Files still being written, or with names that cannot be used, were left out: the
-        folder is not done, and the page shows why (media_locations.copy_waiting)."""
-        wanted = [{'holds': 'movies', 'path': '/mnt/tank/films'}]
-        for left_out in ({'still_downloading': 1}, {'skipped_names': 2}):
-            ctx = context(**{existing_page.COPIES: list(wanted)})
-            row = {'status': 'copied', 'copied': 10, 'reason': '1 file was still being downloaded', **left_out}
-            with (
-                mock.patch.object(existing_media, 'copy_preview', return_value=dict(self.SHOWN)),
-                mock.patch.object(existing_media, 'copy_now', return_value=row),
-            ):
-                self.assertEqual(existing_page.copy(ctx), wanted)
-            self.assertIn('/mnt/tank/films was not copied whole: 1 file was still being downloaded', ctx.logs[-1])
-            self.assertFalse(any(line.startswith('Copied into the library') for line in ctx.logs))
+    def test_a_copy_that_left_files_out_leaves_the_list_and_says_them(self):
+        """Files with names that cannot be used, or an old ".part" file, may never become
+        copyable: the folder leaves the list, so no later change copies it again and fails,
+        and the Media folders page shows the files left out as a next step. Another folder
+        that was not copied still fails the step with its own reason."""
+        import media_locations
+
+        films = {'holds': 'movies', 'path': '/mnt/tank/films'}
+        music = {'holds': 'music', 'path': '/mnt/tank/music'}
+        rows = {
+            '/mnt/tank/films': {
+                'status': 'copied',
+                'copied': 10,
+                'reason': '2 files were left out',
+                'skipped_names': 2,
+            },
+            '/mnt/tank/music': {'status': 'needs_setup', 'reason': 'Source folder not found: connect the drive'},
+        }
+        out = {'next': [], 'failed': [], 'log': []}
+        ctx = SimpleNamespace(config={existing_page.COPIES: [films, music]}, log=out['log'].append)
+        with (
+            mock.patch.object(existing_media, 'copy_preview', return_value=dict(self.SHOWN)),
+            mock.patch.object(existing_media, 'copy_now', side_effect=lambda c, k, path, **_: rows[path]),
+        ):
+            media_locations.copy_waiting(ctx, {'copy': existing_page.copy}, out)
+        self.assertEqual(ctx.config[existing_page.COPIES], [music])
+        self.assertEqual(out['failed'], ['copy'])
+        self.assertIn('/mnt/tank/music was not copied: Source folder not found', out['next'][-1])
+        self.assertEqual(
+            out['next'][0], f'{existing_page.LEFT_OUT}: 10 files from /mnt/tank/films (2 files were left out)'
+        )
 
 
 class MusicTests(unittest.TestCase):
