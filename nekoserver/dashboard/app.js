@@ -3135,7 +3135,9 @@ function nestBusy(a = NEST.answer) {
     object(c.check).running === true ||
     object(c.restore).state === 'running' ||
     object(c.kit_result).state === 'running' ||
-    nestAskingForPoints(object(c.snapshots));
+    nestAskingForPoints(object(c.snapshots)) ||
+    // A look inside a restore point may take its job's ten minutes over a slow relay.
+    (object(c.browse).running === true && nowSeconds() - object(c.browse).at < 900);
   return (
     Date.now() < NEST.followUntil ||
     [a?.client, ...list(a?.more_nests)].some(c => working(object(c))) ||

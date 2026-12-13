@@ -289,6 +289,13 @@ class EachNestTests(unittest.TestCase):
             ('nestBusy', {'client': {}, 'more_nests': [{'id': 'n2', 'status': {'state': 'completed'}}]}),
         )
         self.assertEqual((busy, idle), (True, False))
+        # A look inside a restore point is followed until its answer comes, for a quarter
+        # of an hour at most.
+        looking, given_up = page(
+            ('nestBusy', {'client': {'browse': {'running': True, 'at': time.time() - 120}}}),
+            ('nestBusy', {'client': {'browse': {'running': True, 'at': time.time() - 1000}}}),
+        )
+        self.assertEqual((looking, given_up), (True, False))
 
     def test_a_save_pressed_right_after_typing_is_not_lost_to_a_redraw(self):
         # Drawn again only once the pointer is let go, after Save's click.
