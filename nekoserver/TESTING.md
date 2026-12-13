@@ -39,7 +39,9 @@ person's Nextcloud files or Immich's photos coming back (neither is in the night
 the weekly USB copy and Immich's own snapshots hold them, and a runner has no USB drive), a
 restored app started and used, Nextcloud brought back in place on a new SSD, Nextcloud's
 password files sealed for a backup key (setup at a terminal makes none, so they stay in
-`data.tar`), an upgrade with
+`data.tar`), setup finding the Immich and Nextcloud releases itself when GitHub's limit for
+the runner's shared address is nearly used up (the lab then pins the releases setup would
+find, looked up with the job's token), an upgrade with
 these apps, or the gateways, Tailscale and Samba (not in its steps). Before a commit is handed in, CI's steps are run
 locally with CI's own versions (ruff 0.16.8, the pinned Rust). Everything here simulates the
 hardware. It holds the unit suites, the golden-file tests (the setup window and dashboard

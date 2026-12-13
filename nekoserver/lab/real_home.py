@@ -8,7 +8,9 @@ there:
 
   python3 lab/real_home.py config        the settings: Photos (Immich), Personal files
                                          (Nextcloud) and Music (Navidrome, without finding
-                                         and downloading), both parts on the system disk
+                                         and downloading), both parts on the system disk;
+                                         the releases pinned when GitHub's limit for the
+                                         runner's address is nearly used up (pin_releases)
   sudo python3 lab/real_home.py check    what must be true after setup
   sudo python3 lab/real_home.py backup   the nightly app backup and a restore of it
 
@@ -34,6 +36,7 @@ one failed."""
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import secrets
 import sqlite3
@@ -41,6 +44,7 @@ import subprocess
 import sys
 import time
 import urllib.parse
+import urllib.request
 
 import real_setup
 from real_setup import HERE, SETTINGS, check
@@ -60,6 +64,11 @@ APPS = {
 }
 APP_SNAPSHOTS = 'backups/media-applications'  # on the HDD (APP-BACKUPS.md)
 RESTORED = 'restored'  # beside them, where the recovery menu restores into
+# Setup asks GitHub's API, without signing in, for the current Immich and Nextcloud
+# releases. GitHub allows an address 60 such requests an hour, and a runner's address is
+# shared with other jobs: with fewer left than this, the lab asks with the job's token.
+GITHUB_API = 'https://api.github.com'
+FEW_LEFT = 10
 
 
 def write_config():
@@ -74,8 +83,47 @@ def write_config():
     # In the order a full setup takes them (Immich and Nextcloud before the accounts
     # step), then those a full setup runs only for another step (the music backup).
     config['profiles']['media'] = [s for s in full if s in wanted] + [s for s in wanted if s not in full]
+    pin_releases(config)
     SETTINGS.write_text(json.dumps(config, indent=2) + '\n')
     print('Groups:', json.dumps(GROUPS), '; steps:', ', '.join(config['profiles']['media']))
+
+
+def anonymous_requests_left():
+    """How many more requests GitHub's API takes from this address without a sign-in this
+    hour (asking does not count as one); 0 when it cannot be told."""
+    try:
+        with urllib.request.urlopen(GITHUB_API + '/rate_limit', timeout=30) as said:
+            return json.loads(said.read())['resources']['core']['remaining']
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0
+
+
+def with_token(request, timeout):
+    """urlopen signed in with the job's token (GH_TOKEN), as setup's fetch calls it."""
+    request.add_header('Authorization', 'Bearer ' + os.environ['GH_TOKEN'])
+    return urllib.request.urlopen(request, timeout=timeout)
+
+
+def pin_releases(config):
+    """With GitHub's anonymous limit for this address nearly used up (by other jobs on it),
+    the releases setup would find, found here with the job's token by setup's own
+    functions and written in as a person may pin them ("immich_version" under "photos",
+    "image" under "nextcloud"). Otherwise setup finds them itself, as on a person's PC."""
+    left = anonymous_requests_left()
+    if left >= FEW_LEFT or not os.environ.get('GH_TOKEN'):
+        print(f'GitHub takes {left} more requests from this address this hour: setup finds the releases itself')
+        return
+    sys.path.insert(0, str(HERE))
+    from modules import nextcloud, photos
+    from neko_common import fetch
+
+    config['photos']['immich_version'] = photos.resolve_immich_version('auto', with_token)
+    latest = fetch(GITHUB_API + '/repos/nextcloud/server/releases/latest', 'Nextcloud', 200000, 30, with_token)
+    config['nextcloud']['image'] = nextcloud.image_for_release(json.loads(latest))
+    print(
+        f'GitHub takes only {left} more requests from this address this hour: Immich '
+        f"{config['photos']['immich_version']} and {config['nextcloud']['image']} pinned, as setup would find them"
+    )
 
 
 def settings():
