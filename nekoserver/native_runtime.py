@@ -353,7 +353,8 @@ UPGRADE_JOURNAL = RECOVERY['upgrade'][0]
 
 def upgrade_needs(journal=UPGRADE_JOURNAL):
     """The release folder names an upgrade at work (or cut off) still needs: the release
-    it would put back (its way back). An unreadable record keeps every release, as it
+    it would put back (its way back), and the one it upgrades to, whose upgrade.py runs a
+    way back resumed after a power cut. An unreadable record keeps every release, as it
     can't say which one is needed."""
     try:
         saved = json.loads(Path(journal).read_text())
@@ -366,8 +367,7 @@ def upgrade_needs(journal=UPGRADE_JOURNAL):
     # The record's 'project' is the folder the new release's setup runs from (its
     # download's nekoserver/ folder), never a release folder here: nothing to protect.
     names = {Path(str(saved.get('previous') or '')).name}
-    if saved.get('from'):
-        names.add('v' + str(saved['from']).lstrip('v'))
+    names |= {'v' + str(saved[key]).lstrip('v') for key in ('from', 'to') if saved.get(key)}
     return {n for n in names if n}
 
 
