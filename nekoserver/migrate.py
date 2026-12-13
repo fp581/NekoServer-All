@@ -280,10 +280,11 @@ def nothing_at_work(lock=SETUP_LOCK, recovery=None):
     )
 
 
-def unfinished_job():
+def unfinished_job(apps=None):
     """The words of an app update, upgrade, drive move or Drives page change at work or left
     unfinished, or None: the jobs a change that writes into the apps, or moves a drive, waits
-    for (the runtime's apps::waits_for, row Settings)."""
+    for (the runtime's apps::waits_for, row Settings). `apps`: the apps the change writes
+    into; an update of none of them is not waited for (its undo puts back nothing of theirs)."""
     import storage_jobs
 
     for path, what in (
@@ -295,9 +296,21 @@ def unfinished_job():
             'A change on the Drives page is not finished yet (restart the computer)',
         ),
     ):
-        if Path(path).exists():
+        if Path(path).exists() and not (path == MAINTENANCE_JOURNAL and updates_none_of(path, apps)):
             return what
     return None
+
+
+def updates_none_of(journal, apps):
+    """Whether the app update's journal names the apps it stopped and snapshotted ("models"),
+    none of them one of `apps` (the runtime's apps::updates_none_of)."""
+    if apps is None:
+        return False
+    try:
+        models = json.loads(Path(journal).read_text()).get('models')
+    except (OSError, ValueError, AttributeError):
+        return False
+    return isinstance(models, dict) and bool(models) and not set(models) & set(apps)
 
 
 def recovery_lock(config):
