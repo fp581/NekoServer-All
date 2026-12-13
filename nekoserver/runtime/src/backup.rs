@@ -11101,6 +11101,10 @@ mod tests {
                 include_str!("host_snapshot.rs").to_string(),
                 "backup::reads_only(&[]);",
             ),
+            (
+                include_str!("system_update.rs").to_string(),
+                "backup::reads_only(&[]);\n    backup::guard(&cfgpath, &data, &media)?;",
+            ),
         ] {
             assert!(job.contains(needs), "{needs}");
         }

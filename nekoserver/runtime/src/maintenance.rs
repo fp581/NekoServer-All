@@ -5669,6 +5669,19 @@ pub fn update_apps(a: &Args) -> Result<()> {
             Err::<backup::Outcome, _>(why)
         })
     };
+    // The security updates are their own job, which checks its own drives and waits for
+    // the lock itself: on the update night they still start while the night lasts when
+    // the apps' updates cannot run.
+    let security = || {
+        if !update_now && crate::system_update::wanted(&cfg, crate::system_update::Kind::Security) {
+            crate::system_update::start(
+                crate::system_update::Kind::Security,
+                &cfgpath,
+                &data,
+                night(&cfg),
+            );
+        }
+    };
     let ready = (|| {
         mounts(&cfgpath, &cfg, false)?;
         // "Update now" for one app (the dashboard starts nekoserver-update-now@<app>:<sig>):
@@ -5677,7 +5690,10 @@ pub fn update_apps(a: &Args) -> Result<()> {
     })();
     let only = match ready {
         Ok(only) => only,
-        Err(e) => return reported(e),
+        Err(e) => {
+            security();
+            return reported(e);
+        }
     };
     // Both the USB drive's lock and the backups' one, never one held while waiting for
     // the other (see both_locks): a weekly copy takes them in one order, the monthly run
@@ -5694,17 +5710,9 @@ pub fn update_apps(a: &Args) -> Result<()> {
         Ok(locks) => locks,
         Err(e) if update_now => return reported(e),
         // The night's wait gave up, or gave way to setup or a page's job: the Updates page
-        // says so, and the security updates (their own job, which waits for the lock
-        // itself) still start while the night lasts.
+        // says so, and the security updates still start.
         Err(e) => {
-            if crate::system_update::wanted(&cfg, crate::system_update::Kind::Security) {
-                crate::system_update::start(
-                    crate::system_update::Kind::Security,
-                    &cfgpath,
-                    &data,
-                    night(&cfg),
-                );
-            }
+            security();
             return backup::execute_with(Some(&data), "updates", &cfgpath, || {
                 crate::system_update::lock_given_up(e, "the next update night")
             });
@@ -7341,7 +7349,11 @@ pub(crate) mod tests {
         for step in ["mounts(", "update_now_target("] {
             assert!(early.contains(step), "{step}");
         }
-        assert!(body.contains("Err(e) => return reported(e),"));
+        // On the update night the security updates still start (they check their own
+        // drives: an extra films drive away does not stop them).
+        assert!(
+            body.contains("Err(e) => {\n            security();\n            return reported(e);")
+        );
         assert!(body.contains("Err(e) if update_now => return reported(e),"));
         // The night's wait for the locks that ends is reported too, and the security
         // updates still start.
@@ -7349,8 +7361,11 @@ pub(crate) mod tests {
             .find("Err(e) if update_now => return reported(e),")
             .unwrap()..];
         let gave_up = &gave_up[..gave_up.find("\n    };\n").unwrap()];
-        assert!(gave_up.contains("crate::system_update::Kind::Security,"));
-        assert!(gave_up.contains("night(&cfg),"));
+        assert!(gave_up.contains("security();"));
+        let security = &body[body.find("let security = || {").unwrap()..];
+        let security = &security[..security.find("\n    };\n").unwrap()];
+        assert!(security.contains("if !update_now && crate::system_update::wanted("));
+        assert!(security.contains("crate::system_update::Kind::Security,"));
         assert!(gave_up.contains("lock_given_up(e, \"the next update night\")"));
         // The resume runs once the locks are held, and its failure is reported too.
         let resume = &body[body.find("if let Err(e) = resume(").unwrap()..];
