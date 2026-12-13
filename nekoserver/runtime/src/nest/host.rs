@@ -827,24 +827,17 @@ pub fn preview_from(listed: &Value, policy: (u64, u64, u64)) -> Value {
     // the rule keeps: a folder on a drive plugged in now and then keeps its last copy,
     // and a folder taken off the list ages out with the rest.
     let at = |s: &Value| chrono::DateTime::parse_from_rfc3339(s["time"].as_str()?).ok();
-    let paths = |s: &Value| -> Vec<String> {
-        s["paths"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|p| p.as_str().map(str::to_string))
-            .collect()
-    };
+    let paths = |s: &Value| s["paths"].as_array().cloned().unwrap_or_default();
     let oldest_kept = keep.iter().filter_map(at).min();
-    let mut held: Vec<String> = keep.iter().flat_map(paths).collect();
+    let mut held: Vec<Value> = keep.iter().flat_map(paths).collect();
     remove.sort_by_key(|s| std::cmp::Reverse(at(s)));
     let mut gone = vec![];
     for s in remove {
-        let missing: Vec<String> = paths(&s)
+        let missing: Vec<Value> = paths(&s)
             .into_iter()
             .filter(|p| !held.contains(p))
             .collect();
-        if !missing.is_empty() && oldest_kept.is_some() && at(&s) >= oldest_kept {
+        if !missing.is_empty() && oldest_kept.is_some_and(|o| at(&s) >= Some(o)) {
             held.extend(missing);
             keep.push(s);
         } else {

@@ -52,11 +52,12 @@ REPLACE_WORDS = (
     ('% done', 'running'),
 )
 OVER = ('never', 'finished', 'canceled')
-# What a replace that is over (or paused) left behind when the pool still misses a drive.
+# What a replace that is over, paused or unreadable left behind when the pool still misses a drive.
 NOT_WHOLE = {
     'never': 'Btrfs did not start copying onto the new drive, so nothing was changed in the pool. The new drive was erased; see RECOVERY.md, "A drive of a Btrfs pool failed".',
     'canceled': 'The copy onto the new drive was cancelled, so the pool still misses a drive. Add the new drive again from the Drives page.',
     'suspended': 'Btrfs paused the copy onto the new drive. Restart the server: Btrfs goes on with it when the pool opens, and the dashboard then finishes it.',
+    'unknown': 'The copy onto the new drive could not be followed. Btrfs goes on with it by itself; restart the server, and the dashboard then finishes it.',
     'finished': 'Btrfs says the copy ended, but the pool still misses a drive, so your data is not on two drives yet. See RECOVERY.md, "A drive of a Btrfs pool failed".',
 }
 # Kernel names and Btrfs's numbers are ASCII digits (str.isdigit() also takes "²").
@@ -462,7 +463,7 @@ def finish_btrfs(array, member, ctx):
         # (`finish`), with the balance.
         return {
             'state': 'failed',
-            'message': NOT_WHOLE.get(how, 'The copy onto the new drive could not be followed. Btrfs goes on with it by itself; restart the server, and the dashboard then finishes it.'),
+            'message': NOT_WHOLE[how],
             # The journal holds every other Drives job until this finishes: if it never
             # does, the person can look for themselves.
             'advice': (
