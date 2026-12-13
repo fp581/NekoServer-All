@@ -264,9 +264,10 @@ pub(crate) fn startable_snapshots() -> bool {
 /// The description of NekoServer's own snapshots of the system disk.
 const SNAPSHOT_NAME: &str = "NekoServer: before the monthly system update";
 
-/// The snapshot taken before the update, by its number. NekoServer's older ones go but
-/// the one before it: snapper removes them only through its clean-up timer, which Arch
-/// leaves off, and each one keeps every file deleted since on the system disk.
+/// The snapshot taken before the update, by its number. Of NekoServer's own snapshots,
+/// only this one and the one before it stay: snapper removes old ones only through its
+/// clean-up timer, which Arch leaves off, and each one keeps every file deleted since on
+/// the system disk.
 fn take_snapshot() -> Result<String> {
     let (code, said) = common::command(
         &[

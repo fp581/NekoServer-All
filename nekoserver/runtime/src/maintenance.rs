@@ -4791,8 +4791,8 @@ fn clean_images(
             && docker(&["image", "rm", id]).is_ok()
     });
     let mut recorded = still_recorded(&older, &removed, models, &|id| image_tags(id).is_some());
-    // Still needed now (a version waiting, another app's way back), but noted, so the
-    // daily check removes them once they are not.
+    // Still needed now (a version waiting, another app's way back, a pinned one), but
+    // noted, so the daily check removes them once they are not.
     recorded.extend(waiting);
     if let Err(e) = save_recorded_images(data, &recorded) {
         println!("App update: could not note the replaced images for the next clean-up ({e})");
