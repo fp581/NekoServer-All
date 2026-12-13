@@ -343,12 +343,9 @@ pub(crate) fn upgrade_at_work() -> bool {
     !common::probe(&units, 15).1.trim().is_empty()
 }
 
-/// A Drives page job or a drive move, at work or stopped part-way (each keeps its journal
-/// until it is finished): it starts the apps itself. One stopped part-way keeps them
-/// stopped on purpose: started at the new place, what they wrote there would be deleted
-/// by the copy its Try again makes from the old place.
+/// A Drives page job or a drive move, at work or stopped part-way (apps::Change::Start).
 pub(crate) fn drives_job() -> Option<String> {
-    apps::unfinished_job(&apps::journals()[5..])
+    apps::waits_for(apps::Change::Start, &apps::journals())
 }
 
 /// The apps are started again whatever failed before them: a gateway or Samba that did

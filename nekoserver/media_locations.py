@@ -1347,10 +1347,18 @@ def change_or_refuse(settings, asked, folder, out, steps, lock):
 
 
 def refuse_while_busy(held, look):
-    """A change is refused while setup runs, or while another operation holds the lock
-    (`held` is None then); a look is never refused."""
-    reason = held_lock_reason([(SETUP_LOCK, SETUP_RUNNING)]) or (
-        None if held else OPERATION_BUSY + '. Try again once that has finished.'
+    """A change is refused while setup runs, while another operation holds the lock (`held`
+    is None then), or while an app update, upgrade, drive move or Drives change is left
+    unfinished: it restarts the media apps and writes into their settings, which an
+    update's undo would put back, and a half-moved drive must keep them stopped. A look is
+    never refused."""
+    import migrate
+
+    unfinished = migrate.unfinished_job()
+    reason = (
+        held_lock_reason([(SETUP_LOCK, SETUP_RUNNING)])
+        or (None if held else OPERATION_BUSY + '. Try again once that has finished.')
+        or (unfinished and unfinished + '. Try again once it has finished.')
     )
     if reason and not look:
         raise Refusal(reason)

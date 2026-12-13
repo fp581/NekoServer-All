@@ -172,18 +172,62 @@ pub fn unfinished_job(journals: &[&Path]) -> Option<String> {
         .find(|(p, _)| p.exists())
         .map(|(_, (job, how))| format!("{job} is at work or waiting to be finished; {how}"))
 }
-/// The unfinished job that refuses Restart, Update now, Add, Run now or Upgrade. An app
-/// backup that could not start every app it stopped again keeps its record until the next
-/// boot or night, so when neither the backup nor its resume is at work, its resume starts
-/// now. One that already failed starts again only for Restart of an app it names
-/// (`restarting`): the owner's way to try once more after putting the cause right.
-pub fn blocking_job(journals: &[&Path; 7], restarting: Option<&str>) -> Option<String> {
-    blocking_job_with(
-        journals,
-        restarting,
-        |unit| common::probe(&["systemctl", "is-active", unit], 10).1,
-        |unit| common::probe(&["systemctl", "start", "--no-block", unit], 30).0 == 0,
-    )
+/// A kind of change that may have to wait for another job (see `waits_for`).
+#[derive(Clone, Copy)]
+pub enum Change<'a> {
+    /// Stops and starts apps: Restart (of the app it names), Update now, Add, Upgrade,
+    /// Check for updates, Run now.
+    Apps(Option<&'a str>),
+    /// Writes into the apps' own settings while they run: the TMDB key, the download
+    /// sources, the VPN switch, a Media folders change, the family library.
+    Settings,
+    /// Writes where a drive job copies, or holds a drive it lets go of: the Family Nest's jobs.
+    Drives,
+    /// Starts apps that are stopped: a drive's return, the NAS check, and the nightly app
+    /// backup, which stops the apps only when it may start them again.
+    Start,
+}
+
+/// The job that `change` waits for, in its words, or None when it may go ahead. Each job
+/// keeps its journal while it is at work or left unfinished. "No": a button is refused
+/// with the job's words; a nightly job or a drive's return leaves the change for later
+/// and says them in its report or log.
+///
+/// | change   | app update | app, host or Immich backup | upgrade      | drive move, Drives page |
+/// |----------|------------|----------------------------|--------------|-------------------------|
+/// | Apps     | no         | no (1)                     | no           | no                      |
+/// | Settings | no (2)     | go ahead                   | no           | no                      |
+/// | Drives   | go ahead   | go ahead                   | no           | no                      |
+/// | Start    | go ahead   | go ahead                   | go ahead (3) | no (4)                  |
+///
+/// An upgrade, drive move or Drives change comes first in the words: it is the one to finish.
+/// (1) An app backup that could not start every app it stopped again keeps its record
+/// until the next boot or night, so when neither the backup nor its resume is at work, its
+/// resume starts now. One that already failed starts again only for Restart of an app it
+/// names: the owner's way to try once more after putting the cause right.
+/// (2) A failed app update puts the app's settings back from its snapshot.
+/// (3) An upgrade at work holds the operation lock, which these wait for.
+/// (4) One stopped part-way keeps the apps stopped on purpose: started at the new place,
+/// what they wrote there would be deleted by the copy its Try again makes.
+pub fn waits_for(change: Change, journals: &[&Path; 7]) -> Option<String> {
+    let skipped: &[usize] = match change {
+        Change::Apps(restarting) => {
+            return blocking_job_with(
+                journals,
+                restarting,
+                |unit| common::probe(&["systemctl", "is-active", unit], 10).1,
+                |unit| common::probe(&["systemctl", "start", "--no-block", unit], 30).0 == 0,
+            )
+        }
+        Change::Settings => &[1, 2, 3],
+        Change::Drives => &[0, 1, 2, 3],
+        Change::Start => &[0, 1, 2, 3, 4],
+    };
+    let mut asked = *journals;
+    for i in skipped {
+        asked[*i] = Path::new("");
+    }
+    unfinished_job(&asked[4..]).or_else(|| unfinished_job(&asked))
 }
 /// `state` is systemd's answer to `systemctl is-active` (empty when it gave none in time).
 fn blocking_job_with(
@@ -277,7 +321,7 @@ impl Restart<'_> {
         };
         let name = app_name(app);
         let key = format!("app:{app}");
-        if let Some(job) = blocking_job(&journals(), Some(app)) {
+        if let Some(job) = waits_for(Change::Apps(Some(app)), &journals()) {
             return refuse("E47", &format!("{job}. Try again after that."));
         }
         let lock = match shared_lock(self.config) {
@@ -905,6 +949,57 @@ mod tests {
         );
         assert!(include_str!("../../recovery_tools.py")
             .contains("SNAPSHOT_RESUME = neko_common.RECOVERY['immich_snapshot'][0]"));
+    }
+
+    /// The table of `waits_for`, walked: each kind of change against each job's journal.
+    #[test]
+    fn each_change_waits_for_the_jobs_its_row_names() {
+        let journal = std::env::temp_dir().join(format!("neko-table-{}", std::process::id()));
+        fs::write(&journal, "{}").unwrap();
+        let none = Path::new("/nonexistent/neko-tests/journal.json");
+        // Columns: app update, app backup, host backup, Immich, upgrade, move, Drives.
+        let table = [
+            (
+                Change::Settings,
+                [true, false, false, false, true, true, true],
+            ),
+            (
+                Change::Drives,
+                [false, false, false, false, true, true, true],
+            ),
+            (
+                Change::Start,
+                [false, false, false, false, false, true, true],
+            ),
+        ];
+        for (row, (change, waits)) in table.into_iter().enumerate() {
+            for (at, waits) in waits.into_iter().enumerate() {
+                let mut journals = [none; 7];
+                journals[at] = &journal;
+                assert_eq!(
+                    waits_for(change, &journals).is_some(),
+                    waits,
+                    "row {row}, job {at}"
+                );
+            }
+        }
+        // The Apps row waits for every one of them (the app backup's record starts its
+        // resume, tested below).
+        for at in 0..7 {
+            let mut journals = [none; 7];
+            journals[at] = &journal;
+            let quiet = |_: &str| "active".to_string();
+            assert!(
+                blocking_job_with(&journals, None, quiet, |_| false).is_some(),
+                "job {at}"
+            );
+        }
+        // A drive move or Drives change left unfinished is named before an app update.
+        let journals = [&*journal, none, none, none, none, none, &*journal];
+        let said = waits_for(Change::Settings, &journals).unwrap();
+        assert!(said.starts_with("A change on the Drives page"), "{said}");
+        assert_eq!(waits_for(Change::Settings, &[none; 7]), None);
+        fs::remove_file(&journal).unwrap();
     }
 
     #[test]
