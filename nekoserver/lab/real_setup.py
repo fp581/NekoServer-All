@@ -86,7 +86,7 @@ def running_containers():
     return set(names.split())
 
 
-def setup_finished(data):
+def steps_finished(data):
     """Setup's own record of its steps: each done (one that waits for the person, such as
     Tailscale's sign-in, is not in the media profile)."""
     try:
@@ -96,6 +96,11 @@ def setup_finished(data):
     states = {name: row.get('status') for name, row in saved.items() if isinstance(row, dict)}
     failed = {step: status for step, status in states.items() if status not in ('success', 'skipped')}
     check(states and not failed, 'every step of setup finished', failed or states)
+
+
+def setup_finished(data):
+    """Every step done, Byparr beside Prowlarr, and streaming's search folders made."""
+    steps_finished(data)
     containers = running_containers()
     print('   running:', ', '.join(sorted(containers)))
     check('neko-prowlarr-byparr-1' in containers, 'Byparr runs beside Prowlarr')
