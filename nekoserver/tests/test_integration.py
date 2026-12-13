@@ -452,13 +452,46 @@ class InstallScriptTests(unittest.TestCase):
     def test_any_other_apt_failure_stops_at_once(self):
         self.use_debian()
         self.flaky_apt(
-            'E: The repository http://example.invalid/debian trixie Release does not have a Release file.', failures='9'
+            "E: The repository 'http://example.invalid/debian trixie Release' does not have a Release file.",
+            failures='9',
         )
         result, log = self.run_script(self.root, replace=[('sleep 20', 'sleep 0')])
         self.assertEqual(result.returncode, 100)
         self.assertNotIn('trying again', result.stdout)
         self.assertEqual(log.count('update'), 1)
         self.assertNotIn('did not answer', result.stderr)  # not a source that did not answer
+        # Its last line names the source: an upgrade's report shows that line.
+        self.assertIn(
+            "package source 'http://example.invalid/debian trixie Release' failed", result.stderr.splitlines()[-1]
+        )
+
+    def test_one_broken_extra_apt_source_is_left_out(self):
+        # An old PPA with nothing for this Ubuntu, or an expired key: apt refreshed the
+        # others, so setup (and every upgrade) goes on without it and names it.
+        self.use_debian()
+        ppa = "'https://ppa.launchpadcontent.net/x/ppa/ubuntu noble Release'"
+        self.flaky_apt(
+            'Hit:1 http://archive.ubuntu.com/ubuntu noble InRelease\n'
+            f'E: The repository {ppa} does not have a Release file.\n'
+            'N: See apt-secure(8) manpage for repository creation and user configuration details.',
+            failures='9',
+        )
+        result, log = self.run_script(self.root, replace=[('sleep 20', 'sleep 0')])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f'The package source {ppa} is broken', result.stderr)
+        self.assertIn('START --wizard', log)
+
+    def test_a_broken_dnf_source_is_named(self):
+        self.use_fedora()
+        (self.root / 'bin/dnf').write_text(
+            '#!/bin/sh\necho "DNF $*" >> "$LOG"\ncase "$*" in *makecache) '
+            "echo \"Error: Failed to download metadata for repo 'copr:gone': Cannot download repomd.xml\" >&2; "
+            'exit 1;; esac\nexit 0\n'
+        )
+        result, log = self.run_script(self.root, replace=[('sleep 20', 'sleep 0')])
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("package source 'copr:gone' failed", result.stderr.splitlines()[-1])
+        self.assertNotIn('START', log)
 
     def test_the_runtime_is_built_on_this_pc_when_the_release_has_none(self):
         self.use_debian()

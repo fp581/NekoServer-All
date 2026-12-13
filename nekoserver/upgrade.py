@@ -796,7 +796,16 @@ def refusal_before_start(tag, config, lock, journal, recovery):
     short = room_short(config)
     if short:
         return short
-    busy = nothing_at_work(lock=lock, journal=journal, recovery=recovery, monthly=False) or restart_pending()
+    # The update night lets go of the backups' lock only once this run holds the operation
+    # lock (maintenance.rs start_release), and a backup that takes it after that gives way
+    # to the upgrade: so that lock held is looked at again for up to a minute.
+    waited = 0
+    while (busy := nothing_at_work(lock=lock, journal=journal, recovery=recovery, monthly=False)) == SHARED_LOCK_HELD:
+        if waited >= 60:
+            break
+        time.sleep(5)
+        waited += 5
+    busy = busy or restart_pending()
     if busy:
         return busy + '; the upgrade did not start, nothing was changed. Try again later.'
     return None
@@ -862,6 +871,14 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
     # you, or cut off) failing again is not the way back's doing.
     unfinished = {*saved.get('unfinished', ()), *saved.get('failing', ())}
     problem = setup_problem(setup, previous, settings, account, log_file, unfinished)
+    if problem and problem.startswith(REFUSED) and restart_pending():
+        # A system update during the upgrade owes a restart, and every setup refuses until
+        # then. Still "going_back": the resume service finishes it as the computer starts.
+        out(
+            f'Putting {previous.name} back waits for a restart that a system update asked for: restart the computer, '
+            'and the way back finishes by itself as it starts. App updates and the monthly check wait until then.'
+        )
+        return 2
     if problem is None:
         problem = checked(check or (lambda: verify(config, previous.name, before)))
     if problem is None:
