@@ -3232,20 +3232,8 @@ fn media_ready(
             {
                 continue;
             }
-            if let Some(app) = only {
-                // Another app's row about this one counts only while that app is up: a
-                // Seerr that is down is Seerr's own hiccup. Whether a person finished that
-                // row is then unknown, so it may still wait for one after the update.
-                let owner = key.split(':').next().unwrap_or_default();
-                let about = key.split(':').any(|part| part == app)
-                    || (app == "jellyfin" && key == "seerr:current_libraries");
-                let owner_down = owner != app && report["services"][owner]["result"] != "pass";
-                if about && owner_down {
-                    person.push(format!("{key}: needs_setup"));
-                }
-                if !about || owner_down {
-                    continue;
-                }
+            if only.is_some_and(|app| !counts_for_update(report, key, app, &mut person)) {
+                continue;
             }
             let said = format!("{key}: {result}");
             match waiting {
@@ -3261,6 +3249,20 @@ fn media_ready(
     Ok(person)
 }
 
+/// Whether the media check's row `key` counts for an update of `app` (media_ready): only a
+/// row about it does. Another app's row about this one counts only while that app is up: a
+/// Seerr that is down is Seerr's own hiccup. Whether a person finished that row is then
+/// unknown, so it may still wait for one after the update (put in `person`).
+fn counts_for_update(report: &Value, key: &str, app: &str, person: &mut Vec<String>) -> bool {
+    let owner = key.split(':').next().unwrap_or_default();
+    let about = key.split(':').any(|part| part == app)
+        || (app == "jellyfin" && key == "seerr:current_libraries");
+    let owner_down = owner != app && report["services"][owner]["result"] != "pass";
+    if about && owner_down {
+        person.push(format!("{key}: needs_setup"));
+    }
+    about && !owner_down
+}
 /// The media apps' connections, checked before the snapshot (`waiting` None) and after
 /// the update (`waiting`: what the first check found waiting for a person). See media_ready.
 fn integrations(
