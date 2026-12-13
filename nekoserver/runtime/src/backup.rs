@@ -3270,6 +3270,8 @@ pub fn seal_passwords(a: &Args) -> Result<()> {
     let cfg = common::json(&cfgpath, 64000);
     let data = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))?;
     let media = common::mount_path(cfg["media_mount"].as_str().unwrap_or(""))?;
+    // Of the Extra drives, only the one the backups are on (where the list goes) stops it.
+    reads_only(&["backups"]);
     guard(&cfgpath, &data, &media)?;
     let _drives = (common::expect_drive(&media)?, common::expect_drive(&data)?);
     let key_dir = Path::new(crate::maintenance::SECRETS_KEY_DIR);
@@ -11258,6 +11260,10 @@ mod tests {
             (
                 body("pub fn weekly("),
                 r#"reads_only(&["cloud", "nextcloud", "backups"]);"#,
+            ),
+            (
+                body("pub fn seal_passwords("),
+                "reads_only(&[\"backups\"]);\n    guard(&cfgpath, &data, &media)?;",
             ),
             (
                 include_str!("host_snapshot.rs").to_string(),
