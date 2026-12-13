@@ -487,13 +487,14 @@ class Btrfs(unittest.TestCase):
 
     def test_every_end_of_a_replace_lets_go_of_the_page(self):
         """Over with the pool not whole: failed with its own words, journal cleared, no balance.
-        Only an answer that can't be read keeps the journal (Btrfs may be copying)."""
+        Only a paused copy or an answer that can't be read keeps the journal (Btrfs may be
+        copying), so the next start finishes it with the balance."""
         at = 'Started on 24.Nov 10:00:00, {} on 24.Nov 10:30:00 at 41.0%, 0 write errs, 0 uncorr. read errs\n'
-        for said, words, waits in (
-            ((0, at.format('canceled')), 'Add the new drive again', 0),
-            ((0, at.format('suspended')), 'Restart the server', mirror_add.NEVER_LOOKS),
-            ((0, 'Never started\n'), 'did not start copying', mirror_add.NEVER_LOOKS),
-            (FINISHED, 'still misses a drive', 0),
+        for said, words, waits, cleared in (
+            ((0, at.format('canceled')), 'Add the new drive again', 0, 1),
+            ((0, at.format('suspended')), 'Restart the server', mirror_add.NEVER_LOOKS, 0),
+            ((0, 'Never started\n'), 'did not start copying', mirror_add.NEVER_LOOKS, 1),
+            (FINISHED, 'still misses a drive', 0, 1),
         ):
             stand = Stand(
                 '/nonexistent',
@@ -503,7 +504,7 @@ class Btrfs(unittest.TestCase):
             result = mirror_add.run_job(POOL, stand.ctx)
             self.assertEqual(result['state'], 'failed', said)
             self.assertIn(words, result['message'], said)
-            self.assertEqual(stand.cleared, 1, said)
+            self.assertEqual(stand.cleared, cleared, said)
             self.assertFalse(any(a.startswith('btrfs balance') for a in stand.asked), said)
             self.assertEqual(stand.slept, waits, said)
 

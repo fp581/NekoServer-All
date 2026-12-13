@@ -289,6 +289,8 @@ The nest, not the family member's server, removes old restore points: the family
 
 - Each slot has **How many old backups are kept**: daily (7), weekly (4) and monthly (6)
   restore points.
+- The newest backup holding each folder is kept too, as long as the rule keeps any backup
+  that old: a folder on a drive plugged in only now and then keeps its last copy.
 - **Dry run: what would be removed?** lists exactly the restore points the next tidy-up
   removes. The tidy-up removes those and nothing else; a backup that arrives after the dry
   run is never removed by it.
