@@ -163,10 +163,11 @@ pub fn plan(family: &str, rolling: bool, kind: Kind, security: &[String], snapsh
             install.extend(security.iter().cloned());
             vec![install]
         }
-        // Never removes a package a person or another package needs; new ones an update
-        // needs come in. Each kernel update is a new package, so the ones nothing needs
-        // any more are removed after (apt keeps the running kernel and the newest), or
-        // /boot fills up and later kernel updates fail.
+        // New packages an update needs come in. Each kernel update is a new package, so
+        // the ones nothing needs any more are removed after (apt keeps the running kernel
+        // and the newest), or /boot fills up and later kernel updates fail. autoremove
+        // also removes any other package apt brought in for one that no longer needs it:
+        // the night names those (run).
         ("debian", Kind::All) => vec![
             apt(&["upgrade", "--with-new-pkgs"]),
             apt(&["autoremove", "--purge"]),
@@ -567,6 +568,14 @@ pub fn run(a: &Args) -> Result<()> {
         // apt never installs an update that takes another package away (the System tab
         // still lists it): named, so it is installed by hand.
         let held = listed_after(&printed, "The following packages have been kept back:");
+        // autoremove's packages other than old kernels: a person may use one of them.
+        let removed: Vec<String> =
+            listed_after(&printed, "The following packages will be REMOVED:")
+                .into_iter()
+                .map(|name| name.trim_end_matches('*').to_string())
+                .filter(|name| !name.starts_with("linux-"))
+                .collect();
+        left.extend((!removed.is_empty()).then(|| format!("Removed with their settings, as no package needs them any more: {}. Put back one you use with  sudo apt install <name>", removed.join(", "))));
         left.extend((!held.is_empty()).then(|| format!("Held back by apt, as installing them takes another package away: {}. Install them yourself when you are there (sudo apt full-upgrade shows what it takes away first)", held.join(", "))));
         Ok(backup::Outcome {
             partial: (!left.is_empty()).then(|| json!(left)),
@@ -1639,6 +1648,13 @@ mod tests {
         assert!(run.contains(
             "let held = listed_after(&printed, \"The following packages have been kept back:\");"
         ));
+        // What autoremove took away, other than old kernels, is named too.
+        let removed = "The following packages will be REMOVED:\n  linux-image-6.1.0-25-amd64* python3-pip* \n0 upgraded, 0 newly installed, 2 to remove";
+        assert_eq!(
+            listed_after(removed, "The following packages will be REMOVED:"),
+            ["linux-image-6.1.0-25-amd64*", "python3-pip*"]
+        );
+        assert!(run.contains(".filter(|name| !name.starts_with(\"linux-\"))"));
     }
 
     #[test]
