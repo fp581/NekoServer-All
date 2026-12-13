@@ -139,7 +139,8 @@ def containers(project):
         text=True,
         check=False,
     ).stdout
-    return dict(line.split('\t', 1) for line in listed.splitlines() if '\t' in line)
+    rows = (line.partition('\t') for line in listed.splitlines())
+    return {service: status for service, tab, status in rows if tab}
 
 
 def answer(app, endpoint, seconds=300):
