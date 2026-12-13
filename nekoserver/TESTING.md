@@ -81,9 +81,9 @@ A guard stops a test that tries anyway. Every test file imports `tests/real_comp
 first of all (a test in `tests/test_real_computer_guard.py` checks that each one does). For
 the whole run, the guard checks every program a test starts and every file it writes:
 
-- Starting systemctl, docker (and docker compose), runuser, mount, umount, semanage,
-  semodule, setsebool, apt, apt-get, dnf, pacman, zypper, sudo or doas stops the test at
-  once, with the whole command in the message. The guard also looks past `env`, `nice` and
+- Starting systemctl, systemd-run, docker (and docker compose), runuser, mount, umount,
+  semanage, semodule, setsebool, apt, apt-get, dnf, pacman, zypper, sudo or doas stops the
+  test at once, with the whole command in the message. The guard also looks past `env`, `nice` and
   `timeout`, and into `sh -c` and `bash -c` command lines. A stand-in of the same name in the
   test's temporary folder or in this repository is let through. So is `docker compose config`,
   which only reads and checks a compose file and never talks to Docker itself.

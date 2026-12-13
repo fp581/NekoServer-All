@@ -4,6 +4,112 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+## v2.0.0-rc.10
+
+Three more rounds of bug hunting through the code (rounds 12 to 14): about 95 more real problems fixed, each with a test and checked again by a second review. The upgrade from 1.2.10 is now tested for real on every change. No new features.
+
+### Bug hunt fixes, round 12
+
+#### Add apps and the dashboard
+- **The VPN switch, the TMDB key and the download sources work during backups and app updates**; they wait only for an upgrade, a drive move or a Drives page job.
+- Steam on your TV asks the repositories only on Arch; during the Immich or USB copy only the paused app's alert says it may be expected.
+- A failed shared step marks Not finished only the add that failed it.
+
+#### Setup, logins and media
+- **An hour with no answer ends setup cleanly** at the storage page, the newer-release question and every later question, and the setup window says why it stopped.
+- Connecting the apps goes on when only qBittorrent's or Seerr's login is not checked yet, and names the app left out; a Basic login the app never asked for is no longer counted as verified.
+- Copying a folder in again copies loose files into a new, empty library folder; a folder copy stays at work when systemd answers slowly.
+
+#### Download VPN
+- Setup restarts the VPN for a waiting WireGuard file even when another app fails.
+
+#### Upgrades
+- **A refused retry of a put-back release shows its own reason** and still keeps the release put back, also when the retry is cut off by a restart.
+
+#### Backups
+- **The weekly USB copy takes the app settings without the backups' lock**, from a set-aside copy of the newest nightly backup, so a hung USB drive or share no longer holds up the nightly backups.
+
+#### Monthly check and system updates
+- **A chosen app version refused before anything changed stays chosen**; only a version installed and undone is dropped.
+- The monthly system updates have their own row on the Backups page, and are recorded as not installed when the monthly check does not pass; the security updates are recorded as not installed on a night that upgrades NekoServer.
+
+#### Family Nest
+- **A family member is not changed while their app cannot list its libraries**, and the form keeps their libraries ticked while the app is silent.
+- A restore whose cut-off folder's drive is gone restores the other folders; the nest's timer stays on when setup stops during its restore.
+- A family slot that is not mounted raises an alert; a slot can be made bigger after a grow was cut off; an invite to a nest this server already backs up to is refused.
+
+#### Drives and recovery
+- Drive return waits for a Drives job, a move or a drive check before starting the apps; giving up a move names the apps that did not start again.
+
+### Bug hunt fixes, round 13
+
+#### Add apps and the dashboard
+- **An add that failed a shared step stays Not finished** until an add or setup ends well, also after a Try again cut off by a power cut or an add that was refused.
+- The TMDB key, new download sources and the VPN switch wait plainly while a failed app update waits to be finished.
+- Restart, Update now, Add and Run now start the app backup's way back at once when it was left over, instead of waiting for the next night.
+
+#### Setup, logins and media
+- **The setup window says why setup was refused** after Install, for example a restart that is needed first.
+- A Seerr login still waiting no longer says "Finish it in the app"; a second folder's loose files are copied again onto a replaced library drive.
+
+#### Download VPN
+- A waiting VPN change keeps waiting when qBittorrent did not start, and a failed VPN restart names every app that did not start.
+
+#### Upgrades
+- **Setup from a folder older than the server is refused** before it changes anything.
+- No release starts beside an open upgrade record or a move left part-way, so the security updates still run that night.
+- A release only a terminal run can install (a new package on Arch) is not tried again every week; setup by hand closing an upgrade that never started keeps the release due.
+
+#### Backups
+- **The weekly USB copy runs without Immich and Nextcloud**, and setup asks for its drive then too.
+- An Extra drive that is away stops only the backups that read it; a cut-off USB copy's set-aside app backup is removed the next night.
+
+#### Monthly check and system updates
+- **Switched-off system updates show as switched off**, and a restart the computer has had since is asked for no more.
+- The system updates' restart waits for the weekly USB copy; Update now keeps the night's report when it finds its version installed; a chosen version is dropped when its update and its way back both failed.
+
+#### Family Nest
+- **Backups say why they wait for setup's restore**, Back up now waits for it too, and a backup runs at once when the wait ends.
+
+#### Drives and recovery
+- Drive return keeps the apps stopped for a stopped Drives job, and mounts a returning drive during a Media folders copy.
+
+### Bug hunt fixes, round 14
+
+#### Add apps and the dashboard
+- **When the nightly app backup could not start an app again, Restart on that app tries again**, so no restart of the computer is needed; other buttons no longer start a way back that already failed, and say where its log is.
+- The app backup's way back waits for an unfinished upgrade, drive move or Drives job, starts only when systemd clearly says the backup has stopped, and leaves running an app started again since.
+- An add that is still at work or was cut off keeps whose add left a step failing; Restart names a setup running in a terminal instead of a backup.
+
+#### Setup, logins and media
+- **The Media folders page leaves Jellyfin's plugins alone**, and sends you to setup for Seerr while its login waits.
+- An app answering an error (HTTP 500) while it starts counts as not ready, not as a wrong password; a waiting Seerr is left out of Jellyfin's extras.
+- Setup's words say the USB copy always takes the app settings and the password list.
+
+#### Download VPN
+- A new WireGuard file that waited is flagged also when it is of the same kind, and the card no longer says the old file still runs after qBittorrent failed to start.
+
+#### Upgrades
+- **A runtime download that failed on Arch or CachyOS is tried again**, not left for a run in a terminal.
+- Drive return waits for an upgrade at work; no release starts while a Drives page change is left part-way.
+
+#### Backups
+- **Each backup stops with a clear message when the drive the backups were moved to is away**; a failing Extra drive a job does not read no longer stops it.
+- While the weekly copy waits for a USB drive, it names only what it copies on this server.
+
+#### Monthly check and system updates
+- **A package tool that stopped part-way still gets the restart and the apps checked**, and apt's closing notes are no longer given as its reason.
+- The security updates beside an open upgrade record are recorded as not installed, with why; the system updates need only the app SSD.
+- The restart lets go of the jobs' lock while it waits for the USB copy; the month's system updates wait for the monthly check's next-night try; Update now says plainly when a chosen version was dropped.
+
+#### Family Nest
+- **A new slot image on a Btrfs drive is made without copy-on-write**; after setup's restore hold, a backup runs only where the schedule would run one.
+- A setup restore that stopped points you to setup, not to a new folder.
+
+#### Drives and recovery
+- **A Drives job waits while the app backup's record is left.**
+- Uninstall gives the way out when a failed job's record stops it, and removes the USB drive's app settings and Nextcloud database copies, and the Family Nest slots and restore tests with the backups.
+
 ## v2.0.0-rc.9
 
 Three more rounds of bug hunting through the code (rounds 9 to 11), and three problems found by the owner's review: about 130 more real problems fixed, each with a test and checked again by a second review. No new features.

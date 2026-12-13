@@ -157,7 +157,10 @@ fn words(v: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Set the room of a new image aside on the drive at once.
+/// Set the room of a new image aside on the drive at once. On Btrfs the image is first
+/// made no-copy-on-write (chattr +C, which works only on an empty file): Btrfs otherwise
+/// writes every change into new space, so the slot's own writes would fail, and its
+/// filesystem turn read-only, once other files fill the drive.
 fn reserve(path: &Path, bytes: u64) -> Result<()> {
     let file = OpenOptions::new()
         .write(true)
@@ -165,6 +168,13 @@ fn reserve(path: &Path, bytes: u64) -> Result<()> {
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(path)?;
+    if common::findmnt("FSTYPE", "--target", path, 30)?.as_deref() == Some("btrfs") {
+        tool(
+            &restic::args(&["chattr", "+C", &path.display().to_string()]),
+            "",
+            60,
+        )?;
+    }
     let length = libc::off_t::try_from(bytes).map_err(|_| Error::new("Slot too large"))?;
     // SAFETY: an open file of ours, and a length that fits off_t.
     match unsafe { libc::posix_fallocate(file.as_raw_fd(), 0, length) } {
@@ -302,17 +312,17 @@ pub fn grow(place: &Place, id: &str, quota_gb: u64) -> Result<String> {
             "The slot is not mounted. Restart the server, or check the media drive",
         ));
     }
-    let extra = (quota_gb - now_gb) * 1_000_000_000;
+    let image = image_of(place, id);
+    let extra = room_still_needed(&image, quota_gb)?;
     let (_, free) = common::room(&place.images)?;
     if free < extra + 2_000_000_000 {
         return Err(Error::new(&format!(
-            "The drive has {} free, not enough for {} GB more and some room to spare",
+            "The drive has {} free, not enough for {} more and some room to spare",
             super::size_words(free),
-            quota_gb - now_gb
+            super::size_words(extra)
         )));
     }
     common::stage("setting the slot's new room aside");
-    let image = image_of(place, id);
     let file = OpenOptions::new()
         .write(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
@@ -355,6 +365,12 @@ pub fn grow(place: &Place, id: &str, quota_gb: u64) -> Result<String> {
         Ok(())
     })?;
     Ok(id.to_string())
+}
+
+/// The bytes a slot's image still takes from the drive to hold `quota_gb`: a grow cut off
+/// after it made the image bigger (before slots.json says so) has set that room aside.
+fn room_still_needed(image: &Path, quota_gb: u64) -> Result<u64> {
+    Ok((quota_gb * 1_000_000_000).saturating_sub(fs::symlink_metadata(image)?.len()))
 }
 
 /// Remove the slot `id` and every backup in it: its login first (so nothing can reach
@@ -734,16 +750,19 @@ pub fn last_backup(mount: &Path) -> Option<u64> {
 
 /// The slots whose backups have stopped, for the page and Needs attention: no backup for
 /// `LATE_AFTER` (or none since the slot was made that long ago), so the person keeping the
-/// backups hears it too, not only the backing-up side. A slot not mounted is said by its
-/// own message, not here.
+/// backups hears it too, not only the backing-up side. A slot not mounted while the media
+/// drive is here takes no backup at all, so it is listed at once, as `not_mounted`; with
+/// the media drive away, the drive's own alert says it.
 pub fn late_slots(place: &Place, now: u64) -> Vec<Value> {
+    let drive_away = images_drive_away(place);
     slots(place)
         .into_iter()
         .filter_map(|slot| {
             let id = slot["id"].as_str()?.to_string();
             let mount = mount_of(place, &id);
             if !common::mounted(&mount) {
-                return None;
+                return (!drive_away)
+                    .then(|| json!({"id": id, "name": slot["name"], "not_mounted": true}));
             }
             let last = last_backup(&mount);
             let since = last.or_else(|| slot["created"].as_u64())?;
@@ -1038,6 +1057,35 @@ pub fn tick(place: &Place) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_slot_image_on_btrfs_is_not_copy_on_write() {
+        // Shown where the temporary folder is on Btrfs (as on CachyOS); elsewhere the image
+        // is only made, as before.
+        let image = std::env::temp_dir().join(format!("neko-nocow-{}.img", std::process::id()));
+        reserve(&image, 1_000_000).unwrap();
+        let btrfs = common::findmnt("FSTYPE", "--target", &image, 30).unwrap();
+        let (_, flags) = common::probe(&["lsattr", &image.display().to_string()], 30);
+        let _ = fs::remove_file(&image);
+        if btrfs.as_deref() == Some("btrfs") {
+            assert!(
+                flags.split_whitespace().next().unwrap_or("").contains('C'),
+                "{flags}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_grow_cut_off_after_the_image_grew_asks_only_for_the_room_still_needed() {
+        let image = std::env::temp_dir().join(format!("neko-grow-{}.img", std::process::id()));
+        fs::File::create(&image)
+            .unwrap()
+            .set_len(1_100_000_000)
+            .unwrap();
+        assert_eq!(room_still_needed(&image, 1).unwrap(), 0);
+        assert_eq!(room_still_needed(&image, 2).unwrap(), 900_000_000);
+        let _ = fs::remove_file(&image);
+    }
 
     #[test]
     fn a_slot_tidied_up_today_is_not_tidied_up_again() {

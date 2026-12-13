@@ -1357,6 +1357,17 @@ fn nest_waits(op: &str, journals: &[&Path]) -> Option<Value> {
     Some(refuse("E47", &format!("{job}. Try again after that.")))
 }
 
+/// The TMDB key, the new download sources and the VPN switch wait for a job that may
+/// undo or stop the apps while their service changes them: an app update (a failed one
+/// puts the app's settings back from its snapshot, and the VPN service's lock refuses
+/// it), an upgrade, a drive move or a Drives change. A backup (journals 1 to 3) only
+/// stops and starts the apps, and the VPN service waits for its lock.
+fn app_change_waits(mut journals: [&Path; 7]) -> Option<Value> {
+    journals[1..4].fill(Path::new(""));
+    let job = apps::unfinished_job(&journals)?;
+    Some(refuse("E47", &format!("{job}. Try again after that.")))
+}
+
 /// What a refused app change says: an app being added (the Add apps page shows how far it
 /// is), or another job, such as a drive move.
 fn held_words(adding: bool) -> &'static str {
@@ -1714,8 +1725,8 @@ fn start_recommended_sources(config: &Path, answer: &str) -> Value {
     if let Some(refused) = job_drive_missing(&common::json(config, 64000)) {
         return refused;
     }
-    if let Some(job) = apps::unfinished_job(&apps::journals()) {
-        return refuse("E47", &format!("{job}. Try again after that."));
+    if let Some(refused) = app_change_waits(apps::journals()) {
+        return refused;
     }
     let unit = format!("nekoserver-recommended-sources@{answer}.service");
     let said = if answer == "yes" {
@@ -1780,8 +1791,8 @@ fn start_streaming_key(config: &Path, key: &str) -> Value {
     if let Some(refused) = job_drive_missing(&cfg) {
         return refused;
     }
-    if let Some(job) = apps::unfinished_job(&apps::journals()) {
-        return refuse("E47", &format!("{job}. Try again after that."));
+    if let Some(refused) = app_change_waits(apps::journals()) {
+        return refused;
     }
     if let Err(said) = keep_streaming_key(&data, key) {
         return refuse("E47", said);
@@ -1823,8 +1834,8 @@ fn download_vpn(config: &Path, request: &Value) -> Value {
     if let Some(refused) = job_drive_missing(&cfg) {
         return refused;
     }
-    if let Some(job) = apps::unfinished_job(&apps::journals()) {
-        return refuse("E47", &format!("{job}. Try again after that."));
+    if let Some(refused) = app_change_waits(apps::journals()) {
+        return refused;
     }
     if let Some(text) = file {
         let login = match (request["user"].as_str(), request["password"].as_str()) {
@@ -1915,10 +1926,11 @@ fn start_upgrade(config: &Path, tag: &str) -> Value {
         );
     }
     // An interrupted monthly update is left out: upgrade.py has the newer release finish it
-    // first, which is the way on when this release can't finish it.
+    // first, which is the way on when this release can't finish it. An app backup's record
+    // is said as for Update now (blocking_job), as no upgrade finishes it.
     let mut journals = apps::journals();
     journals[0] = Path::new("");
-    if let Some(job) = apps::unfinished_job(&journals) {
+    if let Some(job) = apps::blocking_job(&journals, None) {
         return refuse("E47", &format!("{job}. Try again after that."));
     }
     if let Some(drive) = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
@@ -1966,7 +1978,7 @@ fn start_add(config: &Path, request: &Value) -> Value {
     if let Some(why) = listed.and_then(|i| i["not_here"].as_str()) {
         return refuse("E42", &format!("It can't be added on this server: {why}"));
     }
-    if let Some(job) = apps::unfinished_job(&apps::journals()) {
+    if let Some(job) = apps::blocking_job(&apps::journals(), None) {
         return refuse("E47", &format!("{job}. Try again after that."));
     }
     if let Some(drive) = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
@@ -2045,7 +2057,7 @@ fn start_update_job(config: &Path, op: &str, app: &str, sig: &str) -> Value {
         }
         format!("nekoserver-update-now@{app}:{sig}.service")
     };
-    if let Some(job) = apps::unfinished_job(&apps::journals()) {
+    if let Some(job) = apps::blocking_job(&apps::journals(), None) {
         return refuse("E47", &format!("{job}. Try again after that."));
     }
     let started = common::probe(&["systemctl", "start", "--no-block", &unit], 30).0 == 0;
@@ -2622,7 +2634,22 @@ mod tests {
             // Each of these services starts Docker, and with it every app, so none starts
             // while a job left unfinished keeps the apps stopped (a Drives move, say).
             if button != "\"run_job\" => {" {
-                let waits = start.find("unfinished_job(").unwrap();
+                let waits = ["unfinished_job(", "app_change_waits(", "blocking_job("]
+                    .iter()
+                    .filter_map(|w| start.find(w))
+                    .min()
+                    .unwrap();
+                // A backup does not refuse these: app_change_waits leaves it out.
+                let changes = [
+                    "fn start_recommended_sources(",
+                    "fn start_streaming_key(",
+                    "fn download_vpn(",
+                ];
+                assert_eq!(
+                    changes.contains(&button),
+                    start.find("app_change_waits(apps::journals())") == Some(waits),
+                    "{button}"
+                );
                 assert!(waits < start.find("systemctl").unwrap(), "{button}");
                 for write in ["keep_streaming_key(&", "vpn::keep(&"] {
                     assert!(start.find(write).is_none_or(|w| waits < w), "{button}");
@@ -3130,6 +3157,29 @@ mod tests {
             nest_waits("nest_state", &journals).is_none(),
             "looking goes on"
         );
+        fs::remove_file(&journal).unwrap();
+    }
+
+    #[test]
+    fn the_tmdb_key_and_sources_wait_for_an_app_update_not_a_backup() {
+        let journal =
+            std::env::temp_dir().join(format!("neko-change-journal-{}", std::process::id()));
+        fs::write(&journal, "{}").unwrap();
+        let none = Path::new("/nonexistent/neko-tests/journal.json");
+        let mut journals = [none; 7];
+        journals[1] = &journal;
+        assert!(app_change_waits(journals).is_none(), "an app backup");
+        // A failed app update waiting to be undone would wipe what the service writes.
+        journals = [none; 7];
+        journals[0] = &journal;
+        let refused = app_change_waits(journals).unwrap();
+        assert!(refused["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("An app update"));
+        journals = [none; 7];
+        journals[6] = &journal;
+        assert!(app_change_waits(journals).is_some(), "a Drives change");
         fs::remove_file(&journal).unwrap();
     }
 

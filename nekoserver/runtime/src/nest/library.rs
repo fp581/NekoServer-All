@@ -1089,22 +1089,42 @@ fn clean_stale(apps: &Apps, member: &mut Value) -> Option<Error> {
 /// other way round, a member who had titles hidden would see them while the tags go.
 pub fn change(place: &Place, library: &Value, request: &Value) -> Result<Value> {
     let apps = Apps::open(place, library, true)?;
-    let chosen = Chosen::from_request(request, &apps.choices(), false)?;
+    let choices = apps.choices();
+    let chosen = Chosen::from_request(request, &choices, false)?;
     let _one = one_at_a_time(place)?;
     let (all, mut members) = members_of(place);
     let at = member_of(&members, request)?;
-    let done = change_member(&apps, &chosen, &all, &mut members[at]);
+    let done = change_member(
+        &apps,
+        &chosen,
+        &all,
+        &mut members[at],
+        &choices["unanswered"],
+    );
     kept(place, all, members, done)?;
     Ok(json!({"ok": true, "message": "Saved."}))
 }
 
-fn change_member(apps: &Apps, chosen: &Chosen, all: &Value, member: &mut Value) -> Result<()> {
+/// `unanswered` names the apps that could not list their libraries (Apps::choices).
+fn change_member(
+    apps: &Apps,
+    chosen: &Chosen,
+    all: &Value,
+    member: &mut Value,
+    unanswered: &Value,
+) -> Result<()> {
     let name = member["name"].as_str().unwrap_or("").to_string();
     let id = member["id"].as_str().unwrap_or("").to_string();
     for (app, word) in [("jellyfin", "Jellyfin"), ("navidrome", "Navidrome")] {
         if !chosen.ids(app).is_empty() && member[app].is_null() {
             return Err(Error::new(&format!(
                 "{name} has no {word} login: remove them and add them again to share it"
+            )));
+        }
+        // Their libraries there are missing from the request, not taken away.
+        if let Some(e) = unanswered[app].as_str().filter(|_| member[app].is_string()) {
+            return Err(Error::new(&format!(
+                "{e}, so {name}'s {word} libraries could not be listed. Nothing is changed: try again in a moment"
             )));
         }
     }
@@ -1788,12 +1808,27 @@ mod tests {
         member["navidrome"] = Value::Null;
         let mut chosen = Chosen::from_request(&asked(), &choices(), false).unwrap();
         chosen.libraries.clear();
-        assert!(change_member(&apps, &chosen, &json!({}), &mut member).is_ok());
+        assert!(change_member(&apps, &chosen, &json!({}), &mut member, &json!({})).is_ok());
         let cfg = json!({"media": {"services": ["sonarr"]}});
         let left = remove_member(&apps, &json!({}), &cfg, &mut member);
         let _ = std::fs::remove_dir_all(&apps.data);
         assert!(left.is_empty(), "{left:?}");
         assert_eq!(member["seerr"], Value::Null);
+    }
+
+    #[test]
+    fn a_member_whose_app_did_not_list_its_libraries_is_not_changed() {
+        let mut member = hiding();
+        let mut request = asked();
+        request["libraries"] = json!(["jellyfin:f1"]);
+        let chosen = Chosen::from_request(&request, &choices(), false).unwrap();
+        let down = json!({"navidrome": "Navidrome did not answer"});
+        let refused = change_member(&silent(), &chosen, &json!({}), &mut member, &down);
+        assert!(refused
+            .unwrap_err()
+            .to_string()
+            .starts_with("Navidrome did not answer, so Amy's"));
+        assert_eq!(member, hiding());
     }
 
     #[test]
@@ -1808,12 +1843,12 @@ mod tests {
             ),
             ..silent()
         };
-        assert!(change_member(&apps, &chosen, &json!({}), &mut member).is_err());
+        assert!(change_member(&apps, &chosen, &json!({}), &mut member, &json!({})).is_err());
         assert_eq!(member, hiding());
         // Jellyfin and Navidrome taken out of this server: the change is saved all the same.
         let mut chosen = Chosen::from_request(&request, &choices(), false).unwrap();
         chosen.libraries.clear();
-        assert!(change_member(&silent(), &chosen, &json!({}), &mut member).is_ok());
+        assert!(change_member(&silent(), &chosen, &json!({}), &mut member, &json!({})).is_ok());
         assert_eq!(member["way"], "all");
     }
 

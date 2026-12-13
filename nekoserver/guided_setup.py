@@ -1461,12 +1461,9 @@ def as_a_list(parts):
 
 
 def weekly_copy(config):
-    """The weekly USB copy runs on this server: there are photos or Nextcloud files to
-    copy, and the offline drive was not left out. Otherwise its day and time are not
-    asked."""
-    from modules import photo_backup
-
-    return any(photo_backup.copies(config)) and config.get('photos', {}).get('external_backup_wanted') is not False
+    """The weekly USB copy runs on this server: the offline drive was not left out.
+    Otherwise its day and time are not asked."""
+    return config.get('photos', {}).get('external_backup_wanted') is not False
 
 
 def weekly_words(config):
@@ -1474,7 +1471,8 @@ def weekly_words(config):
     from modules import photo_backup
 
     photos, cloud = photo_backup.copies(config)
-    what = as_a_list(name for name, on in (('your photos', photos), ('your Nextcloud files', cloud)) if on)
+    taken = [name for name, on in (('your photos', photos), ('your Nextcloud files', cloud)) if on]
+    what = as_a_list(taken + ['the password list', 'the app settings'])
     return what + (", with Immich's database copy 45 minutes before it" if photos else '')
 
 

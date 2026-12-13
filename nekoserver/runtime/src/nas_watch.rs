@@ -278,7 +278,14 @@ pub fn run(a: &crate::Args) -> Result<()> {
             let held = record.clone();
             record["held"] = json!(false);
             save(&record)?;
-            if let Err(e) = drive_return::start_again(&cfgpath, &data, &media, "NAS watch") {
+            let started = match drive_return::drives_job() {
+                Some(job) => {
+                    println!("NAS watch: the apps stay stopped. {job}");
+                    Ok(())
+                }
+                None => drive_return::start_again(&cfgpath, &data, &media, "NAS watch"),
+            };
+            if let Err(e) = started {
                 if !drive_return::apps_up() {
                     // Docker did not start: held again, so the next check (in a minute)
                     // starts them again. With the hold lifted, nothing else would.

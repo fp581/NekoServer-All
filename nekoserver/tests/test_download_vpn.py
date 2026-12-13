@@ -570,7 +570,7 @@ class SetupSaysTests(unittest.TestCase):
             stack.enter_context(mock.patch.object(onboarding, 'docker_running'))
             stack.enter_context(mock.patch.object(onboarding, 'follow_favourite_shows'))
             stack.enter_context(mock.patch.object(onboarding, 'apps_to_connect', return_value=True))
-            stack.enter_context(mock.patch.object(onboarding, 'logins_not_verified', return_value=True))
+            stack.enter_context(mock.patch.object(onboarding, 'logins_not_verified', return_value=['jellyfin']))
             through = stack.enter_context(mock.patch.object(onboarding, 'prowlarr_through_vpn'))
             self.assertEqual(onboarding.run(ctx)['status'], 'needs_setup')
             through.assert_called_once_with(ctx)
@@ -595,11 +595,33 @@ class SetupSaysTests(unittest.TestCase):
             stack.enter_context(mock.patch('sys.stdin.isatty', return_value=False))
             stack.enter_context(mock.patch.object(download_vpn, 'for_setup', return_value='wireguard'))
             stack.enter_context(mock.patch.object(download_vpn, 'deployed', return_value=True))
-            stack.enter_context(mock.patch.object(download_vpn, 'report'))
+            report = stack.enter_context(mock.patch.object(download_vpn, 'report'))
+            stack.enter_context(mock.patch.object(download_vpn, 'prowlarr_proxy', return_value=''))
             waits = stack.enter_context(mock.patch.object(download_vpn, 'change_waits', return_value=True))
             run = stack.enter_context(mock.patch.object(media, 'run_cmd'))
             media._run(ctx)
             self.assertEqual(run.call_args.args[0][-1], 'restart')
+            # Another app that did not start does not hold the restart up; qBittorrent's own does.
+            for failed, restarts in ((['seerr: slow to start'], True), (['qbittorrent: no VPN'], False)):
+                run.reset_mock()
+                media.deploy_manifests.return_value = failed
+                with self.assertRaises(RuntimeError):
+                    media._run(ctx)
+                self.assertEqual(run.called, restarts)
+                # Not restarted, the change stays waiting for the next setup run.
+                waiting = report.call_args.args[2].startswith(download_vpn.NOTHING_CHANGED)
+                self.assertEqual(waiting, not restarts)
+                # Its failed start may have stopped the VPN too: never said to run on the file before.
+                self.assertNotIn('still uses', report.call_args.args[2])
+            # A restart that fails is said with the app that did not start, and the report is still written.
+            run.side_effect = RuntimeError('docker compose restart failed')
+            report.reset_mock()
+            media.deploy_manifests.return_value = ['jellyfin: slow to start']
+            with self.assertRaisesRegex(RuntimeError, 'jellyfin: slow to start.*qbittorrent: not restarted'):
+                media._run(ctx)
+            self.assertTrue(report.call_args.args[2].startswith(download_vpn.NOTHING_CHANGED))
+            run.side_effect = None
+            media.deploy_manifests.return_value = []
             # Set up as the dashboard asked: the VPN that runs reads the file kept, no restart.
             waits.return_value = False
             run.reset_mock()
@@ -812,7 +834,7 @@ class ApplyTests(unittest.TestCase):
             written = self.written()
             self.assertEqual((written['on'], written['wanted']), (False, True))
             self.assertIn('Nothing was changed yet: a backup or monthly update was still running', written['message'])
-            self.assertIn('Switch it again', written['message'])
+            self.assertIn('Press Try again', written['message'])
             self.assertGreater(written['applied_at'], 0)  # the card stops saying it is changing
             self.assertTrue(download_vpn.change_waits(self.folder))  # setup sets it up next
             # Setup holding the lock is named, not a backup the Backups page does not show.

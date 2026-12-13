@@ -4,6 +4,7 @@ the profile the server is set up with, and nothing the add runs waits for a keyb
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -159,38 +160,24 @@ class CatalogueTests(unittest.TestCase):
             ):
                 self.assertIsNone(add_apps.tv_not_here({}))
 
-    def test_steam_on_your_tv_says_what_to_switch_on_where_the_repositories_lack_steam(self):
-        """Off Arch the TV step installs what is missing, but only what the repositories
-        offer: a Fedora without RPM Fusion's Steam repository, or a Debian without i386, is
-        told what to switch on instead of an Add that can only end in 'needs you'."""
+    def test_steam_on_your_tv_never_asks_the_repositories_off_arch(self):
+        """Off Arch an add installs what the TV step needs, and that step says what to switch
+        on when the repositories lack Steam. Asking them here refreshed the package lists on
+        every setup run, and an offline Fedora was told to enable RPM Fusion."""
         import host
 
-        def family(name, unoffered=(), i386=False):
-            return SimpleNamespace(
-                name=name,
-                release={},
-                ubuntu=lambda: False,
-                installed=lambda p: False,
-                available=lambda p: p not in unoffered,
-                foreign_architectures=lambda: ['i386'] if i386 else [],
-            )
+        def asked(package):
+            raise AssertionError(f'the repositories were asked for {package}')
 
         with (
             mock.patch('modules.tv.has_desktop', return_value=True),
-            mock.patch('modules.tv.desktop_user', return_value=('me', '/home/me')),
             mock.patch('modules.tv.graphics', return_value={'intel'}),
             mock.patch('modules.tv.browser', return_value='/usr/bin/firefox'),
-            mock.patch('modules.tv.flatpak_steam', return_value=None),
         ):
-            with mock.patch.object(host, 'current', return_value=family('fedora')):
-                self.assertIsNone(add_apps.tv_not_here({}))
-            with mock.patch.object(host, 'current', return_value=family('fedora', unoffered={'steam'})):
-                self.assertIn('rpmfusion-nonfree-steam', add_apps.tv_not_here({}))
-            # apt lists Steam before i386 is allowed, but installing it fails.
-            with mock.patch.object(host, 'current', return_value=family('debian')):
-                self.assertIn('dpkg --add-architecture i386', add_apps.tv_not_here({}))
-            with mock.patch.object(host, 'current', return_value=family('debian', i386=True)):
-                self.assertIsNone(add_apps.tv_not_here({}))
+            for name in ('fedora', 'debian', 'opensuse'):
+                family = SimpleNamespace(name=name, release={}, installed=lambda p: False, available=asked)
+                with mock.patch.object(host, 'current', return_value=family):
+                    self.assertIsNone(add_apps.tv_not_here({}), name)
 
     def test_an_add_refused_for_the_shared_lock_names_every_job_that_holds_it(self):
         """The download VPN switch, the TMDB key and the download sources hold the backups'
@@ -617,6 +604,60 @@ class AddRunTests(unittest.TestCase):
         # The item's own step is not kept: a later setup run that leaves it as it was does
         # not make the card look installed (the collector's last_add reads this).
         self.assertNotIn('media', self.report()['before'])
+
+    def test_the_report_names_whose_add_left_a_shared_step_failing(self):
+        # The collector keeps another item's failure off the cards that share its step
+        # (collect.rs add_state), also after a later add that ended well.
+        state = self.data / 'installer/state'
+        state.mkdir(parents=True)
+
+        def setup_leaving(steps):
+            def setup(project, settings, account, log_file, profile):
+                records = json.loads((state / 'state.json').read_text())
+                (state / 'state.json').write_text(json.dumps({**records, **steps}))
+                Path(log_file).write_text('[2026-12-04T10:00:00+00:00] Finished: 0 of 1 steps done\n')
+                return 0
+
+            return setup
+
+        def added(item, step, steps):
+            with mock.patch.object(add_apps, 'profile_for', return_value=('full', [step])):
+                add_apps.add(item, None, self.settings, out=lambda _: None, setup=setup_leaving(steps))
+            return self.report()['failed_by']
+
+        failed = {'status': 'failed', 'reason': 'Docker did not start lidarr'}
+        (state / 'state.json').write_text(json.dumps({'media': {'status': 'success'}}))
+        self.assertEqual(added('media_music', 'media', {'media': failed}), {'media': ['media_music']})
+        self.assertEqual(
+            added('nextcloud', 'nextcloud', {'nextcloud': {'status': 'success'}}), {'media': ['media_music']}
+        )
+        # Another item's add that fails there too: both are its owners.
+        self.assertEqual(
+            added('movies_downloads', 'media', {'media': failed}), {'media': ['media_music', 'movies_downloads']}
+        )
+        # An add cut off part-way (a power cut) has not ended: its own setup run since keeps
+        # the owners, for a Try again or a refused add after it.
+        report = json.loads((self.data / 'reports/jobs/add.json').read_text())
+        cut_off = {**report, 'status': 'running', 'finished_at': None}
+        os.utime(state / 'state.json', (report['started_at'] + 60,) * 2)
+        self.assertEqual(
+            add_apps.failed_by(add_apps.read_settings(self.settings), cut_off),
+            {'media': ['media_music', 'movies_downloads']},
+        )
+        # A setup run since the last add (at the server, say) leaves a failure of its own.
+        report = json.loads((self.data / 'reports/jobs/add.json').read_text())
+        os.utime(state / 'state.json', (report['finished_at'] + 60,) * 2)
+        # A refused add after that setup run keeps no owners either.
+        with mock.patch.object(add_apps, 'busy', return_value='A backup is running'):
+            add_apps.add('tv', True, self.settings, out=lambda _: None, setup=mock.Mock())
+        self.assertEqual(self.report()['failed_by'], {})
+        self.assertEqual(added('nextcloud', 'nextcloud', {'nextcloud': {'status': 'success'}}), {})
+        self.assertEqual(added('nextcloud', 'nextcloud', {'media': {'status': 'success'}}), {})
+        # The add ran the step again: a failure from before it (a Try again after a power
+        # cut, a setup run at the server) is still its own.
+        (state / 'state.json').write_text(json.dumps({'media': {'status': 'running'}}))
+        (self.data / 'reports/jobs/add.json').write_text(json.dumps({'item': 'media_music', 'status': 'running'}))
+        self.assertEqual(added('media_music', 'media', {'media': failed}), {'media': ['media_music']})
 
     def test_a_second_request_while_an_add_runs_leaves_its_report_alone(self):
         seen = {}

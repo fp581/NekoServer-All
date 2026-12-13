@@ -111,19 +111,21 @@ impl Folders {
     /// The service is at work (systemd says so), or the extra-room timer's run of the
     /// same code (media_locations.overflow): it writes the same answer, so while it tells
     /// the apps the page must not call the change stopped or let a second one start.
+    /// No answer in time (a busy server) is not "stopped" either.
     fn running(&self) -> bool {
-        let (_, said) = (self.run)(&[
+        let (code, said) = (self.run)(&[
             "systemctl",
             "is-active",
             fact("unit"),
             fact("overflow_unit"),
         ]);
-        said.lines().any(|line| {
-            matches!(
-                line.trim(),
-                "active" | "activating" | "reloading" | "deactivating"
-            )
-        })
+        code < 0
+            || said.lines().any(|line| {
+                matches!(
+                    line.trim(),
+                    "active" | "activating" | "reloading" | "deactivating"
+                )
+            })
     }
     /// How old the request waiting to be taken is, if one is there.
     fn waiting(&self) -> Option<Duration> {
@@ -872,6 +874,20 @@ mod tests {
         // Something else in the file is not an answer of this page.
         common::atomic_json(&folder.join("result.json"), &json!({"state": "done"})).unwrap();
         assert_eq!(f.state()["result"], Value::Null);
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_change_at_work_is_not_said_as_stopped_when_systemd_answers_late() {
+        let folder =
+            std::env::temp_dir().join(format!("neko-media-folders-late-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        // common::probe's answer when systemctl did not answer in time.
+        let f = Folders::new(folder.clone(), Arc::new(|_: &[&str]| (-1, String::new())));
+        let working = json!({"format": fact("format"), "state": "working"});
+        common::atomic_json(&folder.join("result.json"), &working).unwrap();
+        assert_eq!(f.state()["result"]["state"], "working");
         fs::remove_dir_all(&folder).unwrap();
     }
 

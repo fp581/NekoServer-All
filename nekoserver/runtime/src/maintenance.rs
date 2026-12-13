@@ -3891,7 +3891,7 @@ fn open_up(
     Ok(())
 }
 /// What the monthly checksum check covers: (the HDD photo archive folder, when Immich
-/// is set up; the USB copy's options, when its drive is named and something is copied).
+/// is set up; the USB copy's options, when its drive is named).
 fn copies_to_check(cfg: &Value, cfgpath: &Path) -> (Option<String>, Option<Args>) {
     let photos = &cfg["photos"];
     let immich = common::immich_wanted(cfg);
@@ -3902,7 +3902,7 @@ fn copies_to_check(cfg: &Value, cfgpath: &Path) -> (Option<String>, Option<Args>
         .to_string();
     let uuid = photos["external_backup_uuid"].as_str().unwrap_or("").trim();
     let cloud = cfg["nextcloud"]["enabled"] == true;
-    let usb = (!uuid.is_empty() && (immich || cloud)).then(|| {
+    let usb = (!uuid.is_empty()).then(|| {
         let mut options = std::collections::BTreeMap::new();
         for (key, value) in [
             ("uuid", uuid.to_string()),
@@ -4772,7 +4772,21 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
     // A night that fails before its report opens is still reported and still gets its
     // next night; otherwise the dashboard would keep saying "tries again on <the night
     // that failed>", and the next try would be next month.
+    // The month's system updates come only after a check that passed (system_update.rs):
+    // a check that did not pass says they were not installed, since on a Linux that
+    // updates only as a whole this night is its only one for them.
+    let updates_wait = || {
+        if crate::system_update::wanted(&cfg, crate::system_update::Kind::All) {
+            crate::system_update::not_started(
+                crate::system_update::Kind::All,
+                &cfgpath,
+                &data,
+                SYSTEM_UPDATES_WAIT,
+            );
+        }
+    };
     let reported = |why: Error| -> Result<()> {
+        updates_wait();
         backup::execute_with(Some(&data), "maintenance", &cfgpath, || Err(why)).map_err(retried)
     };
     let lock = data.join("installer/recovery.lock");
@@ -4860,7 +4874,8 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
                 &journal["notes"],
             )?;
         // A monthly check cut off after its commit passed: the month's system updates
-        // start now, while the night lasts, as they do at the end of a run.
+        // start now, while the night lasts, as they do at the end of a run. Cut off before
+        // it passed, they are not installed, and that is said.
         if installed
             && ours("audit")
             && crate::system_update::wanted(&cfg, crate::system_update::Kind::All)
@@ -4871,6 +4886,8 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
                 &data,
                 night(&cfg),
             );
+        } else if cut_off {
+            updates_wait();
         }
         if cut_off {
             // Stopped by its time limit before the snapshot: checking every copy took
@@ -4887,6 +4904,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
     // The wait for the lock may have used the night up: nothing broke, it runs the next
     // night.
     if !night(&cfg) {
+        updates_wait();
         return backup::execute_with(Some(&data), "maintenance", &cfgpath, || {
             Ok(backup::Outcome {
                 partial: Some(json!([format!(
@@ -4896,6 +4914,8 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
             })
         });
     }
+    // The night ran out before the check passed: it is tried again the next night.
+    let mut again = false;
     let result = backup::execute_with(Some(&data), "maintenance", &cfgpath, || {
         no_upgrade()?;
         let failure = match transaction(&cfgpath, &cfg, &Plan::Audit) {
@@ -4950,6 +4970,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
                 format!("app updates: {said}")
             };
             // What the night left undone is taken up again the next night, not next month.
+            again = true;
             return Ok(backup::Outcome {
                 partial: Some(json!([format!("{said}; {}", again_next_night(&cfg))])),
             });
@@ -4957,13 +4978,16 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         // The monthly check installs nothing, so a failure never undid an update.
         Err(failed_run(failure, None, unwell).0)
     });
+    // The system's own updates, all within this Linux version (system_update.rs):
+    // after the month's snapshot and restore test went well, while the night lasts,
+    // as their own job; not while its apps wait to be opened again (system_update::start).
+    if result.is_err() || again {
+        updates_wait();
+    }
     match result {
         Err(failure) if !common::postponed(&failure) => Err(retried(failure)),
-        // The system's own updates, all within this Linux version (system_update.rs):
-        // after the month's snapshot and restore test went well, while the night lasts,
-        // as their own job; not while its apps wait to be opened again (system_update::start).
         Ok(()) => {
-            if crate::system_update::wanted(&cfg, crate::system_update::Kind::All) {
+            if !again && crate::system_update::wanted(&cfg, crate::system_update::Kind::All) {
                 crate::system_update::start(
                     crate::system_update::Kind::All,
                     &cfgpath,
@@ -4976,6 +5000,8 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         other => other,
     }
 }
+/// Said of the month's system updates when the monthly check before them did not pass.
+const SYSTEM_UPDATES_WAIT: &str = "Not installed: the monthly check that comes before them did not pass, so they wait for a try of it that does (the next night's, or next month's)";
 /* ---------- weekly app updates (updates.rs keeps the versions found) ---------- */
 
 /// The USB drive's lock and the backups' one, for an app update. A weekly USB copy holds
@@ -5017,7 +5043,7 @@ const UNFINISHED_UPDATE: &str = "An update is not finished yet, so nothing else 
 /// check or monthly run starts until it is over, so the two never overlap.
 pub(crate) static UPGRADE_JOURNAL: std::sync::LazyLock<&str> =
     std::sync::LazyLock::new(|| crate::common::journal("upgrade"));
-const UPGRADING: &str = "NekoServer is being upgraded (or an upgrade was cut off and is being put right), so this waits for its next time; the Updates page, NekoServer tab, shows how far it is";
+const UPGRADING: &str = "NekoServer is being upgraded (or an upgrade was cut off, or could not be undone), so this waits for its next time; the Updates page, NekoServer tab, shows how far it is and what to do";
 /// A move of the SSD or the HDD to a new drive at work or cut off (migrate.py).
 pub(crate) const MIGRATE_JOURNAL: &str = "/etc/nekoserver-backups/migrate.json";
 const MOVING: &str = "A drive is being moved to a new one (or a move was cut off: sudo python3 migrate.py resume), so this waits for its next time";
@@ -5641,6 +5667,14 @@ pub fn update_apps(a: &Args) -> Result<()> {
     if let Err(e) = resume(&cfgpath, &cfg) {
         return reported(e);
     }
+    // Update now that waited behind the update night, which installed that very version:
+    // nothing is left to do, and the night's report stays as it is.
+    if let Some((app, sig)) = &only {
+        if model(&cfg, app).is_ok_and(|m| crate::updates::signature(&m) == *sig) {
+            println!("{app}: the version you chose is installed already");
+            return Ok(());
+        }
+    }
     let undone = std::cell::Cell::new(false);
     let result = backup::execute_with(Some(&data), "updates", &cfgpath, || {
         no_upgrade()?;
@@ -5675,15 +5709,29 @@ pub fn update_apps(a: &Args) -> Result<()> {
     // every service already), unless that release's last try was refused.
     // An app left broken keeps its journal, and the service's stop step tries its way
     // back now: an upgrade started beside it would be refused, and the security updates
-    // wait for it (system_update::start), so both wait a week.
+    // wait for it (system_update::start), so both wait a week. An upgrade record still
+    // open (its way back failed), a move left part-way (no_upgrade) or a Drives page
+    // change left part-way starts no release either: upgrade.py would refuse it, so the
+    // night never says it upgrades tonight and the security updates never wait for an
+    // upgrade that never runs. With an upgrade record open they record that they are
+    // not installed, and why.
     let security = crate::system_update::wanted(&cfg, crate::system_update::Kind::Security);
-    let release = (only.is_none() && night(&cfg) && !Path::new(*JOURNAL).exists())
-        .then(|| crate::updates::release_due(&cfg, &data, common::now()))
-        .flatten()
-        .filter(|tag| !(security && crate::updates::refused_since_system_updates(&data, tag)));
+    let release = (only.is_none()
+        && night(&cfg)
+        && !Path::new(*JOURNAL).exists()
+        && no_upgrade().is_ok()
+        && !crate::storage::JOURNAL.exists())
+    .then(|| crate::updates::release_due(&cfg, &data, common::now()))
+    .flatten()
+    .filter(|tag| !(security && crate::updates::refused_since_system_updates(&data, tag)));
     let system = only.is_none() && release.is_none() && security;
     if let Some(tag) = release.as_ref().filter(|_| security) {
-        println!("System updates: not started tonight, because NekoServer upgrades to {tag}");
+        crate::system_update::not_started(
+            crate::system_update::Kind::Security,
+            &cfgpath,
+            &data,
+            &format!("Not installed: NekoServer upgrades to {tag} tonight, so they wait for the next update night"),
+        );
     }
     drop((_usb, _lock));
     if system {
@@ -5767,29 +5815,9 @@ fn install_due(
             }
             continue;
         };
-        if only.is_none() && !night(cfg) {
-            failed.push(format!(
-                "{app}: the night ended first; it is updated on the next update night"
-            ));
+        let Some(candidate) = ready_candidate(cfg, data, &app, &found, &work, only, &mut failed)?
+        else {
             continue;
-        }
-        let candidate = match load_candidate(cfg, data, &app, &found, &work) {
-            Ok(Some(c)) => Candidate {
-                anytime: only.is_some(),
-                ..c
-            },
-            Ok(None) => {
-                let said = forget_changed(data, &app)?;
-                // Update now installed nothing: not a success.
-                if only.is_some() {
-                    failed.push(said);
-                }
-                continue;
-            }
-            Err(e) => {
-                failed.push(format!("{app}: {e}"));
-                continue;
-            }
         };
         let (sig, version) = (candidate.sig.clone(), candidate.version.clone());
         println!(
@@ -5809,7 +5837,15 @@ fn install_due(
                 let installed = committed();
                 let journal = load(Path::new(*JOURNAL)).unwrap_or_default();
                 let phase = journal["phase"].as_str();
-                if let Err(e) = resume(cfgpath, cfg) {
+                let resumed = resume(cfgpath, cfg);
+                let chosen = crate::updates::approved(data)["apps"][&app] == sig.as_str();
+                // A version chosen on the dashboard (for the night, or with Update now) that
+                // got as far as installing is chosen no more, also when putting the earlier
+                // one back failed: later nights install the newest settled version instead.
+                if rolled_back(phase) {
+                    crate::updates::unchoose(data, &app, &sig)?;
+                }
+                if let Err(e) = resumed {
                     if !installed {
                         return Err(left_broken(&app, &failure, &e, undone));
                     }
@@ -5821,13 +5857,7 @@ fn install_due(
                     break;
                 }
                 tidy_after_failure(cfg);
-                // Nothing was installed: its snapshot goes, so the Updates page never lists
-                // it as an update that was undone.
-                if !installed && !rolled_back(phase) {
-                    if let Some(snapshot) = journal["snapshot"].as_str() {
-                        let _ = fs::remove_dir_all(snapshot);
-                    }
-                }
+                drop_unused_snapshot(&journal, installed, phase);
                 if installed {
                     crate::updates::installed(data, &app, &sig)?;
                     done.push(format!("{app} {version}"));
@@ -5838,14 +5868,59 @@ fn install_due(
                 } else {
                     // The night reads as undone only while every failed update was undone.
                     undone.set(rolled_back(phase) && (failed.is_empty() || undone.get()));
-                    failed.push(not_installed(
-                        data, &app, &sig, &version, &failure, phase, &found,
-                    )?);
+                    failed.push(not_installed(&app, &version, &failure, phase, chosen));
                 }
             }
         }
     }
     night_outcome(&done, &failed)
+}
+/// The update of `app` to `found`, ready to install. None, with why added to `failed`,
+/// when the night has ended, when setup changed the app since the check (the version is
+/// forgotten, and said only for Update now) or when it could not be read. `only`: "Update
+/// now", which runs at any hour.
+fn ready_candidate(
+    cfg: &Value,
+    data: &Path,
+    app: &str,
+    found: &Value,
+    work: &Path,
+    only: Option<(&str, &str)>,
+    failed: &mut Vec<String>,
+) -> Result<Option<Candidate>> {
+    if only.is_none() && !night(cfg) {
+        failed.push(format!(
+            "{app}: the night ended first; it is updated on the next update night"
+        ));
+        return Ok(None);
+    }
+    match load_candidate(cfg, data, app, found, work) {
+        Ok(Some(c)) => Ok(Some(Candidate {
+            anytime: only.is_some(),
+            ..c
+        })),
+        Ok(None) => {
+            let said = forget_changed(data, app)?;
+            // Update now installed nothing: not a success.
+            if only.is_some() {
+                failed.push(said);
+            }
+            Ok(None)
+        }
+        Err(e) => {
+            failed.push(format!("{app}: {e}"));
+            Ok(None)
+        }
+    }
+}
+/// A failed update that installed nothing: its snapshot goes, so the Updates page never
+/// lists it as an update that was undone.
+fn drop_unused_snapshot(journal: &Value, installed: bool, phase: Option<&str>) {
+    if !installed && !rolled_back(phase) {
+        if let Some(snapshot) = journal["snapshot"].as_str() {
+            let _ = fs::remove_dir_all(snapshot);
+        }
+    }
 }
 /// The version of `app` to install: exactly the one chosen with Update now (`only`), else
 /// the one due tonight. None when none is waiting with its downloaded settings.
@@ -5891,32 +5966,29 @@ fn why_installed(update_now: bool, found: &Value) -> &'static str {
         "it has settled"
     }
 }
-/// What the night's report says of an app's update that failed and stands no more. A
-/// version chosen on the dashboard is no longer chosen.
+/// What the night's report says of an app's update that failed and stands no more.
 fn not_installed(
-    data: &Path,
     app: &str,
-    sig: &str,
     version: &str,
     failure: &Error,
     phase: Option<&str>,
-    found: &Value,
-) -> Result<String> {
+    chosen: bool,
+) -> String {
     // Before the install the run changed nothing, and the app is as it was
     // (perhaps not running: the reason says so).
     let after = match rolled_back(phase) {
         false => "nothing was changed".to_string(),
         true => format!("undone, {app} runs its previous version"),
     };
-    // A version you chose that fails is not chosen again every week:
-    // later nights install the newest settled version instead.
-    let next = if found["approved"] == true {
-        crate::updates::unchoose(data, app, sig)?;
+    // A version you chose (for the night, or also with Update now) that fails is no
+    // longer chosen (install_due drops it). One refused before anything changed (no
+    // room, a drive away) stays chosen.
+    let next = if chosen && rolled_back(phase) {
         "your choice of this version is dropped, so the update nights go back to the newest settled version"
     } else {
         "the update is tried again next week"
     };
-    Ok(format!("{app} {version}: {failure}; {after} and {next}"))
+    format!("{app} {version}: {failure}; {after} and {next}")
 }
 /// The update night's outcome from the updates `done` and those `failed`.
 fn night_outcome(done: &[String], failed: &[String]) -> Result<backup::Outcome> {
@@ -6424,9 +6496,10 @@ pub(crate) mod tests {
         // The Upgrade button does not wait for it either.
         let control = include_str!("control.rs");
         let button = &control[control.find("fn start_upgrade(").unwrap()..];
+        let button = &button[..button.find("drive_missing(").unwrap()];
         assert!(
             button.find("journals[0] = Path::new(\"\")").unwrap()
-                < button.find("unfinished_job(").unwrap()
+                < button.find("blocking_job(&journals, None)").unwrap()
         );
         assert!(include_str!("apps.rs").contains("[\n        Path::new(*maintenance::JOURNAL),"));
     }
@@ -7056,11 +7129,15 @@ pub(crate) mod tests {
         assert!(deferred < due.find("undone, {app} runs its previous version").unwrap());
         // Nor is that of any other update that installed nothing.
         let gone = due
-            .find(
-                "if !installed && !rolled_back(phase) {\n                    if let Some(snapshot)",
-            )
+            .find("drop_unused_snapshot(&journal, installed, phase);")
             .unwrap();
-        assert!(gone < deferred && due[gone..deferred].contains("fs::remove_dir_all(snapshot)"));
+        assert!(gone < deferred);
+        let drop = &source[source.find("fn drop_unused_snapshot(").unwrap()..];
+        let drop = &drop[..drop.find("\n}\n").unwrap()];
+        assert!(
+            drop.contains("if !installed && !rolled_back(phase) {\n        if let Some(snapshot)")
+        );
+        assert!(drop.contains("fs::remove_dir_all(snapshot)"));
         // One that stopped before its install (no journal yet, or while the app was being
         // stopped) changed nothing, and says so.
         assert!(due.contains("let after = match rolled_back(phase) {"));
@@ -7147,10 +7224,16 @@ pub(crate) mod tests {
         let body = &source[source.find("let system = only.is_none()").unwrap()..];
         assert!(!body[..body.find(';').unwrap()].contains("result.is_ok()"));
         // Nor NekoServer's own release.
-        let release = &source[source.find("let release = (only.is_none()").unwrap()..];
+        let release = &source[source.find("let release = (only.is_none()\n").unwrap()..];
         assert!(!release[..release.find(';').unwrap()].contains("result.is_ok()"));
         // But not beside the way back of an app left broken (the stop step's resume).
         assert!(release[..release.find(';').unwrap()].contains("!Path::new(*JOURNAL).exists()"));
+        // Nor beside an upgrade record or a move left part-way, which upgrade.py refuses.
+        assert!(release[..release.find(';').unwrap()].contains("&& no_upgrade().is_ok()"));
+        // Nor beside a Drives page change left part-way, which upgrade.py refuses too.
+        assert!(
+            release[..release.find(';').unwrap()].contains("&& !crate::storage::JOURNAL.exists())")
+        );
         // Nor the system's own updates, whichever job starts them.
         let start = include_str!("system_update.rs");
         let start = &start[start.find("pub fn start(").unwrap()..];
@@ -7160,6 +7243,15 @@ pub(crate) mod tests {
         assert!(body.contains("crate::system_update::Kind::Security,"));
         assert!(source.contains("crate::system_update::Kind::All,"));
         assert!(body.contains("&data,\n            night(&cfg),\n"));
+    }
+    #[test]
+    fn update_now_of_a_version_the_night_installed_keeps_the_nights_report() {
+        let source = include_str!("maintenance.rs");
+        let body = &source[source.find("pub fn update_apps(").unwrap()..];
+        let installed = body.find("crate::updates::signature(&m) == *sig").unwrap();
+        let run = body.find("let result = backup::execute_with(").unwrap();
+        assert!(installed < run);
+        assert!(body[installed..run].contains("return Ok(());"));
     }
     #[test]
     fn update_now_that_cannot_start_writes_its_report() {
@@ -7476,12 +7568,14 @@ pub(crate) mod tests {
         let (archive, usb) = copies_to_check(&cloud, cfgpath);
         assert!(archive.is_none());
         assert!(!usb.unwrap().flag("source"));
-        // No USB drive named, or nothing to copy to it.
+        // No USB drive named.
         let none = json!({"media_mount":"/mnt/m","photos":{"deploy_immich":true}});
         assert!(copies_to_check(&none, cfgpath).1.is_none());
+        // Neither photos nor Nextcloud: the password list and the app settings still go.
         let off = json!({"media_mount":"/mnt/m","photos":{"external_backup_uuid":"cccc-3333"}});
         let (archive, usb) = copies_to_check(&off, cfgpath);
-        assert!(archive.is_none() && usb.is_none());
+        let usb = usb.unwrap();
+        assert!(archive.is_none() && !usb.flag("source") && !usb.flag("cloud"));
     }
     #[test]
     fn a_folder_that_cannot_be_measured_is_said_under_checking_free_space() {
@@ -10036,6 +10130,29 @@ pub(crate) mod tests {
         let source = include_str!("maintenance.rs");
         assert!(source.contains("note_failed_report(&cfgpath, &data, \"updates\", \"rolled_back\""));
     }
+    #[test]
+    fn a_chosen_version_refused_before_any_change_stays_chosen() {
+        let said = |phase, chosen| {
+            let failure = Error::new("not enough room");
+            not_installed("jellyfin", "10.11", &failure, phase, chosen)
+        };
+        assert!(said(None, true)
+            .ends_with("nothing was changed and the update is tried again next week"));
+        assert!(said(Some("updating"), true).contains("your choice of this version is dropped"));
+        assert!(said(Some("updating"), false).ends_with("tried again next week"));
+        // The choice is dropped before the way back is tried, so a way back that fails
+        // (left_broken) or an Update now of the chosen version drops it too.
+        let source = include_str!("maintenance.rs");
+        let due = &source[source.find("fn install_due(").unwrap()..];
+        let dropped = due
+            .find("crate::updates::unchoose(data, &app, &sig)?;")
+            .unwrap();
+        assert!(dropped < due.find("return Err(left_broken(").unwrap());
+        assert!(due[..dropped].contains("if rolled_back(phase) {"));
+        // Whether a choice is dropped is read from the chosen versions themselves, as
+        // Update now's version never carries the night's "approved" mark.
+        assert!(due[..dropped].contains("approved(data)[\"apps\"][&app] == sig.as_str()"));
+    }
     /// A monthly check cut off after its commit keeps what it left out (its journal's
     /// notes): done in part, not a clean pass.
     #[test]
@@ -10583,6 +10700,31 @@ pub(crate) mod tests {
                     .as_str()
             )
         );
+    }
+    #[test]
+    fn a_night_that_upgrades_neko_server_records_the_security_updates_not_installed() {
+        let source = include_str!("maintenance.rs");
+        let night = &source[source
+            .find("let system = only.is_none() && release")
+            .unwrap()..];
+        let night = &night[..night.find("drop((_usb, _lock));").unwrap()];
+        assert!(night.contains("crate::system_update::not_started("));
+        assert!(night.contains("crate::system_update::Kind::Security"));
+    }
+    #[test]
+    fn a_monthly_check_that_did_not_pass_says_the_system_updates_wait() {
+        let source = include_str!("maintenance.rs");
+        let run = &source[source.find("pub fn run(a: &Args, recover: bool)").unwrap()..];
+        let run = &run[..run.find("\n}\n").unwrap()];
+        // Cut off before it passed, failed before its report, started too late, or
+        // failed: each records them.
+        assert_eq!(run.matches("updates_wait();").count(), 4);
+        assert!(run.contains("} else if cut_off {\n            updates_wait();"));
+        assert!(run.contains("if result.is_err() || again {\n        updates_wait();"));
+        // A check the night ran out on is tried again the next night: so are they, and they
+        // are not started (and said to wait a month) tonight.
+        assert!(run.contains("again = true;\n            return Ok(backup::Outcome {"));
+        assert!(run.contains("if !again && crate::system_update::wanted("));
     }
 }
 /// Tests of the short helpers of `health` that need no Docker. `resume` and

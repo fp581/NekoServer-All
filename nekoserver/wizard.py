@@ -1716,6 +1716,13 @@ def run_steps(execute, path, default_state, straight, asking):
         # started meanwhile and did not finish): the reason says what to run.
         said_stopped(stop, output, 'Setup stopped', [str(stop), '', 'The steps finished so far are kept.'])
         return 2
+    except Exception as refused:
+        # Refused after the approval (a restart an update asked for meanwhile, say): the
+        # window, where the person approved, says why. The terminal prints it as ERROR.
+        said_stopped(
+            refused, lambda _line: None, 'Setup stopped', [str(refused), '', 'The steps finished so far are kept.']
+        )
+        raise
 
 
 def run(execute, default_state, prompt=input, output=print, root=ROOT, config=None):
@@ -1760,6 +1767,14 @@ def run(execute, default_state, prompt=input, output=print, root=ROOT, config=No
         if go:
             exit_code = run_steps(execute, path, default_state, straight, (prompt, output, window))
         else:
+            if setup_progress.unanswered:
+                # The window, where the person left setup, says why it ended, not only "Setup ended".
+                said_stopped(
+                    'No answer for an hour.',
+                    output,
+                    setup_gui.STOPPED_TITLE,
+                    setup_gui.stop_lines('No answer for an hour. Run  sudo bash install.sh  when you are ready.'),
+                )
             # A cut-off update or drive move leaves the apps stopped, and with the apps drive
             # away none can run, so "keep running" would be wrong there.
             if (found.get('job') or {}).get('kind') in JOBS_CUT_OFF:

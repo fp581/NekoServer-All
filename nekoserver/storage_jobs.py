@@ -2477,7 +2477,7 @@ def give_up(job, stuck):
         return
     with held:
         cut = Job(stuck['request'], job.config, job.settings_files, job.state, job.folder, job.out)
-        undo, kind = stuck.get('undo') or {}, (stuck.get('request') or {}).get('kind')
+        undo = stuck.get('undo') or {}
         places = cut_places(job.config, stuck)
         if places and not any(away(job.config, place) for place in places):
             # Given up with every drive there, the settings would go back without what the
@@ -2488,19 +2488,7 @@ def give_up(job, stuck):
             undo_cut_off(cut, stuck)
             words = 'The job was given up and undone: everything is as it was before it.'
         elif cut.action in ('move', 'back'):
-            import migrate
-
-            cut.reapply(stuck)
-            if undo.get('here') and place_of(cut.config, kind) != undo['here']:
-                wait_for(cut.state, {'job': 'retire', 'kind': kind, 'here': undo['here'], 'id': cut.id})
-            # A finish whose last copy failed kept the apps stopped for itself: nothing else
-            # starts them again once it is given up.
-            migrate.start_again(undo.get('stopped'), out=job.out)
-            words = (
-                f'The job was given up and the apps it stopped are started again. Your '
-                f'{KIND_WORDS.get(kind, kind)} {verb(kind, "are")} on {place_words(place_of(cut.config, kind))}, '
-                'as the settings say. Run setup again (sudo bash install.sh) so every app uses that place.'
-            )
+            words = move_given_up(cut, stuck)
         elif cut.action == 'delete_old':
             wait_for(cut.state, delete_waits(cut.config, undo))
             words = 'The job was given up. The old copy is deleted when its drive is back.'
@@ -2513,6 +2501,32 @@ def give_up(job, stuck):
             words = 'The job was given up. Run setup again (sudo bash install.sh) so every app is as the settings say.'
         cut.result('failed', words)
         cut.done()
+
+
+def move_given_up(job, stuck):
+    """A move (or a move back) let go after its commit point: the settings stay as the
+    switch wrote them, the old place is retired once its drive is back, and the apps it
+    stopped are started again. Returns the words for the result."""
+    import migrate
+
+    undo, kind = stuck.get('undo') or {}, (stuck.get('request') or {}).get('kind')
+    job.reapply(stuck)
+    if undo.get('here') and place_of(job.config, kind) != undo['here']:
+        wait_for(job.state, {'job': 'retire', 'kind': kind, 'here': undo['here'], 'id': job.id})
+    # A finish whose last copy failed kept the apps stopped for itself: nothing else
+    # starts them again once it is given up. Docker does not start while the media
+    # drive it needs is away.
+    failed = migrate.start_again(undo.get('stopped'), out=job.out)
+    started = (
+        f'{", ".join(failed)} did not start again, so the apps stay stopped until the drive is back'
+        if failed
+        else 'the apps it stopped are started again'
+    )
+    return (
+        f'The job was given up and {started}. Your '
+        f'{KIND_WORDS.get(kind, kind)} {verb(kind, "are")} on {place_words(place_of(job.config, kind))}, '
+        'as the settings say. Run setup again (sudo bash install.sh) so every app uses that place.'
+    )
 
 
 def mirror_given_up(undo):

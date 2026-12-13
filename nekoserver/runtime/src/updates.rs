@@ -425,7 +425,7 @@ fn pre_release(tag: &str) -> bool {
 /// draft, never a tag outside the channels, and on the stable channel never a beta (nor
 /// a release GitHub marks as a pre-release). Only a newer rank is offered (release_rank):
 /// from 2.0.0 each beta and release candidate is numbered and keeps its own folder
-/// (`installer/releases/v2.0.0-rc.9`, the way back), so a server on 2.0.0-beta.1 is
+/// (`installer/releases/v2.0.0-rc.10`, the way back), so a server on 2.0.0-beta.1 is
 /// offered 2.0.0-beta.2, then 2.0.0-rc.1, then 2.0.0. The betas before 2.0.0 were not
 /// numbered and shared their release's folder: of an old beta and the release of the
 /// same numbers, the release is chosen, and neither is offered to a server on them.
@@ -504,15 +504,16 @@ fn release_due_for(cfg: &Value, data: &Path, now: f64, current: &str) -> Option<
 /// Whether the last upgrade to `tag` failed and was put back. The update night does not
 /// try such a release again: it did, every week, each time building it, running two
 /// setups and restarting every app twice. The Upgrade button still installs it. One that
-/// changed nothing (refused, or its download failed) is tried again.
+/// changed nothing (refused, or its download failed) is tried again, unless an earlier try
+/// at it was put back or it waits for setup in a terminal (upgrade.py reported).
 pub(crate) fn put_back(data: &Path, tag: &str) -> bool {
     let last = common::json(
         &data.join("reports/jobs/upgrade.json"),
         common::REPORT_LIMIT,
     );
     last["tag"] == tag
-        && last["nothing_changed"] != true
         && ["partial", "fail"].contains(&last["status"].as_str().unwrap_or(""))
+        && (last["nothing_changed"] != true || last["put_back_before"] == true)
 }
 /// Whether the last upgrade to `tag` was refused before it changed anything (a restart
 /// waiting, a full SSD) and the system updates have not run since: the update night then
@@ -623,6 +624,11 @@ mod tests {
             Some("v1.3.0")
         );
         assert!(refused_since_system_updates(&data, "v1.3.0"));
+        // Refused after an earlier try was put back: still left alone.
+        let again = r#"{"tag": "v1.3.0", "status": "partial", "nothing_changed": true, "put_back_before": true}"#;
+        std::fs::write(&report, again).unwrap();
+        assert_eq!(release_due_for(&cfg, &data, NOW + 7.0 * DAY, "1.2.1"), None);
+        std::fs::write(&report, refused).unwrap();
         let system = data.join("reports/jobs/system_updates.json");
         std::fs::write(&system, r#"{"status": "pass", "finished_at": 6}"#).unwrap();
         assert!(!refused_since_system_updates(&data, "v1.3.0"));
@@ -746,7 +752,7 @@ mod tests {
         );
         assert_eq!(chosen["apps"]["sonarr"], "dddd");
         assert!(
-            include_str!("maintenance.rs").contains("crate::updates::unchoose(data, app, sig)?;")
+            include_str!("maintenance.rs").contains("crate::updates::unchoose(data, &app, &sig)?;")
         );
         // Settings or images gone: passed over.
         assert!(due(&found, &none, "jellyfin", NOW, 7, &|s: &str| s != "aaaa").is_none());

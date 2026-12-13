@@ -70,7 +70,7 @@ fn made_on_this_drive(id: &str, s: &Value, usb: &str) -> bool {
     drive.is_none_or(|drive| drive == usb)
 }
 /// Every monitored job; notify.rs names an alert for each (checked by a test).
-pub(crate) const JOBS: [(&str, &str, &str, f64); 11] = [
+pub(crate) const JOBS: [(&str, &str, &str, f64); 12] = [
     (
         "music",
         "Music library backup",
@@ -133,11 +133,18 @@ pub(crate) const JOBS: [(&str, &str, &str, f64); 11] = [
         f64::MAX,
     ),
     // Started by the update nights (system_update.rs), with no schedule of its own, and
-    // only when updates are waiting: never overdue.
+    // only when updates are waiting: never overdue. The weekly security kind and the
+    // monthly kind each run as their own service and keep their own report.
     (
         "system_updates",
         "System updates",
-        "nekoserver-system-update",
+        "nekoserver-system-update@security",
+        f64::MAX,
+    ),
+    (
+        "system_updates_monthly",
+        "Monthly system updates",
+        "nekoserver-system-update@all",
         f64::MAX,
     ),
 ];
@@ -1486,6 +1493,7 @@ pub(crate) fn jobs_of(cfg: &Value) -> Vec<(&'static str, &'static str, &'static 
 /// Why a job is intentionally not part of this server now (its app or backup switched
 /// off), or None when its schedule is expected.
 fn retired(cfg: &Value, key: &str) -> Option<&'static str> {
+    use crate::system_update::{wanted, Kind};
     let immich = common::immich_wanted(cfg);
     match key {
         // Music on a drive of its own is copied whatever the switch says
@@ -1513,9 +1521,6 @@ fn retired(cfg: &Value, key: &str) -> Option<&'static str> {
             Some("Switched off: neither the media apps nor Nextcloud is set up")
         }
         "archive" | "database" if !immich => Some("Switched off: Immich is not set up"),
-        "external" if !immich && cfg["nextcloud"]["enabled"] != true => {
-            Some("Switched off: neither Immich nor Nextcloud is set up")
-        }
         // "None for now" on setup's storage page (modules/storage.py OFFLINE_WANTED).
         "external"
             if cfg["photos"]["external_backup_wanted"] == false
@@ -1525,6 +1530,12 @@ fn retired(cfg: &Value, key: &str) -> Option<&'static str> {
                     .is_empty() =>
         {
             Some("Switched off: no removable drive was chosen for the offline backup")
+        }
+        "system_updates" if !wanted(cfg, Kind::Security) => {
+            Some("Switched off: the weekly security updates are switched off in setup (\"security_updates\": false)")
+        }
+        "system_updates_monthly" if !wanted(cfg, Kind::All) => {
+            Some("Switched off: the monthly system updates are switched off in setup (\"system_updates_monthly\": false)")
         }
         _ => None,
     }
@@ -1588,7 +1599,7 @@ fn utc_seconds(shown: &str) -> Option<f64> {
 /// Whether this job runs on a schedule of its own. The upgrade is started by you only,
 /// so a missing schedule is no fault for it.
 fn scheduled(key: &str) -> bool {
-    !matches!(key, "upgrade" | "system_updates")
+    !matches!(key, "upgrade" | "system_updates" | "system_updates_monthly")
 }
 /// A schedule that stopped while its job is still wanted: switched off, or gone after it
 /// had run. None while it is in place (or systemd could not be asked).
@@ -1702,7 +1713,7 @@ impl JobSeen {
             unit
         };
         let max = job_max(cfg, key, weekly, base_max);
-        let saved = if ok {
+        let mut saved = if ok {
             common::json(
                 &Path::new(text(&cfg["data_mount"]))
                     .join(format!("reports/jobs/{report_key}.json")),
@@ -1711,6 +1722,9 @@ impl JobSeen {
         } else {
             empty()
         };
+        if let Some(up) = uptime().filter(|_| key.starts_with("system_updates")) {
+            restart_done(&mut saved, now - up);
+        }
         // The upgrade runs as nekoserver-upgrade@<release> (or, after a restart, as the
         // resume service): its report says which, so a run at work is asked about.
         let unit = if key == "upgrade" {
@@ -1808,6 +1822,26 @@ impl JobSeen {
             row["blocked"] = json!(blocked_words(key, drive));
         }
     }
+}
+/// A system updates report written before the computer last started (at `booted`): the
+/// restart it asked for is done, so those lines go, and one with no other line passed.
+/// The monthly report is written once a month, so it would ask for weeks.
+fn restart_done(saved: &mut Value, booted: f64) {
+    let Some(lines) = saved["missing"].as_array().filter(|_| {
+        saved["status"] == "partial" && saved["finished_at"].as_f64().is_some_and(|t| t < booted)
+    }) else {
+        return;
+    };
+    let left: Vec<Value> = lines
+        .iter()
+        .filter(|l| !crate::system_update::asks_restart(l.as_str().unwrap_or("")))
+        .cloned()
+        .collect();
+    if left.is_empty() {
+        saved["status"] = json!("pass");
+        saved["last_success"] = saved["last_partial"].clone();
+    }
+    saved["missing"] = json!(left);
 }
 /// How long (seconds) job `key` may go without a success before it is overdue.
 fn job_max(cfg: &Value, key: &str, weekly: bool, base_max: f64) -> f64 {
@@ -2036,13 +2070,11 @@ fn first_overdue(success: Option<f64>, installed: Option<f64>, now: f64, max: f6
         None => installed.is_some_and(|t| now - t > max + 86400.0),
     }
 }
-/// The other services a job's run is at work as, which write its report: the system
-/// updates run as one service per kind (nekoserver-system-update@security or @all), and
-/// "Update now" writes the weekly updates' report from its own service
+/// The other services a job's run is at work as, which write its report: "Update now"
+/// writes the weekly updates' report from its own service
 /// (nekoserver-update-now@<app>:<sig>). A run of theirs at work is not cut off.
 fn runs_also_as(unit: &str) -> &'static [&'static str] {
     match unit {
-        "nekoserver-system-update" => &["nekoserver-system-update@*.service"],
         "nekoserver-updates" => &["nekoserver-update-now@*.service"],
         _ => &[],
     }
@@ -3305,6 +3337,15 @@ fn nest_alerts(out: &mut Alerts, s: &Value) {
             "" => "a family member",
             named => named,
         };
+        if slot["not_mounted"] == true {
+            out.add(
+                format!("nest:late:{}", text(&slot["id"])),
+                "warning",
+                format!("The slot of {name} is not mounted"),
+                "Their backups cannot reach it. Restart the server; if the Family Nest page still says Not mounted, the slot's filesystem may need a check.",
+            );
+            continue;
+        }
         let days = now.saturating_sub(slot["since"].as_u64().unwrap_or(now)) / 86_400;
         let title = if slot["never"] == true {
             format!("No backup from {name} yet, {days} days after their slot was made")
@@ -3955,13 +3996,13 @@ fn vpn_alerts(out: &mut Alerts, s: &Value) {
             VPN_NOT_APPLIED.into(),
             "warning",
             if on {
-                "The download VPN was switched on but is not on"
+                "The download VPN is not set up as switched on"
             } else {
                 "The download VPN was switched off but is still on"
             }
             .into(),
             if on {
-                "qBittorrent is not behind the VPN (it is stopped, or still downloads from your home address), or Prowlarr's searches do not use it yet. On Your apps, the Downloads through a VPN card says why the change did not take effect (a backup or setup that ran too long, say). Press Try again there once that is fixed."
+                "qBittorrent is not behind the VPN (it is stopped, or still downloads from your home address), or still uses the VPN file before, or Prowlarr's searches do not use it yet. On Your apps, the Downloads through a VPN card says why the change did not take effect (a backup or setup that ran too long, say). Press Try again there once that is fixed."
             } else {
                 "qBittorrent still runs behind the VPN, or Prowlarr still sends its searches to it. On Your apps, the Downloads through a VPN card says why the change did not take effect. Press Try again there once that is fixed."
             },
@@ -4490,7 +4531,20 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
     let state_file = data.join("installer/state/state.json");
     let states = common::json(&state_file, 2_000_000);
     let setup_ran = modified_at(&state_file);
-    let last = last_add(data, setup_ran, &states, active);
+    let mut report = common::json(
+        &data.join(text(&common::SHARED["add_apps"]["report"])),
+        200_000,
+    );
+    // Whose add left each step failing holds while setup has not run since that add (a
+    // setup run at the server, a Drives job or the update night leaves its own failure).
+    // An add at work, or cut off, has not ended: the setup run since is its own.
+    let finished = report["finished_at"].as_f64().unwrap_or(f64::INFINITY);
+    let failed_by = if setup_ran.is_none_or(|ran| ran <= finished) {
+        report["failed_by"].take()
+    } else {
+        Value::Null
+    };
+    let last = last_add(report, setup_ran, &states, active);
     let items = cfg["add_apps"]["items"]
         .as_array()
         .into_iter()
@@ -4512,7 +4566,7 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
             if item["way"] == "add" && !listed {
                 shown["way"] = json!("terminal");
             }
-            let (state, reason) = add_state(&shown, &states, data, last.as_ref());
+            let (state, reason) = add_state(&shown, &states, data, last.as_ref(), &failed_by);
             shown["state"] = json!(state);
             shown["reason"] = json!(reason);
             shown
@@ -4526,22 +4580,26 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
 /// "not_here" (this PC can't have it), "needs_first" (what it needs is off), or how it is
 /// added: "addable", "terminal" (setup asks something at the server) or "card" (another
 /// card of the dashboard takes what it needs). `last`: how the last add ended, when that
-/// was not well (last_add); for its item, that is the state.
+/// was not well (last_add); for its item, that is the state. `failed_by`: the items whose
+/// adds left each step failing (add_apps.py keeps them from add to add while it fails).
 fn add_state(
     item: &Value,
     states: &Value,
     data: &Path,
     last: Option<&LastAdd>,
+    failed_by: &Value,
 ) -> (&'static str, Option<String>) {
     if let Some(why) = item["not_here"].as_str() {
         return ("not_here", Some(chars(why, 400)));
     }
-    if let Some((_, state, reason, _)) = last.filter(|(id, ..)| item["id"] == id.as_str()) {
+    if let Some((_, state, reason)) = last.filter(|(id, ..)| item["id"] == id.as_str()) {
         return (state, reason.clone());
     }
-    // The last add of another item failed in a step this item shares (Movies and Music's
-    // "Also find and download" are all the media step): that failure is the other item's.
-    let others_failure = last.is_some_and(|(.., steps)| steps.contains(&item["step"]));
+    // An add of another item left this item's step failing (Movies and Music's "Also find
+    // and download" are all the media step): that failure is the other item's.
+    let others_failure = failed_by[text(&item["step"])]
+        .as_array()
+        .is_some_and(|who| !who.contains(&item["id"]));
     let record = &states[text(&item["step"])];
     let status = text(&record["status"]);
     let reason = record["reason"].as_str().map(|r| chars(r, 400));
@@ -4575,9 +4633,9 @@ fn add_state(
         _ => ("terminal", None),
     }
 }
-type LastAdd = (String, &'static str, Option<String>, Vec<Value>);
-/// How the last add ended, when it did not end well: (its item, the state its card shows,
-/// the first thing it said, its own steps). A failed add shows "unfinished" and one that waits for you
+type LastAdd = (String, &'static str, Option<String>);
+/// How the last add ended (its `report`), when it did not end well: (its item, the state
+/// its card shows, the first thing it said). A failed add shows "unfinished" and one that waits for you
 /// "needs_you", whatever the files say (an app's Compose file is there before Docker starts
 /// it). It holds until a later add replaces the report, or setup runs again (its state file,
 /// `setup_ran`, is newer than the add's end) and leaves every one of the item's own steps
@@ -4586,13 +4644,12 @@ type LastAdd = (String, &'static str, Option<String>, Vec<Value>);
 /// off shows "unfinished" while a step of it is cut off in `states` (step_cut_off): its own
 /// step may be done while its address, backup or tile is not.
 fn last_add(
-    data: &Path,
+    mut report: Value,
     setup_ran: Option<f64>,
     states: &Value,
     active: &dyn Fn(&str) -> bool,
 ) -> Option<LastAdd> {
     let facts = &common::SHARED["add_apps"];
-    let mut report = common::json(&data.join(text(&facts["report"])), 200_000);
     if report["status"] == "refused" {
         report = report["earlier"].take();
     }
@@ -4645,7 +4702,6 @@ fn last_add(
         text(&report["item"]).to_string(),
         state,
         said.map(|s| chars(s, 400)),
-        report["steps"].as_array().cloned().unwrap_or_default(),
     ))
 }
 /// Whether setup was cut off in a step of the add's plan: one still left "running" in
@@ -4826,7 +4882,7 @@ mod add_apps_tests {
             "reason": "Sign in to Steam on the TV"}, "family_nest": {"status": "failed",
             "reason": "restic did not install"}, "backup_cards": {"status": "unavailable",
             "reason": "Not on this Linux"}});
-        let state = |i: &Value| add_state(i, &states, &data, None);
+        let state = |i: &Value| add_state(i, &states, &data, None, &Value::Null);
         // An app is here once setup wrote its Compose file, as on Your apps.
         assert_eq!(
             state(&item("media_music", "media", &["navidrome"], true, "add")).0,
@@ -4845,7 +4901,13 @@ mod add_apps_tests {
         assert_eq!(tv, ("needs_you", Some("Sign in to Steam on the TV".into())));
         // Its tests left for later (an add without a terminal) are no Try again's to do.
         let later = json!({"tv": {"status": "needs_setup", "later": true}});
-        let tv = add_state(&item("tv", "tv", &[], true, "add"), &later, &data, None);
+        let tv = add_state(
+            &item("tv", "tv", &[], true, "add"),
+            &later,
+            &data,
+            None,
+            &Value::Null,
+        );
         assert_eq!(tv.0, "installed");
         let nest = state(&item("family_nest", "family_nest", &[], true, "add"));
         assert_eq!(nest.0, "unfinished");
@@ -4977,12 +5039,34 @@ mod add_apps_tests {
         .unwrap();
         assert_eq!(shown(0)["state"], "unfinished");
         assert_eq!(shown(0)["reason"], "Docker did not start it");
-        // The same failure from a failed add of another item of the media step (Music's
-        // "Also find and download") is that item's: this one, set up long ago, stays.
+        // The same failure left by an add of another item of the media step (Music's
+        // "Also find and download") is that item's: this one, set up long ago, stays, also
+        // after a later add of something else ended well.
         let other = json!({"format": "neko-add-v1", "item": "music_downloads", "status": "fail",
-            "finished_at": setup_ran + 5.0, "steps": ["media"], "said": ["Lidarr did not download"]});
+            "finished_at": setup_ran + 5.0, "steps": ["media"], "said": ["Lidarr did not download"],
+            "failed_by": {"media": ["music_downloads"]}});
         fs::write(data.join("reports/jobs/add.json"), other.to_string()).unwrap();
         assert_eq!(shown(0)["state"], "installed");
+        let mut later = json!({"format": "neko-add-v1", "item": "nextcloud", "status": "pass",
+            "finished_at": setup_ran + 9.0, "failed_by": {"media": ["music_downloads"]}});
+        fs::write(data.join("reports/jobs/add.json"), later.to_string()).unwrap();
+        assert_eq!(shown(0)["state"], "installed");
+        // Setup ran since that add (at the server, say): the failure is no one's own now.
+        later["finished_at"] = json!(setup_ran - 60.0);
+        fs::write(data.join("reports/jobs/add.json"), later.to_string()).unwrap();
+        assert_eq!(shown(0)["state"], "unfinished");
+        // Still at work, or cut off: the setup run since is that add's own.
+        later["finished_at"] = Value::Null;
+        later["status"] = json!("running");
+        fs::write(data.join("reports/jobs/add.json"), later.to_string()).unwrap();
+        assert_eq!(shown(0)["state"], "installed");
+        // A step this item's own add left failing stays its own, also when another item's
+        // add failed there after it.
+        let own = json!({"format": "neko-add-v1", "item": "music_downloads", "status": "fail",
+            "finished_at": setup_ran + 5.0, "steps": ["media"], "said": ["Lidarr did not download"],
+            "failed_by": {"media": ["media_music", "music_downloads"]}});
+        fs::write(data.join("reports/jobs/add.json"), own.to_string()).unwrap();
+        assert_eq!(shown(0)["state"], "unfinished");
         fs::remove_file(data.join("reports/jobs/add.json")).unwrap();
         // A step a power cut stopped part-way stays "running": not finished either.
         fs::write(&state_file, r#"{"media": {"status": "running"}}"#).unwrap();
@@ -5379,7 +5463,7 @@ mod vpn_tests {
         assert_eq!(on[0]["level"], "warning");
         assert_eq!(
             on[0]["title"],
-            "The download VPN was switched on but is not on"
+            "The download VPN is not set up as switched on"
         );
         let detail = on[0]["detail"].as_str().unwrap();
         assert!(
@@ -5998,6 +6082,32 @@ mod os_tests {
     }
 
     #[test]
+    fn a_restart_done_since_the_system_updates_is_asked_for_no_more() {
+        let report = |missing: Value| {
+            json!({"status": "partial", "finished_at": 100.0, "last_partial": 100.0,
+                "last_success": 10.0, "missing": missing})
+        };
+        let later = "the computer needs a restart to finish them, but it was not restarted";
+        // Started again since: the restart lines go, and nothing else left reads as passed.
+        let mut saved = report(json!([later]));
+        restart_done(&mut saved, 200.0);
+        assert_eq!(
+            (&saved["status"], &saved["last_success"]),
+            (&json!("pass"), &json!(100.0))
+        );
+        let down = "Not running again after the system updates: jellyfin";
+        let mut saved = report(json!([later, down]));
+        restart_done(&mut saved, 200.0);
+        assert_eq!(
+            (&saved["status"], &saved["missing"]),
+            (&json!("partial"), &json!([down]))
+        );
+        // Not started again since: the report stands.
+        let mut saved = report(json!([later]));
+        restart_done(&mut saved, 50.0);
+        assert_eq!(saved, report(json!([later])));
+    }
+    #[test]
     fn jobs_of_a_switched_off_app_are_retired_not_overdue() {
         let both = json!({"photos":{"deploy_immich":true},"nextcloud":{"enabled":true}});
         for key in ["music", "archive", "database", "external", "host"] {
@@ -6015,8 +6125,20 @@ mod os_tests {
         let usb_after_all = json!({"photos":{"deploy_immich":true,"external_backup_wanted":false,
             "external_backup_uuid":"cccc-3333"},"nextcloud":{"enabled":true}});
         assert_eq!(retired(&usb_after_all, "external"), None);
+        // Each kind of system update is switched off on its own.
+        let weekly_off = json!({"maintenance":{"security_updates":false}});
+        assert!(retired(&weekly_off, "system_updates").is_some());
+        assert_eq!(retired(&weekly_off, "system_updates_monthly"), None);
+        let monthly_off = json!({"maintenance":{"system_updates_monthly":false}});
+        assert!(retired(&monthly_off, "system_updates_monthly").is_some());
+        assert_eq!(retired(&monthly_off, "system_updates"), None);
+        // The password list and the app settings are copied without either.
         let neither = json!({"photos":{"deploy_immich":false},"music":{"backup_enabled":false}});
-        assert!(retired(&neither, "external").is_some());
+        assert_eq!(retired(&neither, "external"), None);
+        // The system updates expected by default: their last failure is an alert.
+        for key in ["system_updates", "system_updates_monthly"] {
+            assert_eq!(retired(&both, key), None, "{key}");
+        }
         assert!(retired(&neither, "music").is_some());
         assert_eq!(retired(&neither, "applications"), None);
         // The media apps left out: their backups are off, the others expected.
@@ -6083,13 +6205,16 @@ mod os_tests {
     }
     #[test]
     fn the_system_updates_and_update_now_are_asked_about_the_services_they_run_as() {
-        // Each job in the list names a unit; these two run as other services, which are
-        // asked about before a run is said to be cut off.
+        // Each job in the list names a unit; "Update now" runs as another service, which
+        // is asked about before a run is said to be cut off. Each kind of system updates
+        // is its own service.
         let named = |key: &str| JOBS.iter().find(|j| j.0 == key).unwrap().2;
+        assert_eq!(named("system_updates"), "nekoserver-system-update@security");
         assert_eq!(
-            runs_also_as(named("system_updates")),
-            ["nekoserver-system-update@*.service"]
+            named("system_updates_monthly"),
+            "nekoserver-system-update@all"
         );
+        assert!(runs_also_as(named("system_updates_monthly")).is_empty());
         assert_eq!(
             runs_also_as(named("updates")),
             ["nekoserver-update-now@*.service"]
@@ -6097,7 +6222,8 @@ mod os_tests {
         assert!(runs_also_as(named("applications")).is_empty());
         // The names the jobs really start under.
         let system = include_str!("system_update.rs");
-        assert!(system.contains("nekoserver-system-update@"));
+        assert!(system.contains(r#""nekoserver-system-update@{}.service""#));
+        assert!(system.contains(r#"Kind::All => "system_updates_monthly""#));
         let control = include_str!("control.rs");
         assert!(control.contains("nekoserver-update-now@"));
     }
@@ -8819,6 +8945,7 @@ mod split_tests {
         let s = json!({"generated_at": (10 * day) as f64, "nest": {"enabled": true, "late": [
             {"id": "ab12", "name": "Amy", "since": 6 * day, "never": false},
             {"id": "cd34", "name": "", "since": 5 * day, "never": true},
+            {"id": "ef56", "name": "Ben", "not_mounted": true},
         ]}});
         let mut out = Alerts::default();
         nest_alerts(&mut out, &s);
@@ -8829,6 +8956,8 @@ mod split_tests {
             out.0[1]["title"],
             "No backup from a family member yet, 5 days after their slot was made"
         );
+        assert_eq!(out.0[2]["id"], "nest:late:ef56");
+        assert_eq!(out.0[2]["title"], "The slot of Ben is not mounted");
         // The phone says it without the name.
         assert_eq!(
             crate::notify::label_of("nest:late:ab12").unwrap(),

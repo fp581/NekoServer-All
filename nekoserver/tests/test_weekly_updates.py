@@ -76,6 +76,8 @@ class ScheduleTests(unittest.TestCase):
         # Docker's package restarts Docker while it is installed: that must not stop this job.
         self.assertIn('Wants=docker.service', unit)
         self.assertNotIn('Requires=docker.service', unit)
+        # Nor does a media drive that drops out for a moment: the updates never use it.
+        self.assertIn(f'RequiresMountsFor={config()["data_mount"]}\n', unit)
         # zypper waits for another zypper or PackageKit instead of failing at once, also in
         # the System tab's daily check.
         self.assertIn('Environment=ZYPP_LOCK_TIMEOUT=600\n', unit)

@@ -2466,12 +2466,32 @@ class ImportLayoutTests(unittest.TestCase):
         self.assertFalse((self.media / 'library/tv/Show B/e1.mkv').exists())
         self.assertFalse((self.media / 'library/tv/Show A/Season 01/e1.mkv').exists())
         self.assertFalse((self.media / 'library/tv/loose.mkv').exists())
-        # A new, empty library drive: everything is copied in again.
+        # A new, empty library drive (setup makes the library folder again): everything is copied in again.
         shutil.rmtree(self.media / 'library/tv')
+        (self.media / 'library/tv').mkdir()
         row = source_import.import_one(self.entry, self.media, True, (None, None), None, finished, True, files=files)
         self.assertTrue((self.media / 'library/tv/loose.mkv').is_file())
         self.assertTrue((self.media / 'library/tv/Show B/e1.mkv').is_file())
         self.assertTrue((self.media / 'library/tv/Show A/Season 01/e1.mkv').is_file())
+
+    def test_a_second_folder_copied_again_into_a_new_library_brings_back_its_loose_files(self):
+        import source_import
+
+        other = Path(self.tmp.name) / 'other-tv'
+        other.mkdir()
+        (other / 'second.mkv').write_bytes(b'second')
+        second = {**self.entry, 'path': str(other)}
+        (self.source / 'first.mkv').write_bytes(b'first')
+        finished, files = {}, {}
+        for entry in (self.entry, second):
+            source_import.import_one(entry, self.media, True, (None, None), None, finished, files=files)
+        # A new library drive: the first folder is copied in again before the second.
+        shutil.rmtree(self.media / 'library/tv')
+        (self.media / 'library/tv').mkdir()
+        for entry in (self.entry, second):
+            source_import.import_one(entry, self.media, True, (None, None), None, finished, True, files=files)
+        self.assertTrue((self.media / 'library/tv/first.mkv').is_file())
+        self.assertTrue((self.media / 'library/tv/second.mkv').is_file())
 
     def test_moving_up_never_replaces_what_appeared_meanwhile(self):
         import neko_common
@@ -4104,10 +4124,20 @@ class MediaManagerLoginTests(unittest.TestCase):
         # "Basic (Browser Popup)" picked in the app's own first-run box: the page the app
         # loads first is asked with the saved login, and it proves the password.
         host = {'authenticationMethod': 'basic', 'authenticationRequired': 'enabled', 'username': 'neko_a'}
-        client = FakeClient({'/api/v3/config/host': host, '/initialize.json': b'{"apiKey": "key123"}'})
-        self.account_setup.arr(client, self.entry, self.config, 'sonarr')
+        client = FakeClient({'/api/v3/config/host': host})
+        client.answers['/initialize.json'] = lambda _: b'{"apiKey": "key123"}' if client.headers else 401
+        self.assertIsNone(self.account_setup.arr(client, self.entry, self.config, 'sonarr'))
         self.assertEqual(client.headers['Authorization'], 'Basic bmVrb19hOnB3')  # neko_a:pw
         self.assertNotIn(('POST', '/login'), client.calls)
+
+    def test_basic_sign_in_that_lets_home_computers_in_is_not_taken_as_proof(self):
+        # "Disabled for Local Addresses": setup comes in through Docker and is never asked.
+        host = {'authenticationMethod': 'basic', 'authenticationRequired': 'disabledForLocalAddresses'}
+        client = FakeClient({'/api/v3/config/host': {**host, 'username': 'neko_a'}})
+        client.answers['/initialize.json'] = b'{"apiKey": "key123"}'
+        self.assertEqual(
+            self.account_setup.arr(client, self.entry, self.config, 'sonarr'), self.account_setup.ARR_LET_IN
+        )
 
     def test_a_page_with_another_apps_key_is_not_verified(self):
         host = {

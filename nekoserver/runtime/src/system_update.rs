@@ -47,6 +47,24 @@ impl Kind {
             Kind::All => "next month's check",
         }
     }
+    /// The job each kind reports as: the monthly kind has its own, so a weekly night never
+    /// clears a monthly failure or warning (its non-security updates still wait).
+    pub fn job(self) -> &'static str {
+        match self {
+            Kind::Security => "system_updates",
+            Kind::All => "system_updates_monthly",
+        }
+    }
+    /// The service each kind runs as (collect.rs JOBS names it too).
+    fn unit(self) -> String {
+        format!(
+            "nekoserver-system-update@{}.service",
+            match self {
+                Kind::Security => "security",
+                Kind::All => "all",
+            }
+        )
+    }
 }
 
 /// The Linux family, from /etc/os-release, as host.py names it; and whether the system
@@ -337,7 +355,7 @@ const DPKG_WAIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 const REFRESH_LIMIT: u64 = 30 * 60;
 /// Seconds one install command may take.
 const INSTALL_LIMIT: u64 = 4 * 3600;
-/// The longest wait for a Family Nest backup or restore to finish before the restart.
+/// The longest wait for a Family Nest job or a weekly USB copy to finish before the restart.
 const NEST_WAIT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 /// Seconds the job waits, holding its lock, for the restart it started to stop it.
 const RESTART_WAIT: u64 = 10 * 60;
@@ -371,7 +389,7 @@ pub fn run(a: &Args) -> Result<()> {
     // nor while a NekoServer upgrade is at work.
     common::stage("waiting for a backup or another job at work to finish");
     let next = kind.next();
-    let _lock = match crate::maintenance::job_lock_within(&data, LOCK_WAIT) {
+    let lock = match crate::maintenance::job_lock_within(&data, LOCK_WAIT) {
         // Setup lets go of this lock while it waits at a question, and keeps running: the
         // updates give way to it then too (Docker's own update restarts every app, a new
         // kernel restarts the computer).
@@ -380,7 +398,7 @@ pub fn run(a: &Args) -> Result<()> {
         // whose updates were not installed.
         held => {
             let e = held.err().unwrap_or_else(|| Error::new(common::POSTPONED));
-            return backup::execute_with(Some(&data), "system_updates", &cfgpath, || {
+            return backup::execute_with(Some(&data), kind.job(), &cfgpath, || {
                 let given_up = lock_given_up(e, next)?;
                 Ok(backup::Outcome {
                     partial: restart_still(given_up.partial, family(&os).map(|f| f.0)),
@@ -388,10 +406,20 @@ pub fn run(a: &Args) -> Result<()> {
             });
         }
     };
+    let mut lock = Some(lock);
     common::stage("");
     let restarting = std::cell::Cell::new(false);
-    let result = backup::execute_with(Some(&data), "system_updates", &cfgpath, || {
-        crate::maintenance::no_upgrade()?;
+    let result = backup::execute_with(Some(&data), kind.job(), &cfgpath, || {
+        // An upgrade at work, or its record left open for you, is no failure of these
+        // updates: they are not installed, and the reason says where to look.
+        if let Err(e) = crate::maintenance::no_upgrade() {
+            return Ok(backup::Outcome {
+                partial: restart_still(
+                    Some(json!([format!("Not installed: {e}")])),
+                    family(&os).map(|f| f.0),
+                ),
+            });
+        }
         let Some((family, rolling)) = family(&os) else {
             println!(
                 "System updates: this Linux has no NekoServer package support; nothing installed"
@@ -434,15 +462,9 @@ pub fn run(a: &Args) -> Result<()> {
         // installed (a check against no list would pass whatever stayed down).
         let before = running_containers().map_err(|why| no_baseline(&why, next))?;
         before_install(family, snapshot_ok)?;
-        let mut tool_asks_restart = false;
-        let mut printed = String::new();
-        for command in &commands {
-            common::stage("installing the system updates");
-            let argv: Vec<&str> = command.iter().map(String::as_str).collect();
-            if install_command(&argv, &mut printed)? {
-                tool_asks_restart = true;
-            }
-        }
+        // A package tool that stops part-way (apt's exit 100) leaves what it installed
+        // before: the restart it needs and the apps are still looked at below.
+        let (tool_asks_restart, printed, stopped) = install_all(&commands);
         // As the System tab checks it: Fedora, RHEL and openSUSE keep the old kernels and
         // write no flag file, so a new kernel there is found by comparing kernels or by
         // asking dnf or zypper.
@@ -457,15 +479,29 @@ pub fn run(a: &Args) -> Result<()> {
         common::stage("checking every app runs again");
         std::thread::sleep(std::time::Duration::from_secs(60));
         let missing = running_containers().map(|after| not_back(&before, &after));
-        // A Family Nest backup or restore takes none of the jobs' locks and can run for
-        // hours: the restart waits a while for it, and is left for later rather than cut it off.
+        // A Family Nest backup or restore, or a weekly USB copy, does not hold the jobs' lock
+        // for its whole run and can take hours: the restart waits a while for it, and is
+        // left for later rather than cut it off.
         let nest = common::json(Path::new(crate::nest::fact("settings")), 64_000);
-        wait_for_nest(restart, &nest);
+        // An install that stopped part-way is never finished by a restart: what stopped it
+        // is put right first.
+        let restart_now = restart && stopped.is_none();
+        // The weekly USB copy needs the jobs' lock for its Nextcloud and settings steps:
+        // let go while the restart waits for it, and taken again (at once, or no restart).
+        if restart_now && backup_elsewhere(&nest) {
+            drop(lock.take());
+            wait_for_backups(&nest);
+            lock = crate::maintenance::job_lock_within(&data, std::time::Duration::ZERO).ok();
+        }
         // The night is looked at again now: waiting for the lock and installing can take
         // hours, and a restart is never started once people may be using the server.
         let after = after_updates(
             restart,
-            crate::maintenance::night(&cfg) && !nest_at_work(&nest) && !common::setup_running(),
+            restart_now
+                && lock.is_some()
+                && crate::maintenance::night(&cfg)
+                && !backup_elsewhere(&nest)
+                && !common::setup_running(),
         );
         let scheduled = match after {
             After::Restart => {
@@ -512,6 +548,7 @@ pub fn run(a: &Args) -> Result<()> {
                 30,
             );
         }
+        stopped_part_way(stopped, restart, &missing)?;
         let mut left = left_over(&after, &scheduled, &missing);
         left.extend(crate::system_check::unsupported(&os, common::now()));
         // Without a restart now it is still said: the next restart (a power cut) needs the
@@ -634,12 +671,53 @@ fn install_command(argv: &[&str], printed: &mut String) -> Result<bool> {
     }
 }
 
-/// With a restart needed (`restart`), waits up to NEST_WAIT for a Family Nest backup or
-/// restore at work to finish.
-fn wait_for_nest(restart: bool, nest: &Value) {
+/// Runs the install commands in turn. Returns whether a package tool asks for a restart,
+/// what the tools said, and the error of the one that stopped part-way, if one did: the
+/// commands after it are not run.
+fn install_all(commands: &[Vec<String>]) -> (bool, String, Option<Error>) {
+    let mut tool_asks_restart = false;
+    let mut printed = String::new();
+    let mut stopped = None;
+    for command in commands {
+        common::stage("installing the system updates");
+        let argv: Vec<&str> = command.iter().map(String::as_str).collect();
+        match install_command(&argv, &mut printed) {
+            Ok(asks) => tool_asks_restart |= asks,
+            Err(e) => {
+                stopped = Some(e);
+                break;
+            }
+        }
+    }
+    (tool_asks_restart, printed, stopped)
+}
+
+/// The night's failure when an install stopped part-way (`stopped`): what stopped it, the
+/// restart the updates installed before it need, and the apps not running again.
+fn stopped_part_way(
+    stopped: Option<Error>,
+    restart: bool,
+    missing: &std::result::Result<Vec<String>, String>,
+) -> Result<()> {
+    let Some(e) = stopped else {
+        return Ok(());
+    };
+    let mut said = vec![e.to_string()];
+    if restart {
+        said.push("the updates installed before it need a restart, once that is put right".into());
+    }
+    said.extend(left_over(&After::Nothing, &Ok(()), missing));
+    Err(Error::new(&said.join("; ")))
+}
+
+/// Waits up to NEST_WAIT for a Family Nest backup or restore, or a weekly USB copy, at
+/// work to finish.
+fn wait_for_backups(nest: &Value) {
     let waited = std::time::Instant::now();
-    while restart && nest_at_work(nest) && waited.elapsed() < NEST_WAIT {
-        common::stage("waiting for a Family Nest backup or restore to finish before the restart");
+    while backup_elsewhere(nest) && waited.elapsed() < NEST_WAIT {
+        common::stage(
+            "waiting for a Family Nest job or the weekly USB copy to finish before the restart",
+        );
         std::thread::sleep(std::time::Duration::from_secs(60));
     }
 }
@@ -685,19 +763,23 @@ pub(crate) fn wait_for_lock(lock: &Path, max: std::time::Duration) {
     }
 }
 
-/// Whether a Family Nest job is at work, by its `settings`: this home's own backup or
-/// restore, or a relative's backup into one of this server's slots (none when Family Nest
-/// is off).
-fn nest_at_work(settings: &Value) -> bool {
+/// Whether the weekly USB copy is at work, or a Family Nest job by its `settings`: this
+/// home's own backup or restore, or a relative's backup into one of this server's slots
+/// (none when Family Nest is off).
+fn backup_elsewhere(settings: &Value) -> bool {
     use crate::nest::{client, host};
-    crate::nest::Place::from_settings(settings).is_ok_and(|place| {
-        client::any_restore_at_work(&place)
-            || (place.client_enabled() && client::backup_at_work(&place))
-            || (place.host_enabled()
-                && host::slots(&place).iter().any(|slot| {
-                    host::backup_at_work(&host::mount_of(&place, slot["id"].as_str().unwrap_or("")))
-                }))
-    })
+    common::operation_elsewhere(Path::new(crate::backup::USB_LOCK))
+        || crate::nest::Place::from_settings(settings).is_ok_and(|place| {
+            client::any_restore_at_work(&place)
+                || (place.client_enabled() && client::backup_at_work(&place))
+                || (place.host_enabled()
+                    && host::slots(&place).iter().any(|slot| {
+                        host::backup_at_work(&host::mount_of(
+                            &place,
+                            slot["id"].as_str().unwrap_or(""),
+                        ))
+                    }))
+        })
 }
 
 /// A step after the install that failed while the package tool still ended with 0 (zypper
@@ -822,8 +904,8 @@ fn left_over(
 enum After {
     /// A restart, a minute from now: one is needed, and the night still lasts.
     Restart,
-    /// One is needed, but the night is over, or a Family Nest job or setup is at work: left
-    /// for a person, and said (RESTART_LATER).
+    /// One is needed, but the night is over, or setup, a Family Nest job or the USB copy is
+    /// at work: left for a person, and said (RESTART_LATER).
     Later,
     Nothing,
 }
@@ -848,11 +930,24 @@ pub(crate) fn lock_given_up(e: Error, next: &str) -> Result<backup::Outcome> {
 }
 
 /// Said when the restart an update needs is left for a person.
-const RESTART_LATER: &str = "the computer needs a restart to finish them, but it was not restarted: the night was over when they were installed, or setup or a Family Nest backup or restore was still at work. Restart it when nobody is using the server (the System tab on the Updates page says it is needed)";
+const RESTART_LATER: &str = "the computer needs a restart to finish them, but it was not restarted: the night was over when they were installed, or setup, a Family Nest backup or restore or the weekly USB copy was still at work. Restart it when nobody is using the server (the System tab on the Updates page says it is needed)";
 
 /// Said when nothing is installed but the restart an earlier run left for later is still
 /// needed.
 const RESTART_STILL: &str = "the computer still needs a restart to finish earlier updates. Restart it when nobody is using the server (the System tab on the Updates page says it is needed)";
+
+/// Whether a line of a system updates report asks for the restart (RESTART_LATER,
+/// RESTART_STILL, or one restart_scheduled could not schedule): a start of the computer
+/// since has done it.
+pub(crate) fn asks_restart(line: &str) -> bool {
+    [
+        "the computer needs a restart",
+        "the computer still needs a restart",
+        "the restart could not be scheduled:",
+    ]
+    .iter()
+    .any(|start| line.starts_with(start))
+}
 
 /// The `partial` lines of a night that installs nothing, with RESTART_STILL while the
 /// restart an earlier run left for later is still needed: said until it happens.
@@ -875,9 +970,12 @@ fn last_line(said: &str) -> String {
 }
 
 /// Why a package tool stopped: its last error line (`err`, where apt, dnf, zypper and
-/// pacman write their errors), or its last output line when it wrote no error.
+/// pacman write their errors), or its last output line when it wrote no error. apt's
+/// closing notes ("N: See apt-secure(8) manpage…") name nothing, so they are passed over.
 fn reason(said: &str, err: &str) -> String {
-    last_line(if err.trim().is_empty() { said } else { err })
+    let said = if err.trim().is_empty() { said } else { err };
+    let lines: Vec<&str> = said.lines().filter(|l| !l.starts_with("N: ")).collect();
+    last_line(&lines.join("\n"))
 }
 
 /// Whether the night should start the system updates of `kind` (maintenance.json
@@ -890,9 +988,24 @@ pub fn wanted(cfg: &Value, kind: Kind) -> bool {
     cfg["maintenance"][key] != false
 }
 
+/// Records the system updates of `kind` as not installed tonight (`said` says why), so the
+/// Backups page never keeps showing the last result for a night that installed nothing.
+pub fn not_started(kind: Kind, cfgpath: &Path, data: &Path, said: &str) {
+    println!("System updates: {said}");
+    let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let partial = restart_still(Some(json!([said])), family(&os).map(|f| f.0));
+    // Its service's failure from an earlier night belongs to that night's report: cleared,
+    // so the Backups page shows this report, not "Its service could not run".
+    common::probe(&["systemctl", "reset-failed", &kind.unit()], 15);
+    if let Err(e) = backup::execute_with(Some(data), kind.job(), cfgpath, || {
+        Ok(backup::Outcome { partial })
+    }) {
+        println!("System updates: that could not be recorded ({e})");
+    }
+}
+
 /// Start them (their own job, after the night's locks are let go), while the night lasts
-/// (`in_night`). Not started, they are recorded as not installed, so the Backups page
-/// never keeps showing the last result for a night that installed nothing.
+/// (`in_night`). Not started, they are recorded as not installed (not_started).
 pub fn start(kind: Kind, cfgpath: &Path, data: &Path, in_night: bool) {
     // An app's update left broken (or the monthly check's apps left closed) keeps the
     // maintenance journal, and its way back runs now or at the hourly retry: these
@@ -909,24 +1022,9 @@ pub fn start(kind: Kind, cfgpath: &Path, data: &Path, in_night: bool) {
     };
     if !why.is_empty() {
         let said = format!("Not installed: {why}, so they wait for {}", kind.next());
-        println!("System updates: {said}");
-        let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
-        let partial = restart_still(Some(json!([said])), family(&os).map(|f| f.0));
-        if let Err(e) = backup::execute_with(Some(data), "system_updates", cfgpath, || {
-            Ok(backup::Outcome { partial })
-        }) {
-            println!("System updates: that could not be recorded ({e})");
-        }
-        return;
+        return not_started(kind, cfgpath, data, &said);
     }
-    let unit = format!(
-        "nekoserver-system-update@{}.service",
-        if kind == Kind::Security {
-            "security"
-        } else {
-            "all"
-        }
-    );
+    let unit = kind.unit();
     match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
         (0, _) => println!("System updates: started ({unit})"),
         _ => println!(
@@ -1128,8 +1226,41 @@ mod tests {
         let source = include_str!("system_update.rs");
         let body = &source[source.find("pub fn start(").unwrap()..];
         let body = &body[..body.find("systemctl").unwrap()];
-        assert!(body.contains(r#"backup::execute_with(Some(data), "system_updates", cfgpath"#));
+        assert!(body.contains("return not_started(kind, cfgpath, data, &said);"));
         assert!(body.contains(r#"common::json(journal, 2_000_000)["kind"] == "audit""#));
+        let record = &source[source.find("pub fn not_started(").unwrap()..];
+        let record = &record[..record.find("\n}\n").unwrap()];
+        assert!(record.contains("backup::execute_with(Some(data), kind.job(), cfgpath"));
+        assert!(record.contains(r#"["systemctl", "reset-failed", &kind.unit()]"#));
+        // An upgrade record left open (its way back failed) is not a failure every week.
+        assert!(source.contains("if let Err(e) = crate::maintenance::no_upgrade() {"));
+        assert!(!source.contains(&["maintenance::no_upgrade()", "?;"].concat()));
+    }
+
+    /// A package tool that stops part-way (apt's exit 100) leaves what it installed
+    /// before: the night still says the restart it needs and the apps not running again.
+    #[test]
+    fn an_install_that_stopped_part_way_still_checks_the_restart_and_the_apps() {
+        let source = include_str!("system_update.rs");
+        assert!(!source.contains(&["install_command(&argv, &mut printed)", "?"].concat()));
+        let install = &source[source.find("fn install_all(").unwrap()..];
+        assert!(install[..install.find("\n}\n").unwrap()]
+            .contains("Err(e) => {\n                stopped = Some(e);\n                break;"));
+        let run = &source[source.find("pub fn run(").unwrap()..];
+        let after = &run[run
+            .find("let (tool_asks_restart, printed, stopped) = install_all(&commands);")
+            .unwrap()..];
+        let checked = after.find("let missing = running_containers()").unwrap();
+        assert!(
+            checked
+                < after
+                    .find("stopped_part_way(stopped, restart, &missing)?;")
+                    .unwrap()
+        );
+        assert!(after.contains("let restart_now = restart && stopped.is_none();"));
+        let part_way = &source[source.find("fn stopped_part_way(").unwrap()..];
+        assert!(part_way[..part_way.find("\n}\n").unwrap()]
+            .contains("said.extend(left_over(&After::Nothing, &Ok(()), missing));"));
     }
 
     #[test]
@@ -1167,13 +1298,17 @@ mod tests {
             body[first..].contains("if late && !skips {\n            return Ok(backup::Outcome {")
         );
         assert!(body.find("let skips = ").unwrap() < first);
-        let install = body.find("installing the system updates").unwrap();
+        let install = body.find("install_all(&commands)").unwrap();
         assert!(lock < first && first < install);
         let restart = body.find("\"shutdown\",").unwrap();
         let guard = body
-            .find("crate::maintenance::night(&cfg) && !nest_at_work(&nest) && !common::setup_running(),")
+            .find("&& crate::maintenance::night(&cfg)\n                && !backup_elsewhere(&nest)\n                && !common::setup_running(),")
             .unwrap();
         assert!(install < guard && guard < restart);
+        // Nor in the middle of the weekly USB copy, which holds only the USB drive's lock.
+        let elsewhere = &source[source.find("fn backup_elsewhere(").unwrap()..];
+        assert!(elsewhere[..elsewhere.find("\n}\n").unwrap()]
+            .contains("common::operation_elsewhere(Path::new(crate::backup::USB_LOCK))"));
         // Nor while setup runs, though it let go of the lock at a question.
         assert!(body[lock..].contains("Ok(lock) if !common::setup_running() => lock,"));
         assert!(body[guard..restart].contains("After::Restart => {"));
@@ -1185,7 +1320,7 @@ mod tests {
         let source = include_str!("system_update.rs");
         let body = &source[source.find("pub fn run(").unwrap()..];
         let body = &body[..body.find("\n}\n").unwrap()];
-        let lock = body.find("let _lock = ").unwrap();
+        let lock = body.find("let lock = ").unwrap();
         let report = body.find("let result = backup::execute_with(").unwrap();
         let scheduled = body.find("restarting.set(true);").unwrap();
         let reported = body.find("\n    });\n").unwrap();
@@ -1196,6 +1331,12 @@ mod tests {
         assert!(body[reported..wait].contains("if restarting.get() {"));
         // The wait outlasts the minute before the restart.
         assert!(body.contains("\"+1\"") && RESTART_WAIT > 60);
+        // The weekly USB copy waited for needs the lock itself: let go during that wait, and
+        // with it not taken again at once, no restart.
+        let wait = body.find("wait_for_backups(&nest);").unwrap();
+        assert!(body[..wait].ends_with("drop(lock.take());\n            "));
+        assert!(body[wait..].contains("job_lock_within(&data, std::time::Duration::ZERO).ok()"));
+        assert!(body[wait..].contains("&& lock.is_some()"));
         assert!(body.trim_end().ends_with("result"));
     }
     #[test]
@@ -1342,6 +1483,15 @@ mod tests {
         );
         assert_eq!(reason("", ""), "no reason given");
         assert_eq!(reason("Error: nothing to do\n", ""), "Error: nothing to do");
+        // A third-party repository whose key expired: the repository is named.
+        let unsigned = "W: GPG error: https://repo.example InRelease: EXPKEYSIG 1234\n\
+            E: The repository 'https://repo.example stable InRelease' is not signed.\n\
+            N: Updating from such a repository can't be done securely, and is therefore disabled by default.\n\
+            N: See apt-secure(8) manpage for repository creation and user configuration details.\n";
+        assert_eq!(
+            reason("", unsigned),
+            "E: The repository 'https://repo.example stable InRelease' is not signed."
+        );
     }
     #[test]
     fn a_busy_or_cut_off_package_tool_does_not_fail_the_night() {
@@ -1440,7 +1590,7 @@ mod tests {
         let run =
             &source[source.find("pub fn run(").unwrap()..source.find("fn last_line").unwrap()];
         let looked = run.rfind("crate::maintenance::night(&cfg)").unwrap();
-        assert!(looked > run.find("installing the system updates").unwrap());
+        assert!(looked > run.find("install_all(&commands)").unwrap());
         assert!(looked < run.find("\"shutdown\"").unwrap());
     }
 
@@ -1506,9 +1656,19 @@ mod tests {
             .find("running_containers().map_err(|why| no_baseline(&why, next))?")
             .unwrap();
         assert!(baseline < run.find("take_snapshot()").unwrap());
-        assert!(baseline < run.find("installing the system updates").unwrap());
+        assert!(baseline < run.find("install_all(&commands)").unwrap());
     }
 
+    #[test]
+    fn every_line_that_asks_for_the_restart_is_known_as_one() {
+        let unscheduled = restart_scheduled(1, "Access denied").unwrap_err();
+        for line in [RESTART_LATER, RESTART_STILL, &unscheduled] {
+            assert!(asks_restart(line), "{line}");
+        }
+        assert!(!asks_restart(
+            "Not running again after the system updates: jellyfin"
+        ));
+    }
     #[test]
     fn a_restart_still_needed_is_said_when_nothing_is_installed() {
         let source = include_str!("system_update.rs");
@@ -1577,11 +1737,13 @@ mod tests {
         let settings = json!({"data_mount": root.display().to_string()});
         let place = crate::nest::Place::from_settings(&settings).unwrap();
         std::fs::create_dir_all(place.client()).unwrap();
-        assert!(!nest_at_work(&settings));
+        // With no Family Nest job, only a weekly USB copy running on this PC counts.
+        let usb = common::operation_elsewhere(Path::new(crate::backup::USB_LOCK));
+        assert_eq!(backup_elsewhere(&settings), usb);
         let mark = json!({"state": "running", "started_at": 1});
         std::fs::write(place.client_file("restore.json"), mark.to_string()).unwrap();
         let held = common::lock(&place.client_file("restore.lock")).unwrap();
-        assert!(nest_at_work(&settings));
+        assert!(backup_elsewhere(&settings));
         drop(held);
         std::fs::remove_file(place.client_file("restore.json")).unwrap();
         // A restore from the second nest counts too.
@@ -1591,7 +1753,7 @@ mod tests {
         std::fs::create_dir_all(second.client()).unwrap();
         std::fs::write(second.client_file("restore.json"), mark.to_string()).unwrap();
         let held = common::lock(&second.client_file("restore.lock")).unwrap();
-        assert!(nest_at_work(&settings));
+        assert!(backup_elsewhere(&settings));
         drop(held);
         std::fs::remove_dir_all(&root).unwrap();
     }

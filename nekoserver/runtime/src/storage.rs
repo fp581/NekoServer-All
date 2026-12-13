@@ -219,12 +219,14 @@ impl Storage {
             one: Mutex::new(()),
         }
     }
+    /// No answer in time (a busy server) is not "stopped".
     fn running(&self) -> bool {
-        let (_, said) = (self.run)(&["systemctl", "is-active", fact("unit")]);
-        matches!(
-            said.trim(),
-            "active" | "activating" | "reloading" | "deactivating"
-        )
+        let (code, said) = (self.run)(&["systemctl", "is-active", fact("unit")]);
+        code < 0
+            || matches!(
+                said.trim(),
+                "active" | "activating" | "reloading" | "deactivating"
+            )
     }
     fn waiting(&self) -> bool {
         fs::symlink_metadata(self.folder.join(fact("request")))
@@ -827,6 +829,13 @@ mod tests {
         assert_eq!(job["step_words"], "Copying your photos");
         assert_eq!(job["progress"]["bytes_done"], 5);
         assert_eq!(job["progress"]["percent"], 50.0);
+        // common::probe's answer when systemctl did not answer in time.
+        let late = Storage::new(
+            root.join("run"),
+            root.join("state"),
+            Arc::new(|_: &[&str]| (-1, String::new())),
+        );
+        assert_eq!(late.job()["result"]["state"], "working");
         let _ = fs::remove_dir_all(&root);
     }
 

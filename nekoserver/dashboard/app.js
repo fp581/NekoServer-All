@@ -695,7 +695,8 @@ const UPDATE_JOBS = new Set([
   'job:updates',
   'job:update_check',
   'job:upgrade',
-  'job:system_updates'
+  'job:system_updates',
+  'job:system_updates_monthly'
 ]);
 /* Which guide explains an alert, by its id. A step of setup that did not finish, a
  * shared folder that does not answer and Tailscale have guides of their own: the general
@@ -739,25 +740,27 @@ function issueCollector() {
   };
   return { rows, add };
 }
-const APP_STOPPING_JOBS = new Set([
-  'applications',
-  'database',
-  'external',
-  'maintenance',
-  'updates',
-  'upgrade',
-  'system_updates'
+/* The jobs that stop apps for a while, each with the one app it pauses ('' for all): the
+ * nightly app backup, the weekly Immich database copy, the weekly USB copy, the monthly
+ * run, the weekly update night (each app is stopped while its new version goes in), a
+ * NekoServer upgrade (its setup restarts the apps) and the weekly and monthly system updates
+ * (a new Docker package restarts every app). */
+const APP_STOPPING_JOBS = new Map([
+  ['applications', ''],
+  ['database', 'immich'],
+  ['external', 'nextcloud'],
+  ['maintenance', ''],
+  ['updates', ''],
+  ['upgrade', ''],
+  ['system_updates', ''],
+  ['system_updates_monthly', '']
 ]);
 function alertIssues(s, add) {
-  /* The jobs that stop apps for a while: the nightly app backup, the weekly Immich
-   * database copy (it pauses Immich), the weekly USB copy (it pauses Nextcloud), the
-   * monthly run, the weekly update night (each app is stopped while its new version
-   * goes in), a NekoServer upgrade (its setup restarts the apps) and the system updates
-   * (a new Docker package restarts every app). A drive move, an add (its setup restarts
-   * apps) and a Media folders change pause them too. While one runs, an app's alert says
-   * this may be expected. */
-  const busy =
-    s.backups.some(j => APP_STOPPING_JOBS.has(j.id) && j.status === 'running') ||
+  /* A drive move, an add (its setup restarts apps) and a Media folders change pause every
+   * app too. While a job pauses an app, that app's alert says this may be expected. */
+  const paused = new Set(s.backups.filter(j => j.status === 'running').map(j => APP_STOPPING_JOBS.get(j.id)));
+  const allPaused =
+    paused.has('') ||
     object(s.storage_job).working === true ||
     s.add_apps?.job?.status === 'running' ||
     object(s.media_change).state === 'working';
@@ -766,7 +769,7 @@ function alertIssues(s, add) {
       id = raw.startsWith('backup:') ? 'job:' + raw.slice(7) : raw;
     const unit = unitFor(id);
     const note =
-      id.startsWith('app:') && busy
+      id.startsWith('app:') && (allPaused || paused.has(id.slice(4)))
         ? ' A backup, an update, an add or a drive or media folder change is running, so this may be expected.'
         : '';
     add(
@@ -1302,9 +1305,16 @@ function jobName(job) {
   return text(job?.name, text(job?.id, 'A backup'));
 }
 /* The jobs in the readings that are not backups: their finishing is no copy to celebrate. */
-const NOT_BACKUPS = new Set(['maintenance', 'updates', 'update_check', 'upgrade', 'system_updates']);
+const NOT_BACKUPS = new Set([
+  'maintenance',
+  'updates',
+  'update_check',
+  'upgrade',
+  'system_updates',
+  'system_updates_monthly'
+]);
 /* Those of them that make no copy at all (the monthly run makes its snapshot). */
-const COPIES_NOTHING = new Set(['updates', 'update_check', 'upgrade', 'system_updates']);
+const COPIES_NOTHING = new Set(['updates', 'update_check', 'upgrade', 'system_updates', 'system_updates_monthly']);
 /* A backup whose last good copy moved on since the page last looked, or that has its first
  * one; never on the page's first look (opening the page does not celebrate an old copy),
  * never twice for the same copy. */
@@ -1756,7 +1766,7 @@ function noAppsMessage(s) {
 /* Streaming in Jellyfin with no TMDB key: setup asks for it only at a terminal, so an
  * upgrade from here or on the update night cannot ask. Pasted here, it goes to the
  * server once (the control service keeps it for the service that gives it to P2P Stream,
- * which removes it); the field is cleared and the key is never shown again. */
+ * which removes it); the field is cleared once the key is taken and it is never shown again. */
 function streamingKeyCard(s) {
   if (!s?.streaming_key_needed || state.streamingKeyGiven === s.generated_at) return null;
   const card = el('div', 'card streaming-key'),
@@ -1772,9 +1782,9 @@ function streamingKeyCard(s) {
   form.addEventListener('submit', e => {
     e.preventDefault();
     const key = input.value.trim();
-    input.value = '';
     withPin(() =>
       appAction('app-streaming-key', { key }, 'Giving the key to streaming in Jellyfin…', () => {
+        input.value = '';
         state.streamingKeyGiven = s.generated_at;
         render();
       })
@@ -1814,7 +1824,7 @@ function vpnState(v) {
         [
           'warning',
           'Not switched on yet',
-          "Switched on, but qBittorrent is not behind the VPN (it is stopped, or still downloads from your home address), or Prowlarr's searches do not use it yet. The message below says why. Press Try again once that is fixed."
+          "Switched on, but qBittorrent is not behind the VPN (it is stopped, or still downloads from your home address), or still uses the VPN file before, or Prowlarr's searches do not use it yet. The message below says why. Press Try again once that is fixed."
         ]
       ],
       [
@@ -4321,15 +4331,19 @@ function libraryMachineCard(lib) {
       ': nothing else of this server is shared.'
   });
 }
-/* The libraries to tick, Jellyfin's and Navidrome's, with the member's ticked: the box,
-   and a function that gives the ticked ones ("jellyfin:<id>"). */
-function libraryTicks(lib, chosen = []) {
+/* The libraries to tick, Jellyfin's and Navidrome's, with the member's own (`mine`)
+   ticked: the box, and a function that gives the ticked ones ("jellyfin:<id>"). An app
+   that did not answer when the page looked lists only the member's own, so Save never
+   takes them away; the server refuses while that app still does not answer. */
+function libraryTicks(lib, mine = []) {
   const box = el('div', 'checks');
   const ticks = [];
+  const chosen = new Set(mine.map(l => text(l.app) + ':' + text(l.id)));
   for (const app of ['jellyfin', 'navidrome']) {
-    for (const l of list(object(lib.choices)[app])) {
+    const silent = object(object(lib.choices).unanswered)[app];
+    for (const l of silent ? mine.filter(m => m.app === app) : list(object(lib.choices)[app])) {
       const tick = inputOf('checkbox', app + ':' + text(l.id));
-      tick.checked = chosen.includes(tick.value);
+      tick.checked = chosen.has(tick.value);
       ticks.push(tick);
       const label = el('label', 'check', text(l.name) + ' (' + LIBRARY_APPS[app] + ')');
       label.prepend(tick);
@@ -4341,10 +4355,7 @@ function libraryTicks(lib, chosen = []) {
 /* The choices a family member is given, as a form: the libraries, which titles, how many
    streams and at what quality, and how much they may ask for in Seerr. */
 function libraryChoices(lib, m = {}) {
-  const [ticks, ticked] = libraryTicks(
-    lib,
-    list(m.libraries).map(l => text(l.app) + ':' + text(l.id))
-  );
+  const [ticks, ticked] = libraryTicks(lib, list(m.libraries));
   const way = selectOf(LIBRARY_WAYS, text(m.way, 'picked'));
   const streams = selectOf(
     [1, 2, 3, 4, 5].map(n => [n, plural(n, 'device')]),
@@ -7681,7 +7692,7 @@ function nekoserverTab(s) {
         el(
           'p',
           'section-note',
-          'The last try at this release failed and was put back, so it is not installed by itself. Press Upgrade NekoServer to try again.'
+          'The last try at this release did not go in, so it is not installed by itself; the last upgrade above says why. Press Upgrade NekoServer to try again.'
         )
       );
     } else if (r.auto_upgrade && numeric(next.first_seen) && numeric(r.settle_days)) {

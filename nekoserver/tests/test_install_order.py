@@ -1808,11 +1808,14 @@ class UsbCopyWithoutImmichTests(unittest.TestCase):
         _, written = self.install()
         self.assertIn('--source ' + str(archive), written['nekoserver-photo-backup.service'])
 
-    def test_nothing_to_copy_is_not_a_failure(self):
+    def test_without_immich_and_nextcloud_the_weekly_copy_still_runs(self):
+        # The password list and the app settings still go to the USB drive.
         self.config['nextcloud']['enabled'] = False
         result, written = self.install()
-        self.assertEqual(result['status'], 'unavailable')
-        self.assertEqual(written, {})
+        self.assertIsNone(result)
+        service = written['nekoserver-photo-backup.service']
+        self.assertNotIn('--source', service)
+        self.assertNotIn('--cloud', service)
 
     def test_no_photo_schedule_without_immich(self):
         from modules import photo_preservation
@@ -1853,7 +1856,6 @@ class UsbCopyWithoutImmichTests(unittest.TestCase):
         # --source (the photos) is optional: an empty one is "no photos" (UsbRun::from_args).
         self.assertIn('let source = inside_media("source", "Archive outside media mount")?;', source)
         self.assertIn('"" => Ok(None),', source)
-        self.assertIn('Nothing to copy: give --source, --cloud or both', source)
 
 
 class ImmichSwitchedOffTests(unittest.TestCase):

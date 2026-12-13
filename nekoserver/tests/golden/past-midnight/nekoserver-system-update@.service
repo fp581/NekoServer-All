@@ -1,6 +1,6 @@
 [Unit]
 Description=NekoServer install the system updates (%i)
-RequiresMountsFor=/srv/nekoserver /mnt/nekoserver-media
+RequiresMountsFor=/srv/nekoserver
 After=docker.service
 Wants=docker.service
 [Service]
@@ -10,4 +10,4 @@ Environment=TZ=Asia/Jerusalem
 Environment=DEBIAN_FRONTEND=noninteractive
 Environment=ZYPP_LOCK_TIMEOUT=600
 TimeoutStartSec=7h
-ExecStart=/srv/nekoserver/installer/runtime/v2.0.0-rc.9/nekoserver-runtime system-update --kind %i --config /etc/nekoserver-backups/maintenance.json
+ExecStart=/srv/nekoserver/installer/runtime/v2.0.0-rc.10/nekoserver-runtime system-update --kind %i --config /etc/nekoserver-backups/maintenance.json

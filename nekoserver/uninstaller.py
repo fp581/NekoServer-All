@@ -249,7 +249,14 @@ DRIVE_PLACES = {
     'photos': (('data', top_folder('photos')), ('media', top_folder('photos'))),
     'media': (('media', top_folder('music')), ('data', top_folder('music'))),
     'cloud': (('media', top_folder('cloud')), ('data', top_folder('cloud'))),
-    'backups': (('media', 'backups'), ('media', 'recovery-snapshots'), ('data', 'backups')),
+    # With the backups: recover.py's snapshots and restore tests (on either drive), and the
+    # Family Nest slots this server keeps for family members (nest/mod.rs Place: on the
+    # media drive, or the SSD without one).
+    'backups': tuple(
+        (drive, name)
+        for name in ('backups', 'recovery-snapshots', 'recovery-tests', NEST['images'])
+        for drive in ('media', 'data')
+    ),
 }
 
 # ---- a group's own drive ---------------------------------------------------------------------
@@ -376,10 +383,20 @@ def ours(drive, name, known):
     return name in known or name in FILESYSTEM_OWN or (drive == 'external' and name.startswith('.neko-'))
 
 
-# The weekly USB copy: the photo archive's two sections, Nextcloud's files, the Immich
-# database copies, copies set aside as damaged, the encrypted app password lists
-# (backup.rs USB_PASSWORDS), and its ledger files (.neko-...).
-USB_OWN = ('upload', 'library', 'nextcloud', 'immich-database', 'neko-damaged', 'passwords')
+# The weekly USB copy: the photo archive's two sections, Nextcloud's files, the Immich and
+# Nextcloud database copies, copies set aside as damaged, the encrypted app password lists
+# (backup.rs USB_PASSWORDS), the sealed app settings (usb_app_settings.rs FOLDER), and its
+# ledger files (.neko-...).
+USB_OWN = (
+    'upload',
+    'library',
+    'nextcloud',
+    'immich-database',
+    'nextcloud-database',
+    'neko-damaged',
+    'passwords',
+    'app-settings',
+)
 FILESYSTEM_OWN = ('lost+found',)
 SIZE_UNKNOWN = 'size unknown without sudo'
 
@@ -1279,6 +1296,11 @@ class Plan:
                 + ' right now (NekoServer mounts it for each weekly copy): '
                 'plug it in and mount it there first, or delete its folders yourself'
             )
+        if key == 'backups' and any(self.owned(drive, (NEST['images'],)) for drive in ('media', 'data')):
+            notes.append(
+                NEST['images'] + ' holds the Family Nest slots: the backups your family members keep on '
+                'this server. They go too; tell them first, so they can pair with another server'
+            )
         if key == 'backups':
             notes.extend(
                 'The photo archive in '
@@ -1850,7 +1872,7 @@ def _stop_samba(plan, call, out):
         return
     out('Switching off Samba (' + unit + '), which NekoServer switched on')
     code, said = call(['systemctl', 'disable', '--now', unit], 120)
-    state = (call(['systemctl', 'is-active', unit], 30)[1].split() or ['unknown'])[0]
+    state = _unit_state(unit, call)
     if code != 0 or state not in STOPPED:
         why = (said or EXIT_STATUS + str(code)) if code != 0 else 'systemd says it is ' + state
         raise Stopped(
@@ -1876,19 +1898,26 @@ def _admitted(plan, call):
     _no_cut_off_job(plan, call)
 
 
-# Said with a cut-off job's record when Docker cannot start (a drive it needs is missing,
-# say): its resume service needs Docker, so "start it, or restart" could not work, and
-# NekoServer could not be removed at all.
+# Said with a job's record when its resume service cannot finish it: Docker cannot start (a
+# drive it needs is missing, say), and that service needs Docker; or the service ran and
+# failed (a way back that did not pass, an app that will not start). "Start it, or restart"
+# would then only fail again, and NekoServer could not be removed at all.
 DOCKER_DOWN = (
     ' That service needs Docker, and Docker cannot start now (docker.service: {state}; often a drive it keeps its '
-    'data on is missing), so it cannot finish yet. Connect the missing drive and restart the computer. If that '
-    'drive is gone for good, the cut-off job can never finish: set its record aside with  sudo mv {record} /root/  '
-    'and run  sudo bash uninstall.sh  again.'
+    'data on is missing), so it cannot finish yet. Connect the missing drive and restart the computer.'
+)
+JOB_FAILED = (
+    ' Its service already tried and failed (see  sudo journalctl -u {unit} ); starting it again only helps once '
+    'what it says is fixed.'
+)
+SET_ASIDE = (
+    ' If it can never finish, set its record aside with  sudo mv {record} /root/  and run  sudo bash uninstall.sh  '
+    'again (the apps may then be left stopped or half restored).'
 )
 
 
 def _no_cut_off_job(plan, call):
-    """A NekoServer job that was cut off keeps its recovery record until it is finished (by
+    """A NekoServer job that did not finish keeps its recovery record until it is finished (by
     its resume service, at the next start at the latest): uninstalling then would delete
     what can finish it, and leave the apps stopped or half restored. Stopped then, saying
     how to go on. The monthly update's record has its own message (_admitted)."""
@@ -1897,20 +1926,7 @@ def _no_cut_off_job(plan, call):
     for job, (path, unit) in neko_common.RECOVERY.items():
         record = str(path)
         if job != 'maintenance' and plan.at(record).exists():
-            # Not only "failed": with a drive it needs missing, docker.service (RequiresMountsFor=)
-            # is never started, so it stays "inactive" and never fails. A
-            # Docker still starting ("activating", just after a boot) is not: the job is about
-            # to finish by itself, and its record must not be set aside then.
-            state = (call(['systemctl', 'is-active', DOCKER_SERVICE], 30)[1].split() or ['unknown'])[0]
-            down = state in STOPPED
-            raise Stopped(
-                'A NekoServer job was cut off and is not finished yet: its record ' + record + ' is still there, and '
-                'removing NekoServer now would delete what finishes it. Run  sudo systemctl start '
-                + unit
-                + '  (or restart the computer) and let it finish.'
-                + (DOCKER_DOWN.format(record=record, state=state) if down else '')
-                + NOTHING_DELETED
-            )
+            raise Stopped(_job_not_finished(record, unit, call))
     import migrate
     import storage_jobs
 
@@ -1923,6 +1939,28 @@ def _no_cut_off_job(plan, call):
                 f'A change of drives is not finished yet: its record {record} is still there, and removing '
                 f'NekoServer now would delete what finishes it. To finish it, {finish}.' + NOTHING_DELETED
             )
+
+
+def _job_not_finished(record, unit, call):
+    """What is said when a NekoServer job's recovery record is still there: how to let its
+    resume service (unit) finish it, and how to go on when that cannot work now."""
+    # Not only "failed": with a drive it needs missing, docker.service (RequiresMountsFor=)
+    # is never started, so it stays "inactive" and never fails. A
+    # Docker still starting ("activating", just after a boot) is not: the job is about
+    # to finish by itself, and its record must not be set aside then.
+    docker = _unit_state(DOCKER_SERVICE, call)
+    down = docker in STOPPED
+    failed = not down and _unit_state(unit, call) == 'failed'
+    return (
+        'A NekoServer job is not finished: its record ' + record + ' is still there, and '
+        'removing NekoServer now would delete what finishes it. Run  sudo systemctl start '
+        + unit
+        + '  (or restart the computer) and let it finish.'
+        + (DOCKER_DOWN.format(state=docker) if down else '')
+        + (JOB_FAILED.format(unit=unit) if failed else '')
+        + (SET_ASIDE.format(record=record) if down or failed else '')
+        + NOTHING_DELETED
+    )
 
 
 def _before_the_questions(plan, call):
@@ -1965,11 +2003,16 @@ def _nothing_running(units, call):
     """With the jobs' lock held: none of NekoServer's services runs (none started again
     since they were stopped)."""
     for unit in units:
-        state = (call(['systemctl', 'is-active', unit], 30)[1].split() or ['unknown'])[0]
+        state = _unit_state(unit, call)
         if state in STILL_RUNNING:
             raise Stopped(
                 unit + ' started again while the others were stopped (it is ' + state + ').' + NOTHING_DELETED
             )
+
+
+def _unit_state(unit, call):
+    """What systemctl is-active says of `unit` ("unknown" when it says nothing)."""
+    return (call(['systemctl', 'is-active', unit], 30)[1].split() or ['unknown'])[0]
 
 
 # The kinds of NekoServer's systemd units the uninstaller stops and removes, and those that

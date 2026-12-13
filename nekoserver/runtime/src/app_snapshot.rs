@@ -11,6 +11,7 @@ use std::{
     io::{Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 pub(crate) static JOURNAL: std::sync::LazyLock<&str> =
     std::sync::LazyLock::new(|| crate::common::journal("app"));
@@ -82,11 +83,13 @@ fn resume() -> Result<()> {
     if rows.len() > 8 {
         return Err(Error::new("Invalid resume journal"));
     }
+    // Written once, just before the backup stopped the apps.
+    let stopped_at = fs::metadata(path)?.modified()?;
     let mut problems = vec![];
     for row in rows {
         let service = row["service"].as_str().unwrap_or("");
         let id = row["id"].as_str().unwrap_or("");
-        if let Err(e) = restart(service, id) {
+        if let Err(e) = restart(service, id, stopped_at) {
             problems.push(format!("{service}: {e}"));
         }
     }
@@ -125,7 +128,15 @@ fn unclear(service: &str, count: usize) -> String {
         format!("its container from before the backup is gone and {} there now, so it is not clear which one to start; remove the extra ones (sudo docker ps -a lists them) and {start}", common::plural(count, &format!("{service} container is"), &format!("{service} containers are")))
     }
 }
-fn restart(service: &str, id: &str) -> Result<()> {
+/// Started again since the backup stopped it (by setup or by hand) and running.
+fn running_since(state: &Value, stopped_at: SystemTime) -> bool {
+    let started = state["State"]["StartedAt"].as_str().unwrap_or("");
+    state["State"]["Running"] == true
+        && state["State"]["Restarting"] != true
+        && chrono::DateTime::parse_from_rfc3339(started)
+            .is_ok_and(|at| SystemTime::from(at) > stopped_at)
+}
+fn restart(service: &str, id: &str, stopped_at: SystemTime) -> Result<()> {
     if !SERVICES.contains(&service) {
         return Err(Error::new("Unknown application"));
     }
@@ -150,9 +161,12 @@ fn restart(service: &str, id: &str) -> Result<()> {
             // Cut off while the apps were being stopped: a stop Docker is still finishing
             // would end after the start and leave the app stopped (Docker does not restart
             // an app it was asked to stop). The stop finishes first (nothing to do for an
-            // app already stopped), then the app starts.
-            docker(&["stop", "--time", "60", id])?;
-            docker(&["start", id])?;
+            // app already stopped), then the app starts. An app already started again
+            // since then is left running.
+            if !running_since(&state, stopped_at) {
+                docker(&["stop", "--time", "60", id])?;
+                docker(&["start", id])?;
+            }
             if inspect(id)?["State"]["Running"] != true {
                 return Err(Error::new("Application did not restart"));
             }
@@ -832,6 +846,7 @@ fn snapshot(
         // Half-made snapshots of runs that failed or were cut off go first (each is as
         // big as a whole snapshot), then room is made for this one.
         common::clear_leftovers(&root, true)?;
+        crate::usb_app_settings::clear_aside(&root, Path::new(backup::USB_LOCK))?;
         let devices = Devices::of(&common::json(cfgpath, 64000), data)?;
         let mut files = vec![];
         let mut skipped = vec![];
@@ -1061,6 +1076,27 @@ mod tests {
             found(&old, &[new.as_str(), "c".repeat(64).as_str()]),
             Found::Unclear(2)
         );
+        // Started again since the backup stopped it: left running. Still running from
+        // before (a stop Docker is finishing) or never started: stopped, then started.
+        let stopped_at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_800_000_000);
+        let at =
+            |started: &str, running| json!({"State": {"Running": running, "StartedAt": started}});
+        assert!(running_since(
+            &at("2027-02-01T00:00:00.5Z", true),
+            stopped_at
+        ));
+        assert!(!running_since(
+            &at("2026-12-01T00:00:00Z", true),
+            stopped_at
+        ));
+        assert!(!running_since(
+            &at("2027-02-01T00:00:00Z", false),
+            stopped_at
+        ));
+        assert!(!running_since(
+            &at("0001-01-01T00:00:00Z", true),
+            stopped_at
+        ));
         for count in [0, 2] {
             let said = unclear("sonarr", count);
             assert!(said.contains("nekoserver-app-resume.service"), "{said}");

@@ -800,13 +800,16 @@ class RemoveTests(unittest.TestCase):
     def test_nextclouds_files_on_the_ssd_and_the_usb_password_lists_go_with_their_group(self):
         """Two of NekoServer's own places are removable, not only listed as staying:
         Nextcloud's files on the SSD, and the encrypted app password lists the weekly USB copy
-        keeps in passwords/."""
+        keeps in passwords/, with its sealed app settings and Nextcloud database copies."""
         self.system.write('/srv/nekoserver/cloud/files/neko/doc.txt')
         self.system.write('/mnt/nekoserver-photos/passwords/app-passwords-20261108.age')
+        self.system.write('/mnt/nekoserver-photos/app-settings/snapshot-1-1/settings.age')
+        self.system.write('/mnt/nekoserver-photos/nextcloud-database/20261108.sql.gz')
         self.plan = self.system.plan()
         rel = lambda key: sorted(str(p.relative_to(self.system.root)) for p in self.plan.groups[key]['paths'])  # noqa: E731
         self.assertEqual(rel('cloud'), ['mnt/nekoserver-media/cloud', 'srv/nekoserver/cloud'])
-        self.assertIn('mnt/nekoserver-photos/passwords', rel('backups'))
+        for name in ('passwords', 'app-settings', 'nextcloud-database'):
+            self.assertIn('mnt/nekoserver-photos/' + name, rel('backups'))
         preview = self.plan.describe({'cloud', 'backups'})
         self.assertIn(str(self.system.root / 'srv/nekoserver/cloud'), preview)
         self.assertIn(str(self.system.root / 'mnt/nekoserver-photos/passwords'), preview)
@@ -814,6 +817,8 @@ class RemoveTests(unittest.TestCase):
         self.remove({'cloud', 'backups'})
         self.assertFalse(self.exists('/srv/nekoserver/cloud'))
         self.assertFalse(self.exists('/mnt/nekoserver-photos/passwords'))
+        self.assertFalse(self.exists('/mnt/nekoserver-photos/app-settings'))
+        self.assertFalse(self.exists('/mnt/nekoserver-photos/nextcloud-database'))
         self.assertTrue(self.exists('/srv/nekoserver/appdata'))  # the server group was not chosen
 
     def test_someone_elses_policy_is_left_alone(self):
@@ -1137,6 +1142,24 @@ class FamilyNestTests(unittest.TestCase):
         self.assertFalse(self.exists('/srv/nekoserver-nest'))
         self.assertFalse(self.exists('/etc/nekoserver-nest'))
         self.assertFalse(self.exists('/srv/nekoserver/nest'))
+
+    def test_the_slot_images_and_restore_tests_go_with_the_backups(self):
+        """The family members' slot images, and recover.py's restore tests and SSD snapshots,
+        are NekoServer's own: removed with the backups, never listed as someone else's."""
+        for path in (
+            '/mnt/nekoserver-media/nekoserver-nest/a1b2.img',
+            '/mnt/nekoserver-media/recovery-tests/first/restore-report.json',
+            '/srv/nekoserver/recovery-snapshots/first/manifest.json',
+        ):
+            self.system.write(path, 'x')
+        self.plan = self.system.plan()
+        preview = self.plan.describe({'backups'})
+        self.assertIn('nekoserver-nest holds the Family Nest slots', preview)
+        self.assertNotIn("Not NekoServer's, so these stay", preview)
+        self.remove({'server', 'backups'})
+        for path in ('/mnt/nekoserver-media/nekoserver-nest', '/mnt/nekoserver-media/recovery-tests'):
+            self.assertFalse(self.exists(path))
+        self.assertFalse(self.exists('/srv/nekoserver/recovery-snapshots'))
 
     def test_the_slots_are_unmounted_with_the_default_choices_too(self):
         slot = str(self.system.root / 'srv/nekoserver-nest/a1b2')
@@ -2076,6 +2099,19 @@ class DockerDownTests(unittest.TestCase):
         self.assertIn('Connect the missing drive and restart the computer', shown)
         self.assertIn(f'sudo mv {self.RECORD} /root/', shown)
         self.assertNotIn('docker.service failed', shown)  # it did not fail: it is not running
+
+    def test_a_job_whose_service_failed_gets_the_way_out_with_docker_running(self):
+        """A way back that did not pass, or an app that will not start, keeps its record and
+        fails its resume service at every start: starting it again cannot be the only advice."""
+        self.system.write(self.RECORD, '{}')
+        self.system.running.add('docker.service')
+        self.system.failing[('systemctl', 'is-active', 'nekoserver-app-resume.service')] = (3, 'failed')
+        code, asked, shown = self.main([])
+        self.assertEqual((code, asked), (1, []))
+        self.assertIn('Its service already tried and failed', shown)
+        self.assertIn(f'sudo mv {self.RECORD} /root/', shown)
+        self.assertNotIn('cut off', shown)
+        self.assertNotIn('Docker cannot start now', shown)
 
     def test_a_docker_still_starting_gets_the_usual_words_only(self):
         """Just after a boot, or while the resume unit starts it: the job is about to finish

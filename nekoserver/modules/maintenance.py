@@ -186,11 +186,12 @@ def definitions(config, binary, guard):
         # a question from the package tools; never cut off part-way by a time limit
         # shorter than an update needs. The system's usual file mode (UMask 0022): the
         # stricter one of NekoServer's own jobs would leave installed files unreadable.
-        # Wants, not Requires, Docker: Docker's own package restarts docker.service while it
-        # is installed, and with Requires systemd would stop this job, and the package tool
-        # in it, half-way through the install.
+        # Wants, not Requires, Docker, and only the app SSD (where its report and lock are)
+        # required: Docker's own package restarts docker.service while it is installed, and
+        # a USB media drive can drop out for a moment. With either required, systemd would
+        # stop this job, and the package tool in it, half-way through the install.
         'nekoserver-system-update@.service': '[Unit]\nDescription=NekoServer install the system updates (%i)\n'
-        + shared.replace('Requires=docker.service', 'Wants=docker.service')
+        + f'RequiresMountsFor={config["data_mount"]}\nAfter=docker.service\nWants=docker.service\n'
         + f'[Service]\nType=oneshot\nUMask=0022\nEnvironment=TZ={zone}\nEnvironment=DEBIAN_FRONTEND=noninteractive\n'
         # zypper waits up to 10 minutes for another zypper or PackageKit to finish.
         + 'Environment=ZYPP_LOCK_TIMEOUT=600\n'

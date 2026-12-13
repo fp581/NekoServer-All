@@ -24,6 +24,7 @@ it got, so a power cut at any point is put right at the next start):
    (kept on the SSD), so the server is back on the release it had."""
 
 import argparse
+import datetime as dt
 import errno
 import http.client
 import json
@@ -429,7 +430,7 @@ def setup_problem(setup, project, settings, account, log_file, failing=()):
 # or the end), which install.sh's own refusals never reach.
 FAILED_LINE = re.compile(r'^\[[^\]\n]*\] (FAILED .*)$', re.MULTILINE)
 FINISHED_LINE = re.compile(r'^\[[^\]\n]*\] Finished: ', re.MULTILINE)
-STARTED_LINE = re.compile(r'^\[[^\]\n]*\] (START |Finished: )', re.MULTILINE)
+STARTED_LINE = re.compile(r'^\[([^\]\n]*)\] (START |Finished: )', re.MULTILINE)
 # A setup that changed nothing: install.sh refused (a pending restart, the setup lock).
 REFUSED = 'its setup stopped before any step ran'
 
@@ -1038,9 +1039,35 @@ def settle_after_setup(config, out=print, journal=JOURNAL, check=None):
     if numbers(VERSION) >= numbers(str(saved['to'])):
         row.update(status='pass', last_success=row['finished_at'])
     else:
-        row.update(status='partial', missing=said[-1:], last_partial=row['finished_at'], last_success=None)
+        # A try cut off before its setup began installed nothing of it, so the update night
+        # still tries that release (updates.rs put_back).
+        row.update(
+            status='partial',
+            missing=said[-1:],
+            last_partial=row['finished_at'],
+            last_success=None,
+            nothing_changed=not setup_began(config, saved),
+        )
     keep_report(ssd(config) / REPORT, row)
     return True
+
+
+def setup_began(config, saved):
+    """After a person's setup run: whether the upgrade in the record `saved` got as far as
+    its setup's steps. One cut off while install.sh still fetched or compiled the
+    background program wrote no START line to the upgrade's log since the record said
+    "installing" (or no log at all), so nothing was set up. resume_held asks the steps'
+    state file instead, which the installer saves at once, but a person's setup has
+    rewritten it since; the log, which only the upgrade writes, still tells."""
+    if saved.get('phase') != 'installing':
+        return True
+    try:
+        log = upgrade_log(ssd(config) / UPGRADES, saved.get('to'))
+        said = log.read_text(errors='replace') if log.exists() else ''
+        since = int(float(saved['at']))
+        return any(dt.datetime.fromisoformat(stamp).timestamp() >= since for stamp, _ in STARTED_LINE.findall(said))
+    except (OSError, KeyError, TypeError, ValueError, RuntimeError):
+        return True
 
 
 # The upgrade's report, beside the other jobs' (the dashboard's "last upgrade" line and
@@ -1055,9 +1082,10 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
     work, then "pass" (upgraded), "partial" (nothing changed, or put back on this
     release: the apps work) or "fail" (it needs you: the record is still there). An upgrade
     that changed nothing says so ("nothing_changed"), so the update night tries that
-    release again; one put back it does not, and a refusal of it afterwards keeps that. The
-    reason is the last thing the upgrade said. The report is written only to the SSD
-    when it is mounted, and a report that can't be written never stops the upgrade."""
+    release again; one put back, or refused until setup runs in a terminal, it does not,
+    and every later report of that release says so ("put_back_before"). The reason is the
+    last thing the upgrade said. The report is written only to the SSD when it is mounted,
+    and a report that can't be written never stops the upgrade."""
     path = ssd(config) / REPORT
     try:
         old = json.loads(path.read_text())
@@ -1078,6 +1106,8 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
         said.append(str(line))
         out(line)
 
+    if not isinstance(old, dict):
+        old = {}
     row = {
         'job': 'upgrade',
         'unit': unit,
@@ -1085,7 +1115,16 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
         'status': 'running',
         'started_at': now(),
         'finished_at': None,
-        'last_success': old.get('last_success') if isinstance(old, dict) else None,
+        'last_success': old.get('last_success'),
+        # An earlier try at this release was put back: a refusal of it afterwards, or a
+        # retry cut off by a restart, shows its own reason, and the update night still
+        # leaves it (updates.rs put_back).
+        'put_back_before': old.get('tag') == tag
+        and (
+            old.get('put_back_before') is True
+            or old.get('status') in ('partial', 'fail')
+            and not old.get('nothing_changed')
+        ),
     }
     keep_report(path, row)
     code = 2
@@ -1097,31 +1136,24 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
     finally:
         last = said[-1] if said else 'the upgrade stopped without saying why'
         row['finished_at'] = now()
-        row = ended_report(row, old, tag, code, last, journal)
+        row = ended_report(row, code, last, journal)
         keep_report(path, row)
     return code
 
 
-def ended_report(row, old, tag, code, last, journal):
-    """The report of the upgrade that ended with `code`, `last` the last thing it said; or
-    the `old` report it must not replace."""
+def ended_report(row, code, last, journal):
+    """The report of the upgrade that ended with `code`, `last` the last thing it said."""
     if code == 0:
         row.update(status='pass', last_success=row['finished_at'])
     elif code == 2 and journal.exists():
         row.update(status='fail', reason=last)
     else:
-        row.update(status='partial', missing=[last], last_partial=row['finished_at'], nothing_changed=code == 2)
-    # Refused after this release was put back: its put-back report stays, with the
-    # reason it failed, so the update night still does not try it again by itself
-    # (the same rule as updates.rs put_back).
-    if (
-        row.get('nothing_changed')
-        and isinstance(old, dict)
-        and old.get('tag') == tag
-        and old.get('status') in ('partial', 'fail')
-        and not old.get('nothing_changed')
-    ):
-        return old
+        # A refusal that only a run in a terminal can clear (Arch's new packages) is no
+        # refusal the update night tries again: it would be refused the same way each time.
+        import host
+
+        retried = code == 2 and host.ARCH_NEW_PACKAGES not in last
+        row.update(status='partial', missing=[last], last_partial=row['finished_at'], nothing_changed=retried)
     return row
 
 
