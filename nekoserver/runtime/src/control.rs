@@ -1839,6 +1839,8 @@ fn start_streaming_key(config: &Path, key: &str) -> Value {
         ),
     }
 }
+/// The apps the download VPN's switch writes into: qBittorrent, and Prowlarr's proxy.
+const VPN_WRITES_INTO: [&str; 2] = ["qbittorrent", "prowlarr"];
 /// The Downloads through a VPN card (the PIN is already checked): a new VPN file (with its
 /// login, for an OpenVPN file that asks for one) is checked and kept root-only on the app
 /// SSD, the switch is kept there too, and the background service then sets qBittorrent and
@@ -1865,8 +1867,7 @@ fn download_vpn(config: &Path, request: &Value) -> Value {
     if let Some(refused) = job_drive_missing(&cfg) {
         return refused;
     }
-    let vpn = ["qbittorrent", "prowlarr"]; // the switch sets Prowlarr's proxy too
-    if let Some(refused) = job_waits(apps::Change::Settings(&vpn), &apps::journals()) {
+    if let Some(refused) = job_waits(apps::Change::Settings(&VPN_WRITES_INTO), &apps::journals()) {
         return refused;
     }
     if let Some(text) = file {
@@ -2683,11 +2684,6 @@ mod tests {
                     "{button}"
                 );
                 assert!(waits < start.find("systemctl").unwrap(), "{button}");
-                // A failed Prowlarr update waiting to be undone would put its proxy back.
-                if button == "fn download_vpn(" {
-                    let checks = &start[..start.find("systemctl").unwrap()];
-                    assert!(checks.contains(r#"let vpn = ["qbittorrent", "prowlarr"];"#));
-                }
                 for write in ["keep_streaming_key(&", "vpn::keep(&"] {
                     assert!(start.find(write).is_none_or(|w| waits < w), "{button}");
                 }
@@ -3253,6 +3249,9 @@ mod tests {
         // The recommended sources reach Jellyfin's streaming too: its update is waited for.
         fs::write(&journal, r#"{"models": {"jellyfin": {}}}"#).unwrap();
         assert!(job_waits(apps::Change::Settings(&SOURCES_WRITE_INTO), &journals).is_some());
+        // A failed Prowlarr update waiting to be undone would put its proxy back.
+        fs::write(&journal, r#"{"models": {"prowlarr": {}}}"#).unwrap();
+        assert!(job_waits(apps::Change::Settings(&VPN_WRITES_INTO), &journals).is_some());
         fs::remove_file(&journal).unwrap();
         let source = include_str!("control.rs");
         let media = &source[source.find("fn media_request(").unwrap()..];

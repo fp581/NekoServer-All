@@ -206,8 +206,8 @@ pub enum Change<'a> {
 /// resume starts now. One that already failed starts again only for Restart of an app it
 /// names: the owner's way to try once more after putting the cause right.
 /// (2) A failed app update puts the app's settings back from its snapshot, so only an
-/// update of an app the change names waits (the monthly check names them all; a journal
-/// that names none is waited for).
+/// update of an app the change names waits (the monthly check names every app it
+/// snapshots; a journal that names none is waited for).
 /// (3) An upgrade at work holds the operation lock, which these wait for.
 /// (4) One stopped part-way keeps the apps stopped on purpose: started at the new place,
 /// what they wrote there would be deleted by the copy its Try again makes. A mirror's
@@ -232,14 +232,16 @@ pub fn waits_for(change: Change, journals: &[&Path; 7]) -> Option<String> {
     for i in skipped {
         asked[*i] = Path::new("");
     }
-    let drives = common::json(journals[6], 64000);
-    if matches!(change, Change::Start)
-        && drives["job"] == "mirror_add"
-        && drives["committed"] == true
-    {
+    if matches!(change, Change::Start) && mirror_copy_started(journals[6]) {
         asked[6] = Path::new("");
     }
     unfinished_job(&asked[4..]).or_else(|| unfinished_job(&asked))
+}
+/// Whether the Drives page's journal is a mirror's replacement drive whose copy has
+/// started (committed), which never holds the apps' start (4).
+fn mirror_copy_started(journal: &Path) -> bool {
+    let drives = common::json(journal, 64000);
+    drives["job"] == "mirror_add" && drives["committed"] == true
 }
 /// Whether the app update's journal names the apps it stopped and snapshotted ("models"),
 /// none of them one of `apps`: its undo then puts back nothing these write.
