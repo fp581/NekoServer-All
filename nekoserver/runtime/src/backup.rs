@@ -4474,9 +4474,10 @@ fn may_come_up(folder: &Path, uptime: Option<f64>) -> bool {
         && matches!(common::drive_at(folder, 10), Ok(None))
 }
 /// Waits for each placed drive this job reads that `may_come_up`. Only the scheduled
-/// jobs wait (open_job, coordinate and the photo copy), before their first drive check: a
-/// dashboard button's check never does, so it answers at once.
-fn wait_for_late_drives(cfgpath: &Path) -> Result<()> {
+/// jobs wait (open_job, coordinate, the photo copy and the maintenance jobs' `mounts`),
+/// before their first drive check: a dashboard button's check never does, so it answers
+/// at once.
+pub(crate) fn wait_for_late_drives(cfgpath: &Path) -> Result<()> {
     let c = common::json(cfgpath, 64000);
     for name in common::drives_watched(&c) {
         if READS_ONLY
@@ -11176,6 +11177,11 @@ mod tests {
             let job = body(job);
             assert!(job.find("wait_for_late_drives(").unwrap() < job.find(check).unwrap());
         }
+        // The update check and the resume after a power cut, caught up at the start.
+        let mounts = include_str!("maintenance.rs");
+        let mounts = &mounts[mounts.find("fn mounts(").unwrap()..];
+        let mounts = &mounts[..mounts.find("\n}\n").unwrap()];
+        assert!(mounts.find("wait_for_late_drives(").unwrap() < mounts.find("guard(").unwrap());
     }
     /// A nightly or weekly job refused before its run (a drive away or failing its check)
     /// says why in its own report, not only that its service could not run.
