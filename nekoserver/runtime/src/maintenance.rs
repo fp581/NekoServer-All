@@ -4268,20 +4268,12 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     let data = Path::new(string(cfg, "data_mount")?);
     let media = Path::new(string(cfg, "media_mount")?);
     let names = match plan {
-        // An app left stopped, restarting or not answering is left out, so the others
-        // still get their snapshot. Its model is written for the health check into a
-        // folder clear_work removes.
-        Plan::Audit => {
-            let check = data.join("backups/maintenance-work/health");
-            common::directory(&check, 0o700)?;
-            apps_running(names(cfg)?, &mut notes, &|name| {
-                let mut m = model(cfg, name)?;
-                containers(name, &mut m)?;
-                let file = check.join(format!("{name}.json"));
-                common::atomic_json(&file, &m)?;
-                health(&file, &format!("neko-{name}"), name, 30, false, &check)
-            })?
-        }
+        // An app left stopped or restarting is left out, so the others still get their
+        // snapshot. One that runs is checked for health with the others (running_models),
+        // with the files that check needs, and a failure there is tried again next night.
+        Plan::Audit => apps_running(names(cfg)?, &mut notes, &|name| {
+            model(cfg, name).and_then(|mut m| containers(name, &mut m).map(drop))
+        })?,
         Plan::Update(c) => vec![c.app.clone()],
     };
     let folder = media.join(if audit { MONTHLY_FOLDER } else { UPDATE_FOLDER });
@@ -7171,11 +7163,12 @@ pub(crate) mod tests {
         let e = apps_running(vec!["immich".into()], &mut notes, &running).unwrap_err();
         assert!(e.to_string().contains("immich (immich-machine-learning)"));
         assert!(notes.is_empty());
-        // An app whose containers run but which does not answer is left out too.
+        // Only whether its containers run decides: the health check is running_models',
+        // which has the snapshot's config.json (Nextcloud's admin); its failure is retried.
         let source = include_str!("maintenance.rs");
-        let audit = &source[source.find("Plan::Audit => {").unwrap()..];
+        let audit = &source[source.find("Plan::Audit => apps_running(").unwrap()..];
         let audit = &audit[..audit.find("Plan::Update(c)").unwrap()];
-        assert!(audit.contains("health(&file, &format!(\"neko-{name}\"), name, 30, false, &check)"));
+        assert!(audit.contains("containers(name, &mut m)") && !audit.contains("health("));
     }
     #[test]
     fn apps_are_pinned_by_image_id_never_by_tag() {
