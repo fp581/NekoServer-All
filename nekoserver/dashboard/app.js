@@ -3708,8 +3708,13 @@ function nestBrowseBox(c, point, target) {
     return box;
   }
   box.append(nestBrowseCrumbs(seen, tops, into));
-  if (seen.error) {
-    box.append(el('p', 'reason', 'This folder could not be listed: ' + text(seen.error)));
+  // A look that was cut off carries only the message the page wrote (page.rs
+  // settle_cut_off_jobs), and no list: it never says the folder is empty.
+  if (seen.error || seen.message) {
+    box.append(
+      el('p', 'reason', 'This folder could not be listed: ' + text(seen.error || seen.message)),
+      button('Look again', () => into(seen.path), 'button small secondary')
+    );
     return box;
   }
   const entries = list(seen.entries);

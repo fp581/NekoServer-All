@@ -274,6 +274,20 @@ class BringBackOneFileTests(unittest.TestCase):
         )
         self.assertEqual(self.sent(answer)[0][1]['nest'], 'n2')
 
+    def test_a_look_that_was_cut_off_is_never_called_an_empty_folder(self):
+        # The mark page.rs settle_cut_off_jobs leaves: no entries, no error, a message.
+        cut = {
+            'snapshot': 'ab12',
+            'path': '/srv/photos',
+            'running': False,
+            'state': 'failed',
+            'message': 'This stopped before it finished (the server may have restarted). Try again.',
+        }
+        [answer] = page(('nestBrowse', {'browse': cut, 'point': self.POINT, 'target': '/srv/r', 'click': 'Look again'}))
+        self.assertNotIn('Nothing in this folder', answer['words'])
+        self.assertIn('This stopped before it finished', answer['words'])
+        self.assertEqual(self.sent(answer)[0][1]['path'], '/srv/photos')
+
     def test_up_goes_to_the_folder_above_but_never_above_the_backed_up_one(self):
         [inside] = page(('nestBrowse', {'browse': self.LISTED, 'point': self.POINT, 'target': '/srv/r', 'click': 'Up'}))
         self.assertEqual(self.sent(inside)[0][1]['path'], '/srv/photos')
