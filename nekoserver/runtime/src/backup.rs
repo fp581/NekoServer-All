@@ -16,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 /// A file as it was when its checksum was read: identity, size and both times.
 type Stamp = (u64, u64, u64, i64, i64, i64, i64);
@@ -4960,8 +4960,9 @@ pub(crate) trait Containers {
     fn running_writers(&self) -> Result<Vec<(String, String)>>;
     fn stop(&self, id: &str) -> Result<()>;
     /// Start the container `id`, or, when the app was set up again since (a new
-    /// container), the one container of `service` there now.
-    fn start(&self, service: &str, id: &str) -> Result<()>;
+    /// container), the one container of `service` there now. One already started again
+    /// since the pause (`stopped_at`) is left running.
+    fn start(&self, service: &str, id: &str, stopped_at: SystemTime) -> Result<()>;
 }
 /// The app's containers in Docker.
 pub(crate) struct AppDocker(pub(crate) &'static Paused);
@@ -5001,7 +5002,7 @@ impl Containers for AppDocker {
     fn stop(&self, id: &str) -> Result<()> {
         immich_docker(&["stop", "--time", "60", id]).map(|_| ())
     }
-    fn start(&self, service: &str, id: &str) -> Result<()> {
+    fn start(&self, service: &str, id: &str, stopped_at: SystemTime) -> Result<()> {
         let app = self.0;
         if !app.writers.contains(&service) || !container_id(id) {
             return Err(Error::new(&format!(
@@ -5032,9 +5033,13 @@ impl Containers for AppDocker {
                 )))
             }
         };
-        // A stop Docker is still finishing (the job cut off while stopping) ends first.
-        immich_docker(&["stop", "--time", "60", which])?;
-        immich_docker(&["start", which])?;
+        // A stop Docker is still finishing (the job cut off while stopping) ends first,
+        // then the app starts. One already started again since the pause is left running.
+        let state = crate::app_snapshot::inspect(which)?;
+        if !crate::app_snapshot::running_since(&state, stopped_at) {
+            immich_docker(&["stop", "--time", "60", which])?;
+            immich_docker(&["start", which])?;
+        }
         let running = immich_docker(&["inspect", "--format", "{{.State.Running}}", which])?;
         if running.trim() != "true" {
             return Err(Error::new(&format!("{service} did not start again")));
@@ -5098,6 +5103,8 @@ pub(crate) fn resume_app(app: &Paused, ctl: &dyn Containers, journal: &Path) -> 
         .as_array()
         .filter(|r| saved["format"] == app.format && r.len() <= 8)
         .ok_or_else(|| Error::new(&format!("The {} resume journal is not valid", app.name)))?;
+    // Written once, just before the pause stopped the app.
+    let stopped_at = fs::metadata(journal)?.modified()?;
     let problems: Vec<String> = rows
         .iter()
         .filter_map(|row| {
@@ -5105,7 +5112,7 @@ pub(crate) fn resume_app(app: &Paused, ctl: &dyn Containers, journal: &Path) -> 
                 row["service"].as_str().unwrap_or(""),
                 row["id"].as_str().unwrap_or(""),
             );
-            ctl.start(service, id)
+            ctl.start(service, id, stopped_at)
                 .err()
                 .map(|e| format!("{service}: {e}"))
         })
@@ -10614,6 +10621,8 @@ mod tests {
         done: std::cell::RefCell<Vec<String>>,
         /// A container that ignores the stop.
         stubborn: bool,
+        /// The pause's time the resume gave the last start.
+        stopped_at: std::cell::RefCell<Option<SystemTime>>,
     }
     impl FakeImmich {
         fn up() -> FakeImmich {
@@ -10639,7 +10648,8 @@ mod tests {
             }
             Ok(())
         }
-        fn start(&self, service: &str, id: &str) -> Result<()> {
+        fn start(&self, service: &str, id: &str, stopped_at: SystemTime) -> Result<()> {
+            *self.stopped_at.borrow_mut() = Some(stopped_at);
             self.done.borrow_mut().push(format!("start {}", &id[..1]));
             self.running
                 .borrow_mut()
@@ -10769,8 +10779,19 @@ mod tests {
         assert_eq!(pause_immich(&cut, &journal).unwrap().len(), 2);
         assert!(cut.paused() && journal.is_file());
         let after_boot = FakeImmich::default();
+        let paused_at = fs::metadata(&journal).unwrap().modified().unwrap();
         resume_immich(&after_boot, &journal).unwrap();
         assert_eq!(*after_boot.done.borrow(), ["start a", "start b"]);
+        // Each start is told when the pause began, so a container started again since
+        // then is left running instead of being stopped and started once more.
+        assert_eq!(*after_boot.stopped_at.borrow(), Some(paused_at));
+        let start = include_str!("backup.rs");
+        let start = &start[start
+            .find("stopped_at: SystemTime) -> Result<()> {\n        let app")
+            .unwrap()..];
+        assert!(
+            start.find("running_since(").unwrap() < start.find("\"stop\", \"--time\"").unwrap()
+        );
         assert!(!journal.exists());
         // Nothing to do without a journal.
         resume_immich(&after_boot, &journal).unwrap();

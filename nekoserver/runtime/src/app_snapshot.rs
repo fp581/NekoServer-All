@@ -52,7 +52,7 @@ fn docker_failed(said: &str) -> String {
         )
     }
 }
-fn inspect(id: &str) -> Result<Value> {
+pub(crate) fn inspect(id: &str) -> Result<Value> {
     if id.len() != 64 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err(Error::new("Invalid container identity"));
     }
@@ -129,7 +129,7 @@ fn unclear(service: &str, count: usize) -> String {
     }
 }
 /// Started again since the backup stopped it (by setup or by hand) and running.
-fn running_since(state: &Value, stopped_at: SystemTime) -> bool {
+pub(crate) fn running_since(state: &Value, stopped_at: SystemTime) -> bool {
     let started = state["State"]["StartedAt"].as_str().unwrap_or("");
     state["State"]["Running"] == true
         && state["State"]["Restarting"] != true

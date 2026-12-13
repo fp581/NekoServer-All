@@ -322,7 +322,7 @@ mod tests {
             self.running.borrow_mut().retain(|(_, i)| i != id);
             Ok(())
         }
-        fn start(&self, service: &str, id: &str) -> Result<()> {
+        fn start(&self, service: &str, id: &str, _: std::time::SystemTime) -> Result<()> {
             self.done.borrow_mut().push(format!("start {}", &id[..1]));
             self.running
                 .borrow_mut()
