@@ -3824,9 +3824,14 @@ fn no_writes_said(key: &str, path: &Path, shut_down: bool, read_only: bool) -> O
 /// backups). Otherwise a drive Linux turned read-only makes the job fail part-way with
 /// only "Read-only file system (os error 30)", naming no drive.
 fn backup_drives_take_writes(cfgpath: &Path) -> Result<()> {
-    let written = backup_drives(&common::json(cfgpath, 64000))?;
+    let c = common::json(cfgpath, 64000);
+    let written = backup_drives(&c)?;
+    // The Extra drive the backups were moved to, only for a job that uses them.
     let why = written
         .iter()
+        .filter(|(key, _)| {
+            key == "media_hdd" || READS_ONLY.get().is_none_or(|needs| reads(&c, needs, key))
+        })
         .find_map(|(key, path)| no_writes(key, path, false));
     why.map_or(Ok(()), |why| Err(Error::new(&why)))
 }
@@ -4432,11 +4437,10 @@ fn other_part(path: &Path, fstype: &str, found: &str, wanted: &str) -> String {
         top_or(wanted)
     )
 }
-/// The keys of "locations" and "installed" ("photos", "immich"...) whose extra drives
-/// this job reads, set at its start by a job that reads only those (`reads_only`): another
-/// extra drive that is away or failing (films on d3, unplugged) then does not stop it, but
-/// the one the backups are on always does (`reads`). Unset, as for
-/// every other job, each drive in use must be there.
+/// The keys of "locations" and "installed" ("photos", "immich", "backups"...) whose extra
+/// drives this job uses, set at its start by a job that uses only those (`reads_only`):
+/// another extra drive that is away or failing (films on d3, unplugged) then does not stop
+/// it. Unset, as for every other job, each drive in use must be there.
 static READS_ONLY: std::sync::OnceLock<&[&str]> = std::sync::OnceLock::new();
 pub(crate) fn reads_only(needs: &'static [&'static str]) {
     let _ = READS_ONLY.set(needs);
@@ -4510,13 +4514,12 @@ fn guard_using(c: &Value, data: &Path, media: &Path, needs: &[&str]) -> Result<(
     }
     installed_in_place(c, data, &unused)
 }
-/// A job that reads what `needs` names reads drive `name`. Every job writes into the
-/// backups folder, so the drive the backups are moved to counts for each one.
+/// A job that uses what `needs` names ("backups" for the backups folder) uses drive
+/// `name`: it must be there (`guard`) and, for the backups, take new files.
 fn reads(c: &Value, needs: &[&str], name: &str) -> bool {
-    c["locations"]["backups"] == name
-        || needs
-            .iter()
-            .any(|key| c["locations"][key] == name || c["installed"][key] == name)
+    needs
+        .iter()
+        .any(|key| c["locations"][key] == name || c["installed"][key] == name)
 }
 /// The SSD and the HDD the settings name, mounted where they say: their identities.
 fn main_drives(c: &Value, data: &Path, media: &Path) -> Result<Vec<String>> {
@@ -5324,7 +5327,7 @@ pub fn preservation(a: &Args) -> Result<()> {
     common::require_root()?;
     // Immich's photos and its database (and the backups drive they are copied to): another
     // Extra drive away or failing stops neither copy.
-    reads_only(&["photos", "immich"]);
+    reads_only(&["photos", "immich", "backups"]);
     let data = common::mount_path(a.get("data")?)?;
     let media = common::mount_path(a.get("media")?)?;
     let cfg = a.path("config")?;
@@ -5565,7 +5568,7 @@ fn pause_lock(cfg: &Path, data: &Path, media: &Path) -> Result<fs::File> {
 pub fn weekly(a: &Args) -> Result<()> {
     // Of the Extra drives, the copy reads only Nextcloud's and the one the backups are on
     // (the photo archive, the password list and the app settings are in the backups).
-    reads_only(&["cloud", "nextcloud"]);
+    reads_only(&["cloud", "nextcloud", "backups"]);
     let cfg = a.path("config")?;
     let data = common::mount_path(a.get("data")?)?;
     let media = common::mount_path(a.get("media-root")?)?;
@@ -11196,11 +11199,13 @@ mod tests {
         assert!(reads(&c, &["photos", "immich"], "d4"));
         assert!(reads(&c, &["cloud", "nextcloud"], "d4"));
         assert!(!reads(&c, &[], "d4"));
-        // The backups moved to d5: every job writes there, so d5 away stops each one.
+        // The backups moved to d5: d5 away stops the jobs that use the backups, never the
+        // system updates, which use none.
         let mut c = c;
         c["locations"]["backups"] = json!("d5");
-        assert!(reads(&c, &[], "d5"));
-        assert!(reads(&c, &["photos", "immich"], "d5"));
+        assert!(!reads(&c, &[], "d5"));
+        assert!(reads(&c, &["photos", "immich", "backups"], "d5"));
+        assert!(!reads(&c, &["photos", "immich"], "d5"));
         assert!(!reads(&c, &[], "d3"));
         let source = include_str!("backup.rs");
         let body = |start: &str| {
@@ -11219,15 +11224,15 @@ mod tests {
         for (job, needs) in [
             (
                 body("pub fn preservation("),
-                r#"reads_only(&["photos", "immich"]);"#,
+                r#"reads_only(&["photos", "immich", "backups"]);"#,
             ),
             (
                 body("pub fn weekly("),
-                r#"reads_only(&["cloud", "nextcloud"]);"#,
+                r#"reads_only(&["cloud", "nextcloud", "backups"]);"#,
             ),
             (
                 include_str!("host_snapshot.rs").to_string(),
-                "backup::reads_only(&[]);",
+                "backup::reads_only(&[\"backups\"]);",
             ),
             (
                 include_str!("system_update.rs").to_string(),
@@ -11388,6 +11393,10 @@ mod tests {
         let running = body.find("running_row(").unwrap();
         assert!(body.find("ssd_takes_writes(data)?").unwrap() < running);
         assert!(running < body.find("backup_drives_take_writes(cfg)").unwrap());
+        // The Extra drive the backups are on, only for a job that uses them (`reads`).
+        let takes = &source[source.find("fn backup_drives_take_writes(").unwrap()..];
+        let takes = &takes[..takes.find("\n}\n").unwrap()];
+        assert!(takes.contains("READS_ONLY.get().is_none_or(|needs| reads(&c, needs, key))"));
         // The backups moved to Extra drive d4: d4 is checked too, by its own name.
         let mut c =
             json!({"media_mount": "/mnt/nekoserver-media", "storage": {"d4": {"uuid": "d4"}}});

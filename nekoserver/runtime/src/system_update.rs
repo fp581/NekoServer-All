@@ -385,8 +385,9 @@ pub fn run(a: &Args) -> Result<()> {
     let data = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))?;
     let media = common::mount_path(cfg["media_mount"].as_str().unwrap_or(""))?;
     // The drives first: with the apps drive away its folder is a plain one on the system
-    // disk, and the report (and the lock) would be written there. An extra drive away or
-    // failing (films on a USB drive) does not hold them back: they never read it.
+    // disk, and the report (and the lock) would be written there. An extra drive away,
+    // failing or read-only (films or the backups on a USB drive) does not hold them back:
+    // they never use it.
     backup::reads_only(&[]);
     backup::guard(&cfgpath, &data, &media)?;
     let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
