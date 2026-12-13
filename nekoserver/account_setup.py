@@ -14,6 +14,7 @@ import xml.etree.ElementTree as ET
 
 import account_store as store
 from neko_common import SHARED, app_port, local_opener, occ_json, photo_library, safe_path
+from qbit_setup import BLOCKED
 
 ARR = {
     app: (version, app_port(app))
@@ -413,7 +414,17 @@ def qbittorrent(client, entry):
     made = False
 
     def login(username, password):
-        reply = client.call('/api/v2/auth/login', 'POST', form={'username': username, 'password': password}, raw=True)
+        try:
+            reply = client.call(
+                '/api/v2/auth/login', 'POST', form={'username': username, 'password': password}, raw=True
+            )
+        except HTTPFailure as exc:
+            # 403: qBittorrent has blocked this PC for a while after too many wrong
+            # passwords (typed in the browser, which comes in from the same address). It
+            # tried no login, so the saved one keeps its state.
+            if exc.code == 403:
+                raise NotRunning(BLOCKED) from None
+            raise
         # qBittorrent 4 answers a good login with "Ok." and a cookie named SID;
         # qBittorrent 5 with an empty 204 and QBT_SID_<port>. A wrong login is
         # "Fails." (or 401). The session cookie is the proof.

@@ -284,6 +284,30 @@ class QbittorrentLetsInWithoutAPassword(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             account_setup.qbittorrent(client, wrong)
 
+    def test_a_blocked_pc_keeps_the_saved_login(self):
+        # Too many wrong passwords typed in the browser: qBittorrent answers every login
+        # from this PC with 403 for an hour, the right one too.
+        server = stand_in(lambda *_: (403, {}, b'Forbidden'))
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        said, saved = [], {}
+        with (
+            mock.patch.object(account_setup.store, 'get', return_value=self.entry),
+            mock.patch.object(account_setup.store, 'update', side_effect=lambda c, a, **v: saved.update(v)),
+            mock.patch.object(account_setup, 'verify_project', return_value=server.server_address[1]),
+        ):
+            pending = account_setup.provision(
+                {'data_mount': '/x', 'accounts': {'wait_seconds': 2}},
+                ['qbittorrent'],
+                said.append,
+                lambda app, port=None: account_setup.Client(app, server.server_address[1]),
+            )
+        self.assertEqual(pending, ['qbittorrent'])
+        self.assertEqual(saved.get('state', 'verified'), 'verified')
+        text = ' '.join(said)
+        self.assertIn('Wait an hour', text)
+        self.assertNotIn('choose c', text)
+
 
 if __name__ == '__main__':
     unittest.main()
