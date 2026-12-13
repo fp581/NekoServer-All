@@ -70,6 +70,42 @@ Changes merged after the newest tag below go here, one plain line each, until th
 #### Drives and recovery
 - Drive return keeps the apps stopped for a stopped Drives job, and mounts a returning drive during a Media folders copy.
 
+### Bug hunt fixes, round 14
+
+#### Add apps and the dashboard
+- **When the nightly app backup could not start an app again, Restart on that app tries again**, so no restart of the computer is needed; other buttons no longer start a way back that already failed, and say where its log is.
+- The app backup's way back waits for an unfinished upgrade, drive move or Drives job, starts only when systemd clearly says the backup has stopped, and leaves running an app started again since.
+- An add that is still at work or was cut off keeps whose add left a step failing; Restart names a setup running in a terminal instead of a backup.
+
+#### Setup, logins and media
+- **The Media folders page leaves Jellyfin's plugins alone**, and sends you to setup for Seerr while its login waits.
+- An app answering an error (HTTP 500) while it starts counts as not ready, not as a wrong password; a waiting Seerr is left out of Jellyfin's extras.
+- Setup's words say the USB copy always takes the app settings and the password list.
+
+#### Download VPN
+- A new WireGuard file that waited is flagged also when it is of the same kind, and the card no longer says the old file still runs after qBittorrent failed to start.
+
+#### Upgrades
+- **A runtime download that failed on Arch or CachyOS is tried again**, not left for a run in a terminal.
+- Drive return waits for an upgrade at work; no release starts while a Drives page change is left part-way.
+
+#### Backups
+- **Each backup stops with a clear message when the drive the backups were moved to is away**; a failing Extra drive a job does not read no longer stops it.
+- While the weekly copy waits for a USB drive, it names only what it copies on this server.
+
+#### Monthly check and system updates
+- **A package tool that stopped part-way still gets the restart and the apps checked**, and apt's closing notes are no longer given as its reason.
+- The security updates beside an open upgrade record are recorded as not installed, with why; the system updates need only the app SSD.
+- The restart lets go of the jobs' lock while it waits for the USB copy; the month's system updates wait for the monthly check's next-night try; Update now says plainly when a chosen version was dropped.
+
+#### Family Nest
+- **A new slot image on a Btrfs drive is made without copy-on-write**; after setup's restore hold, a backup runs only where the schedule would run one.
+- A setup restore that stopped points you to setup, not to a new folder.
+
+#### Drives and recovery
+- **A Drives job waits while the app backup's record is left.**
+- Uninstall gives the way out when a failed job's record stops it, and removes the USB drive's app settings and Nextcloud database copies, and the Family Nest slots and restore tests with the backups.
+
 ## v2.0.0-rc.9
 
 Three more rounds of bug hunting through the code (rounds 9 to 11), and three problems found by the owner's review: about 130 more real problems fixed, each with a test and checked again by a second review. No new features.
