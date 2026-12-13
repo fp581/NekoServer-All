@@ -126,6 +126,16 @@ class LastBackupTests(unittest.TestCase):
         self.assertNotIn('In use', card)
         self.assertIn('no backup from Amy can arrive', card)
 
+    def test_a_slot_left_copy_on_write_says_to_make_a_new_one(self):
+        slot = {'id': 's1', 'name': 'Amy', 'usage': {'mounted': True}, 'created': 1}
+        [plain, old] = page(
+            ('nestSlot', {'host': {}, 'slot': slot}),
+            ('nestSlot', {'host': {}, 'slot': {**slot, 'copy_on_write': True}}),
+        )
+        self.assertNotIn('copy-on-write', plain)
+        self.assertIn('copy-on-write on this Btrfs drive', old)
+        self.assertIn('Make a new slot for Amy', old)
+
 
 class GuideNamesTests(unittest.TestCase):
     """The guides call the two sides by their role (the nest, the family member), never by

@@ -276,6 +276,10 @@ On the nest, under the slot, open **Change size or remove**:
 - **Remove the slot**: type the slot's name and press **Remove the slot**. Its login
   stops working at once, and the slot with every backup in it is deleted for good. It is
   refused while a backup or the daily tidy-up is at work; try again a few minutes later.
+- A slot on a Btrfs media drive made by an older NekoServer says so on its card: its room
+  is copy-on-write, so its backups can fail once other files fill the drive. Make a new
+  slot for that family member, send them its invite, and remove the old slot once their
+  backups reach the new one.
 
 ## Old backups (on the nest)
 

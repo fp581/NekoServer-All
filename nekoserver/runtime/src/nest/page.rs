@@ -251,6 +251,7 @@ pub fn state(place: &Place) -> Value {
                     "id": id, "name": slot["name"], "quota_gb": slot["quota_gb"], "login": slot["login"],
                     "created": slot["created"], "retention": slot["retention"],
                     "usage": host::usage(place, &id),
+                    "copy_on_write": host::copy_on_write(&host::image_of(place, &id)),
                     "last_backup": host::last_backup(&host::mount_of(place, &id)),
                     "preview": read(&place.host_file(&format!("preview-{id}.json"))),
                     "maintenance": maintenance["slots"][&id],
@@ -526,11 +527,7 @@ fn paired_with(place: &Place, text: &str) -> Result<()> {
     // A backup at work would write the old nest's results over the new pairing's clean
     // state; one waiting to try again goes to the new nest instead, or ends when its nest
     // was forgotten during the wait (client.rs try_again).
-    let lock = place.client_file("backup.lock");
-    if lock.exists()
-        && common::lock(&lock).is_err()
-        && read(&place.client_file("status.json"))["state"] != "waiting_retry"
-    {
+    if client::backup_running(place) {
         return Err(Error::new(
             "A backup to this nest is at work; pair again when it has finished",
         ));

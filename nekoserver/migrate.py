@@ -65,7 +65,6 @@ from neko_common import (
 
 JOURNAL = Path('/etc/nekoserver-backups/migrate.json')
 UPGRADE_JOURNAL = RECOVERY['upgrade'][0]
-APP_RESUME_JOURNAL = RECOVERY['app'][0]
 FORMAT = 'neko-migrate-v1'
 DRIVES = {'data_ssd': ('data_mount', 'application SSD'), 'media_hdd': ('media_mount', 'media HDD')}
 FILESYSTEMS = ('ext4', 'xfs', 'btrfs')
@@ -255,7 +254,7 @@ def why_not(row, need):
 
 def nothing_at_work(lock=SETUP_LOCK, recovery=None):
     """Why a move (either way) cannot start now, or None: setup running, an unfinished app
-    update, monthly check, upgrade, app backup or move, or a backup or app update at work (the
+    update, monthly check, upgrade or move, or a backup or app update at work (the
     backups' shared lock, `recovery`). A change from the Drives page that is not finished
     has copies at work at a drive's top (nekoserver-new-...): the whole drive is never
     copied with them. A copy of this file from another release than the server runs is
@@ -267,12 +266,6 @@ def nothing_at_work(lock=SETUP_LOCK, recovery=None):
     for path, what in (
         (MAINTENANCE_JOURNAL, 'An app update or the monthly check is not finished yet'),
         (UPGRADE_JOURNAL, 'A NekoServer upgrade is at work'),
-        # Its resume starts the apps it lists, which must not run in the middle of a move.
-        (
-            APP_RESUME_JOURNAL,
-            'The nightly app backup has not started every app it stopped again yet '
-            '(the dashboard says why; Restart on one of them tries again)',
-        ),
         (JOURNAL, 'A move to another drive is not finished yet (sudo python3 migrate.py resume)'),
         (
             storage_jobs.STATE / storage_jobs.JOURNAL,
