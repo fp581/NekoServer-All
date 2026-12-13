@@ -857,7 +857,8 @@ def provision(config, apps, output=print, client_factory=Client):
     return pending
 
 
-# How many times one app's step is tried when the app stops answering part-way through.
+# How many times one app's step is tried when the app stops answering part-way through, or
+# answers it with its own server error.
 TRIES = 3
 
 
@@ -891,8 +892,9 @@ def running_again(config, app, seconds):
 
 def one_check(config, app, entry, output, client_factory, restarting=False):
     """One try of an app's account step: None when it is verified, else what went wrong.
-    `restarting`: a try after the app stopped answering part-way, so a container not
-    running is waited for (running_again); on a first try it is said at once."""
+    `restarting`: a try after the app stopped answering part-way, or gave a server error,
+    so a container not running is waited for (running_again); on a first try it is said at
+    once."""
     client = client_factory('navidrome' if app == 'navidrome_listener' else app)
     opened = []  # other clients the step opens, closed with this one
     seconds = config.get('accounts', {}).get('wait_seconds', 180)
@@ -957,8 +959,8 @@ def account_step(config, app, client, entry, client_factory, opened):
 
 def answered(exc):
     """Whether the app answered before `exc`: False when it never ran, gave no answer in
-    time, gave its own server error, or Docker itself failed or was too slow. Only an answered failure says anything
-    about the login."""
+    time, gave its own server error, or Docker itself failed or was too slow. Only an
+    answered failure says anything about the login."""
     return not (
         stopped_answering(exc)
         or server_error(exc)

@@ -5190,8 +5190,9 @@ fn signs_in(data: &Path, app: &str) -> Option<bool> {
     }
     None
 }
-/// After an update: the app took its saved login before it, so it must not refuse it now.
-/// A login that could not be checked keeps the update, which passed its health check.
+/// After an update: the app took its saved login before it, so it must take it now. A
+/// refusal, or a server error on every try, undoes the update; a login that could not be
+/// checked keeps it, as it passed its health check.
 fn signed_in_again(data: &Path, app: &str) -> Result<()> {
     match signs_in(data, app) {
         Some(true) => {
@@ -5205,7 +5206,7 @@ fn signed_in_again(data: &Path, app: &str) -> Result<()> {
             Ok(())
         }
         Some(false) => Err(Error::new(&format!(
-            "{app} no longer accepts its saved login after the update (it did before)"
+            "{app} no longer signs in with its saved login after the update (it did before)"
         ))),
     }
 }
