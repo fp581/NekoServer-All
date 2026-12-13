@@ -1037,6 +1037,9 @@ class MediaFoldersTests(unittest.TestCase):
         with open(self.pc.locks / 'setup.lock', 'a') as setup:
             fcntl.flock(setup, fcntl.LOCK_EX)
             answer = self.add()
+            # Refused before the settings are read, which the job at work may be writing.
+            with mock.patch.object(media_locations, 'read_settings', side_effect=OSError('being written')):
+                self.assertEqual(self.add()['message'], media_locations.SETUP_RUNNING)
         self.assertEqual(answer['state'], 'refused')
         self.assertEqual(answer['message'], media_locations.SETUP_RUNNING)
         self.assertNotIn('placement', self.pc.settings())

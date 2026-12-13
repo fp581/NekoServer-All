@@ -1861,7 +1861,8 @@ fn download_vpn(config: &Path, request: &Value) -> Value {
     if let Some(refused) = job_drive_missing(&cfg) {
         return refused;
     }
-    if let Some(refused) = job_waits(apps::Change::Settings(&["qbittorrent"]), &apps::journals()) {
+    let vpn = ["qbittorrent", "prowlarr"]; // the switch sets Prowlarr's proxy too
+    if let Some(refused) = job_waits(apps::Change::Settings(&vpn), &apps::journals()) {
         return refused;
     }
     if let Some(text) = file {
@@ -2678,6 +2679,11 @@ mod tests {
                     "{button}"
                 );
                 assert!(waits < start.find("systemctl").unwrap(), "{button}");
+                // A failed Prowlarr update waiting to be undone would put its proxy back.
+                if button == "fn download_vpn(" {
+                    let checks = &start[..start.find("systemctl").unwrap()];
+                    assert!(checks.contains(r#"let vpn = ["qbittorrent", "prowlarr"];"#));
+                }
                 for write in ["keep_streaming_key(&", "vpn::keep(&"] {
                     assert!(start.find(write).is_none_or(|w| waits < w), "{button}");
                 }
