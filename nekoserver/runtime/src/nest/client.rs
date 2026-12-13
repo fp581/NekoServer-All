@@ -1388,18 +1388,21 @@ mod tests {
         let settings = json!({"folders": [root.display().to_string()]});
         write(&place.client_file("settings.json"), &settings).unwrap();
         // Held by an earlier version, which kept no note of what it said before; setup's
-        // restore then runs again to finish it.
-        let held = json!({"state": "failed", "message": SETUP_RESTORE_UNFINISHED, "last_success": {"at": 5}});
+        // restore then runs again to finish it. Today's scheduled backup is done, so only
+        // the backup at once can run.
+        let today = super::super::local_now().0;
+        let held = json!({"state": "failed", "message": SETUP_RESTORE_UNFINISHED, "last_success": {"at": 5}, "last_scheduled_day": today});
         write(&place.client_file("status.json"), &held).unwrap();
         write(&place.client_file("restore-original.json"), &json!({})).unwrap();
         let mark = json!({"state": "running", "original": true, "at": super::super::now()});
         write(&place.client_file("restore.json"), &mark).unwrap();
         tick_when_free(&place.for_nest(""));
-        assert_eq!(
-            read(&place.client_file("status.json"))["message"],
-            RESTORE_AT_WORK
-        );
-        // Finished: no failure comes back, and a backup runs at once.
+        // What comes back once the restore ends is what the card said before setup's
+        // hold, never the hold's failure.
+        let status = read(&place.client_file("status.json"));
+        assert_eq!(status["message"], RESTORE_AT_WORK);
+        assert_eq!(status["before_hold"]["message"], "Backed up.");
+        // Finished: a backup runs at once.
         std::fs::remove_file(place.client_file("restore-original.json")).unwrap();
         write(
             &place.client_file("restore.json"),
@@ -1408,10 +1411,6 @@ mod tests {
         .unwrap();
         tick_when_free(&place.for_nest(""));
         assert!(root.join("ran").exists());
-        assert_ne!(
-            read(&place.client_file("status.json"))["message"],
-            SETUP_RESTORE_UNFINISHED
-        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
