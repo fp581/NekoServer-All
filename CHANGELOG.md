@@ -4,6 +4,41 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+### Bug hunt fixes, round 15
+
+#### Add apps and the dashboard
+- **An add cut off by a power cut shows "stopped part-way" with Try again**, and stops blaming the add once setup has run after it, even when a later, unrelated setup run fails.
+- The control service sees a setup running in a terminal, so Restart and Run now say so instead of starting.
+- An old failed way back of the app backup no longer blocks every later one; Family Nest's "Looking inside" finishes, and a second look is refused while the first runs.
+
+#### Setup, logins and media
+- **An update whose app answers every sign-in with a server error is undone**, after three tries a minute apart, and setup names the server error instead of "stopped answering".
+- Setup waits for Seerr on its public settings, so a server with no internet no longer hangs there.
+- A Media folders copy that left files out shows the reason and stays on the copy list, instead of "Done".
+
+#### Download VPN
+- Running only "Connecting the apps" keeps a waiting WireGuard file's card as it was; no VPN alert is raised while qBittorrent is stopped on purpose (the monthly check).
+
+#### Upgrades
+- **The NAS check and drive return keep the apps held only while an upgrade is really at work**, told by its services, so a Media folders copy no longer holds them back.
+- Setup says the runtime download is tried again only when the download was what failed.
+
+#### Backups
+- **The backups wait for an Extra drive still spinning up after a start**, name a read-only or full backups drive, and a backup refused at its first drive check says why in its report.
+- The way back of a paused Immich or Nextcloud leaves a container already running alone.
+
+#### Monthly check and system updates
+- **An app that is down is left out of the monthly snapshot and named**, instead of failing the whole check; a media update is held back only by its own rows.
+- The monthly night names the updates apt held back, the packages autoremove took away and the packages dpkg could not set up; the system updates run with an Extra drive away.
+- After the updates' restart the apps are looked at several times; the restart keeps the jobs' lock while it waits for a Family Nest job; the retry after a short night is said as the next night.
+
+#### Family Nest
+- **A nest backup waiting to try again no longer holds up the restart**, and waits while a restore is at work.
+- Removing a folder from a slot's backups frees room at the nest as the old backups age out; a nest with backups shows as backed up once the restore hold ends; an old slot still made with copy-on-write says so on its card.
+
+#### Drives and recovery
+- **Drives page jobs and drive moves are no longer refused while the app backup's record is left**; the app backup's way back waits for them instead.
+
 ## v2.0.0-rc.10
 
 Three more rounds of bug hunting through the code (rounds 12 to 14): about 95 more real problems fixed, each with a test and checked again by a second review. The upgrade from 1.2.10 is now tested for real on every change. No new features.
