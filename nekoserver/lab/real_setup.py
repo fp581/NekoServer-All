@@ -7,8 +7,13 @@ delete films and shows (.github/workflows/real-apps.yml, job real-setup).
 Run in a NekoServer folder (the release being installed); my-config.json is the one there:
 
   python3 lab/real_setup.py config     the settings a person with one disk answers: the
-                                       media apps, both parts on the system disk
+                                       media apps, both parts on the system disk, and
+                                       the monthly check set up
   python3 lab/real_setup.py check      what must be true afterwards
+  sudo python3 lab/real_setup.py monthly
+                                       the monthly check, started as its timer starts it
+                                       (real_home.py's server too): it must pass, with
+                                       every app set up in its snapshot and restored
 
 The unit tests and lab/real_sources.py run setup's steps one by one against the apps; this
 runs install.sh as a person does, so what happens between the steps (the Compose files
@@ -20,6 +25,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -57,7 +63,12 @@ def write_config():
     # With the dashboard, as on every server set up with the guided setup: an upgrade
     # (the dashboard's own button) is checked by the dashboard answering with the new
     # release, so a server without it could never pass one.
-    config['profiles']['media'] = [*config['profiles']['media'], 'dashboard']
+    # The monthly check too (lab/real_setup.py monthly), without Nextcloud, which it would
+    # set up with it, and without the system updates it starts after a pass. The reserve of
+    # free space is the smallest allowed: the runner's disk is small.
+    config['profiles']['media'] = [*config['profiles']['media'], 'dashboard', 'maintenance']
+    config['nextcloud']['enabled'] = False
+    config['maintenance'].update(minimum_free_gb=2, system_updates_monthly=False)
     SETTINGS.write_text(json.dumps(config, indent=2) + '\n')
     print(f'Settings for one disk ({fstype} {uuid[:8]}...) written to {SETTINGS}')
 
@@ -182,8 +193,82 @@ def check_server():
     return 1 if FAILED else 0
 
 
+# The monthly check's unit, and a drop-in that sets its clock to the night for this run:
+# it stops at once in the daytime (maintenance.night_end_hour), and the runner's clock is
+# UTC whatever the hour.
+MONTHLY = 'nekoserver-maintenance.service'
+AT_NIGHT = Path('/run/systemd/system') / (MONTHLY + '.d') / 'lab-night.conf'
+
+
+def night_zone():
+    """A POSIX time zone in which it is now one o'clock at night (the unit reads TZ)."""
+    behind = (time.gmtime().tm_hour - 1) % 24
+    return f'LAB{behind - 24 if behind > 12 else behind:+d}'
+
+
+def set_up_apps(config):
+    """The apps the monthly check must snapshot: those setup set up (maintenance.rs names)."""
+    import neko_common
+
+    apps = neko_common.media_services(config)
+    if neko_common.immich_wanted(config):
+        apps.append('immich')
+    if config.get('nextcloud', {}).get('enabled') is True:
+        apps.append('nextcloud')
+    return apps
+
+
+def monthly_check():
+    """The monthly check started by its own unit, at night by its clock: it must pass, with
+    every app set up in the snapshot, each one's restore test passed, and the apps back."""
+    sys.path.insert(0, str(HERE))
+    config = json.loads(SETTINGS.read_text())
+    data, media = Path(config['data_mount']), Path(config['media_mount'])
+    apps = set_up_apps(config)
+    AT_NIGHT.parent.mkdir(parents=True, exist_ok=True)
+    AT_NIGHT.write_text(f'[Service]\nEnvironment=TZ={night_zone()}\n')
+    started = time.monotonic()
+    try:
+        subprocess.run(['systemctl', 'daemon-reload'], check=True)
+        ran = subprocess.run(['systemctl', 'start', MONTHLY], capture_output=True, text=True, check=False)
+    finally:
+        AT_NIGHT.unlink()
+        subprocess.run(['systemctl', 'daemon-reload'], check=True)
+    took = time.monotonic() - started
+    log = subprocess.run(
+        ['journalctl', '-u', MONTHLY, '-n', '40', '--no-pager', '-o', 'cat'],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    print('   the monthly check said:\n     ' + '\n     '.join(log.strip().splitlines()))
+    check(ran.returncode == 0, f'the monthly check ran by its own unit ({took:.0f} s)', ran.stderr.strip())
+    try:
+        report = json.loads((data / 'reports/jobs/maintenance.json').read_text())
+    except (OSError, ValueError) as exc:
+        report = {'error': str(exc)}
+    shown = {k: report.get(k) for k in ('status', 'reason', 'stage', 'missing', 'error') if report.get(k)}
+    check(report.get('status') == 'pass', 'the monthly check passed', shown)
+    runs = sorted((media / 'backups/monthly').glob('*/manifest.json'))
+    snapshot = runs[-1].parent if runs else None
+    manifest = json.loads(runs[-1].read_text()) if runs else {}
+    missing = sorted(set(apps) - set(manifest.get('apps', [])))
+    check(not missing, f'its snapshot holds every app set up ({", ".join(apps)})', missing or manifest.get('apps'))
+    for app in apps:
+        try:
+            said = json.loads((snapshot / f'{app}-restore-test.json').read_text()).get('status')
+        except (OSError, TypeError, ValueError) as exc:
+            said = exc
+        check(said == 'pass', f"{app}'s restore test passed", said)
+    running = running_containers()
+    down = [app for app in apps if not any(name.startswith(f'neko-{app}-') for name in running)]
+    check(not down, 'every app runs again afterwards', down)
+    print('\nAll passed.' if not FAILED else '\nFailed: ' + '; '.join(FAILED))
+    return 1 if FAILED else 0
+
+
 if __name__ == '__main__':
-    commands = {'config': write_config, 'check': check_server}
+    commands = {'config': write_config, 'check': check_server, 'monthly': monthly_check}
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
         print(__doc__)
         sys.exit(2)
