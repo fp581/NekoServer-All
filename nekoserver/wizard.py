@@ -1481,25 +1481,30 @@ def retry_unfinished(execute, args, code, default_state, asked=None, output=prin
         if not answer:
             break
         name = names[int(answer) - 1]
-        tried[name] = tried.get(name, 0) + 1
         # That step and the steps that waited for it; the run's code only says how those went.
-        code = retried(execute, args, name, output) or 1
+        result = retried(execute, args, name, output)
+        if result is None:
+            continue  # refused before it ran: not a try, and the list comes again
+        tried[name] = tried.get(name, 0) + 1
+        code = result or 1
         if tried[name] >= most:
             say_if_tried_out(name, read_json(state_file(read_json(args.config), default_state)), most, output)
     return code
 
 
 def retried(execute, args, step, output):
-    """`step` and the steps that waited for it, run again; the run's code. A retry refused
-    (an app update running right now, say) is said in the terminal and on the step's card,
-    and setup goes on to its list or finishing page instead of stopping."""
+    """`step` and the steps that waited for it, run again; the run's code, or None when
+    the retry was refused before it ran (an app update running right now, say). A refusal
+    is said in the terminal and on the step's card, which keeps the status it had, and
+    setup goes on to its list or finishing page instead of stopping."""
     try:
         return execute(argparse.Namespace(**{**vars(args), 'profile': None, 'retry_step': step}))
     except Exception as refused:
         reason = f'Not tried again: {refused}'
         output(f'\n{title(step)}: {reason}')
-        setup_progress.step(step, 'failed', reason)
-        return 1
+        states = read_json(state_file(read_json(args.config), args.state_dir))
+        setup_progress.step(step, (states.get(step) or {}).get('status', 'failed'), reason)
+        return None
 
 
 def retry_row(number, name, states, ran, plan):

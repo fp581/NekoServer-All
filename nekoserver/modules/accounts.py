@@ -59,12 +59,17 @@ def finish_pending(ctx, pending, failures=None):
         if (
             account_setup.WAITS_FOR.get(app) in remaining
             or not account_setup.running(ctx.config, app)
-            or (isinstance(failure, account_setup.NotRunning) and not isinstance(failure, account_setup.WaitsForLogin))
+            or (
+                failure is not None
+                and not account_setup.answered(failure)
+                and not isinstance(failure, account_setup.WaitsForLogin)
+            )
         ):
-            # Its app never started or is not ready (qBittorrent blocking this PC after
-            # wrong passwords, say), or its step needs an administrator login still not
+            # Its app never started, is not ready (qBittorrent blocking this PC after wrong
+            # passwords, Immich waiting for its photos) or did not answer (slow, restarting,
+            # its own server error), or its step needs an administrator login still not
             # right: no page in the browser can finish it. Left pending (the provision
-            # line said why), and tried again once the app is ready or that login is right.
+            # line said why), and tried again once the app answers or that login is right.
             remaining.append(app)
             continue
 

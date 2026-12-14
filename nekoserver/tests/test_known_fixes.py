@@ -356,7 +356,7 @@ class RetryAtTheEndTests(unittest.TestCase):
             state.write_text(json.dumps(left.pop(0)))
             return 5
 
-        args = argparse.Namespace(profile='full', config=str(config), apply=True)
+        args = argparse.Namespace(profile='full', config=str(config), apply=True, state_dir=str(state.parent))
         with mock.patch.object(wizard, 'state_file', return_value=state):
             code = wizard.retry_unfinished(
                 execute,
@@ -394,11 +394,22 @@ class RetryAtTheEndTests(unittest.TestCase):
     def test_a_refused_retry_is_said_and_the_list_comes_again(self):
         busy = RuntimeError('An app update is running right now')
         code, retried, said = self.end([self.FAILED], ['1', ''], refused=busy)
-        self.assertEqual((code, retried), (1, ['docker']))
+        self.assertEqual((code, retried), (5, ['docker']))
         self.assertIn('\nDocker: Not tried again: An app update is running right now', said)
         self.assertEqual([row['title'] for row in said[-1]], ['Docker', 'Tailscale'])
         card = setup_progress.last('step')
         self.assertEqual((card['name'], card['status']), ('docker', 'failed'))
+
+    def test_refused_retries_are_not_counted_as_tries(self):
+        # Nothing ran, so the step is not "tried 3 times", stays in the list, and a step
+        # that waits for the person keeps its own status on the window's card.
+        busy = RuntimeError('An app update is running right now')
+        _, retried, said = self.end([self.FAILED], ['2', '2', '2', ''], refused=busy)
+        self.assertEqual(retried, ['tailscale'] * 3)
+        self.assertNotIn('tried 3 times', '\n'.join(s for s in said if isinstance(s, str)))
+        self.assertEqual([row['title'] for row in said[-1]], ['Docker', 'Tailscale'])
+        card = setup_progress.last('step')
+        self.assertEqual((card['name'], card['status']), ('tailscale', 'needs_setup'))
 
     def test_enter_alone_finishes_and_the_code_stays(self):
         code, retried, _ = self.end([self.FAILED], [''])
