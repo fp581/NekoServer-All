@@ -7,6 +7,7 @@ import datetime
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -1082,6 +1083,23 @@ class UpgradeTests(unittest.TestCase):
             self.assertEqual(upgrade.resume(self.settings, self.said.append, refused, self.journal), 2)
         self.assertEqual(upgrade.read(self.journal)['phase'], 'going_back')
         self.assertIn('restart the computer, and the way back finishes by itself', self.said[-1])
+
+    def test_the_way_back_needs_nothing_more_from_a_folder_the_older_setup_deleted(self):
+        # An older release's setup may delete the newer release's folder as a spare: the
+        # check and the report after it must not load anything more from that folder.
+        copy = self.dir / 'release'
+        shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns('tests'))
+        script = (
+            'import shutil, sys\n'
+            f'sys.path.insert(0, {str(copy)!r})\n'
+            'import upgrade\n'
+            f'shutil.rmtree({str(copy)!r})\n'
+            "upgrade.services_behind('1', units=[])\n"
+            f'upgrade.restart_pending({str(self.dir)!r})\n'
+            "upgrade.ended_report({'finished_at': 'now'}, 1, 'put back', upgrade.Path('/nonexistent'))\n"
+        )
+        done = subprocess.run([sys.executable, '-I', '-c', script], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
 
     def test_a_release_installed_by_hand_over_a_failed_upgrade_is_not_put_back(self):
         """After a failed upgrade, the person may set up the newer release by hand. A server
