@@ -1872,6 +1872,9 @@ fn restored_model(original: &Value, stage: &Path, data: &Path, media: &Path) -> 
     model["networks"] = json!({"restore":{"internal":true,"driver_opts":{"com.docker.network.bridge.inhibit_ipv4":"true"}}});
     model.as_object_mut().unwrap().remove("volumes");
     without_vpn(&mut model);
+    // Byparr keeps nothing, and its own health check opens a page on the internet, which
+    // the test's network never reaches: it would stay unhealthy and fail Prowlarr's test.
+    model["services"].as_object_mut().map(|s| s.remove("byparr"));
     for (service, v) in model["services"].as_object_mut().unwrap() {
         let map = v.as_object_mut().unwrap();
         for key in [
@@ -11254,6 +11257,19 @@ mod vpn_compose {
         m["services"]["vpn"] = renamed;
         m["services"]["qbittorrent"]["network_mode"] = json!("service:vpn");
         assert!(checked(&m, "qbittorrent").is_err());
+    }
+
+    #[test]
+    fn the_restore_test_runs_prowlarr_without_byparr() {
+        let model = json!({"services": {
+            "prowlarr": {"image": "p", "networks": ["neko-media", "byparr"]},
+            "byparr": {"image": "b", "networks": ["byparr", "byparr-internet"]}}});
+        let stage = std::env::temp_dir().join(format!("neko-byparr-stage-{}", std::process::id()));
+        let clone =
+            restored_model(&model, &stage, Path::new("/srv/n"), Path::new("/mnt/m")).unwrap();
+        let services = clone["services"].as_object().unwrap();
+        assert_eq!(services.keys().collect::<Vec<_>>(), ["prowlarr"]);
+        assert_eq!(services["prowlarr"]["networks"], json!(["restore"]));
     }
 
     #[test]
