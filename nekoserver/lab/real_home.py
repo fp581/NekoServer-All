@@ -13,6 +13,8 @@ there:
                                          runner's address is nearly used up (pin_releases)
   sudo python3 lab/real_home.py check    what must be true after setup
   sudo python3 lab/real_home.py backup   the nightly app backup and a restore of it
+  sudo python3 lab/real_setup.py monthly
+                                         the monthly check (real_setup.py says what it checks)
 
 check, for each of the three apps: its containers run, its web address answers as the
 app itself (Immich's ping, Nextcloud's status.php installed and not in maintenance,

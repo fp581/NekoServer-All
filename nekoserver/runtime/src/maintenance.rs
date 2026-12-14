@@ -1872,6 +1872,9 @@ fn restored_model(original: &Value, stage: &Path, data: &Path, media: &Path) -> 
     model["networks"] = json!({"restore":{"internal":true,"driver_opts":{"com.docker.network.bridge.inhibit_ipv4":"true"}}});
     model.as_object_mut().unwrap().remove("volumes");
     without_vpn(&mut model);
+    // Byparr keeps nothing, and its own health check opens a page on the internet, which
+    // the test's network never reaches: it would stay unhealthy and fail Prowlarr's test.
+    model["services"].as_object_mut().unwrap().remove("byparr");
     for (service, v) in model["services"].as_object_mut().unwrap() {
         let map = v.as_object_mut().unwrap();
         for key in [
@@ -1904,6 +1907,7 @@ fn restored_model(original: &Value, stage: &Path, data: &Path, media: &Path) -> 
                 volume["source"] = json!(name);
             }
         }
+        nested_mount_points(v, stage)?;
     }
     let mut volumes = serde_json::Map::new();
     for v in model["services"].as_object().unwrap().values() {
@@ -1970,6 +1974,29 @@ fn restored_bind(volume: &mut Value, stage: &Path, data: &Path, media: &Path) ->
         volume["read_only"] = json!(true);
     }
     volume["source"] = json!(target);
+    Ok(())
+}
+/// The folder of each bind mounted inside another (qBittorrent's music downloads inside
+/// its downloads) made in the outer one's folder in the test copy: Docker cannot make it
+/// there itself when the outer one is an empty stand-in mounted read-only.
+fn nested_mount_points(service: &Value, stage: &Path) -> Result<()> {
+    let binds: Vec<(&str, &str)> = service["volumes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|v| v["type"] == "bind")
+        .filter_map(|v| Some((v["source"].as_str()?, v["target"].as_str()?)))
+        .collect();
+    for (source, target) in &binds {
+        for (_, inner) in &binds {
+            let Ok(within) = Path::new(inner).strip_prefix(target) else {
+                continue;
+            };
+            if Path::new(source).starts_with(stage) && !within.as_os_str().is_empty() {
+                common::directory(&Path::new(source).join(within), 0o755)?;
+            }
+        }
+    }
     Ok(())
 }
 /// The Nextcloud test files of this run so far (in the snapshot folder), with `token`
@@ -2096,23 +2123,48 @@ fn rehearse(
         let wait = cfg["maintenance"]["health_wait_seconds"]
             .as_u64()
             .unwrap_or(300);
-        let result = if let Some(table) = database_only_table(name) {
-            // The snapshot holds this app's database but not its photos/files, so the
-            // full app cannot start from it. Prove the restored database instead.
-            compose(
-                &file,
-                &project,
-                &["up", "-d", "--pull", "never", "database"],
-            )
-            .and_then(|_| database_probe(&file, &project, name, table, wait, report))
-        } else {
-            compose(&file, &project, &["up", "-d", "--pull", "never"])
-                .and_then(|_| health(&file, &project, name, wait, true, report))
-        };
+        // The snapshot holds the database of Immich and Nextcloud but not their photos or
+        // files, so the full app cannot start from it: the restored database is proved.
+        let table = database_only_table(name);
+        let only: &[&str] = if table.is_some() { &["database"] } else { &[] };
+        let result = compose(
+            &file,
+            &project,
+            &[&["up", "-d", "--pull", "never"], only].concat(),
+        )
+        .map_err(docker_refused)
+        .and_then(|_| match table {
+            Some(table) => database_probe(&file, &project, name, table, wait, report),
+            None => health(&file, &project, name, wait, true, report),
+        });
         let down = compose(&file, &project, &["down", "--volumes", "--remove-orphans"]);
-        result.and(down)?;
+        result
+            .and(down)
+            .map_err(|e| Error::new(&format!("{name}'s restore test failed: {e}")))?;
     }
     Ok(())
+}
+/// Why Docker could not start a restore test's containers: the end of its last line, which
+/// names what failed (its start is the same for every failure, "Error response from daemon:
+/// failed to create task for container..."), so it is the end that is kept. Docker cut off
+/// at its time limit wrote nothing of this run, so its own error stands then.
+fn docker_refused(e: Error) -> Error {
+    if !e.to_string().contains(" exited with ") {
+        return e;
+    }
+    let said = common::last_errors();
+    let line = said
+        .lines()
+        .map(str::trim)
+        .rfind(|l| !l.is_empty())
+        .unwrap_or("");
+    let cut = line.chars().count().saturating_sub(160);
+    let end: String = line.chars().skip(cut).collect();
+    let mark = if cut > 0 { "…" } else { "" };
+    Error::new(&format!(
+        "Docker could not start it ({mark}{})",
+        common::sanitize(&end)
+    ))
 }
 /// What a restore test cut off part-way left behind (a power cut, a restart): its test
 /// containers and its unpacked copy of the app data under the snapshot, which would
@@ -5101,7 +5153,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
             });
         }
         // The monthly check installs nothing, so a failure never undid an update.
-        Err(failed_run(failure, None, unwell).0)
+        Err(failed_run(with_notes(&failure, &journal["notes"]), None, unwell).0)
     });
     // The system's own updates, all within this Linux version (system_update.rs):
     // after the month's snapshot and restore test went well, while the night lasts,
@@ -6166,6 +6218,19 @@ fn night_outcome(done: &[String], failed: &[String]) -> Result<backup::Outcome> 
         (true, false) => Err(Error::new(&failed.join("; "))),
     }
 }
+/// A failed monthly check's reason, followed by what its journal's `notes` say it left out
+/// (an app that was down, a USB drive not checked): a failed run's report keeps only its
+/// reason, so these would otherwise never reach the dashboard.
+fn with_notes(failure: &Error, notes: &Value) -> Error {
+    Error::new(
+        &notes
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .fold(failure.to_string(), |said, note| format!("{said}; {note}")),
+    )
+}
 /// A run's report that still says "running" after it was cut off (a power cut, say),
 /// once the resume service has finished it: a success when the update had been
 /// installed (it stands), done in part when its journal kept `notes` (what the monthly
@@ -6217,7 +6282,7 @@ fn finish_report(
         value["last_success"] = json!(now);
     } else {
         let (reason, undone) = failed_run(
-            Error::new(&cut_off_reason(cut_in, undoes)),
+            with_notes(&Error::new(&cut_off_reason(cut_in, undoes)), notes),
             cut_in,
             unwell.map(str::to_string),
         );
@@ -10503,6 +10568,17 @@ pub(crate) mod tests {
         fs::write(&report, r#"{"status":"running"}"#).unwrap();
         finish_report(&report, true, Some("committed"), None, false, &json!([])).unwrap();
         assert_eq!(load(&report).unwrap()["status"], "pass");
+        // Cut off before it passed: a failure, whose reason still says what it left out.
+        fs::write(&report, r#"{"status":"running"}"#).unwrap();
+        assert!(finish_report(&report, false, Some("snapshot"), None, false, &notes).unwrap());
+        let reason = load(&report).unwrap()["reason"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(
+            reason.ends_with("; USB copy not checked: the drive would not mount"),
+            "{reason}"
+        );
         fs::remove_file(&report).unwrap();
         let source = include_str!("maintenance.rs");
         let resume = &source[source.find("    if recover {\n        let report").unwrap()..];
@@ -11275,6 +11351,71 @@ mod vpn_compose {
         m["services"]["vpn"] = renamed;
         m["services"]["qbittorrent"]["network_mode"] = json!("service:vpn");
         assert!(checked(&m, "qbittorrent").is_err());
+    }
+
+    /// qBittorrent's music downloads are bound inside its downloads, which the snapshot
+    /// does not hold: the empty read-only stand-in must already have the inner folder, or
+    /// Docker fails to make it ("read-only file system") and qBittorrent never starts.
+    #[test]
+    fn a_bind_inside_an_empty_stand_in_has_its_folder_made() {
+        let stage = std::env::temp_dir().join(format!("neko-nested-stage-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&stage);
+        let model = json!({"services": {"qbittorrent": {"image": "q", "volumes": [
+            {"type": "bind", "source": "/mnt/m/library/downloads", "target": "/data/downloads"},
+            {"type": "bind", "source": "/srv/n/library/downloads/music", "target": "/data/downloads/music"}]}}});
+        let clone =
+            restored_model(&model, &stage, Path::new("/srv/n"), Path::new("/mnt/m")).unwrap();
+        let outer = &clone["services"]["qbittorrent"]["volumes"][0];
+        assert_eq!(outer["read_only"], json!(true));
+        assert!(stage.join("media/library/downloads/music").is_dir());
+        let _ = fs::remove_dir_all(&stage);
+    }
+
+    /// A restore test Docker cannot start says what failed, from the end of Docker's
+    /// long line, and a failed run keeps what it left out of the snapshot: seen on the
+    /// test VM as a reason cut off before it named the app or the folder.
+    #[test]
+    fn a_failed_restore_test_says_what_failed_and_what_was_left_out() {
+        let docker = "Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: error mounting \"/mnt/m/backups/monthly/1-2/restore-test/data/library/downloads/music\" to rootfs at \"/data/downloads/music\": mkdirat /var/lib/docker/overlay2/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/merged/data/downloads/music: read-only file system: unknown";
+        let script = format!("echo '{}' >&2; exit 1", docker.replace('\'', ""));
+        let refused = docker_refused(super::checked(&["sh", "-c", &script], 10).unwrap_err());
+        let said = format!("qbittorrent's restore test failed: {refused}");
+        assert!(
+            said.ends_with("/data/downloads/music: read-only file system: unknown)"),
+            "{said}"
+        );
+        assert_eq!(
+            common::sanitize(&said),
+            said,
+            "{} characters",
+            said.chars().count()
+        );
+        let notes =
+            json!(["left out of the monthly snapshot: The app prowlarr is not running as set up"]);
+        let reason = with_notes(&Error::new(&said), &notes).to_string();
+        assert!(
+            reason.starts_with("qbittorrent's restore test failed: Docker could not start it (…")
+        );
+        assert!(reason.ends_with(
+            "; left out of the monthly snapshot: The app prowlarr is not running as set up"
+        ));
+        assert_eq!(with_notes(&Error::new("x"), &Value::Null).to_string(), "x");
+        // Docker stopped at its time limit leaves an earlier command's error output.
+        let timeout = docker_refused(Error::new("Command timeout or oversized output"));
+        assert_eq!(timeout.to_string(), "Command timeout or oversized output");
+    }
+
+    #[test]
+    fn the_restore_test_runs_prowlarr_without_byparr() {
+        let model = json!({"services": {
+            "prowlarr": {"image": "p", "networks": ["neko-media", "byparr"]},
+            "byparr": {"image": "b", "networks": ["byparr", "byparr-internet"]}}});
+        let stage = std::env::temp_dir().join(format!("neko-byparr-stage-{}", std::process::id()));
+        let clone =
+            restored_model(&model, &stage, Path::new("/srv/n"), Path::new("/mnt/m")).unwrap();
+        let services = clone["services"].as_object().unwrap();
+        assert_eq!(services.keys().collect::<Vec<_>>(), ["prowlarr"]);
+        assert_eq!(services["prowlarr"]["networks"], json!(["restore"]));
     }
 
     #[test]

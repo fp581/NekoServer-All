@@ -22,6 +22,9 @@ runner, answered at a terminal by `lab/at_a_terminal.py`: a fresh install of thi
 upgrades from v1.0.0 and v1.1.0 (installed at a terminal, then upgraded without one, as from the
 dashboard). `lab/real_setup.py check` then wants every step finished, Byparr running, every
 recommended source in Prowlarr (the Cloudflare ones through Byparr) and the apps connected.
+Both kinds of job then run `lab/real_setup.py monthly`: the monthly check started by its own
+unit (`nekoserver-maintenance.service`, its clock set to the night by a drop-in for that run),
+which must pass with every app set up in its snapshot and each app's restore test passed.
 Its **Setup for real (photos, files and music)** job (`real-home`) is a fresh install, at a
 terminal, of a person who chose Photos (Immich), Personal files (Nextcloud) and Music
 (Navidrome, without finding and downloading) on one disk; `lab/real_home.py` says what it

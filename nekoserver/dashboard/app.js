@@ -757,7 +757,8 @@ const APP_STOPPING_JOBS = new Map([
 ]);
 function alertIssues(s, add) {
   /* A drive move, an add (its setup restarts apps) and a Media folders change pause every
-   * app too. While a job pauses an app, that app's alert says this may be expected. */
+   * app too. While a job pauses an app, that app's alert says this may be expected, in
+   * place of the collector's advice to restart it, which waits until the job ends. */
   const paused = new Set(s.backups.filter(j => j.status === 'running').map(j => APP_STOPPING_JOBS.get(j.id)));
   const allPaused =
     paused.has('') ||
@@ -768,14 +769,14 @@ function alertIssues(s, add) {
     const raw = text(alert.id),
       id = raw.startsWith('backup:') ? 'job:' + raw.slice(7) : raw;
     const unit = unitFor(id);
-    const note =
-      id.startsWith('app:') && (allPaused || paused.has(id.slice(4)))
-        ? ' A backup, an update, an add or a drive or media folder change is running, so this may be expected.'
-        : '';
+    const byJob = id.startsWith('app:') && (allPaused || paused.has(id.slice(4)));
     add(
       id || 'alert-' + s.alerts.indexOf(alert),
       text(alert.title, 'Server needs attention'),
-      text(alert.detail, 'Open the guide to review it.') + note,
+      byJob
+        ? 'A backup, an update, an add or a drive or media folder change is running, so this may be expected: ' +
+            'it stops the apps for a while, and they start again by themselves when it ends.'
+        : text(alert.detail, 'Open the guide to review it.'),
       guideFor(id),
       severity(alert.level === 'critical'),
       unit
