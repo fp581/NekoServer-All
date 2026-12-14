@@ -208,11 +208,10 @@ pub fn tick(place: &Place) -> Result<()> {
         None => None,
     };
     if let Some(before) = ended {
-        // Once setup's restore has finished (run to the end, or answered No to), a backup
-        // runs at once where the schedule runs them (folders chosen, a time not "off").
-        let setups = read(&place.for_nest("").client_file("restore.json"))["original"] == true;
-        if setups || status["message"] == SETUP_RESTORE_UNFINISHED {
-            asked |= settings["time"] != "off" && !folders(&settings).is_empty();
+        // Once setup's restore was answered No to, a backup runs at once where the schedule
+        // runs them. Run to the end, it asks for that backup itself (completed).
+        if status["message"] == SETUP_RESTORE_UNFINISHED {
+            asked |= on_schedule(&settings);
         }
         if let Some(fields) = status.as_object_mut() {
             for key in ["state", "message"] {
@@ -1219,7 +1218,20 @@ fn completed(place: &Place, state: &mut Value, done: &Value, original: bool, unf
         if let Err(e) = back_up_restored(place, &done["restored"]) {
             println!("Family Nest: the restored folders could not be chosen for the backups ({e}); choose them on the Family Nest page");
         }
+        // A backup to every nest whose schedule runs, as "Back up now" asks for one: it
+        // starts once the restore's hold ends, and only after setup's own restore.
+        for id in place.nests() {
+            let nest = place.for_nest(&id);
+            if on_schedule(&read(&nest.client_file("settings.json"))) {
+                let _ = common::atomic(&nest.client_file("run-now"), b"", 0o600);
+            }
+        }
     }
+}
+
+/// Whether the schedule backs up to a nest: folders chosen, and a time not "off".
+fn on_schedule(settings: &Value) -> bool {
+    settings["time"] != "off" && !folders(settings).is_empty()
 }
 
 /// A restore into a new folder refused when its files (all of `snapshot` when no `paths`
@@ -1414,14 +1426,44 @@ mod tests {
         assert_eq!(status["message"], RESTORE_AT_WORK);
         assert_eq!(status["before_hold"]["message"], "Backed up.");
         // Finished: a backup runs at once.
-        std::fs::remove_file(place.client_file("restore-original.json")).unwrap();
+        let mut state = json!({"state": "running", "original": true});
+        completed(
+            &place,
+            &mut state,
+            &json!({}),
+            true,
+            &place.client_file("restore-original.json"),
+        );
+        write(&place.client_file("restore.json"), &state).unwrap();
+        tick_when_free(&place.for_nest(""));
+        assert!(root.join("ran").exists());
+        // A later restore from a second nest holds the backups too, and its end starts none:
+        // the scheduled one runs at its time.
+        std::fs::remove_file(root.join("ran")).unwrap();
+        let backed_up =
+            json!({"state": "completed", "message": "Backed up.", "last_scheduled_day": today});
+        write(&place.client_file("status.json"), &backed_up).unwrap();
+        let second = place.for_nest("n2");
+        std::fs::create_dir_all(second.client()).unwrap();
+        write(&second.pairing_file(), &json!({})).unwrap();
+        let mark = json!({"state": "running", "at": super::super::now()});
+        write(&second.client_file("restore.json"), &mark).unwrap();
+        tick_when_free(&place.for_nest(""));
+        assert_eq!(
+            read(&place.client_file("status.json"))["message"],
+            RESTORE_AT_WORK
+        );
         write(
-            &place.client_file("restore.json"),
-            &json!({"state": "completed", "original": true}),
+            &second.client_file("restore.json"),
+            &json!({"state": "completed"}),
         )
         .unwrap();
         tick_when_free(&place.for_nest(""));
-        assert!(root.join("ran").exists());
+        assert!(!root.join("ran").exists());
+        assert_eq!(
+            read(&place.client_file("status.json"))["message"],
+            "Backed up."
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
