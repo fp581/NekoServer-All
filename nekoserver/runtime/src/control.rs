@@ -1335,20 +1335,21 @@ fn apps_held(op: &str, request: &Value, operation_lock: &Path) -> Option<Value> 
         CHANGES_APPS.contains(&op) || NEST_JOBS.contains(&op) || NEST_LIBRARY.contains(&op);
     let looks = op == "app_media_change" && request["change"] == "look";
     (changes && !looks && assist::held(operation_lock)).then(|| {
-        let adding = common::probe(
+        let (code, units) = common::probe(
             &[
                 "systemctl",
                 "list-units",
                 "--no-legend",
                 "--state=active,activating",
                 "nekoserver-add@*",
+                "nekoserver-media-folders.service",
+                "nekoserver-media-overflow.service",
+                "nekoserver-upgrade@*",
+                "nekoserver-upgrade-resume.service",
             ],
             10,
         );
-        refuse(
-            "E47",
-            held_words(adding.0 == 0 && !adding.1.trim().is_empty()),
-        )
+        refuse("E47", held_words(if code == 0 { &units } else { "" }))
     })
 }
 
@@ -1379,11 +1380,16 @@ fn job_waits(change: apps::Change, journals: &[&Path; 7]) -> Option<Value> {
     Some(refuse("E47", &format!("{job}. Try again after that.")))
 }
 
-/// What a refused app change says: an app being added (the Add apps page shows how far it
-/// is), or another job, such as a drive move.
-fn held_words(adding: bool) -> &'static str {
-    if adding {
+/// What a refused app change says: the job holding the operation lock, named from the
+/// units systemd lists as running (`units`), with the page that shows how far it is; or
+/// another job, such as a drive move.
+fn held_words(units: &str) -> &'static str {
+    if units.contains("nekoserver-add@") {
         "An app is being added (the Add apps page shows how far it is); try again when it has finished. Nothing was changed."
+    } else if units.contains("nekoserver-media-") {
+        "A change on the Media folders page is at work (that page shows how far it is; a copy into the library can take hours); try again when it has finished. Nothing was changed."
+    } else if units.contains("nekoserver-upgrade") {
+        "NekoServer is upgrading (the Updates page, NekoServer tab, shows how far it is); try again when it has finished. Nothing was changed."
     } else {
         "A drives job (or another NekoServer job) is at work; try again when it has finished. Nothing was changed."
     }
@@ -4739,9 +4745,30 @@ mod review_rgb_extra_tests {
 mod held_words_tests {
     use super::*;
     #[test]
-    fn a_running_add_is_named_and_any_other_job_too() {
-        assert!(held_words(true).starts_with("An app is being added"));
-        assert!(held_words(false).starts_with("A drives job"));
+    fn the_job_holding_the_operation_lock_is_named() {
+        for (unit, words) in [
+            ("nekoserver-add@immich.service", "An app is being added"),
+            (
+                "nekoserver-media-folders.service",
+                "A change on the Media folders page",
+            ),
+            (
+                "nekoserver-media-overflow.service",
+                "A change on the Media folders page",
+            ),
+            (
+                "nekoserver-upgrade@v2.0.0.service",
+                "NekoServer is upgrading",
+            ),
+            (
+                "nekoserver-upgrade-resume.service",
+                "NekoServer is upgrading",
+            ),
+            ("", "A drives job"),
+        ] {
+            let listed = format!("  {unit} loaded active running NekoServer\n");
+            assert!(held_words(&listed).starts_with(words), "{unit}");
+        }
     }
 }
 
