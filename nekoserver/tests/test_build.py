@@ -87,6 +87,8 @@ class FailureTests(unittest.TestCase):
 
         with (
             mock.patch.object(build, 'free_megabytes', return_value=4096),
+            mock.patch.object(build, 'available_megabytes', return_value=8192),
+            mock.patch.object(build, 'oom_kills', return_value=0),
             mock.patch.object(build.os, 'geteuid', return_value=1000),
             mock.patch.object(build.platform, 'system', return_value='Linux'),
             mock.patch.object(build.platform, 'machine', return_value='x86_64'),
@@ -116,6 +118,75 @@ class FailureTests(unittest.TestCase):
         printed = ''.join(c.args[0] for c in stderr.write.call_args_list)
         self.assertIn('ERROR: building the runtime: Compiling the runtime failed', printed)
         self.assertNotIn('Traceback', printed)
+
+    def test_a_server_short_of_memory_builds_lighter_and_is_told_when_it_ran_out(self):
+        """A 2.5 GB server with its apps running had the compiler killed for lack of memory,
+        froze for 15 minutes, and the log's last line was a progress line (2026-12-14)."""
+        argvs = []
+
+        def run(argv, **kwargs):
+            argvs.append(argv)
+            return mock.Mock(returncode=101 if 'build' in argv else 0)
+
+        for free, light in ((2500, True), (4096, False), (None, False)):
+            with (
+                mock.patch.object(build, 'free_megabytes', return_value=4096),
+                mock.patch.object(build, 'available_megabytes', return_value=free),
+                mock.patch.object(build, 'oom_kills', side_effect=[3, 4]),
+                mock.patch.object(build.os, 'geteuid', return_value=1000),
+                mock.patch.object(build.platform, 'system', return_value='Linux'),
+                mock.patch.object(build.platform, 'machine', return_value='x86_64'),
+                mock.patch.object(build, 'toolchain', return_value=('cargo', 'rustc', 'host', Path('/none'), 'rustc')),
+                mock.patch.object(build.subprocess, 'run', side_effect=run),
+                mock.patch.object(build.subprocess, 'Popen', popen_with(run)),
+                mock.patch('builtins.print'),
+                self.assertRaisesRegex(RuntimeError, 'ran out of memory while compiling the runtime'),
+            ):
+                build.main()
+            compiled = next(argv for argv in reversed(argvs) if 'build' in argv)
+            self.assertEqual(compiled[-len(build.LIGHT_BUILD) - 2 : -2] == build.LIGHT_BUILD, light, compiled)
+        # Without a kill by Linux meanwhile, a failed compile is said as before.
+        process = popen_with(lambda argv, **kwargs: mock.Mock(returncode=101))
+        with (
+            mock.patch.object(build, 'oom_kills', side_effect=[3, 3]),
+            self.assertRaisesRegex(RuntimeError, 'Compiling the runtime failed'),
+        ):
+            build.compile_runtime(['cargo', 'build'], build.Compiled(1, None, say=list, tty=True), popen=process)
+        # The figures are read from Linux's own files; one that cannot be read is no figure.
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / 'meminfo').write_text('MemTotal:        2560000 kB\nMemAvailable:     921600 kB\n')
+            (Path(tmp) / 'vmstat').write_text('oom_kill_other 9\noom_kill 2\n')
+            self.assertEqual(build.available_megabytes(Path(tmp) / 'meminfo'), 900)
+            self.assertEqual(build.oom_kills(Path(tmp) / 'vmstat'), 2)
+            self.assertIsNone(build.oom_kills(Path(tmp) / 'missing'))
+
+    def test_the_reason_is_the_last_line_of_the_log(self):
+        """The upgrade quotes the log's last line: the progress held back in Python's
+        buffer came after the reason, so it named only the compile step."""
+        log = []
+
+        class Buffered:
+            held = []
+
+            def write(self, text):
+                self.held.append(text)
+
+            def flush(self):
+                log.extend(self.held)
+                self.held.clear()
+
+        def main():
+            print('Compiling the runtime: 37 of 41 crates')
+            raise RuntimeError('The computer ran out of memory')
+
+        with (
+            mock.patch.object(build, 'main', main),
+            mock.patch('sys.stdout', Buffered()) as stdout,
+            mock.patch('sys.stderr', mock.Mock(write=log.append)),
+        ):
+            self.assertEqual(build.cli(), 1)
+        stdout.flush()  # as Python does when it ends
+        self.assertIn('ran out of memory', [line for line in log if line.strip()][-1])
 
     def test_a_binary_another_build_put_in_the_shared_folder_is_not_copied(self):
         """Two builds sharing one CARGO_TARGET_DIR: each copies the binary it compiled itself,
