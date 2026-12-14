@@ -56,6 +56,15 @@ def installed_release(data):
     return kept[-1]
 
 
+def data_folder():
+    """The apps drive that keeps the releases: my-config.json's here, else the default
+    in config.json (a fresh checkout has no my-config.json)."""
+    settings = HERE / 'my-config.json'
+    if not settings.is_file():
+        settings = HERE / 'config.json'
+    return Path(json.loads(settings.read_text())['data_mount'])
+
+
 def packed(version):
     """The checked-out commit as GitHub's tag download is: a .tar.gz with one top folder."""
     return subprocess.run(
@@ -69,8 +78,7 @@ def packed(version):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.parse_args()
-    data = Path(json.loads((HERE / 'my-config.json').read_text())['data_mount'])
-    old = installed_release(data)
+    old = installed_release(data_folder())
     version = new_version()
     tag = 'v' + version
     payload = packed(version)

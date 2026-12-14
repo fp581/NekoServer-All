@@ -204,7 +204,9 @@ fn copied_now(selected: &[Source], leave_steam: bool) -> (Vec<Source>, Vec<Strin
     (now, left_out)
 }
 /// Sockets, FIFOs, devices and nested filesystems are skipped and listed rather than
-/// failing the backup; hard-linked files are copied as independent files.
+/// failing the backup; hard-linked files are copied as independent files. Python's
+/// __pycache__ folders are left out: Python rebuilds them, and a program's first run
+/// writes them into a release folder at any moment, also while it is being copied.
 fn walk(
     source: &Path,
     relative: &Path,
@@ -212,6 +214,9 @@ fn walk(
     out: &mut Vec<Value>,
     skipped: &mut Vec<Value>,
 ) -> Result<()> {
+    if relative.file_name() == Some("__pycache__".as_ref()) {
+        return Ok(());
+    }
     common::safe(
         source
             .parent()
@@ -532,13 +537,24 @@ fn copy_files(files: &mut [Value], selected: &[Source], payload: &Path) -> Resul
 /// and the error names what changed.
 fn unchanged_while_copied(files: &[Value], missing: &[String], selected: &[Source]) -> Result<()> {
     let (after, after_missing, _) = inventory(selected)?;
-    let mut before = files.to_vec();
-    for row in &mut before {
-        row.as_object_mut().unwrap().remove("sha256");
-        if row["kind"] == "symlink" {
-            row["size"] = json!(0);
+    // The checksums and the links' sizes come from the copy, so they are left out; so are
+    // a folder's times, which change with any entry added or removed, compared on its own.
+    let plain = |rows: &[Value]| -> Vec<Value> {
+        let mut rows = rows.to_vec();
+        for row in &mut rows {
+            let kind = row["kind"].clone();
+            let fields = row.as_object_mut().unwrap();
+            fields.remove("sha256");
+            if kind == "symlink" {
+                fields.insert("size".into(), json!(0));
+            } else if kind == "directory" {
+                fields.remove("mtime");
+                fields.remove("mtime_nsec");
+            }
         }
-    }
+        rows
+    };
+    let (before, after) = (plain(files), plain(&after));
     if before == after && missing == after_missing.as_slice() {
         return Ok(());
     }
@@ -1058,6 +1074,16 @@ mod split_helpers {
             said.contains(&source.join("caddy/a.crt").display().to_string()),
             "{said}"
         );
+        // Python writing its compiled files meanwhile is no change: they are not kept.
+        fs::create_dir(source.join("__pycache__")).unwrap();
+        fs::write(source.join("__pycache__/a.cpython-315.pyc"), "pyc").unwrap();
+        fs::write(source.join("caddy/a.crt"), "cert").unwrap();
+        let (mut files, missing, _) = inventory(&selected).unwrap();
+        copy_files(&mut files, &selected, &root.join("again")).unwrap();
+        fs::create_dir(source.join("caddy/__pycache__")).unwrap();
+        fs::write(source.join("caddy/__pycache__/b.cpython-315.pyc"), "pyc").unwrap();
+        unchanged_while_copied(&files, &missing, &selected).unwrap();
+        assert!(!root.join("again/source1/__pycache__").exists());
         // An optional source that went away meanwhile is named too.
         let gone = vec![("source2".to_string(), root.join("steam"), true, false)];
         let with_gone: Vec<Source> = selected.iter().cloned().chain(gone).collect();
