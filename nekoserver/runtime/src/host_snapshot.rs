@@ -21,7 +21,7 @@ fn command(args: &[&str]) -> Result<String> {
     Ok(text.trim().into())
 }
 /// Samba's service: `smb.service` on Arch, `smbd.service` on Debian and Ubuntu.
-const SAMBA_UNITS: [&str; 2] = ["smb.service", "smbd.service"];
+pub(crate) const SAMBA_UNITS: [&str; 2] = ["smb.service", "smbd.service"];
 /// The installed Samba unit ("" when Samba is absent) and whether it runs.
 fn samba_state() -> Result<(&'static str, String)> {
     let text = command(&[

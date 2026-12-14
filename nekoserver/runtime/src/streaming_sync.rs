@@ -377,12 +377,37 @@ pub fn run(a: &Args) -> Result<()> {
         &mut |line| println!("{line}"),
     );
     common::atomic_json(Path::new(STATE), &state)?;
-    result
+    unless_job_at_work(result, &data.join("installer/recovery.lock"))
+}
+/// A run that failed while a NekoServer job holds the jobs' lock (`lock`): that job (a
+/// backup, the monthly check) may have Jellyfin stopped, so the run is skipped quietly and
+/// the next one catches up.
+fn unless_job_at_work(result: Result<()>, lock: &Path) -> Result<()> {
+    match result {
+        Err(e) if crate::assist::held(lock) => {
+            println!("Streaming in Jellyfin: skipped while a NekoServer job is at work ({e}); the next run catches up");
+            Ok(())
+        }
+        other => other,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Jellyfin refused while a job holds the jobs' lock: skipped. With no job at work,
+    /// the failure stands.
+    #[test]
+    fn a_run_while_a_job_is_at_work_is_skipped_not_failed() {
+        let lock = std::env::temp_dir().join(format!("neko-sync-lock-{}", std::process::id()));
+        let refused = || Err(Error::new("Connection refused (os error 111)"));
+        assert!(unless_job_at_work(refused(), &lock).is_err());
+        let held = common::lock(&lock).unwrap();
+        assert!(unless_job_at_work(refused(), &lock).is_ok());
+        drop(held);
+        assert!(unless_job_at_work(refused(), &lock).is_err());
+        let _ = fs::remove_file(lock);
+    }
     use std::cell::{Cell, RefCell};
     use std::time::Duration;
 

@@ -993,6 +993,26 @@ fn integration(app: &str, data: &Path, selected: &[&str]) -> Value {
     }
     row
 }
+/// Each app's row (`inspect`), asked again every 5 seconds for up to `wait` seconds while
+/// an app runs but its page does not answer yet: an app that answers its health address
+/// can still answer 503 on its pages for a while as it finishes starting, and the
+/// connections to it are only checked once it does.
+fn once_started(apps: &[&str], wait: u64, inspect: impl Fn(&str) -> Value) -> Value {
+    let start = Instant::now();
+    let mut services = json!({});
+    for app in apps {
+        services[app] = inspect(app);
+    }
+    let starting = |row: &Value| row["container"] == "running" && row["http_status"].is_null();
+    while start.elapsed().as_secs() < wait && apps.iter().any(|a| starting(&services[a])) {
+        std::thread::sleep(Duration::from_secs(5));
+        let again: Vec<_> = apps.iter().filter(|a| starting(&services[**a])).collect();
+        for app in again {
+            services[app] = inspect(app);
+        }
+    }
+    services
+}
 pub fn run(a: &Args) -> Result<()> {
     common::require_root()?;
     let config = a.path("config")?;
@@ -1019,12 +1039,17 @@ pub fn run(a: &Args) -> Result<()> {
         common::lock(lock)?
     };
     let selected = checked_apps(&cfg)?;
-    let mut services = json!({});
     let mut integrations = json!({});
     let checking = a.flag("checking");
-    for app in &selected {
-        services[app]=inspect(app,&data,&films,&music,checking).unwrap_or_else(|_|json!({"result":"fail","reason":"Container, mounts or local HTTP inspection failed"}));
-    }
+    // A maintenance run started its apps seconds ago: one still starting gets its time.
+    let wait = if checking {
+        crate::maintenance::health_wait(&cfg)
+    } else {
+        0
+    };
+    let services = once_started(&selected, wait, |app| {
+        inspect(app, &data, &films, &music, checking).unwrap_or_else(|_| json!({"result":"fail","reason":"Container, mounts or local HTTP inspection failed"}))
+    });
     for app in ["sonarr", "radarr", "lidarr", "prowlarr"]
         .iter()
         .filter(|a| selected.contains(a))
@@ -1393,6 +1418,51 @@ mod status_line_tests {
         assert_eq!(status_code(cut), 200);
         assert_eq!(status_code(b"HTTP/1.1 302 Found\r\n"), 302);
         assert_eq!(status_code(b"garbage"), 0);
+    }
+    /// An app on this port that answers 503 to its first `busy` requests, then 302.
+    fn starting_app(busy: usize) -> u16 {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for (n, stream) in listener.incoming().enumerate() {
+                let mut stream = stream.unwrap();
+                let _ = stream.read(&mut [0u8; 1024]);
+                let status = if n < busy {
+                    "503 Service Unavailable"
+                } else {
+                    "302 Found"
+                };
+                let _ = stream.write_all(format!("HTTP/1.1 {status}\r\n\r\n").as_bytes());
+            }
+        });
+        port
+    }
+    fn row(port: u16) -> Value {
+        let http_status = answers(port);
+        json!({"container": "running", "http_status": http_status,
+            "result": if http_status.is_some() { "pass" } else { "fail" }})
+    }
+    /// Jellyfin started seconds ago answers 503 on its pages for a while: the check waits
+    /// for it and passes. One that never answers within the wait fails, named.
+    #[test]
+    fn an_app_still_starting_is_waited_for_and_one_that_never_starts_fails() {
+        let port = starting_app(1);
+        let services = once_started(&["jellyfin"], 60, |_| row(port));
+        assert_eq!(services["jellyfin"]["http_status"], 302);
+        let report = json!({"services": services, "integrations": {}, "readiness": {}});
+        assert!(crate::maintenance::media_ready(&report, None, None).is_ok());
+
+        let port = starting_app(usize::MAX);
+        let services = once_started(&["seerr", "jellyfin"], 1, |_| row(port));
+        let report = json!({"services": services, "integrations": {}, "readiness": {}});
+        let said = crate::maintenance::media_ready(&report, None, None).unwrap_err();
+        assert!(said.to_string().contains("jellyfin: fail"), "{said}");
+        // The hourly check (no wait) judges at once.
+        let port = starting_app(1);
+        assert_eq!(
+            once_started(&["jellyfin"], 0, |_| row(port))["jellyfin"]["result"],
+            "fail"
+        );
     }
 }
 

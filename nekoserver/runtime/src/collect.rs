@@ -1589,6 +1589,14 @@ pub(crate) fn timer_of(unit: &str) -> Value {
     json!({"installed":installed,"active":fields.get("ActiveState")==Some(&"active"),"next_run":next,"next_run_at":at,
         "known":known})
 }
+/// `timer`'s next run made `other`'s when that one comes sooner.
+fn sooner_run(timer: &mut Value, other: &Value) {
+    let at = |t: &Value| t["next_run_at"].as_f64();
+    if at(other).is_some_and(|o| at(timer).is_none_or(|t| o < t)) {
+        timer["next_run"] = other["next_run"].clone();
+        timer["next_run_at"] = other["next_run_at"].clone();
+    }
+}
 /// Whether a check-in's timer runs: on, or not known to be off (timer_of).
 fn timer_on(timer: &Value) -> bool {
     timer["active"] != false || timer["known"] == false
@@ -1750,7 +1758,12 @@ impl JobSeen {
         let start = num(&saved["started_at"], 0.0, now + 60.0);
         // Never succeeded: due one interval (plus a day) after its schedule was set up.
         let installed = timer_installed_at(&unit);
-        let timer = timer_of(&unit);
+        let mut timer = timer_of(&unit);
+        // A failed monthly check's next night comes before next month's run.
+        if key == "maintenance" {
+            let retry = crate::maintenance::RETRY_NIGHT_TIMER.trim_end_matches(".timer");
+            sooner_run(&mut timer, &timer_of(retry));
+        }
         let stale = if status == "running" {
             // A run with no start time can't be judged as fresh.
             start.as_f64().is_none_or(|t| now - t > max)
@@ -3539,6 +3552,12 @@ fn startup_alerts(out: &mut Alerts, s: &Value) {
         .filter(|a| a["state"] == DOCKER_DOWN)
         .map(|a| text(&a["name"]))
         .collect();
+    // The settings backup stops Samba while it copies Samba's settings, on purpose.
+    let settings_backup = s["backups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|j| j["id"] == "host" && j["status"] == "running");
     for unit in s["startup"].as_array().into_iter().flatten() {
         // Schedules can be off on purpose (the backup cards show those); the
         // services everything else depends on must start with the computer.
@@ -3555,7 +3574,10 @@ fn startup_alerts(out: &mut Alerts, s: &Value) {
                 format!("{} has stopped with an error", text(&unit["name"])),
                 docker_apps.as_deref().unwrap_or(failed_advice(name)),
             );
-        } else if stays_running(name) && unit["active"] == "inactive" {
+        } else if stays_running(name)
+            && unit["active"] == "inactive"
+            && !(settings_backup && crate::host_snapshot::SAMBA_UNITS.contains(&name))
+        {
             // Not failed, yet not running: Docker waiting for a drive that never
             // appeared, or a service someone stopped.
             out.add(
@@ -7718,6 +7740,25 @@ mod user_panel_tests {
             "{said}"
         );
     }
+    /// Samba stopped by the settings backup at work is that backup's plan, not an alert;
+    /// stopped while it is not at work, or failed, it is.
+    #[test]
+    fn samba_stopped_by_the_settings_backup_is_no_alert() {
+        let seen = |active: &str, host: &str| {
+            alerts(&json!({
+                "startup": [{"unit": "smbd.service", "name": "Shared folders (Samba)", "enabled": true, "active": active}],
+                "backups": [{"id": "host", "status": host}]}))
+        };
+        assert_eq!(seen("inactive", "running"), json!([]));
+        assert_eq!(
+            seen("inactive", "pass")[0]["id"],
+            "startup:smbd.service:failed"
+        );
+        assert_eq!(
+            seen("failed", "running")[0]["id"],
+            "startup:smbd.service:failed"
+        );
+    }
     #[test]
     fn apps_down_with_docker_are_its_one_alert_not_ten_unchecked_apps() {
         // Docker stopped: one alert from Docker naming the apps down with it, not "Not
@@ -7897,6 +7938,22 @@ mod user_panel_tests {
         assert_eq!(utc_seconds("Sun 2026-11-01 05:00:00 IST"), None);
         assert_eq!(utc_seconds(""), None);
         assert_eq!(utc_seconds("n/a"), None);
+    }
+    /// A failed monthly check's retry night shows as its next run, ahead of next month's;
+    /// a retry night already past (no next run) changes nothing.
+    #[test]
+    fn the_retry_night_shows_as_the_monthly_checks_next_run() {
+        let month = json!({"installed": true, "next_run": "Fri 2027-01-01 02:30:00 UTC", "next_run_at": 1_798_770_600.0});
+        let night =
+            json!({"next_run": "Wed 2026-12-16 02:30:00 UTC", "next_run_at": 1_797_388_200.0});
+        let mut timer = month.clone();
+        sooner_run(&mut timer, &night);
+        assert_eq!(timer["next_run"], night["next_run"]);
+        assert_eq!(timer["next_run_at"], night["next_run_at"]);
+        assert_eq!(timer["installed"], true);
+        let mut timer = month.clone();
+        sooner_run(&mut timer, &json!({"next_run": null, "next_run_at": null}));
+        assert_eq!(timer, month);
     }
     /// An app setup never got to (no Compose file on the app SSD) is "not set up".
     #[test]
