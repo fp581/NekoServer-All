@@ -1,6 +1,8 @@
 [Unit]
 Description=NekoServer daily look at the system updates waiting
 RequiresMountsFor=/srv/nekoserver
+After=network-online.target
+Wants=network-online.target
 [Service]
 Type=oneshot
 UMask=0022
