@@ -183,7 +183,9 @@ def lock(config, changes_apps=True, patient=None, limit=1800, asking=False):
     start (and fail, keeping its journal) while this waits, so whatever changes or starts
     apps checks for an unfinished update again once the lock is held, right before it
     begins. Docker re-attachment and backup repair (changes_apps=False) stay allowed:
-    they may be what lets a stuck update finish. `asking`: the run asks the person
+    they may be what lets a stuck update finish. The download VPN's switch takes it with
+    changes_apps=False too, and checks for an unfinished job itself, to say so in the
+    dashboard's words (download_vpn.apply_once). `asking`: the run asks the person
     things on the way, and lets the lock go while each question waits (set_aside)."""
     # The SSD folder comes from the settings file, so it is checked first (a plain absolute
     # path, no symlinks, not a system folder) and only the checked path is looked at.
