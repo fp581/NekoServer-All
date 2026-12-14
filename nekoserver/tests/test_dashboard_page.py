@@ -1307,14 +1307,20 @@ class CatCompanionTests(unittest.TestCase):
         def reading(phase):
             progress = {'phase': phase, 'to': 'v9.0.0', 'previous': '/srv/nekoserver/v8.0.0'}
             release = {'upgrading': True, 'upgrade_progress': progress}
-            return status(nekoserver_release=release, backups=[])
+            report = {'id': 'upgrade', 'status': 'fail', 'reason': 'restart the computer, and the way back finishes'}
+            return status(nekoserver_release=release, backups=[report])
 
-        going_back, back_failed = page(
-            ('nekoserverWords', reading('going_back')), ('nekoserverWords', reading('back_failed'))
+        going_back, back_failed, back_waits = page(
+            ('nekoserverWords', reading('going_back')),
+            ('nekoserverWords', reading('back_failed')),
+            ('nekoserverWords', reading('back_waits')),
         )
         self.assertIn('An upgrade is at work', going_back)
         self.assertNotIn('An upgrade is at work', back_failed)
         self.assertIn('sudo bash install.sh  in /srv/nekoserver/v8.0.0.', back_failed)
+        # Waiting for a restart (or for stuck services to be stopped): what to do, not "at work".
+        self.assertNotIn('An upgrade is at work', back_waits)
+        self.assertIn('back waits for you: restart the computer, and the way back finishes', back_waits)
 
     def test_the_nekoserver_tab_distinguishes_first_check_from_no_release_listed(self):
         unchecked, checked = page(

@@ -69,7 +69,15 @@ from neko_common import (
     settings_path,
     tag_rank,
 )
-from neko_common import mounted_here
+from neko_common import mounted_here, take_places
+
+# Every module the upgrade uses is loaded now, before any setup runs: a way back runs an
+# older release's setup, and that one may delete this release's folder as a spare.
+import host
+import installer
+import storage_jobs
+from modules import samba, tv
+from modules.maintenance import FINISHING
 
 JOURNAL = RECOVERY['upgrade'][0]
 ROOT = Path(__file__).resolve().parent
@@ -137,8 +145,6 @@ def nothing_at_work(lock=SETUP_LOCK, journal=JOURNAL, maintenance=None, recovery
         return UNFINISHED_MONTHLY
     if Path(MIGRATE_JOURNAL).exists():
         return 'A move to another drive is not finished yet (sudo python3 migrate.py resume)'
-    import storage_jobs
-
     if (storage_jobs.STATE / storage_jobs.JOURNAL).exists():
         return (
             'A change on the Drives page is not finished yet (Try again or Give it up there, or restart the computer)'
@@ -154,8 +160,6 @@ def nothing_at_work(lock=SETUP_LOCK, journal=JOURNAL, maintenance=None, recovery
 def owner(config):
     """The account the server was set up for (its shares, its TV), which setup needs as
     SUDO_USER when it runs without you; None when no earlier run recorded one."""
-    from modules import samba, tv
-
     return samba.previous_account() or tv.previous_user(config)
 
 
@@ -320,8 +324,6 @@ def setup_profile(config, modules=None):
     a smaller installation does not have. When none is recorded (a server set up by an
     older release): the smallest profile that covers every step done, so nothing is left
     out and nothing is added."""
-    import installer
-
     profiles = config.get('profiles') or {}
     try:
         saved = json.loads((ssd(config) / 'installer/state' / installer.PROFILE_FILE).read_text())
@@ -400,8 +402,6 @@ def setup_problem(setup, project, settings, account, log_file, failing=()):
     the installer the steps never ran (a refusal with any exit code, which changed nothing).
     A step in `failing` did not work before the upgrade: it failing again is not the
     release's doing and does not count."""
-    import installer
-
     log_file = Path(log_file)
     if not is_inside(log_file.parent, log_file):
         return f'its setup did not run: the log {log_file} is a link to a file outside {log_file.parent}'
@@ -514,8 +514,6 @@ def services_behind(version, units=UNITS):
     the dashboard and the rest must run `version`. Not the services that finish a monthly
     update: a newer release's finish points them at its runtime before it tries, and they
     stay so when the finish or its upgrade stops."""
-    from modules.maintenance import FINISHING
-
     behind = []
     for unit in installed_units(units):
         if unit.name in FINISHING:
@@ -540,8 +538,6 @@ def restart_pending(root='/'):
     then stops before changing anything (install.sh, exit 3), the new release's and the
     old one's alike, so the upgrade would only fail, then fail to go back. None when none
     waits, or it can't be told."""
-    import host
-
     try:
         family = host.current()
     except (host.Unsupported, OSError):
@@ -857,8 +853,9 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
         out(f'Removed {name}: the newer release added it')
     if stuck:
         # The older setup never runs beside a newer release's service still at work, so a
-        # failure here stops before it. Still "going_back": some services may be removed
-        # already, and resume finishes it.
+        # failure here stops before it. It waits for you ("back_waits"): some services may
+        # be removed already, and resume finishes it.
+        record('back_waits', journal)
         out(
             'These services of the newer release did not stop: '
             + ', '.join(stuck)
@@ -873,7 +870,8 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
     problem = setup_problem(setup, previous, settings, account, log_file, unfinished)
     if problem and problem.startswith(REFUSED) and restart_pending():
         # A system update during the upgrade owes a restart, and every setup refuses until
-        # then. Still "going_back": the resume service finishes it as the computer starts.
+        # then. It waits ("back_waits"): the resume service finishes it as the computer starts.
+        record('back_waits', journal)
         out(
             f'Putting {previous.name} back waits for a restart that a system update asked for: restart the computer, '
             'and the way back finishes by itself as it starts. App updates and the monthly check wait until then.'
@@ -894,7 +892,7 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
             f'The upgrade to {to} {why}'
         )
         return 1
-    # Said apart from a way back cut off (still "going_back"): this one ended, and a person
+    # Said apart from a way back cut off or waiting: this one ended, and a person
     # who then sets a release up by hand may close the record at the next start (settled).
     record('back_failed', journal)
     out(
@@ -998,7 +996,7 @@ def settled(config, out=print, journal=JOURNAL, saved=None, check=None, by_hand=
     if not wanted or not (here >= wanted or back):
         return False
     gone = [name for name in saved.get('removed') or () if not (Path(UNITS) / str(name)).is_file()]
-    if not by_hand and (saved.get('phase') == 'going_back' or gone):
+    if not by_hand and (saved.get('phase') in ('going_back', 'back_waits') or gone):
         # The way back had begun, or ended without passing after it removed the newer
         # release's services (added_units): the newer release could pass its check with
         # those services gone, so the way back is finished instead. Set up again by hand,
@@ -1169,8 +1167,6 @@ def ended_report(row, code, last, journal):
     else:
         # A refusal that only a run in a terminal can clear (Arch's new packages) is no
         # refusal the update night tries again: it would be refused the same way each time.
-        import host
-
         retried = code == 2 and host.ARCH_NEW_PACKAGES not in last
         row.update(status='partial', missing=[last], last_partial=row['finished_at'], nothing_changed=retried)
     return row
@@ -1189,8 +1185,6 @@ def keep_report(path, row):
 def settings_for_run(path):
     """The settings, with the places the Drives page recorded when the file is older than
     them, brought up to date and said."""
-    from neko_common import take_places
-
     config = read_settings(path)
     take_places(config, [path])
     return config

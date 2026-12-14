@@ -88,6 +88,17 @@ def newest(releases, channel, current):
 # The channel chosen with "Join the beta" or "Leave the beta" on the dashboard's Updates
 # page, on the SSD next to the release check (runtime/src/updates.rs CHANNEL_FILE).
 CHOSEN_CHANNEL = 'backups/updates/release-channel.json'
+# The last upgrade's report, on the SSD (upgrade.py REPORT).
+UPGRADE_REPORT = 'reports/jobs/upgrade.json'
+
+
+def on_ssd(root, name):
+    """The JSON file `name` on the server's SSD (my-config.json's data_mount), or None."""
+    try:
+        saved = json.loads((root / MY_SETTINGS).read_text())
+        return json.loads((Path(str(saved.get('data_mount') or '/nonexistent')) / name).read_text())
+    except (OSError, ValueError, AttributeError):
+        return None
 
 
 def channel(root=ROOT):
@@ -100,10 +111,7 @@ def channel(root=ROOT):
         return 'stable'
     if not isinstance(saved, dict):
         return 'stable'
-    try:
-        chosen = json.loads((Path(str(saved.get('data_mount') or '/nonexistent')) / CHOSEN_CHANNEL).read_text())
-    except (OSError, ValueError):
-        chosen = None
+    chosen = on_ssd(root, CHOSEN_CHANNEL)
     if isinstance(chosen, dict) and chosen.get('channel') in ('beta', 'stable'):
         return chosen['channel']
     wanted = (saved.get('maintenance') or {}).get('nekoserver_channel')
@@ -169,9 +177,21 @@ def brought_up_to_date(root, tag, run=subprocess.run):
     return False
 
 
+def put_back(root, tag):
+    """What the last upgrade to `tag` said when it failed on this server and was put back,
+    or None: the update night's rule (updates.rs put_back)."""
+    last = on_ssd(root, UPGRADE_REPORT)
+    if not isinstance(last, dict) or last.get('tag') != tag or last.get('status') not in ('partial', 'fail'):
+        return None
+    if last.get('nothing_changed') is True and last.get('put_back_before') is not True:
+        return None
+    return str(last.get('reason') or (last.get('missing') or ['its check did not pass'])[0])
+
+
 def check(root=ROOT, ask=input, opener=urllib.request.urlopen, run=subprocess.run):
     """UPDATED when the folder was brought up to date, UNANSWERED when nobody answered,
-    else 0 (see the module's words).
+    else 0 (see the module's words). A release that failed on this server and was put back
+    is still offered, with why, but only a yes gets it: setup at a terminal has no way back.
     The copy of a release kept on the SSD is never brought up to date: setup is run there
     to finish a way back, and the newer release it would offer may be the one that failed."""
     if (root / BUNDLE_MANIFEST).is_file():
@@ -184,6 +204,10 @@ def check(root=ROOT, ask=input, opener=urllib.request.urlopen, run=subprocess.ru
     if tag is None:
         return 0
     print(f'\nNekoServer {tag} is out; this folder holds {VERSION}.')
+    failed = put_back(root, tag)
+    if failed:
+        print(f'{tag} was tried on this server and put back: {failed}')
+    choices = '[y/N]' if failed else '[Y/n]'
     if not (root.parent / '.git').exists():  # a clone keeps .git beside the nekoserver folder
         print(
             f'This folder was not made with git clone, so it cannot be updated from here. Download {tag} '
@@ -194,14 +218,14 @@ def check(root=ROOT, ask=input, opener=urllib.request.urlopen, run=subprocess.ru
         # Asked while install.sh holds setup's lock.
         with setup_progress.waiting_at_most_an_hour(print):
             answer = (
-                ask(f'Get {tag} now and update with it (git checkout {tag} in this folder)? [Y/n] ').strip().lower()
+                ask(f'Get {tag} now and update with it (git checkout {tag} in this folder)? {choices} ').strip().lower()
             )
     except EOFError:
         if setup_progress.unanswered:
             print('Nothing was changed. Run  sudo bash install.sh  when you are ready.')
             return UNANSWERED
         answer = 'n'
-    if answer not in ('', 'y', 'yes'):
+    if answer not in ('y', 'yes') and (failed or answer):
         print(f'Setup goes on with {VERSION}.')
         return 0
     return UPDATED if brought_up_to_date(root, tag, run) else 0
