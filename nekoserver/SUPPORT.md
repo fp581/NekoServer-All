@@ -26,10 +26,12 @@ Not every way of setting up NekoServer has been tried equally hard. NekoServer 1
 
 | System | Level | Notes |
 |---|---|---|
-| **Ubuntu 24.04** | **Tested** | Every release's automatic tests run on it, and the NAS test lab is an Ubuntu 24.04 machine. |
-| **openSUSE Tumbleweed** | **Tested** | The test rig the recordings on the front page come from. |
-| **Arch Linux** / **Nyarch**, **Debian 12** or newer, other Ubuntu-based systems | **Experimental** | The automatic tests cover their package handling; less often tried end to end. |
-| **Fedora**, **RHEL** (Rocky, AlmaLinux), **openSUSE Leap** | **Experimental** | SELinux may stay enforcing: setup adds the rules NekoServer needs (SERVER-OS.md, "SELinux"). PORTING.md says how each one is handled. |
+| **Ubuntu 24.04** | **Tested** | Every change is installed for real on it by the automatic tests: a fresh install, upgrades from 1.2, the monthly check, and the photo and file apps. The NAS test lab is an Ubuntu 24.04 machine. |
+| **Debian 12** | **Tested** | A Debian 12 test machine was upgraded through 2.0's release candidates from its dashboard, and its nightly backup and monthly check were run for real. |
+| **Arch Linux** / **CachyOS** / **Nyarch**, other Debian- or Ubuntu-based systems | **Experimental** | The automatic tests cover their package handling. The maintainer's own server runs CachyOS; no test machine runs every release on them. |
+| **Fedora** | **Experimental** | A Fedora test machine was upgraded through 2.0's release candidates. SELinux may stay enforcing: setup adds the rules NekoServer needs (SERVER-OS.md, "SELinux"). |
+| **RHEL** (Rocky, AlmaLinux, CentOS Stream), **openSUSE Leap** | **Experimental** | The automatic tests cover their package handling; they share Fedora's and Tumbleweed's code, and PORTING.md says how each one is handled. Not tried end to end with 2.0. |
+| **openSUSE Tumbleweed** / **Slowroll** | **Experimental** | Tumbleweed was the test rig the recordings on the front page come from, but **2.0 has not been run end to end on openSUSE yet**: the automatic tests cover its package handling only. Try it on a spare PC first, and tell us what happens. |
 | Anything else, or a processor that isn't x86-64 | **Not supported** | Setup checks this first and stops before changing anything. |
 
 ## When something moves between levels
