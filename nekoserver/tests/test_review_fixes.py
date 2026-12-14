@@ -1623,14 +1623,20 @@ class GatewayConfirmationTests(unittest.TestCase):
 
     def test_unverified_logins_keep_the_addresses_off_and_nobody_is_asked_to_vouch(self):
         """No person confirms a login by hand: one that is not verified is not safe, so the
-        addresses stay off, with the reason."""
+        apps get no address, with the reason; the addresses made before (the other apps') are
+        left as they were, and the reason says so."""
         import gateway_tools
         import guided_setup
         import questions
 
         for interactive in (False, True):
             self.assertEqual(self.configure(verified=False, interactive=interactive), (False, None))
-            self.assertIn('App addresses stay off: the login of Jellyfin, Immich could not be verified', self.said[-1])
+            self.assertIn(
+                'No app address is added (the addresses made before stay as they were): the login of Jellyfin, '
+                'Immich could not be verified',
+                self.said[-1],
+            )
+            self.assertNotIn('stay off', self.said[-1])
         self.assertFalse(hasattr(guided_setup, 'app_security'))
         for gone in ('access_checked', 'apps_signed_in'):
             self.assertNotIn(gone, questions.Q)
@@ -1639,6 +1645,7 @@ class GatewayConfirmationTests(unittest.TestCase):
         # A server that does not keep the logins says so, and how to vouch in the settings.
         off = {'accounts': {'enabled': False}}
         self.assertIn('"confirmed_services" under "gateway"', gateway_tools.unverified_said(off, ['jellyfin']))
+        self.assertIn('the addresses made before stay as they were', gateway_tools.unverified_said(off, ['jellyfin']))
 
 
 class StackedMountTests(unittest.TestCase):
