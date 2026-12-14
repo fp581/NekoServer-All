@@ -636,7 +636,11 @@ fn say_restart(scheduled: &std::result::Result<(), String>) {
 /// phased ones, a held or locked package, another vendor's) and what autoremove took
 /// away are only noted in the log.
 fn left_by_package_tools(printed: &str) -> Vec<String> {
-    let kept = listed_after(printed, "The following packages have been kept back:");
+    let kept = apt_listed(
+        printed,
+        "The following packages have been kept back:",
+        "Not upgrading:",
+    );
     let full_upgrade = if kept.is_empty() {
         String::new()
     } else {
@@ -649,7 +653,11 @@ fn left_by_package_tools(printed: &str) -> Vec<String> {
     if !noted.is_empty() {
         println!("System updates: kept back as set (phased, held, locked or another vendor's), nothing to do: {}", noted.join(", "));
     }
-    let removed = listed_after(printed, "The following packages will be REMOVED:");
+    let removed = apt_listed(
+        printed,
+        "The following packages will be REMOVED:",
+        "REMOVING:",
+    );
     if !removed.is_empty() {
         println!(
             "System updates: removed, as no package needs them any more: {}",
@@ -1088,6 +1096,14 @@ fn listed_after(said: &str, heading: &str) -> Vec<String> {
         .flat_map(str::split_whitespace)
         .map(str::to_string)
         .collect()
+}
+
+/// What apt listed under a heading, in apt 2's words or in apt 3's (Debian 13, Ubuntu
+/// 25.04 and newer).
+fn apt_listed(said: &str, apt2: &str, apt3: &str) -> Vec<String> {
+    let mut listed = listed_after(said, apt2);
+    listed.extend(listed_after(said, apt3));
+    listed
 }
 
 /// Those of `kept` that apt's dry run of a full upgrade (`dry_run`) installs ("Inst <name>").
@@ -1799,6 +1815,18 @@ mod tests {
         let dry_run = "Inst libnvidia-gl-535 [535.1] (535.2 Ubuntu:22.04/jammy-updates [amd64])\nRemv nvidia-dkms-525 [525.1]\nConf libnvidia-gl-535 (535.2)\n";
         assert_eq!(installed_by(dry_run, &kept), ["libnvidia-gl-535"]);
         assert!(installed_by("", &kept).is_empty());
+        // apt 3 lists them under its own headings, phased ones apart.
+        let apt3 = "Calculating upgrade...\nUpgrading:\n  curl\n\nNot upgrading yet due to phasing:\n  systemd\n\nNot upgrading:\n  nvidia-driver-535 docker-ce\n\nREMOVING:\n  linux-image-6.8.0-31-generic\n\nSummary:\n  Upgrading: 1, Installing: 0, Removing: 1, Not Upgrading: 3\n";
+        let kept = "The following packages have been kept back:";
+        assert_eq!(
+            apt_listed(apt3, kept, "Not upgrading:"),
+            ["nvidia-driver-535", "docker-ce"]
+        );
+        assert_eq!(apt_listed(said, kept, "Not upgrading:").len(), 3);
+        assert_eq!(
+            apt_listed(apt3, "The following packages will be REMOVED:", "REMOVING:"),
+            ["linux-image-6.8.0-31-generic"]
+        );
         // zypper's list of updates it leaves out (locks, another vendor's).
         let zypper = "The following 2 package updates will NOT be installed:\n  ffmpeg-6 vlc\n\n";
         assert_eq!(
