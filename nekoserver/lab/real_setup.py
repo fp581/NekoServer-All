@@ -22,6 +22,7 @@ is tried too. Each check prints PASS or FAIL with what it saw; exit 1 when one f
 
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -218,6 +219,16 @@ def set_up_apps(config):
     return apps
 
 
+def json_under(root, name):
+    """The JSON file `name` inside the folder `root`, read only once it is proved to lie
+    there with every link followed: the folder comes from the settings file."""
+    base = os.path.realpath(root)
+    path = os.path.realpath(os.path.join(base, name))
+    if not path.startswith(base + os.sep):
+        raise ValueError(f'{name} is not inside {root}')
+    return json.loads(Path(path).read_text())
+
+
 def monthly_check():
     """The monthly check started by its own unit, at night by its clock: it must pass, with
     every app set up in the snapshot, each one's restore test passed, and the apps back."""
@@ -244,19 +255,19 @@ def monthly_check():
     print('   the monthly check said:\n     ' + '\n     '.join(log.strip().splitlines()))
     check(ran.returncode == 0, f'the monthly check ran by its own unit ({took:.0f} s)', ran.stderr.strip())
     try:
-        report = json.loads((data / 'reports/jobs/maintenance.json').read_text())
+        report = json_under(data, 'reports/jobs/maintenance.json')
     except (OSError, ValueError) as exc:
         report = {'error': str(exc)}
     shown = {k: report.get(k) for k in ('status', 'reason', 'stage', 'missing', 'error') if report.get(k)}
     check(report.get('status') == 'pass', 'the monthly check passed', shown)
     runs = sorted((media / 'backups/monthly').glob('*/manifest.json'))
-    snapshot = runs[-1].parent if runs else None
-    manifest = json.loads(runs[-1].read_text()) if runs else {}
+    snapshot = runs[-1].parent.relative_to(media) if runs else None
+    manifest = json_under(media, snapshot / 'manifest.json') if runs else {}
     missing = sorted(set(apps) - set(manifest.get('apps', [])))
     check(not missing, f'its snapshot holds every app set up ({", ".join(apps)})', missing or manifest.get('apps'))
     for app in apps:
         try:
-            said = json.loads((snapshot / f'{app}-restore-test.json').read_text()).get('status')
+            said = json_under(media, snapshot / f'{app}-restore-test.json').get('status')
         except (OSError, TypeError, ValueError) as exc:
             said = exc
         check(said == 'pass', f"{app}'s restore test passed", said)
