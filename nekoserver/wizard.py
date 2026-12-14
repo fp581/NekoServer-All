@@ -1465,13 +1465,7 @@ def retry_unfinished(execute, args, code, default_state, asked=None, output=prin
         plan = ran['steps'] if ran else list(states)
         if settled(states, plan):
             return 0
-        # A step left for later (the phone, the offline drive) was just left on purpose: it
-        # is on the finishing page with its own button, and is not asked about again here.
-        names = [
-            name
-            for name in unfinished(states, plan)
-            if tried.get(name, 0) < most and states[name].get('later') is not True
-        ]
+        names = still_to_retry(states, plan, tried, most)
         if not names:
             break
         output('\nThese steps are not finished. Each can be tried now:')
@@ -1490,6 +1484,15 @@ def retry_unfinished(execute, args, code, default_state, asked=None, output=prin
         if tried[name] >= most:
             say_if_tried_out(name, read_json(state_file(read_json(args.config), default_state)), most, output)
     return code
+
+
+def still_to_retry(states, plan, tried, most):
+    """The unfinished steps the list offers to try again: each at most `most` times. A step
+    left for later (the phone, the offline drive) was just left on purpose: it is on the
+    finishing page with its own button, and is not asked about again here."""
+    return [
+        name for name in unfinished(states, plan) if tried.get(name, 0) < most and states[name].get('later') is not True
+    ]
 
 
 def retried(execute, args, step, output):
