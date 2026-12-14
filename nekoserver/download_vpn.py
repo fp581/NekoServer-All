@@ -462,6 +462,7 @@ def apply_once(config, log):
     is kept (or without it), then Prowlarr's proxy. A backup or monthly update holding the
     shared lock is waited for; when it takes too long, nothing is changed and the card says
     so. Returns 0, or 1 when qBittorrent could not be set up (said in the report)."""
+    import migrate
     from modules import media
     from recovery_tools import lock
 
@@ -471,7 +472,13 @@ def apply_once(config, log):
         report(config, False, 'qBittorrent is not one of the apps on this server.', asked_at)
         return 0
     try:
-        with lock(config, patient=True, limit=LOCK_WAIT_SECONDS):
+        # The switch was let through because no job was left unfinished. One can start (and
+        # fail) while the lock is waited for: it is said in the words the switch uses,
+        # instead of the lock's own advice for setup at a terminal.
+        with lock(config, patient=True, limit=LOCK_WAIT_SECONDS, changes_apps=False):
+            unfinished = migrate.unfinished_job()
+            if unfinished:
+                raise RuntimeError(unfinished + '. Press Try again once it has finished')
             vpn = kept(data) if wanted(config, data) else None  # as it stands once the wait is over
             try:
                 media.redeploy(Step(config, log), 'qbittorrent', vpn)

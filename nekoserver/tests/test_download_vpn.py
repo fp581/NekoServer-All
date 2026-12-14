@@ -35,6 +35,15 @@ except ImportError:  # the CI installs it (ci-requirements.txt)
     yaml = None
 
 DATA = Path('/srv/nekoserver')
+
+
+def setUpModule():
+    # This computer's own unfinished jobs never answer for the stand-in server's.
+    unfinished = mock.patch('migrate.unfinished_job', return_value=None)
+    unfinished.start()
+    unittest.addModuleCleanup(unfinished.stop)
+
+
 VALUES = (DATA, Path('/mnt/nekoserver-media'), 1000, 1000, 'Europe/London', '127.0.0.1', DATA)
 DOCKER = shutil.which('docker')
 
@@ -835,7 +844,10 @@ class ApplyTests(unittest.TestCase):
         ):
             self.assertEqual(download_vpn.apply(self.config, said.append), 1)
             redeploy.assert_not_called()
-            self.assertEqual(lock.call_args.kwargs, {'patient': True, 'limit': download_vpn.LOCK_WAIT_SECONDS})
+            self.assertEqual(
+                lock.call_args.kwargs,
+                {'patient': True, 'limit': download_vpn.LOCK_WAIT_SECONDS, 'changes_apps': False},
+            )
             written = self.written()
             self.assertEqual((written['on'], written['wanted']), (False, True))
             self.assertIn('Nothing was changed yet: a backup or monthly update was still running', written['message'])
@@ -847,6 +859,42 @@ class ApplyTests(unittest.TestCase):
             download_vpn.apply(self.config, said.append)
             self.assertIn('Nothing was changed yet: setup (an app being added', self.written()['message'])
             self.assertNotIn('Backups page', self.written()['message'])
+
+    def test_an_app_update_left_unfinished_once_the_lock_is_held_is_said_in_plain_words(self):
+        """An app update can start, and fail, while the switch waits for the shared lock. The
+        card then names it in the words the dashboard's switch uses, never the lock's advice
+        for setup at a terminal (sudo commands, "monthly update")."""
+        download_vpn.choose(self.folder, True)
+        words = 'An app update or the monthly check is not finished yet'
+        with (
+            mock.patch.object(media, 'redeploy') as redeploy,
+            mock.patch('recovery_tools.lock', return_value=mock.MagicMock()),
+            mock.patch('migrate.unfinished_job', return_value=words),
+        ):
+            self.assertEqual(download_vpn.apply(self.config, lambda line: None), 1)
+        redeploy.assert_not_called()
+        said = self.written()['message']
+        self.assertEqual(said, f'{download_vpn.NOTHING_CHANGED}: {words}. Press Try again once it has finished')
+        self.assertNotIn('sudo', said)
+
+    def test_the_shared_lock_itself_sends_no_setup_advice_to_the_card(self):
+        """The lock is taken without its check for setup at a terminal: the switch checks
+        for an unfinished job itself, once the lock is held."""
+        import recovery_tools
+
+        download_vpn.choose(self.folder, True)
+        journal = Path(self.folder, 'maintenance.json')
+        journal.write_text('{"version": "2.0.0"}')
+        Path(self.folder, 'installer').mkdir()
+        with (
+            mock.patch.object(media, 'redeploy') as redeploy,
+            mock.patch.object(recovery_tools.neko_common, 'MAINTENANCE_JOURNAL', journal),
+            mock.patch.object(recovery_tools.neko_common, 'maintenance_running', return_value=False),
+            mock.patch('migrate.unfinished_job', return_value='An app update or the monthly check is not finished yet'),
+        ):
+            download_vpn.apply(self.config, lambda line: None)
+        redeploy.assert_not_called()
+        self.assertNotIn('sudo', self.written()['message'])
 
 
 class LoginCheckTests(unittest.TestCase):

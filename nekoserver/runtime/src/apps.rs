@@ -157,7 +157,7 @@ pub(crate) fn app_name(app: &str) -> &'static str {
 pub fn unfinished_job(journals: &[&Path]) -> Option<String> {
     const ON_ITS_OWN: &str = "NekoServer finishes it on its own";
     const WHAT: [(&str, &str); 7] = [
-        ("An app update (the update night, Update now or the monthly check)", ON_ITS_OWN),
+        ("An app update (the update night, Update now or the monthly check)", "NekoServer finishes it, or undoes it if it failed, on its own and tries again every hour until it has; the Updates page shows how it went"),
         ("An app backup", ON_ITS_OWN),
         ("A host backup", ON_ITS_OWN),
         ("An Immich snapshot", ON_ITS_OWN),
@@ -166,11 +166,24 @@ pub fn unfinished_job(journals: &[&Path]) -> Option<String> {
         ("A change on the Drives page", "the Drives page shows how far it is; if it stopped part-way, press Try again or Give it up there"),
     ];
     // A shorter list holds the last of these journals, so each keeps its own words.
-    journals
+    let (path, (job, how)) = journals
         .iter()
         .zip(&WHAT[WHAT.len() - journals.len()..])
-        .find(|(p, _)| p.exists())
-        .map(|(_, (job, how))| format!("{job} is at work or waiting to be finished; {how}"))
+        .find(|(p, _)| p.exists())?;
+    // An app update names the apps it stopped and snapshotted ("models").
+    let mut job = job.to_string();
+    if job == WHAT[0].0 {
+        let journal = common::json(path, 2_000_000);
+        if let Some(apps) = journal["models"].as_object().filter(|m| !m.is_empty()) {
+            let apps: Vec<&str> = apps.keys().map(|app| app_name(app)).collect();
+            job = job.replacen(
+                "An app update",
+                &format!("An app update of {}", apps.join(", ")),
+                1,
+            );
+        }
+    }
+    Some(format!("{job} is at work or waiting to be finished; {how}"))
 }
 /// A kind of change that may have to wait for another job (see `waits_for`).
 #[derive(Clone, Copy)]
@@ -178,9 +191,9 @@ pub enum Change<'a> {
     /// Stops and starts apps: Restart (of the app it names), Update now, Add, Upgrade,
     /// Check for updates, Run now.
     Apps(Option<&'a str>),
-    /// Writes into the settings of the apps it names while they run: the TMDB key, the
-    /// download sources, the VPN switch, a Media folders change, the family library.
-    Settings(&'a [&'a str]),
+    /// Writes into the apps' own settings while they run: the TMDB key, the download
+    /// sources, the VPN switch, a Media folders change, the family library.
+    Settings,
     /// Writes where a drive job copies, or holds a drive it lets go of: the Family Nest's jobs.
     Drives,
     /// Starts apps that are stopped: a drive's return, the NAS check, and the nightly app
@@ -205,9 +218,9 @@ pub enum Change<'a> {
 /// until the next boot or night, so when neither the backup nor its resume is at work, its
 /// resume starts now. One that already failed starts again only for Restart of an app it
 /// names: the owner's way to try once more after putting the cause right.
-/// (2) A failed app update puts the app's settings back from its snapshot, so only an
-/// update of an app the change names waits (the monthly check names every app it
-/// snapshots; a journal that names none is waited for).
+/// (2) A failed app update puts the app's settings back from its snapshot. Any app update
+/// waits, whichever app it names: the dashboard's jobs that do the change take the
+/// backups' shared lock, which waits for every one (recovery_tools.lock).
 /// (3) An upgrade at work holds the operation lock, which these wait for.
 /// (4) One stopped part-way keeps the apps stopped on purpose: started at the new place,
 /// what they wrote there would be deleted by the copy its Try again makes. A mirror's
@@ -223,8 +236,7 @@ pub fn waits_for(change: Change, journals: &[&Path; 7]) -> Option<String> {
                 |unit| common::probe(&["systemctl", "start", "--no-block", unit], 30).0 == 0,
             )
         }
-        Change::Settings(apps) if updates_none_of(journals[0], apps) => &[0, 1, 2, 3],
-        Change::Settings(_) => &[1, 2, 3],
+        Change::Settings => &[1, 2, 3],
         Change::Drives => &[0, 1, 2, 3],
         Change::Start => &[0, 1, 2, 3, 4],
     };
@@ -242,13 +254,6 @@ pub fn waits_for(change: Change, journals: &[&Path; 7]) -> Option<String> {
 fn mirror_copy_started(journal: &Path) -> bool {
     let drives = common::json(journal, 64000);
     drives["job"] == "mirror_add" && drives["committed"] == true
-}
-/// Whether the app update's journal names the apps it stopped and snapshotted ("models"),
-/// none of them one of `apps`: its undo then puts back nothing these write.
-fn updates_none_of(journal: &Path, apps: &[&str]) -> bool {
-    common::json(journal, 2_000_000)["models"]
-        .as_object()
-        .is_some_and(|m| !m.is_empty() && !apps.iter().any(|app| m.contains_key(*app)))
 }
 /// `state` is systemd's answer to `systemctl is-active` (empty when it gave none in time).
 fn blocking_job_with(
@@ -962,6 +967,11 @@ mod tests {
         assert!(said().contains("on its own"));
         fs::write(&files[0], "{}").unwrap();
         assert!(said().starts_with("An app update (the update night"));
+        // An app update names the apps it updates, and says where to see how it went.
+        fs::write(&files[0], r#"{"models": {"immich": {}, "jellyfin": {}}}"#).unwrap();
+        assert!(said().starts_with("An app update of Immich, Jellyfin (the update night"));
+        assert!(said().contains("undoes it if it failed, on its own and tries again every hour"));
+        assert!(said().contains("Updates page"));
         let _ = fs::remove_dir_all(root);
         // The same records the jobs themselves write.
         assert_eq!(
@@ -977,8 +987,7 @@ mod tests {
     fn each_change_waits_for_the_jobs_its_row_names() {
         let journal = std::env::temp_dir().join(format!("neko-table-{}", std::process::id()));
         let none = Path::new("/nonexistent/neko-tests/journal.json");
-        let media = Change::Settings(&["jellyfin", "seerr"]);
-        let models = |apps: &str| format!(r#"{{"models": {apps}}}"#);
+        let media = Change::Settings;
         let mirror = |committed: bool| json!({"job": "mirror_add", "committed": committed});
         // Each row: a change, the record every job's journal holds, and whether the
         // change waits for the job. Columns: app update, app backup, host backup, Immich,
@@ -989,26 +998,11 @@ mod tests {
                 "{}".to_string(),
                 [true, false, false, false, true, true, true],
             ),
-            // (2) A Settings change waits only for an update of an app it names, or the
-            // monthly check (which names them all); a journal naming none is waited for.
+            // (2) A Settings change waits for an update of any app, also one it does not
+            // write into.
             (
                 media,
-                models(r#"{"immich": {}}"#),
-                [false, false, false, false, true, true, true],
-            ),
-            (
-                media,
-                models(r#"{"seerr": {}}"#),
-                [true, false, false, false, true, true, true],
-            ),
-            (
-                media,
-                models(r#"{"immich": {}, "jellyfin": {}}"#),
-                [true, false, false, false, true, true, true],
-            ),
-            (
-                media,
-                models("{}"),
+                r#"{"models": {"immich": {}}}"#.to_string(),
                 [true, false, false, false, true, true, true],
             ),
             (
@@ -1070,9 +1064,9 @@ mod tests {
         }
         // A drive move or Drives change left unfinished is named before an app update.
         let journals = [&*journal, none, none, none, none, none, &*journal];
-        let said = waits_for(Change::Settings(&[]), &journals).unwrap();
+        let said = waits_for(Change::Settings, &journals).unwrap();
         assert!(said.starts_with("A change on the Drives page"), "{said}");
-        assert_eq!(waits_for(Change::Settings(&[]), &[none; 7]), None);
+        assert_eq!(waits_for(Change::Settings, &[none; 7]), None);
         fs::remove_file(&journal).unwrap();
     }
 
