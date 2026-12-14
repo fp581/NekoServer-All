@@ -54,6 +54,8 @@ class RealStatesTests(unittest.TestCase):
                 issues = page(('issueDetails', status(alerts=[alert], backups=backups)))[0]
                 detail = next(i['detail'] for i in issues if i['id'] == 'app:jellyfin')
                 self.assertEqual('this may be expected' in detail, said, detail)
+                # Restart app is refused while the job runs: its advice is left out then.
+                self.assertEqual('Restart' not in detail, said, detail)
 
     def test_a_job_that_pauses_one_app_plays_down_only_that_apps_alert(self):
         # The Immich database copy pauses only Immich, the weekly USB copy only Nextcloud.
