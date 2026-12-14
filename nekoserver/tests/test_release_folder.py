@@ -144,6 +144,25 @@ class CheckTests(unittest.TestCase):
         result, _ = self.check([release(bumped())], answer=None)  # Ctrl+D
         self.assertEqual((result, self.ran), (0, []))
 
+    def test_a_release_put_back_on_this_server_is_said_and_taken_only_on_a_yes(self):
+        tag = bumped()
+        data = self.root.parent / 'ssd'
+        (data / 'reports/jobs').mkdir(parents=True)
+        (self.root / 'my-config.json').write_text(json.dumps({'data_mount': str(data)}))
+        report = {'tag': tag, 'status': 'partial', 'missing': ['Nothing was lost: the check did not pass']}
+        (data / 'reports/jobs/upgrade.json').write_text(json.dumps(report))
+        result, said = self.check([release(tag)])  # Enter
+        self.assertEqual((result, self.ran), (0, []))
+        self.assertIn(f'{tag} was tried on this server and put back: Nothing was lost', said)
+        self.assertIn('[y/N]', self.asked[-1])
+        result, _ = self.check([release(tag)], answer='y', pulled_to=tag[1:])
+        self.assertEqual(result, release_folder.UPDATED)
+        # A try that changed nothing (refused before it began) was not put back.
+        (data / 'reports/jobs/upgrade.json').write_text(json.dumps({**report, 'nothing_changed': True}))
+        result, said = self.check([release(tag)], pulled_to=tag[1:])
+        self.assertEqual(result, release_folder.UPDATED)
+        self.assertNotIn('put back', said)
+
     def test_a_question_left_unanswered_stops_setup_after_the_hour(self):
         # install.sh holds setup's lock while this is asked; the wizard would wait another hour.
         started = time.monotonic()
