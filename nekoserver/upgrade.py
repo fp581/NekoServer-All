@@ -853,8 +853,9 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
         out(f'Removed {name}: the newer release added it')
     if stuck:
         # The older setup never runs beside a newer release's service still at work, so a
-        # failure here stops before it. Still "going_back": some services may be removed
-        # already, and resume finishes it.
+        # failure here stops before it. It waits for you ("back_waits"): some services may
+        # be removed already, and resume finishes it.
+        record('back_waits', journal)
         out(
             'These services of the newer release did not stop: '
             + ', '.join(stuck)
@@ -869,7 +870,8 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
     problem = setup_problem(setup, previous, settings, account, log_file, unfinished)
     if problem and problem.startswith(REFUSED) and restart_pending():
         # A system update during the upgrade owes a restart, and every setup refuses until
-        # then. Still "going_back": the resume service finishes it as the computer starts.
+        # then. It waits ("back_waits"): the resume service finishes it as the computer starts.
+        record('back_waits', journal)
         out(
             f'Putting {previous.name} back waits for a restart that a system update asked for: restart the computer, '
             'and the way back finishes by itself as it starts. App updates and the monthly check wait until then.'
@@ -890,7 +892,7 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
             f'The upgrade to {to} {why}'
         )
         return 1
-    # Said apart from a way back cut off (still "going_back"): this one ended, and a person
+    # Said apart from a way back cut off or waiting: this one ended, and a person
     # who then sets a release up by hand may close the record at the next start (settled).
     record('back_failed', journal)
     out(
@@ -994,7 +996,7 @@ def settled(config, out=print, journal=JOURNAL, saved=None, check=None, by_hand=
     if not wanted or not (here >= wanted or back):
         return False
     gone = [name for name in saved.get('removed') or () if not (Path(UNITS) / str(name)).is_file()]
-    if not by_hand and (saved.get('phase') == 'going_back' or gone):
+    if not by_hand and (saved.get('phase') in ('going_back', 'back_waits') or gone):
         # The way back had begun, or ended without passing after it removed the newer
         # release's services (added_units): the newer release could pass its check with
         # those services gone, so the way back is finished instead. Set up again by hand,

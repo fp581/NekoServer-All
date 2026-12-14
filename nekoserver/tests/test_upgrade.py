@@ -254,7 +254,7 @@ class UpgradeTests(unittest.TestCase):
         with mock.patch.object(upgrade.subprocess, 'run', side_effect=systemctl):
             self.assertEqual(self.upgrade(setup_adding), 2)
         self.assertNotIn(self.previous.name, ran)  # only the newer release's setup ran
-        self.assertEqual(self.journal_phase(), 'going_back')  # resume tries again
+        self.assertEqual(self.journal_phase(), 'back_waits')  # it waits for you; resume tries again
         self.assertTrue(any('upgrade.py resume' in line for line in self.said), self.said)
 
     def test_setup_runs_the_profile_this_server_is_set_up_with(self):
@@ -631,6 +631,11 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(
             capabilities.preflight([], io.StringIO(), root=download, units=self.units, journal=self.journal), 1
         )
+        self.assertEqual(
+            capabilities.preflight([], io.StringIO(), root=self.previous, units=self.units, journal=self.journal), 0
+        )
+        # A way back that waits for a restart is finished by that setup too.
+        self.journal.write_text(json.dumps({**record, 'phase': 'back_waits'}))
         self.assertEqual(
             capabilities.preflight([], io.StringIO(), root=self.previous, units=self.units, journal=self.journal), 0
         )
@@ -1043,10 +1048,11 @@ class UpgradeTests(unittest.TestCase):
         older = self.data / 'installer/releases/v0.1.0'
         older.mkdir()
         (older / 'install.sh').write_text('#!/bin/bash\n')
-        upgrade.record('going_back', self.journal, to='v' + VERSION, previous=str(older), before=['storage'])
-        self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(0), self.journal), 1)
-        self.assertEqual(self.ran[-1][0], 'v0.1.0')
-        self.assertFalse(self.journal.exists())
+        for phase in ('going_back', 'back_waits'):  # cut off, or waiting for a restart
+            upgrade.record(phase, self.journal, to='v' + VERSION, previous=str(older), before=['storage'])
+            self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(0), self.journal), 1)
+            self.assertEqual(self.ran[-1][0], 'v0.1.0')
+            self.assertFalse(self.journal.exists())
 
     def test_the_way_back_gives_the_older_setup_its_own_settings_file(self):
         # The resume service runs from the newer release with that release's settings file;
@@ -1081,7 +1087,7 @@ class UpgradeTests(unittest.TestCase):
 
         with mock.patch.object(upgrade, 'restart_pending', return_value='This computer waits for a restart'):
             self.assertEqual(upgrade.resume(self.settings, self.said.append, refused, self.journal), 2)
-        self.assertEqual(upgrade.read(self.journal)['phase'], 'going_back')
+        self.assertEqual(upgrade.read(self.journal)['phase'], 'back_waits')
         self.assertIn('restart the computer, and the way back finishes by itself', self.said[-1])
 
     def test_the_way_back_needs_nothing_more_from_a_folder_the_older_setup_deleted(self):

@@ -7718,6 +7718,16 @@ function nekoserverTab(s) {
           '. App updates and the monthly check wait until then.'
       )
     );
+  } else if (text(upgrade.phase) === 'back_waits') {
+    // Putting the previous release back waits for a restart or for a person: nothing is at work.
+    nodes.push(
+      el(
+        'p',
+        'callout',
+        'The upgrade did not go in, and putting the previous release back waits for you: ' +
+          text(job?.reason, 'the last upgrade above says what to do.')
+      )
+    );
   } else if (upgradeAtWork(r, s, state.upgradeAsked)) {
     nodes.push(
       el(
