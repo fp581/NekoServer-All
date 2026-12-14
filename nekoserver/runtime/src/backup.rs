@@ -10533,7 +10533,15 @@ mod tests {
         let units = include_str!("../../modules/photo_backup.py");
         assert!(units.contains("\"cloud-resume\")}\\nTimeoutStopSec"));
         assert!(units.contains("CLOUD_RESUME = 'nekoserver-nextcloud-resume'"));
-        assert_eq!(NEXTCLOUD.resume(), "nekoserver-nextcloud-resume.service");
+        // A failed restart names the nightly job's resume service, which every server
+        // with Nextcloud has (the weekly one only comes with a USB drive), and which
+        // starts Nextcloud from its note even after a run that ended.
+        assert_eq!(NEXTCLOUD.resume(), "nekoserver-app-resume.service");
+        let resume = include_str!("app_snapshot.rs");
+        let resume = &resume[resume.find("pub fn resume_command(").unwrap()..];
+        let skipped = resume.find("return Ok(());").unwrap();
+        assert!(resume[..skipped].contains("!cloud_note && !backup::needs_resume("));
+        assert!(resume.contains("backup::resume_cloud_held(&job.cfg)"));
     }
     #[test]
     fn setup_seals_a_password_list_before_the_first_monthly_snapshot() {
