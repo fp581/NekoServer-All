@@ -4,6 +4,10 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+## v2.0.0-rc.12
+
+The last round of bug hunting by reading the code (round 18), and what running the release on real test machines found. The monthly check now passes on servers with Prowlarr and qBittorrent, and it is run for real on every change. No new features.
+
 ### Bug hunt fixes, round 18
 
 #### One rule for what waits for an unfinished job
