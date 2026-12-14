@@ -3602,7 +3602,8 @@ fn reclaim_ssd_copies(
     Ok(())
 }
 /// For the Updates page: when the newest snapshot holding `app` was made (its own update
-/// snapshot, or a monthly one: every app is in those), and how its last update ended
+/// snapshot, or a complete monthly one that holds it: an app that was down on a monthly
+/// night is left out of that night's snapshot), and how its last update ended
 /// ("installed", "undone" for one rolled back or cut off, or "unfinished" for the one its
 /// journal still names: at work, or waiting to be put back). Times and words only.
 pub(crate) fn app_history(media: &Path, app: &str) -> Value {
@@ -3616,16 +3617,15 @@ pub(crate) fn app_history(media: &Path, app: &str) -> Value {
         .filter(|r| run_of(r, app))
         .collect();
     let monthly = media.join(MONTHLY_FOLDER);
+    let monthly: Vec<PathBuf> = monthly_runs(media)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| monthly.join(r))
+        .filter(|r| r.join("restore-tests.json").is_file() && run_of(r, app))
+        .collect();
     let snapshot = own
         .iter()
-        .chain(
-            monthly_runs(media)
-                .unwrap_or_default()
-                .iter()
-                .map(|r| monthly.join(r))
-                .collect::<Vec<_>>()
-                .iter(),
-        )
+        .chain(&monthly)
         .filter_map(|r| made(r))
         .fold(None, |best: Option<f64>, t| {
             Some(best.map_or(t, |b| b.max(t)))
@@ -6759,6 +6759,27 @@ pub(crate) mod tests {
         assert_eq!(
             app_history(&media, "sonarr"),
             json!({"last_snapshot": null, "last_update": null})
+        );
+        // A monthly snapshot counts only when it holds the app and passed its restore test.
+        let monthly = |run: &str, apps: Value, at: f64, tested: bool| {
+            let dir = media.join(MONTHLY_FOLDER).join(run);
+            fs::create_dir_all(&dir).unwrap();
+            common::atomic_json(
+                &dir.join("manifest.json"),
+                &json!({"apps":apps,"created_at":at}),
+            )
+            .unwrap();
+            if tested {
+                fs::write(dir.join("restore-tests.json"), b"{}").unwrap();
+            }
+        };
+        monthly("500-1", json!(["sonarr"]), 500.0, true);
+        monthly("600-1", json!(["jellyfin", "sonarr"]), 600.0, false);
+        monthly("700-1", json!(["immich"]), 700.0, true);
+        assert_eq!(app_history(&media, "sonarr")["last_snapshot"], json!(500.0));
+        assert_eq!(
+            app_history(&media, "jellyfin")["last_snapshot"],
+            json!(400.0)
         );
         let _ = fs::remove_dir_all(root);
     }
