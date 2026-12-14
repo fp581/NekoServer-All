@@ -1632,8 +1632,8 @@ class GatewayConfirmationTests(unittest.TestCase):
         for interactive in (False, True):
             self.assertEqual(self.configure(verified=False, interactive=interactive), (False, None))
             self.assertIn(
-                'No address is made for Jellyfin, Immich (the addresses made before stay as they were): the login '
-                'of Jellyfin, Immich could not be verified',
+                'No app address is added (the addresses made before stay as they were): the login of Jellyfin, '
+                'Immich could not be verified',
                 self.said[-1],
             )
             self.assertNotIn('stay off', self.said[-1])
