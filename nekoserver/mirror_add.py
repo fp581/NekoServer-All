@@ -46,6 +46,10 @@ STATUS_LIMIT = 120
 NEVER_LOOKS = 30
 # How many starts a Btrfs rebuild's journal may hold the page while its pool is not open.
 HOLD_RUNS = 3
+# How many looks 30 s apart the finish waits for its pool to open: at the start, the
+# drive-return service opens a pool that misses a drive (mount -o degraded) only after
+# its ordinary mount has failed, which is often after the finish has started.
+OPEN_LOOKS = 10
 # `btrfs replace status` words, in the order they are looked for, and the states that are over.
 REPLACE_WORDS = (
     ('never started', 'never'),
@@ -543,8 +547,8 @@ def resume(journal, ctx):
 
 def finish(journal, ctx):
     """A Btrfs rebuild started before a restart: waited for and balanced. Nothing is erased
-    and no replace is started. A pool not open keeps the journal for the next start, but for
-    HOLD_RUNS starts at most: the page is never held for good (a replace still at work keeps
+    and no replace is started. A pool not open is waited for (OPEN_LOOKS), then keeps the
+    journal for the next start or "Try again", but for HOLD_RUNS of them at most: the page is never held for good (a replace still at work keeps
     the pool shown as rebuilding, so nothing is offered)."""
     undo = journal.get('undo') or {}
     array = find((journal.get('request') or {}).get('array'), ctx.run, ctx.sys_block)
@@ -557,6 +561,11 @@ def finish(journal, ctx):
         # It waits for the drive: the journal stays as it is, a start that finds
         # the drive away is not one of the HOLD_RUNS, and the next start finishes it.
         return {'state': 'failed', 'message': 'The copy onto the new drive waits. ' + gone, 'advice': None}
+    for _ in range(OPEN_LOOKS if array['kind'] == 'btrfs' else 0):
+        if array['mount']:
+            break
+        ctx.sleep(30)
+        array = find(array['id'], ctx.run, ctx.sys_block) or array
     runs = undo.get('runs', 0) + 1
     if runs > HOLD_RUNS:
         ctx.clear()
@@ -569,7 +578,7 @@ def finish(journal, ctx):
     if array is None or array['kind'] != 'btrfs' or not array['mount']:
         return {
             'state': 'failed',
-            'message': 'The pool is not open, so the copy onto the new drive cannot be finished now. Restart the server once more.',
+            'message': 'The pool is not open, so the copy onto the new drive cannot be finished now. Press "Try again" on the Drives page; if the pool still does not open, see RECOVERY.md, "A drive of a Btrfs pool failed".',
             'advice': None,
         }
     return finish_btrfs(array, undo.get('member'), ctx)
