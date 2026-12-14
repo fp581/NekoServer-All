@@ -624,7 +624,9 @@ class AddRunTests(unittest.TestCase):
         report.parent.mkdir(parents=True)
         old = {'status': 'success', 'reason': None}
         report.write_text(
-            json.dumps({'item': 'media_music', 'status': 'fail', 'finished_at': 1000.0, 'before': {'gateway_tailnet': old}})
+            json.dumps(
+                {'item': 'media_music', 'status': 'fail', 'finished_at': 1000.0, 'before': {'gateway_tailnet': old}}
+            )
         )
 
         def setup(project, settings, account, log_file, profile):
