@@ -670,7 +670,7 @@ fn left_by_package_tools(printed: &str) -> Vec<String> {
     }
     let mut left = vec![];
     left.extend((!choose.is_empty()).then(|| format!("Held back by apt, as installing them takes another package away: {}. Install them yourself when you are there (sudo apt full-upgrade shows what it takes away first)", choose.join(", "))));
-    left.extend((!skipped.is_empty()).then(|| format!("Not installed by dnf, as they conflict with another package or one they need is missing: {}. Install them yourself when you are there (sudo dnf upgrade --allowerasing shows what it takes away first)", skipped.join(", "))));
+    left.extend((!skipped.is_empty()).then(|| format!("Not installed by dnf, as a version lock holds them, they conflict with another package or one they need is missing: {}. If you did not lock them, install them yourself when you are there (sudo dnf upgrade --allowerasing shows what it takes away first)", skipped.join(", "))));
     left
 }
 
@@ -1842,6 +1842,13 @@ mod tests {
         // dnf's skipped packages, below its hint line.
         let dnf = "Upgrading:\n kernel x86_64 6.11 updates 1 M\nSkipping packages with conflicts:\n(add '--best --allowerasing' to command line to force their upgrade):\n ffmpeg-libs  x86_64  7.0-1  rpmfusion-free  9 M\nSkipping packages with broken dependencies:\n akmod-nvidia x86_64 565-1 rpmfusion-nonfree 40 k\n\nTransaction Summary\n";
         assert_eq!(dnf_skipped(dnf), ["ffmpeg-libs", "akmod-nvidia"]);
+        // A package the owner locked is skipped too: the advice is for one not locked.
+        let left = left_by_package_tools(dnf);
+        assert!(left[0].contains("a version lock holds them"), "{left:?}");
+        assert!(
+            left[0].contains("If you did not lock them, install them"),
+            "{left:?}"
+        );
         assert!(dnf_skipped("Upgrading:\n kernel x86_64 6.11 updates 1 M\n").is_empty());
     }
 
