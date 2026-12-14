@@ -195,14 +195,17 @@ pub(crate) fn forget_all_but(data: &Path, pending: &mut Value, names: &[String])
     }
     Ok(())
 }
-/// After `sig` was installed: it and every version found before it are done with.
+/// After `sig` was installed: the app runs its version, and it and every version found
+/// before it are done with.
 pub(crate) fn installed(data: &Path, app: &str, sig: &str) -> Result<()> {
     let _held = hold(data)?;
     let mut found = pending(data);
     let list: Vec<Value> = found["apps"][app].as_array().cloned().unwrap_or_default();
-    let at = list
-        .iter()
-        .find(|c| c["sig"] == sig)
+    let this = list.iter().find(|c| c["sig"] == sig);
+    if let Some(version) = this.and_then(|c| c["version"].as_str()) {
+        note_installed(&mut found, app, version, common::now());
+    }
+    let at = this
         .and_then(|c| c["first_seen"].as_f64())
         .unwrap_or(f64::MAX);
     let (done, left): (Vec<Value>, Vec<Value>) = list
@@ -782,6 +785,8 @@ mod tests {
         assert!(!candidate_folder(&data, "immich", "aaaa").exists());
         assert!(candidate_folder(&data, "immich", "cccc").exists());
         assert!(approved(&data)["apps"]["immich"].is_null());
+        // The Updates page shows the version installed at once, not at the next check.
+        assert_eq!(for_dashboard(&data, 7, NOW)["apps"][0]["installed"], "bbbb");
         // A new build every day (most images): the one waiting longest is kept until it
         // has settled, so an update night always finds one (keeping only the newest few,
         // all younger than the settling days, would never install anything).
