@@ -285,6 +285,13 @@ class SwitchTests(unittest.TestCase):
         photos = explanations.EXTRA_BY_ID['media_photos']
         self.assertFalse(add_apps.switched_on(config, photos))
         self.assertTrue(add_apps.switched_on(add_apps.switch_on(config, 'media_photos'), photos))
+        # A 1.x server that left Navidrome off media.services has no Music, whatever the
+        # group says: the page offers Add, and the add puts Navidrome on the list.
+        config = shipped()
+        config['media']['services'].remove('navidrome')
+        music = explanations.EXTRA_BY_ID['media_music']
+        self.assertFalse(add_apps.switched_on(config, music))
+        self.assertTrue(add_apps.switched_on(add_apps.switch_on(config, 'media_music'), music))
         # Finding and downloading switches its card on too.
         config = shipped()
         config['media_apps'] = {'music': False}

@@ -104,6 +104,11 @@ def switched_on(config, extra):
         return download_vpn.setting(config)
     if extra['id'] == 'media_photos':
         return immich_wanted(config)
+    # Setup sets up only the media apps on the settings' own list, when they have one
+    # (media.services, as a 1.x server may have left an app off it).
+    services = config.get('media', {}).get('services')
+    if extra.get('group') and isinstance(services, list) and not set(item_apps(extra)) <= set(services):
+        return False
     return explanations.extra_state(config, extra, server=True) is True
 
 
