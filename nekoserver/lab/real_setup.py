@@ -260,8 +260,14 @@ def monthly_check():
         except (OSError, TypeError, ValueError) as exc:
             said = exc
         check(said == 'pass', f"{app}'s restore test passed", said)
-    running = running_containers()
-    down = [app for app in apps if not any(name.startswith(f'neko-{app}-') for name in running)]
+    # By Compose project: Immich's containers have names of their own (immich_server).
+    projects = subprocess.run(
+        ['docker', 'ps', '--format', '{{.Label "com.docker.compose.project"}}'],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.split()
+    down = [app for app in apps if f'neko-{app}' not in projects]
     check(not down, 'every app runs again afterwards', down)
     print('\nAll passed.' if not FAILED else '\nFailed: ' + '; '.join(FAILED))
     return 1 if FAILED else 0
