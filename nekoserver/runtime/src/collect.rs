@@ -1558,8 +1558,9 @@ fn restore_tests(cfg: &Value, key: &str) -> Value {
     };
     json!(tests)
 }
-/// The backup's timer as the dashboard shows it, with whether systemd could be asked
-/// (`known`): a slow systemd says nothing about the schedule.
+/// A timer as the dashboard shows it, with whether systemd could be asked (`known`): a
+/// slow systemd says nothing about the schedule, and its timer file then tells whether it
+/// is set up.
 pub(crate) fn timer_of(unit: &str) -> Value {
     let (code, s) = probe(
         &[
@@ -1579,8 +1580,18 @@ pub(crate) fn timer_of(unit: &str) -> Value {
         .filter(|s| !s.is_empty())
         .map(|s| chars(s, 80));
     let at = next.as_deref().and_then(utc_seconds);
-    json!({"installed":code==0&&fields.get("LoadState")==Some(&"loaded"),"active":fields.get("ActiveState")==Some(&"active"),"next_run":next,"next_run_at":at,
-        "known":code==0&&fields.contains_key("LoadState")})
+    let known = code == 0 && fields.contains_key("LoadState");
+    let installed = if known {
+        fields.get("LoadState") == Some(&"loaded")
+    } else {
+        timer_installed_at(unit).is_some()
+    };
+    json!({"installed":installed,"active":fields.get("ActiveState")==Some(&"active"),"next_run":next,"next_run_at":at,
+        "known":known})
+}
+/// Whether a check-in's timer runs: on, or not known to be off (timer_of).
+fn timer_on(timer: &Value) -> bool {
+    timer["active"] != false || timer["known"] == false
 }
 /// The time systemd prints ("Sun 2026-11-01 03:00:00 UTC"; programs run with TZ=UTC, see
 /// common::command) as seconds since 1970, so the page can show it in the household's own
@@ -2016,7 +2027,7 @@ fn upgrade_unit(saved: &Value) -> String {
         "nekoserver-upgrade".to_string()
     }
 }
-/// When this backup's schedule was set up (its timer file was written), if it was.
+/// When this schedule was set up (its timer file was written), if it was.
 fn timer_installed_at(unit: &str) -> Option<f64> {
     let modified = fs::metadata(format!("/etc/systemd/system/{unit}.timer"))
         .ok()?
@@ -2315,22 +2326,9 @@ fn heartbeat(cfg: &Value, now: f64) -> Value {
         64000,
     );
     let attempt = heartbeat_attempt(&row, now);
-    let (code, text) = probe(
-        &[
-            "systemctl",
-            "show",
-            "nekoserver-heartbeat.timer",
-            "--property=LoadState,ActiveState,NextElapseUSecRealtime",
-        ],
-        8,
-    );
-    let fields = text
-        .lines()
-        .filter_map(|s| s.split_once('='))
-        .collect::<std::collections::BTreeMap<_, _>>();
-    let installed = code == 0 && fields.get("LoadState") == Some(&"loaded");
+    let timer = timer_of("nekoserver-heartbeat");
     // A timer switched off by choice ("wanted": false) is not a missed check-in.
-    let running = installed && fields.get("ActiveState") == Some(&"active");
+    let running = timer["installed"] == true && timer_on(&timer);
     let interval = cfg["heartbeat"]["interval_seconds"]
         .as_u64()
         .filter(|v| (60..=3600).contains(v))
@@ -2344,7 +2342,7 @@ fn heartbeat(cfg: &Value, now: f64) -> Value {
     } else {
         "unknown"
     };
-    json!({"status":state,"timer":{"installed":installed,"active":fields.get("ActiveState")==Some(&"active"),"next_run":fields.get("NextElapseUSecRealtime").filter(|s|!s.is_empty()).map(|s|chars(s,80))},"last_attempt":attempt,"last_success":common::shown_time(&row["last_success"],now),"provider_notifications_verified":false})
+    json!({"status":state,"timer":timer,"last_attempt":attempt,"last_success":common::shown_time(&row["last_success"],now),"provider_notifications_verified":false})
 }
 
 /// The latest app checks (media-health), with how current they are: "current",
@@ -3435,7 +3433,7 @@ fn setup_alerts(out: &mut Alerts, s: &Value) {
 fn delivery_alerts(out: &mut Alerts, s: &Value) {
     // A check-in switched off by choice keeps its last result in /run until a restart
     // (its timer stopped, _schedules.switched_off): that result raises nothing now.
-    let on = |k: &str| s[k]["timer"]["active"] != false;
+    let on = |k: &str| timer_on(&s[k]["timer"]);
     // Alerts that fail to reach anyone are still said on the page.
     // The alert server not reached at all (the internet down for a day, say) is told
     // apart: running setup then could only fail its downloads too.
@@ -4123,20 +4121,7 @@ fn notification_status(now: f64) -> Value {
         &common::unit_folder(Path::new("/run/nekoserver-notifications")).join("delivery.json"),
         64000,
     );
-    let (code, output) = probe(
-        &[
-            "systemctl",
-            "show",
-            "nekoserver-notifications.timer",
-            "--property=LoadState,ActiveState,NextElapseUSecRealtime",
-        ],
-        8,
-    );
-    let fields = output
-        .lines()
-        .filter_map(|line| line.split_once('='))
-        .collect::<std::collections::BTreeMap<_, _>>();
-    let timer = json!({"installed":code==0&&fields.get("LoadState")==Some(&"loaded"),"active":fields.get("ActiveState")==Some(&"active"),"next_run":fields.get("NextElapseUSecRealtime").filter(|s|!s.is_empty()).map(|s|chars(s,80))});
+    let timer = timer_of("nekoserver-notifications");
     let mut status = if saved["format"] == "neko-delivery-v1"
         && ["pass", "fail", "unknown"].contains(&text(&saved["status"]))
     {
@@ -4144,7 +4129,11 @@ fn notification_status(now: f64) -> Value {
     } else {
         "unknown"
     };
-    if delivery_late(timer["active"] == true, saved["generated_at"].as_f64(), now) {
+    if delivery_late(
+        timer["installed"] == true && timer_on(&timer),
+        saved["generated_at"].as_f64(),
+        now,
+    ) {
         status = "stale";
     }
     // Why the last alerts were not sent (notify.rs why_not_sent), when they were not.
@@ -6046,6 +6035,17 @@ mod os_tests {
                 &json!({"notifications":{"status":"fail","timer":off},"heartbeat":{"status":"fail","timer":off}})
             ),
             json!([])
+        );
+        // systemd too busy to answer (timer_of): not known to be off, the warnings stay.
+        let busy = json!({"active": false, "installed": true, "known": false});
+        assert_eq!(
+            alerts(
+                &json!({"notifications":{"status":"fail","timer":busy},"heartbeat":{"status":"fail","timer":busy}})
+            )
+            .as_array()
+            .unwrap()
+            .len(),
+            2
         );
     }
     /// An expiry already past while Tailscale still says "Running" is a server signed out,

@@ -2616,7 +2616,7 @@ function backupCard(job, fresh) {
   if (job.blocked) {
     card.append(el('p', 'reason', text(job.blocked)));
   }
-  if (timer.installed && !timer.active && job.status !== 'disabled') {
+  if (timer.installed && timer.known !== false && !timer.active && job.status !== 'disabled') {
     card.append(el('p', 'reason', 'The schedule is turned off.'));
   }
   if (job.reason) {
@@ -7313,14 +7313,14 @@ function monitorMessage(v) {
   return firstOf(
     [
       [!timer.installed, 'Not set up. This is optional.'],
-      [!timer.active, 'Its schedule is off.']
+      [!timer.active && timer.known !== false, 'Its schedule is off.']
     ],
     MONITOR_RESULTS[v.status] || 'Set up; waiting for its first result.'
   );
 }
 /* The badge of a check-in service: its last result, but "Not set up" or "Off" once its
  * timer is gone or stopped (switched off in setup: a result left from before says
- * nothing now). */
+ * nothing now). A timer systemd was too busy to tell about is not known to be off. */
 function monitorBadge(v, old) {
   const timer = object(v.timer);
   if (old) {
@@ -7329,7 +7329,7 @@ function monitorBadge(v, old) {
   if (!timer.installed) {
     return ['neutral', 'Not set up'];
   }
-  return timer.active ? [v.status] : ['neutral', 'Off'];
+  return timer.active || timer.known === false ? [v.status] : ['neutral', 'Off'];
 }
 function monitorCard(title, value, guide, old) {
   const card = el('article', 'card'),
