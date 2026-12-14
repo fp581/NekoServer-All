@@ -84,6 +84,8 @@ class ScheduleTests(unittest.TestCase):
         self.assertIn('Environment=ZYPP_LOCK_TIMEOUT=600\n', unit)
         check = maintenance.definitions(config(), BIN, GUARD)['nekoserver-system-check.service']
         self.assertIn('Environment=ZYPP_LOCK_TIMEOUT=300\n', check)
+        # The look a start catches up on waits for the network, or dnf cannot answer.
+        self.assertIn('After=network-online.target\nWants=network-online.target\n', check)
         # The System tab looks again after the restart that finished the updates, and the
         # job asks it to look when no restart follows.
         self.assertIn('OnBootSec=10min\n', maintenance.definitions(config(), BIN, GUARD)[maintenance.SYSTEM_TIMER])
