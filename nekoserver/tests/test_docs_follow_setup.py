@@ -198,6 +198,15 @@ class AfterALostDriveTests(unittest.TestCase):
         self.assertIn('Films and shows are not backed up', new_hdd)
         self.assertIn('*Dashboard* → *Libraries* → *Scan All Libraries*', new_hdd)
 
+    def test_a_failed_mirror_drive_is_replaced_from_the_drives_page_first(self):
+        page = (ROOT / 'dashboard/app.js').read_text()
+        for button in ('Add the replacement drive', 'Use this one'):
+            self.assertIn(f"'{button}'", page)
+        for row in ('A drive of a RAID array failed', 'A drive of a Btrfs pool failed'):
+            said = doc('RECOVERY.md').split(row)[1].split(chr(10))[0]
+            self.assertLess(said.index('**Add the replacement drive**'), said.index('Without the dashboard'))
+        self.assertIn('**Add the replacement drive**', doc('STORAGE.md'))
+
 
 class FirstReadTests(unittest.TestCase):
     """What a first-time reader of the README is told matches what setup and install.sh do."""
