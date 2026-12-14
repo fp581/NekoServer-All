@@ -5360,8 +5360,7 @@ pub fn preservation(a: &Args) -> Result<()> {
         "archive"
     };
     let _recovery = recorded(a, name, coordinate_data(&cfg, &data))?;
-    let lock = common::lock(Path::new("/run/nekoserver-photo-preservation.lock"));
-    let _lock = recorded(a, name, lock)?;
+    let _lock = common::lock(Path::new("/run/nekoserver-photo-preservation.lock"))?;
     // Immich left stopped by a weekly run that was cut off is started again first; it
     // needs only the SSD, so a HDD still missing fails the run after that, not before.
     // One that does not start is the report's reason.
@@ -6167,9 +6166,6 @@ struct CloudPart {
     problem: Option<String>,
     database: Option<String>,
 }
-/// Nextcloud's files and database copy to the USB drive: the files first, with
-/// Nextcloud running, then (weekly) the last pass and the database copy with Nextcloud
-/// paused (paused_cloud), then the newest database copy onto the drive.
 /// The longest the last pass over Nextcloud's files may take with Nextcloud paused. A
 /// drive or a NAS folder (mounted "hard") that stops answering would otherwise keep
 /// Nextcloud stopped and the backups' shared lock held until the PC restarts.
@@ -6189,6 +6185,9 @@ fn unless_done_within(
     });
     done
 }
+/// Nextcloud's files and database copy to the USB drive: the files first, with
+/// Nextcloud running, then (weekly) the last pass and the database copy with Nextcloud
+/// paused (paused_cloud), then the newest database copy onto the drive.
 fn cloud_to_usb(run: &UsbRun, cloud: &Path) -> Result<CloudPart> {
     if !cloud.is_dir() {
         println!("Nextcloud: {CLOUD_MISSING}; this backup is incomplete");
@@ -11324,8 +11323,9 @@ mod tests {
         let run = body(include_str!("backup.rs"), "pub fn preservation(");
         let start = run.find("execute_with(").unwrap();
         assert!(!run[..start].contains("guard(&cfg"), "{run}");
-        // Its lock and the start of an Immich a cut-off run left stopped are recorded too.
-        assert_eq!(run[..start].matches("recorded(a, name, ").count(), 3);
+        // The shared lock and the start of an Immich a cut-off run left stopped are
+        // recorded too.
+        assert_eq!(run[..start].matches("recorded(a, name, ").count(), 2);
         assert!(!run.contains("resume_immich(&IMMICH_DOCKER, Path::new(IMMICH.journal()))?"));
     }
     /// An Extra drive that is away (films on d3, unplugged) stops only the jobs that read
