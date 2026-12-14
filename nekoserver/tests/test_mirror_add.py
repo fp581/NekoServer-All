@@ -523,7 +523,7 @@ class Btrfs(unittest.TestCase):
     def test_a_rebuild_waits_for_its_pool_to_open_at_the_start(self):
         """The drive-return service opens a pool that misses a drive only after its ordinary
         mount has failed, often after the finish has started: the finish waits for it, then
-        balances, and the start is not counted as one the pool was not open in."""
+        balances."""
         opens = [(1, ''), (1, ''), (0, '/mnt/nekoserver-media\n')]
         stand = Stand('/nonexistent', self.dev, answers=self.answers(**shows(HEALED), findmnt=opens))
         cut = {'phase': 'rebuild', 'request': POOL, 'undo': {'array': f'btrfs-{UUID}', 'member': 'ata-NEW_S9'}}
