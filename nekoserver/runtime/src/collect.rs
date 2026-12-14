@@ -4568,10 +4568,11 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
         None if add_at_work(&report, active) => f64::INFINITY,
         None => ran_until,
     };
-    let failed_by = if setup_ran.is_none_or(|ran| ran <= finished) {
-        report["failed_by"].take()
-    } else {
+    let setup_since = setup_ran.is_some_and(|ran| ran > finished);
+    let failed_by = if setup_since {
         Value::Null
+    } else {
+        report["failed_by"].take()
     };
     let last = last_add(report, setup_ran, ran_until, &states, active);
     let items = cfg["add_apps"]["items"]
@@ -4602,9 +4603,16 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
         })
         .collect::<Vec<_>>();
     let mut job = add_job(data, setup_ran, ran_until, &states, active);
-    // A failed add that a setup run since has put right (last_add finds none of its steps
-    // open) has no box either: its card says Installed.
-    if last.is_none() && matches!(job["status"].as_str(), Some("fail" | "needs_you")) {
+    // The box tells how the add ended only while its card still shows that end. A setup run
+    // since then (at the server, the update night) decides the card: an add that ended well
+    // or was refused has no box after it, and a failed one none once that run put it right
+    // (last_add finds none of its steps open).
+    let ended_shown = match job["status"].as_str() {
+        Some("pass" | "refused") => !setup_since,
+        Some("fail" | "needs_you") => last.is_some(),
+        _ => true,
+    };
+    if !ended_shown {
         job = Value::Null;
     }
     json!({"items": items, "remove": cfg["add_apps"]["remove"], "last": last.map(|(id, ..)| id),
@@ -5075,6 +5083,18 @@ mod add_apps_tests {
         fs::write(data.join("reports/jobs/add.json"), refused.to_string()).unwrap();
         assert_eq!(shown(0)["state"], "unfinished");
         assert_eq!(shown(0)["reason"], "Home addresses: it failed");
+        let job = || add_apps(&cfg, Some(&data), &|_| false)["job"].clone();
+        assert_eq!(job()["status"], "refused");
+        // A setup run since a refused add, or since one that ended well, decides the card:
+        // the box that said how the add ended is gone.
+        let mut since = refused.clone();
+        since["finished_at"] = json!(setup_ran - 60.0);
+        fs::write(data.join("reports/jobs/add.json"), since.to_string()).unwrap();
+        assert!(job().is_null());
+        report("media_music", "pass", setup_ran + 9.0);
+        assert_eq!(job()["status"], "pass");
+        report("media_music", "pass", setup_ran - 60.0);
+        assert!(job().is_null());
         // Without an add: an app whose step failed after its Compose file was written.
         fs::remove_file(data.join("reports/jobs/add.json")).unwrap();
         fs::write(
