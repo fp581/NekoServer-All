@@ -5354,67 +5354,66 @@ pub fn preservation(a: &Args) -> Result<()> {
     guard_data(&cfg, &data)?;
     // The recovery lock first: the monthly run holds it while it checks the archive
     // (and then waits for this lock), so taking them the other way round could deadlock.
-    let _recovery = coordinate_data(&cfg, &data)?;
-    let _lock = common::lock(Path::new("/run/nekoserver-photo-preservation.lock"))?;
+    let name = if a.flag("db-backup") {
+        "database"
+    } else {
+        "archive"
+    };
+    let _recovery = recorded(a, name, coordinate_data(&cfg, &data))?;
+    let lock = common::lock(Path::new("/run/nekoserver-photo-preservation.lock"));
+    let _lock = recorded(a, name, lock)?;
     // Immich left stopped by a weekly run that was cut off is started again first; it
     // needs only the SSD, so a HDD still missing fails the run after that, not before.
-    resume_immich(&IMMICH_DOCKER, Path::new(IMMICH.journal()))?;
-    execute_with(
-        Some(&data),
-        if a.flag("db-backup") {
-            "database"
-        } else {
-            "archive"
-        },
-        &cfg,
-        || {
-            guard(&cfg, &data, &media)?;
-            // A drive that drops out mid-run stops the run (see common::expect_drive).
-            let _drives = (common::expect_drive(&media)?, common::expect_drive(&data)?);
-            let archive_dir = common::relative(&a.value("archive-dir", "photos/archive"))?;
-            let archive = media.join(archive_dir);
-            let min_age = a.number("min-age", 600)?;
-            let keep = a.number("db-keep", 4)?;
-            // Where setup put Immich's photos (the SSD or the media drive, "locations").
-            let library = common::photo_library(&common::json(&cfg, 64000))?;
-            // Every copy is compared by checksum only in the monthly run (monthly_archive_check).
-            if !a.flag("db-backup") {
-                return archive_step(&data, &library, &archive, min_age, Check::Quick)
-                    .map(listed_outcome);
-            }
-            // An update cut off while it installed (or rolled back) may have left
-            // Immich's database half-migrated: not saved as the newest copy, and Immich
-            // not paused (its way back starts it). The photos are copied anyway: they
-            // are never rolled back.
-            if let Err(e) = no_unfinished_update() {
-                archive_step(&data, &library, &archive, min_age, Check::Quick)?;
-                return Err(e);
-            }
-            let (archived, dumped) = paused_backup(
-                &IMMICH_DOCKER,
-                Path::new(IMMICH.journal()),
-                &data,
-                &library,
-                &archive,
-                min_age,
-                || {
-                    guard(&cfg, &data, &media)?;
-                    database(
-                        &data.join("compose/immich/compose.yaml"),
-                        &data.join("compose/immich/.env"),
-                        &data.join("backups/immich-database"),
-                        true,
-                    )
-                },
-            );
-            let saved = dumped.and_then(|created| {
-                let created = created.ok_or_else(|| Error::new("Database dump missing"))?;
+    // One that does not start is the report's reason.
+    let resumed = resume_immich(&IMMICH_DOCKER, Path::new(IMMICH.journal()));
+    recorded(a, name, resumed)?;
+    execute_with(Some(&data), name, &cfg, || {
+        guard(&cfg, &data, &media)?;
+        // A drive that drops out mid-run stops the run (see common::expect_drive).
+        let _drives = (common::expect_drive(&media)?, common::expect_drive(&data)?);
+        let archive_dir = common::relative(&a.value("archive-dir", "photos/archive"))?;
+        let archive = media.join(archive_dir);
+        let min_age = a.number("min-age", 600)?;
+        let keep = a.number("db-keep", 4)?;
+        // Where setup put Immich's photos (the SSD or the media drive, "locations").
+        let library = common::photo_library(&common::json(&cfg, 64000))?;
+        // Every copy is compared by checksum only in the monthly run (monthly_archive_check).
+        if !a.flag("db-backup") {
+            return archive_step(&data, &library, &archive, min_age, Check::Quick)
+                .map(listed_outcome);
+        }
+        // An update cut off while it installed (or rolled back) may have left
+        // Immich's database half-migrated: not saved as the newest copy, and Immich
+        // not paused (its way back starts it). The photos are copied anyway: they
+        // are never rolled back.
+        if let Err(e) = no_unfinished_update() {
+            archive_step(&data, &library, &archive, min_age, Check::Quick)?;
+            return Err(e);
+        }
+        let (archived, dumped) = paused_backup(
+            &IMMICH_DOCKER,
+            Path::new(IMMICH.journal()),
+            &data,
+            &library,
+            &archive,
+            min_age,
+            || {
                 guard(&cfg, &data, &media)?;
-                keep_dump(&data, &media, &created, keep)
-            });
-            both_steps(archived, saved).map(listed_outcome)
-        },
-    )
+                database(
+                    &data.join("compose/immich/compose.yaml"),
+                    &data.join("compose/immich/.env"),
+                    &data.join("backups/immich-database"),
+                    true,
+                )
+            },
+        );
+        let saved = dumped.and_then(|created| {
+            let created = created.ok_or_else(|| Error::new("Database dump missing"))?;
+            guard(&cfg, &data, &media)?;
+            keep_dump(&data, &media, &created, keep)
+        });
+        both_steps(archived, saved).map(listed_outcome)
+    })
 }
 /// The problems said together ("; "), or None when there are none.
 fn joined(problems: impl Iterator<Item = String>) -> Option<String> {
@@ -11228,6 +11227,9 @@ mod tests {
         let run = body(include_str!("backup.rs"), "pub fn preservation(");
         let start = run.find("execute_with(").unwrap();
         assert!(!run[..start].contains("guard(&cfg"), "{run}");
+        // Its lock and the start of an Immich a cut-off run left stopped are recorded too.
+        assert_eq!(run[..start].matches("recorded(a, name, ").count(), 3);
+        assert!(!run.contains("resume_immich(&IMMICH_DOCKER, Path::new(IMMICH.journal()))?"));
     }
     /// An Extra drive that is away (films on d3, unplugged) stops only the jobs that read
     /// it: the photo copies, the settings backup and the weekly USB copy go on.
