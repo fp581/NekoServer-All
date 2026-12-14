@@ -49,6 +49,29 @@ The last round of bug hunting by reading the code (round 18), and what running t
 #### Found by the review of round 18's own changes
 - A failed monthly check's reason says what it left out of its snapshot last, after the apps that did not come back: the reason is cut at 300 characters, and those apps matter more.
 
+### Found by running the release on test machines (round 19)
+
+#### Monthly check
+- **The monthly check waits for a media app still starting before it judges the connections between the apps**, so a slow server no longer fails it on a Jellyfin that answers "busy" for a few seconds more.
+- A retry night the server was off for is caught up at the next start, and the Backups page shows the retry night as the monthly check's next run.
+- A refused restart during a monthly check names the monthly check and says NekoServer finishes it on its own; each app that failed is named once in the check's note.
+
+#### Upgrades and the settings backup
+- **The first settings backup after an upgrade no longer fails with "Host inventory changed"**: Python's compiled files are left out of it.
+- **A server short of memory builds the runtime the lighter way**, and a build Linux stopped for lack of memory says so as its last line.
+- The lab upgrade script runs from a fresh checkout without my-config.json.
+- While a job has stopped them, the streaming sync is skipped instead of failing, and Samba stopped by the settings backup raises no alert.
+
+#### Updates page, system check and their words
+- **The Updates page shows the new version as installed as soon as an app update goes in.**
+- The start-up system check waits for the network, and hints at dnf's plugins only when they are really missing.
+- An app update that was undone as designed no longer leaves its service failed; the reason names qBittorrent as the page does, and advises a longer wait only for an app whose container kept running.
+- The system updates' log lists the packages set up (apt and pacman); dnf's skipped packages and a broken package source are worded plainly, with how to switch the source off; the upgrade log is readable by root only.
+
+#### Add apps and documents
+- When a new app's login could not be verified, Add apps says no app address is added and the ones made before stay as they were.
+- RECOVERY.md and STORAGE.md send a failed mirror drive to the Drives page's button first; FAMILY-NEST.md says what removing a slot or pairing again leaves of a family's backups.
+
 ## v2.0.0-rc.11
 
 Three more rounds of bug hunting through the code (rounds 15 to 17): about 100 more real problems fixed, each with a test and checked again by a second review, and each round's own changes reviewed for side effects. The rules for what waits while another job is at work or was left unfinished are now one table. Immich, Nextcloud and Navidrome are installed for real on every change, with a backup restored to prove it. No new features.
