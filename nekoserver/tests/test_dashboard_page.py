@@ -1916,8 +1916,10 @@ class MonitorCardTests(unittest.TestCase):
         gone = {'status': 'pass', 'timer': {'installed': False, 'active': False}}
         off = {'status': 'fail', 'timer': {'installed': True, 'active': False}}  # setup: wanted false
         on = {'status': 'fail', 'timer': {'installed': True, 'active': True}}
-        said = page(('monitorBadge', gone), ('monitorBadge', off), ('monitorBadge', on))
-        self.assertEqual(said, [['neutral', 'Not set up'], ['neutral', 'Off'], ['fail']])
+        # systemd too busy to answer (collect.rs timer_of): not known to be off.
+        busy = {'status': 'pass', 'timer': {'installed': True, 'active': False, 'known': False}}
+        said = page(('monitorBadge', gone), ('monitorBadge', off), ('monitorBadge', on), ('monitorBadge', busy))
+        self.assertEqual(said, [['neutral', 'Not set up'], ['neutral', 'Off'], ['fail'], ['pass']])
 
 
 if __name__ == '__main__':
