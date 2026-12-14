@@ -3576,7 +3576,7 @@ fn startup_alerts(out: &mut Alerts, s: &Value) {
             );
         } else if stays_running(name)
             && unit["active"] == "inactive"
-            && !(settings_backup && ["smb.service", "smbd.service"].contains(&name))
+            && !(settings_backup && crate::host_snapshot::SAMBA_UNITS.contains(&name))
         {
             // Not failed, yet not running: Docker waiting for a drive that never
             // appeared, or a service someone stopped.
