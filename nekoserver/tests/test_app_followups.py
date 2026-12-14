@@ -3,6 +3,7 @@ connections to a removed app taken away, a changed qBittorrent password passed o
 download apps, and qBittorrent's automatic mode switched on only for Lidarr."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import contextlib
 import importlib.util
 import json
 import errno
@@ -496,10 +497,24 @@ class QbittorrentLoginPassedOnTests(unittest.TestCase):
         setup = load('account_setup_cli', 'account-setup.py')
         config = {'media': {'services': ['sonarr', 'qbittorrent']}}
         before = {'username': 'admin2', 'password': 'old-secret'}
-        run = mock.Mock(return_value=mock.Mock(returncode=0))
-        with mock.patch.object(setup.account_store, 'get', return_value=self.stored), mock.patch('builtins.print'):
+        held = []
+
+        @contextlib.contextmanager
+        def lock(config):
+            held.append(True)
+            yield
+            held.pop()
+
+        # It runs inside the lock that backups, app updates and drive jobs hold.
+        run = mock.Mock(side_effect=lambda *a, **k: mock.Mock(returncode=0 if held else 9))
+        with (
+            mock.patch.object(setup.account_store, 'get', return_value=self.stored),
+            mock.patch.object(setup, 'lock', lock),
+            mock.patch('builtins.print'),
+        ):
             self.assertTrue(setup.pass_on_qbittorrent('/c.json', config, ['qbittorrent'], before, run=run))
             self.assertIn('--pass-on-login', run.call_args.args[0])
+            run.side_effect = None
             run.reset_mock()
             same = {'username': 'admin2', 'password': 'new-secret'}
             self.assertTrue(setup.pass_on_qbittorrent('/c.json', config, ['qbittorrent'], same, run=run))
