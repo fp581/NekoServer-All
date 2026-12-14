@@ -200,8 +200,11 @@ pub fn resume_command(a: &Args) -> Result<()> {
     let job = backup::open_job(a, 64000)?;
     let report = job.data.join("reports/jobs/applications.json");
     // Nothing to finish (the usual case: right after a backup that ended well, and at
-    // every boot): no lock is waited for, so this never waits on another job.
-    if !backup::needs_resume(Path::new(*JOURNAL), &report) {
+    // every boot): no lock is waited for, so this never waits on another job. A
+    // Nextcloud left stopped (its note there) is something to finish, even after a run
+    // that ended.
+    let cloud_note = Path::new(backup::NEXTCLOUD.journal()).exists();
+    if !cloud_note && !backup::needs_resume(Path::new(*JOURNAL), &report) {
         return Ok(());
     }
     // Another resume may be at work (the one run as the cut-off job stopped): wait for
@@ -209,13 +212,13 @@ pub fn resume_command(a: &Args) -> Result<()> {
     // below (neko_common.RESUME_TIMEOUT).
     let _lock = common::lock_wait(Path::new(LOCK), std::time::Duration::from_secs(15 * 60))?;
     let _recovery_lock = backup::coordinate(&job.cfgpath, &job.data, &job.media)?;
-    // A run cut off while Nextcloud was paused for its nightly backup: Nextcloud is started
-    // again here too, under the same lock, as servers without the weekly USB copy have
-    // no Nextcloud resume service of their own.
+    // A run cut off while Nextcloud was paused for its nightly backup, or one that could
+    // not start it again: Nextcloud is started again here too, under the same lock. Every
+    // server with Nextcloud has this service, so its failed restarts name it.
     let cloud = backup::resume_cloud_held(&job.cfg);
     let apps = resume();
     common::first_error(apps, cloud)?;
-    backup::mark_interrupted(&report)
+    backup::mark_interrupted(&report, backup::INTERRUPTED)
 }
 /// Picture caches the apps fill again by themselves (Jellyfin's resized pictures, the
 /// covers Sonarr, Radarr and Lidarr download). A big library has hundreds of thousands

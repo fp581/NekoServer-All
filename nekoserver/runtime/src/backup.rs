@@ -3866,13 +3866,13 @@ pub(crate) fn backups_drive(c: &Value) -> String {
 pub fn needs_resume(journal: &Path, report: &Path) -> bool {
     journal.exists() || common::json(report, 64000)["status"] == "running"
 }
-pub fn mark_interrupted(report: &Path) -> Result<()> {
+pub fn mark_interrupted(report: &Path, why: &str) -> Result<()> {
     let mut row = common::json(report, 64000);
     if row["status"] == "running" {
         row["status"] = json!("fail");
         row["finished_at"] = json!(common::now());
         // Said on the dashboard: without it a cut-off run read as a failure with no cause.
-        row["reason"] = json!(INTERRUPTED);
+        row["reason"] = json!(why);
         common::atomic_json(report, &row)?;
     }
     Ok(())
@@ -5354,67 +5354,65 @@ pub fn preservation(a: &Args) -> Result<()> {
     guard_data(&cfg, &data)?;
     // The recovery lock first: the monthly run holds it while it checks the archive
     // (and then waits for this lock), so taking them the other way round could deadlock.
-    let _recovery = coordinate_data(&cfg, &data)?;
+    let name = if a.flag("db-backup") {
+        "database"
+    } else {
+        "archive"
+    };
+    let _recovery = recorded(a, name, coordinate_data(&cfg, &data))?;
     let _lock = common::lock(Path::new("/run/nekoserver-photo-preservation.lock"))?;
     // Immich left stopped by a weekly run that was cut off is started again first; it
     // needs only the SSD, so a HDD still missing fails the run after that, not before.
-    resume_immich(&IMMICH_DOCKER, Path::new(IMMICH.journal()))?;
-    execute_with(
-        Some(&data),
-        if a.flag("db-backup") {
-            "database"
-        } else {
-            "archive"
-        },
-        &cfg,
-        || {
-            guard(&cfg, &data, &media)?;
-            // A drive that drops out mid-run stops the run (see common::expect_drive).
-            let _drives = (common::expect_drive(&media)?, common::expect_drive(&data)?);
-            let archive_dir = common::relative(&a.value("archive-dir", "photos/archive"))?;
-            let archive = media.join(archive_dir);
-            let min_age = a.number("min-age", 600)?;
-            let keep = a.number("db-keep", 4)?;
-            // Where setup put Immich's photos (the SSD or the media drive, "locations").
-            let library = common::photo_library(&common::json(&cfg, 64000))?;
-            // Every copy is compared by checksum only in the monthly run (monthly_archive_check).
-            if !a.flag("db-backup") {
-                return archive_step(&data, &library, &archive, min_age, Check::Quick)
-                    .map(listed_outcome);
-            }
-            // An update cut off while it installed (or rolled back) may have left
-            // Immich's database half-migrated: not saved as the newest copy, and Immich
-            // not paused (its way back starts it). The photos are copied anyway: they
-            // are never rolled back.
-            if let Err(e) = no_unfinished_update() {
-                archive_step(&data, &library, &archive, min_age, Check::Quick)?;
-                return Err(e);
-            }
-            let (archived, dumped) = paused_backup(
-                &IMMICH_DOCKER,
-                Path::new(IMMICH.journal()),
-                &data,
-                &library,
-                &archive,
-                min_age,
-                || {
-                    guard(&cfg, &data, &media)?;
-                    database(
-                        &data.join("compose/immich/compose.yaml"),
-                        &data.join("compose/immich/.env"),
-                        &data.join("backups/immich-database"),
-                        true,
-                    )
-                },
-            );
-            let saved = dumped.and_then(|created| {
-                let created = created.ok_or_else(|| Error::new("Database dump missing"))?;
+    // One that does not start is the report's reason.
+    let resumed = resume_immich(&IMMICH_DOCKER, Path::new(IMMICH.journal()));
+    recorded(a, name, resumed)?;
+    execute_with(Some(&data), name, &cfg, || {
+        guard(&cfg, &data, &media)?;
+        // A drive that drops out mid-run stops the run (see common::expect_drive).
+        let _drives = (common::expect_drive(&media)?, common::expect_drive(&data)?);
+        let archive_dir = common::relative(&a.value("archive-dir", "photos/archive"))?;
+        let archive = media.join(archive_dir);
+        let min_age = a.number("min-age", 600)?;
+        let keep = a.number("db-keep", 4)?;
+        // Where setup put Immich's photos (the SSD or the media drive, "locations").
+        let library = common::photo_library(&common::json(&cfg, 64000))?;
+        // Every copy is compared by checksum only in the monthly run (monthly_archive_check).
+        if !a.flag("db-backup") {
+            return archive_step(&data, &library, &archive, min_age, Check::Quick)
+                .map(listed_outcome);
+        }
+        // An update cut off while it installed (or rolled back) may have left
+        // Immich's database half-migrated: not saved as the newest copy, and Immich
+        // not paused (its way back starts it). The photos are copied anyway: they
+        // are never rolled back.
+        if let Err(e) = no_unfinished_update() {
+            archive_step(&data, &library, &archive, min_age, Check::Quick)?;
+            return Err(e);
+        }
+        let (archived, dumped) = paused_backup(
+            &IMMICH_DOCKER,
+            Path::new(IMMICH.journal()),
+            &data,
+            &library,
+            &archive,
+            min_age,
+            || {
                 guard(&cfg, &data, &media)?;
-                keep_dump(&data, &media, &created, keep)
-            });
-            both_steps(archived, saved).map(listed_outcome)
-        },
-    )
+                database(
+                    &data.join("compose/immich/compose.yaml"),
+                    &data.join("compose/immich/.env"),
+                    &data.join("backups/immich-database"),
+                    true,
+                )
+            },
+        );
+        let saved = dumped.and_then(|created| {
+            let created = created.ok_or_else(|| Error::new("Database dump missing"))?;
+            guard(&cfg, &data, &media)?;
+            keep_dump(&data, &media, &created, keep)
+        });
+        both_steps(archived, saved).map(listed_outcome)
+    })
 }
 /// The problems said together ("; "), or None when there are none.
 fn joined(problems: impl Iterator<Item = String>) -> Option<String> {
@@ -5533,6 +5531,14 @@ fn paused_cloud(
             )
         }
     };
+    // An earlier pause's note that still cannot be settled: its containers are not
+    // paused over it (that would lose what it names), and the week says why.
+    if let Err(e) = resume_app(&NEXTCLOUD, ctl, journal) {
+        return (
+            Ok(None),
+            said(format!("it did not start again after an earlier pause, so no database copy was made this week ({e})")),
+        );
+    }
     let stopped = match pause_app(&NEXTCLOUD, ctl, journal) {
         Ok(stopped) => stopped,
         Err(e) => {
@@ -5593,8 +5599,14 @@ pub fn weekly(a: &Args) -> Result<()> {
     let data = common::mount_path(a.get("data")?)?;
     let media = common::mount_path(a.get("media-root")?)?;
     // Nextcloud left paused by a weekly copy that was cut off is started again first.
-    // Its database copy is made with Nextcloud paused, during the copy (paused_cloud).
-    let resumed = no_monthly_run(&cfg, &data, &media, || resume_in_docker(&NEXTCLOUD));
+    // One that does not start stops only its paused pass (paused_cloud says why), not
+    // the copy of the photos, the password list and the app settings.
+    let resumed = no_monthly_run(&cfg, &data, &media, || {
+        if let Err(e) = resume_in_docker(&NEXTCLOUD) {
+            println!("Nextcloud: {e}");
+        }
+        Ok(())
+    });
     match resumed {
         Ok(()) => usb_copy(a, Check::Quick, true),
         // Setup or the monthly run was working: no failure recorded, the copy runs next
@@ -5858,6 +5870,10 @@ impl UsbRun {
     /// system's) and of the filesystem saved.
     fn own_disk_of_the_saved_type(&self) -> Result<()> {
         let device = Path::new("/dev/disk/by-uuid").join(&self.uuid);
+        // A week caught up at the start of the computer waits for a drive still spinning up.
+        while !device.exists() && may_come_up(&self.dest, crate::collect::uptime()) {
+            std::thread::sleep(Duration::from_secs(5));
+        }
         if !device.exists() {
             return Err(Error::new(USB_MISSING));
         }
@@ -6150,6 +6166,25 @@ struct CloudPart {
     problem: Option<String>,
     database: Option<String>,
 }
+/// The longest the last pass over Nextcloud's files may take with Nextcloud paused. A
+/// drive or a NAS folder (mounted "hard") that stops answering would otherwise keep
+/// Nextcloud stopped and the backups' shared lock held until the PC restarts.
+const PAUSED_PASS_LIMIT: Duration = Duration::from_secs(3600);
+const PASS_HUNG: &str = "The last pass over Nextcloud's files, made with Nextcloud paused, did not end within an hour: the USB drive or the NAS folder stopped answering. Nextcloud was started again and this week's copy ended there; check the drive or the NAS, and the copy runs again next week";
+/// Runs `overrun` on a thread of its own if the returned guard is still held after
+/// `limit`, for a step that may wait for ever.
+fn unless_done_within(
+    limit: Duration,
+    overrun: impl FnOnce() + Send + 'static,
+) -> std::sync::mpsc::Sender<()> {
+    let (done, wait) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        if wait.recv_timeout(limit) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            overrun();
+        }
+    });
+    done
+}
 /// Nextcloud's files and database copy to the USB drive: the files first, with
 /// Nextcloud running, then (weekly) the last pass and the database copy with Nextcloud
 /// paused (paused_cloud), then the newest database copy onto the drive.
@@ -6177,6 +6212,14 @@ fn cloud_to_usb(run: &UsbRun, cloud: &Path) -> Result<CloudPart> {
             || pause_lock(cfg, data, media),
             || nextcloud_dump(cfg, data, media).map(drop),
             || {
+                let (report, hung) = (run.data.join("reports/jobs/external.json"), PASS_HUNG);
+                let _watch = unless_done_within(PAUSED_PASS_LIMIT, move || {
+                    println!("Nextcloud: {hung}");
+                    let _ = mark_interrupted(&report, hung);
+                    let _ = resume_in_docker(&NEXTCLOUD);
+                    // Ending the run ends its wait on the drive, and its locks go with it.
+                    std::process::exit(1);
+                });
                 run.still()?;
                 copy()
             },
@@ -6743,13 +6786,13 @@ mod tests {
             r#"{"job":"applications","status":"running","started_at":1}"#,
         )
         .unwrap();
-        mark_interrupted(&report).unwrap();
+        mark_interrupted(&report, INTERRUPTED).unwrap();
         let row: Value = serde_json::from_str(&fs::read_to_string(&report).unwrap()).unwrap();
         assert_eq!(row["status"], "fail");
         assert_eq!(row["reason"], INTERRUPTED);
         // A finished report is left as it is.
         fs::write(&report, r#"{"job":"applications","status":"pass"}"#).unwrap();
-        mark_interrupted(&report).unwrap();
+        mark_interrupted(&report, INTERRUPTED).unwrap();
         assert!(fs::read_to_string(&report).unwrap().contains("\"pass\""));
         let _ = fs::remove_dir_all(dir);
     }
@@ -10456,6 +10499,30 @@ mod tests {
         assert!(!journal.exists());
         let _ = fs::remove_dir_all(root);
     }
+    /// The paused pass's watch acts only on a pass still going at its limit, and the
+    /// weekly copy watches that pass (a NAS folder that stops answering).
+    #[test]
+    fn a_paused_pass_that_never_ends_is_ended_at_its_limit() {
+        let watch = |held: bool| {
+            let (said, heard) = std::sync::mpsc::channel();
+            let guard = unless_done_within(Duration::from_millis(50), move || {
+                said.send(()).unwrap();
+            });
+            if !held {
+                drop(guard);
+                return heard.recv_timeout(Duration::from_millis(300)).is_ok();
+            }
+            heard.recv_timeout(Duration::from_secs(20)).is_ok()
+        };
+        assert!(watch(true));
+        assert!(!watch(false));
+        let source = include_str!("backup.rs");
+        let copy = &source[source.find("fn cloud_to_usb(").unwrap()..];
+        let watched = copy.find("unless_done_within(PAUSED_PASS_LIMIT").unwrap();
+        assert!(copy.find("paused_cloud(").unwrap() < watched);
+        assert!(watched < copy.find("run.still()?;\n                copy()").unwrap());
+        assert!(PASS_HUNG.len() <= 300);
+    }
     #[test]
     fn nextcloud_is_started_again_whatever_the_paused_pass_meets() {
         let root = scratch("cloud-pause-fails");
@@ -10515,6 +10582,20 @@ mod tests {
         assert!(second.unwrap().is_none());
         assert!(problem.unwrap().contains("did not stop"));
         assert!(!journal.exists());
+        // An earlier pause's note that cannot be settled: nothing paused over it, no
+        // dump, said, and the note kept for the next try.
+        fs::write(&journal, b"{}").unwrap();
+        let fake = nextcloud_up();
+        let (second, problem) = paused_cloud(
+            &fake,
+            &journal,
+            || Ok(fs::File::create(root.join("lock"))?),
+            || panic!("no dump over an earlier pause"),
+            || panic!("no paused pass over an earlier pause"),
+        );
+        assert!(second.unwrap().is_none());
+        assert!(problem.unwrap().contains("after an earlier pause"));
+        assert!(fake.done.borrow().is_empty() && journal.exists());
         let _ = fs::remove_dir_all(root);
     }
     #[test]
@@ -10534,7 +10615,15 @@ mod tests {
         let units = include_str!("../../modules/photo_backup.py");
         assert!(units.contains("\"cloud-resume\")}\\nTimeoutStopSec"));
         assert!(units.contains("CLOUD_RESUME = 'nekoserver-nextcloud-resume'"));
-        assert_eq!(NEXTCLOUD.resume(), "nekoserver-nextcloud-resume.service");
+        // A failed restart names the nightly job's resume service, which every server
+        // with Nextcloud has (the weekly one only comes with a USB drive), and which
+        // starts Nextcloud from its note even after a run that ended.
+        assert_eq!(NEXTCLOUD.resume(), "nekoserver-app-resume.service");
+        let resume = include_str!("app_snapshot.rs");
+        let resume = &resume[resume.find("pub fn resume_command(").unwrap()..];
+        let skipped = resume.find("return Ok(());").unwrap();
+        assert!(resume[..skipped].contains("!cloud_note && !backup::needs_resume("));
+        assert!(resume.contains("backup::resume_cloud_held(&job.cfg)"));
     }
     #[test]
     fn setup_seals_a_password_list_before_the_first_monthly_snapshot() {
@@ -11172,6 +11261,12 @@ mod tests {
         };
         let guard = body("pub fn guard(");
         assert!(!guard.contains("sleep(") && !guard.contains("wait_for_late_drives("));
+        // The weekly USB drive is not a placed drive: its own check waits the same way.
+        let usb = &source[source.find("fn own_disk_of_the_saved_type(").unwrap()..];
+        let waits = usb
+            .find("may_come_up(&self.dest, crate::collect::uptime())")
+            .unwrap();
+        assert!(waits < usb.find("USB_MISSING").unwrap());
         for (job, check) in [
             ("pub fn open_job(", "guard("),
             ("pub fn coordinate(", "guard("),
@@ -11228,6 +11323,10 @@ mod tests {
         let run = body(include_str!("backup.rs"), "pub fn preservation(");
         let start = run.find("execute_with(").unwrap();
         assert!(!run[..start].contains("guard(&cfg"), "{run}");
+        // The shared lock and the start of an Immich a cut-off run left stopped are
+        // recorded too.
+        assert_eq!(run[..start].matches("recorded(a, name, ").count(), 2);
+        assert!(!run.contains("resume_immich(&IMMICH_DOCKER, Path::new(IMMICH.journal()))?"));
     }
     /// An Extra drive that is away (films on d3, unplugged) stops only the jobs that read
     /// it: the photo copies, the settings backup and the weekly USB copy go on.

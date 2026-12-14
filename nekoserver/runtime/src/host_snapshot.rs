@@ -88,7 +88,7 @@ pub fn resume_command(a: &Args) -> Result<()> {
     let _lock = common::lock_wait(Path::new(LOCK), std::time::Duration::from_secs(4 * 60))?;
     let _recovery = backup::coordinate(&job.cfgpath, &job.data, &job.media)?;
     resume()?;
-    backup::mark_interrupted(&report)
+    backup::mark_interrupted(&report, backup::INTERRUPTED)
 }
 fn probe_absent(args: &[&str]) -> Result<()> {
     let (code, found) = common::command(args, 15)?;

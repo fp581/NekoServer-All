@@ -294,7 +294,7 @@
     },
     "nextcloud": {
       "journal": "/etc/nekoserver-backups/nextcloud-resume.json",
-      "service": "nekoserver-nextcloud-resume.service"
+      "service": "nekoserver-app-resume.service"
     },
     "upgrade": {
       "journal": "/etc/nekoserver-backups/upgrade.json",
