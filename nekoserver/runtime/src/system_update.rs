@@ -515,8 +515,23 @@ pub fn run(a: &Args) -> Result<()> {
         let restart = tool_asks_restart
             || crate::system_check::restart_required(family)
             || crate::system_check::restart_package(&printed).is_some();
+        // The System tab looks again when no restart follows, so it no longer lists the
+        // updates just installed, and says when the restart is needed today. After a
+        // restart its timer looks once the computer is up.
+        let look_again = || {
+            let _ = common::probe(
+                &[
+                    "systemctl",
+                    "start",
+                    "--no-block",
+                    "nekoserver-system-check.service",
+                ],
+                30,
+            );
+        };
         let failed_step = step_failed(&printed);
         if let Some(line) = failed_step.as_ref().filter(|_| restart) {
+            look_again();
             return Err(Error::new(&format!("The updates were installed, but a step after them failed ({line}), so the computer was not restarted: a new kernel's boot files may not have been written, and it might not start again. Look at what the package tool said (a full /boot is the usual cause), put it right, then restart")));
         }
         common::stage("checking every app runs again");
@@ -571,18 +586,7 @@ pub fn run(a: &Args) -> Result<()> {
             }
         };
         if after != After::Restart {
-            // The System tab looks again now, so it no longer lists the updates just
-            // installed, and says when the restart is needed today. After a restart its
-            // timer looks once the computer is up.
-            let _ = common::probe(
-                &[
-                    "systemctl",
-                    "start",
-                    "--no-block",
-                    "nekoserver-system-check.service",
-                ],
-                30,
-            );
+            look_again();
         }
         stopped_part_way(stopped, restart, &missing)?;
         let mut left = left_over(&after, &scheduled, &missing);
@@ -1747,6 +1751,8 @@ mod tests {
             .unwrap();
         assert!(check < run.find("\"shutdown\",").unwrap());
         assert!(run.contains("left.extend(failed_step.map("));
+        // The System tab looks again then too, so it stops listing the updates installed.
+        assert!(run[check..].starts_with("failed_step.as_ref().filter(|_| restart) {\n            look_again();\n            return Err("));
     }
     #[test]
     fn apps_not_running_again_are_named() {
