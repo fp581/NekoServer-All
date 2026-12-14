@@ -5153,7 +5153,10 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
             });
         }
         // The monthly check installs nothing, so a failure never undid an update.
-        Err(failed_run(with_notes(&failure, &journal["notes"]), None, unwell).0)
+        Err(with_notes(
+            &failed_run(failure, None, unwell).0,
+            &journal["notes"],
+        ))
     });
     // The system's own updates, all within this Linux version (system_update.rs):
     // after the month's snapshot and restore test went well, while the night lasts,
@@ -6220,7 +6223,8 @@ fn night_outcome(done: &[String], failed: &[String]) -> Result<backup::Outcome> 
 }
 /// A failed monthly check's reason, followed by what its journal's `notes` say it left out
 /// (an app that was down, a USB drive not checked): a failed run's report keeps only its
-/// reason, so these would otherwise never reach the dashboard.
+/// reason, so these would otherwise never reach the dashboard. They come last, after what
+/// an app that did not come back said ("; then: "): a reason is cut at 300 characters.
 fn with_notes(failure: &Error, notes: &Value) -> Error {
     Error::new(
         &notes
@@ -6282,11 +6286,11 @@ fn finish_report(
         value["last_success"] = json!(now);
     } else {
         let (reason, undone) = failed_run(
-            with_notes(&Error::new(&cut_off_reason(cut_in, undoes)), notes),
+            Error::new(&cut_off_reason(cut_in, undoes)),
             cut_in,
             unwell.map(str::to_string),
         );
-        value["reason"] = json!(reason.to_string());
+        value["reason"] = json!(with_notes(&reason, notes).to_string());
         if undone && undoes {
             value["rolled_back"] = json!(true);
         }
@@ -10577,6 +10581,19 @@ pub(crate) mod tests {
             .to_string();
         assert!(
             reason.ends_with("; USB copy not checked: the drive would not mount"),
+            "{reason}"
+        );
+        // The notes come last, after what an app that did not come back said: a reason is
+        // cut at 300 characters, and they matter least.
+        fs::write(&report, r#"{"status":"running"}"#).unwrap();
+        let unwell = Some("Immich did not become healthy");
+        finish_report(&report, false, Some("snapshot"), unwell, false, &notes).unwrap();
+        let reason = load(&report).unwrap()["reason"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(
+            reason.ends_with("; then: Immich did not become healthy; USB copy not checked: the drive would not mount"),
             "{reason}"
         );
         fs::remove_file(&report).unwrap();
