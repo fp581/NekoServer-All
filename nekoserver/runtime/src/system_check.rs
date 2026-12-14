@@ -19,6 +19,7 @@ use std::{
     collections::{BTreeSet, HashMap, HashSet},
     path::Path,
     sync::LazyLock,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 const FORMAT: &str = "neko-system-check-v1";
@@ -490,11 +491,12 @@ const NOT_REQUIRED: &str = "not_required";
 const UNKNOWN: &str = "unknown";
 
 /// Where the restart check looks: the running kernel, the installed kernels' module
-/// folders and Debian's own flag.
+/// folders, Debian's own flag and when the computer started.
 struct Kernels<'a> {
     running: &'a str,
     modules: &'a Path,
     flag: &'a Path,
+    booted: SystemTime,
 }
 
 /// Whether the computer needs a restart now (an update installed earlier waits for one):
@@ -503,7 +505,9 @@ struct Kernels<'a> {
 ///
 /// The installed kernels are compared with the running one on Debian, which has no
 /// check of its own, and on Fedora and RHEL when dnf's check gives no answer: both keep
-/// the running kernel's modules when a newer kernel is installed.
+/// the running kernel's modules when a newer kernel is installed. A newer kernel set up
+/// before the computer last started is one the boot loader does not start (an older
+/// kernel is kept as the default, say), so a restart would not start it either.
 fn restart_needed(family: &str, call: Call, kernels: &Kernels) -> (&'static str, Vec<String>) {
     let (mut needed, mut unknown, mut partly) = (Vec::new(), Vec::new(), Vec::new());
     let check = restart_check(family);
@@ -530,7 +534,12 @@ fn restart_needed(family: &str, call: Call, kernels: &Kernels) -> (&'static str,
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
             .collect();
         kernels_answer = true;
-        if let Some(newer) = newer_kernel(running, &installed) {
+        let waiting = |newer: &String| {
+            std::fs::metadata(kernels.modules.join(newer))
+                .and_then(|folder| folder.modified())
+                .map_or(true, |set_up| set_up > kernels.booted)
+        };
+        if let Some(newer) = newer_kernel(running, &installed).filter(waiting) {
             needed.push(format!(
                 "a newer Linux kernel ({newer}) is installed and starts at the next restart"
             ));
@@ -545,7 +554,7 @@ fn restart_needed(family: &str, call: Call, kernels: &Kernels) -> (&'static str,
             Ok(false) => {}
             Err(why) if kernels_answer => {
                 partly.push(
-                    "no newer Linux kernel is installed (only the kernels were compared)"
+                    "no newer Linux kernel waits for the next restart (only the kernels were compared)"
                         .to_string(),
                 );
                 partly.push(why);
@@ -715,6 +724,9 @@ fn this_pc(running: &str) -> Kernels<'_> {
         running,
         modules: Path::new("/usr/lib/modules"),
         flag: Path::new("/run/reboot-required"),
+        booted: crate::collect::uptime().map_or(UNIX_EPOCH, |up| {
+            SystemTime::now() - Duration::from_secs_f64(up)
+        }),
     }
 }
 
@@ -793,6 +805,7 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
             running: "x",
             modules: Path::new("/nonexistent"),
             flag: Path::new("/nonexistent"),
+            booted: UNIX_EPOCH,
         }
     }
     fn os(id: &str) -> String {
@@ -1101,6 +1114,7 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
             running,
             modules: &modules,
             flag: &flag,
+            booted: UNIX_EPOCH,
         };
         assert_eq!(
             restart_needed("debian", &quiet, &at("6.8.0-49-generic")),
@@ -1136,6 +1150,7 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
             running,
             modules: &modules,
             flag: &flag,
+            booted: UNIX_EPOCH,
         };
         let (state, why) = restart_needed("debian", &quiet, &at("6.1.0-25-amd64"));
         assert_eq!(state, REQUIRED);
@@ -1143,6 +1158,17 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
         // The newest of its kind already runs (another kind's newer one doesn't count).
         assert_eq!(
             restart_needed("debian", &quiet, &at("6.1.0-26-amd64")),
+            (NOT_REQUIRED, vec![])
+        );
+        // A newer kernel set up before the computer last started is one the boot loader
+        // does not start (an older kernel kept as the default), so a restart would not
+        // start it either.
+        let started_since = Kernels {
+            booted: SystemTime::now() + Duration::from_secs(60),
+            ..at("6.1.0-25-amd64")
+        };
+        assert_eq!(
+            restart_needed("debian", &quiet, &started_since),
             (NOT_REQUIRED, vec![])
         );
         let names = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
@@ -1197,6 +1223,7 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
             running,
             modules: &modules,
             flag: &flag,
+            booted: UNIX_EPOCH,
         };
         for (family, code, running) in [
             ("fedora", MISSING, "custom"),
@@ -1247,6 +1274,7 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
             running,
             modules: &modules,
             flag: &flag,
+            booted: UNIX_EPOCH,
         };
         let answer = |code: i32, said: &'static str| {
             move |argv: &[&str], _: u64| {
@@ -1293,7 +1321,7 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
             (
                 NOT_REQUIRED,
                 vec![
-                    "no newer Linux kernel is installed (only the kernels were compared)"
+                    "no newer Linux kernel waits for the next restart (only the kernels were compared)"
                         .to_string(),
                     "dnf needs-restarting did not answer (exit code 2): it comes with dnf5-plugins"
                         .to_string()

@@ -179,8 +179,8 @@ pub fn run(a: &Args) -> Result<()> {
         data,
         media,
         ..
-    } = backup::open_job(a, 64000)?;
-    let _lock = backup::coordinate(&config, &data, &media)?;
+    } = backup::recorded(a, "music", backup::open_job(a, 64000))?;
+    let _lock = backup::recorded(a, "music", backup::coordinate(&config, &data, &media))?;
     backup::execute(Some(&data), "music", &config, || {
         backup::no_unfinished_update()?;
         // A HDD that drops out mid-run stops it (see common::expect_drive).

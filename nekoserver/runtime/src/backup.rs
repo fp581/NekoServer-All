@@ -16,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 /// A file as it was when its checksum was read: identity, size and both times.
 type Stamp = (u64, u64, u64, i64, i64, i64, i64);
@@ -3270,6 +3270,8 @@ pub fn seal_passwords(a: &Args) -> Result<()> {
     let cfg = common::json(&cfgpath, 64000);
     let data = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))?;
     let media = common::mount_path(cfg["media_mount"].as_str().unwrap_or(""))?;
+    // Of the Extra drives, only the one the backups are on (where the list goes) stops it.
+    reads_only(&["backups"]);
     guard(&cfgpath, &data, &media)?;
     let _drives = (common::expect_drive(&media)?, common::expect_drive(&data)?);
     let key_dir = Path::new(crate::maintenance::SECRETS_KEY_DIR);
@@ -3551,6 +3553,18 @@ pub fn execute_with<F: FnOnce() -> Result<Outcome>>(
 ) -> Result<()> {
     execute_keeping(data, name, cfg, &gave_way, operation)
 }
+/// A job refused before its run (`open_job` or `coordinate`: a drive away or failing its
+/// check) has the refusal in its report `name` too, as `execute` records one during the
+/// run: otherwise the dashboard says only that its service could not run.
+pub fn recorded<T>(a: &Args, name: &str, ready: Result<T>) -> Result<T> {
+    let Err(refusal) = ready else {
+        return ready;
+    };
+    // With no SSD to write the report on, the refusal is returned as it was.
+    let cfg = a.path("config")?;
+    let data = drive_mount(&common::json(&cfg, 64000), "data_ssd", "data_mount").ok();
+    Err(execute(data.as_deref(), name, &cfg, || Err(refusal)).expect_err("a refusal"))
+}
 /// `execute_with`, where an error `keeps` accepts leaves the report as it was before the
 /// run instead of recording a failure (every job keeps it for one that gave way).
 fn execute_keeping<F: FnOnce() -> Result<Outcome>>(
@@ -3574,8 +3588,9 @@ fn execute_keeping<F: FnOnce() -> Result<Outcome>>(
     let now = common::now();
     let mut row = running_row(name, now, &old);
     common::atomic_json(&path, &row)?;
-    // After the report says "running", so a HDD that takes no writes is the job's reason.
-    let result = hdd_takes_writes(cfg).and_then(|()| operation());
+    // After the report says "running", so a drive that takes no writes is the job's reason.
+    let result =
+        backup_drives_take_writes(cfg, READS_ONLY.get().copied()).and_then(|()| operation());
     row["finished_at"] = json!(common::now());
     let row = report_that_fits(settled_report(row, &old, &result, keeps));
     // The report lives on the SSD: with the SSD gone it cannot be written, and the job's
@@ -3761,6 +3776,7 @@ pub fn open_job(a: &crate::Args, limit: usize) -> Result<Job> {
     let cfg = common::json(&cfgpath, limit);
     let data = drive_mount(&cfg, "data_ssd", "data_mount")?;
     let media = drive_mount(&cfg, "media_hdd", "media_mount")?;
+    wait_for_late_drives(&cfgpath)?;
     guard(&cfgpath, &data, &media)?;
     Ok(Job {
         cfgpath,
@@ -3807,13 +3823,42 @@ fn no_writes_said(key: &str, path: &Path, shut_down: bool, read_only: bool) -> O
         crate::collect::check_drive_choice()
     ))
 }
-/// Before a job writes anything: the HDD takes new files, like the SSD before it (a drive
-/// that only holds films or music is never written by the backups). Otherwise a drive
-/// Linux turned read-only makes the job fail part-way with only "Read-only file system
-/// (os error 30)".
-fn hdd_takes_writes(cfgpath: &Path) -> Result<()> {
-    let hdd = drive_mount(&common::json(cfgpath, 64000), "media_hdd", "media_mount")?;
-    no_writes("media_hdd", &hdd, false).map_or(Ok(()), |why| Err(Error::new(&why)))
+/// Before a job writes anything: the drives the backups write into take new files, like
+/// the SSD before them (a drive that only holds films or music is never written by the
+/// backups). Otherwise a drive Linux turned read-only makes the job fail part-way with
+/// only "Read-only file system (os error 30)", naming no drive. A job that names what it
+/// uses (`needs`, from reads_only) without the backups, as the system updates, writes no
+/// backup and is not held back.
+fn backup_drives_take_writes(cfgpath: &Path, needs: Option<&[&str]>) -> Result<()> {
+    if needs.is_some_and(|needs| !needs.contains(&"backups")) {
+        return Ok(());
+    }
+    let c = common::json(cfgpath, 64000);
+    let why = backup_drives(&c)?
+        .iter()
+        .find_map(|(key, path)| no_writes(key, path, false));
+    why.map_or(Ok(()), |why| Err(Error::new(&why)))
+}
+/// The drives every backup writes into, as (key, mount folder): the HDD, and the Extra
+/// drive the backups were moved to on the Drives page.
+fn backup_drives(c: &Value) -> Result<Vec<(String, PathBuf)>> {
+    let mut written = vec![(
+        "media_hdd".to_string(),
+        drive_mount(c, "media_hdd", "media_mount")?,
+    )];
+    let moved = c["locations"]["backups"].as_str().unwrap_or("");
+    if common::extra_drive(c, moved) {
+        written.push((moved.to_string(), placed_folder(c, moved)?));
+    }
+    Ok(written)
+}
+/// The drive the backups are on, as the messages that ask to free space there name it:
+/// "HDD (<its folder>)", or "drive d4 (<its folder>)" once they were moved to d4.
+pub(crate) fn backups_drive(c: &Value) -> String {
+    match backup_drives(c).unwrap_or_default().pop() {
+        Some((key, folder)) => format!("{} ({})", drive_called(&key), folder.display()),
+        None => "HDD".to_string(),
+    }
 }
 /// A job interrupted while running is recorded as failed.
 /// A cut-off snapshot left something to finish: its resume journal, or a report still
@@ -4014,7 +4059,7 @@ pub fn failed_after_room(root: &Path, removed: &[String], error: Error) -> Error
         .map(|found| found.len())
         .unwrap_or(0);
     Error::new(&format!(
-        "{error}. Before it failed, {} removed to make room on the HDD, so {} left: free space on the HDD",
+        "{error}. Before it failed, {} removed to make room on the drive the backups are on, so {} left: free space there",
         common::plural(removed.len(), "older snapshot was", "older snapshots were"),
         common::plural(left, "backup is", "backups are"),
     ))
@@ -4045,7 +4090,7 @@ pub fn short_history(root: &Path, removed: &[String], keep: u64) -> Result<Optio
         "older application snapshots were",
     );
     Ok(Some(json!([format!(
-        "the HDD was short of space, so {count} removed to make room for tonight's snapshot; {remain}"
+        "the drive the backups are on was short of space, so {count} removed to make room for tonight's snapshot; {remain}"
     )])))
 }
 /// Check the drives, take the lock monthly maintenance and the other jobs hold, then
@@ -4085,6 +4130,7 @@ fn no_unfinished_update_at(journal: &Path) -> Result<()> {
 /// Setup holds the same lock while it changes apps (also while it waits at a question):
 /// a job that is still waiting for setup after the 3 hours is postponed, not failed.
 pub fn coordinate(cfgpath: &Path, data: &Path, media: &Path) -> Result<fs::File> {
+    wait_for_late_drives(cfgpath)?;
     guard(cfgpath, data, media)?;
     ssd_takes_writes(data)?;
     let held = recovery_lock(data)?;
@@ -4396,20 +4442,19 @@ fn other_part(path: &Path, fstype: &str, found: &str, wanted: &str) -> String {
         top_or(wanted)
     )
 }
-/// The keys of "locations" and "installed" ("photos", "immich"...) whose extra drives
-/// this job reads, set at its start by a job that reads only those (`reads_only`): another
-/// extra drive that is away or failing (films on d3, unplugged) then does not stop it, but
-/// the one the backups are on always does (`reads`). Unset, as for
-/// every other job, each drive in use must be there.
+/// The keys of "locations" and "installed" ("photos", "immich", "backups"...) whose extra
+/// drives this job uses, set at its start by a job that uses only those (`reads_only`):
+/// another extra drive that is away or failing (films on d3, unplugged) then does not stop
+/// it. Unset, as for every other job, each drive in use must be there.
 static READS_ONLY: std::sync::OnceLock<&[&str]> = std::sync::OnceLock::new();
 pub(crate) fn reads_only(needs: &'static [&'static str]) {
     let _ = READS_ONLY.set(needs);
 }
 pub fn guard(cfgpath: &Path, data: &Path, media: &Path) -> Result<()> {
-    if let Some(needs) = READS_ONLY.get() {
-        return guard_using(cfgpath, data, media, needs);
-    }
     let c = common::json(cfgpath, 64000);
+    if let Some(needs) = READS_ONLY.get() {
+        return guard_using(&c, data, media, needs);
+    }
     let mut ids = main_drives(&c, data, media)?;
     // Every other drive something is placed on (or that holds a folder the Media folders
     // page made) is the one setup chose, too: a job never reads or writes a folder of a
@@ -4420,6 +4465,35 @@ pub fn guard(cfgpath: &Path, data: &Path, media: &Path) -> Result<()> {
         distinct(&mut ids, checked_drive(&c, &name, &folder)?)?;
     }
     installed_in_place(&c, data, &[])
+}
+/// Seconds after the start of the computer a drive mounted with nofail may still come up:
+/// setup's x-systemd.device-timeout (90 s) and the start before it.
+const LATE_DRIVE_SECONDS: f64 = 150.0;
+/// Nothing is mounted at `folder` yet while the computer has run less than
+/// LATE_DRIVE_SECONDS (`uptime`): a job the start catches up (a night missed while the PC
+/// was off) waits for a USB disk still spinning up instead of refusing it as away.
+fn may_come_up(folder: &Path, uptime: Option<f64>) -> bool {
+    uptime.is_some_and(|up| up < LATE_DRIVE_SECONDS)
+        && matches!(common::drive_at(folder, 10), Ok(None))
+}
+/// Waits for each placed drive this job reads that `may_come_up`. Only the scheduled
+/// jobs wait (open_job, coordinate, the photo copy and the maintenance jobs' `mounts`),
+/// before their first drive check: a dashboard button's check never does, so it answers
+/// at once.
+pub(crate) fn wait_for_late_drives(cfgpath: &Path) -> Result<()> {
+    let c = common::json(cfgpath, 64000);
+    for name in common::drives_watched(&c) {
+        if READS_ONLY
+            .get()
+            .is_some_and(|needs| !reads(&c, needs, &name))
+        {
+            continue;
+        }
+        while may_come_up(&placed_folder(&c, &name)?, crate::collect::uptime()) {
+            std::thread::sleep(Duration::from_secs(5));
+        }
+    }
+    Ok(())
 }
 /// The guard for bringing the apps back (drive_return.rs): the SSD and the HDD as
 /// `guard` checks them, and each other drive something is placed on either away (nothing
@@ -4444,29 +4518,27 @@ pub(crate) fn guard_present(cfgpath: &Path, data: &Path, media: &Path) -> Result
 /// `guard` for a job that reads only the extra drives named for `needs`: one of these
 /// failing its check stops it. Another drive failing its check (away, shut down after
 /// errors, another disk in its place) does not: it is left out, with a line saying why.
-fn guard_using(cfgpath: &Path, data: &Path, media: &Path, needs: &[&str]) -> Result<()> {
-    let c = common::json(cfgpath, 64000);
-    let mut ids = main_drives(&c, data, media)?;
+fn guard_using(c: &Value, data: &Path, media: &Path, needs: &[&str]) -> Result<()> {
+    let mut ids = main_drives(c, data, media)?;
     let mut unused = vec![];
-    for name in common::drives_watched(&c) {
-        match checked_drive(&c, &name, &placed_folder(&c, &name)?) {
+    for name in common::drives_watched(c) {
+        match checked_drive(c, &name, &placed_folder(c, &name)?) {
             Ok(id) => distinct(&mut ids, id)?,
-            Err(e) if !reads(&c, needs, &name) => {
+            Err(e) if !reads(c, needs, &name) => {
                 println!("Left out, as this job does not use it: {e}");
                 unused.push(name);
             }
             Err(e) => return Err(e),
         }
     }
-    installed_in_place(&c, data, &unused)
+    installed_in_place(c, data, &unused)
 }
-/// A job that reads what `needs` names reads drive `name`. Every job writes into the
-/// backups folder, so the drive the backups are moved to counts for each one.
+/// A job that uses what `needs` names ("backups" for the backups folder) uses drive
+/// `name`: it must be there (`guard`).
 fn reads(c: &Value, needs: &[&str], name: &str) -> bool {
-    c["locations"]["backups"] == name
-        || needs
-            .iter()
-            .any(|key| c["locations"][key] == name || c["installed"][key] == name)
+    needs
+        .iter()
+        .any(|key| c["locations"][key] == name || c["installed"][key] == name)
 }
 /// The SSD and the HDD the settings name, mounted where they say: their identities.
 fn main_drives(c: &Value, data: &Path, media: &Path) -> Result<Vec<String>> {
@@ -4908,8 +4980,9 @@ pub(crate) trait Containers {
     fn running_writers(&self) -> Result<Vec<(String, String)>>;
     fn stop(&self, id: &str) -> Result<()>;
     /// Start the container `id`, or, when the app was set up again since (a new
-    /// container), the one container of `service` there now.
-    fn start(&self, service: &str, id: &str) -> Result<()>;
+    /// container), the one container of `service` there now. One already started again
+    /// since the pause (`stopped_at`) is left running.
+    fn start(&self, service: &str, id: &str, stopped_at: SystemTime) -> Result<()>;
 }
 /// The app's containers in Docker.
 pub(crate) struct AppDocker(pub(crate) &'static Paused);
@@ -4949,7 +5022,7 @@ impl Containers for AppDocker {
     fn stop(&self, id: &str) -> Result<()> {
         immich_docker(&["stop", "--time", "60", id]).map(|_| ())
     }
-    fn start(&self, service: &str, id: &str) -> Result<()> {
+    fn start(&self, service: &str, id: &str, stopped_at: SystemTime) -> Result<()> {
         let app = self.0;
         if !app.writers.contains(&service) || !container_id(id) {
             return Err(Error::new(&format!(
@@ -4980,9 +5053,13 @@ impl Containers for AppDocker {
                 )))
             }
         };
-        // A stop Docker is still finishing (the job cut off while stopping) ends first.
-        immich_docker(&["stop", "--time", "60", which])?;
-        immich_docker(&["start", which])?;
+        // A stop Docker is still finishing (the job cut off while stopping) ends first,
+        // then the app starts. One already started again since the pause is left running.
+        let state = crate::app_snapshot::inspect(which)?;
+        if !crate::app_snapshot::running_since(&state, stopped_at) {
+            immich_docker(&["stop", "--time", "60", which])?;
+            immich_docker(&["start", which])?;
+        }
         let running = immich_docker(&["inspect", "--format", "{{.State.Running}}", which])?;
         if running.trim() != "true" {
             return Err(Error::new(&format!("{service} did not start again")));
@@ -5046,6 +5123,8 @@ pub(crate) fn resume_app(app: &Paused, ctl: &dyn Containers, journal: &Path) -> 
         .as_array()
         .filter(|r| saved["format"] == app.format && r.len() <= 8)
         .ok_or_else(|| Error::new(&format!("The {} resume journal is not valid", app.name)))?;
+    // Written once, just before the pause stopped the app.
+    let stopped_at = fs::metadata(journal)?.modified()?;
     let problems: Vec<String> = rows
         .iter()
         .filter_map(|row| {
@@ -5053,7 +5132,7 @@ pub(crate) fn resume_app(app: &Paused, ctl: &dyn Containers, journal: &Path) -> 
                 row["service"].as_str().unwrap_or(""),
                 row["id"].as_str().unwrap_or(""),
             );
-            ctl.start(service, id)
+            ctl.start(service, id, stopped_at)
                 .err()
                 .map(|e| format!("{service}: {e}"))
         })
@@ -5267,10 +5346,11 @@ pub fn preservation(a: &Args) -> Result<()> {
     common::require_root()?;
     // Immich's photos and its database (and the backups drive they are copied to): another
     // Extra drive away or failing stops neither copy.
-    reads_only(&["photos", "immich"]);
+    reads_only(&["photos", "immich", "backups"]);
     let data = common::mount_path(a.get("data")?)?;
     let media = common::mount_path(a.get("media")?)?;
     let cfg = a.path("config")?;
+    wait_for_late_drives(&cfg)?;
     guard_data(&cfg, &data)?;
     // The recovery lock first: the monthly run holds it while it checks the archive
     // (and then waits for this lock), so taking them the other way round could deadlock.
@@ -5279,7 +5359,6 @@ pub fn preservation(a: &Args) -> Result<()> {
     // Immich left stopped by a weekly run that was cut off is started again first; it
     // needs only the SSD, so a HDD still missing fails the run after that, not before.
     resume_immich(&IMMICH_DOCKER, Path::new(IMMICH.journal()))?;
-    guard(&cfg, &data, &media)?;
     execute_with(
         Some(&data),
         if a.flag("db-backup") {
@@ -5509,7 +5588,7 @@ fn pause_lock(cfg: &Path, data: &Path, media: &Path) -> Result<fs::File> {
 pub fn weekly(a: &Args) -> Result<()> {
     // Of the Extra drives, the copy reads only Nextcloud's and the one the backups are on
     // (the photo archive, the password list and the app settings are in the backups).
-    reads_only(&["cloud", "nextcloud"]);
+    reads_only(&["cloud", "nextcloud", "backups"]);
     let cfg = a.path("config")?;
     let data = common::mount_path(a.get("data")?)?;
     let media = common::mount_path(a.get("media-root")?)?;
@@ -9625,7 +9704,7 @@ mod tests {
         let said = short_history(&root, &removed, 0).unwrap().unwrap();
         assert_eq!(
             said[0],
-            "the HDD was short of space, so 1 older application snapshot was removed to make room for tonight's snapshot; 2 snapshots remain"
+            "the drive the backups are on was short of space, so 1 older application snapshot was removed to make room for tonight's snapshot; 2 snapshots remain"
         );
         assert_eq!(short_history(&root, &[], 0).unwrap(), None);
         // The backup then fails: its reason says the older one went for nothing, and is
@@ -9633,7 +9712,7 @@ mod tests {
         let failed = failed_after_room(&root, &removed, Error::new("Source changed"));
         assert_eq!(
             failed.to_string(),
-            "Source changed. Before it failed, 1 older snapshot was removed to make room on the HDD, so 2 backups are left: free space on the HDD"
+            "Source changed. Before it failed, 1 older snapshot was removed to make room on the drive the backups are on, so 2 backups are left: free space there"
         );
         let plain = failed_after_room(&root, &[], Error::new("Source changed"));
         assert_eq!(plain.to_string(), "Source changed");
@@ -9679,7 +9758,7 @@ mod tests {
         let error = make_room_with(&root, 50, &stuck, &size, &short).unwrap_err();
         assert_eq!(
             error.to_string(),
-            "short: 10 free. Before it failed, 1 older snapshot was removed to make room on the HDD, so 2 backups are left: free space on the HDD"
+            "short: 10 free. Before it failed, 1 older snapshot was removed to make room on the drive the backups are on, so 2 backups are left: free space there"
         );
         // What a snapshot takes on the drive is measured from its files.
         fs::write(root.join("snapshot-300-1/big.db"), vec![7u8; 1 << 20]).unwrap();
@@ -10563,6 +10642,8 @@ mod tests {
         done: std::cell::RefCell<Vec<String>>,
         /// A container that ignores the stop.
         stubborn: bool,
+        /// The pause's time the resume gave the last start.
+        stopped_at: std::cell::RefCell<Option<SystemTime>>,
     }
     impl FakeImmich {
         fn up() -> FakeImmich {
@@ -10588,7 +10669,8 @@ mod tests {
             }
             Ok(())
         }
-        fn start(&self, service: &str, id: &str) -> Result<()> {
+        fn start(&self, service: &str, id: &str, stopped_at: SystemTime) -> Result<()> {
+            *self.stopped_at.borrow_mut() = Some(stopped_at);
             self.done.borrow_mut().push(format!("start {}", &id[..1]));
             self.running
                 .borrow_mut()
@@ -10718,8 +10800,19 @@ mod tests {
         assert_eq!(pause_immich(&cut, &journal).unwrap().len(), 2);
         assert!(cut.paused() && journal.is_file());
         let after_boot = FakeImmich::default();
+        let paused_at = fs::metadata(&journal).unwrap().modified().unwrap();
         resume_immich(&after_boot, &journal).unwrap();
         assert_eq!(*after_boot.done.borrow(), ["start a", "start b"]);
+        // Each start is told when the pause began, so a container started again since
+        // then is left running instead of being stopped and started once more.
+        assert_eq!(*after_boot.stopped_at.borrow(), Some(paused_at));
+        let start = include_str!("backup.rs");
+        let start = &start[start
+            .find("stopped_at: SystemTime) -> Result<()> {\n        let app")
+            .unwrap()..];
+        assert!(
+            start.find("running_since(").unwrap() < start.find("\"stop\", \"--time\"").unwrap()
+        );
         assert!(!journal.exists());
         // Nothing to do without a journal.
         resume_immich(&after_boot, &journal).unwrap();
@@ -11058,6 +11151,84 @@ mod tests {
             assert!(!body(start).contains("drives_in_use"), "{start}");
         }
     }
+    /// A placed drive with nothing mounted yet is waited for only just after the start of
+    /// the computer (a USB disk spinning up while a missed night is caught up), never later,
+    /// and only by a scheduled job: a dashboard button's drive check answers at once.
+    #[test]
+    fn a_drive_missing_just_after_the_start_is_waited_for() {
+        let folder = scratch("late-drive");
+        if crate::common::drive_at(&folder, 10).is_err() {
+            println!("skipped: findmnt is not here");
+            return;
+        }
+        assert!(may_come_up(&folder, Some(30.0)));
+        assert!(!may_come_up(&folder, Some(LATE_DRIVE_SECONDS)));
+        assert!(!may_come_up(&folder, None));
+        assert!(!may_come_up(Path::new("/"), Some(30.0)));
+        let source = include_str!("backup.rs");
+        let body = |start: &str| {
+            let from = &source[source.find(start).unwrap()..];
+            from[..from.find("\n}\n").unwrap()].to_string()
+        };
+        let guard = body("pub fn guard(");
+        assert!(!guard.contains("sleep(") && !guard.contains("wait_for_late_drives("));
+        for (job, check) in [
+            ("pub fn open_job(", "guard("),
+            ("pub fn coordinate(", "guard("),
+            ("pub fn preservation(", "guard_data("),
+        ] {
+            let job = body(job);
+            assert!(job.find("wait_for_late_drives(").unwrap() < job.find(check).unwrap());
+        }
+        // The update check and the resume after a power cut, caught up at the start.
+        let mounts = include_str!("maintenance.rs");
+        let mounts = &mounts[mounts.find("fn mounts(").unwrap()..];
+        let mounts = &mounts[..mounts.find("\n}\n").unwrap()];
+        assert!(mounts.find("wait_for_late_drives(").unwrap() < mounts.find("guard(").unwrap());
+    }
+    /// A nightly or weekly job refused before its run (a drive away or failing its check)
+    /// says why in its own report, not only that its service could not run.
+    #[test]
+    fn a_job_refused_before_its_run_says_why_in_its_report() {
+        let root = scratch("refused-before-run");
+        let cfg = root.join("settings.json");
+        fs::write(&cfg, "{}").unwrap();
+        let a = Args([("config".to_string(), cfg.display().to_string())].into());
+        assert_eq!(recorded(&a, "host", Ok(7)).unwrap(), 7);
+        // With no SSD to write the report on, the refusal is returned as it was.
+        let refused = recorded::<()>(&a, "host", Err(Error::new("The drive d4 is away")));
+        assert_eq!(refused.unwrap_err().to_string(), "The drive d4 is away");
+        let body = |source: &str, start: &str| {
+            let from = &source[source.find(start).unwrap()..];
+            from[..from.find("\n}\n").unwrap()].to_string()
+        };
+        for (source, name) in [
+            (include_str!("host_snapshot.rs"), "\"host\""),
+            (include_str!("app_snapshot.rs"), "\"applications\""),
+            (include_str!("music_backup.rs"), "\"music\""),
+        ] {
+            let run = body(source, "pub fn run(");
+            assert_eq!(
+                run.matches(&format!("backup::recorded(a, {name}")).count(),
+                2
+            );
+            let steps = run.lines().filter(|line| {
+                line.contains("backup::open_job(") || line.contains("backup::coordinate(")
+            });
+            for line in steps {
+                assert!(
+                    line.contains("recorded(") || !line.ends_with(")?;"),
+                    "{line}"
+                );
+            }
+        }
+        let run = body(include_str!("system_update.rs"), "pub fn run(");
+        assert!(run.contains("backup::recorded(a, kind.job(), backup::guard("));
+        // The photo copy's first drive check is the one inside its run, so it is recorded.
+        let run = body(include_str!("backup.rs"), "pub fn preservation(");
+        let start = run.find("execute_with(").unwrap();
+        assert!(!run[..start].contains("guard(&cfg"), "{run}");
+    }
     /// An Extra drive that is away (films on d3, unplugged) stops only the jobs that read
     /// it: the photo copies, the settings backup and the weekly USB copy go on.
     #[test]
@@ -11068,38 +11239,48 @@ mod tests {
         assert!(reads(&c, &["photos", "immich"], "d4"));
         assert!(reads(&c, &["cloud", "nextcloud"], "d4"));
         assert!(!reads(&c, &[], "d4"));
-        // The backups moved to d5: every job writes there, so d5 away stops each one.
+        // The backups moved to d5: d5 away stops the jobs that use the backups, never the
+        // system updates, which use none.
         let mut c = c;
         c["locations"]["backups"] = json!("d5");
-        assert!(reads(&c, &[], "d5"));
-        assert!(reads(&c, &["photos", "immich"], "d5"));
+        assert!(!reads(&c, &[], "d5"));
+        assert!(reads(&c, &["photos", "immich", "backups"], "d5"));
+        assert!(!reads(&c, &["photos", "immich"], "d5"));
         assert!(!reads(&c, &[], "d3"));
         let source = include_str!("backup.rs");
         let body = |start: &str| {
             let from = &source[source.find(start).unwrap()..];
             from[..from.find("\n}\n").unwrap()].to_string()
         };
-        assert!(body("pub fn guard(").contains("guard_using(cfgpath, data, media, needs)"));
+        assert!(body("pub fn guard(").contains("guard_using(&c, data, media, needs)"));
         // A drive it does not read that is mounted but fails its check (shut down after
         // errors, another disk in its place) is left out too, not only one that is away.
         let using = body("fn guard_using(");
         assert!(!using.contains("guard_present"), "{using}");
         assert!(
-            using.contains("Err(e) if !reads(&c, needs, &name) =>"),
+            using.contains("Err(e) if !reads(c, needs, &name) =>"),
             "{using}"
         );
         for (job, needs) in [
             (
                 body("pub fn preservation("),
-                r#"reads_only(&["photos", "immich"]);"#,
+                r#"reads_only(&["photos", "immich", "backups"]);"#,
             ),
             (
                 body("pub fn weekly("),
-                r#"reads_only(&["cloud", "nextcloud"]);"#,
+                r#"reads_only(&["cloud", "nextcloud", "backups"]);"#,
+            ),
+            (
+                body("pub fn seal_passwords("),
+                "reads_only(&[\"backups\"]);\n    guard(&cfgpath, &data, &media)?;",
             ),
             (
                 include_str!("host_snapshot.rs").to_string(),
-                "backup::reads_only(&[]);",
+                "backup::reads_only(&[\"backups\"]);",
+            ),
+            (
+                include_str!("system_update.rs").to_string(),
+                "backup::reads_only(&[]);\n    backup::recorded(a, kind.job(), backup::guard(",
             ),
         ] {
             assert!(job.contains(needs), "{needs}");
@@ -11255,7 +11436,30 @@ mod tests {
         let body = &source[source.find("fn execute_keeping<").unwrap()..];
         let running = body.find("running_row(").unwrap();
         assert!(body.find("ssd_takes_writes(data)?").unwrap() < running);
-        assert!(running < body.find("hdd_takes_writes(cfg)").unwrap());
+        assert!(running < body.find("backup_drives_take_writes(cfg").unwrap());
+        // The backup drives, only for a job that uses the backups: the HDD named by settings
+        // that cannot be read stops every other job, and never the system updates.
+        let unread = scratch("takes-writes").join("settings.json");
+        assert!(backup_drives_take_writes(&unread, None).is_err());
+        assert!(backup_drives_take_writes(&unread, Some(&["backups"])).is_err());
+        assert!(backup_drives_take_writes(&unread, Some(&[])).is_ok());
+        // The backups moved to Extra drive d4: d4 is checked too, by its own name.
+        let mut c =
+            json!({"media_mount": "/mnt/nekoserver-media", "storage": {"d4": {"uuid": "d4"}}});
+        let keys = |c: &Value| {
+            backup_drives(c)
+                .unwrap()
+                .into_iter()
+                .map(|(k, _)| k)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(keys(&c), ["media_hdd"]);
+        c["locations"]["backups"] = json!("d4");
+        assert_eq!(keys(&c), ["media_hdd", "d4"]);
+        assert_eq!(
+            backup_drives(&c).unwrap()[1].1,
+            common::drive_folder(&c, "d4").unwrap()
+        );
         let checked = &source[source.find("pub(crate) fn checked_drive(").unwrap()..];
         assert!(
             checked.find("no_writes(key, path, true)").unwrap()

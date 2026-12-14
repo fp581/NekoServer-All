@@ -208,18 +208,9 @@ fn mount_again(path: &str, uuid: &str, fstype: &str) -> Result<()> {
 
 pub fn run(a: &Args) -> Result<()> {
     common::require_root()?;
-    // An upgrade, a Drives page job, a drive move (each keeps its journal while at work) or
-    // setup (the recovery menu's drive check, an Add) holding the operation lock stops and
-    // starts the drives and the apps itself, and may change the settings: a drive mounted,
-    // an app started or a job's recovery service run in its middle would write where it
-    // copies or checks. An upgrade holds the lock outside setup too (its download, its
-    // check, its way back). Waited for before anything, the settings read included. The
-    // lock's other holder, a copy on the Media folders page that can take hours, never
-    // touches the drives: no wait for it.
+    // Waited for before anything, the settings read included (see changes_at_work).
     let mut told = false;
-    while common::operation_elsewhere(Path::new(*common::OPERATION_LOCK))
-        && (apps::unfinished_job(&apps::journals()[4..]).is_some() || common::setup_running())
-    {
+    while changes_at_work() {
         if !told {
             println!("Drive return: an upgrade, a Drives page job, a drive move or setup (a drive check or an Add) is at work and starts the apps itself; waiting for it to finish");
             told = true;
@@ -325,12 +316,36 @@ pub fn run(a: &Args) -> Result<()> {
     })
 }
 
-/// A Drives page job or a drive move, at work or stopped part-way (each keeps its journal
-/// until it is finished): it starts the apps itself. One stopped part-way keeps them
-/// stopped on purpose: started at the new place, what they wrote there would be deleted
-/// by the copy its Try again makes from the old place.
+/// Whether an upgrade, a Drives page job, a drive move (each keeps its journal while at
+/// work) or setup (the recovery menu's drive check, an Add) holds the operation lock: it
+/// stops and starts the drives and the apps itself, and may change the settings, so a
+/// drive mounted, an app started or a job's recovery service run in its middle would
+/// write where it copies or checks. An upgrade holds the lock outside setup too (its
+/// download, its check, its way back). The lock's other holder, a copy on the Media
+/// folders page that can take hours, never touches the drives: no wait for it.
+fn changes_at_work() -> bool {
+    common::operation_elsewhere(Path::new(*common::OPERATION_LOCK))
+        && (drives_job().is_some() || upgrade_at_work() || common::setup_running())
+}
+
+/// Whether an upgrade or its resume is at work, told by its services: its record stays
+/// after a way back that did not pass, with no upgrade at work.
+pub(crate) fn upgrade_at_work() -> bool {
+    let units = [
+        "systemctl",
+        "list-units",
+        "--plain",
+        "--no-legend",
+        "--state=active,activating,deactivating",
+        "nekoserver-upgrade@*",
+        "nekoserver-upgrade-resume.service",
+    ];
+    !common::probe(&units, 15).1.trim().is_empty()
+}
+
+/// A Drives page job or a drive move, at work or stopped part-way (apps::Change::Start).
 pub(crate) fn drives_job() -> Option<String> {
-    apps::unfinished_job(&apps::journals()[5..])
+    apps::waits_for(apps::Change::Start, &apps::journals())
 }
 
 /// The apps are started again whatever failed before them: a gateway or Samba that did
@@ -882,14 +897,17 @@ mod tests {
     fn nothing_is_mounted_or_started_while_a_drives_job_is_at_work() {
         let source = include_str!("drive_return.rs");
         let run = &source[source.find("pub fn run(").unwrap()..];
-        assert!(run.find("operation_elsewhere(").unwrap() < run.find("common::json(").unwrap());
+        assert!(run.find("while changes_at_work()").unwrap() < run.find("common::json(").unwrap());
         // Only those: a copy on the Media folders page holds the same lock for hours.
-        let wait = &run[run.find("while common::operation_elsewhere(").unwrap()..];
-        let wait = &wait[..wait.find('{').unwrap()];
-        // An upgrade's journal (index 4) too: it holds the lock outside setup as well.
-        assert!(wait.contains(
-            "apps::unfinished_job(&apps::journals()[4..]).is_some() || common::setup_running()"
-        ));
+        let rule = &source[source.find("fn changes_at_work(").unwrap()..];
+        let rule = &rule[..rule.find("\n}\n").unwrap()];
+        assert!(
+            rule.contains("drives_job().is_some() || upgrade_at_work() || common::setup_running()")
+        );
+        // An upgrade by its services, not its record, which stays after a way back that
+        // did not pass while a copy on the Media folders page holds the lock.
+        let upgrade = &source[source.find("fn upgrade_at_work(").unwrap()..];
+        assert!(upgrade[..upgrade.find("\n}\n").unwrap()].contains("\"nekoserver-upgrade@*\""));
     }
 
     /// A Drives page job or a drive move stopped part-way keeps the apps stopped once its

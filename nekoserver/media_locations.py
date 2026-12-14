@@ -82,6 +82,11 @@ class Refusal(RuntimeError):
     """A change that is not made, with why in the person's words. Nothing was changed."""
 
 
+class SwitchWaits(Refusal):
+    """The extra-room timer's switch held back by a job left unfinished, which can last for
+    days: said on the page, and so in an alert, though nobody pressed for it."""
+
+
 # ---- what is said --------------------------------------------------------------------------
 
 BUSY = FACTS['busy']  # the control service says the same (media_folders.rs)
@@ -1134,15 +1139,18 @@ def restart_apps(ctx, steps, out):
 
 
 def copy_waiting(ctx, steps, out):
-    """The folders waiting to be copied into the library, copied; one that was not is said."""
+    """The folders waiting to be copied into the library, copied; one that was not is
+    said, and one copied with files left out is a next step."""
     logged = len(out['log'])
     try:
         left = steps['copy'](ctx)
     except Exception as exc:
         left = [exc]
+    said = out['log'][logged:]
+    out['next'] += [line for line in said if line.startswith(existing_page.LEFT_OUT)]
     if left:
-        said = [line for line in out['log'][logged:] if 'was not copied' in line]
-        failed(out, 'copy', said[-1] if said else left[-1])
+        not_copied = [line for line in said if line.startswith('Your own folder ')]
+        failed(out, 'copy', not_copied[-1] if not_copied else left[-1])
 
 
 def tell_each_app(config, kinds, settings, out, steps, apps):
@@ -1346,14 +1354,29 @@ def change_or_refuse(settings, asked, folder, out, steps, lock):
         raise Refusal(BACKUP_RUNNING if 'backup or monthly update is running' in str(exc) else str(exc)) from None
 
 
-def refuse_while_busy(held, look):
-    """A change is refused while setup runs, or while another operation holds the lock
-    (`held` is None then); a look is never refused."""
+def refuse_while_busy(held, asked, settings_path):
+    """A change is refused while setup runs, while another operation holds the lock (`held`
+    is None then), or while an update of a media app, an upgrade, drive move or Drives
+    change is left unfinished: it restarts the media apps and writes into their settings,
+    which an update's undo would put back, and a half-moved drive must keep them stopped.
+    A look is never refused."""
+    import migrate
+
+    if asked['change'] == 'look':
+        return
     reason = held_lock_reason([(SETUP_LOCK, SETUP_RUNNING)]) or (
         None if held else OPERATION_BUSY + '. Try again once that has finished.'
     )
-    if reason and not look:
+    if reason:
         raise Refusal(reason)
+    unfinished = migrate.unfinished_job(neko_common.media_services(read_settings(settings_path)))
+    if unfinished and asked.get('full'):
+        raise SwitchWaits(
+            'The drive new downloads go to is full, and they still go to it: the switch to the extra room waits '
+            f'while {unfinished[0].lower()}{unfinished[1:]}. It is made within ten minutes once that has finished.'
+        )
+    if unfinished:
+        raise Refusal(unfinished + '. Try again once it has finished.')
 
 
 def run(settings_path, request, also=None, steps=None, lock=apps_lock, available=None, quiet=False):
@@ -1364,7 +1387,8 @@ def run(settings_path, request, also=None, steps=None, lock=apps_lock, available
     (a backup at work, setup running) is only logged, and nothing is written before the
     change is under way: the page shows the last answer, and the person's own answer must
     not be replaced by "Try again once it has finished" for a change they never asked
-    for, every ten minutes of a backup night."""
+    for, every ten minutes of a backup night. A switch held back by a job left unfinished
+    is said all the same (SwitchWaits): that can last for days."""
     # Every file this run touches is beside the request: its path (from the command
     # line) is taken only as the real path of a .json file, and the folder from it.
     real = os.path.realpath(request)
@@ -1388,19 +1412,13 @@ def run(settings_path, request, also=None, steps=None, lock=apps_lock, available
             look = asked['change'] == 'look'
             held = None if look else hold_operation(OPERATION_LOCK)
             with held or contextlib.nullcontext():
-                refuse_while_busy(held, look)
+                refuse_while_busy(held, asked, settings_path)
                 settings = Settings(settings_path, also)
                 change_or_refuse(settings, asked, folder, out, steps, lock)
                 out['kinds'] = page_state(settings.config, available)
     except Refusal as refused:
-        out.update(state='refused', message=str(refused))
-        if str(refused) == BUSY or quiet:
-            # The run at work writes the answer (or, for a quiet one, the person's last
-            # answer stays shown): this one leaves it alone.
-            print(f'Media folders: refused: {refused}')
+        if not refusal_said(refused, out, quiet, settings_path, available):
             return 0
-        with contextlib.suppress(RuntimeError, OSError):
-            out['kinds'] = page_state(read_settings(settings_path), available)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         out.update(state='failed', message=f'Something went wrong: {exc}. Nothing more was changed. Run setup again.')
     out['log'] = out['log'][-40:]
@@ -1409,6 +1427,20 @@ def run(settings_path, request, also=None, steps=None, lock=apps_lock, available
         neko_common.fresh_readings()  # the Drives page shows the folders made on its drives
     print(f'Media folders: {out["state"]}: {out["message"]}')
     return 0
+
+
+def refusal_said(refused, out, quiet, settings_path, available):
+    """`out` filled in with a refusal, with the page as it is now; False when this run
+    leaves the answer alone: the run at work writes it (or, for a quiet one, the person's
+    last answer stays shown)."""
+    waits = isinstance(refused, SwitchWaits)
+    out.update(state='partial' if waits else 'refused', message=str(refused))
+    if str(refused) == BUSY or (quiet and not waits):
+        print(f'Media folders: refused: {refused}')
+        return False
+    with contextlib.suppress(RuntimeError, OSError):
+        out['kinds'] = page_state(read_settings(settings_path), available)
+    return True
 
 
 def look(settings_path):

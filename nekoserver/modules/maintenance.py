@@ -128,6 +128,11 @@ def definitions(config, binary, guard):
     # This release's files on the SSD (modules/recovery.py keeps them there).
     bundle = Path(config['data_mount']) / 'installer/releases' / ('v' + VERSION)
     shared = f'RequiresMountsFor={config["data_mount"]} {config["media_mount"]}\nAfter=docker.service\nRequires=docker.service\n'
+    # The jobs that install (an upgrade, its way back, the system's updates) want Docker and
+    # require only the app SSD (where their record, report and lock are): setup and Docker's
+    # own package stop or restart docker.service, and a USB media drive can drop out for a
+    # moment. With either required, systemd would stop the job half-way through the install.
+    installing = f'RequiresMountsFor={config["data_mount"]}\nAfter=docker.service\nWants=docker.service\n'
     # A rollback is never cut off part-way (that would leave the apps stopped): it may
     # take as long as it needs. Each step inside it has its own time limit.
     return {
@@ -176,9 +181,10 @@ def definitions(config, binary, guard):
         ),
         # "Upgrade NekoServer" on the dashboard: this release's upgrade.py, kept on the SSD
         # with the settings it runs with. Never stopped part-way by a time limit: it
-        # ends by itself, either upgraded or put back on this release.
+        # ends by itself, either upgraded or put back on this release. The dashboard
+        # starts it only with every drive there (control.rs start_upgrade).
         'nekoserver-upgrade@.service': '[Unit]\nDescription=NekoServer upgrade to %i\n'
-        + shared
+        + installing
         + ONESHOT
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/upgrade.py run --tag %i --config {bundle}/config.json\n',
         # The system's own updates (%i: security, on the weekly update night; all, on the
@@ -186,12 +192,8 @@ def definitions(config, binary, guard):
         # a question from the package tools; never cut off part-way by a time limit
         # shorter than an update needs. The system's usual file mode (UMask 0022): the
         # stricter one of NekoServer's own jobs would leave installed files unreadable.
-        # Wants, not Requires, Docker, and only the app SSD (where its report and lock are)
-        # required: Docker's own package restarts docker.service while it is installed, and
-        # a USB media drive can drop out for a moment. With either required, systemd would
-        # stop this job, and the package tool in it, half-way through the install.
         'nekoserver-system-update@.service': '[Unit]\nDescription=NekoServer install the system updates (%i)\n'
-        + f'RequiresMountsFor={config["data_mount"]}\nAfter=docker.service\nWants=docker.service\n'
+        + installing
         + f'[Service]\nType=oneshot\nUMask=0022\nEnvironment=TZ={zone}\nEnvironment=DEBIAN_FRONTEND=noninteractive\n'
         # zypper waits up to 10 minutes for another zypper or PackageKit to finish.
         + 'Environment=ZYPP_LOCK_TIMEOUT=600\n'
@@ -220,9 +222,12 @@ def definitions(config, binary, guard):
         + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=90min\n'
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/download_vpn.py apply --config {bundle}/config.json\n',
         # After a restart that cut an upgrade off: put the server back on the release it
-        # had (only while the upgrade's record is there).
+        # had (only while the upgrade's record is there). At boot it waits for the media
+        # drive, as the setup it runs needs it; cut off by a drive that drops out, it runs
+        # again when the drive is back (drive_return.rs), as its record is still there.
         UPGRADE_RESUME: '[Unit]\nDescription=NekoServer finish an interrupted upgrade\n'
-        + shared
+        + f'RequiresMountsFor={config["media_mount"]}\n'
+        + installing
         + f'ConditionPathExists={UPGRADE_JOURNAL}\n'
         + ONESHOT
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/upgrade.py resume --config {bundle}/config.json\n'

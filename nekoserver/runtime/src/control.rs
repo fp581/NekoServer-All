@@ -1222,7 +1222,7 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
             return refused;
         }
         drop(gate);
-        let held = apps_held(op, Path::new(*common::OPERATION_LOCK));
+        let held = apps_held(op, request, Path::new(*common::OPERATION_LOCK));
         if let Some(refused) = held.or_else(|| nest_waits(op, &apps::journals())) {
             return refused;
         }
@@ -1327,10 +1327,14 @@ const NEST_JOBS: [&str; 7] = [
 /// Refused while another program holds the operation lock: a Drives job stops Docker and
 /// the apps while it moves their files, and an app started then would write onto the old
 /// place. A Family Nest job would too (a restore into a folder already copied), or hold a
-/// drive the job must let go of. Looking (state, checks, the Drives page) goes on.
-fn apps_held(op: &str, operation_lock: &Path) -> Option<Value> {
-    let changes = CHANGES_APPS.contains(&op) || NEST_JOBS.contains(&op);
-    (changes && assist::held(operation_lock)).then(|| {
+/// drive the job must let go of; a family library change would be cut off when an Add or a
+/// Media folders change restarts the apps it writes into. Looking (state, checks, the
+/// Drives page, a Media folders look) goes on.
+fn apps_held(op: &str, request: &Value, operation_lock: &Path) -> Option<Value> {
+    let changes =
+        CHANGES_APPS.contains(&op) || NEST_JOBS.contains(&op) || NEST_LIBRARY.contains(&op);
+    let looks = op == "app_media_change" && request["change"] == "look";
+    (changes && !looks && assist::held(operation_lock)).then(|| {
         let adding = common::probe(
             &[
                 "systemctl",
@@ -1348,23 +1352,30 @@ fn apps_held(op: &str, operation_lock: &Path) -> Option<Value> {
     })
 }
 
-/// A Family Nest job also waits for a job left unfinished with no lock held that copies
-/// or gives up a drive (an upgrade, a cut-off drive move, a Drives change stopped
-/// part-way): a restore or a slot written now would land where that job works. Backups
-/// and app updates, the first four journals, never move a drive, so they do not hold it.
-fn nest_waits(op: &str, journals: &[&Path]) -> Option<Value> {
-    let job = apps::unfinished_job(&journals[4..]).filter(|_| NEST_JOBS.contains(&op))?;
-    Some(refuse("E47", &format!("{job}. Try again after that.")))
+/// The Family Nest page's requests that write into Jellyfin, Navidrome and Seerr.
+const NEST_LIBRARY: [&str; 4] = [
+    "nest_library_add",
+    "nest_library_change",
+    "nest_library_remove",
+    "nest_library_mark",
+];
+
+/// A Family Nest job, or a family library change, refused while a job it waits for is at
+/// work or left unfinished (apps::waits_for); looking goes on.
+fn nest_waits(op: &str, journals: &[&Path; 7]) -> Option<Value> {
+    let change = if NEST_JOBS.contains(&op) {
+        apps::Change::Drives
+    } else if NEST_LIBRARY.contains(&op) {
+        apps::Change::Settings(&["jellyfin", "navidrome", "seerr"])
+    } else {
+        return None;
+    };
+    job_waits(change, journals)
 }
 
-/// The TMDB key, the new download sources and the VPN switch wait for a job that may
-/// undo or stop the apps while their service changes them: an app update (a failed one
-/// puts the app's settings back from its snapshot, and the VPN service's lock refuses
-/// it), an upgrade, a drive move or a Drives change. A backup (journals 1 to 3) only
-/// stops and starts the apps, and the VPN service waits for its lock.
-fn app_change_waits(mut journals: [&Path; 7]) -> Option<Value> {
-    journals[1..4].fill(Path::new(""));
-    let job = apps::unfinished_job(&journals)?;
+/// The refusal of a change that waits for another job (apps::waits_for), in its words.
+fn job_waits(change: apps::Change, journals: &[&Path; 7]) -> Option<Value> {
+    let job = apps::waits_for(change, journals)?;
     Some(refuse("E47", &format!("{job}. Try again after that.")))
 }
 
@@ -1387,7 +1398,7 @@ fn repair_held(kind: &str, operation_lock: &Path) -> Option<Value> {
         "update_app" => "app_update_run",
         _ => return None,
     };
-    apps_held(op, operation_lock)
+    apps_held(op, &Value::Null, operation_lock)
 }
 
 /// Why a page that always needs the PIN refuses: no PIN chosen yet (`needs` names the
@@ -1402,7 +1413,7 @@ fn pin_page_refused(gate: &mut Gate, request: &Value, needs: &str) -> Option<Val
 
 /// Restart a server app, or close a desktop app (the PIN is already checked).
 fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
-    if let Some(refused) = apps_held(op, Path::new(*common::OPERATION_LOCK)) {
+    if let Some(refused) = apps_held(op, request, Path::new(*common::OPERATION_LOCK)) {
         return refused;
     }
     let process = || {
@@ -1518,9 +1529,24 @@ fn media_request(service: &Arc<Service>, config: &Path, op: &str, request: &Valu
         if connected.is_err() {
             return refuse("E47", "The app SSD is not connected, so your media folders can't be changed now. Nothing was changed. Connect it (or restart the server), then try again.");
         }
+        if let Some(refused) = media_change_waits(request, &cfg, &apps::journals()) {
+            return refused;
+        }
     }
     media_folders::answer(&service.media, op, request, &cfg)
         .unwrap_or_else(|| refuse("E42", "Request not supported"))
+}
+/// A Media folders change restarts the media apps and writes into their settings, so it
+/// waits as the TMDB key does. A look changes nothing and never waits (as in
+/// media_locations.py), or the page could not show the folders while a job is unfinished.
+fn media_change_waits(request: &Value, cfg: &Value, journals: &[&Path; 7]) -> Option<Value> {
+    if request["change"] == "look" {
+        return None;
+    }
+    job_waits(
+        apps::Change::Settings(&common::media_services(cfg)),
+        journals,
+    )
 }
 /// A request of the Drives page (the PIN is already checked). A job needs the app SSD:
 /// the code that runs it, and the settings, are kept there.
@@ -1693,7 +1719,7 @@ fn update_now(config: &Path, app: &str, sig: &str) -> Value {
         guarded_ssd(config, &cfg).and_then(|data| crate::updates::approve(&data, app, sig));
     match chosen {
         Ok(version) => {
-            let next = crate::collect::timer_of("nekoserver-updates").0["next_run_at"].as_f64();
+            let next = crate::collect::timer_of("nekoserver-updates")["next_run_at"].as_f64();
             json!({"ok": true, "message": format!("{app} {version} is installed at the next update night ({}), with a snapshot first.", update_night(&cfg, next))})
         }
         Err(e) => refuse("E42", &e.to_string()),
@@ -1720,12 +1746,17 @@ fn update_night(cfg: &Value, next_run_at: Option<f64>) -> String {
     };
     format!("{day} night")
 }
+/// The apps an answer to the recommended download sources writes into: Prowlarr, the apps
+/// it hands its sources to, and Jellyfin, whose streaming finds what it plays through them
+/// (media-connect.py --indexers, p2p_stream.refresh_sources).
+const SOURCES_WRITE_INTO: [&str; 5] = ["prowlarr", "sonarr", "radarr", "lidarr", "jellyfin"];
 /// The answer to the new recommended download sources, given to setup's own step.
 fn start_recommended_sources(config: &Path, answer: &str) -> Value {
     if let Some(refused) = job_drive_missing(&common::json(config, 64000)) {
         return refused;
     }
-    if let Some(refused) = app_change_waits(apps::journals()) {
+    let sources = &SOURCES_WRITE_INTO;
+    if let Some(refused) = job_waits(apps::Change::Settings(sources), &apps::journals()) {
         return refused;
     }
     let unit = format!("nekoserver-recommended-sources@{answer}.service");
@@ -1791,7 +1822,7 @@ fn start_streaming_key(config: &Path, key: &str) -> Value {
     if let Some(refused) = job_drive_missing(&cfg) {
         return refused;
     }
-    if let Some(refused) = app_change_waits(apps::journals()) {
+    if let Some(refused) = job_waits(apps::Change::Settings(&["jellyfin"]), &apps::journals()) {
         return refused;
     }
     if let Err(said) = keep_streaming_key(&data, key) {
@@ -1808,6 +1839,8 @@ fn start_streaming_key(config: &Path, key: &str) -> Value {
         ),
     }
 }
+/// The apps the download VPN's switch writes into: qBittorrent, and Prowlarr's proxy.
+const VPN_WRITES_INTO: [&str; 2] = ["qbittorrent", "prowlarr"];
 /// The Downloads through a VPN card (the PIN is already checked): a new VPN file (with its
 /// login, for an OpenVPN file that asks for one) is checked and kept root-only on the app
 /// SSD, the switch is kept there too, and the background service then sets qBittorrent and
@@ -1834,7 +1867,7 @@ fn download_vpn(config: &Path, request: &Value) -> Value {
     if let Some(refused) = job_drive_missing(&cfg) {
         return refused;
     }
-    if let Some(refused) = app_change_waits(apps::journals()) {
+    if let Some(refused) = job_waits(apps::Change::Settings(&VPN_WRITES_INTO), &apps::journals()) {
         return refused;
     }
     if let Some(text) = file {
@@ -1927,11 +1960,11 @@ fn start_upgrade(config: &Path, tag: &str) -> Value {
     }
     // An interrupted monthly update is left out: upgrade.py has the newer release finish it
     // first, which is the way on when this release can't finish it. An app backup's record
-    // is said as for Update now (blocking_job), as no upgrade finishes it.
+    // is said as for Update now, as no upgrade finishes it.
     let mut journals = apps::journals();
     journals[0] = Path::new("");
-    if let Some(job) = apps::blocking_job(&journals, None) {
-        return refuse("E47", &format!("{job}. Try again after that."));
+    if let Some(refused) = job_waits(apps::Change::Apps(None), &journals) {
+        return refused;
     }
     if let Some(drive) = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
         return refuse("E47", &format!("The {drive} is not connected or not mounted, so NekoServer can't be upgraded now: the upgrade needs every drive. Nothing was changed. Connect it, then press Upgrade again."));
@@ -1978,8 +2011,8 @@ fn start_add(config: &Path, request: &Value) -> Value {
     if let Some(why) = listed.and_then(|i| i["not_here"].as_str()) {
         return refuse("E42", &format!("It can't be added on this server: {why}"));
     }
-    if let Some(job) = apps::blocking_job(&apps::journals(), None) {
-        return refuse("E47", &format!("{job}. Try again after that."));
+    if let Some(refused) = job_waits(apps::Change::Apps(None), &apps::journals()) {
+        return refused;
     }
     if let Some(drive) = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
         return refuse("E47", &format!("The {drive} is not connected or not mounted, and setup needs every drive. Nothing was changed. Connect it, then press Add again."));
@@ -2057,8 +2090,8 @@ fn start_update_job(config: &Path, op: &str, app: &str, sig: &str) -> Value {
         }
         format!("nekoserver-update-now@{app}:{sig}.service")
     };
-    if let Some(job) = apps::blocking_job(&apps::journals(), None) {
-        return refuse("E47", &format!("{job}. Try again after that."));
+    if let Some(refused) = job_waits(apps::Change::Apps(None), &apps::journals()) {
+        return refused;
     }
     let started = common::probe(&["systemctl", "start", "--no-block", &unit], 30).0 == 0;
     update_job_answer(op, app, started)
@@ -2634,12 +2667,12 @@ mod tests {
             // Each of these services starts Docker, and with it every app, so none starts
             // while a job left unfinished keeps the apps stopped (a Drives move, say).
             if button != "\"run_job\" => {" {
-                let waits = ["unfinished_job(", "app_change_waits(", "blocking_job("]
+                let waits = ["unfinished_job(", "job_waits("]
                     .iter()
                     .filter_map(|w| start.find(w))
                     .min()
                     .unwrap();
-                // A backup does not refuse these: app_change_waits leaves it out.
+                // A backup does not refuse these: apps::Change::Settings leaves it out.
                 let changes = [
                     "fn start_recommended_sources(",
                     "fn start_streaming_key(",
@@ -2647,7 +2680,7 @@ mod tests {
                 ];
                 assert_eq!(
                     changes.contains(&button),
-                    start.find("app_change_waits(apps::journals())") == Some(waits),
+                    start.find("job_waits(apps::Change::Settings(") == Some(waits),
                     "{button}"
                 );
                 assert!(waits < start.find("systemctl").unwrap(), "{button}");
@@ -3094,8 +3127,8 @@ mod tests {
         let holder = fs::File::open(&lock).unwrap();
         // SAFETY: flock on a descriptor this test owns, as the Python job takes it.
         assert_eq!(unsafe { libc::flock(holder.as_raw_fd(), libc::LOCK_EX) }, 0);
-        for op in CHANGES_APPS.iter().chain(&NEST_JOBS) {
-            let refused = apps_held(op, &lock).expect(op);
+        for op in CHANGES_APPS.iter().chain(&NEST_JOBS).chain(&NEST_LIBRARY) {
+            let refused = apps_held(op, &Value::Null, &lock).expect(op);
             assert_eq!(refused["error"], "E47", "{op}");
             assert!(refused["message"].as_str().unwrap().contains("drives job"));
         }
@@ -3107,8 +3140,13 @@ mod tests {
             "desktop_close",
             "nest_state",
         ] {
-            assert!(apps_held(op, &lock).is_none(), "{op}");
+            assert!(apps_held(op, &Value::Null, &lock).is_none(), "{op}");
         }
+        // A look at the media folders changes nothing (media_locations.py takes no lock).
+        let look = json!({"change": "look"});
+        assert!(apps_held("app_media_change", &look, &lock).is_none());
+        let add = json!({"change": "add"});
+        assert!(apps_held("app_media_change", &add, &lock).is_some());
         // Ask Neko: an approved restart, update or update check is refused too; asking
         // and checking a repair only look, and a backup run has job_blocked of its own.
         for kind in ["restart_app", "update_app", "update_check"] {
@@ -3120,17 +3158,17 @@ mod tests {
         }
         assert!(repair_held("run_job", &lock).is_none());
         for op in ["app_ask", "app_assist_check"] {
-            assert!(apps_held(op, &lock).is_none(), "{op}");
+            assert!(apps_held(op, &Value::Null, &lock).is_none(), "{op}");
         }
         drop(holder);
         assert!(repair_held("restart_app", &lock).is_none());
         assert!(
-            apps_held("app_restart", &lock).is_none(),
+            apps_held("app_restart", &Value::Null, &lock).is_none(),
             "let go: allowed again"
         );
         fs::remove_file(&lock).unwrap();
         assert!(
-            apps_held("app_restart", &lock).is_none(),
+            apps_held("app_restart", &Value::Null, &lock).is_none(),
             "no lock file: nothing at work"
         );
     }
@@ -3157,6 +3195,23 @@ mod tests {
             nest_waits("nest_state", &journals).is_none(),
             "looking goes on"
         );
+        // The family library writes into the apps: a failed app update waiting to be
+        // undone would put their settings back over it.
+        for op in NEST_LIBRARY {
+            let refused = nest_waits(op, &backup_or_update).expect(op);
+            assert!(refused["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("An app update"));
+        }
+        assert!(nest_waits("nest_library", &backup_or_update).is_none());
+        // A failed update of an app the library never writes into holds none of it back.
+        fs::write(&journal, r#"{"models": {"immich": {}}}"#).unwrap();
+        for op in NEST_LIBRARY {
+            assert!(nest_waits(op, &backup_or_update).is_none(), "{op}");
+        }
+        fs::write(&journal, r#"{"models": {"navidrome": {}}}"#).unwrap();
+        assert!(nest_waits("nest_library_add", &backup_or_update).is_some());
         fs::remove_file(&journal).unwrap();
     }
 
@@ -3166,21 +3221,46 @@ mod tests {
             std::env::temp_dir().join(format!("neko-change-journal-{}", std::process::id()));
         fs::write(&journal, "{}").unwrap();
         let none = Path::new("/nonexistent/neko-tests/journal.json");
-        let mut journals = [none; 7];
-        journals[1] = &journal;
-        assert!(app_change_waits(journals).is_none(), "an app backup");
+        let waits = |at: usize| {
+            let mut journals = [none; 7];
+            journals[at] = &journal;
+            job_waits(apps::Change::Settings(&["jellyfin"]), &journals)
+        };
+        assert!(waits(1).is_none(), "an app backup");
         // A failed app update waiting to be undone would wipe what the service writes.
-        journals = [none; 7];
-        journals[0] = &journal;
-        let refused = app_change_waits(journals).unwrap();
+        let refused = waits(0).unwrap();
         assert!(refused["message"]
             .as_str()
             .unwrap()
             .starts_with("An app update"));
-        journals = [none; 7];
-        journals[6] = &journal;
-        assert!(app_change_waits(journals).is_some(), "a Drives change");
+        assert!(waits(6).is_some(), "a Drives change");
+        // A Media folders change restarts the media apps and tells them their folders; a
+        // look at them changes nothing, so it goes on.
+        let mut journals = [none; 7];
+        journals[0] = &journal;
+        let cfg = json!({"media": {"services": ["jellyfin"]}});
+        let asked =
+            |change: &str| media_change_waits(&json!({ "change": change }), &cfg, &journals);
+        assert!(asked("add").is_some(), "a change");
+        assert!(asked("look").is_none(), "a look");
+        // An update of an app the change does not write into puts back nothing of it.
+        fs::write(&journal, r#"{"models": {"immich": {}}}"#).unwrap();
+        assert!(asked("add").is_none(), "an Immich update");
+        // The recommended sources reach Jellyfin's streaming too: its update is waited for.
+        fs::write(&journal, r#"{"models": {"jellyfin": {}}}"#).unwrap();
+        assert!(job_waits(apps::Change::Settings(&SOURCES_WRITE_INTO), &journals).is_some());
+        // A failed Prowlarr update waiting to be undone would put its proxy back.
+        fs::write(&journal, r#"{"models": {"prowlarr": {}}}"#).unwrap();
+        assert!(job_waits(apps::Change::Settings(&VPN_WRITES_INTO), &journals).is_some());
         fs::remove_file(&journal).unwrap();
+        let source = include_str!("control.rs");
+        let media = &source[source.find("fn media_request(").unwrap()..];
+        assert!(
+            media
+                .find("media_change_waits(request, &cfg, &apps::journals())")
+                .unwrap()
+                < media.find("media_folders::answer(").unwrap()
+        );
     }
 
     #[test]

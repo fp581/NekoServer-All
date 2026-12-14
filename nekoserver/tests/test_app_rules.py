@@ -12,12 +12,14 @@ import unittest
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import account_setup  # noqa: E402
+from modules import accounts  # noqa: E402
 
 
 def stand_in(answer):
@@ -283,6 +285,37 @@ class QbittorrentLetsInWithoutAPassword(unittest.TestCase):
         client, wrong = self.client(False), dict(self.entry, password='wrong')
         with self.assertRaises(RuntimeError):
             account_setup.qbittorrent(client, wrong)
+
+    def test_a_blocked_pc_keeps_the_saved_login(self):
+        # Too many wrong passwords typed in the browser: qBittorrent answers every login
+        # from this PC with 403 for an hour, the right one too.
+        server = stand_in(lambda *_: (403, {}, b'Forbidden'))
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        said, saved, failures = [], {}, {}
+        config = {'data_mount': '/x', 'accounts': {'wait_seconds': 2}}
+        with (
+            mock.patch.object(account_setup.store, 'get', return_value=self.entry),
+            mock.patch.object(account_setup.store, 'update', side_effect=lambda c, a, **v: saved.update(v)),
+            mock.patch.object(account_setup, 'verify_project', return_value=server.server_address[1]),
+            mock.patch('guided_setup.checkpoint') as checkpoint,
+        ):
+            pending = account_setup.provision(
+                config,
+                ['qbittorrent'],
+                said.append,
+                lambda app, port=None: account_setup.Client(app, server.server_address[1]),
+                failures=failures,
+            )
+            # qBittorrent runs, but no page in the browser can lift the block: no
+            # "Finish qBittorrent" step that says to sign in or re-type the login.
+            left = accounts.finish_pending(SimpleNamespace(config=config, log=said.append), pending, failures)
+        checkpoint.assert_not_called()
+        self.assertEqual((pending, left), (['qbittorrent'], ['qbittorrent']))
+        self.assertEqual(saved.get('state', 'verified'), 'verified')
+        text = ' '.join(said)
+        self.assertIn('Wait an hour', text)
+        self.assertNotIn('choose c', text)
 
 
 if __name__ == '__main__':

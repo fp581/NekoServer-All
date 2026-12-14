@@ -94,6 +94,18 @@ class ScheduleTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, key):
                 maintenance.options(settings)
 
+    def test_an_upgrade_is_not_stopped_by_docker_or_a_media_drive_that_drops_out(self):
+        units = maintenance.definitions(config(), BIN, GUARD)
+        data, media = config()['data_mount'], config()['media_mount']
+        for name in ('nekoserver-upgrade@.service', maintenance.UPGRADE_RESUME):
+            unit = units[name]
+            self.assertIn('Wants=docker.service', unit)
+            self.assertNotIn('Requires=docker.service', unit)
+            self.assertIn(f'RequiresMountsFor={data}\n', unit)
+        self.assertNotIn(media, units['nekoserver-upgrade@.service'])
+        # The way back waits at boot for the media drive the setup it runs needs.
+        self.assertIn(f'RequiresMountsFor={media}\n', units[maintenance.UPGRADE_RESUME])
+
     def test_settling_days_and_the_update_day_are_checked(self):
         self.assertEqual(maintenance.options(config(settle_days=3))['settle_days'], 3)
         for bad in (0, 31, '7', True):
@@ -149,6 +161,10 @@ class SignInTests(unittest.TestCase):
                 self.assertEqual(self.signin(), self.tool.NOT_CHECKED)
         with mock.patch.object(account_setup, 'signs_in', side_effect=account_setup.HTTPFailure(401)):
             self.assertEqual(self.signin(), self.tool.REFUSED)
+        # A running app that answers the sign-in with its own server error (a broken database
+        # update, say) is said as that: the update asks again, then undoes it.
+        with mock.patch.object(account_setup, 'signs_in', side_effect=account_setup.HTTPFailure(500)):
+            self.assertEqual(self.signin(), self.tool.SERVER_ERROR)
         # A media manager that has not written its API key yet (it is starting) refused nothing either.
         with self.assertRaises(account_setup.NotRunning):
             account_setup.arr(None, {}, {'data_mount': str(self.settings.parent)}, 'radarr')
@@ -158,6 +174,7 @@ class SignInTests(unittest.TestCase):
         self.assertIn('0 => Signin::Yes,', source)
         self.assertIn('1 => Signin::Refused,', source)
         self.assertIn('4 => Signin::NotChecked,', source)
+        self.assertIn('5 => Signin::ServerError,', source)
 
     def test_it_never_makes_or_resets_an_account(self):
         entry = {'username': 'admin', 'password': 'pw', 'allow_create': True, 'state': 'verified'}

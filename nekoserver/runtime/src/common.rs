@@ -1489,7 +1489,6 @@ fn held_by(path: &Path, setup: &Path) -> bool {
     })
 }
 /// Whether setup (`sudo bash install.sh`) is running: some process holds its lock.
-/// Read-only, like held_by: a setup starting this moment is never kept from its lock.
 pub fn setup_running() -> bool {
     // Unit tests never read this PC's own setup lock (as apps::journals): a setup or an
     // install test holding it on the same PC would answer before the check a test is
@@ -1497,16 +1496,23 @@ pub fn setup_running() -> bool {
     if cfg!(test) {
         return false;
     }
-    setup_held(Path::new(*SETUP_LOCK))
+    setup_held(Path::new(*SETUP_LOCK), fs::read_link("/proc/1/exe").is_ok())
 }
 /// install.sh takes its lock with the flock command on a descriptor bash keeps
 /// (`flock -n 9`): the lock's owner is that command, gone at once, so the kernel leaves
 /// the lock out of /proc/locks (a lock whose owner is no process is hidden there), and
 /// /proc/locks cannot tell. The descriptor can: bash and every setup program inherit it,
 /// and its fdinfo carries the lock for as long as it is held. So every process's open
-/// files are looked at for one on the lock file that holds a lock.
-fn setup_held(setup: &Path) -> bool {
+/// files are looked at for one on the lock file that holds a lock: read-only, like
+/// held_by, so a setup starting this moment is never kept from its lock.
+/// `may_look`: whether this process may look at root's open files. The control service
+/// may not (its group is its own and it has no CAP_SYS_PTRACE), so it tries the lock
+/// instead, without waiting, and lets it go at once.
+fn setup_held(setup: &Path, may_look: bool) -> bool {
     use std::os::unix::fs::MetadataExt;
+    if !may_look {
+        return crate::assist::held(setup);
+    }
     let Ok(meta) = fs::metadata(setup) else {
         return false;
     };
@@ -1658,7 +1664,20 @@ pub fn failed(args: &[&str], code: i32, what: &str) -> Error {
         }
     ))
 }
+/// The package managers: never killed (see `command`), as setup's host.run_command.
+const PACKAGE_TOOLS: [&str; 5] = ["pacman", "apt-get", "dpkg", "dnf", "zypper"];
+/// How long a package manager asked to stop as Ctrl+C asks gets before SIGTERM.
+pub const STOP_GRACE: u64 = 300;
+/// Runs a program and returns its exit code and output, killing it when it runs out of
+/// `timeout` seconds or prints more than 2 MB. A package manager is never killed:
+/// killed, it can leave half-installed packages behind. Its output past 2 MB is
+/// dropped, and when it runs out of time it is asked to stop (see `stop_patiently`).
 pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
+    let program = Path::new(args[0])
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let patient = PACKAGE_TOOLS.contains(&program.as_str());
     let mut cmd = Command::new(args[0]);
     cmd.args(&args[1..])
         .stdin(Stdio::null())
@@ -1703,16 +1722,28 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
     let overflow = Arc::new(AtomicBool::new(false));
     let flag = overflow.clone();
     let read = thread::spawn(move || {
+        let mut stdout = stdout;
         let mut b = Vec::new();
-        let result = stdout.take(2_000_001).read_to_end(&mut b);
+        let result = (&mut stdout).take(2_000_001).read_to_end(&mut b);
         if b.len() > 2_000_000 {
             flag.store(true, Ordering::Relaxed);
+            if patient {
+                let _ = std::io::copy(&mut stdout, &mut std::io::sink());
+            }
         }
         result.map(|_| b)
     });
     let start = Instant::now();
     let status = loop {
-        if overflow.load(Ordering::Relaxed) || start.elapsed() >= Duration::from_secs(timeout) {
+        let late = start.elapsed() >= Duration::from_secs(timeout);
+        if patient && late {
+            stop_patiently(&mut child, pid);
+            return Err(Error::new(&format!(
+                "{program} was still at work after {} minutes, NekoServer's time limit for it, so it was asked to stop and let finish the step it was on",
+                timeout / 60
+            )));
+        }
+        if !patient && (overflow.load(Ordering::Relaxed) || late) {
             unsafe {
                 libc::kill(-pid, libc::SIGKILL);
             }
@@ -1738,13 +1769,33 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
         .ok_or_else(|| Error::new("Command output did not finish"))??;
     let tail = joined(errors, Duration::from_secs(5)).unwrap_or_default();
     LAST_STDERR.with(|last| *last.borrow_mut() = String::from_utf8_lossy(&tail).into_owned());
-    if output.len() > 2_000_000 {
+    if output.len() > 2_000_000 && !patient {
         return Err(Error::new("Oversized command output"));
     }
     Ok((
         status.code().unwrap_or(-1),
         String::from_utf8_lossy(&output).into_owned(),
     ))
+}
+/// Asks a package manager to stop as Ctrl+C does (pacman, dnf and zypper then finish or
+/// undo the step they are on), sends SIGTERM after STOP_GRACE seconds, and waits for it
+/// however long it takes. Only the package manager itself is asked: a dpkg it started
+/// goes on to the end, as it must.
+fn stop_patiently(child: &mut std::process::Child, pid: i32) {
+    unsafe {
+        libc::kill(pid, libc::SIGINT);
+    }
+    let asked = Instant::now();
+    let mut terminated = false;
+    while matches!(child.try_wait(), Ok(None)) {
+        if !terminated && asked.elapsed() >= Duration::from_secs(STOP_GRACE) {
+            unsafe {
+                libc::kill(pid, libc::SIGTERM);
+            }
+            terminated = true;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
 }
 /// A thread's result if it ends within `max`; None (it is left to finish alone) if not.
 pub fn joined<T>(handle: thread::JoinHandle<T>, max: Duration) -> Option<T> {
@@ -2448,6 +2499,37 @@ mod lock_tests {
             "{error}"
         );
     }
+    /// A package manager that runs out of time is asked to stop as Ctrl+C asks, never
+    /// killed, and the error names it; one that prints more than 2 MB goes on to the end.
+    #[test]
+    fn a_package_manager_is_asked_to_stop_never_killed() {
+        let root = scratch("package-tool");
+        private(&root);
+        let dnf = root.join("dnf");
+        let note = root.join("asked");
+        fs::write(
+            &dnf,
+            format!(
+                "#!/bin/sh\ntrap 'echo asked > {}; exit 1' INT\nwhile :; do sleep 0.1; done\n",
+                note.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&dnf, fs::Permissions::from_mode(0o755)).unwrap();
+        let error = command(&[&dnf.to_string_lossy()], 1)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.starts_with("dnf was still at work after 0 minutes"),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(&note).unwrap(), "asked\n");
+        let pacman = root.join("pacman");
+        fs::write(&pacman, "#!/bin/sh\nhead -c 3000000 /dev/zero\nexit 0\n").unwrap();
+        fs::set_permissions(&pacman, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(command(&[&pacman.to_string_lossy()], 30).unwrap().0, 0);
+        fs::remove_dir_all(&root).unwrap();
+    }
     /// Each thread's failure names its own command's error output, even when another
     /// thread runs a command in between. Cargo runs the tests on many threads, and the
     /// control service and the dashboard run commands on several threads too.
@@ -3077,6 +3159,7 @@ sys.stdin.read()",
     #[test]
     fn a_running_setup_is_recognised_by_its_lock_alone() {
         let setup = scratch("setup-running").join("setup.lock");
+        let setup_held = |path: &Path| setup_held(path, true);
         assert!(!setup_held(&setup), "no lock file yet");
         fs::write(&setup, b"").unwrap();
         assert!(!setup_held(&setup), "a lock file nobody holds");
@@ -3105,6 +3188,41 @@ sys.stdin.read()",
         shell.kill().unwrap();
         shell.wait().unwrap();
         assert!(!setup_held(&setup));
+    }
+    /// The control service may not look at root's open files: it tries setup's lock. A
+    /// holder made undumpable hides its open files from this process, as root's setup
+    /// hides them from the control service.
+    #[test]
+    fn a_service_that_may_not_look_tries_setups_lock() {
+        let setup = scratch("setup-tried").join("setup.lock");
+        assert!(!setup_held(&setup, false), "no lock file yet");
+        fs::write(&setup, b"").unwrap();
+        assert!(!setup_held(&setup, false), "a lock file nobody holds");
+        let mut hidden = std::process::Command::new("python3")
+            .arg("-c")
+            .arg(
+                "import ctypes, fcntl, sys, time\n\
+                 ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)\n\
+                 f = open(sys.argv[1], 'a'); fcntl.flock(f, fcntl.LOCK_EX); time.sleep(30)",
+            )
+            .arg(&setup)
+            .spawn()
+            .unwrap();
+        let waited = Instant::now();
+        while !setup_held(&setup, false) && waited.elapsed() < Duration::from_secs(5) {
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(
+            setup_held(&setup, false),
+            "held by a process it may not look at"
+        );
+        hidden.kill().unwrap();
+        hidden.wait().unwrap();
+        assert!(!setup_held(&setup, false));
+        let source = include_str!("common.rs");
+        assert!(source.contains(
+            r#"setup_held(Path::new(*SETUP_LOCK), fs::read_link("/proc/1/exe").is_ok())"#
+        ));
     }
     /// Setup holding the lock on a real filesystem: the folder in NEKO_LOCKDIR (a Btrfs
     /// subvolume, say; skipped without it). This process holds the shared lock there and

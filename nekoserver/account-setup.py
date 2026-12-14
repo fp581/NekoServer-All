@@ -173,7 +173,7 @@ def show(settings, app=None, prompt=input, output=print, qr=terminal_qr, screen=
 
 
 # What `signin` answers (the weekly update reads the exit code).
-SIGNED_IN, REFUSED, NO_LOGIN, NOT_CHECKED = 0, 1, 3, 4
+SIGNED_IN, REFUSED, NO_LOGIN, NOT_CHECKED, SERVER_ERROR = 0, 1, 3, 4, 5
 
 
 def signin(settings, app, output=print):
@@ -182,7 +182,9 @@ def signin(settings, app, output=print):
     signing in is undone. Nothing is made or changed, and no password is printed. Exit
     code 0: signed in; 1: refused (the reason is printed); 3: no saved login to try;
     4: the app could not be checked now (it is not running, gave no answer in time, or
-    answered "not ready" while it restarts), which says nothing about its login."""
+    answered "not ready" while it restarts), which says nothing about its login; 5: the
+    app runs but answered the sign-in with its own server error (asked again, then taken
+    as a broken update)."""
     if os.geteuid() != 0:
         output('Run it with sudo: only the administrator may use the saved logins')
         return NO_LOGIN
@@ -193,6 +195,9 @@ def signin(settings, app, output=print):
             return NO_LOGIN
         answer = account_setup.signs_in(config, app)
     except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+        if account_setup.server_error(exc):
+            output(app + ': it is running, but answers the sign-in with a server error (HTTP 500)')
+            return SERVER_ERROR
         if not account_setup.answered(exc):
             output(app + ': its login could not be checked now (' + (str(exc) or type(exc).__name__) + ')')
             return NOT_CHECKED
@@ -286,9 +291,10 @@ def main():
         )
         return 2
     account_store.collect(config, apps)  # asked without the lock the backups wait for
+    failures = {}
     with lock(config):
-        pending = account_setup.provision(config, apps)
-    pending = finish_pending(SimpleNamespace(config=config, apply=True, log=print), pending)
+        pending = account_setup.provision(config, apps, failures=failures)
+    pending = finish_pending(SimpleNamespace(config=config, apply=True, log=print), pending, failures)
     passed_on = pass_on_qbittorrent(args.config, config, apps, before)
     for line in where_saved(config):
         print(line)

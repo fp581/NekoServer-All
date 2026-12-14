@@ -300,14 +300,16 @@ def steps_unfinished(config):
 
 
 def steps_failed(config):
-    """The setup steps whose last run failed, sorted. A step only cut off (left "running")
-    worked as far as anyone knows, so it failing in the next run counts, and so does one
-    only a newer release has (its upgrade failed and was put back): this release never
-    ran it, so it failing again in a newer release is that release's doing."""
+    """The setup steps that did not work in their last run, sorted: failed, or waiting
+    for you (Tailscale signed out, say), so a release running them for real may fail them
+    for reasons of their own. A step only cut off (left "running") worked as far as anyone
+    knows, so it failing in the next run counts, and so does one only a newer release has
+    (its upgrade failed and was put back): this release never ran it, so it failing again
+    in a newer release is that release's doing."""
     return sorted(
         name
         for name, status in step_states(config).items()
-        if status == 'failed' and (ROOT / 'modules' / f'{name}.py').is_file()
+        if status in ('failed', *WAITING_STATES) and (ROOT / 'modules' / f'{name}.py').is_file()
     )
 
 
@@ -396,7 +398,7 @@ def setup_problem(setup, project, settings, account, log_file, failing=()):
     run wrote to the log decides: a FAILED line is a failed step (even one new in the
     release, which the check never looks at), and without any START or Finished line of
     the installer the steps never ran (a refusal with any exit code, which changed nothing).
-    A step in `failing` already failed before the upgrade: it failing again is not the
+    A step in `failing` did not work before the upgrade: it failing again is not the
     release's doing and does not count."""
     import installer
 
@@ -794,7 +796,16 @@ def refusal_before_start(tag, config, lock, journal, recovery):
     short = room_short(config)
     if short:
         return short
-    busy = nothing_at_work(lock=lock, journal=journal, recovery=recovery, monthly=False) or restart_pending()
+    # The update night lets go of the backups' lock only once this run holds the operation
+    # lock (maintenance.rs start_release), and a backup that takes it after that gives way
+    # to the upgrade: so that lock held is looked at again for up to a minute.
+    waited = 0
+    while (busy := nothing_at_work(lock=lock, journal=journal, recovery=recovery, monthly=False)) == SHARED_LOCK_HELD:
+        if waited >= 60:
+            break
+        time.sleep(5)
+        waited += 5
+    busy = busy or restart_pending()
     if busy:
         return busy + '; the upgrade did not start, nothing was changed. Try again later.'
     return None
@@ -856,10 +867,18 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
         )
         return 2
     show_hidden(ssd(config) / 'installer/runtime')
-    # A step the previous release had not finished before the upgrade (failed, or cut off)
-    # failing again is not the way back's doing.
-    unfinished = saved.get('unfinished', saved.get('failing', ()))
+    # A step the previous release had not finished before the upgrade (failed, waiting for
+    # you, or cut off) failing again is not the way back's doing.
+    unfinished = {*saved.get('unfinished', ()), *saved.get('failing', ())}
     problem = setup_problem(setup, previous, settings, account, log_file, unfinished)
+    if problem and problem.startswith(REFUSED) and restart_pending():
+        # A system update during the upgrade owes a restart, and every setup refuses until
+        # then. Still "going_back": the resume service finishes it as the computer starts.
+        out(
+            f'Putting {previous.name} back waits for a restart that a system update asked for: restart the computer, '
+            'and the way back finishes by itself as it starts. App updates and the monthly check wait until then.'
+        )
+        return 2
     if problem is None:
         problem = checked(check or (lambda: verify(config, previous.name, before)))
     if problem is None:
@@ -994,7 +1013,7 @@ def settled(config, out=print, journal=JOURNAL, saved=None, check=None, by_hand=
         # cut off (a power cut) before the older setup rewrote the resume service. A step
         # new in it that failed is not among those checked, so the check alone could pass
         # a release that failed. A person's setup that ended whole leaves no such step; one
-        # that did not finish is put back like the upgrade. A step that already failed
+        # that did not finish is put back like the upgrade. A step that did not work
         # before the upgrade does not count. Cut off while it was checked,
         # setup had ended whole: a step that failed then failed before the upgrade too, and
         # the check decides.

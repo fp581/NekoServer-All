@@ -265,6 +265,14 @@ pub fn run(a: &crate::Args) -> Result<()> {
                 println!("NAS watch: the drives take writes again; setup is running and starts the apps itself");
                 return Ok(());
             }
+            // Never in the middle of an upgrade (its download, its check, its way back, all
+            // outside setup): the apps' start would restart the dashboard in its check and
+            // run its resume service, which would write over its report. Held, and tried
+            // again in a minute.
+            if drive_return::upgrade_at_work() {
+                println!("NAS watch: the drives take writes again; the apps stay held while an upgrade is at work");
+                return Ok(());
+            }
             let data = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))?;
             let media = common::mount_path(cfg["media_mount"].as_str().unwrap_or(""))?;
             // The right drives first: until they are, the apps stay held (tried again in a
@@ -461,6 +469,16 @@ fn save(record: &Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// An upgrade at work keeps the apps held, as setup does: the start it would run
+    /// restarts the dashboard in the middle of the upgrade's check and starts the
+    /// upgrade's resume service, which would report the upgrade on its own.
+    #[test]
+    fn the_apps_are_not_started_in_the_middle_of_an_upgrade() {
+        let source = include_str!("nas_watch.rs");
+        let resume = &source[source.find("Act::Resume => {").unwrap()..];
+        let waits = resume.find("drive_return::upgrade_at_work()").unwrap();
+        assert!(waits < resume.find("drive_return::start_again(").unwrap());
+    }
     /// A look at the folder of a share whose server stopped answering waits for as long as
     /// the share is away, so listing the drives must not look at it, or "waits" is never
     /// said. The folders above are still checked for links; the folder itself is looked at
@@ -503,6 +521,8 @@ mod tests {
         // return.
         let before = &resume[..started];
         assert!(before.contains("crate::backup::guard_present(&cfgpath, &data, &media)?;"));
+        // Nor in the middle of an upgrade, as at a drive's return.
+        assert!(before.contains("if drive_return::upgrade_at_work() {"));
         assert!(!before.contains(concat!("crate::backup::guard(", "&cfgpath")));
     }
     #[test]

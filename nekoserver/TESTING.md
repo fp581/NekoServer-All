@@ -21,7 +21,28 @@ runs Jellyfin with real app containers. Its **Setup for real** jobs run `install
 runner, answered at a terminal by `lab/at_a_terminal.py`: a fresh install of this release, and
 upgrades from v1.0.0 and v1.1.0 (installed at a terminal, then upgraded without one, as from the
 dashboard). `lab/real_setup.py check` then wants every step finished, Byparr running, every
-recommended source in Prowlarr (the Cloudflare ones through Byparr) and the apps connected. Before a commit is handed in, CI's steps are run
+recommended source in Prowlarr (the Cloudflare ones through Byparr) and the apps connected.
+Its **Setup for real (photos, files and music)** job (`real-home`) is a fresh install, at a
+terminal, of a person who chose Photos (Immich), Personal files (Nextcloud) and Music
+(Navidrome, without finding and downloading) on one disk; `lab/real_home.py` says what it
+checks. `check` proves, for each of the three apps, that its containers run, that its health
+address answers as the app (Immich's ping, Nextcloud's `status.php` installed and not in
+maintenance, Navidrome's ping), and that the login setup saved for it signs in (the weekly
+update's own check, `account_setup.signs_in`; Navidrome's listener too). `backup` makes a
+Navidrome playlist and uploads a file to Nextcloud, runs the nightly app backup by its own
+unit (`nekoserver-app-backup.service`), and restores it into new folders: the app settings
+with `app-recovery.py restore`, as the recovery menu runs it, and Nextcloud's nightly backup
+with the functions setup brings Nextcloud back with (`nextcloud_restore.py`; nothing restores
+it into a new folder for a person). The playlist must be in the restored Navidrome database
+and the file's row in the restored Nextcloud database. It does not prove: the bytes of a
+person's Nextcloud files or Immich's photos coming back (neither is in the nightly backup:
+the weekly USB copy and Immich's own snapshots hold them, and a runner has no USB drive), a
+restored app started and used, Nextcloud brought back in place on a new SSD, Nextcloud's
+password files sealed for a backup key (setup at a terminal makes none, so they stay in
+`data.tar`), setup finding the Immich and Nextcloud releases itself when GitHub's limit for
+the runner's shared address is nearly used up (the lab then pins the releases setup would
+find, looked up with the job's token), an upgrade with
+these apps, or the gateways, Tailscale and Samba (not in its steps). Before a commit is handed in, CI's steps are run
 locally with CI's own versions (ruff 0.16.8, the pinned Rust). Everything here simulates the
 hardware. It holds the unit suites, the golden-file tests (the setup window and dashboard
 page harnesses `tests/setup_window_harness.mjs` and `tests/dashboard_harness.mjs`, the

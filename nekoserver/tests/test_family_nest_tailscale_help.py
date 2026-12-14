@@ -126,6 +126,30 @@ class LastBackupTests(unittest.TestCase):
         self.assertNotIn('In use', card)
         self.assertIn('no backup from Amy can arrive', card)
 
+    def test_a_slot_left_copy_on_write_says_to_make_a_new_one(self):
+        slot = {'id': 's1', 'name': 'Amy', 'usage': {'mounted': True}, 'created': 1}
+        [plain, old] = page(
+            ('nestSlot', {'host': {}, 'slot': slot}),
+            ('nestSlot', {'host': {}, 'slot': {**slot, 'copy_on_write': True}}),
+        )
+        self.assertNotIn('copy-on-write', plain)
+        self.assertIn('copy-on-write on this Btrfs drive', old)
+        self.assertIn('Make a new slot for Amy', old)
+
+    def test_a_copy_on_write_slot_never_asks_for_a_new_slot_the_drive_would_refuse(self):
+        # host.rs create refuses a slot bigger than the room: the advice says what can be done.
+        slot = {'id': 's1', 'name': 'Amy', 'usage': {'mounted': True}, 'quota_gb': 1500, 'copy_on_write': True}
+        [full, roomy] = page(
+            ('nestSlot', {'host': {'room_gb': 1000}, 'slot': slot}),
+            ('nestSlot', {'host': {'room_gb': 1500}, 'slot': slot}),
+        )
+        self.assertNotIn('Make a new slot for Amy', full)
+        self.assertIn('does not fit beside it now (1000 GB free)', full)
+        self.assertIn('its backups are lost', full)
+        # A remade slot has a new login, so the old invite is refused until the new one is pasted.
+        self.assertIn("send Amy the new slot's invite", full)
+        self.assertIn('Make a new slot for Amy', roomy)
+
 
 class GuideNamesTests(unittest.TestCase):
     """The guides call the two sides by their role (the nest, the family member), never by
@@ -264,6 +288,20 @@ class BringBackOneFileTests(unittest.TestCase):
         )
         self.assertEqual(self.sent(answer)[0][1]['nest'], 'n2')
 
+    def test_a_look_that_was_cut_off_is_never_called_an_empty_folder(self):
+        # The mark page.rs settle_cut_off_jobs leaves: no entries, no error, a message.
+        cut = {
+            'snapshot': 'ab12',
+            'path': '/srv/photos',
+            'running': False,
+            'state': 'failed',
+            'message': 'This stopped before it finished (the server may have restarted). Try again.',
+        }
+        [answer] = page(('nestBrowse', {'browse': cut, 'point': self.POINT, 'target': '/srv/r', 'click': 'Look again'}))
+        self.assertNotIn('Nothing in this folder', answer['words'])
+        self.assertIn('This stopped before it finished', answer['words'])
+        self.assertEqual(self.sent(answer)[0][1]['path'], '/srv/photos')
+
     def test_up_goes_to_the_folder_above_but_never_above_the_backed_up_one(self):
         [inside] = page(('nestBrowse', {'browse': self.LISTED, 'point': self.POINT, 'target': '/srv/r', 'click': 'Up'}))
         self.assertEqual(self.sent(inside)[0][1]['path'], '/srv/photos')
@@ -289,6 +327,13 @@ class EachNestTests(unittest.TestCase):
             ('nestBusy', {'client': {}, 'more_nests': [{'id': 'n2', 'status': {'state': 'completed'}}]}),
         )
         self.assertEqual((busy, idle), (True, False))
+        # A look inside a restore point is followed until its answer comes, for a quarter
+        # of an hour at most.
+        looking, given_up = page(
+            ('nestBusy', {'client': {'browse': {'running': True, 'at': time.time() - 120}}}),
+            ('nestBusy', {'client': {'browse': {'running': True, 'at': time.time() - 1000}}}),
+        )
+        self.assertEqual((looking, given_up), (True, False))
 
     def test_a_save_pressed_right_after_typing_is_not_lost_to_a_redraw(self):
         # Drawn again only once the pointer is let go, after Save's click.

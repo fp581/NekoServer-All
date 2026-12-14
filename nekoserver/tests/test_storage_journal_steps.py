@@ -719,7 +719,8 @@ class MirrorJournalTests(Marked):
         self.answer = {}
         fake = mock.Mock()
         fake.Context = lambda **named: named
-        fake.resume = lambda saved, ctx: self.answer
+        # mirror_add.resume clears the journal of every job it resumes.
+        fake.resume = lambda saved, ctx: ctx['clear']() or self.answer
         fake.finish = lambda saved, ctx: self.answer
         fake.run_job = lambda request, ctx: self.answer
         patch = mock.patch.dict(sys.modules, mirror_add=fake)
@@ -749,6 +750,28 @@ class MirrorJournalTests(Marked):
         job = self.job('mirror_add', array='md-md0')
         self.assertEqual(storage_jobs.mirror_result(job, self.answer), 0)
         self.assertFalse(last_result(self.root)['power_cut'])
+
+    def test_a_look_past_its_time_limit_is_an_answer_not_a_crash(self):
+        """A `btrfs replace status` that hangs is read as "could not be followed"."""
+        rc, said = storage_jobs.ran(['sleep', '5'], timeout=0.1)
+        self.assertNotEqual(rc, 0)
+        self.assertIn('timed out', said)
+
+    def test_a_mirror_pool_not_open_keeps_its_journal_for_the_next_start(self):
+        self.answer = {'state': 'failed', 'message': 'The pool is not open. Restart the server once more.'}
+        self.cut(True)
+        job = self.job('mirror_add', array='md-md0')
+        self.assertEqual(storage_jobs.mirror_result(job, self.answer), 1)
+        self.assertTrue(saved_journal(self.root)['committed'])
+
+    def test_try_again_follows_a_mirror_copy_with_the_apps_running(self):
+        """Btrfs copies with the pool open: Try again stops nothing for the hours it waits."""
+        self.answer = {'state': 'done', 'message': 'Both drives again.'}
+        self.cut(True)
+        with mock.patch.object(migrate, 'stop_writers') as stop:
+            self.assertEqual(self.run_job('retry'), 0)
+        stop.assert_not_called()
+        self.assertEqual(last_result(self.root)['state'], 'resumed')
 
     def test_a_committed_mirror_job_is_waited_for_after_the_start(self):
         for answer, state, code in (('done', 'resumed', 0), ('failed', 'failed', 1)):

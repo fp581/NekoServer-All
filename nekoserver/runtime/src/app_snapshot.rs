@@ -52,7 +52,7 @@ fn docker_failed(said: &str) -> String {
         )
     }
 }
-fn inspect(id: &str) -> Result<Value> {
+pub(crate) fn inspect(id: &str) -> Result<Value> {
     if id.len() != 64 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err(Error::new("Invalid container identity"));
     }
@@ -85,6 +85,12 @@ fn resume() -> Result<()> {
     }
     // Written once, just before the backup stopped the apps.
     let stopped_at = fs::metadata(path)?.modified()?;
+    // A drive move or Drives change at work holds the operation lock, which the backups'
+    // lock gives way to; one stopped part-way keeps the apps stopped on purpose until it
+    // is finished, so the apps are not started at a half-moved place.
+    if let Some(job) = crate::drive_return::drives_job() {
+        return Err(Error::new(&job));
+    }
     let mut problems = vec![];
     for row in rows {
         let service = row["service"].as_str().unwrap_or("");
@@ -129,7 +135,7 @@ fn unclear(service: &str, count: usize) -> String {
     }
 }
 /// Started again since the backup stopped it (by setup or by hand) and running.
-fn running_since(state: &Value, stopped_at: SystemTime) -> bool {
+pub(crate) fn running_since(state: &Value, stopped_at: SystemTime) -> bool {
     let started = state["State"]["StartedAt"].as_str().unwrap_or("");
     state["State"]["Running"] == true
         && state["State"]["Restarting"] != true
@@ -531,10 +537,11 @@ fn selected(cfg: &Value) -> Result<Vec<String>> {
     Ok(names)
 }
 pub fn run(a: &Args) -> Result<()> {
-    let job = backup::open_job(a, 64000)?;
+    let job = backup::recorded(a, "applications", backup::open_job(a, 64000))?;
     let names = selected(&job.cfg)?;
     let _lock = common::lock(Path::new(LOCK))?;
-    let _recovery_lock = backup::coordinate(&job.cfgpath, &job.data, &job.media)?;
+    let coordinated = backup::coordinate(&job.cfgpath, &job.data, &job.media);
+    let _recovery_lock = backup::recorded(a, "applications", coordinated)?;
     let cloud = job.cfg["nextcloud"] == true;
     let result = backup::execute_with(Some(&job.data), "applications", &job.cfgpath, || {
         // Apps a cut-off run left stopped are started first; one that does not start is
@@ -542,9 +549,20 @@ pub fn run(a: &Args) -> Result<()> {
         resume()?;
         backup::no_unfinished_update()?;
         // The media apps first; then Nextcloud, which runs whether
-        // their backup went well or not, and whose failure leaves theirs as it is.
-        let apps =
-            (!names.is_empty()).then(|| snapshot(&job.cfgpath, &job.data, &job.media, &names));
+        // their backup went well or not, and whose failure leaves theirs as it is. The
+        // apps are stopped only when they may be started again (apps::Change::Start): a
+        // drive move or Drives change left unfinished skips them tonight, and says why.
+        let apps = (!names.is_empty()).then(|| match crate::drive_return::drives_job() {
+            Some(job) => Ok(backup::Outcome {
+                partial: done_in_part(
+                    Some(format!(
+                        "The apps were not backed up tonight, and none was stopped: {job}"
+                    )),
+                    None,
+                ),
+            }),
+            None => snapshot(&job.cfgpath, &job.data, &job.media, &names),
+        });
         let note = if cloud {
             nextcloud_nightly::run(&job.cfgpath, &job.data, &job.media)
         } else {
@@ -624,13 +642,13 @@ fn current_checkpoint(saved: &Value, version: &str, root: &str) -> Option<Value>
     updated["docker_version"] = json!(version);
     Some(updated)
 }
-/// The nightly app backup's message when the HDD is too full: what is free and what is
-/// needed. `backup::make_room` adds what became of the older app backups.
-fn short_of_space(media: &Path, have: u128, needed: u128) -> String {
+/// The nightly app backup's message when the drive the backups are on (`drive`,
+/// backup::backups_drive) is too full: what is free and what is needed.
+/// `backup::make_room` adds what became of the older app backups.
+fn short_of_space(drive: &str, have: u128, needed: u128) -> String {
     let gb = |b: u128| format!("{:.1}", b as f64 / (1u64 << 30) as f64);
     format!(
-        "Not enough space on the HDD ({}) for the nightly app backup: {} GB free, about {} GB needed (the app files plus 2 GB kept free)",
-        media.display(),
+        "Not enough space on the {drive} for the nightly app backup: {} GB free, about {} GB needed (the app files plus 2 GB kept free)",
         gb(have),
         gb(needed)
     )
@@ -832,6 +850,12 @@ fn snapshot(
         Path::new(*JOURNAL),
         &json!({"format":"neko-app-resume-v1","containers":running}),
     )?;
+    // A resume that failed on an earlier record is not this one's: cleared, so the
+    // dashboard's buttons start the resume for this record (apps::waits_for).
+    common::probe(
+        &["systemctl", "reset-failed", "nekoserver-app-resume.service"],
+        15,
+    );
     let result = (|| {
         stop_cleanly(&running, &containers)?;
         backup::guard(cfgpath, data, media)?;
@@ -847,7 +871,8 @@ fn snapshot(
         // big as a whole snapshot), then room is made for this one.
         common::clear_leftovers(&root, true)?;
         crate::usb_app_settings::clear_aside(&root, Path::new(backup::USB_LOCK))?;
-        let devices = Devices::of(&common::json(cfgpath, 64000), data)?;
+        let settings = common::json(cfgpath, 64000);
+        let devices = Devices::of(&settings, data)?;
         let mut files = vec![];
         let mut skipped = vec![];
         listing(data, names, &devices, &mut files, &mut skipped)?;
@@ -856,8 +881,9 @@ fn snapshot(
             .map(|r| r["size"].as_u64().unwrap_or(0) as u128)
             .sum::<u128>()
             + common::RESERVE;
+        let drive = backup::backups_drive(&settings);
         let removed =
-            backup::make_room(&root, needed, &|have| short_of_space(media, have, needed))?;
+            backup::make_room(&root, needed, &|have| short_of_space(&drive, have, needed))?;
         // From here a failure comes after older snapshots may have been removed for room:
         // it says so (`failed_after_room`), not only why it failed.
         let made = (|| -> Result<(u64, Option<String>)> {
@@ -913,6 +939,33 @@ mod tests {
         let source = include_str!("host_snapshot.rs");
         let run = &source[source.find("pub fn run(").unwrap()..];
         assert!(run.find("execute_with(").unwrap() < run.find("resume()?").unwrap());
+    }
+    /// A new record of stopped apps clears the resume's failure on an earlier one, so
+    /// the dashboard does not say "starting them again failed too" from an old night.
+    #[test]
+    fn a_new_record_clears_an_old_failed_resume() {
+        let source = include_str!("app_snapshot.rs");
+        let body = &source[source.find("\nfn snapshot(").unwrap()..];
+        let written = body.find("neko-app-resume-v1").unwrap();
+        let cleared = body
+            .find(r#"["systemctl", "reset-failed", "nekoserver-app-resume.service"]"#)
+            .unwrap();
+        assert!(written < cleared && cleared < body.find("stop_cleanly(").unwrap());
+    }
+    /// Never in the middle of a drive move or Drives change, nor at a boot after one was
+    /// cut off: those jobs are not refused while the record is there. So the night's run
+    /// asks before it stops the apps, never only after, which would leave them stopped.
+    #[test]
+    fn the_resume_waits_for_a_drives_job() {
+        let source = include_str!("app_snapshot.rs");
+        let resume = &source[source.find("fn resume() ").unwrap()..];
+        assert!(
+            resume.find("drive_return::drives_job()").unwrap()
+                < resume.find("restart(service, id").unwrap()
+        );
+        let run = &source[source.find("pub fn run(").unwrap()..];
+        let asked = run.find("drive_return::drives_job()").unwrap();
+        assert!(asked < run.find("None => snapshot(").unwrap());
     }
     /// Nextcloud alone is enough for the nightly job; with neither Nextcloud nor a media
     /// app, it is refused.
@@ -1163,8 +1216,13 @@ mod tests {
     }
     #[test]
     fn a_full_hdd_message_says_what_is_free_and_needed() {
-        let said = short_of_space(Path::new("/mnt/media"), 1 << 29, 3 << 30);
-        assert!(said.contains("HDD (/mnt/media)"), "{said}");
+        let mut c = json!({"media_mount": "/mnt/media", "storage": {"d4": {"uuid": "d4"}}});
+        let said = short_of_space(&backup::backups_drive(&c), 1 << 29, 3 << 30);
+        assert!(said.contains("on the HDD (/mnt/media)"), "{said}");
+        // The backups moved to Extra drive d4: the message names d4, where space is short.
+        c["locations"]["backups"] = json!("d4");
+        let said = short_of_space(&backup::backups_drive(&c), 1 << 29, 3 << 30);
+        assert!(said.contains("on the drive d4 (/mnt/"), "{said}");
         assert!(said.contains("0.5 GB free, about 3.0 GB needed"), "{said}");
     }
     #[test]

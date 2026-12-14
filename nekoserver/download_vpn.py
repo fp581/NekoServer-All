@@ -402,7 +402,10 @@ def change_waits(data):
 
 def say_on_card(config, message):
     """What setup found about Prowlarr's proxy put on the dashboard's card, in the report
-    the media step wrote (nothing when there is none)."""
+    the media step wrote (nothing when there is none). A new VPN file that still waits
+    keeps its words: only the media step that sets it up may clear them."""
+    if change_waits(config['data_mount']):
+        return
     value = card_report(config['data_mount'])
     if value and value.get('message') != message:
         path = safe_path(Path(config['data_mount']) / FACTS['report'])

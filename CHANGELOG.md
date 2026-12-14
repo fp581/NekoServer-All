@@ -4,6 +4,115 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+## v2.0.0-rc.11
+
+Three more rounds of bug hunting through the code (rounds 15 to 17): about 100 more real problems fixed, each with a test and checked again by a second review, and each round's own changes reviewed for side effects. The rules for what waits while another job is at work or was left unfinished are now one table. Immich, Nextcloud and Navidrome are installed for real on every change, with a backup restored to prove it. No new features.
+
+### Bug hunt fixes, round 15
+
+#### Add apps and the dashboard
+- **An add cut off by a power cut shows "stopped part-way" with Try again**, and stops blaming the add once setup has run after it, even when a later, unrelated setup run fails.
+- The control service sees a setup running in a terminal, so Restart and Run now say so instead of starting.
+- An old failed way back of the app backup no longer blocks every later one; Family Nest's "Looking inside" finishes, and a second look is refused while the first runs.
+
+#### Setup, logins and media
+- **An update whose app answers every sign-in with a server error is undone**, after three tries a minute apart, and setup names the server error instead of "stopped answering".
+- Setup waits for Seerr on its public settings, so a server with no internet no longer hangs there.
+- A Media folders copy that left files out shows the reason and stays on the copy list, instead of "Done".
+
+#### Download VPN
+- Running only "Connecting the apps" keeps a waiting WireGuard file's card as it was; no VPN alert is raised while qBittorrent is stopped on purpose (the monthly check).
+
+#### Upgrades
+- **The NAS check and drive return keep the apps held only while an upgrade is really at work**, told by its services, so a Media folders copy no longer holds them back.
+- Setup says the runtime download is tried again only when the download was what failed.
+
+#### Backups
+- **The backups wait for an Extra drive still spinning up after a start**, name a read-only or full backups drive, and a backup refused at its first drive check says why in its report.
+- The way back of a paused Immich or Nextcloud leaves a container already running alone.
+
+#### Monthly check and system updates
+- **An app that is down is left out of the monthly snapshot and named**, instead of failing the whole check; a media update is held back only by its own rows.
+- The monthly night names the updates apt held back, the packages autoremove took away and the packages dpkg could not set up; the system updates run with an Extra drive away.
+- After the updates' restart the apps are looked at several times; the restart keeps the jobs' lock while it waits for a Family Nest job; the retry after a short night is said as the next night.
+
+#### Family Nest
+- **A nest backup waiting to try again no longer holds up the restart**, and waits while a restore is at work.
+- Removing a folder from a slot's backups frees room at the nest as the old backups age out; a nest with backups shows as backed up once the restore hold ends; an old slot still made with copy-on-write says so on its card.
+
+#### Drives and recovery
+- **Drives page jobs and drive moves are no longer refused while the app backup's record is left**; the app backup's way back waits for them instead.
+
+#### Found by the review of round 15's own changes
+- A Family Nest backup that was waiting to try again when setup's restore into the folders' own places was left unfinished says so as a failure again, on Needs attention and the phone, instead of showing a wait that never ends.
+
+### Bug hunt fixes, round 16
+
+#### One rule for what waits for an unfinished job
+- **What may start while another job is at work or left unfinished is now one shared rule**, asked by every button, nightly job and drive return, so they can no longer disagree.
+- Media folders changes and the extra-room switch wait for an unfinished app update, upgrade, drive move or Drives page job; family library changes wait while an app update waits to be undone.
+- The nightly app backup leaves the apps running, and says so, while a Drives page job is unfinished, instead of stopping them.
+
+#### Add apps, control service and dashboard
+- "Bring back one file" says a look that was cut off did not finish, with Look again, instead of "Nothing in this folder".
+- An old copy-on-write slot's card gives advice that fits the drive's free room; the card and fan dialogs ask for the PIN when the unlock has run out.
+
+#### Setup, logins, media and the download VPN
+- **A qBittorrent that blocks this PC for a while keeps its saved login**, instead of being treated as a wrong password.
+- An app is called broken only when every sign-in try got a server error; a copied Media folder with files left out leaves the copy list, and the left-out files are named under "What to do next".
+
+#### Upgrades
+- **An upgrade keeps running when Docker restarts or a USB media drive drops out for a moment.**
+- A step that was already waiting before an upgrade (Tailscale signed out, say) no longer fails the upgrade or its way back.
+
+#### Backups
+- Restart and the other dashboard buttons answer at once just after a start with an Extra drive unplugged; only the scheduled jobs wait for a late drive.
+
+#### Monthly check and system updates
+- A later, smaller monthly snapshot no longer replaces the month's full one, and an app left out of the newer ones keeps its last monthly snapshot.
+- A Seerr that is down no longer holds back other apps' updates; an update's first media check waits for the hourly one; an update's image clean-up keeps pinned images.
+- The system updates are called partial only for updates a person must install (not held or phased ones), and dnf's skipped updates are named.
+- An Extra drive holding the backups stops only the jobs that use the backups; NekoServer removes its own older system-disk snapshots (Arch and CachyOS); the restart wait lets go of the jobs' lock when a USB copy starts.
+
+#### Family Nest, drives and recovery
+- **The nest keeps the newest backup of each folder** (one on a drive that is often unplugged, say) while the keep rule still keeps backups that old.
+- Nest backups say why they wait while a restore runs, and the card shows its earlier status, failure included, once the hold ends.
+
+#### Found by the review of round 16's own changes
+- The Media folders page shows your folders again while an app update, upgrade, drive move or Drives page job is unfinished: only a change waits for it, never a look.
+
+### Bug hunt fixes, round 17
+
+#### One rule for what waits for an unfinished job
+- **A settings change waits only for an update of an app it writes into**: a failed Immich update no longer holds back the TMDB key, a family library or a Media folders change; the VPN switch waits for Prowlarr as well as qBittorrent.
+- Family library changes wait while another job (an add, an upgrade, a Drives job) is at work; a Media folders look is never refused for it; the extra-room switch says on the page why it waits.
+
+#### Add apps, control service and dashboard
+- Backups held by setup's unfinished restore say they wait for it, not that they failed; an old copy-on-write slot made again says to send the new invite.
+- The Add apps box goes away once a later setup run has finished the add; Home no longer says a backup's schedule is off when systemd answers slowly; the VPN-down alert shows only while qBittorrent is there to use it.
+
+#### Setup, logins, media and the download VPN
+- **A Drives step that fails after mounting the SSD, or is tried again, keeps this setup's step records**, so the finishing screen no longer counts every step as done.
+- A blocked qBittorrent gets no "Finish it in the browser" step; a refused retry says why and goes back to the list instead of stopping setup.
+
+#### Upgrades
+- **One broken extra package source no longer stops an upgrade**: setup goes past it and names it.
+- The update night hands its jobs lock to the upgrade it starts, so a waiting backup can no longer refuse it; a way back after a power cut keeps the folder it runs from, and one waiting for a restart waits instead of failing.
+
+#### Backups
+- The update check and the resume after a power cut wait for a late Extra drive; the password list and the system updates no longer need an Extra drive they do not use, and a system update refused for the HDD says why.
+
+#### Monthly check and system updates
+- **An app is left out of the monthly snapshot only when it is down again**, and its last monthly snapshot is kept; an app update is no longer undone because Seerr was restarting.
+- A package manager past its time limit is asked to stop, never killed; a newer kernel calls for a restart only when a restart would start it.
+
+#### Family Nest, drives and installs
+- **A Btrfs mirror replacement never stops the apps or holds back their start**; a copy it cannot follow lets go and names the balance to run.
+- A backup started once setup's restore finishes runs at once and keeps its own words on the card; Immich and Nextcloud installs find the release when GitHub limits its API.
+
+#### Found by the review of round 17's own changes
+- The answer to the new recommended download sources waits again for a Jellyfin update left to be undone: it also gives the sources to streaming in Jellyfin.
+
 ## v2.0.0-rc.10
 
 Three more rounds of bug hunting through the code (rounds 12 to 14): about 95 more real problems fixed, each with a test and checked again by a second review. The upgrade from 1.2.10 is now tested for real on every change. No new features.

@@ -1967,7 +1967,7 @@ class AccountRepairTests(unittest.TestCase):
             mock.patch.object(accounts, 'lock', return_value=mock.MagicMock()),
             mock.patch.object(account_store, 'load', return_value=saved),
             mock.patch.object(
-                account_setup, 'provision', side_effect=lambda cfg, apps, output: provisioned.extend(apps) or []
+                account_setup, 'provision', side_effect=lambda cfg, apps, output, **_: provisioned.extend(apps) or []
             ),
         ):
             self.assertIsNone(accounts.run(ctx))
@@ -2158,7 +2158,9 @@ class KeptCopyTests(unittest.TestCase):
         lib.mkdir()
         units.mkdir()
         journal = Path(self.tmp.name) / 'upgrade.json'
-        journal.write_text(json.dumps({'phase': 'installing', 'from': '0.3.0', 'previous': str(releases / 'v0.3.0')}))
+        journal.write_text(
+            json.dumps({'phase': 'installing', 'from': '0.3.0', 'to': 'v0.9.1', 'previous': str(releases / 'v0.3.0')})
+        )
 
         def retired(version):
             with mock.patch.object(native_runtime, 'VERSION', version):
@@ -2168,12 +2170,15 @@ class KeptCopyTests(unittest.TestCase):
         # The setup of 0.9.1, during its upgrade: 0.3.0 and the one before it stay (0.9.0
         # was put back earlier).
         self.assertEqual(retired('0.9.1'), (['v0.1.0', 'v0.9.0'], ['v0.2.0', 'v0.3.0', 'v0.9.1']))
-        # It failed its check: the setup of 0.3.0 again, which removes what 0.9.1 left.
+        # It failed its check: the setup of 0.3.0 again keeps 0.9.1 while the record is
+        # there (a way back resumed after a power cut runs 0.9.1's upgrade.py); the next
+        # setup removes it.
+        self.assertEqual(retired('0.3.0'), ([], ['v0.2.0', 'v0.3.0', 'v0.9.1']))
+        journal.unlink()
         self.assertEqual(retired('0.3.0'), (['v0.9.1'], ['v0.2.0', 'v0.3.0']))
         # Settings only the release put back has are kept with it.
         (releases / 'v0.9.1').mkdir()
         (releases / 'v0.9.1/config.json').write_text('{"storage": "written by the release put back"}\n')
-        journal.unlink()
         self.assertEqual(retired('0.3.0'), ([], ['v0.2.0', 'v0.3.0', 'v0.9.1']))
 
     def test_the_release_an_upgrade_would_put_back_is_never_retired(self):

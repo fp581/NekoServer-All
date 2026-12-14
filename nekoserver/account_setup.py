@@ -14,24 +14,27 @@ import xml.etree.ElementTree as ET
 
 import account_store as store
 from neko_common import SHARED, app_port, local_opener, occ_json, photo_library, safe_path
+from qbit_setup import BLOCKED
 
 ARR = {
     app: (version, app_port(app))
     for app, version in (('sonarr', 'v3'), ('radarr', 'v3'), ('lidarr', 'v1'), ('prowlarr', 'v1'))
 }
+# What Seerr tells anyone: whether it is set up, and whether password sign-in is on. It is
+# also Seerr's health page: its /api/v1/status first asks GitHub for releases, and hangs
+# while the home internet is down.
+SEERR_PUBLIC = '/api/v1/settings/public'
 HEALTH = {
     'jellyfin': '/System/Info/Public',
     'navidrome': '/ping',
     'qbittorrent': '/api/v2/app/version',
     'immich': '/api/server/ping',
-    'seerr': '/api/v1/status',
+    'seerr': SEERR_PUBLIC,
     'nextcloud': '/status.php',
 }
 # Navidrome's sign-in, and its list of users (the administrator's).
 NAVIDROME_LOGIN = '/auth/login'
 NAVIDROME_USERS = '/api/user/'
-# What Seerr tells anyone: whether it is set up, and whether password sign-in is on.
-SEERR_PUBLIC = '/api/v1/settings/public'
 # A Docker container's id, in its short or full form.
 CONTAINER_ID = r'[a-f0-9]{12,64}'
 
@@ -190,7 +193,7 @@ def wait(app, client, seconds=60):
         except HTTPFailure as exc:
             if exc.code in (401, 403):
                 return
-            if exc.code not in NO_ANSWER:
+            if exc.code not in NO_ANSWER and exc.code != SERVER_ERROR:
                 raise
             if time.monotonic() >= deadline:
                 raise NotAnswering(exc.code, seconds) from None
@@ -411,7 +414,17 @@ def qbittorrent(client, entry):
     made = False
 
     def login(username, password):
-        reply = client.call('/api/v2/auth/login', 'POST', form={'username': username, 'password': password}, raw=True)
+        try:
+            reply = client.call(
+                '/api/v2/auth/login', 'POST', form={'username': username, 'password': password}, raw=True
+            )
+        except HTTPFailure as exc:
+            # 403: qBittorrent has blocked this PC for a while after too many wrong
+            # passwords (typed in the browser, which comes in from the same address). It
+            # tried no login, so the saved one keeps its state.
+            if exc.code == 403:
+                raise NotRunning(BLOCKED) from None
+            raise
         # qBittorrent 4 answers a good login with "Ok." and a cookie named SID;
         # qBittorrent 5 with an empty 204 and QBT_SID_<port>. A wrong login is
         # "Fails." (or 401). The session cookie is the proof.
@@ -801,11 +814,19 @@ def what_to_do(app, entry, answered=True):
 
 ODD_ANSWER = 'the app answered in a form setup does not know'
 # No reply at all (0: nothing came in time, or the connection was refused), or the reply
-# of an app, or of something in front of it, that is not ready or busy (500, 502, 503).
-NO_ANSWER = (0, 500, 502, 503)
+# of something in front of an app that is not ready (502, 503).
+NO_ANSWER = (0, 502, 503)
+# The app's own error. While its health page gives it, the app is not ready yet (wait).
+# Once that page answers, a 500 in the step is tried again (the app may only be busy for a
+# moment); a 500 on every try is an app that is broken, not a login that is wrong.
+SERVER_ERROR = 500
 STOPPED_ANSWERING = (
     'it stopped answering part-way through (it may be starting again, or this PC or its drive is very busy); '
     'nothing was changed'
+)
+SERVER_ERROR_SAID = (
+    'it is running, but answers with a server error (HTTP 500) on every try; nothing was changed. The app '
+    'itself may be broken (an update that could not update its database, say): its own log says why'
 )
 
 
@@ -821,7 +842,9 @@ def running(config, app):
     return True
 
 
-def provision(config, apps, output=print, client_factory=Client):
+def provision(config, apps, output=print, client_factory=Client, failures=None):
+    """The apps whose login is still not verified. `failures`, when given, gets each
+    checked app's error by name (finish_pending reads it)."""
     pending = []
     for app in apps:
         entry = store.get(config, app)
@@ -829,28 +852,45 @@ def provision(config, apps, output=print, client_factory=Client):
             pending.append(app)
             continue
         output(store.APPS[app][0] + ': checking account setup')
-        for attempt in range(1, TRIES + 1):
-            exc = one_check(config, app, entry, output, client_factory, restarting=attempt > 1)
-            if exc is None:
-                break
-            if attempt < TRIES and stopped_answering(exc):
-                # The app answered, then stopped part-way (it restarted: an upgrade or a
-                # plugin's settings can restart it). The step changed nothing, so it is
-                # waited for again and tried once more.
-                output(f'{store.APPS[app][0]}: it stopped answering part-way through; waiting for it and trying again')
-                continue
-            not_verified(config, app, entry, exc, output, pending)
-            break
+        exc = check_with_tries(config, app, entry, output, client_factory, pending)
+        if exc is not None and failures is not None:
+            failures[app] = exc
     return pending
 
 
-# How many times one app's step is tried when the app stops answering part-way through.
+def check_with_tries(config, app, entry, output, client_factory, pending):
+    """One app's account step, tried up to TRIES times; one that still fails is added to
+    `pending` and said (not_verified), and its error is returned (None once verified)."""
+    server_errors = 0
+    for attempt in range(1, TRIES + 1):
+        exc = one_check(config, app, entry, output, client_factory, restarting=attempt > 1)
+        if exc is None:
+            return
+        server_errors += server_error(exc)
+        if attempt < TRIES and (stopped_answering(exc) or server_error(exc)):
+            # The app answered, then stopped part-way (it restarted: an upgrade or a
+            # plugin's settings can restart it) or gave its own error (it may only be
+            # busy). The step changed nothing, so it is waited for and tried once more.
+            said = 'it answered with a server error' if server_error(exc) else 'it stopped answering part-way through'
+            output(f'{store.APPS[app][0]}: {said}; waiting for it and trying again')
+            continue
+        not_verified(config, app, entry, exc, output, pending, broken=server_errors == TRIES)
+        return exc
+
+
+# How many times one app's step is tried when the app stops answering part-way through, or
+# answers it with its own server error.
 TRIES = 3
 
 
 def stopped_answering(exc):
-    """The app gave no answer, or its "not ready" (500, 502, 503), in the middle of its step."""
+    """The app gave no answer, or its "not ready" (502, 503), in the middle of its step."""
     return isinstance(exc, HTTPFailure) and exc.code in NO_ANSWER and not isinstance(exc, NotAnswering)
+
+
+def server_error(exc):
+    """The app, its health page answering, gave its own error (500) in the middle of its step."""
+    return isinstance(exc, HTTPFailure) and exc.code == SERVER_ERROR and not isinstance(exc, NotAnswering)
 
 
 # How often a restarting app's container is looked for again.
@@ -873,8 +913,9 @@ def running_again(config, app, seconds):
 
 def one_check(config, app, entry, output, client_factory, restarting=False):
     """One try of an app's account step: None when it is verified, else what went wrong.
-    `restarting`: a try after the app stopped answering part-way, so a container not
-    running is waited for (running_again); on a first try it is said at once."""
+    `restarting`: a try after the app stopped answering part-way, or gave a server error,
+    so a container not running is waited for (running_again); on a first try it is said at
+    once."""
     client = client_factory('navidrome' if app == 'navidrome_listener' else app)
     opened = []  # other clients the step opens, closed with this one
     seconds = config.get('accounts', {}).get('wait_seconds', 180)
@@ -939,17 +980,20 @@ def account_step(config, app, client, entry, client_factory, opened):
 
 def answered(exc):
     """Whether the app answered before `exc`: False when it never ran, gave no answer in
-    time, or Docker itself failed or was too slow. Only an answered failure says anything
-    about the login."""
+    time, gave its own server error, or Docker itself failed or was too slow. Only an
+    answered failure says anything about the login."""
     return not (
-        stopped_answering(exc) or isinstance(exc, (NotAnswering, NotRunning, OSError, subprocess.SubprocessError))
+        stopped_answering(exc)
+        or server_error(exc)
+        or isinstance(exc, (NotAnswering, NotRunning, OSError, subprocess.SubprocessError))
     )
 
 
-def not_verified(config, app, entry, exc, output, pending):
+def not_verified(config, app, entry, exc, output, pending, broken=False):
     """An account step that failed with `exc`: added to `pending`, and said with its
-    reason and what to do."""
-    silent = stopped_answering(exc)
+    reason and what to do. `broken`: the app gave its own server error (500) on every try;
+    a 500 after tries that got no answer is an app still starting, said as that."""
+    silent = stopped_answering(exc) or server_error(exc)
     login_refused = answered(exc)
     # Only a login the app answered and refused needs setting up again. An app that never
     # ran, or did not answer in time, refused nothing: its login keeps the state it had, so
@@ -968,6 +1012,9 @@ def not_verified(config, app, entry, exc, output, pending):
         # (The answer's number stays in the line, for whoever reads the log.)
         reason = STOPPED_ANSWERING + (f' (HTTP {exc.code})' if exc.code else '')
     advice = what_to_do(app, entry, answered=login_refused)
+    if broken:
+        reason = SERVER_ERROR_SAID
+        advice = 'Run  sudo bash install.sh  again once the app works in its own page.'
     if isinstance(exc, WaitsForLogin):
         admin = store.APPS[WAITS_FOR[app]][0]
         advice = f'Do what the line of {admin} says first: once that login is right, this one is tried again with it.'

@@ -190,6 +190,12 @@ fn browse(place: &Place, request: &Value) -> Result<Value> {
     else {
         return Err(Error::new("Choose a restore point and a folder"));
     };
+    // The job at work would answer for the folder it was asked first.
+    if read(&place.client_file("browse.json"))["running"] == true {
+        return Err(Error::new(
+            "Still looking inside a restore point. Wait for it to finish",
+        ));
+    }
     write(
         &place.client_file("browse-request.json"),
         &json!({"snapshot": snapshot, "path": path}),
@@ -245,6 +251,7 @@ pub fn state(place: &Place) -> Value {
                     "id": id, "name": slot["name"], "quota_gb": slot["quota_gb"], "login": slot["login"],
                     "created": slot["created"], "retention": slot["retention"],
                     "usage": host::usage(place, &id),
+                    "copy_on_write": host::copy_on_write(&host::image_of(place, &id)),
                     "last_backup": host::last_backup(&host::mount_of(place, &id)),
                     "preview": read(&place.host_file(&format!("preview-{id}.json"))),
                     "maintenance": maintenance["slots"][&id],
@@ -520,11 +527,7 @@ fn paired_with(place: &Place, text: &str) -> Result<()> {
     // A backup at work would write the old nest's results over the new pairing's clean
     // state; one waiting to try again goes to the new nest instead, or ends when its nest
     // was forgotten during the wait (client.rs try_again).
-    let lock = place.client_file("backup.lock");
-    if lock.exists()
-        && common::lock(&lock).is_err()
-        && read(&place.client_file("status.json"))["state"] != "waiting_retry"
-    {
+    if client::backup_running(place) {
         return Err(Error::new(
             "A backup to this nest is at work; pair again when it has finished",
         ));
@@ -911,6 +914,20 @@ mod tests {
         drop(held);
         settle_cut_off_jobs(&p);
         assert_eq!(read(&p.client_file("restore.json"))["state"], "failed");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_look_inside_is_refused_while_one_is_at_work() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/nest-browse-{}", std::process::id()));
+        let p = place(&root);
+        std::fs::create_dir_all(p.client()).unwrap();
+        let mark = json!({"running": true, "at": super::super::now(), "path": "/srv"});
+        write(&p.client_file("browse.json"), &mark).unwrap();
+        let refused = browse(&p, &json!({"snapshot": "ab12", "path": "/home"})).unwrap_err();
+        assert!(refused.to_string().contains("Still looking"), "{refused}");
+        assert_eq!(read(&p.client_file("browse.json")), mark);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

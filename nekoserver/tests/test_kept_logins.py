@@ -179,7 +179,7 @@ class KeptSettingsTests(unittest.TestCase):
         is said as an app that stopped answering, never as "an account of its own"."""
         self.keep('navidrome')  # even where a kept login would be the usual advice
         entry = {'username': 'neko-admin', 'state': 'verified', 'allow_create': True}
-        for code in (0, 500, 502, 503):
+        for code in (0, 502, 503):
             lines, pending = [], []
             with mock.patch.object(account_setup.store, 'update'):
                 account_setup.not_verified(
@@ -190,6 +190,16 @@ class KeptSettingsTests(unittest.TestCase):
             self.assertIn('setup then tries its saved login again', lines[0])
             self.assertNotIn('an account of its own', lines[0])
             self.assertEqual('HTTP' in lines[0], bool(code))  # the answer's number, when there was an answer
+        # An app that is running but answers with its own server error on every try is
+        # said as that: its login is kept, and nobody is told it stopped answering.
+        lines, pending = [], []
+        with mock.patch.object(account_setup.store, 'update') as update:
+            account_setup.not_verified(
+                self.config, 'navidrome', entry, account_setup.HTTPFailure(500), lines.append, pending, broken=True
+            )
+        update.assert_called_once_with(self.config, 'navidrome', state='verified')
+        self.assertIn('answers with a server error (HTTP 500) on every try', lines[0])
+        self.assertNotIn('stopped answering', lines[0])
         # A login the app refused is still said as before.
         lines = []
         with mock.patch.object(account_setup.store, 'update'):
@@ -197,6 +207,31 @@ class KeptSettingsTests(unittest.TestCase):
                 self.config, 'navidrome', entry, account_setup.HTTPFailure(401), lines.append, []
             )
         self.assertIn('Choose c instead only if Navidrome administrator already had an account', lines[0])
+
+    def test_a_server_error_only_on_the_last_try_is_an_app_still_starting(self):
+        """An app that restarts during its step gives no answer twice, then a 500 while it
+        starts its database: said as an app that stopped answering, never as broken."""
+        entry = {'username': 'neko-admin', 'password': 'x', 'state': 'verified', 'allow_create': False}
+        for tries, said in (
+            ((0, 503, 500), 'it stopped answering part-way through (it may be starting again'),
+            ((500, 500, 500), 'answers with a server error (HTTP 500) on every try'),
+        ):
+            failures = iter(account_setup.HTTPFailure(code) for code in tries)
+            lines = []
+            with (
+                mock.patch.object(account_setup.store, 'get', return_value=entry),
+                mock.patch.object(account_setup.store, 'update'),
+                mock.patch.object(account_setup, 'one_check', side_effect=lambda *a, **k: next(failures)),
+            ):
+                self.assertEqual(account_setup.provision(self.config, ['jellyfin'], lines.append), ['jellyfin'])
+            self.assertIn(said, lines[-1])
+
+    def test_waiting_for_seerr_never_asks_the_internet(self):
+        """Seerr's /api/v1/status asks GitHub first, so it hangs while the home internet is
+        down; its public settings need nothing from outside."""
+        client = mock.Mock()
+        account_setup.wait('seerr', client)
+        client.call.assert_called_once_with('/api/v1/settings/public', raw=True)
 
     def test_a_slow_app_keeps_the_state_of_its_login(self):
         """An app that did not answer in time, or that Docker could not show, refused

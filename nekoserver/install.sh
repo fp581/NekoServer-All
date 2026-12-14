@@ -29,7 +29,7 @@ worth_retrying() {
   fi
 }
 retrying() {
-  local program="$1" attempt=1 waited=0 code output
+  local program="$1" attempt=1 waited=0 code output broken
   output=$(mktemp)
   while :; do
     # (In a || list, so a failure here is judged below instead of ending the script.)
@@ -60,8 +60,22 @@ retrying() {
       echo 'None of the package sources could be reached (the lines above say why); going on with the lists from before, which may be out of date. If installing fails next, check that this PC is online, then run setup again.'
     fi
   fi
-  if grep -qiE "$clock_pattern" "$output"; then
+  # The sources a failure names: apt's "E: The repository '...' does not have a Release
+  # file" (an extra source with nothing for this version of the system) or "... is not
+  # signed" (its signing key expired), dnf's "Failed to download metadata for repo '...'".
+  broken=''
+  if ((code != 0)) && [[ "$program" != env ]]; then
+    broken=$(grep -oE "(^E: The repository|for repo(sitory)?) ['\"][^'\"]+['\"]" "$output" | grep -oE "['\"][^'\"]+['\"]" | sort -u | paste -sd ' ' -) || true
+  fi
+  if [[ -n "$broken" && "$program" == apt-get ]] && grep -qE '^(Hit|Get):' "$output" && ! grep -E '^E: ' "$output" | grep -qv "^E: The repository '"; then
+    # apt refreshed every other source and leaves the broken one out: going on, as for
+    # zypper's skipped repositories.
+    echo "The package source $broken is broken (the lines above say why) and was left out; going on with the other sources. Turn it off (its line under /etc/apt/sources.list.d/) if you no longer need it." >&2
+    code=0
+  elif grep -qiE "$clock_pattern" "$output"; then
     echo "This PC's clock looks wrong (check the date and time with  timedatectl): let the network set it (sudo timedatectl set-ntp true), wait a minute, then run  sudo bash install.sh  again." >&2
+  elif [[ -n "$broken" ]]; then
+    echo "Setup stopped because the package source $broken failed (the lines above say why). Check that this PC is online; if it is, that source is broken (an extra one left from an older system, or one whose signing key expired): turn it off, then run  sudo bash install.sh  again." >&2
   elif ((code != 0)) && [[ "$program" != env ]] && worth_retrying "$code" "$output"; then
     # Three tries and the source still did not answer: say what to do, not only the package
     # manager's own lines (apt's say "Failed to fetch").
@@ -116,13 +130,24 @@ show_stop_note() {
   fi
   rm -f -- "$stop_note"
 }
-# The build tools are needed only because the release's ready-made runtime could not be
-# downloaded (a short network problem, say), and the next run downloads it again. Said
-# last, so an upgrade from the dashboard is not taken as refused until a run in a
-# terminal (Arch's new packages, which the update night never tries again).
+# The release's ready-made runtime put in this folder (native_runtime.py); its exit code
+# is kept, 2 when it could not be downloaded.
+take_release_build() {
+  taken=0
+  python3 "$ROOT/native_runtime.py" take-release-build || taken=$?
+  return "$taken"
+}
+# The build tools could not be installed; host.py said why. When they were needed only
+# because the ready-made runtime could not be downloaded (a short network problem, say),
+# the next run downloads it again: said last, so an upgrade from the dashboard is not
+# taken as refused until a run in a terminal (Arch's new packages, which the update night
+# never tries again). Otherwise host.py's own reason stays last, and Ctrl+C ends quietly.
 no_build_tools() {
-  echo "The release's ready-made background program could not be downloaded, and the tools to build it could not be installed (above). The next run tries the download again." >&2
-  exit 1
+  local code=$?
+  if [[ "$taken" == 2 && "$code" != 130 ]]; then
+    echo "The release's ready-made background program could not be downloaded, and the tools to build it could not be installed (above). The next run tries the download again." >&2
+  fi
+  exit "$code"
 }
 # Where the system update downloads packages; its disk is checked before updating.
 system_path=/var/cache/pacman
@@ -336,7 +361,7 @@ if "$apply"; then
       echo 'No monthly update is waiting to be finished. Run  sudo bash install.sh  as usual.'
       exit 0
     fi
-    if python3 "$ROOT/native_runtime.py" needs-build && ! python3 "$ROOT/native_runtime.py" take-release-build; then
+    if python3 "$ROOT/native_runtime.py" needs-build && ! take_release_build; then
       echo "Building this release's background program to finish the monthly update (needs the internet)."
       python3 "$ROOT/host.py" toolchain || no_build_tools
       NEKOSERVER_BUILD_AS_ROOT=1 python3 "$ROOT/runtime/build.py"
@@ -636,7 +661,7 @@ fi
 # The release build's runtime is downloaded when it matches this folder's sources
 # exactly (native_runtime.take_release_build); otherwise it is compiled here.
 if "$apply" && ! "$recover" && python3 "$ROOT/native_runtime.py" needs-build &&
-  ! python3 "$ROOT/native_runtime.py" take-release-build; then
+  ! take_release_build; then
   # NekoServer's own background program (the Rust runtime) is built here, on this PC,
   # the first time and after each update: git keeps its sources, not the binary.
   echo "Building NekoServer's background program for this PC."

@@ -500,7 +500,8 @@ class ReleaseBuildTests(unittest.TestCase):
         )
         for get, why in cases:
             self.said.clear()
-            self.assertFalse(self.take(get), why)
+            # None only when the download failed: install.sh says the next run tries again.
+            self.assertIs(self.take(get), None if why == 'could not be downloaded' else False, why)
             self.assertIn(why, self.said[-1])
             self.assertIn('compiled here instead', self.said[-1])
             self.assertFalse((self.root / 'build.json').exists(), why)

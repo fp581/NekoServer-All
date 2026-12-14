@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = '2.0.0-rc.10'
+VERSION = '2.0.0-rc.11'
 
 # "Europe/London", and the one-word zones zoneinfo also ships ("Japan", "CET", "UTC").
 TIMEZONE_PATTERN = re.compile(r'[A-Za-z_][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)*')
@@ -1793,6 +1793,9 @@ def fetch(url, what, limit, timeout=30, opener=None, headers=None):
         ) from None
     except urllib.error.HTTPError as exc:
         if exc.code in (403, 429) and 'api.github.com' in url:
+            tag = _latest_tag_from_web(url, timeout, opener)
+            if tag:
+                return json.dumps({'tag_name': tag}).encode()
             raise RuntimeError(
                 f'{what}: GitHub is limiting requests from this address right now (HTTP {exc.code}); '
                 'wait an hour and run setup again'
@@ -1800,6 +1803,26 @@ def fetch(url, what, limit, timeout=30, opener=None, headers=None):
         raise RuntimeError(f'{what}: {url} answered HTTP {exc.code}; try again later') from None
     except OSError as exc:
         raise RuntimeError(_not_downloaded(exc, url, what)) from None
+
+
+def _latest_tag_from_web(url, timeout, opener):
+    """For GitHub's API address of a project's latest release, that release's tag as its
+    web page tells it: github.com/<project>/releases/latest leads to the latest stable
+    release's own page. The web pages do not count against the API's 60 requests an
+    hour per address, which a shared address (a provider's or an office's) can use up.
+    None for another address, or when the page does not say."""
+    project = re.fullmatch(r'https://api\.github\.com/repos/([\w.-]+/[\w.-]+)/releases/latest', url)
+    if not project:
+        return None
+    page = f'https://github.com/{project[1]}/releases/latest'
+    request = urllib.request.Request(page, headers={'User-Agent': 'NekoServer-installer'}, method='HEAD')
+    try:
+        with (opener or urllib.request.urlopen)(request, timeout=timeout) as response:
+            landed = response.geturl()
+    except (OSError, http.client.HTTPException):
+        return None
+    tag = re.fullmatch(re.escape(f'https://github.com/{project[1]}/releases/tag/') + r'([\w.-]+)', landed)
+    return tag and tag[1]
 
 
 def _whole_answer(response, url, what, limit, timeout):

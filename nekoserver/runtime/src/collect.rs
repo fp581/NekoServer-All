@@ -1558,8 +1558,9 @@ fn restore_tests(cfg: &Value, key: &str) -> Value {
     };
     json!(tests)
 }
-/// The backup's timer as the dashboard shows it, and whether systemd could be asked.
-pub(crate) fn timer_of(unit: &str) -> (Value, bool) {
+/// The backup's timer as the dashboard shows it, with whether systemd could be asked
+/// (`known`): a slow systemd says nothing about the schedule.
+pub(crate) fn timer_of(unit: &str) -> Value {
     let (code, s) = probe(
         &[
             "systemctl",
@@ -1578,10 +1579,8 @@ pub(crate) fn timer_of(unit: &str) -> (Value, bool) {
         .filter(|s| !s.is_empty())
         .map(|s| chars(s, 80));
     let at = next.as_deref().and_then(utc_seconds);
-    (
-        json!({"installed":code==0&&fields.get("LoadState")==Some(&"loaded"),"active":fields.get("ActiveState")==Some(&"active"),"next_run":next,"next_run_at":at}),
-        code == 0 && fields.contains_key("LoadState"),
-    )
+    json!({"installed":code==0&&fields.get("LoadState")==Some(&"loaded"),"active":fields.get("ActiveState")==Some(&"active"),"next_run":next,"next_run_at":at,
+        "known":code==0&&fields.contains_key("LoadState")})
 }
 /// The time systemd prints ("Sun 2026-11-01 03:00:00 UTC"; programs run with TZ=UTC, see
 /// common::command) as seconds since 1970, so the page can show it in the household's own
@@ -1692,8 +1691,6 @@ struct JobSeen {
     success: Value,
     start: Value,
     timer: Value,
-    /// Whether its timer's state could be read.
-    known: bool,
     stale: bool,
 }
 impl JobSeen {
@@ -1742,7 +1739,7 @@ impl JobSeen {
         let start = num(&saved["started_at"], 0.0, now + 60.0);
         // Never succeeded: due one interval (plus a day) after its schedule was set up.
         let installed = timer_installed_at(&unit);
-        let (timer, known) = timer_of(&unit);
+        let timer = timer_of(&unit);
         let stale = if status == "running" {
             // A run with no start time can't be judged as fresh.
             start.as_f64().is_none_or(|t| now - t > max)
@@ -1765,7 +1762,6 @@ impl JobSeen {
             success,
             start,
             timer,
-            known,
             stale,
         }
     }
@@ -1787,7 +1783,7 @@ impl JobSeen {
         } else {
             schedule_stopped(
                 &self.timer,
-                self.known && scheduled(self.key),
+                self.timer["known"] == true && scheduled(self.key),
                 !self.success.is_null(),
             )
         };
@@ -2290,7 +2286,7 @@ fn capitalised(text: &str) -> String {
         .unwrap_or_default()
 }
 /// Seconds since the computer started (None when /proc can't say).
-fn uptime() -> Option<f64> {
+pub(crate) fn uptime() -> Option<f64> {
     fs::read_to_string("/proc/uptime")
         .ok()?
         .split_whitespace()
@@ -3289,7 +3285,18 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
             .filter_map(Value::as_str)
             .collect();
         let message = text(&nest["message"]).to_string();
+        // A hold (nest::client::backup_held) is no fault of the connection: it says itself
+        // what ends it.
+        let held = [
+            crate::nest::client::RESTORE_AT_WORK,
+            crate::nest::client::SETUP_RESTORE_UNFINISHED,
+        ]
+        .contains(&message.as_str());
         let (title, detail) = match (failed, stale, last) {
+            (true, _, _) if held => (
+                format!("Backups to {who} wait for setup's restore"),
+                message,
+            ),
             (true, _, _) => (format!("Backups to {who} failed"), message),
             (false, true, Some(at)) => (
                 format!(
@@ -3323,6 +3330,7 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
                     "No folders are chosen for it. Choose them on the Family Nest page.".to_string()
                 }
                 "" => "The Family Nest page says why, and has Test the connection.".to_string(),
+                said if held => said.to_string(),
                 said => format!("{said} The Family Nest page has Test the connection."),
             },
         );
@@ -3978,14 +3986,21 @@ fn media_alerts(out: &mut Alerts, s: &Value) {
     }
 }
 /// Downloads through a VPN is on but the VPN is not connected: gluetun's firewall lets
-/// none of qBittorrent's traffic out (the kill switch), so downloads wait.
+/// none of qBittorrent's traffic out (the kill switch), so downloads wait. Only while
+/// qBittorrent runs or waits for its VPN (running, restarting, created): with its whole
+/// project stopped or taken down (a monthly check's snapshot, an update, a switch whose
+/// start Docker refused), the VPN is gone with it, and qBittorrent's own alert says so.
 fn vpn_alerts(out: &mut Alerts, s: &Value) {
-    if s["download_vpn"]["state"] == "down" {
+    let stopped = s["applications"].as_array().into_iter().flatten().any(|a| {
+        a["id"] == "qbittorrent"
+            && !["running", "restarting", "created"].contains(&text(&a["state"]))
+    });
+    if s["download_vpn"]["state"] == "down" && !stopped {
         out.add(
             VPN_DOWN.into(),
             "warning",
             "Downloads stopped: the download VPN is not connected".into(),
-            "qBittorrent sends nothing while its VPN is down, so nothing is downloaded from your home address. On Your apps, the Downloads through a VPN card says more. The VPN provider may be down, or the VPN file or its login may be out of date: give a new file from your provider there. Free VPN plans often refuse downloads like these. To download without the VPN, switch it off on that card.",
+            "qBittorrent sends nothing while its VPN is down, so nothing is downloaded from your home address. On Your apps, the Downloads through a VPN card says more. The VPN provider may be down, or the VPN file or its login may be out of date: give a new file from your provider there. If the card says qBittorrent could not be set up, the VPN never started: fix what the card names, then switch the VPN off and on again. Free VPN plans often refuse downloads like these. To download without the VPN, switch it off on that card.",
         );
     }
     // Switched one way and set up the other once the change was done (download_vpn.rs
@@ -4524,6 +4539,16 @@ fn upgrade_progress(journal: &Path, progress: &Path) -> Value {
 /// catalogue), each part with its state now, from its setup step's record (an app is here
 /// once setup wrote its Compose file and its step did not fail since) and from how the last
 /// add of it ended; and the add at work or the last one. Not said while the SSD is missing.
+///
+/// What an add did is told by one rule: its own setup run lasts from its start to its end,
+/// which is its `finished_at`, none yet while its service is at work, and for an add a
+/// restart or power cut stopped, a minute past the last line its setup wrote in the add's
+/// log (a power cut loses the log's last seconds; setup syncs its state file, not its log).
+/// The steps that run left failing are booked to the add (`failed_by`, add_apps.py reads it
+/// the same) only while no setup has run since that end; after one (at the server, a Drives
+/// job, the update night) a failure is no one's, and every card that shares the step shows
+/// it. A cut-off add stays "stopped part-way" while a step of its plan that its own run
+/// started is still running or was stopped (step_cut_off).
 fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> Value {
     let Some(data) = data else {
         return Value::Null;
@@ -4535,16 +4560,20 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
         &data.join(text(&common::SHARED["add_apps"]["report"])),
         200_000,
     );
-    // Whose add left each step failing holds while setup has not run since that add (a
-    // setup run at the server, a Drives job or the update night leaves its own failure).
-    // An add at work, or cut off, has not ended: the setup run since is its own.
-    let finished = report["finished_at"].as_f64().unwrap_or(f64::INFINITY);
+    // Where the add's own setup run ends (see above).
+    let ran_until = modified_at(&data.join(text(&common::SHARED["add_apps"]["log"])))
+        .map_or(f64::INFINITY, |at| at + 60.0);
+    let finished = match report["finished_at"].as_f64() {
+        Some(at) => at,
+        None if add_at_work(&report, active) => f64::INFINITY,
+        None => ran_until,
+    };
     let failed_by = if setup_ran.is_none_or(|ran| ran <= finished) {
         report["failed_by"].take()
     } else {
         Value::Null
     };
-    let last = last_add(report, setup_ran, &states, active);
+    let last = last_add(report, setup_ran, ran_until, &states, active);
     let items = cfg["add_apps"]["items"]
         .as_array()
         .into_iter()
@@ -4572,8 +4601,14 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
             shown
         })
         .collect::<Vec<_>>();
+    let mut job = add_job(data, setup_ran, ran_until, &states, active);
+    // A failed add that a setup run since has put right (last_add finds none of its steps
+    // open) has no box either: its card says Installed.
+    if last.is_none() && matches!(job["status"].as_str(), Some("fail" | "needs_you")) {
+        job = Value::Null;
+    }
     json!({"items": items, "remove": cfg["add_apps"]["remove"], "last": last.map(|(id, ..)| id),
-        "job": add_job(data, setup_ran, &states, active)})
+        "job": job})
 }
 /// One part's state: "installed", "needs_you" (set up, with something left that only a
 /// person can do: `reason`), "unfinished" (switched on, its setup did not finish),
@@ -4646,6 +4681,7 @@ type LastAdd = (String, &'static str, Option<String>);
 fn last_add(
     mut report: Value,
     setup_ran: Option<f64>,
+    ran_until: f64,
     states: &Value,
     active: &dyn Fn(&str) -> bool,
 ) -> Option<LastAdd> {
@@ -4658,7 +4694,7 @@ fn last_add(
     }
     let cut_off = report["status"] == "running"
         && !add_at_work(&report, active)
-        && step_cut_off(&report, states);
+        && step_cut_off(&report, states, ran_until);
     let mut state = match text(&report["status"]) {
         "fail" => "unfinished",
         "needs_you" => "needs_you",
@@ -4706,14 +4742,16 @@ fn last_add(
 }
 /// Whether setup was cut off in a step of the add's plan: one still left "running" in
 /// `states` (a power cut), or one stopped since the add began (a restart or shutdown stops
-/// setup as Ctrl+C does: the step is recorded "failed" and keeps its start).
-fn step_cut_off(report: &Value, states: &Value) -> bool {
+/// setup as Ctrl+C does: the step is recorded "failed" and keeps its start). A step started
+/// after `ran_until`, where the add's setup run ends (add_apps says how), is a later run's.
+fn step_cut_off(report: &Value, states: &Value, ran_until: f64) -> bool {
     let began = report["started_at"].as_f64().unwrap_or(f64::MAX);
     report["plan"]
         .as_array()
         .into_iter()
         .flatten()
         .map(|row| &states[text(&row[0])])
+        .filter(|r| !started_since(r, ran_until))
         .any(|r| r["status"] == "running" || (r["status"] == "failed" && started_since(r, began)))
 }
 /// Whether the step of `record` was started at `began` or later.
@@ -4730,6 +4768,7 @@ fn started_since(record: &Value, began: f64) -> bool {
 fn add_job(
     data: &Path,
     setup_ran: Option<f64>,
+    ran_until: f64,
     states: &Value,
     active: &dyn Fn(&str) -> bool,
 ) -> Value {
@@ -4741,7 +4780,7 @@ fn add_job(
     let mut status = text(&report["status"]);
     if status == "running" && !add_at_work(&report, active) {
         let began = report["started_at"].as_f64().unwrap_or(f64::MAX);
-        if setup_ran.is_some_and(|ran| ran > began) && !step_cut_off(&report, states) {
+        if setup_ran.is_some_and(|ran| ran > began) && !step_cut_off(&report, states, ran_until) {
             return Value::Null;
         }
         status = "stopped";
@@ -5002,6 +5041,8 @@ mod add_apps_tests {
         assert_eq!(shown(0)["state"], "installed");
         report("media_music", "fail", setup_ran - 60.0);
         assert_eq!(shown(0)["state"], "installed");
+        // Its box at the top goes too, as the card shows no failure.
+        assert!(add_apps(&cfg, Some(&data), &|_| false)["job"].is_null());
         // Setup run again since leaves the add's waiting login: the card still needs you.
         let waiting = json!({"format": "neko-add-v1", "item": "media_music", "status": "needs_you",
             "finished_at": setup_ran - 60.0, "steps": ["media", "accounts"], "said": ["Logins: pending"]});
@@ -5010,6 +5051,10 @@ mod add_apps_tests {
             "accounts": {"status": "needs_setup", "reason": "Account setup pending for: navidrome"}}"#).unwrap();
         assert_eq!(shown(0)["state"], "needs_you");
         assert_eq!(shown(0)["reason"], "Account setup pending for: navidrome");
+        assert_eq!(
+            add_apps(&cfg, Some(&data), &|_| false)["job"]["status"],
+            "needs_you"
+        );
         // A login that waited for another app before the add is not the add's doing.
         fs::write(
             &state_file,
@@ -5055,11 +5100,30 @@ mod add_apps_tests {
         later["finished_at"] = json!(setup_ran - 60.0);
         fs::write(data.join("reports/jobs/add.json"), later.to_string()).unwrap();
         assert_eq!(shown(0)["state"], "unfinished");
-        // Still at work, or cut off: the setup run since is that add's own.
+        // Cut off by a restart: the setup run that wrote the add's log last is its own,
+        // a setup run after it is not.
         later["finished_at"] = Value::Null;
         later["status"] = json!("running");
         fs::write(data.join("reports/jobs/add.json"), later.to_string()).unwrap();
+        fs::create_dir_all(data.join("installer/adds")).unwrap();
+        let log = fs::File::create(data.join("installer/adds/add.log")).unwrap();
+        let at = |secs: f64| std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(secs);
+        log.set_modified(at(setup_ran + 1.0)).unwrap();
         assert_eq!(shown(0)["state"], "installed");
+        // A power cut may have lost the log's last seconds: a setup run within a minute
+        // of its last line is still the add's own.
+        log.set_modified(at(setup_ran - 30.0)).unwrap();
+        assert_eq!(shown(0)["state"], "installed");
+        log.set_modified(at(setup_ran - 120.0)).unwrap();
+        assert_eq!(shown(0)["state"], "unfinished");
+        // Still at work: the setup run since is that add's own.
+        later["unit"] = json!("nekoserver-add@nextcloud.service");
+        fs::write(data.join("reports/jobs/add.json"), later.to_string()).unwrap();
+        let at_work = add_apps(&cfg, Some(&data), &|unit| {
+            unit == "nekoserver-add@nextcloud.service"
+        });
+        assert_eq!(at_work["items"][0]["state"], "installed");
+        fs::remove_file(data.join("installer/adds/add.log")).unwrap();
         // A step this item's own add left failing stays its own, also when another item's
         // add failed there after it.
         let own = json!({"format": "neko-add-v1", "item": "music_downloads", "status": "fail",
@@ -5104,6 +5168,23 @@ mod add_apps_tests {
             add_apps(&cfg, Some(&data), &|_| false)["job"]["status"],
             "stopped"
         );
+        // A step a setup run after the add's own (which wrote the add's log last, the day
+        // before) stopped, or a power cut left running, is that later run's.
+        let log = fs::File::create(data.join("installer/adds/add.log")).unwrap();
+        log.set_modified(at(1_796_550_000.0)).unwrap();
+        assert_eq!(shown(0)["state"], "installed");
+        assert!(add_apps(&cfg, Some(&data), &|_| false)["job"].is_null());
+        fs::write(
+            &state_file,
+            r#"{"media": {"status": "success"}, "gateway_lan": {"status": "running",
+            "started_at": "2026-12-07T10:00:00+00:00"}}"#,
+        )
+        .unwrap();
+        assert_eq!(shown(0)["state"], "installed");
+        // A power cut seconds after that step began lost the log's line for it: the step
+        // is still the add's own, cut off.
+        log.set_modified(at(1_796_637_590.0)).unwrap();
+        assert_eq!(shown(0)["state"], "unfinished");
         fs::remove_dir_all(&data).unwrap();
     }
 
@@ -5157,10 +5238,13 @@ mod add_apps_tests {
         // A step left "running" by a run before this add (started at 100) is not its step.
         let left =
             json!({"media": {"status": "running", "started_at": "1970-01-01T00:01:39+00:00"}});
-        assert_eq!(add_job(&data, None, &left, &at_work)["step"], Value::Null);
+        assert_eq!(
+            add_job(&data, None, f64::INFINITY, &left, &at_work)["step"],
+            Value::Null
+        );
         let states = json!({"system": {"status": "success"},
             "media": {"status": "running", "started_at": "1970-01-01T00:01:40.5+00:00"}});
-        let job = add_job(&data, None, &states, &at_work);
+        let job = add_job(&data, None, f64::INFINITY, &states, &at_work);
         assert_eq!(job["status"], "running");
         assert_eq!(
             job["step"],
@@ -5173,7 +5257,7 @@ mod add_apps_tests {
         assert_eq!(job["links"], json!([]), "only https links");
         assert!(job["guide"].as_str().unwrap().ends_with("MUSIC.md"));
         // Its service gone (a restart cut it off): stopped, with no step to show.
-        let cut = add_job(&data, None, &states, &|_| false);
+        let cut = add_job(&data, None, f64::INFINITY, &states, &|_| false);
         assert_eq!(cut["status"], "stopped");
         assert_eq!(cut["step"], Value::Null);
         assert_eq!(cut["choice"], Value::Null, "this add had no tick");
@@ -5183,7 +5267,7 @@ mod add_apps_tests {
             "said": ["Steam on your TV: Sign in to Steam on the TV"],
             "links": [{"label": "Tailscale machines", "url": "https://login.tailscale.com/admin/machines"}]});
         fs::write(data.join("reports/jobs/add.json"), done.to_string()).unwrap();
-        let ended = add_job(&data, None, &states, &|_| false);
+        let ended = add_job(&data, None, f64::INFINITY, &states, &|_| false);
         assert_eq!(ended["status"], "needs_you");
         assert_eq!(ended["choice"], false);
         assert_eq!(
@@ -5195,14 +5279,20 @@ mod add_apps_tests {
         let refused = json!({"format": "neko-add-v1", "item": "tv", "status": "refused",
             "said": ["A backup or an app update is running. Nothing was changed."]});
         fs::write(data.join("reports/jobs/add.json"), refused.to_string()).unwrap();
-        assert_eq!(add_job(&data, None, &states, &|_| false)["log"], json!([]));
+        assert_eq!(
+            add_job(&data, None, f64::INFINITY, &states, &|_| false)["log"],
+            json!([])
+        );
         // Another file's format is no add of this page's.
         fs::write(
             data.join("reports/jobs/add.json"),
             r#"{"format":"x","status":"running"}"#,
         )
         .unwrap();
-        assert_eq!(add_job(&data, None, &states, &|_| true), Value::Null);
+        assert_eq!(
+            add_job(&data, None, f64::INFINITY, &states, &|_| true),
+            Value::Null
+        );
         fs::remove_dir_all(&data).unwrap();
     }
 }
@@ -5434,6 +5524,21 @@ mod vpn_tests {
         for quiet in ["up", "starting", "off", "unknown"] {
             assert!(raised(quiet).is_empty(), "{quiet}");
         }
+        // qBittorrent's project stopped on purpose stops its VPN too: nothing to replace.
+        // qBittorrent still waiting for its VPN to start (created) is blocked by it.
+        let with_app = |state: &str| {
+            alerts(&json!({"download_vpn": {"state": "down"},
+                "applications": [{"id": "qbittorrent", "name": "qBittorrent", "state": state}]}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["id"] == VPN_DOWN)
+        };
+        for gone in ["exited", "missing", "dead", "not_set_up"] {
+            assert!(!with_app(gone), "{gone}");
+        }
+        assert!(with_app("created"));
+        assert!(with_app("running"));
         assert!(alerts(&json!({}))
             .as_array()
             .unwrap()
@@ -8997,12 +9102,15 @@ mod split_tests {
         let s = json!({"generated_at": (10 * day) as f64, "nest": {"backups": [
             {"id": "", "from": "Gran", "state": "completed", "last_success": 9 * day},
             {"id": "n2", "from": "Dana", "state": "failed", "message": "The nest refused this home's login.", "last_success": 9 * day},
-            {"id": "n3", "from": "", "state": "waiting_retry", "last_success": 5 * day},
+            {"id": "n3", "from": "", "state": "waiting_retry", "last_success": 5 * day,
+                "message": crate::nest::client::RESTORE_AT_WORK},
             {"id": "n4", "from": "Ari", "state": "idle", "paired_at": (8 * day) as f64, "no_folders": true},
             {"id": "n5", "from": "Bo", "state": "idle", "paired_at": (10 * day - 60) as f64},
             {"id": "n6", "from": "Cy", "state": "uploading", "paired_at": (8 * day) as f64},
             {"id": "n7", "from": "Ana", "state": "completed", "last_success": 9 * day,
                 "missing_folders": ["/srv/usb/Photos"]},
+            {"id": "n8", "from": "Eve", "state": "failed", "last_success": 9 * day,
+                "message": crate::nest::client::SETUP_RESTORE_UNFINISHED},
         ]}});
         let mut out = Alerts::default();
         nest_backup_alerts(&mut out, &s);
@@ -9013,9 +9121,15 @@ mod split_tests {
                 "Backups to Dana failed",
                 "No backup to the family nest for 5 days",
                 "Nothing is backed up to Ari yet",
-                "Backups to Ana leave folders out"
+                "Backups to Ana leave folders out",
+                "Backups to Eve wait for setup's restore"
             ]
         );
+        assert_eq!(
+            out.0[4]["detail"],
+            crate::nest::client::SETUP_RESTORE_UNFINISHED
+        );
+        assert_eq!(out.0[1]["detail"], crate::nest::client::RESTORE_AT_WORK);
         assert!(out.0[2]["detail"]
             .as_str()
             .unwrap()

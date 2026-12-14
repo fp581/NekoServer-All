@@ -256,6 +256,7 @@ pub(crate) fn night_in(cfg: &Value, ahead: libc::time_t) -> bool {
 fn mounts(cfgpath: &Path, cfg: &Value, external: bool) -> Result<()> {
     let data = common::mount_path(string(cfg, "data_mount")?)?;
     let media = common::mount_path(string(cfg, "media_mount")?)?;
+    backup::wait_for_late_drives(cfgpath)?;
     backup::guard(cfgpath, &data, &media)?;
     if external {
         let ext = common::mount_path(string(cfg, "external_backup_mount")?)?;
@@ -1027,9 +1028,10 @@ fn containers(name: &str, model: &mut Value) -> Result<Vec<Value>> {
         ])?;
         let ids = ids.split_whitespace().collect::<Vec<_>>();
         if ids.len() != 1 {
-            return Err(Error::new(
-                "Exactly one managed container per service required",
-            ));
+            return Err(Error::new(&format!(
+                "The app {name} ({service}) needs exactly one container, and has {}",
+                ids.len()
+            )));
         }
         let info: Value = serde_json::from_str(&docker(&["inspect", ids[0]])?)?;
         let c = &info[0];
@@ -1040,9 +1042,9 @@ fn containers(name: &str, model: &mut Value) -> Result<Vec<Value>> {
             || c["Config"]["Labels"]["com.docker.compose.service"] != *service
             || !image_id(c["Image"].as_str().unwrap_or(""))
         {
-            return Err(Error::new(
-                "Managed application is not in a healthy running baseline",
-            ));
+            return Err(Error::new(&format!(
+                "The app {name} ({service}) is not running as set up (stopped, paused, restarting or changed by hand)"
+            )));
         }
         // The running model must really use the declared persistent mounts.
         for volume in v["volumes"]
@@ -3196,7 +3198,13 @@ fn nextcloud_reached(snapshot: &Path, to: u64) -> Result<()> {
 /// needs_setup"), less the playback checks only a person can witness. Before the snapshot
 /// (`waiting` None), a connection a person has yet to finish (needs_setup) is no reason
 /// to stop, and those rows are returned; after the update, only those same rows may wait.
-fn media_ready(report: &Value, waiting: Option<&[String]>) -> Result<Vec<String>> {
+/// An app's update (`only`) is held only to that app's rows and the links to it, never to
+/// another media app's hiccup (Seerr's libraries come from Jellyfin).
+fn media_ready(
+    report: &Value,
+    waiting: Option<&[String]>,
+    only: Option<&str>,
+) -> Result<Vec<String>> {
     let manual = [
         "end_to_end_media",
         "navidrome:authenticated_playback_or_transfer",
@@ -3224,6 +3232,9 @@ fn media_ready(report: &Value, waiting: Option<&[String]>) -> Result<Vec<String>
             {
                 continue;
             }
+            if only.is_some_and(|app| !counts_for_update(report, key, app, &mut person)) {
+                continue;
+            }
             let said = format!("{key}: {result}");
             match waiting {
                 None if group != "services" && result == "needs_setup" => person.push(said),
@@ -3238,9 +3249,28 @@ fn media_ready(report: &Value, waiting: Option<&[String]>) -> Result<Vec<String>
     Ok(person)
 }
 
+/// Whether the media check's row `key` counts for an update of `app` (media_ready): only a
+/// row about it does. Another app's row about this one counts only while that app is up: a
+/// Seerr that is down is Seerr's own hiccup. Whether a person finished that row is then
+/// unknown, so it may still wait for one after the update (put in `person`).
+fn counts_for_update(report: &Value, key: &str, app: &str, person: &mut Vec<String>) -> bool {
+    let owner = key.split(':').next().unwrap_or_default();
+    let about = key.split(':').any(|part| part == app)
+        || (app == "jellyfin" && key == "seerr:current_libraries");
+    let owner_down = owner != app && report["services"][owner]["result"] != "pass";
+    if about && owner_down {
+        person.push(format!("{key}: needs_setup"));
+    }
+    about && !owner_down
+}
 /// The media apps' connections, checked before the snapshot (`waiting` None) and after
 /// the update (`waiting`: what the first check found waiting for a person). See media_ready.
-fn integrations(cfgpath: &Path, cfg: &Value, waiting: Option<&[String]>) -> Result<Vec<String>> {
+fn integrations(
+    cfgpath: &Path,
+    cfg: &Value,
+    waiting: Option<&[String]>,
+    only: Option<&str>,
+) -> Result<Vec<String>> {
     // Its own stage, so a failure here is not reported as "while checking free space".
     common::stage("checking the connections between the media apps");
     if common::media_services(cfg).is_empty() {
@@ -3251,23 +3281,22 @@ fn integrations(cfgpath: &Path, cfg: &Value, waiting: Option<&[String]>) -> Resu
     let exe = exe.to_string_lossy();
     let config = cfgpath.to_string_lossy();
     let output = report.to_string_lossy();
-    let mut args = vec![
+    // --checking waits for an hourly check at work, before the snapshot as well as after.
+    let args = [
         &*exe,
         "media-health",
         "--config",
         &*config,
         "--output",
         &*output,
+        "--checking",
     ];
-    if waiting.is_some() {
-        args.push("--checking");
-    }
     let (code, _) = common::command(&args, 900)?;
     // 2: a row failed, 3: a row needs setup; the report names them either way.
     if ![0, 2, 3].contains(&code) {
         return Err(Error::new(&format!("Live automated media connections are not ready (the media check stopped with code {code})")));
     }
-    media_ready(&load(&report)?, waiting)
+    media_ready(&load(&report)?, waiting, only)
 }
 
 fn keep_snapshots(cfg: &Value) -> u64 {
@@ -3388,14 +3417,21 @@ fn prune_unfinished(
     }
     Ok(())
 }
-/// Keep the newest `keep` complete monthly snapshots on the HDD (0 keeps everything).
+/// Keep the newest `keep` complete monthly snapshots on the HDD (0 keeps everything),
+/// and the newest one holding each of `apps` (those set up now) beyond them.
 /// A run is complete once its restore test passed; an incomplete one is removed once
 /// `keep` complete runs newer than it are kept, and reported until then. Folders that
 /// are not the worker's own are never deleted. Monthly copies on the SSD (older releases
 /// kept them there) are removed once the same run (identical manifest) is on the HDD.
 /// The USB drive is not touched here: the weekly USB job retires the old monthly copies
 /// there.
-fn prune_monthly(data: &Path, media: &Path, keep: u64, current: Option<&str>) -> Result<Value> {
+fn prune_monthly(
+    data: &Path,
+    media: &Path,
+    keep: u64,
+    current: Option<&str>,
+    apps: &[String],
+) -> Result<Value> {
     let journal = load(Path::new(*JOURNAL)).ok();
     let protected = |run: &str| Some(run) == current || journal_names(journal.as_ref(), run);
     let hdd = media.join("backups/monthly");
@@ -3406,7 +3442,14 @@ fn prune_monthly(data: &Path, media: &Path, keep: u64, current: Option<&str>) ->
         .collect();
     let mut removed = vec![];
     let complete = one_per_month((data, &hdd), complete, &protected, &mut removed)?;
-    let (kept, held_back) = prune_hdd((data, media), &complete, keep, &protected, &mut removed)?;
+    let (kept, held_back) = prune_hdd(
+        (data, media),
+        &complete,
+        keep,
+        apps,
+        &protected,
+        &mut removed,
+    )?;
     reclaim_ssd_copies(data, &hdd, &complete, &protected, &mut removed)?;
     let unmanaged: Vec<String> = monthly_runs(media)?
         .into_iter()
@@ -3436,12 +3479,23 @@ fn one_per_month(
     removed: &mut Vec<Value>,
 ) -> Result<Vec<String>> {
     let mut kept: Vec<String> = vec![];
-    // Newest first: the newest run of each month stays.
+    let apps =
+        |run: &str| common::json(&hdd.join(run).join("manifest.json"), 2_000_000)["apps"].clone();
+    // Newest first: the newest run of each month stays, unless it left out an app the
+    // older one holds (that app was down that night).
     for run in complete.into_iter().rev() {
         let newer_same_month = kept
             .iter()
             .find(|k| run_month(k).is_some() && run_month(k) == run_month(&run));
-        let replaced = newer_same_month.is_some_and(|newer| verify(&hdd.join(newer)).is_ok());
+        let replaced = newer_same_month.is_some_and(|newer| {
+            let holds = apps(newer);
+            verify(&hdd.join(newer)).is_ok()
+                && apps(&run)
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .all(|app| holds.as_array().is_some_and(|h| h.contains(app)))
+        });
         if replaced && !protected(&run) {
             remove_run(&hdd.join(&run))?;
             removed.push(json!({"run":run,"drive":"hdd","same_month":true}));
@@ -3454,12 +3508,13 @@ fn one_per_month(
     Ok(kept)
 }
 /// The HDD's monthly runs beyond the newest `keep` complete ones removed (none while
-/// `keep` is 0, or while a kept one is damaged): the runs kept, and why older ones were
-/// held back.
+/// `keep` is 0, or while a kept one is damaged), except the newest one holding an app of
+/// `apps`: the runs kept, and why older ones were held back.
 fn prune_hdd(
     (data, media): (&Path, &Path),
     complete: &[String],
     keep: u64,
+    apps: &[String],
     protected: &dyn Fn(&str) -> bool,
     removed: &mut Vec<Value>,
 ) -> Result<(Vec<String>, Option<String>)> {
@@ -3483,8 +3538,17 @@ fn prune_hdd(
         return Ok((complete.to_vec(), None));
     }
     let mut kept = vec![];
-    for run in &complete[..cut] {
-        if protected(run) {
+    let holds = |r: &String, app: &String| run_of(&hdd.join(r), app);
+    for (i, run) in complete[..cut].iter().enumerate() {
+        // An app left out of the newer runs (down on those monthly nights) keeps its
+        // last snapshot.
+        let last = apps
+            .iter()
+            .find(|app| holds(run, app) && !complete[i + 1..].iter().any(|r| holds(r, app)));
+        if let Some(app) = last {
+            println!("Monthly retention: {run} kept, the only monthly snapshot of {app}");
+        }
+        if protected(run) || last.is_some() {
             kept.push(run.clone());
             continue;
         }
@@ -4007,7 +4071,7 @@ fn clear_night_ran_out(data: &Path) {
     let _ = fs::remove_file(data.join(NIGHT_MARKER));
 }
 /// Said when the night ended before the apps were stopped: nothing was changed.
-const NIGHT_BEFORE_STOP: &str = "Night window ended before the apps were stopped (checking every copy took the night), so no monthly snapshot was taken and nothing was updated this month. Next month the snapshot and updates go first and the check waits a month";
+const NIGHT_BEFORE_STOP: &str = "Night window ended before the apps were stopped (checking every copy took the night), so no monthly snapshot was taken and nothing was updated. The next try takes the snapshot and updates first, and the check of every copy waits for next month's run";
 /// Waits between tries of a download refused for now (a busy registry, GitHub's hourly
 /// limit, a dropped connection), in seconds.
 const PULL_WAITS: &[u64] = &[30, 90, 240];
@@ -4216,7 +4280,7 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     // The night window, except for an update you started yourself.
     let in_window = || matches!(plan, Plan::Update(c) if c.anytime) || night(cfg);
     let data_root = Path::new(string(cfg, "data_mount")?);
-    let (notes, postponed) = checks_first(cfgpath, cfg, audit, data_root)?;
+    let (mut notes, postponed) = checks_first(cfgpath, cfg, audit, data_root)?;
     // A server without apps has nothing to snapshot: its copies are checked, and the
     // monthly system updates still start.
     if audit && names_or_none(cfg)?.is_empty() {
@@ -4238,7 +4302,12 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     let data = Path::new(string(cfg, "data_mount")?);
     let media = Path::new(string(cfg, "media_mount")?);
     let names = match plan {
-        Plan::Audit => names(cfg)?,
+        // An app left stopped or restarting is left out, so the others still get their
+        // snapshot. One that runs is checked for health with the others (running_models),
+        // with the files that check needs, and a failure there is tried again next night.
+        Plan::Audit => apps_running(names(cfg)?, &mut notes, &|name| {
+            model(cfg, name).and_then(|mut m| containers(name, &mut m).map(drop))
+        })?,
         Plan::Update(c) => vec![c.app.clone()],
     };
     let folder = media.join(if audit { MONTHLY_FOLDER } else { UPDATE_FOLDER });
@@ -4260,10 +4329,11 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     // or an update of one of them. Immich and Nextcloud are in none, so a media app's
     // hiccup during their update never undoes it.
     let media_run = audit || common::media_services(cfg).contains(&names[0].as_str());
-    let waiting = if media_run {
-        integrations(cfgpath, cfg, None)?
+    let only = (!audit).then_some(names[0].as_str());
+    let (media_run, waiting) = if media_run {
+        first_media_check(cfgpath, cfg, only, &mut notes)?
     } else {
-        vec![]
+        (false, vec![])
     };
     no_other_writers(&rows, data, media, &paths)?;
     // The new version was downloaded by the daily check, while the apps ran: the
@@ -4357,7 +4427,7 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
                 signed_in_again(data, &names[0])?;
             }
             if media_run {
-                integrations(cfgpath, cfg, Some(&waiting))?;
+                integrations(cfgpath, cfg, Some(&waiting), only)?;
             }
             mounts(cfgpath, cfg, false)
         },
@@ -4381,16 +4451,7 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     // Done while the journal still says "committed": checking the snapshots kept can
     // take long, and a run cut off here (a restart, the time limit) is then finished as
     // the installed update it is, not reported as a failure rolled back.
-    retention["after_update"] = match mounts(cfgpath, cfg, false).and_then(|_| {
-        if audit {
-            prune_monthly(data, media, keep_snapshots(cfg), Some(&run))
-        } else {
-            prune_updates(data, media, &names[0], Some(&run))
-        }
-    }) {
-        Ok(report) => report,
-        Err(e) => json!({"status":"skipped","reason":e.to_string()}),
-    };
+    retention["after_update"] = pruned_after(cfgpath, cfg, (data, media), &names[0], &run, audit);
     // The monthly check updated nothing, so no image was replaced.
     if !audit {
         retention["images_removed"] = json!(clean_images(cfg, &run, &names[0], &updated, &models)?);
@@ -4398,8 +4459,54 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     let _ = common::atomic_json(&snapshot.join("retention.json"), &retention);
     finish(data, media, notes)
 }
+/// The media apps' connections, checked before the snapshot of a run that touches a media
+/// app (`only`: the app an update updates; None for the monthly check). Ok((whether they
+/// are checked again after the update, what the check found waiting for a person)). The
+/// monthly check updates nothing: a connection that does not work is said in `notes`,
+/// every app's snapshot is still taken, and it is not checked again after.
+fn first_media_check(
+    cfgpath: &Path,
+    cfg: &Value,
+    only: Option<&str>,
+    notes: &mut Vec<String>,
+) -> Result<(bool, Vec<String>)> {
+    match integrations(cfgpath, cfg, None, only) {
+        Ok(waiting) => Ok((true, waiting)),
+        Err(e) if only.is_none() => {
+            notes.push(e.to_string());
+            Ok((false, vec![]))
+        }
+        Err(e) => Err(e),
+    }
+}
+/// The snapshots kept, once the run is committed (`run`): the monthly check's (`audit`)
+/// or app `app`'s updates', on the SSD (`data`) and the HDD (`media`). Best effort: the
+/// report of what was removed, or why nothing was.
+fn pruned_after(
+    cfgpath: &Path,
+    cfg: &Value,
+    (data, media): (&Path, &Path),
+    app: &str,
+    run: &str,
+    audit: bool,
+) -> Value {
+    let pruned = mounts(cfgpath, cfg, false).and_then(|_| {
+        if audit {
+            prune_monthly(
+                data,
+                media,
+                keep_snapshots(cfg),
+                Some(run),
+                &names_or_none(cfg)?,
+            )
+        } else {
+            prune_updates(data, media, app, Some(run))
+        }
+    });
+    pruned.unwrap_or_else(|e| json!({"status":"skipped","reason":e.to_string()}))
+}
 /// The monthly check's first step, before anything else: every backup copy compared
-/// with its checksum (an update has no such step). When last month's night ran out
+/// with its checksum (an update has no such step). When the last try's night ran out
 /// before the apps could be stopped (checking every copy of a big library takes long),
 /// the check waits a month so the snapshot is taken this time. Returns the run's notes
 /// and whether the check was postponed.
@@ -4413,9 +4520,9 @@ fn checks_first(
         return Ok((vec![], false));
     }
     if night_ran_out(data_root) {
-        println!("Monthly check: last month's night ran out during the checksum check, so this month the snapshot goes first; the check runs next month");
+        println!("Monthly check: the last try ran out of night during the checksum check, so this try takes the snapshot first; the check runs next month");
         return Ok((
-            vec!["checksum check of every copy: postponed to next month (last month's night ran out during it)".to_string()],
+            vec!["checksum check of every copy: postponed to next month (the last try ran out of night during it)".to_string()],
             true,
         ));
     }
@@ -4443,7 +4550,7 @@ fn room(
     let app_bytes = size(data, &paths.0)?;
     let media_bytes = size(media, &paths.1)?;
     let mut retention = if audit {
-        prune_monthly(data, media, keep_snapshots(cfg), None)?
+        prune_monthly(data, media, keep_snapshots(cfg), None, &names_or_none(cfg)?)?
     } else {
         prune_updates(data, media, &names[0], None)?
     };
@@ -4552,6 +4659,27 @@ fn no_room(
             " from maintenance.minimum_free_gb"
         }
     ))
+}
+/// The apps the monthly check snapshots: those of `names` running as set up (`running`).
+/// An app that is down (stopped, or restarting again and again) is left out and named in
+/// `notes`, so it does not cost every other app its snapshot; when none runs, it fails.
+fn apps_running(
+    names: Vec<String>,
+    notes: &mut Vec<String>,
+    running: &dyn Fn(&str) -> Result<()>,
+) -> Result<Vec<String>> {
+    let (mut up, mut down) = (vec![], vec![]);
+    for name in names {
+        match running(&name) {
+            Ok(_) => up.push(name),
+            Err(e) => down.push(format!("left out of the monthly snapshot: {e}")),
+        }
+    }
+    if up.is_empty() {
+        return Err(Error::new(&down.join("; ")));
+    }
+    notes.extend(down);
+    Ok(up)
 }
 /// The apps' models as they run now, each saved in the snapshot folder (`<app>-old.json`)
 /// and checked to be healthy, with the containers to stop.
@@ -4707,10 +4835,8 @@ fn clean_images(
     let media = Path::new(string(cfg, "media_mount")?);
     let mut older = previous_images(media, run, app);
     older.extend(recorded_images(data));
-    let mut stay = crate::updates::waiting_images(data);
-    for other in names(cfg)?.iter().filter(|n| n.as_str() != app) {
-        stay.extend(last_replaced(media, run, other));
-    }
+    let others: Vec<String> = names(cfg)?.into_iter().filter(|n| n != app).collect();
+    let stay = still_needed(data, media, run, &others);
     let waiting: Vec<String> = older.intersection(&stay).cloned().collect();
     older.retain(|id| !stay.contains(id));
     let own = own_repositories(updated, &image_tags);
@@ -4719,8 +4845,8 @@ fn clean_images(
             && docker(&["image", "rm", id]).is_ok()
     });
     let mut recorded = still_recorded(&older, &removed, models, &|id| image_tags(id).is_some());
-    // Still needed now (a version waiting, another app's way back), but noted, so the
-    // daily check removes them once they are not.
+    // Still needed now (a version waiting, another app's way back, a pinned one), but
+    // noted, so the daily check removes them once they are not.
     recorded.extend(waiting);
     if let Err(e) = save_recorded_images(data, &recorded) {
         println!("App update: could not note the replaced images for the next clean-up ({e})");
@@ -4832,12 +4958,11 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
             // A night job's stop step (systemd sets SERVICE_RESULT only there) that cannot
             // finish it either: a newer release that is due finishes it first (upgrade.py);
             // without it the server would stay stuck. Started from here, the last step of
-            // the night, which lets go of the lock and ends at once: the upgrade then finds
-            // neither at work.
+            // the night, which hands the lock over to it (start_release) and ends at once.
             if std::env::var_os("SERVICE_RESULT").is_some() && night(&cfg) {
                 if let Some(tag) = crate::updates::release_due(&cfg, &data, common::now()) {
-                    drop(_lock);
                     start_release(&cfg, &tag);
+                    drop(_lock);
                 }
             }
             return Err(e);
@@ -5077,6 +5202,9 @@ enum Signin {
     /// The app is not running, gave no answer in time, or said "not ready" while it
     /// restarts: that says nothing about its login, so it is asked again.
     NotChecked,
+    /// The app runs but answered the sign-in with its own server error: asked again, as
+    /// it may only be busy, and taken as refused when it does so on every try.
+    ServerError,
     /// No saved login to try, or the tool could not run.
     Unknown,
 }
@@ -5085,10 +5213,12 @@ fn signin_answer(code: i32) -> Signin {
         0 => Signin::Yes,
         1 => Signin::Refused,
         4 => Signin::NotChecked,
+        5 => Signin::ServerError,
         _ => Signin::Unknown,
     }
 }
-/// How many times an app that could not be checked is asked, a minute apart.
+/// How many times an app that could not be checked, or gave a server error, is asked, a
+/// minute apart.
 const SIGNIN_TRIES: u32 = 3;
 /// Whether `app` takes its saved login (account-setup.py signin, of this release): Some
 /// answer, or None when there is no saved login to try (accounts off, or none for it),
@@ -5118,7 +5248,11 @@ fn signs_in(data: &Path, app: &str) -> Option<bool> {
         let last = said.trim().lines().last().unwrap_or("").to_string();
         match signin_answer(code) {
             Signin::Yes => return Some(true),
-            Signin::Refused => {
+            Signin::NotChecked | Signin::ServerError if attempt < SIGNIN_TRIES => {
+                println!("{app}: {last}; asking again in a minute");
+                std::thread::sleep(std::time::Duration::from_secs(60));
+            }
+            Signin::Refused | Signin::ServerError => {
                 let why = if last.is_empty() {
                     "the saved login was refused"
                 } else {
@@ -5127,17 +5261,14 @@ fn signs_in(data: &Path, app: &str) -> Option<bool> {
                 println!("{app}: {why}");
                 return Some(false);
             }
-            Signin::NotChecked if attempt < SIGNIN_TRIES => {
-                println!("{app}: {last}; asking again in a minute");
-                std::thread::sleep(std::time::Duration::from_secs(60));
-            }
             Signin::NotChecked | Signin::Unknown => return None,
         }
     }
     None
 }
-/// After an update: the app took its saved login before it, so it must not refuse it now.
-/// A login that could not be checked keeps the update, which passed its health check.
+/// After an update: the app took its saved login before it, so it must take it now. A
+/// refusal, or a server error on every try, undoes the update; a login that could not be
+/// checked keeps it, as it passed its health check.
 fn signed_in_again(data: &Path, app: &str) -> Result<()> {
     match signs_in(data, app) {
         Some(true) => {
@@ -5151,7 +5282,7 @@ fn signed_in_again(data: &Path, app: &str) -> Result<()> {
             Ok(())
         }
         Some(false) => Err(Error::new(&format!(
-            "{app} no longer accepts its saved login after the update (it did before)"
+            "{app} no longer signs in with its saved login after the update (it did before)"
         ))),
     }
 }
@@ -5414,11 +5545,7 @@ fn no_download_room(
 /// Returns those removed. The ones still needed stay noted for a later clean-up.
 fn clean_downloads(data: &Path, media: &Path, models: &Value, names: &[String]) -> Vec<String> {
     let noted = recorded_images(data);
-    let mut stay = crate::updates::waiting_images(data);
-    for name in names {
-        stay.extend(last_replaced(media, "", name));
-    }
-    stay.extend(pinned_images(data));
+    let stay = still_needed(data, media, "", names);
     let older: std::collections::BTreeSet<String> = noted.difference(&stay).cloned().collect();
     let own = own_repositories(models, &image_tags);
     let removed = prune_images(&older, models, &json!({}), &|id| {
@@ -5431,6 +5558,21 @@ fn clean_downloads(data: &Path, media: &Path, models: &Value, names: &[String]) 
         println!("Update check: could not note the downloaded images for the next clean-up ({e})");
     }
     removed
+}
+/// The images a clean-up never removes: a version waiting to install, the way back of
+/// each of `apps` (what its last update before `run` replaced), and every pinned image.
+fn still_needed(
+    data: &Path,
+    media: &Path,
+    run: &str,
+    apps: &[String],
+) -> std::collections::BTreeSet<String> {
+    let mut stay = crate::updates::waiting_images(data);
+    for app in apps {
+        stay.extend(last_replaced(media, run, app));
+    }
+    stay.extend(pinned_images(data));
+    stay
 }
 /// Every image the apps' pins name (compose/<app>/maintenance-images.json), also those of
 /// an app switched off: setup starts it from them when it is added back.
@@ -5620,6 +5762,19 @@ pub fn update_apps(a: &Args) -> Result<()> {
             Err::<backup::Outcome, _>(why)
         })
     };
+    // The security updates are their own job, which checks its own drives and waits for
+    // the lock itself: on the update night they still start while the night lasts when
+    // the apps' updates cannot run.
+    let security = || {
+        if !update_now && crate::system_update::wanted(&cfg, crate::system_update::Kind::Security) {
+            crate::system_update::start(
+                crate::system_update::Kind::Security,
+                &cfgpath,
+                &data,
+                night(&cfg),
+            );
+        }
+    };
     let ready = (|| {
         mounts(&cfgpath, &cfg, false)?;
         // "Update now" for one app (the dashboard starts nekoserver-update-now@<app>:<sig>):
@@ -5628,7 +5783,10 @@ pub fn update_apps(a: &Args) -> Result<()> {
     })();
     let only = match ready {
         Ok(only) => only,
-        Err(e) => return reported(e),
+        Err(e) => {
+            security();
+            return reported(e);
+        }
     };
     // Both the USB drive's lock and the backups' one, never one held while waiting for
     // the other (see both_locks): a weekly copy takes them in one order, the monthly run
@@ -5645,17 +5803,9 @@ pub fn update_apps(a: &Args) -> Result<()> {
         Ok(locks) => locks,
         Err(e) if update_now => return reported(e),
         // The night's wait gave up, or gave way to setup or a page's job: the Updates page
-        // says so, and the security updates (their own job, which waits for the lock
-        // itself) still start while the night lasts.
+        // says so, and the security updates still start.
         Err(e) => {
-            if crate::system_update::wanted(&cfg, crate::system_update::Kind::Security) {
-                crate::system_update::start(
-                    crate::system_update::Kind::Security,
-                    &cfgpath,
-                    &data,
-                    night(&cfg),
-                );
-            }
+            security();
             return backup::execute_with(Some(&data), "updates", &cfgpath, || {
                 crate::system_update::lock_given_up(e, "the next update night")
             });
@@ -5697,8 +5847,8 @@ pub fn update_apps(a: &Args) -> Result<()> {
     }
     // NekoServer's own new release, once it has waited the settle days: started after
     // the apps' night, also when an app's update failed (that app is tried again next
-    // week, and the release does not depend on it), and after this run lets go of its
-    // locks (the upgrade takes them itself). It checks the result and puts the previous
+    // week, and the release does not depend on it), and before this run lets go of its
+    // locks (start_release hands them over). It checks the result and puts the previous
     // release back when it fails, as Upgrade NekoServer on the dashboard does.
     // Only while the night lasts: the apps' updates can take hours, and an upgrade started
     // after them (a build, two setup runs, every app restarted twice) began in the morning
@@ -5733,6 +5883,9 @@ pub fn update_apps(a: &Args) -> Result<()> {
             &format!("Not installed: NekoServer upgrades to {tag} tonight, so they wait for the next update night"),
         );
     }
+    if let Some(tag) = release {
+        start_release(&cfg, &tag);
+    }
     drop((_usb, _lock));
     if system {
         crate::system_update::start(
@@ -5742,18 +5895,26 @@ pub fn update_apps(a: &Args) -> Result<()> {
             night(&cfg),
         );
     }
-    if let Some(tag) = release {
-        start_release(&cfg, &tag);
-    }
     result
 }
 /// Said when the update night could start only after the night was over.
 const NIGHT_USED_UP: &str = "Not installed: the night was over before the other jobs at work let the app updates start, so they wait for the next update night";
-/// Starts the upgrade to NekoServer's release `tag` (upgrade.py, as its own service).
+/// Starts the upgrade to NekoServer's release `tag` (upgrade.py, as its own service) and
+/// waits, up to a minute, until it holds the operation lock. Only then does the night let
+/// go of the backups' lock: a backup waiting for the night gives way to an upgrade at work,
+/// instead of taking the lock first and having the upgrade refused.
 fn start_release(cfg: &Value, tag: &str) {
     let unit = format!("nekoserver-upgrade@{tag}.service");
     match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
-        (0, _) => println!("NekoServer: upgrading to {tag}, which has waited {} (the Updates page shows how far it is)", common::plural(crate::updates::settle_days(cfg), "day", "days")),
+        (0, _) => {
+            println!("NekoServer: upgrading to {tag}, which has waited {} (the Updates page shows how far it is)", common::plural(crate::updates::settle_days(cfg), "day", "days"));
+            let started = std::time::Instant::now();
+            while !common::operation_elsewhere(Path::new(*common::OPERATION_LOCK))
+                && started.elapsed() < std::time::Duration::from_secs(60)
+            {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+        }
         _ => println!("NekoServer: the upgrade to {tag} could not be started; the next update night tries again, or press Upgrade NekoServer on the dashboard"),
     }
 }
@@ -6491,15 +6652,20 @@ pub(crate) mod tests {
         let stop = &source[source.find("pub fn run(a: &Args, recover: bool)").unwrap()..];
         let failed = &stop[stop.find("Err(e) if recover =>").unwrap()..];
         let failed = &failed[..failed.find("return Err(e)").unwrap()];
-        assert!(failed.find("SERVICE_RESULT").unwrap() < failed.find("drop(_lock)").unwrap());
-        assert!(failed.find("drop(_lock)").unwrap() < failed.find("start_release(").unwrap());
+        // It hands the lock over: started first, let go of once the upgrade is at work.
+        assert!(failed.find("SERVICE_RESULT").unwrap() < failed.find("start_release(").unwrap());
+        assert!(failed.find("start_release(").unwrap() < failed.find("drop(_lock)").unwrap());
+        let night = &night[night.find("let system = only.is_none()").unwrap()..];
+        assert!(night.find("start_release(").unwrap() < night.find("drop((_usb, _lock))").unwrap());
         // The Upgrade button does not wait for it either.
         let control = include_str!("control.rs");
         let button = &control[control.find("fn start_upgrade(").unwrap()..];
         let button = &button[..button.find("drive_missing(").unwrap()];
         assert!(
             button.find("journals[0] = Path::new(\"\")").unwrap()
-                < button.find("blocking_job(&journals, None)").unwrap()
+                < button
+                    .find("job_waits(apps::Change::Apps(None), &journals)")
+                    .unwrap()
         );
         assert!(include_str!("apps.rs").contains("[\n        Path::new(*maintenance::JOURNAL),"));
     }
@@ -7026,6 +7192,38 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(root);
     }
     #[test]
+    fn an_app_that_is_down_is_left_out_of_the_monthly_snapshot_and_named() {
+        let running = |name: &str| -> Result<()> {
+            match name {
+                "immich" => Err(Error::new(
+                    "The app immich (immich-machine-learning) is not running as set up",
+                )),
+                _ => Ok(()),
+            }
+        };
+        let mut notes = vec!["checksum check: passed".to_string()];
+        let names = vec!["jellyfin".to_string(), "immich".to_string()];
+        assert_eq!(
+            apps_running(names, &mut notes, &running).unwrap(),
+            ["jellyfin"]
+        );
+        assert_eq!(
+            notes[1],
+            "left out of the monthly snapshot: The app immich (immich-machine-learning) is not running as set up"
+        );
+        // With no app running there is nothing to snapshot: the check fails, naming why.
+        let mut notes = vec![];
+        let e = apps_running(vec!["immich".into()], &mut notes, &running).unwrap_err();
+        assert!(e.to_string().contains("immich (immich-machine-learning)"));
+        assert!(notes.is_empty());
+        // Only whether its containers run decides: the health check is running_models',
+        // which has the snapshot's config.json (Nextcloud's admin); its failure is retried.
+        let source = include_str!("maintenance.rs");
+        let audit = &source[source.find("Plan::Audit => apps_running(").unwrap()..];
+        let audit = &audit[..audit.find("Plan::Update(c)").unwrap()];
+        assert!(audit.contains("containers(name, &mut m)") && !audit.contains("health("));
+    }
+    #[test]
     fn apps_are_pinned_by_image_id_never_by_tag() {
         let root = std::env::temp_dir().join(format!("neko-pins-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -7172,8 +7370,16 @@ pub(crate) mod tests {
         assert!(body.contains(
             "let media_run = audit || common::media_services(cfg).contains(&names[0].as_str());"
         ));
-        assert_eq!(body.matches("integrations(cfgpath, cfg").count(), 2);
+        assert_eq!(body.matches("integrations(cfgpath, cfg").count(), 1);
         assert_eq!(body.matches("if media_run {\n").count(), 2);
+        assert!(body.contains("first_media_check(cfgpath, cfg, only, &mut notes)?"));
+        // The monthly check says a connection that does not work, and still snapshots.
+        let first = &source[source.find("fn first_media_check(").unwrap()..];
+        let first = &first[..first.find("\n}\n").unwrap()];
+        assert!(first.contains("integrations(cfgpath, cfg, None, only)"));
+        assert!(
+            first.contains("Err(e) if only.is_none() => {\n            notes.push(e.to_string());")
+        );
     }
     #[test]
     fn a_run_put_right_at_boot_finishes_only_its_own_report() {
@@ -7264,7 +7470,11 @@ pub(crate) mod tests {
         for step in ["mounts(", "update_now_target("] {
             assert!(early.contains(step), "{step}");
         }
-        assert!(body.contains("Err(e) => return reported(e),"));
+        // On the update night the security updates still start (they check their own
+        // drives: an extra films drive away does not stop them).
+        assert!(
+            body.contains("Err(e) => {\n            security();\n            return reported(e);")
+        );
         assert!(body.contains("Err(e) if update_now => return reported(e),"));
         // The night's wait for the locks that ends is reported too, and the security
         // updates still start.
@@ -7272,8 +7482,11 @@ pub(crate) mod tests {
             .find("Err(e) if update_now => return reported(e),")
             .unwrap()..];
         let gave_up = &gave_up[..gave_up.find("\n    };\n").unwrap()];
-        assert!(gave_up.contains("crate::system_update::Kind::Security,"));
-        assert!(gave_up.contains("night(&cfg),"));
+        assert!(gave_up.contains("security();"));
+        let security = &body[body.find("let security = || {").unwrap()..];
+        let security = &security[..security.find("\n    };\n").unwrap()];
+        assert!(security.contains("if !update_now && crate::system_update::wanted("));
+        assert!(security.contains("crate::system_update::Kind::Security,"));
         assert!(gave_up.contains("lock_given_up(e, \"the next update night\")"));
         // The resume runs once the locks are held, and its failure is reported too.
         let resume = &body[body.find("if let Err(e) = resume(").unwrap()..];
@@ -7374,11 +7587,13 @@ pub(crate) mod tests {
         fs::create_dir_all(root.join("compose/lidarr")).unwrap();
         let pins = json!({"services": {"lidarr": {"image": pinned}}});
         common::atomic_json(&root.join("compose/lidarr/maintenance-images.json"), &pins).unwrap();
-        assert_eq!(pinned_images(&root), [pinned].into());
-        let clean = &source[source.find("fn clean_downloads(").unwrap()..];
-        assert!(
-            clean[..clean.find("let older").unwrap()].contains("stay.extend(pinned_images(data));")
-        );
+        assert_eq!(pinned_images(&root), [pinned.clone()].into());
+        // Both clean-ups, the daily check's and an update's, keep it.
+        assert!(still_needed(&root, &root.join("hdd"), "", &[]).contains(&pinned));
+        for clean in ["fn clean_downloads(", "fn clean_images("] {
+            let clean = &source[source.find(clean).unwrap()..];
+            assert!(clean[..clean.find("let own").unwrap()].contains("still_needed(data, media,"));
+        }
         let _ = fs::remove_dir_all(root);
         // An update's clean-up keeps noting the images still waiting, for that clean-up.
         let clean = &source[source.find("fn clean_images(").unwrap()..];
@@ -7461,8 +7676,7 @@ pub(crate) mod tests {
         let source = include_str!("maintenance.rs");
         let commit = &source[source.find("fn clean_images(").unwrap()..];
         let commit = &commit[..commit.find("let own = ").unwrap()];
-        assert!(commit.contains("crate::updates::waiting_images(data)"));
-        assert!(commit.contains("last_replaced(media, run, other)"));
+        assert!(commit.contains("still_needed(data, media, run, &others)"));
         let _ = fs::remove_dir_all(root);
     }
     #[test]
@@ -7498,6 +7712,7 @@ pub(crate) mod tests {
         assert_eq!(signin_answer(0), Signin::Yes);
         assert_eq!(signin_answer(1), Signin::Refused);
         assert_eq!(signin_answer(4), Signin::NotChecked);
+        assert_eq!(signin_answer(5), Signin::ServerError);
         assert_eq!(signin_answer(3), Signin::Unknown);
         assert_eq!(signin_answer(-1), Signin::Unknown);
     }
@@ -8501,7 +8716,7 @@ pub(crate) mod tests {
         ] {
             snapshot(&root, "hdd", run, true);
         }
-        let report = prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None).unwrap();
+        let report = prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None, &[]).unwrap();
         assert_eq!(runs(&root, "hdd"), [october, november, december[2].clone()]);
         let same_month = report["removed"]
             .as_array()
@@ -8510,6 +8725,24 @@ pub(crate) mod tests {
             .filter(|r| r["same_month"] == true)
             .count();
         assert_eq!(same_month, 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn an_older_run_of_the_month_stays_while_the_newer_one_left_an_app_out() {
+        let root = scratch("partial-month");
+        let day = |d: i64| format!("{}-1", (1_764_547_200 + d * 86_400) * 1_000_000);
+        for (d, apps) in [(1, json!(["immich", "jellyfin"])), (2, json!(["jellyfin"]))] {
+            snapshot(&root, "hdd", &day(d), true);
+            let path = root
+                .join("hdd/backups/monthly")
+                .join(day(d))
+                .join("manifest.json");
+            let mut manifest = common::json(&path, 2_000_000);
+            manifest["apps"] = apps;
+            common::atomic_json(&path, &manifest).unwrap();
+        }
+        prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None, &[]).unwrap();
+        assert_eq!(runs(&root, "hdd"), [day(1), day(2)]);
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -8525,7 +8758,7 @@ pub(crate) mod tests {
             b"bit rot",
         )
         .unwrap();
-        let report = prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None).unwrap();
+        let report = prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None, &[]).unwrap();
         assert_eq!(runs(&root, "hdd"), [day(1), day(2)]);
         assert!(report["removed"].as_array().unwrap().is_empty());
         fs::remove_dir_all(root).unwrap();
@@ -8543,7 +8776,7 @@ pub(crate) mod tests {
             snapshot(&root, "hdd", run, true);
         }
         snapshot(&root, "usb", "1500864000000000-1", false);
-        let report = prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None).unwrap();
+        let report = prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None, &[]).unwrap();
         // Runs a month or more apart: the newest three stay.
         assert_eq!(
             runs(&root, "hdd"),
@@ -8559,6 +8792,33 @@ pub(crate) mod tests {
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
+    fn the_last_monthly_snapshot_of_an_app_left_out_since_is_kept() {
+        let root = scratch("last-of-app");
+        let all = [
+            "1500864000000000-1",
+            "1531104000000000-1",
+            "1561344000000000-1",
+            "1591584000000000-1",
+            "1773024000000000-1",
+        ];
+        for (i, run) in all.iter().enumerate() {
+            snapshot(&root, "hdd", run, true);
+            let dir = root.join("hdd/backups/monthly").join(run);
+            fs::write(dir.join("jellyfin-old.json"), b"{}").unwrap();
+            // Immich was down on the last three monthly nights.
+            if i < 2 {
+                fs::write(dir.join("immich-old.json"), b"{}").unwrap();
+            }
+        }
+        let apps = ["jellyfin".to_string(), "immich".to_string()];
+        prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None, &apps).unwrap();
+        assert_eq!(runs(&root, "hdd"), all[1..]);
+        // An app no longer set up keeps nothing beyond the newest three.
+        prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None, &apps[..1]).unwrap();
+        assert_eq!(runs(&root, "hdd"), all[2..]);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
     fn a_retired_run_takes_the_failed_update_data_it_set_aside_with_it() {
         let root = scratch("failed");
         let ssd = root.join("ssd");
@@ -8570,7 +8830,7 @@ pub(crate) mod tests {
         }
         fs::create_dir_all(ssd.join("appdata/jellyfin")).unwrap();
         fs::create_dir_all(ssd.join("appdata/notes.neko-failed-1500864000000000-1-keep")).unwrap();
-        prune_monthly(&ssd, &root.join("hdd"), 1, None).unwrap();
+        prune_monthly(&ssd, &root.join("hdd"), 1, None, &[]).unwrap();
         assert!(!ssd
             .join("appdata/jellyfin.neko-failed-1500864000000000-1")
             .exists());
@@ -8600,6 +8860,7 @@ pub(crate) mod tests {
             &root.join("hdd"),
             1,
             Some("1531104000000000-1"),
+            &[],
         )
         .unwrap();
         assert_eq!(
@@ -8627,7 +8888,7 @@ pub(crate) mod tests {
         snapshot(&root, "hdd", "1531104000000000-1", true);
         snapshot(&root, "hdd", "1561344000000000-1", true);
         // Only two complete runs of the three kept: the unfinished one may still matter.
-        prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None).unwrap();
+        prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None, &[]).unwrap();
         assert_eq!(
             runs(&root, "hdd"),
             [
@@ -8642,6 +8903,7 @@ pub(crate) mod tests {
             &root.join("hdd"),
             1,
             Some("1515984000000000-1"),
+            &[],
         )
         .unwrap();
         assert_eq!(
@@ -8654,7 +8916,7 @@ pub(crate) mod tests {
             <fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755),
         )
         .unwrap();
-        let report = prune_monthly(&root.join("ssd"), &root.join("hdd"), 1, None).unwrap();
+        let report = prune_monthly(&root.join("ssd"), &root.join("hdd"), 1, None, &[]).unwrap();
         assert_eq!(
             runs(&root, "hdd"),
             ["1515984000000000-1", "1561344000000000-1"]
@@ -8684,7 +8946,7 @@ pub(crate) mod tests {
             ]
         );
         // Keep 2: the run made while the clock was far ahead goes first.
-        prune_monthly(&root.join("ssd"), &root.join("hdd"), 2, None).unwrap();
+        prune_monthly(&root.join("ssd"), &root.join("hdd"), 2, None, &[]).unwrap();
         assert_eq!(
             runs(&root, "hdd"),
             ["1500864000000000-1", "1531104000000000-1"]
@@ -8713,7 +8975,8 @@ pub(crate) mod tests {
         snapshot(&root, "hdd", "150-1", false);
         snapshot(&root, "hdd", "200-1", true);
         snapshot(&root, "hdd", "250-1", false);
-        let mut retention = prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None).unwrap();
+        let mut retention =
+            prune_monthly(&root.join("ssd"), &root.join("hdd"), 3, None, &[]).unwrap();
         assert_eq!(
             retention["incomplete_not_removed"],
             json!(["150-1", "250-1"])
@@ -8743,7 +9006,7 @@ pub(crate) mod tests {
             b"different",
         )
         .unwrap();
-        prune_monthly(&root.join("ssd"), &root.join("hdd"), 0, None).unwrap();
+        prune_monthly(&root.join("ssd"), &root.join("hdd"), 0, None, &[]).unwrap();
         assert_eq!(
             runs(&root, "hdd"),
             ["1500864000000000-1", "1531104000000000-1"]
@@ -8762,12 +9025,12 @@ pub(crate) mod tests {
             snapshot(&root, "hdd", run, true);
         }
         fs::write(root.join("hdd/backups/monthly/300-1/data.tar"), b"bit rot").unwrap();
-        let report = prune_monthly(&root.join("ssd"), &root.join("hdd"), 1, None).unwrap();
+        let report = prune_monthly(&root.join("ssd"), &root.join("hdd"), 1, None, &[]).unwrap();
         assert_eq!(runs(&root, "hdd"), ["100-1", "200-1", "300-1"]);
         assert!(report["held_back"].as_str().unwrap().contains("300-1"));
         // Once the newest is intact again, retention removes the older ones as usual.
         snapshot_archives(&root.join("hdd/backups/monthly/300-1"), "300-1");
-        prune_monthly(&root.join("ssd"), &root.join("hdd"), 1, None).unwrap();
+        prune_monthly(&root.join("ssd"), &root.join("hdd"), 1, None, &[]).unwrap();
         assert_eq!(runs(&root, "hdd"), ["300-1"]);
         fs::remove_dir_all(root).unwrap();
     }
@@ -8785,7 +9048,7 @@ pub(crate) mod tests {
             b"bit rot",
         )
         .unwrap();
-        prune_monthly(&root.join("ssd"), &root.join("hdd"), 0, None).unwrap();
+        prune_monthly(&root.join("ssd"), &root.join("hdd"), 0, None, &[]).unwrap();
         // Only 100-1 has a verified HDD copy, so only its SSD copy is reclaimed.
         assert_eq!(runs(&root, "ssd"), ["200-1", "300-1"]);
         assert_eq!(runs(&root, "hdd"), ["100-1", "200-1", "300-1"]);
@@ -8794,17 +9057,17 @@ pub(crate) mod tests {
     #[test]
     fn monthly_manual_playback_does_not_block_healthy_automation() {
         let report = json!({"services":{"navidrome":{"result":"pass"}},"integrations":{},"readiness":{"navidrome:catalogue":{"result":"pass"},"end_to_end_media":{"result":"needs_setup"},"navidrome:authenticated_playback_or_transfer":{"result":"needs_setup"}}});
-        assert!(media_ready(&report, None).unwrap().is_empty());
+        assert!(media_ready(&report, None, None).unwrap().is_empty());
     }
     #[test]
     fn a_step_only_a_person_can_finish_never_holds_the_runs_up() {
         let row = |state: &str| json!({"services":{"seerr":{"result":"pass"}},"integrations":{},"readiness":{"seerr:current_libraries":{"result":state}}});
         // Before the snapshot it waits for a person, and is named.
-        let waiting = media_ready(&row("needs_setup"), None).unwrap();
+        let waiting = media_ready(&row("needs_setup"), None, None).unwrap();
         assert_eq!(waiting, ["seerr:current_libraries: needs_setup"]);
         // After the update the same row may still wait; one that passed before may not.
-        assert!(media_ready(&row("needs_setup"), Some(&waiting)).is_ok());
-        let said = media_ready(&row("needs_setup"), Some(&[]))
+        assert!(media_ready(&row("needs_setup"), Some(&waiting), None).is_ok());
+        let said = media_ready(&row("needs_setup"), Some(&[]), None)
             .unwrap_err()
             .to_string();
         assert!(
@@ -8813,7 +9076,9 @@ pub(crate) mod tests {
         );
         // A failure blocks, and is named.
         for state in ["fail", "warning"] {
-            let said = media_ready(&row(state), None).unwrap_err().to_string();
+            let said = media_ready(&row(state), None, None)
+                .unwrap_err()
+                .to_string();
             assert!(
                 said.contains(&format!("seerr:current_libraries: {state}")),
                 "{said}"
@@ -8822,12 +9087,59 @@ pub(crate) mod tests {
         // An app's own service is never only waiting for a person.
         let service =
             json!({"services":{"seerr":{"result":"needs_setup"}},"integrations":{},"readiness":{}});
-        assert!(media_ready(&service, None).is_err());
+        assert!(media_ready(&service, None, None).is_err());
         assert!(media_ready(
             &json!({"services":{},"integrations":{},"readiness":{}}),
+            None,
             None
         )
         .is_err());
+    }
+    #[test]
+    fn every_maintenance_media_check_waits_for_the_hourly_one() {
+        let source = include_str!("maintenance.rs");
+        let body = &source[source.find("fn integrations(").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        assert!(body.contains("\"--checking\",\n    ];"));
+        assert!(!body.contains("if waiting"));
+    }
+    #[test]
+    fn a_media_apps_update_is_held_only_to_its_own_rows() {
+        let full = |seerr: &str, libraries: &str, navidrome: &str| {
+            json!({"services":{"jellyfin":{"result":"pass"},"seerr":{"result":seerr},"navidrome":{"result":navidrome}},
+                "integrations":{},"readiness":{"seerr:current_libraries":{"result":libraries},"seerr:provider:sonarr":{"result":libraries},"jellyfin:current_libraries":{"result":"pass"}}})
+        };
+        let report = |seerr: &str, navidrome: &str| full(seerr, seerr, navidrome);
+        // Navidrome failing does not undo a good Jellyfin update...
+        assert!(media_ready(&report("pass", "fail"), Some(&[]), Some("jellyfin")).is_ok());
+        // ...but Seerr's libraries, which come from Jellyfin, do while Seerr is up.
+        let said = media_ready(&full("pass", "fail", "pass"), Some(&[]), Some("jellyfin"))
+            .unwrap_err()
+            .to_string();
+        assert!(said.contains("seerr:current_libraries: fail"), "{said}");
+        assert!(!said.contains("seerr: "), "{said}");
+        // A Seerr that is down holds back neither Jellyfin nor Sonarr.
+        for app in ["jellyfin", "sonarr"] {
+            assert!(media_ready(&report("fail", "pass"), None, Some(app)).is_ok());
+        }
+        assert!(media_ready(&full("pass", "fail", "pass"), None, Some("sonarr")).is_err());
+        // A link Seerr's restart hid before the update may still wait for a person after
+        // it, but may not fail.
+        let waiting = media_ready(&report("fail", "pass"), None, Some("sonarr")).unwrap();
+        let unfinished = full("pass", "needs_setup", "pass");
+        assert!(media_ready(&unfinished, Some(&waiting), Some("sonarr")).is_ok());
+        assert!(media_ready(&report("pass", "pass"), Some(&waiting), Some("sonarr")).is_ok());
+        assert!(media_ready(
+            &full("pass", "fail", "pass"),
+            Some(&waiting),
+            Some("sonarr")
+        )
+        .is_err());
+        // Navidrome's own update is held to its own row.
+        assert!(media_ready(&report("fail", "pass"), Some(&[]), Some("navidrome")).is_ok());
+        assert!(media_ready(&report("pass", "fail"), Some(&[]), Some("navidrome")).is_err());
+        // The monthly check (no one app) is held to every row.
+        assert!(media_ready(&report("pass", "fail"), None, None).is_err());
     }
     #[test]
     fn root_scope_excludes_downloads_and_includes_all_state() {
@@ -10586,6 +10898,11 @@ pub(crate) mod tests {
         assert_eq!(RETRY_ENV, "NEKOSERVER_MAINTENANCE_RETRY");
         // A night that ran out before the stop is said as it is (no snapshot either).
         assert!(NIGHT_BEFORE_STOP.contains("no monthly snapshot was taken"));
+        // The next try may be tomorrow night: neither text says it is next month.
+        assert!(NIGHT_BEFORE_STOP.contains("The next try takes the snapshot and updates first"));
+        let first = &source[source.find("fn checks_first(").unwrap()..];
+        assert!(first[..first.find("\n}\n").unwrap()]
+            .contains("(the last try ran out of night during it)"));
         assert!(run.contains("if said == NIGHT_BEFORE_STOP"));
     }
     #[test]

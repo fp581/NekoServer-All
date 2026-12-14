@@ -65,7 +65,6 @@ from neko_common import (
 
 JOURNAL = Path('/etc/nekoserver-backups/migrate.json')
 UPGRADE_JOURNAL = RECOVERY['upgrade'][0]
-APP_RESUME_JOURNAL = RECOVERY['app'][0]
 FORMAT = 'neko-migrate-v1'
 DRIVES = {'data_ssd': ('data_mount', 'application SSD'), 'media_hdd': ('media_mount', 'media HDD')}
 FILESYSTEMS = ('ext4', 'xfs', 'btrfs')
@@ -255,32 +254,17 @@ def why_not(row, need):
 
 def nothing_at_work(lock=SETUP_LOCK, recovery=None):
     """Why a move (either way) cannot start now, or None: setup running, an unfinished app
-    update, monthly check, upgrade, app backup or move, or a backup or app update at work (the
+    update, monthly check, upgrade or move, or a backup or app update at work (the
     backups' shared lock, `recovery`). A change from the Drives page that is not finished
     has copies at work at a drive's top (nekoserver-new-...): the whole drive is never
     copied with them. A copy of this file from another release than the server runs is
     refused too: setup after the switch runs this file's release, which would put an older
     one back or not be kept on the SSD at all."""
-    import storage_jobs
     import upgrade
 
-    for path, what in (
-        (MAINTENANCE_JOURNAL, 'An app update or the monthly check is not finished yet'),
-        (UPGRADE_JOURNAL, 'A NekoServer upgrade is at work'),
-        # Its resume starts the apps it lists, which must not run in the middle of a move.
-        (
-            APP_RESUME_JOURNAL,
-            'The nightly app backup has not started every app it stopped again yet '
-            '(the dashboard says why; Restart on one of them tries again)',
-        ),
-        (JOURNAL, 'A move to another drive is not finished yet (sudo python3 migrate.py resume)'),
-        (
-            storage_jobs.STATE / storage_jobs.JOURNAL,
-            'A change on the Drives page is not finished yet (restart the computer)',
-        ),
-    ):
-        if Path(path).exists():
-            return what
+    unfinished = unfinished_job()
+    if unfinished:
+        return unfinished
     behind = upgrade.services_behind(VERSION)
     if behind:
         return (
@@ -294,6 +278,39 @@ def nothing_at_work(lock=SETUP_LOCK, recovery=None):
             (recovery, upgrade.SHARED_LOCK_HELD),
         ]
     )
+
+
+def unfinished_job(apps=None):
+    """The words of an app update, upgrade, drive move or Drives page change at work or left
+    unfinished, or None: the jobs a change that writes into the apps, or moves a drive, waits
+    for (the runtime's apps::waits_for, row Settings). `apps`: the apps the change writes
+    into; an update of none of them is not waited for (its undo puts back nothing of theirs)."""
+    import storage_jobs
+
+    for path, what in (
+        (MAINTENANCE_JOURNAL, 'An app update or the monthly check is not finished yet'),
+        (UPGRADE_JOURNAL, 'A NekoServer upgrade is at work'),
+        (JOURNAL, 'A move to another drive is not finished yet (sudo python3 migrate.py resume)'),
+        (
+            storage_jobs.STATE / storage_jobs.JOURNAL,
+            'A change on the Drives page is not finished yet (restart the computer)',
+        ),
+    ):
+        if Path(path).exists() and not (path == MAINTENANCE_JOURNAL and updates_none_of(path, apps)):
+            return what
+    return None
+
+
+def updates_none_of(journal, apps):
+    """Whether the app update's journal names the apps it stopped and snapshotted ("models"),
+    none of them one of `apps` (the runtime's apps::updates_none_of)."""
+    if apps is None:
+        return False
+    try:
+        models = json.loads(Path(journal).read_text()).get('models')
+    except (OSError, ValueError, AttributeError):
+        return False
+    return isinstance(models, dict) and bool(models) and not set(models) & set(apps)
 
 
 def recovery_lock(config):
@@ -710,14 +727,14 @@ def setup_again(config, settings, log_file, out=print, said=None, strict=False):
     """This release's setup, without questions and without a system update, so every
     service and backup learns the new drive (upgrade.py runs it the same way). `said` is
     what it tells first (home_address.py says why it runs). RuntimeError with why when it
-    did not work. A step that failed or was cut off before this run failing again is not
-    the drive change's doing, so it does not count, unless `strict`: the Drives page's
-    jobs need every failed step, because their refused_place reads them to undo a refused
-    move."""
+    did not work. A step that failed, waited for you or was cut off before this run
+    failing again is not the drive change's doing, so it does not count, unless `strict`:
+    the Drives page's jobs need every failed step, because their refused_place reads them
+    to undo a refused move."""
     import upgrade
 
     bundle = upgrade.kept_release(config, mount_path(config['data_mount']) / 'installer/releases' / ('v' + VERSION))
-    unfinished = [] if strict else upgrade.steps_unfinished(config)
+    unfinished = [] if strict else {*upgrade.steps_unfinished(config), *upgrade.steps_failed(config)}
     out(said or 'Running setup again so every service knows the new drive (this takes a while)...')
     problem = upgrade.setup_problem(upgrade.run_setup, bundle, settings, upgrade.owner(config), log_file, unfinished)
     if problem:

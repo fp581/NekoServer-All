@@ -461,6 +461,23 @@ class UpgradeTests(unittest.TestCase):
             self.assertEqual(self.upgrade(self.setup(0), finish_run=finish), 0)
         self.assertEqual(len(asked), 1)
 
+    def test_the_backups_lock_the_update_night_hands_over_is_waited_for(self):
+        # The night lets go of it once this run holds the operation lock; a backup taking it
+        # then gives way. A backup still holding it after a minute refuses the upgrade.
+        held = upgrade.SHARED_LOCK_HELD
+        for looks, refused in (([held, held, None], False), ([held] * 20, True)):
+            with self.subTest(refused=refused):
+                answers = iter(looks)
+                with (
+                    mock.patch.object(upgrade, 'room_short', return_value=None),
+                    mock.patch.object(upgrade, 'restart_pending', return_value=None),
+                    mock.patch.object(upgrade, 'nothing_at_work', side_effect=lambda **kw: next(answers)),
+                    mock.patch.object(upgrade.time, 'sleep') as slept,
+                ):
+                    reason = upgrade.refusal_before_start(NEWER, {}, None, None, None)
+                self.assertEqual(reason is not None, refused)
+                self.assertEqual(slept.call_count, 12 if refused else 2)
+
     def test_setup_at_work_is_waited_for_before_a_monthly_update_is_finished(self):
         finish, asked = self.unfinished_monthly_update(finished=True)
         with mock.patch.object(upgrade, 'restart_pending', return_value='This computer waits for a restart'):
@@ -970,6 +987,30 @@ class UpgradeTests(unittest.TestCase):
         )
         self.assertEqual(upgrade.resume(self.settings, self.said.append, run(), self.journal), 0)
 
+    def test_a_step_waiting_before_the_upgrade_fails_neither_the_upgrade_nor_the_way_back(self):
+        """Tailscale signed out before the upgrade (its steps waiting for you), signed in
+        again meanwhile: its step now runs for real and may fail for reasons of its own.
+        That is no more the release's doing than a step that failed before."""
+        import installer
+
+        self.state({'storage': 'success', 'tailscale': 'needs_setup', 'gateway_tailnet': 'blocked'})
+        tailnet = (installer.STEP_FAILED, 'FAILED tailscale: the certificate request timed out')
+
+        def run(*answers):
+            answers = iter(answers)
+
+            def setup(project, settings, account, log_file):
+                code, *lines = next(answers)
+                self.installer_wrote(log_file, *lines, FINISHED)
+                return code
+
+            return setup
+
+        self.assertEqual(self.upgrade(run(tailnet)), 0)
+        other = (installer.STEP_FAILED, 'FAILED storage: the drive is full', tailnet[1])
+        self.assertEqual(self.upgrade(run(other, tailnet)), 1)
+        self.assertFalse(self.journal.exists())
+
     def test_the_log_is_named_by_a_release_tag_only_and_stays_in_the_upgrades_folder(self):
         """The record's `to` is read back from a file at a start: only a release tag names
         the log, anything else gets resume.log, and a link at the log's name to a file
@@ -1027,6 +1068,20 @@ class UpgradeTests(unittest.TestCase):
         self.back_problem = 'the dashboard does not answer'
         self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(0), self.journal), 2)
         self.assertEqual(upgrade.read(self.journal)['phase'], 'back_failed')
+
+    def test_a_way_back_refused_for_a_restart_owed_waits_for_the_restart(self):
+        # A system update during the upgrade asked for a restart: the older setup refuses
+        # before any step until then, and the resume service at the next start finishes it.
+        self.cut_off(to=NEWER, previous=str(self.previous), before=['storage'])
+
+        def refused(project, settings, account, log_file):
+            self.installer_wrote(log_file, 'An earlier system update needs a restart first')
+            return 3
+
+        with mock.patch.object(upgrade, 'restart_pending', return_value='This computer waits for a restart'):
+            self.assertEqual(upgrade.resume(self.settings, self.said.append, refused, self.journal), 2)
+        self.assertEqual(upgrade.read(self.journal)['phase'], 'going_back')
+        self.assertIn('restart the computer, and the way back finishes by itself', self.said[-1])
 
     def test_a_release_installed_by_hand_over_a_failed_upgrade_is_not_put_back(self):
         """After a failed upgrade, the person may set up the newer release by hand. A server

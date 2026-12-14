@@ -313,15 +313,14 @@ class InstallScriptTests(unittest.TestCase):
         text = re.sub(r'(?m)^(\s*)python3 "\$ROOT/host.py" repair$', r'\1echo REPAIR >> "$LOG"', text)
         # The runtime build: asked for with NEEDS_BUILD=1, and logged instead of run.
         text = text.replace('python3 "$ROOT/native_runtime.py" needs-build', '[ -n "${NEEDS_BUILD:-}" ]')
-        # The release build's runtime: taken with RELEASE_BUILD=1, and logged.
+        # The release build's runtime: taken with RELEASE_BUILD=1, else refused with
+        # TAKE_CODE (2: it could not be downloaded), and logged.
         text = text.replace(
             'python3 "$ROOT/native_runtime.py" take-release-build',
-            '{ echo TAKE >> "$LOG" && [ -n "${RELEASE_BUILD:-}" ]; }',
+            '( echo TAKE >> "$LOG"; [ -n "${RELEASE_BUILD:-}" ] || exit "${TAKE_CODE:-1}" )',
         )
-        # The build tools: installed unless NO_TOOLS=1, and logged.
-        text = text.replace(
-            'python3 "$ROOT/host.py" toolchain', '{ echo TOOLCHAIN >> "$LOG" && [ -z "${NO_TOOLS:-}" ]; }'
-        )
+        # The build tools: installed unless NO_TOOLS names host.py's exit code, and logged.
+        text = text.replace('python3 "$ROOT/host.py" toolchain', '( echo TOOLCHAIN >> "$LOG"; exit "${NO_TOOLS:-0}" )')
         text = re.sub(
             r'(?m)^(\s*)(runuser -u "\$builder" -- env HOME="[^"]*" |NEKOSERVER_BUILD_AS_ROOT=1 )python3 "\$ROOT/runtime/build.py"$',
             r'\1echo "BUILD \2" >> "$LOG"',
@@ -453,13 +452,46 @@ class InstallScriptTests(unittest.TestCase):
     def test_any_other_apt_failure_stops_at_once(self):
         self.use_debian()
         self.flaky_apt(
-            'E: The repository http://example.invalid/debian trixie Release does not have a Release file.', failures='9'
+            "E: The repository 'http://example.invalid/debian trixie Release' does not have a Release file.",
+            failures='9',
         )
         result, log = self.run_script(self.root, replace=[('sleep 20', 'sleep 0')])
         self.assertEqual(result.returncode, 100)
         self.assertNotIn('trying again', result.stdout)
         self.assertEqual(log.count('update'), 1)
         self.assertNotIn('did not answer', result.stderr)  # not a source that did not answer
+        # Its last line names the source: an upgrade's report shows that line.
+        self.assertIn(
+            "package source 'http://example.invalid/debian trixie Release' failed", result.stderr.splitlines()[-1]
+        )
+
+    def test_one_broken_extra_apt_source_is_left_out(self):
+        # An old PPA with nothing for this Ubuntu, or an expired key: apt refreshed the
+        # others, so setup (and every upgrade) goes on without it and names it.
+        self.use_debian()
+        ppa = "'https://ppa.launchpadcontent.net/x/ppa/ubuntu noble Release'"
+        self.flaky_apt(
+            'Hit:1 http://archive.ubuntu.com/ubuntu noble InRelease\n'
+            f'E: The repository {ppa} does not have a Release file.\n'
+            'N: See apt-secure(8) manpage for repository creation and user configuration details.',
+            failures='9',
+        )
+        result, log = self.run_script(self.root, replace=[('sleep 20', 'sleep 0')])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f'The package source {ppa} is broken', result.stderr)
+        self.assertIn('START --wizard', log)
+
+    def test_a_broken_dnf_source_is_named(self):
+        self.use_fedora()
+        (self.root / 'bin/dnf').write_text(
+            '#!/bin/sh\necho "DNF $*" >> "$LOG"\ncase "$*" in *makecache) '
+            "echo \"Error: Failed to download metadata for repo 'copr:gone': Cannot download repomd.xml\" >&2; "
+            'exit 1;; esac\nexit 0\n'
+        )
+        result, log = self.run_script(self.root, replace=[('sleep 20', 'sleep 0')])
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("package source 'copr:gone' failed", result.stderr.splitlines()[-1])
+        self.assertNotIn('START', log)
 
     def test_the_runtime_is_built_on_this_pc_when_the_release_has_none(self):
         self.use_debian()
@@ -476,14 +508,22 @@ class InstallScriptTests(unittest.TestCase):
         # The download failed and the build tools cannot be installed (Arch from the
         # dashboard): the last line says the next run downloads it again, so the upgrade's
         # report does not take it for a refusal that only a run in a terminal clears.
-        os.environ['NO_TOOLS'] = '1'
+        os.environ.update(NO_TOOLS='1', TAKE_CODE='2')
         result, log = self.run_script(self.root)
-        os.environ.pop('NO_TOOLS')
         self.assertEqual(result.returncode, 1)
         self.assertNotIn('BUILD', log)
         last = result.stderr.strip().splitlines()[-1]
         self.assertIn('The next run tries the download again', last)
         self.assertTrue(upgrade.ended_report({'finished_at': 1}, 2, last, self.root / 'no-record')['nothing_changed'])
+        # Refused for another reason (a folder with changes of its own), or stopped with
+        # Ctrl+C: host.py's own words stay last, not a download that never failed.
+        for take, tools in (('1', '1'), ('2', '130')):
+            os.environ.update(NO_TOOLS=tools, TAKE_CODE=take)
+            result, log = self.run_script(self.root)
+            self.assertEqual(result.returncode, int(tools))
+            self.assertNotIn('download again', result.stderr)
+        os.environ.pop('NO_TOOLS')
+        os.environ.pop('TAKE_CODE')
         # The release build's runtime matches these sources: nothing is compiled.
         os.environ['RELEASE_BUILD'] = '1'
         self.addCleanup(os.environ.pop, 'RELEASE_BUILD', None)

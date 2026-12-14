@@ -314,6 +314,50 @@ class InstallerFlowTests(unittest.TestCase):
         self.assertEqual(log.count('START storage'), 2, log)
         self.assertFalse((default / 'install.log').exists())
 
+    def test_a_drives_step_that_fails_after_mounting_the_ssd_keeps_this_runs_records_there(self):
+        """The end of setup reads the SSD's step records once the SSD is mounted: a
+        Drives step that mounted it and then failed must leave this run's records there,
+        not the last good run's, or the finishing screen counts every step as done."""
+        mounted = self.root / 'mounted'
+        step = f'DEPENDENCIES = []\ndef run(ctx):\n    open({str(mounted)!r}, "w").close()\n    raise RuntimeError("no backup times")\n'
+        (self.root / 'modules' / 'storage.py').write_text(step)
+        default = self.root / 'default-state'
+        on_ssd = self.root / 'data_mount/installer/state/state.json'
+        on_ssd.parent.mkdir(parents=True)
+        on_ssd.write_text(json.dumps({'storage': {'status': 'success'}}))  # the last good run
+        with (
+            mock.patch.object(installer, 'DEFAULT_STATE', default),
+            mock.patch.object(installer, 'mounted_here', side_effect=lambda path: mounted.exists()),
+            mock.patch('config_checks.validate'),
+            mock.patch('builtins.print'),
+        ):
+            installer._execute(self.args(module='storage', state_dir=str(default)), self.root)
+        self.assertEqual(json.loads(on_ssd.read_text())['storage']['status'], 'failed')
+
+    def test_a_retried_drives_step_keeps_this_setups_records_over_the_ssds_older_ones(self):
+        """A new system disk with the old SSD: Tailscale waits on this system, so the SSD's
+        "done" from the earlier system must not come back when a retry of Drives passes."""
+        (self.root / 'modules' / 'storage.py').write_text('DEPENDENCIES = []\ndef run(ctx):\n    pass\n')
+        default = self.root / 'default-state'
+        default.mkdir(mode=0o700)
+        waiting = {'status': 'needs_setup', 'reason': 'Sign in to Tailscale'}
+        (default / 'state.json').write_text(
+            json.dumps({'tailscale': waiting, 'storage': {'status': 'failed', 'reason': 'slow drive'}})
+        )
+        ssd_state = self.root / 'data_mount' / 'installer' / 'state'
+        ssd_state.mkdir(parents=True, mode=0o700)
+        (ssd_state / 'state.json').write_text(json.dumps({'tailscale': {'status': 'success'}}))
+        with (
+            mock.patch.object(installer, 'DEFAULT_STATE', default),
+            mock.patch('config_checks.validate'),
+            mock.patch.object(installer.os.path, 'ismount', return_value=False),
+            mock.patch('builtins.print'),
+        ):
+            installer._execute(self.args(module=None, retry_step='storage', state_dir=str(default)), self.root)
+        moved = json.loads((ssd_state / 'state.json').read_text())
+        self.assertEqual(moved['storage']['status'], 'success')
+        self.assertEqual(moved['tailscale'], waiting)
+
     def test_the_setup_log_starts_anew_past_its_size_and_keeps_the_one_before(self):
         """install.log gets a run's lines from every upgrade and "Run setup again", so it is
         kept to a size limit."""

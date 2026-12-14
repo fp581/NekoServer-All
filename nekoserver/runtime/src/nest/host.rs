@@ -183,6 +183,25 @@ fn reserve(path: &Path, bytes: u64) -> Result<()> {
     }
 }
 
+/// Whether a slot's image is copy-on-write on Btrfs: one made before reserve() set it
+/// aside no-copy-on-write, which chattr cannot change once the image holds backups.
+pub fn copy_on_write(image: &Path) -> bool {
+    const FS_NOCOW_FL: libc::c_long = 0x0080_0000;
+    let Ok(file) = fs::File::open(image) else {
+        return false;
+    };
+    let fd = file.as_raw_fd();
+    let mut filesystem: libc::statfs = unsafe { std::mem::zeroed() };
+    let mut flags: libc::c_long = 0;
+    // SAFETY: an open file of ours, and buffers of the types the calls fill.
+    unsafe {
+        libc::fstatfs(fd, &mut filesystem) == 0
+            && filesystem.f_type as u32 == libc::BTRFS_SUPER_MAGIC as u32
+            && libc::ioctl(fd, libc::FS_IOC_GETFLAGS, &mut flags) == 0
+            && flags & FS_NOCOW_FL == 0
+    }
+}
+
 /// Where family members reach the backup service, for a new invite: the nest's own
 /// Tailscale machine once it is signed in (sharing it lets them reach the backup service
 /// only), else this server's own address. (address, Tailscale name, whether
@@ -804,7 +823,28 @@ pub fn preview_from(listed: &Value, policy: (u64, u64, u64)) -> Value {
             }
         }
     }
-    json!({"at": super::now(), "policy": {"daily": policy.0, "weekly": policy.1, "monthly": policy.2}, "keep": keep, "remove": remove})
+    // The newest backup of each folder stays while it is younger than the oldest backup
+    // the rule keeps: a folder on a drive plugged in now and then keeps its last copy,
+    // and a folder taken off the list ages out with the rest.
+    let at = |s: &Value| chrono::DateTime::parse_from_rfc3339(s["time"].as_str()?).ok();
+    let paths = |s: &Value| s["paths"].as_array().cloned().unwrap_or_default();
+    let oldest_kept = keep.iter().filter_map(at).min();
+    let mut held: Vec<Value> = keep.iter().flat_map(paths).collect();
+    remove.sort_by_key(|s| std::cmp::Reverse(at(s)));
+    let mut gone = vec![];
+    for s in remove {
+        let missing: Vec<Value> = paths(&s)
+            .into_iter()
+            .filter(|p| !held.contains(p))
+            .collect();
+        if !missing.is_empty() && oldest_kept.is_some_and(|o| at(&s) >= Some(o)) {
+            held.extend(missing);
+            keep.push(s);
+        } else {
+            gone.push(s);
+        }
+    }
+    json!({"at": super::now(), "policy": {"daily": policy.0, "weekly": policy.1, "monthly": policy.2}, "keep": keep, "remove": gone})
 }
 
 /// restic's dry run for one slot, written to preview-<slot>.json.
@@ -823,8 +863,12 @@ pub fn preview(place: &Place, slot: &Value) -> Result<Value> {
             "--dry-run",
             "--json",
             "--no-lock",
+            // By home only: a folder added to or taken off the list (or a drive away for
+            // a night) changes a backup's paths, and a group of its own would keep its
+            // newest backups, and their room, for good. preview_from keeps each folder's
+            // newest backup for as long as the rule keeps any backup that old.
             "--group-by",
-            "host,paths",
+            "host",
             "--keep-daily",
             &d,
             "--keep-weekly",
@@ -1066,6 +1110,11 @@ mod tests {
         reserve(&image, 1_000_000).unwrap();
         let btrfs = common::findmnt("FSTYPE", "--target", &image, 30).unwrap();
         let (_, flags) = common::probe(&["lsattr", &image.display().to_string()], 30);
+        assert!(!copy_on_write(&image));
+        let _ = fs::remove_file(&image);
+        // An image made before that is copy-on-write on Btrfs, and the slot's card says so.
+        fs::File::create(&image).unwrap();
+        assert_eq!(copy_on_write(&image), btrfs.as_deref() == Some("btrfs"));
         let _ = fs::remove_file(&image);
         if btrfs.as_deref() == Some("btrfs") {
             assert!(
@@ -1220,6 +1269,27 @@ mod tests {
         assert_eq!(p["remove"].as_array().unwrap().len(), 1);
         assert_eq!(p["remove"][0]["id"], "r1");
         assert_eq!(p["policy"]["monthly"], 6);
+        // A drive plugged in now and then: the newest backup holding its folder stays,
+        // an older one of it goes, and one older than every kept backup goes too.
+        let snap = |id: &str, day: u32, paths: &[&str]| json!({"id": id, "time": format!("2026-11-{day:02}T03:00:00+01:00"), "paths": paths});
+        let listed = json!([{"keep": [snap("k", 20, &["/docs"]), snap("k0", 5, &["/docs"])],
+            "remove": [snap("usb1", 10, &["/docs", "/usb"]), snap("usb2", 12, &["/docs", "/usb"]), snap("old", 1, &["/gone"])]}]);
+        let p = preview_from(&listed, (7, 4, 6));
+        let ids = |list: &str| {
+            p[list]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s["id"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids("keep"), ["k", "k0", "usb2"]);
+        assert_eq!(ids("remove"), ["usb1", "old"]);
+        // Grouped by home only, so backups of folders taken off the list age out.
+        let source = include_str!("host.rs");
+        let dry_run = &source[source.find("pub fn preview(").unwrap()..];
+        assert!(dry_run[..dry_run.find("\n}\n").unwrap()]
+            .contains("\"--group-by\",\n            \"host\",\n"));
     }
 
     #[test]

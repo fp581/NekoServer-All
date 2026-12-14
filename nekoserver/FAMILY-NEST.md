@@ -276,6 +276,12 @@ On the nest, under the slot, open **Change size or remove**:
 - **Remove the slot**: type the slot's name and press **Remove the slot**. Its login
   stops working at once, and the slot with every backup in it is deleted for good. It is
   refused while a backup or the daily tidy-up is at work; try again a few minutes later.
+- A slot on a Btrfs media drive made by an older NekoServer says so on its card: its room
+  is copy-on-write, so its backups can fail once other files fill the drive. Make a new
+  slot for that family member, send them its invite, and remove the old slot once their
+  backups reach the new one. When a second slot of that size does not fit on the drive,
+  the card says so: free room first, or remove the old slot and make it again, which
+  loses its backups. Either way the family member needs the new slot's invite.
 
 ## Old backups (on the nest)
 
@@ -283,6 +289,8 @@ The nest, not the family member's server, removes old restore points: the family
 
 - Each slot has **How many old backups are kept**: daily (7), weekly (4) and monthly (6)
   restore points.
+- The newest backup holding each folder is kept too, as long as the rule keeps any backup
+  that old: a folder on a drive plugged in only now and then keeps its last copy.
 - **Dry run: what would be removed?** lists exactly the restore points the next tidy-up
   removes. The tidy-up removes those and nothing else; a backup that arrives after the dry
   run is never removed by it.

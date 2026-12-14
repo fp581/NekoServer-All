@@ -4,7 +4,8 @@
 //! What the page shows comes from `client/status.json`, which only this file writes:
 //!
 //! - `state`: `idle`, `scanning` (restic is looking at the files), `uploading`,
-//!   `waiting_retry` (the connection broke; `next_retry_at` says when it tries again),
+//!   `waiting_retry` (the connection broke; `next_retry_at` says when it tries again; or
+//!   a restore is at work, and `before_hold` keeps what was said before),
 //!   `completed`, `completed_unreadable` (a backup was saved but some files could not be
 //!   read: `unreadable` names them) or `failed` (`error_kind` says why: `credentials`,
 //!   `storage_full`, `no_repository`, `folders`, `gave_up`);
@@ -178,15 +179,22 @@ pub fn tick(place: &Place) -> Result<()> {
     let Ok(lock) = common::lock(&place.client_file("backup.lock")) else {
         return Ok(()); // a backup is at work
     };
-    let held = backup_held(place);
-    if held == Some(RESTORE_AT_WORK) {
-        return Ok(());
-    }
     let mut status = status_now(place, super::now())?;
-    // Said on the page and in the alerts, or the backups would stop with no word of why.
-    if let Some(why) = held {
-        if status["message"] != why {
-            status["state"] = json!("failed");
+    // Said on the page and in the alerts, or the backups would stop with no word of why: a
+    // restore at work ends by itself, so it is a wait; setup's restore left unfinished
+    // waits for a person, so it is a failure. What the status said before the hold is kept
+    // in before_hold and comes back once the hold ends.
+    if let Some(why) = backup_held(place) {
+        let state = if why == RESTORE_AT_WORK {
+            "waiting_retry"
+        } else {
+            "failed"
+        };
+        if status["message"] != why || status["state"] != state {
+            if status.get("before_hold").is_none() {
+                status["before_hold"] = before_hold(&status);
+            }
+            status["state"] = json!(state);
             status["message"] = json!(why);
             write(&place.client_file("status.json"), &status)?;
         }
@@ -194,18 +202,27 @@ pub fn tick(place: &Place) -> Result<()> {
     }
     let settings = read(&place.client_file("settings.json"));
     let mut asked = place.client_file("run-now").exists();
-    // Once the hold has ended, the page and the alerts no longer tell anyone to finish a
-    // restore that is finished: a backup runs at once where the schedule runs them (folders
-    // chosen, a time not "off"), and otherwise the hold's words go.
-    if status["message"] == SETUP_RESTORE_UNFINISHED {
-        asked |= settings["time"] != "off" && !folders(&settings).is_empty();
-        if !asked {
-            if let Some(fields) = status.as_object_mut() {
-                fields.remove("state");
-                fields.remove("message");
-            }
-            write(&place.client_file("status.json"), &status)?;
+    let ended = match status.as_object_mut().and_then(|f| f.remove("before_hold")) {
+        Some(before) => Some(before),
+        None if status["message"] == SETUP_RESTORE_UNFINISHED => Some(before_hold(&status)),
+        None => None,
+    };
+    if let Some(before) = ended {
+        // Once setup's restore has finished (run to the end, or answered No to), a backup
+        // runs at once where the schedule runs them (folders chosen, a time not "off").
+        let setups = read(&place.for_nest("").client_file("restore.json"))["original"] == true;
+        if setups || status["message"] == SETUP_RESTORE_UNFINISHED {
+            asked |= settings["time"] != "off" && !folders(&settings).is_empty();
         }
+        if let Some(fields) = status.as_object_mut() {
+            for key in ["state", "message"] {
+                match &before[key] {
+                    Value::Null => fields.remove(key),
+                    said => fields.insert(key.into(), said.clone()),
+                };
+            }
+        }
+        write(&place.client_file("status.json"), &status)?;
     }
     match due(&settings, &status, &super::local_now(), super::now(), asked) {
         Some(why) => Backup::new(place, invite, settings, status, lock).run(why),
@@ -213,12 +230,35 @@ pub fn tick(place: &Place) -> Result<()> {
     }
 }
 
-/// Whether a backup to any nest is at work now: its job holds that nest's backup.lock.
+/// What the card says again once a hold ends: what it said before. A status setup's
+/// unfinished restore held already has no note of that (an earlier version kept none): it
+/// said "Backed up." if its last backup did not fail, and nothing otherwise.
+fn before_hold(status: &Value) -> Value {
+    if status["message"] != SETUP_RESTORE_UNFINISHED {
+        json!({"state": status["state"], "message": status["message"]})
+    } else if status["last_success"].is_object() && status["error_kind"].is_null() {
+        json!({"state": "completed", "message": "Backed up."})
+    } else {
+        json!({})
+    }
+}
+
+/// Whether a backup to this nest is at work: its job holds the nest's backup.lock and is
+/// not only waiting to try again. A nest asleep at night keeps a backup waiting for hours,
+/// and a restart only cuts that wait off: the next tick tries again.
+pub fn backup_running(place: &Place) -> bool {
+    let lock = place.client_file("backup.lock");
+    lock.exists()
+        && common::lock(&lock).is_err()
+        && read(&place.client_file("status.json"))["state"] != "waiting_retry"
+}
+
+/// Whether a backup to any nest is at work now (see backup_running).
 pub fn backup_at_work(place: &Place) -> bool {
-    place.nests().iter().any(|id| {
-        let lock = place.for_nest(id).client_file("backup.lock");
-        lock.exists() && common::lock(&lock).is_err()
-    })
+    place
+        .nests()
+        .iter()
+        .any(|id| backup_running(&place.for_nest(id)))
 }
 
 /// What a job's "running" mark says once the job was cut off.
@@ -230,7 +270,7 @@ pub const CUT_OFF: &str =
 pub const FINISH_IN_SETUP: &str = "Run  sudo bash install.sh  on this server to finish setup's restore into the folders' own places (or answer No to it there); backups wait until then.";
 
 /// Why "Back up now" is refused while a restore is at work (see backup_held).
-pub const RESTORE_AT_WORK: &str = "A restore is running. Back up once it has finished";
+pub const RESTORE_AT_WORK: &str = "A restore is running. Back up once it has finished.";
 
 /// Why the backups wait while setup's restore into the folders' own places is unfinished.
 pub const SETUP_RESTORE_UNFINISHED: &str = "Backups wait: setup's restore into the folders' own places did not finish, and a backup now would save half-restored folders as the newest restore point. Run  sudo bash install.sh  on this server to finish that restore, or answer No to it there.";
@@ -325,7 +365,18 @@ struct Ended {
 }
 
 impl<'a> Backup<'a> {
-    fn new(place: &'a Place, invite: Invite, settings: Value, status: Value, lock: File) -> Self {
+    fn new(
+        place: &'a Place,
+        invite: Invite,
+        settings: Value,
+        mut status: Value,
+        lock: File,
+    ) -> Self {
+        // What the card said before a restore's hold is never put back over this backup's
+        // own words, whether it starts at the next tick or at "Back up now".
+        if let Some(fields) = status.as_object_mut() {
+            fields.remove("before_hold");
+        }
         Backup {
             place,
             invite,
@@ -609,6 +660,13 @@ impl<'a> Backup<'a> {
         let Some(invite) = paired_now(self.place).filter(|_| kept) else {
             return Ok(false);
         };
+        // A restore started during the wait holds this try too, or it would save
+        // half-restored folders as the newest restore point: the next tick tries again
+        // once the hold ends.
+        if let Some(why) = backup_held(self.place) {
+            self.say("waiting_retry", why)?;
+            return Ok(false);
+        }
         if !invite.same_slot(&self.invite) {
             self.status = json!({"attempt": 0, "missing_folders": self.status["missing_folders"]});
         }
@@ -1283,6 +1341,16 @@ mod tests {
         (root, place, invite)
     }
 
+    /// `tick`, once backup.lock is free: a test beside this one whose child was forked
+    /// while the last tick held the lock keeps its descriptor (and the lock) until the
+    /// child runs its program, and a tick that finds the lock held does nothing.
+    fn tick_when_free(place: &Place) {
+        drop(
+            common::lock_wait(&place.client_file("backup.lock"), Duration::from_secs(10)).unwrap(),
+        );
+        tick(place).unwrap();
+    }
+
     #[test]
     fn no_backup_runs_while_setups_restore_into_place_is_unfinished() {
         use std::os::unix::fs::PermissionsExt;
@@ -1314,6 +1382,46 @@ mod tests {
         assert!(root.join("ran").exists());
         let status = read(&place.client_file("status.json"));
         assert_ne!(status["message"], SETUP_RESTORE_UNFINISHED);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn setups_restore_finished_after_an_upgrade_backs_up_at_once() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, place, _) = paired_place("restore-finished");
+        let restic = root.join("no-restic");
+        std::fs::write(
+            &restic,
+            format!("#!/bin/sh\ntouch {}/ran\n", root.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let settings = json!({"folders": [root.display().to_string()]});
+        write(&place.client_file("settings.json"), &settings).unwrap();
+        // Held by an earlier version, which kept no note of what it said before; setup's
+        // restore then runs again to finish it. Today's scheduled backup is done, so only
+        // the backup at once can run.
+        let today = super::super::local_now().0;
+        let held = json!({"state": "failed", "message": SETUP_RESTORE_UNFINISHED, "last_success": {"at": 5}, "last_scheduled_day": today});
+        write(&place.client_file("status.json"), &held).unwrap();
+        write(&place.client_file("restore-original.json"), &json!({})).unwrap();
+        let mark = json!({"state": "running", "original": true, "at": super::super::now()});
+        write(&place.client_file("restore.json"), &mark).unwrap();
+        tick_when_free(&place.for_nest(""));
+        // What comes back once the restore ends is what the card said before setup's
+        // hold, never the hold's failure.
+        let status = read(&place.client_file("status.json"));
+        assert_eq!(status["message"], RESTORE_AT_WORK);
+        assert_eq!(status["before_hold"]["message"], "Backed up.");
+        // Finished: a backup runs at once.
+        std::fs::remove_file(place.client_file("restore-original.json")).unwrap();
+        write(
+            &place.client_file("restore.json"),
+            &json!({"state": "completed", "original": true}),
+        )
+        .unwrap();
+        tick_when_free(&place.for_nest(""));
+        assert!(root.join("ran").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1353,12 +1461,32 @@ mod tests {
             write(&place.client_file("settings.json"), &settings).unwrap();
             let held = json!({"state": "failed", "message": SETUP_RESTORE_UNFINISHED, "last_success": {"at": 5}});
             write(&place.client_file("status.json"), &held).unwrap();
-            tick(&place.for_nest("")).unwrap();
+            tick_when_free(&place.for_nest(""));
             assert!(!root.join("ran").exists());
             assert_eq!(
                 read(&place.client_file("status.json")),
-                json!({"last_success": {"at": 5}})
+                json!({"last_success": {"at": 5}, "state": "completed", "message": "Backed up."})
             );
+            // One with no backup yet says so.
+            write(
+                &place.client_file("status.json"),
+                &json!({"state": "failed", "message": SETUP_RESTORE_UNFINISHED}),
+            )
+            .unwrap();
+            tick_when_free(&place.for_nest(""));
+            assert_eq!(read(&place.client_file("status.json")), json!({}));
+            // A backup that failed before the hold still says so once the hold ends.
+            let full = json!({"state": "failed", "message": "The nest is full.", "error_kind": "storage_full", "last_success": {"at": 5}});
+            write(&place.client_file("status.json"), &full).unwrap();
+            write(&place.client_file("restore-original.json"), &json!({})).unwrap();
+            tick_when_free(&place.for_nest(""));
+            assert_eq!(
+                read(&place.client_file("status.json"))["message"],
+                SETUP_RESTORE_UNFINISHED
+            );
+            std::fs::remove_file(place.client_file("restore-original.json")).unwrap();
+            tick_when_free(&place.for_nest(""));
+            assert_eq!(read(&place.client_file("status.json")), full);
         }
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1581,6 +1709,76 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[test]
+    fn a_restore_at_work_says_the_backups_wait_for_it() {
+        let (root, place, invite) = paired_place("restore-holds");
+        let before = json!({"state": "completed", "message": "Backed up. 1.2 GB new.", "last_success": {"at": 5}});
+        write(&place.client_file("status.json"), &before).unwrap();
+        let mark = json!({"state": "running", "at": super::super::now()});
+        write(&place.client_file("restore.json"), &mark).unwrap();
+        tick(&place.for_nest("")).unwrap();
+        let status = read(&place.client_file("status.json"));
+        assert_eq!(status["state"], "waiting_retry");
+        assert_eq!(status["message"], RESTORE_AT_WORK);
+        // The restore done, the card says again what it said before.
+        std::fs::remove_file(place.client_file("restore.json")).unwrap();
+        tick(&place.for_nest("")).unwrap();
+        assert_eq!(read(&place.client_file("status.json")), before);
+        // "Back up now" pressed between the restore's end and the next tick keeps its own
+        // words once that tick comes.
+        write(&place.client_file("restore.json"), &mark).unwrap();
+        tick(&place.for_nest("")).unwrap();
+        std::fs::remove_file(place.client_file("restore.json")).unwrap();
+        let lock = common::lock(&place.client_file("backup.lock")).unwrap();
+        let status = read(&place.client_file("status.json"));
+        let mut backup = Backup::new(&place, invite, json!({}), status, lock);
+        backup.say("failed", "The nest is full.").unwrap();
+        drop(backup);
+        tick(&place.for_nest("")).unwrap();
+        assert_eq!(
+            read(&place.client_file("status.json"))["message"],
+            "The nest is full."
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_restore_started_during_the_wait_holds_the_next_try() {
+        let (root, place, invite) = paired_place("held-retry");
+        let lock = common::lock(&place.client_file("backup.lock")).unwrap();
+        let ended = Ended {
+            kind: Kind::Network,
+            snapshot: String::new(),
+            reason: "no route".into(),
+            unreadable: vec![],
+            unreadable_count: 0,
+            data_added: 0,
+            files_new: 0,
+        };
+        let mark = json!({"state": "running", "at": super::super::now()});
+        write(&place.client_file("restore.json"), &mark).unwrap();
+        // "Back up now" ends the wait at once.
+        write(&place.client_file("run-now"), &json!({})).unwrap();
+        let mut backup = Backup::new(&place, invite, json!({}), json!({}), lock);
+        assert!(!backup.try_again(&ended).unwrap());
+        let status = read(&place.client_file("status.json"));
+        assert_eq!(status["state"], "waiting_retry");
+        assert_eq!(status["message"], RESTORE_AT_WORK);
+        // Setup's restore into the folders' places left unfinished holds the try as well.
+        // Only setup finishes it, so the next tick says it as a failure, which reaches
+        // Needs attention and the phone, not as a wait that ends by itself.
+        std::fs::remove_file(place.client_file("restore.json")).unwrap();
+        write(&place.client_file("restore-original.json"), &json!({})).unwrap();
+        write(&place.client_file("run-now"), &json!({})).unwrap();
+        assert!(!backup.try_again(&ended).unwrap());
+        drop(backup);
+        tick(&place.for_nest("")).unwrap();
+        let status = read(&place.client_file("status.json"));
+        assert_eq!(status["state"], "failed");
+        assert_eq!(status["message"], SETUP_RESTORE_UNFINISHED);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     fn today() -> (String, u32) {
         ("2026-11-30".to_string(), 3 * 60)
     }
@@ -1662,6 +1860,13 @@ mod tests {
         assert!(!backup_at_work(&place));
         let held = common::lock(&place.client_file("backup.lock")).unwrap();
         assert!(backup_at_work(&place));
+        // Only waiting to try again: a restart may cut that wait off.
+        write(
+            &place.client_file("status.json"),
+            &json!({"state": "waiting_retry"}),
+        )
+        .unwrap();
+        assert!(!backup_at_work(&place));
         drop(held);
         assert!(!backup_at_work(&place));
         let _ = std::fs::remove_dir_all(&root);
