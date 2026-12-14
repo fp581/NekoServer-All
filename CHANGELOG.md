@@ -4,6 +4,44 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+### Bug hunt fixes, round 18
+
+#### One rule for what waits for an unfinished job
+- **rc.11's rule "a settings change waits only for an update of an app it writes into" is taken back**: a settings change (the VPN switch, the TMDB key, a family library, a Media folders change, the extra-room switch) waits for any unfinished app update again, and is refused at the button in plain words that name the apps and point to the Updates page.
+- A change refused while another job holds the jobs' lock names that job (a Media folders copy, a drive return or an upgrade) instead of "A drives job".
+
+#### Add apps, control service and dashboard
+- The Add apps box goes away once a later setup run decides the card, and Try again after a setup run takes a fresh "before" for its report.
+- **A media app left off the settings' media.services list shows as "Not added" with Add**, instead of "Not finished" with no reason.
+- A slow systemd no longer makes the outside monitor and phone alert cards say "Not set up" or "Off".
+
+#### Setup, logins, media and the download VPN
+- **The finishing page's "Try this step again" button works again after a refused try**, and a refused retry no longer counts as a try.
+- No Finish step opens for an app that did not answer; the music listener gets its libraries until its login is verified; a changed qBittorrent login is passed on under the jobs' lock.
+
+#### Upgrades
+- **The way back after a failed upgrade no longer stops on a missing Python module** when the older setup has removed the new release's folder.
+- A way back that waits for a restart shows as waiting on the NekoServer tab, not "An upgrade is at work"; setup from your own folder asks before it offers a release that was put back here.
+
+#### Backups
+- **A Nextcloud left stopped by its nightly backup is started again by itself**, and the weekly USB copy goes on when Nextcloud will not start again.
+- The weekly USB copy waits for a drive still spinning up at the start; a paused Nextcloud pass that hangs on the backup drive is ended and Nextcloud started again; the weekly Immich job records why it could not start Immich again.
+
+#### Monthly check and system updates
+- An app's "Last snapshot" counts only monthly snapshots that hold the app and passed their restore test.
+- **The system updates go on when the apps SSD drops out**; apt 3's kept-back and removed lists are read too; apt is never asked to stop while its dpkg is at work.
+- A newer kernel's restart is judged by when it was installed, so a DKMS rebuild no longer asks for a restart; the System tab looks again when a failed boot-files step stops the restart.
+
+#### Family Nest and the Btrfs mirror
+- **A backup runs at once only after setup's own restore**, not after a later restore from another nest.
+- A mirror's finish after a power cut waits for the pool to open before it gives up, and counts its tries, not its starts.
+
+#### Found by running rc.11 on a test machine
+- **The monthly check's restore test passes with Byparr and qBittorrent's music downloads folder**: Byparr is left out of it, and nested mount points are made in its stand-in folders.
+- A failed restore test names the app and Docker's own reason on the Backups page, and a check cut off by a power cut keeps its notes.
+- While a job has stopped the apps, their alerts say they start again by themselves instead of advising Restart, and the family library says Navidrome is not running right now.
+- The Real apps tests now run the monthly check for real.
+
 ## v2.0.0-rc.11
 
 Three more rounds of bug hunting through the code (rounds 15 to 17): about 100 more real problems fixed, each with a test and checked again by a second review, and each round's own changes reviewed for side effects. The rules for what waits while another job is at work or was left unfinished are now one table. Immich, Nextcloud and Navidrome are installed for real on every change, with a backup restored to prove it. No new features.
