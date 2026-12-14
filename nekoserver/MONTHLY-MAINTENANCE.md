@@ -182,3 +182,5 @@ The next monthly update installs it the same safe way as any other update: snaps
 
 **Slow database updates.** A new release of Immich, Nextcloud, Jellyfin or an Arr app (Sonarr, Radarr, Lidarr, Prowlarr) may update its database on its first start, which can take much longer than `health_wait_seconds` on a big library. While such an app is still running (not restarted) and working (writing to its log or using the processor), the update waits for it, up to an hour in all, and the log says so, instead of rolling it back half-way. An app that stopped working, or is still not ready after that hour, is rolled back as before, and the reason says how long it was given.
 
+An app that answers its health address can still be finishing its start (Jellyfin answers its pages with "busy" for a while on a slow server). The check of the connections between the media apps that follows gives each app up to `health_wait_seconds` to answer its pages before it judges them.
+

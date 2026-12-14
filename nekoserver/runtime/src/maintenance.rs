@@ -1786,6 +1786,12 @@ impl Probe<'_> {
     }
 }
 
+/// Seconds an app gets to answer after a maintenance run starts it ("health_wait_seconds").
+pub(crate) fn health_wait(cfg: &Value) -> u64 {
+    cfg["maintenance"]["health_wait_seconds"]
+        .as_u64()
+        .unwrap_or(300)
+}
 fn health(
     file: &Path,
     project: &str,
@@ -2120,9 +2126,7 @@ fn rehearse(
             .unwrap()
             .push(json!({"file":file,"project":project}));
         common::atomic_json(Path::new(*JOURNAL), &journal)?;
-        let wait = cfg["maintenance"]["health_wait_seconds"]
-            .as_u64()
-            .unwrap_or(300);
+        let wait = health_wait(cfg);
         // The snapshot holds the database of Immich and Nextcloud but not their photos or
         // files, so the full app cannot start from it: the restored database is proved.
         let table = database_only_table(name);
@@ -2298,9 +2302,7 @@ fn resume_committed(cfg: &Value, journal: &Value, snapshot: &Path) -> Result<()>
         .keys()
         .cloned()
         .collect();
-    let wait = cfg["maintenance"]["health_wait_seconds"]
-        .as_u64()
-        .unwrap_or(300);
+    let wait = health_wait(cfg);
     open_up(
         &names,
         snapshot,
@@ -2517,9 +2519,7 @@ fn start_old_apps(cfg: &Value, journal: &Value, snapshot: &Path) -> Result<()> {
             &file,
             &format!("neko-{name}"),
             name,
-            cfg["maintenance"]["health_wait_seconds"]
-                .as_u64()
-                .unwrap_or(300),
+            health_wait(cfg),
             false,
             snapshot,
         ) {
@@ -3252,7 +3252,7 @@ fn nextcloud_reached(snapshot: &Path, to: u64) -> Result<()> {
 /// to stop, and those rows are returned; after the update, only those same rows may wait.
 /// An app's update (`only`) is held only to that app's rows and the links to it, never to
 /// another media app's hiccup (Seerr's libraries come from Jellyfin).
-fn media_ready(
+pub(crate) fn media_ready(
     report: &Value,
     waiting: Option<&[String]>,
     only: Option<&str>,
@@ -3343,7 +3343,8 @@ fn integrations(
         &*output,
         "--checking",
     ];
-    let (code, _) = common::command(&args, 900)?;
+    // Time for an hourly check at work, then for apps still starting (media::once_started).
+    let (code, _) = common::command(&args, 900 + health_wait(cfg))?;
     // 2: a row failed, 3: a row needs setup; the report names them either way.
     if ![0, 2, 3].contains(&code) {
         return Err(Error::new(&format!("Live automated media connections are not ready (the media check stopped with code {code})")));
@@ -4458,9 +4459,7 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
         "starting the updated apps"
     });
     // Originals have remained stopped since the consistent backup; no writes are lost.
-    let wait = cfg["maintenance"]["health_wait_seconds"]
-        .as_u64()
-        .unwrap_or(300);
+    let wait = health_wait(cfg);
     let start = |file: &Path, name: &str| live(file, name);
     let check = |file: &Path, name: &str| {
         health(file, &format!("neko-{name}"), name, wait, false, &snapshot)
