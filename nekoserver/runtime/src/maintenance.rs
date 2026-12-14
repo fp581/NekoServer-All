@@ -1992,10 +1992,7 @@ fn nested_mount_points(service: &Value, stage: &Path) -> Result<()> {
             let Ok(within) = Path::new(inner).strip_prefix(target) else {
                 continue;
             };
-            let plain = within
-                .components()
-                .all(|c| matches!(c, Component::Normal(_)));
-            if Path::new(source).starts_with(stage) && plain && !within.as_os_str().is_empty() {
+            if Path::new(source).starts_with(stage) && !within.as_os_str().is_empty() {
                 common::directory(&Path::new(source).join(within), 0o755)?;
             }
         }
@@ -2135,7 +2132,7 @@ fn rehearse(
             &project,
             &[&["up", "-d", "--pull", "never"], only].concat(),
         )
-        .map_err(|_| docker_refused())
+        .map_err(docker_refused)
         .and_then(|_| match table {
             Some(table) => database_probe(&file, &project, name, table, wait, report),
             None => health(&file, &project, name, wait, true, report),
@@ -2149,8 +2146,12 @@ fn rehearse(
 }
 /// Why Docker could not start a restore test's containers: the end of its last line, which
 /// names what failed (its start is the same for every failure, "Error response from daemon:
-/// failed to create task for container..."), so it is the end that is kept.
-fn docker_refused() -> Error {
+/// failed to create task for container..."), so it is the end that is kept. Docker cut off
+/// at its time limit wrote nothing of this run, so its own error stands then.
+fn docker_refused(e: Error) -> Error {
+    if !e.to_string().contains(" exited with ") {
+        return e;
+    }
     let said = common::last_errors();
     let line = said
         .lines()
@@ -5152,7 +5153,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
             });
         }
         // The monthly check installs nothing, so a failure never undid an update.
-        Err(failed_run(with_notes(&failure, &journal), None, unwell).0)
+        Err(failed_run(with_notes(&failure, &journal["notes"]), None, unwell).0)
     });
     // The system's own updates, all within this Linux version (system_update.rs):
     // after the month's snapshot and restore test went well, while the night lasts,
@@ -6217,13 +6218,15 @@ fn night_outcome(done: &[String], failed: &[String]) -> Result<backup::Outcome> 
         (true, false) => Err(Error::new(&failed.join("; "))),
     }
 }
-/// A failed monthly check's reason, followed by what its journal noted it left out (an
-/// app that was down, a USB drive not checked): a failed run's report keeps only its
+/// A failed monthly check's reason, followed by what its journal's `notes` say it left out
+/// (an app that was down, a USB drive not checked): a failed run's report keeps only its
 /// reason, so these would otherwise never reach the dashboard.
-fn with_notes(failure: &Error, journal: &Value) -> Error {
-    let notes = journal["notes"].as_array().into_iter().flatten();
+fn with_notes(failure: &Error, notes: &Value) -> Error {
     Error::new(
         &notes
+            .as_array()
+            .into_iter()
+            .flatten()
             .filter_map(Value::as_str)
             .fold(failure.to_string(), |said, note| format!("{said}; {note}")),
     )
@@ -6279,7 +6282,7 @@ fn finish_report(
         value["last_success"] = json!(now);
     } else {
         let (reason, undone) = failed_run(
-            Error::new(&cut_off_reason(cut_in, undoes)),
+            with_notes(&Error::new(&cut_off_reason(cut_in, undoes)), notes),
             cut_in,
             unwell.map(str::to_string),
         );
@@ -10544,6 +10547,17 @@ pub(crate) mod tests {
         fs::write(&report, r#"{"status":"running"}"#).unwrap();
         finish_report(&report, true, Some("committed"), None, false, &json!([])).unwrap();
         assert_eq!(load(&report).unwrap()["status"], "pass");
+        // Cut off before it passed: a failure, whose reason still says what it left out.
+        fs::write(&report, r#"{"status":"running"}"#).unwrap();
+        assert!(finish_report(&report, false, Some("snapshot"), None, false, &notes).unwrap());
+        let reason = load(&report).unwrap()["reason"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(
+            reason.ends_with("; USB copy not checked: the drive would not mount"),
+            "{reason}"
+        );
         fs::remove_file(&report).unwrap();
         let source = include_str!("maintenance.rs");
         let resume = &source[source.find("    if recover {\n        let report").unwrap()..];
@@ -11343,8 +11357,8 @@ mod vpn_compose {
     fn a_failed_restore_test_says_what_failed_and_what_was_left_out() {
         let docker = "Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: error mounting \"/mnt/m/backups/monthly/1-2/restore-test/data/library/downloads/music\" to rootfs at \"/data/downloads/music\": mkdirat /var/lib/docker/overlay2/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/merged/data/downloads/music: read-only file system: unknown";
         let script = format!("echo '{}' >&2; exit 1", docker.replace('\'', ""));
-        assert_eq!(common::command(&["sh", "-c", &script], 10).unwrap().0, 1);
-        let said = format!("qbittorrent's restore test failed: {}", docker_refused());
+        let refused = docker_refused(super::checked(&["sh", "-c", &script], 10).unwrap_err());
+        let said = format!("qbittorrent's restore test failed: {refused}");
         assert!(
             said.ends_with("/data/downloads/music: read-only file system: unknown)"),
             "{said}"
@@ -11355,8 +11369,9 @@ mod vpn_compose {
             "{} characters",
             said.chars().count()
         );
-        let journal = json!({"notes": ["left out of the monthly snapshot: The app prowlarr is not running as set up"]});
-        let reason = with_notes(&Error::new(&said), &journal).to_string();
+        let notes =
+            json!(["left out of the monthly snapshot: The app prowlarr is not running as set up"]);
+        let reason = with_notes(&Error::new(&said), &notes).to_string();
         assert!(
             reason.starts_with("qbittorrent's restore test failed: Docker could not start it (…")
         );
@@ -11364,6 +11379,9 @@ mod vpn_compose {
             "; left out of the monthly snapshot: The app prowlarr is not running as set up"
         ));
         assert_eq!(with_notes(&Error::new("x"), &Value::Null).to_string(), "x");
+        // Docker stopped at its time limit leaves an earlier command's error output.
+        let timeout = docker_refused(Error::new("Command timeout or oversized output"));
+        assert_eq!(timeout.to_string(), "Command timeout or oversized output");
     }
 
     #[test]
