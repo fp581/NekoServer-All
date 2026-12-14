@@ -1907,6 +1907,7 @@ fn restored_model(original: &Value, stage: &Path, data: &Path, media: &Path) -> 
                 volume["source"] = json!(name);
             }
         }
+        nested_mount_points(v, stage)?;
     }
     let mut volumes = serde_json::Map::new();
     for v in model["services"].as_object().unwrap().values() {
@@ -1973,6 +1974,30 @@ fn restored_bind(volume: &mut Value, stage: &Path, data: &Path, media: &Path) ->
         volume["read_only"] = json!(true);
     }
     volume["source"] = json!(target);
+    Ok(())
+}
+/// The folder of each bind mounted inside another (qBittorrent's music downloads inside
+/// its downloads) made in the outer one's folder in the test copy: Docker cannot make it
+/// there itself when the outer one is an empty stand-in mounted read-only.
+fn nested_mount_points(service: &Value, stage: &Path) -> Result<()> {
+    let binds: Vec<(&str, &str)> = service["volumes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|v| v["type"] == "bind")
+        .filter_map(|v| Some((v["source"].as_str()?, v["target"].as_str()?)))
+        .collect();
+    for (source, target) in &binds {
+        for (_, inner) in &binds {
+            let Ok(within) = Path::new(inner).strip_prefix(target) else {
+                continue;
+            };
+            let plain = within.components().all(|c| matches!(c, Component::Normal(_)));
+            if Path::new(source).starts_with(stage) && plain && !within.as_os_str().is_empty() {
+                common::directory(&Path::new(source).join(within), 0o755)?;
+            }
+        }
+    }
     Ok(())
 }
 /// The Nextcloud test files of this run so far (in the snapshot folder), with `token`
@@ -11257,6 +11282,24 @@ mod vpn_compose {
         m["services"]["vpn"] = renamed;
         m["services"]["qbittorrent"]["network_mode"] = json!("service:vpn");
         assert!(checked(&m, "qbittorrent").is_err());
+    }
+
+    /// qBittorrent's music downloads are bound inside its downloads, which the snapshot
+    /// does not hold: the empty read-only stand-in must already have the inner folder, or
+    /// Docker fails to make it ("read-only file system") and qBittorrent never starts.
+    #[test]
+    fn a_bind_inside_an_empty_stand_in_has_its_folder_made() {
+        let stage = std::env::temp_dir().join(format!("neko-nested-stage-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&stage);
+        let model = json!({"services": {"qbittorrent": {"image": "q", "volumes": [
+            {"type": "bind", "source": "/mnt/m/library/downloads", "target": "/data/downloads"},
+            {"type": "bind", "source": "/srv/n/library/downloads/music", "target": "/data/downloads/music"}]}}});
+        let clone =
+            restored_model(&model, &stage, Path::new("/srv/n"), Path::new("/mnt/m")).unwrap();
+        let outer = &clone["services"]["qbittorrent"]["volumes"][0];
+        assert_eq!(outer["read_only"], json!(true));
+        assert!(stage.join("media/library/downloads/music").is_dir());
+        let _ = fs::remove_dir_all(&stage);
     }
 
     #[test]
