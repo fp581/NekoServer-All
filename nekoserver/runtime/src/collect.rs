@@ -3552,6 +3552,12 @@ fn startup_alerts(out: &mut Alerts, s: &Value) {
         .filter(|a| a["state"] == DOCKER_DOWN)
         .map(|a| text(&a["name"]))
         .collect();
+    // The settings backup stops Samba while it copies Samba's settings, on purpose.
+    let settings_backup = s["backups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|j| j["id"] == "host" && j["status"] == "running");
     for unit in s["startup"].as_array().into_iter().flatten() {
         // Schedules can be off on purpose (the backup cards show those); the
         // services everything else depends on must start with the computer.
@@ -3568,7 +3574,10 @@ fn startup_alerts(out: &mut Alerts, s: &Value) {
                 format!("{} has stopped with an error", text(&unit["name"])),
                 docker_apps.as_deref().unwrap_or(failed_advice(name)),
             );
-        } else if stays_running(name) && unit["active"] == "inactive" {
+        } else if stays_running(name)
+            && unit["active"] == "inactive"
+            && !(settings_backup && ["smb.service", "smbd.service"].contains(&name))
+        {
             // Not failed, yet not running: Docker waiting for a drive that never
             // appeared, or a service someone stopped.
             out.add(
@@ -7729,6 +7738,25 @@ mod user_panel_tests {
         assert!(
             said.contains("Replace the OS") && !said.contains("migrate.py"),
             "{said}"
+        );
+    }
+    /// Samba stopped by the settings backup at work is that backup's plan, not an alert;
+    /// stopped while it is not at work, or failed, it is.
+    #[test]
+    fn samba_stopped_by_the_settings_backup_is_no_alert() {
+        let seen = |active: &str, host: &str| {
+            alerts(&json!({
+                "startup": [{"unit": "smbd.service", "name": "Shared folders (Samba)", "enabled": true, "active": active}],
+                "backups": [{"id": "host", "status": host}]}))
+        };
+        assert_eq!(seen("inactive", "running"), json!([]));
+        assert_eq!(
+            seen("inactive", "pass")[0]["id"],
+            "startup:smbd.service:failed"
+        );
+        assert_eq!(
+            seen("failed", "running")[0]["id"],
+            "startup:smbd.service:failed"
         );
     }
     #[test]
