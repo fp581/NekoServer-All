@@ -1874,7 +1874,7 @@ fn restored_model(original: &Value, stage: &Path, data: &Path, media: &Path) -> 
     without_vpn(&mut model);
     // Byparr keeps nothing, and its own health check opens a page on the internet, which
     // the test's network never reaches: it would stay unhealthy and fail Prowlarr's test.
-    model["services"].as_object_mut().map(|s| s.remove("byparr"));
+    model["services"].as_object_mut().unwrap().remove("byparr");
     for (service, v) in model["services"].as_object_mut().unwrap() {
         let map = v.as_object_mut().unwrap();
         for key in [
@@ -1992,7 +1992,9 @@ fn nested_mount_points(service: &Value, stage: &Path) -> Result<()> {
             let Ok(within) = Path::new(inner).strip_prefix(target) else {
                 continue;
             };
-            let plain = within.components().all(|c| matches!(c, Component::Normal(_)));
+            let plain = within
+                .components()
+                .all(|c| matches!(c, Component::Normal(_)));
             if Path::new(source).starts_with(stage) && plain && !within.as_os_str().is_empty() {
                 common::directory(&Path::new(source).join(within), 0o755)?;
             }
