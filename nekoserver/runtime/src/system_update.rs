@@ -508,6 +508,13 @@ pub fn run(a: &Args) -> Result<()> {
         // A package tool that stops part-way (apt's exit 100) leaves what it installed
         // before: the restart it needs and the apps are still looked at below.
         let (tool_asks_restart, printed, stopped) = install_all(&commands);
+        let installed: Vec<&str> = crate::system_check::upgraded(&printed).collect();
+        if !installed.is_empty() {
+            println!(
+                "System updates: set up or upgraded {}",
+                installed.join(", ")
+            );
+        }
         // As the System tab checks it: Fedora, RHEL and openSUSE keep the old kernels and
         // write no flag file, so a new kernel there is found by comparing kernels or by
         // asking dnf or zypper.

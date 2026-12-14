@@ -1302,8 +1302,14 @@ class UpgradeTests(unittest.TestCase):
         with mock.patch.dict(upgrade.os.environ, {}, clear=False):
             upgrade.os.environ.pop('SUDO_USER', None)
             upgrade.os.environ.pop('PYTHONUNBUFFERED', None)
-            code = upgrade.launch_setup(project, ['--finish'], None, self.dir / 'log', run)
+            old_mask = os.umask(0o022)
+            try:
+                code = upgrade.launch_setup(project, ['--finish'], None, self.dir / 'log', run)
+            finally:
+                os.umask(old_mask)
         self.assertEqual(code, 3)
+        # The log is private from its first line, whatever the umask of whoever started it.
+        self.assertEqual((self.dir / 'log').stat().st_mode & 0o777, 0o600)
         self.assertEqual(seen['argv'], ['bash', str(project / 'install.sh'), '--finish'])
         self.assertEqual(seen['cwd'], project)
         self.assertEqual(seen['timeout'], upgrade.SETUP_LONGEST)

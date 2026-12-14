@@ -748,10 +748,9 @@ pub(crate) fn restart_required(family: &str) -> bool {
     restart_needed(family, &call, &this_pc(&running)).0 == REQUIRED
 }
 
-/// A package an install upgraded, as apt ("Setting up libc6:amd64 (...)") or pacman
-/// ("upgrading glibc...") says it, whose update needs a restart (REBOOT): Debian and Arch
-/// have no check of their own that sees a new glibc or systemd.
-pub(crate) fn restart_package(said: &str) -> Option<&str> {
+/// The packages an install set up or upgraded, as apt ("Setting up libc6:amd64 (...)") or
+/// pacman ("upgrading glibc...") says them.
+pub(crate) fn upgraded(said: &str) -> impl Iterator<Item = &str> {
     said.lines()
         .filter_map(|line| {
             let (_, rest) = line
@@ -760,7 +759,11 @@ pub(crate) fn restart_package(said: &str) -> Option<&str> {
             rest.split([' ', ':']).next()
         })
         .map(|name| name.trim_end_matches('.'))
-        .find(|name| REBOOT.is_match(name))
+}
+/// One of them whose update needs a restart (REBOOT): Debian and Arch have no check of
+/// their own that sees a new glibc or systemd.
+pub(crate) fn restart_package(said: &str) -> Option<&str> {
+    upgraded(said).find(|name| REBOOT.is_match(name))
 }
 
 /// `system-check --config <maintenance settings>`: the System tab's daily look.
@@ -1099,6 +1102,7 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
         let apt =
             "Setting up docker.io (26.1.5) ...\nSetting up libc6:amd64 (2.36-9+deb12u9) ...\n";
         assert_eq!(restart_package(apt), Some("libc6"));
+        assert_eq!(upgraded(apt).collect::<Vec<_>>(), ["docker.io", "libc6"]);
         assert_eq!(restart_package("(2/3) upgrading glibc...\n"), Some("glibc"));
         assert_eq!(
             restart_package("Setting up systemd-dev (252.33-1) ...\n"),
