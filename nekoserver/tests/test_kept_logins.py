@@ -296,6 +296,17 @@ class KeptSettingsTests(unittest.TestCase):
         self.assertIn((account_setup.NAVIDROME_USERS, 'POST'), calls)
         self.assertIn((account_setup.NAVIDROME_USERS + 'u1/library/', 'PUT'), calls)
 
+    def test_a_listener_made_on_a_try_that_failed_gets_its_libraries_on_the_next(self):
+        # Made on a Navidrome with data (allow_create False), then giving it the libraries
+        # failed: on the next try it signs in, and its libraries are given then.
+        entry = {'username': 'listener', 'password': KEPT, 'state': 'planned', 'allow_create': False}
+        signed = {'username': 'listener', 'isAdmin': False, 'token': 't', 'id': 'u1'}
+        client = mock.Mock(call=mock.Mock(return_value=signed))
+        administrator = mock.Mock(call=mock.Mock(side_effect=[[{'id': 1}], None]))
+        with mock.patch.object(account_setup, 'navidrome'):
+            self.assertEqual(account_setup.listener(client, entry, administrator, {}), signed)
+        administrator.call.assert_called_with(account_setup.NAVIDROME_USERS + 'u1/library/', 'PUT', {'libraryIds': [1]})
+
     def test_only_a_container_docker_could_not_show_counts_as_not_running(self):
         """A failed `docker inspect` asked no app; a failed occ in Nextcloud (an unknown
         user, say) is Nextcloud's answer, so it is not taken for an app not running."""

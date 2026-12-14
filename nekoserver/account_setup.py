@@ -289,7 +289,9 @@ def listener(client, entry, administrator, admin_entry):
         and value.get('token')
         and value.get('id')
     )
-    if made or (entry['allow_create'] and entry['state'] != 'verified'):
+    # Its libraries are given until its login is verified, so a try cut off between
+    # making it and giving them (Navidrome busy with its first scan, say) is made good.
+    if made or entry['state'] != 'verified':
         libraries = administrator.call('/api/library/')
         check(isinstance(libraries, list) and bool(libraries))
         identity = urllib.parse.quote(str(value['id']), safe='')
