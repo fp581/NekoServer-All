@@ -3866,13 +3866,13 @@ pub(crate) fn backups_drive(c: &Value) -> String {
 pub fn needs_resume(journal: &Path, report: &Path) -> bool {
     journal.exists() || common::json(report, 64000)["status"] == "running"
 }
-pub fn mark_interrupted(report: &Path) -> Result<()> {
+pub fn mark_interrupted(report: &Path, why: &str) -> Result<()> {
     let mut row = common::json(report, 64000);
     if row["status"] == "running" {
         row["status"] = json!("fail");
         row["finished_at"] = json!(common::now());
         // Said on the dashboard: without it a cut-off run read as a failure with no cause.
-        row["reason"] = json!(INTERRUPTED);
+        row["reason"] = json!(why);
         common::atomic_json(report, &row)?;
     }
     Ok(())
@@ -6170,6 +6170,25 @@ struct CloudPart {
 /// Nextcloud's files and database copy to the USB drive: the files first, with
 /// Nextcloud running, then (weekly) the last pass and the database copy with Nextcloud
 /// paused (paused_cloud), then the newest database copy onto the drive.
+/// The longest the last pass over Nextcloud's files may take with Nextcloud paused. A
+/// drive or a NAS folder (mounted "hard") that stops answering would otherwise keep
+/// Nextcloud stopped and the backups' shared lock held until the PC restarts.
+const PAUSED_PASS_LIMIT: Duration = Duration::from_secs(3600);
+const PASS_HUNG: &str = "The last pass over Nextcloud's files, made with Nextcloud paused, did not end within an hour: the USB drive or the NAS folder stopped answering. Nextcloud was started again and this week's copy ended there; check the drive or the NAS, and the copy runs again next week";
+/// Runs `overrun` on a thread of its own if the returned guard is still held after
+/// `limit`, for a step that may wait for ever.
+fn unless_done_within(
+    limit: Duration,
+    overrun: impl FnOnce() + Send + 'static,
+) -> std::sync::mpsc::Sender<()> {
+    let (done, wait) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        if wait.recv_timeout(limit) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            overrun();
+        }
+    });
+    done
+}
 fn cloud_to_usb(run: &UsbRun, cloud: &Path) -> Result<CloudPart> {
     if !cloud.is_dir() {
         println!("Nextcloud: {CLOUD_MISSING}; this backup is incomplete");
@@ -6194,6 +6213,14 @@ fn cloud_to_usb(run: &UsbRun, cloud: &Path) -> Result<CloudPart> {
             || pause_lock(cfg, data, media),
             || nextcloud_dump(cfg, data, media).map(drop),
             || {
+                let (report, hung) = (run.data.join("reports/jobs/external.json"), PASS_HUNG);
+                let _watch = unless_done_within(PAUSED_PASS_LIMIT, move || {
+                    println!("Nextcloud: {hung}");
+                    let _ = mark_interrupted(&report, hung);
+                    let _ = resume_in_docker(&NEXTCLOUD);
+                    // Ending the run ends its wait on the drive, and its locks go with it.
+                    std::process::exit(1);
+                });
                 run.still()?;
                 copy()
             },
@@ -6760,13 +6787,13 @@ mod tests {
             r#"{"job":"applications","status":"running","started_at":1}"#,
         )
         .unwrap();
-        mark_interrupted(&report).unwrap();
+        mark_interrupted(&report, INTERRUPTED).unwrap();
         let row: Value = serde_json::from_str(&fs::read_to_string(&report).unwrap()).unwrap();
         assert_eq!(row["status"], "fail");
         assert_eq!(row["reason"], INTERRUPTED);
         // A finished report is left as it is.
         fs::write(&report, r#"{"job":"applications","status":"pass"}"#).unwrap();
-        mark_interrupted(&report).unwrap();
+        mark_interrupted(&report, INTERRUPTED).unwrap();
         assert!(fs::read_to_string(&report).unwrap().contains("\"pass\""));
         let _ = fs::remove_dir_all(dir);
     }
@@ -10472,6 +10499,30 @@ mod tests {
         );
         assert!(!journal.exists());
         let _ = fs::remove_dir_all(root);
+    }
+    /// The paused pass's watch acts only on a pass still going at its limit, and the
+    /// weekly copy watches that pass (a NAS folder that stops answering).
+    #[test]
+    fn a_paused_pass_that_never_ends_is_ended_at_its_limit() {
+        let watch = |held: bool| {
+            let (said, heard) = std::sync::mpsc::channel();
+            let guard = unless_done_within(Duration::from_millis(50), move || {
+                said.send(()).unwrap();
+            });
+            if !held {
+                drop(guard);
+                return heard.recv_timeout(Duration::from_millis(300)).is_ok();
+            }
+            heard.recv_timeout(Duration::from_secs(20)).is_ok()
+        };
+        assert!(watch(true));
+        assert!(!watch(false));
+        let source = include_str!("backup.rs");
+        let copy = &source[source.find("fn cloud_to_usb(").unwrap()..];
+        let watched = copy.find("unless_done_within(PAUSED_PASS_LIMIT").unwrap();
+        assert!(copy.find("paused_cloud(").unwrap() < watched);
+        assert!(watched < copy.find("run.still()?;\n                copy()").unwrap());
+        assert!(PASS_HUNG.len() <= 300);
     }
     #[test]
     fn nextcloud_is_started_again_whatever_the_paused_pass_meets() {

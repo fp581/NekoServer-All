@@ -218,7 +218,7 @@ pub fn resume_command(a: &Args) -> Result<()> {
     let cloud = backup::resume_cloud_held(&job.cfg);
     let apps = resume();
     common::first_error(apps, cloud)?;
-    backup::mark_interrupted(&report)
+    backup::mark_interrupted(&report, backup::INTERRUPTED)
 }
 /// Picture caches the apps fill again by themselves (Jellyfin's resized pictures, the
 /// covers Sonarr, Radarr and Lidarr download). A big library has hundreds of thousands
