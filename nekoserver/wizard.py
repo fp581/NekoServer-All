@@ -1482,11 +1482,11 @@ def retry_unfinished(execute, args, code, default_state, asked=None, output=prin
             break
         name = names[int(answer) - 1]
         # That step and the steps that waited for it; the run's code only says how those went.
-        ran = retried(execute, args, name, output)
-        if ran is None:
+        result = retried(execute, args, name, output)
+        if result is None:
             continue  # refused before it ran: not a try, and the list comes again
         tried[name] = tried.get(name, 0) + 1
-        code = ran or 1
+        code = result or 1
         if tried[name] >= most:
             say_if_tried_out(name, read_json(state_file(read_json(args.config), default_state)), most, output)
     return code
