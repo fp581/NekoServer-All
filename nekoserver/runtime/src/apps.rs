@@ -171,26 +171,18 @@ pub fn unfinished_job(journals: &[&Path]) -> Option<String> {
         .zip(&WHAT[WHAT.len() - journals.len()..])
         .find(|(p, _)| p.exists())?;
     // An app update names the apps it stopped and snapshotted ("models").
-    let updated: Vec<&str> = if *job == WHAT[0].0 {
+    let mut job = job.to_string();
+    if job == WHAT[0].0 {
         let journal = common::json(path, 2_000_000);
-        journal["models"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .map(|(app, _)| app_name(app))
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let job = if updated.is_empty() {
-        job.to_string()
-    } else {
-        job.replacen(
-            "An app update",
-            &format!("An app update of {}", updated.join(", ")),
-            1,
-        )
-    };
+        if let Some(apps) = journal["models"].as_object().filter(|m| !m.is_empty()) {
+            let apps: Vec<&str> = apps.keys().map(|app| app_name(app)).collect();
+            job = job.replacen(
+                "An app update",
+                &format!("An app update of {}", apps.join(", ")),
+                1,
+            );
+        }
+    }
     Some(format!("{job} is at work or waiting to be finished; {how}"))
 }
 /// A kind of change that may have to wait for another job (see `waits_for`).

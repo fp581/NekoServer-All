@@ -1382,7 +1382,9 @@ class DriveFolderTests(unittest.TestCase):
                 mock.patch.object(storage_jobs, 'STATE', Path(tmp) / 'none'),
                 mock.patch.object(migrate, 'unfinished_job', UNFINISHED_JOB),
             ):
-                answer = self.pc.ask(change='add', kind='movies', path=str(self.pc.films), how='in_place', downloads=True)
+                answer = self.pc.ask(
+                    change='add', kind='movies', path=str(self.pc.films), how='in_place', downloads=True
+                )
                 request = self.pc.control / 'overflow-request.json'
                 request.write_text(json.dumps({'change': 'target', 'id': 'fedcba9876543210', 'kind': 'movies',
                                                'target': 'movies', 'full': True}))  # fmt: skip

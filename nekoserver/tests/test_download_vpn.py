@@ -860,7 +860,6 @@ class ApplyTests(unittest.TestCase):
             self.assertIn('Nothing was changed yet: setup (an app being added', self.written()['message'])
             self.assertNotIn('Backups page', self.written()['message'])
 
-
     def test_an_app_update_left_unfinished_once_the_lock_is_held_is_said_in_plain_words(self):
         """An app update can start, and fail, while the switch waits for the shared lock. The
         card then names it in the words the dashboard's switch uses, never the lock's advice
