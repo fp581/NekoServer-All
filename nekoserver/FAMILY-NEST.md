@@ -135,7 +135,10 @@ backups to any nest failed, or have not worked for 3 days.
 
 **Stop backing up to <their name>** ends the backups to a nest added later; your backups
 there stay until its owner removes your slot. The first nest is changed by pairing with
-another invite, as before.
+another invite, as before. The backups at the old nest are not deleted: they stay there
+until its owner removes your slot, and your old Recovery Kit opens only them. Save the
+**Recovery Kit** again after the new pairing: it is the only one that opens the backups at
+the new nest.
 
 ## Share your library
 
@@ -276,6 +279,9 @@ On the nest, under the slot, open **Change size or remove**:
 - **Remove the slot**: type the slot's name and press **Remove the slot**. Its login
   stops working at once, and the slot with every backup in it is deleted for good. It is
   refused while a backup or the daily tidy-up is at work; try again a few minutes later.
+  The slot is that family's **off-site copy**, the one that survives a fire or theft at
+  their home. **Tell them before you remove it**: NekoServer tells them only when their
+  next backup fails, and until they pair with another nest they have no copy away from home.
 - A slot on a Btrfs media drive made by an older NekoServer says so on its card: its room
   is copy-on-write, so its backups can fail once other files fill the drive. Make a new
   slot for that family member, send them its invite, and remove the old slot once their
