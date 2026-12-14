@@ -238,7 +238,7 @@ def finish_monthly_update(tag, work, log_file, get=fetch, run=subprocess.run, ma
     except DOWNLOAD_ERRORS as exc:
         return None, download_words(exc, tag, work)
     env = {**os.environ, 'NEKOSERVER_KEEP_SYSTEM': '1'}
-    with open(log_file, 'ab') as log:
+    with open(os.open(log_file, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), 'ab') as log:
         code = run(
             ['bash', str(project / 'install.sh'), '--finish-update'],
             cwd=project,
@@ -376,7 +376,7 @@ def launch_setup(project, arguments, account, log_file, run=subprocess.run, env=
     env = {**os.environ, 'NEKOSERVER_KEEP_SYSTEM': '1', LOCK_WAIT: str(SETUP_LOCK_WAIT), **(env or {})}
     if account:
         env['SUDO_USER'] = account
-    with open(log_file, 'ab') as log:
+    with open(os.open(log_file, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), 'ab') as log:
         return run(
             ['bash', str(Path(project) / 'install.sh'), *arguments],
             cwd=project,

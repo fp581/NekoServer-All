@@ -170,17 +170,19 @@ pub fn unfinished_job(journals: &[&Path]) -> Option<String> {
         .iter()
         .zip(&WHAT[WHAT.len() - journals.len()..])
         .find(|(p, _)| p.exists())?;
-    // An app update names the apps it stopped and snapshotted ("models").
-    let mut job = job.to_string();
+    // An app update names the apps it stopped and snapshotted ("models"); the monthly
+    // check (its journal's kind "audit") changes no version, so it is said as itself.
+    let (mut job, mut how) = (job.to_string(), *how);
     if job == WHAT[0].0 {
         let journal = common::json(path, 2_000_000);
+        let mut named = "An app update";
+        if journal["kind"] == "audit" {
+            named = "The monthly check";
+            (job, how) = (named.to_string(), ON_ITS_OWN);
+        }
         if let Some(apps) = journal["models"].as_object().filter(|m| !m.is_empty()) {
             let apps: Vec<&str> = apps.keys().map(|app| app_name(app)).collect();
-            job = job.replacen(
-                "An app update",
-                &format!("An app update of {}", apps.join(", ")),
-                1,
-            );
+            job = job.replacen(named, &format!("{named} of {}", apps.join(", ")), 1);
         }
     }
     Some(format!("{job} is at work or waiting to be finished; {how}"))
@@ -972,6 +974,12 @@ mod tests {
         assert!(said().starts_with("An app update of Immich, Jellyfin (the update night"));
         assert!(said().contains("undoes it if it failed, on its own and tries again every hour"));
         assert!(said().contains("Updates page"));
+        // The monthly check is said as itself: it updates nothing, so nothing is undone.
+        fs::write(&files[0], r#"{"kind":"audit","models":{"jellyfin":{}}}"#).unwrap();
+        assert_eq!(
+            said(),
+            "The monthly check of Jellyfin is at work or waiting to be finished; NekoServer finishes it on its own"
+        );
         let _ = fs::remove_dir_all(root);
         // The same records the jobs themselves write.
         assert_eq!(

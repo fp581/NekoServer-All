@@ -2301,8 +2301,13 @@ fn partial_reason(missing: &Value) -> String {
     }
     parts.join(". ")
 }
-/// `text` with its first letter in capitals ("" stays "").
+/// `text` with its first letter in capitals ("" stays ""), or led by an app's id with the
+/// app's name instead ("qbittorrent" is "qBittorrent", never "Qbittorrent").
 fn capitalised(text: &str) -> String {
+    let first = text.split([' ', ':']).next().unwrap_or_default();
+    if shown_app(first) != first {
+        return format!("{}{}", shown_app(first), &text[first.len()..]);
+    }
     let mut letters = text.chars();
     letters
         .next()
@@ -7898,6 +7903,13 @@ mod user_panel_tests {
             "The update was undone: your apps are back on their previous version and work as before. It is tried again next week. Why: Failed while starting the updated apps: prowlarr 3.1.0.5799-ls170: prowlarr was not ready after 5 minutes (Missing healthy services)."
         );
         assert_eq!(job_status(&saved, undone("updates", &saved)), "partial");
+        // A reason led by an app's id names the app as the page does.
+        let qbit = json!({"reason": "qbittorrent 5.1.4-r0-ls400: refused; undone"});
+        assert!(
+            undone_reason(&qbit).ends_with(" Why: qBittorrent 5.1.4-r0-ls400: refused; undone."),
+            "{}",
+            undone_reason(&qbit)
+        );
         let shown = alerts(
             &json!({"backups": [{"id": "updates", "name": "Weekly app updates",
             "status": "partial", "rolled_back": true, "reason": undone_reason(&saved)}]}),

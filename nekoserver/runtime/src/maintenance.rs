@@ -1605,21 +1605,24 @@ fn keep_waiting(
         && elapsed < MIGRATION_WAIT.max(wait)
         && working()
 }
+/// The app's main container (its id) and Docker's state of it, when it has one.
+fn container_state(file: &Path, project: &str, service: &str) -> Option<(String, Value)> {
+    let id = compose(file, project, &["ps", "-q", service])
+        .ok()?
+        .split_whitespace()
+        .next()?
+        .to_string();
+    let state = docker(&["inspect", &id])
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())?[0]["State"]
+        .clone();
+    Some((id, state))
+}
 /// The app's main container is running, has not restarted since the health check began
 /// (`seen`: its first start time and restart count), and shows work: something written
 /// to its log, or processor use, in the last two minutes.
 fn still_working(file: &Path, project: &str, service: &str, seen: &mut Option<Value>) -> bool {
-    let Some(id) = compose(file, project, &["ps", "-q", service])
-        .ok()
-        .and_then(|ids| ids.split_whitespace().next().map(str::to_string))
-    else {
-        return false;
-    };
-    let Some(state) = docker(&["inspect", &id])
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .map(|v| v[0]["State"].clone())
-    else {
+    let Some((id, state)) = container_state(file, project, service) else {
         return false;
     };
     let run = json!([state["StartedAt"], state["RestartCount"]]);
@@ -1827,7 +1830,11 @@ fn health(
                 still_working(file, project, service, &mut seen)
             });
             if !working {
-                return Err(not_ready(name, elapsed, &e));
+                // More time helps only a container that runs and never restarted.
+                let steady = container_state(file, project, service).is_some_and(|(_, s)| {
+                    s["Running"] == true && s["Restarting"] != true && s["RestartCount"] == 0
+                });
+                return Err(not_ready(name, elapsed, &e, steady));
             }
             if !said {
                 println!("Monthly update: {name} is still starting after {} and keeps working (a new release may be updating its database); waiting for it up to {} in all", common::plural(wait / 60, "minute", "minutes"), common::plural(MIGRATION_WAIT.max(wait) / 60, "minute", "minutes"));
@@ -1854,12 +1861,15 @@ fn app_service(name: &str) -> &str {
         name
     }
 }
-/// An app that was not ready in time, with how to give it longer.
-fn not_ready(name: &str, elapsed: u64, e: &Error) -> Error {
-    Error::new(&format!(
-        "{name} was not ready after {} ({e}). If it was still updating its database, raise \"health_wait_seconds\" under \"maintenance\" (up to 1800) and run  sudo bash install.sh  again; the next monthly update then waits longer",
-        common::plural(elapsed / 60, "minute", "minutes")
-    ))
+/// An app that was not ready in time: with how to give it longer when its container ran
+/// all along (`steady`), else that it stopped or kept restarting.
+fn not_ready(name: &str, elapsed: u64, e: &Error, steady: bool) -> Error {
+    let after = common::plural(elapsed / 60, "minute", "minutes");
+    Error::new(&if steady {
+        format!("{name} was not ready after {after} ({e}). If it was still updating its database, raise \"health_wait_seconds\" under \"maintenance\" (up to 1800) and run  sudo bash install.sh  again; the next monthly update then waits longer")
+    } else {
+        format!("{name} was not ready after {after} ({e}): its container stopped or kept restarting, so this version does not start on this server")
+    })
 }
 fn restored_model(original: &Value, stage: &Path, data: &Path, media: &Path) -> Result<Value> {
     let mut model = original.clone();
@@ -3287,11 +3297,15 @@ pub(crate) fn media_ready(
             if only.is_some_and(|app| !counts_for_update(report, key, app, &mut person)) {
                 continue;
             }
+            // An app's own row and its readiness row share its name: said once.
             let said = format!("{key}: {result}");
-            match waiting {
-                None if group != "services" && result == "needs_setup" => person.push(said),
-                Some(before) if before.contains(&said) => person.push(said),
-                _ => blocking.push(said),
+            let list = match waiting {
+                None if group != "services" && result == "needs_setup" => &mut person,
+                Some(before) if before.contains(&said) => &mut person,
+                _ => &mut blocking,
+            };
+            if !list.contains(&said) {
+                list.push(said);
             }
         }
     }
@@ -5896,9 +5910,14 @@ pub fn update_apps(a: &Args) -> Result<()> {
             only.as_ref().map(|(app, sig)| (app.as_str(), sig.as_str())),
         )
     });
-    if result.is_err() && undone.get() {
-        let _ = backup::note_failed_report(&cfgpath, &data, "updates", "rolled_back", json!(true));
-    }
+    // An update undone as designed ends well for systemd: its report says it was undone
+    // and the apps work, and its service (Update now's too) is not left as failed.
+    let result = match result {
+        Err(_) if undone.get() => {
+            backup::note_failed_report(&cfgpath, &data, "updates", "rolled_back", json!(true))
+        }
+        other => other,
+    };
     // NekoServer's own new release, once it has waited the settle days: started after
     // the apps' night, also when an app's update failed (that app is tried again next
     // week, and the release does not depend on it), and before this run lets go of its
@@ -9181,6 +9200,10 @@ pub(crate) mod tests {
         let service =
             json!({"services":{"seerr":{"result":"needs_setup"}},"integrations":{},"readiness":{}});
         assert!(media_ready(&service, None, None).is_err());
+        // An app's service row and readiness row share its name: it is said once.
+        let both = json!({"services":{"lidarr":{"result":"fail"}},"integrations":{},"readiness":{"lidarr":{"result":"fail"}}});
+        let said = media_ready(&both, None, None).unwrap_err().to_string();
+        assert_eq!(said.matches("lidarr: fail").count(), 1, "{said}");
         assert!(media_ready(
             &json!({"services":{},"integrations":{},"readiness":{}}),
             None,
@@ -10534,6 +10557,8 @@ pub(crate) mod tests {
         }
         let source = include_str!("maintenance.rs");
         assert!(source.contains("note_failed_report(&cfgpath, &data, \"updates\", \"rolled_back\""));
+        // Its service ends well, so it is not left among systemd's failed ones.
+        assert!(source.contains("Err(_) if undone.get() => {"));
     }
     #[test]
     fn a_chosen_version_refused_before_any_change_stays_chosen() {
@@ -11171,14 +11196,19 @@ mod split_helpers {
     fn an_app_not_ready_in_time_is_told_how_to_wait_longer() {
         assert_eq!(app_service("immich"), "immich-server");
         assert_eq!(app_service("jellyfin"), "jellyfin");
-        let said = not_ready("jellyfin", 125, &Error::new("refused")).to_string();
+        let said = not_ready("jellyfin", 125, &Error::new("refused"), true).to_string();
         assert_eq!(
             said,
             "jellyfin was not ready after 2 minutes (refused). If it was still updating its database, raise \"health_wait_seconds\" under \"maintenance\" (up to 1800) and run  sudo bash install.sh  again; the next monthly update then waits longer"
         );
-        assert!(not_ready("navidrome", 60, &Error::new("x"))
+        assert!(not_ready("navidrome", 60, &Error::new("x"), true)
             .to_string()
             .starts_with("navidrome was not ready after 1 minute (x)."));
+        // A container that stopped or kept restarting gets no advice to wait longer.
+        assert_eq!(
+            not_ready("qbittorrent", 300, &Error::new("refused"), false).to_string(),
+            "qbittorrent was not ready after 5 minutes (refused): its container stopped or kept restarting, so this version does not start on this server"
+        );
     }
 }
 #[cfg(test)]

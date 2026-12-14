@@ -464,6 +464,7 @@ class InstallScriptTests(unittest.TestCase):
         self.assertIn(
             "package source 'http://example.invalid/debian trixie Release' failed", result.stderr.splitlines()[-1]
         )
+        self.assertIn('turn it off (its line under /etc/apt/sources.list.d/)', result.stderr)
 
     def test_one_broken_extra_apt_source_is_left_out(self):
         # An old PPA with nothing for this Ubuntu, or an expired key: apt refreshed the
@@ -491,6 +492,8 @@ class InstallScriptTests(unittest.TestCase):
         result, log = self.run_script(self.root, replace=[('sleep 20', 'sleep 0')])
         self.assertEqual(result.returncode, 1)
         self.assertIn("package source 'copr:gone' failed", result.stderr.splitlines()[-1])
+        # It says how to turn the source off.
+        self.assertIn('turn it off (enabled=0 in its file under /etc/yum.repos.d/)', result.stderr)
         self.assertNotIn('START', log)
 
     def test_the_runtime_is_built_on_this_pc_when_the_release_has_none(self):

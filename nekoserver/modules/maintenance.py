@@ -251,8 +251,10 @@ def definitions(config, binary, guard):
         # readable to the package tools run by a person; its own answer is written private.
         # It needs only the SSD it writes to: it looks also when Docker cannot start after
         # the night's updates or the media drive is away, when the System tab is read most.
+        # It waits for the network, as the look a start catches up on runs at once.
         'nekoserver-system-check.service': '[Unit]\nDescription=NekoServer daily look at the system updates waiting\n'
         + f'RequiresMountsFor={config["data_mount"]}\n'
+        + 'After=network-online.target\nWants=network-online.target\n'
         + ONESHOT_HALF_HOUR.replace('UMask=0077', 'UMask=0022')
         # zypper waits up to 5 minutes for PackageKit or YaST, within the 10 minutes each of
         # its queries may take (system_check.rs QUERY_TIMEOUT).

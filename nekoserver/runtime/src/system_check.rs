@@ -411,15 +411,16 @@ fn mark_security(family: &str, found: &mut [Value], call: Call) -> Option<String
 }
 
 /// A system's own restart check: the command, its exit codes for "a restart is needed"
-/// and "it is not", whether a "needed" must come with its verdict printed, and the
-/// package it comes with when that is not the package manager's own. Any other answer
-/// (the tool missing, an error) is no answer, never "not needed".
+/// and "it is not", whether a "needed" must come with its verdict printed, and, when it
+/// is not the package manager's own, the exit code the package manager gives without it
+/// and the package it comes with. Any other answer (the tool missing, an error) is no
+/// answer, never "not needed".
 struct RestartCheck {
     argv: &'static [&'static str],
     yes: i32,
     no: i32,
     printed: bool,
-    package: Option<&'static str>,
+    package: Option<(i32, &'static str)>,
 }
 
 impl RestartCheck {
@@ -437,7 +438,8 @@ impl RestartCheck {
 /// The restart check by family. `dnf needs-restarting` comes with dnf5-plugins on Fedora
 /// 41 and newer (dnf5) and with dnf-plugins-core on RHEL (dnf4). Without it dnf5 exits
 /// with 2 and dnf4 with 1, each saying so on its error output only: so a 1 means "needed"
-/// only with the verdict printed.
+/// only with the verdict printed. dnf5 also exits with 1 when it cannot answer (no
+/// network yet, a broken repository), which says nothing of the plugin.
 fn restart_check(family: &str) -> Option<RestartCheck> {
     match family {
         "fedora" | "rhel" | "centos" => Some(RestartCheck {
@@ -446,9 +448,9 @@ fn restart_check(family: &str) -> Option<RestartCheck> {
             no: 0,
             printed: true,
             package: Some(if family == "fedora" {
-                "dnf5-plugins"
+                (2, "dnf5-plugins")
             } else {
-                "dnf-plugins-core"
+                (1, "dnf-plugins-core")
             }),
         }),
         "suse" => Some(RestartCheck {
@@ -478,7 +480,8 @@ fn asked_restart(check: &RestartCheck, call: Call) -> std::result::Result<bool, 
     } else {
         let from = check
             .package
-            .map(|package| format!(": it comes with {package}"))
+            .filter(|(without, _)| *without == code)
+            .map(|(_, package)| format!(": it comes with {package}"))
             .unwrap_or_default();
         Err(format!(
             "{} did not answer (exit code {code}){from}",
@@ -745,10 +748,9 @@ pub(crate) fn restart_required(family: &str) -> bool {
     restart_needed(family, &call, &this_pc(&running)).0 == REQUIRED
 }
 
-/// A package an install upgraded, as apt ("Setting up libc6:amd64 (...)") or pacman
-/// ("upgrading glibc...") says it, whose update needs a restart (REBOOT): Debian and Arch
-/// have no check of their own that sees a new glibc or systemd.
-pub(crate) fn restart_package(said: &str) -> Option<&str> {
+/// The packages an install set up or upgraded, as apt ("Setting up libc6:amd64 (...)") or
+/// pacman ("upgrading glibc...") says them.
+pub(crate) fn upgraded(said: &str) -> impl Iterator<Item = &str> {
     said.lines()
         .filter_map(|line| {
             let (_, rest) = line
@@ -757,7 +759,11 @@ pub(crate) fn restart_package(said: &str) -> Option<&str> {
             rest.split([' ', ':']).next()
         })
         .map(|name| name.trim_end_matches('.'))
-        .find(|name| REBOOT.is_match(name))
+}
+/// One of them whose update needs a restart (REBOOT): Debian and Arch have no check of
+/// their own that sees a new glibc or systemd.
+pub(crate) fn restart_package(said: &str) -> Option<&str> {
+    upgraded(said).find(|name| REBOOT.is_match(name))
 }
 
 /// `system-check --config <maintenance settings>`: the System tab's daily look.
@@ -1096,6 +1102,7 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
         let apt =
             "Setting up docker.io (26.1.5) ...\nSetting up libc6:amd64 (2.36-9+deb12u9) ...\n";
         assert_eq!(restart_package(apt), Some("libc6"));
+        assert_eq!(upgraded(apt).collect::<Vec<_>>(), ["docker.io", "libc6"]);
         assert_eq!(restart_package("(2/3) upgrading glibc...\n"), Some("glibc"));
         assert_eq!(
             restart_package("Setting up systemd-dev (252.33-1) ...\n"),
@@ -1348,6 +1355,12 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
         assert_eq!(state, NOT_REQUIRED);
         assert!(
             why[1].ends_with("it comes with dnf-plugins-core"),
+            "{why:?}"
+        );
+        // dnf5 that cannot answer yet (no network after a start) has its plugin: no hint.
+        let (_, why) = restart_needed("fedora", &answer(1, ""), &at("6.17.8-300.fc45.x86_64"));
+        assert_eq!(
+            why[1], "dnf needs-restarting did not answer (exit code 1)",
             "{why:?}"
         );
         let _ = std::fs::remove_dir_all(dir);
