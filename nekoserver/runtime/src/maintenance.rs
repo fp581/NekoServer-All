@@ -2126,23 +2126,44 @@ fn rehearse(
         let wait = cfg["maintenance"]["health_wait_seconds"]
             .as_u64()
             .unwrap_or(300);
-        let result = if let Some(table) = database_only_table(name) {
-            // The snapshot holds this app's database but not its photos/files, so the
-            // full app cannot start from it. Prove the restored database instead.
-            compose(
-                &file,
-                &project,
-                &["up", "-d", "--pull", "never", "database"],
-            )
-            .and_then(|_| database_probe(&file, &project, name, table, wait, report))
-        } else {
-            compose(&file, &project, &["up", "-d", "--pull", "never"])
-                .and_then(|_| health(&file, &project, name, wait, true, report))
-        };
+        // The snapshot holds the database of Immich and Nextcloud but not their photos or
+        // files, so the full app cannot start from it: the restored database is proved.
+        let table = database_only_table(name);
+        let only: &[&str] = if table.is_some() { &["database"] } else { &[] };
+        let result = compose(
+            &file,
+            &project,
+            &[&["up", "-d", "--pull", "never"], only].concat(),
+        )
+        .map_err(|_| docker_refused())
+        .and_then(|_| match table {
+            Some(table) => database_probe(&file, &project, name, table, wait, report),
+            None => health(&file, &project, name, wait, true, report),
+        });
         let down = compose(&file, &project, &["down", "--volumes", "--remove-orphans"]);
-        result.and(down)?;
+        result
+            .and(down)
+            .map_err(|e| Error::new(&format!("{name}'s restore test failed: {e}")))?;
     }
     Ok(())
+}
+/// Why Docker could not start a restore test's containers: the end of its last line, which
+/// names what failed (its start is the same for every failure, "Error response from daemon:
+/// failed to create task for container..."), so it is the end that is kept.
+fn docker_refused() -> Error {
+    let said = common::last_errors();
+    let line = said
+        .lines()
+        .map(str::trim)
+        .rfind(|l| !l.is_empty())
+        .unwrap_or("");
+    let cut = line.chars().count().saturating_sub(160);
+    let end: String = line.chars().skip(cut).collect();
+    let mark = if cut > 0 { "…" } else { "" };
+    Error::new(&format!(
+        "Docker could not start it ({mark}{})",
+        common::sanitize(&end)
+    ))
 }
 /// What a restore test cut off part-way left behind (a power cut, a restart): its test
 /// containers and its unpacked copy of the app data under the snapshot, which would
@@ -5131,7 +5152,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
             });
         }
         // The monthly check installs nothing, so a failure never undid an update.
-        Err(failed_run(failure, None, unwell).0)
+        Err(failed_run(with_notes(&failure, &journal), None, unwell).0)
     });
     // The system's own updates, all within this Linux version (system_update.rs):
     // after the month's snapshot and restore test went well, while the night lasts,
@@ -6195,6 +6216,17 @@ fn night_outcome(done: &[String], failed: &[String]) -> Result<backup::Outcome> 
         }),
         (true, false) => Err(Error::new(&failed.join("; "))),
     }
+}
+/// A failed monthly check's reason, followed by what its journal noted it left out (an
+/// app that was down, a USB drive not checked): a failed run's report keeps only its
+/// reason, so these would otherwise never reach the dashboard.
+fn with_notes(failure: &Error, journal: &Value) -> Error {
+    let notes = journal["notes"].as_array().into_iter().flatten();
+    Error::new(
+        &notes
+            .filter_map(Value::as_str)
+            .fold(failure.to_string(), |said, note| format!("{said}; {note}")),
+    )
 }
 /// A run's report that still says "running" after it was cut off (a power cut, say),
 /// once the resume service has finished it: a success when the update had been
@@ -11302,6 +11334,36 @@ mod vpn_compose {
         assert_eq!(outer["read_only"], json!(true));
         assert!(stage.join("media/library/downloads/music").is_dir());
         let _ = fs::remove_dir_all(&stage);
+    }
+
+    /// A restore test Docker cannot start says what failed, from the end of Docker's
+    /// long line, and a failed run keeps what it left out of the snapshot: seen on the
+    /// test VM as a reason cut off before it named the app or the folder.
+    #[test]
+    fn a_failed_restore_test_says_what_failed_and_what_was_left_out() {
+        let docker = "Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: error mounting \"/mnt/m/backups/monthly/1-2/restore-test/data/library/downloads/music\" to rootfs at \"/data/downloads/music\": mkdirat /var/lib/docker/overlay2/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/merged/data/downloads/music: read-only file system: unknown";
+        let script = format!("echo '{}' >&2; exit 1", docker.replace('\'', ""));
+        assert_eq!(common::command(&["sh", "-c", &script], 10).unwrap().0, 1);
+        let said = format!("qbittorrent's restore test failed: {}", docker_refused());
+        assert!(
+            said.ends_with("/data/downloads/music: read-only file system: unknown)"),
+            "{said}"
+        );
+        assert_eq!(
+            common::sanitize(&said),
+            said,
+            "{} characters",
+            said.chars().count()
+        );
+        let journal = json!({"notes": ["left out of the monthly snapshot: The app prowlarr is not running as set up"]});
+        let reason = with_notes(&Error::new(&said), &journal).to_string();
+        assert!(
+            reason.starts_with("qbittorrent's restore test failed: Docker could not start it (…")
+        );
+        assert!(reason.ends_with(
+            "; left out of the monthly snapshot: The app prowlarr is not running as set up"
+        ));
+        assert_eq!(with_notes(&Error::new("x"), &Value::Null).to_string(), "x");
     }
 
     #[test]
