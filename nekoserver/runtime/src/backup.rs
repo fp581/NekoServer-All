@@ -5871,6 +5871,10 @@ impl UsbRun {
     /// system's) and of the filesystem saved.
     fn own_disk_of_the_saved_type(&self) -> Result<()> {
         let device = Path::new("/dev/disk/by-uuid").join(&self.uuid);
+        // A week caught up at the start of the computer waits for a drive still spinning up.
+        while !device.exists() && may_come_up(&self.dest, crate::collect::uptime()) {
+            std::thread::sleep(Duration::from_secs(5));
+        }
         if !device.exists() {
             return Err(Error::new(USB_MISSING));
         }
@@ -11207,6 +11211,12 @@ mod tests {
         };
         let guard = body("pub fn guard(");
         assert!(!guard.contains("sleep(") && !guard.contains("wait_for_late_drives("));
+        // The weekly USB drive is not a placed drive: its own check waits the same way.
+        let usb = &source[source.find("fn own_disk_of_the_saved_type(").unwrap()..];
+        let waits = usb
+            .find("may_come_up(&self.dest, crate::collect::uptime())")
+            .unwrap();
+        assert!(waits < usb.find("USB_MISSING").unwrap());
         for (job, check) in [
             ("pub fn open_job(", "guard("),
             ("pub fn coordinate(", "guard("),
