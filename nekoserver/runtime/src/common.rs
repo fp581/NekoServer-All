@@ -1780,7 +1780,9 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
 /// Asks a package manager to stop as Ctrl+C does (pacman, dnf and zypper then finish or
 /// undo the step they are on), sends SIGTERM after STOP_GRACE seconds, and waits for it
 /// however long it takes. Only the package manager itself is asked: a dpkg it started
-/// goes on to the end, as it must.
+/// goes on to the end, as it must, and apt is never sent SIGTERM while that dpkg is at
+/// work (apt stops once it ends; without apt waiting for it, systemd would kill it
+/// part-way when the job ends).
 fn stop_patiently(child: &mut std::process::Child, pid: i32) {
     unsafe {
         libc::kill(pid, libc::SIGINT);
@@ -1788,7 +1790,7 @@ fn stop_patiently(child: &mut std::process::Child, pid: i32) {
     let asked = Instant::now();
     let mut terminated = false;
     while matches!(child.try_wait(), Ok(None)) {
-        if !terminated && asked.elapsed() >= Duration::from_secs(STOP_GRACE) {
+        if !terminated && asked.elapsed() >= Duration::from_secs(STOP_GRACE) && !runs_dpkg(pid) {
             unsafe {
                 libc::kill(pid, libc::SIGTERM);
             }
@@ -1796,6 +1798,16 @@ fn stop_patiently(child: &mut std::process::Child, pid: i32) {
         }
         thread::sleep(Duration::from_millis(100));
     }
+}
+/// Whether the process `pid` has a dpkg at work (apt's install step).
+fn runs_dpkg(pid: i32) -> bool {
+    fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))
+        .unwrap_or_default()
+        .split_whitespace()
+        .any(|child| {
+            fs::read_to_string(format!("/proc/{child}/comm"))
+                .is_ok_and(|name| name.trim() == "dpkg")
+        })
 }
 /// A thread's result if it ends within `max`; None (it is left to finish alone) if not.
 pub fn joined<T>(handle: thread::JoinHandle<T>, max: Duration) -> Option<T> {
@@ -2528,6 +2540,22 @@ mod lock_tests {
         fs::write(&pacman, "#!/bin/sh\nhead -c 3000000 /dev/zero\nexit 0\n").unwrap();
         fs::set_permissions(&pacman, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(command(&[&pacman.to_string_lossy()], 30).unwrap().0, 0);
+        // apt with its dpkg at work is never sent SIGTERM: that dpkg would be left alone.
+        let dpkg = root.join("dpkg");
+        fs::copy("/bin/sleep", &dpkg).unwrap();
+        let apt = |run: &Path| {
+            let mut apt = Command::new("/bin/sh")
+                .args(["-c", &format!("{} 5; :", run.display())])
+                .spawn()
+                .unwrap();
+            thread::sleep(Duration::from_millis(300));
+            let at_work = runs_dpkg(apt.id() as i32);
+            let _ = apt.kill();
+            let _ = apt.wait();
+            at_work
+        };
+        assert!(apt(&dpkg));
+        assert!(!apt(Path::new("/bin/sleep")));
         fs::remove_dir_all(&root).unwrap();
     }
     /// Each thread's failure names its own command's error output, even when another
