@@ -31,6 +31,9 @@ import media_locations  # noqa: E402
 import migrate  # noqa: E402
 import source_import  # noqa: E402
 
+# The real look, before the stand-in every test uses replaces it.
+UNFINISHED_JOB = migrate.unfinished_job
+
 # One stand-in for findmnt, mount, umount, systemctl and docker: what it is called as
 # decides what it does. State: {"mounts": {folder: [source, type, uuid?]}, "bound": {point:
 # source}, "busy": [points an app holds open]}; every call is noted in calls.log.
@@ -1360,6 +1363,36 @@ class DriveFolderTests(unittest.TestCase):
         self.assertIn('the switch to the extra room waits while a change on the Drives page', said['message'])
         self.assertEqual(self.pc.settings(), before)
         self.assertEqual([c for c in self.pc.calls() if c.startswith('docker compose')], restarts)
+
+    def test_an_update_of_an_app_outside_the_media_apps_is_waited_for_too(self):
+        """A failed Immich update waiting to be undone holds back a change as any app update
+        does: the backups' shared lock, which the change takes, waits for every one. The page
+        is refused at once in plain words, and the timer's switch says it waits."""
+        import storage_jobs
+
+        self.assertEqual(self.make(downloads=False, when_full=True)['state'], 'done')
+        before = self.pc.settings()
+        with tempfile.TemporaryDirectory() as tmp:
+            journal = Path(tmp) / 'maintenance.json'
+            journal.write_text(json.dumps({'models': {'immich': {}}}))
+            with (
+                mock.patch.object(migrate, 'MAINTENANCE_JOURNAL', journal),
+                mock.patch.object(migrate, 'UPGRADE_JOURNAL', Path(tmp) / 'none'),
+                mock.patch.object(migrate, 'JOURNAL', Path(tmp) / 'none'),
+                mock.patch.object(storage_jobs, 'STATE', Path(tmp) / 'none'),
+                mock.patch.object(migrate, 'unfinished_job', UNFINISHED_JOB),
+            ):
+                answer = self.pc.ask(change='add', kind='movies', path=str(self.pc.films), how='in_place', downloads=True)
+                request = self.pc.control / 'overflow-request.json'
+                request.write_text(json.dumps({'change': 'target', 'id': 'fedcba9876543210', 'kind': 'movies',
+                                               'target': 'movies', 'full': True}))  # fmt: skip
+                self.assertEqual(media_locations.run(self.pc.kept, request, self.pc.own, quiet=True), 0)
+        self.assertEqual(answer['state'], 'refused', answer)
+        self.assertTrue(answer['message'].startswith('An app update or the monthly check is not finished'), answer)
+        said = json.loads((self.pc.control / 'result.json').read_text())
+        self.assertEqual(said['state'], 'partial', said)
+        self.assertIn('the switch to the extra room waits while an app update', said['message'])
+        self.assertEqual(self.pc.settings(), before)
 
     def test_the_timers_run_refused_leaves_the_persons_last_answer_on_the_page(self):
         """The timer's switch, refused while a backup runs, never writes its "Try again once

@@ -1366,7 +1366,7 @@ fn nest_waits(op: &str, journals: &[&Path; 7]) -> Option<Value> {
     let change = if NEST_JOBS.contains(&op) {
         apps::Change::Drives
     } else if NEST_LIBRARY.contains(&op) {
-        apps::Change::Settings(&["jellyfin", "navidrome", "seerr"])
+        apps::Change::Settings
     } else {
         return None;
     };
@@ -1529,7 +1529,7 @@ fn media_request(service: &Arc<Service>, config: &Path, op: &str, request: &Valu
         if connected.is_err() {
             return refuse("E47", "The app SSD is not connected, so your media folders can't be changed now. Nothing was changed. Connect it (or restart the server), then try again.");
         }
-        if let Some(refused) = media_change_waits(request, &cfg, &apps::journals()) {
+        if let Some(refused) = media_change_waits(request, &apps::journals()) {
             return refused;
         }
     }
@@ -1539,14 +1539,11 @@ fn media_request(service: &Arc<Service>, config: &Path, op: &str, request: &Valu
 /// A Media folders change restarts the media apps and writes into their settings, so it
 /// waits as the TMDB key does. A look changes nothing and never waits (as in
 /// media_locations.py), or the page could not show the folders while a job is unfinished.
-fn media_change_waits(request: &Value, cfg: &Value, journals: &[&Path; 7]) -> Option<Value> {
+fn media_change_waits(request: &Value, journals: &[&Path; 7]) -> Option<Value> {
     if request["change"] == "look" {
         return None;
     }
-    job_waits(
-        apps::Change::Settings(&common::media_services(cfg)),
-        journals,
-    )
+    job_waits(apps::Change::Settings, journals)
 }
 /// A request of the Drives page (the PIN is already checked). A job needs the app SSD:
 /// the code that runs it, and the settings, are kept there.
@@ -1746,17 +1743,12 @@ fn update_night(cfg: &Value, next_run_at: Option<f64>) -> String {
     };
     format!("{day} night")
 }
-/// The apps an answer to the recommended download sources writes into: Prowlarr, the apps
-/// it hands its sources to, and Jellyfin, whose streaming finds what it plays through them
-/// (media-connect.py --indexers, p2p_stream.refresh_sources).
-const SOURCES_WRITE_INTO: [&str; 5] = ["prowlarr", "sonarr", "radarr", "lidarr", "jellyfin"];
 /// The answer to the new recommended download sources, given to setup's own step.
 fn start_recommended_sources(config: &Path, answer: &str) -> Value {
     if let Some(refused) = job_drive_missing(&common::json(config, 64000)) {
         return refused;
     }
-    let sources = &SOURCES_WRITE_INTO;
-    if let Some(refused) = job_waits(apps::Change::Settings(sources), &apps::journals()) {
+    if let Some(refused) = job_waits(apps::Change::Settings, &apps::journals()) {
         return refused;
     }
     let unit = format!("nekoserver-recommended-sources@{answer}.service");
@@ -1822,7 +1814,7 @@ fn start_streaming_key(config: &Path, key: &str) -> Value {
     if let Some(refused) = job_drive_missing(&cfg) {
         return refused;
     }
-    if let Some(refused) = job_waits(apps::Change::Settings(&["jellyfin"]), &apps::journals()) {
+    if let Some(refused) = job_waits(apps::Change::Settings, &apps::journals()) {
         return refused;
     }
     if let Err(said) = keep_streaming_key(&data, key) {
@@ -1839,8 +1831,6 @@ fn start_streaming_key(config: &Path, key: &str) -> Value {
         ),
     }
 }
-/// The apps the download VPN's switch writes into: qBittorrent, and Prowlarr's proxy.
-const VPN_WRITES_INTO: [&str; 2] = ["qbittorrent", "prowlarr"];
 /// The Downloads through a VPN card (the PIN is already checked): a new VPN file (with its
 /// login, for an OpenVPN file that asks for one) is checked and kept root-only on the app
 /// SSD, the switch is kept there too, and the background service then sets qBittorrent and
@@ -1867,7 +1857,7 @@ fn download_vpn(config: &Path, request: &Value) -> Value {
     if let Some(refused) = job_drive_missing(&cfg) {
         return refused;
     }
-    if let Some(refused) = job_waits(apps::Change::Settings(&VPN_WRITES_INTO), &apps::journals()) {
+    if let Some(refused) = job_waits(apps::Change::Settings, &apps::journals()) {
         return refused;
     }
     if let Some(text) = file {
@@ -2680,7 +2670,7 @@ mod tests {
                 ];
                 assert_eq!(
                     changes.contains(&button),
-                    start.find("job_waits(apps::Change::Settings(") == Some(waits),
+                    start.find("job_waits(apps::Change::Settings,") == Some(waits),
                     "{button}"
                 );
                 assert!(waits < start.find("systemctl").unwrap(), "{button}");
@@ -3205,13 +3195,6 @@ mod tests {
                 .starts_with("An app update"));
         }
         assert!(nest_waits("nest_library", &backup_or_update).is_none());
-        // A failed update of an app the library never writes into holds none of it back.
-        fs::write(&journal, r#"{"models": {"immich": {}}}"#).unwrap();
-        for op in NEST_LIBRARY {
-            assert!(nest_waits(op, &backup_or_update).is_none(), "{op}");
-        }
-        fs::write(&journal, r#"{"models": {"navidrome": {}}}"#).unwrap();
-        assert!(nest_waits("nest_library_add", &backup_or_update).is_some());
         fs::remove_file(&journal).unwrap();
     }
 
@@ -3224,7 +3207,7 @@ mod tests {
         let waits = |at: usize| {
             let mut journals = [none; 7];
             journals[at] = &journal;
-            job_waits(apps::Change::Settings(&["jellyfin"]), &journals)
+            job_waits(apps::Change::Settings, &journals)
         };
         assert!(waits(1).is_none(), "an app backup");
         // A failed app update waiting to be undone would wipe what the service writes.
@@ -3238,26 +3221,25 @@ mod tests {
         // look at them changes nothing, so it goes on.
         let mut journals = [none; 7];
         journals[0] = &journal;
-        let cfg = json!({"media": {"services": ["jellyfin"]}});
-        let asked =
-            |change: &str| media_change_waits(&json!({ "change": change }), &cfg, &journals);
+        let asked = |change: &str| media_change_waits(&json!({ "change": change }), &journals);
         assert!(asked("add").is_some(), "a change");
         assert!(asked("look").is_none(), "a look");
-        // An update of an app the change does not write into puts back nothing of it.
+        // An update of an app the change does not write into is waited for too: the job's
+        // shared lock waits for every app update, and the button must not promise more.
         fs::write(&journal, r#"{"models": {"immich": {}}}"#).unwrap();
-        assert!(asked("add").is_none(), "an Immich update");
-        // The recommended sources reach Jellyfin's streaming too: its update is waited for.
-        fs::write(&journal, r#"{"models": {"jellyfin": {}}}"#).unwrap();
-        assert!(job_waits(apps::Change::Settings(&SOURCES_WRITE_INTO), &journals).is_some());
-        // A failed Prowlarr update waiting to be undone would put its proxy back.
-        fs::write(&journal, r#"{"models": {"prowlarr": {}}}"#).unwrap();
-        assert!(job_waits(apps::Change::Settings(&VPN_WRITES_INTO), &journals).is_some());
+        let refused = asked("add").expect("an Immich update");
+        let said = refused["message"].as_str().unwrap();
+        assert!(said.starts_with("An app update of Immich"), "{said}");
+        assert!(
+            !said.contains("sudo") && !said.contains("monthly update"),
+            "{said}"
+        );
         fs::remove_file(&journal).unwrap();
         let source = include_str!("control.rs");
         let media = &source[source.find("fn media_request(").unwrap()..];
         assert!(
             media
-                .find("media_change_waits(request, &cfg, &apps::journals())")
+                .find("media_change_waits(request, &apps::journals())")
                 .unwrap()
                 < media.find("media_folders::answer(").unwrap()
         );

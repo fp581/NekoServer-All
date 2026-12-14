@@ -120,31 +120,6 @@ class DamagedRecordTests(unittest.TestCase):
         self.assertEqual(ran, [['mount', '--', '/mnt/nekoserver-media']])
 
 
-class UnfinishedJobTests(unittest.TestCase):
-    def test_a_change_waits_only_for_an_update_of_an_app_it_writes_into(self):
-        """A failed Immich update waiting to be undone holds back no Media folders change:
-        its undo puts back nothing of the media apps. One of a media app, or the monthly
-        check, does; so does any job when no apps are given (a drive move)."""
-        import storage_jobs
-
-        with tempfile.TemporaryDirectory() as tmp:
-            journal = Path(tmp) / 'maintenance.json'
-            with (
-                mock.patch.object(migrate, 'MAINTENANCE_JOURNAL', journal),
-                mock.patch.object(migrate, 'UPGRADE_JOURNAL', Path(tmp) / 'none'),
-                mock.patch.object(migrate, 'JOURNAL', Path(tmp) / 'none'),
-                mock.patch.object(storage_jobs, 'STATE', Path(tmp) / 'none'),
-            ):
-                media = ['jellyfin', 'sonarr']
-                self.assertIsNone(migrate.unfinished_job(media))
-                for models, waits in (({'immich': {}}, False), ({'sonarr': {}}, True), ({}, True)):
-                    journal.write_text(json.dumps({'models': models}))
-                    self.assertEqual(bool(migrate.unfinished_job(media)), waits, models)
-                    self.assertTrue(migrate.unfinished_job())
-                journal.write_text('not json')
-                self.assertTrue(migrate.unfinished_job(media))
-
-
 class SetupAgainTests(unittest.TestCase):
     def test_a_step_cut_off_before_the_move_failing_again_does_not_fail_it(self):
         """A step a power cut left "running" before the move failing in the move's setup
