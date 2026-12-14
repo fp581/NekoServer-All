@@ -6558,10 +6558,12 @@ fn again_next_night(cfg: &Value) -> String {
 const TRIES_AGAIN_ON: &str = "the monthly update tries again on ";
 pub(crate) const RETRY_NIGHT_TIMER: &str = "nekoserver-maintenance-next-night.timer";
 /// Write the next night's timer (`when`, a systemd calendar time) into `units` and switch
-/// it on; `systemctl` runs systemctl with the given arguments.
+/// it on; `systemctl` runs systemctl with the given arguments. A night the server was off
+/// for is caught up at its next start (Persistent=true): the run then waits for the night
+/// when it starts in the day ("Not started", tried again the next night).
 fn retry_timer(units: &Path, when: &str, systemctl: &dyn Fn(&[&str]) -> bool) -> bool {
     let text = format!(
-        "[Unit]\nDescription=NekoServer monthly update, tried again the next night\n[Timer]\nOnCalendar={when}\nAccuracySec=1min\nPersistent=false\nUnit=nekoserver-maintenance.service\n[Install]\nWantedBy=timers.target\n"
+        "[Unit]\nDescription=NekoServer monthly update, tried again the next night\n[Timer]\nOnCalendar={when}\nAccuracySec=1min\nPersistent=true\nUnit=nekoserver-maintenance.service\n[Install]\nWantedBy=timers.target\n"
     );
     common::atomic(&units.join(RETRY_NIGHT_TIMER), text.as_bytes(), 0o644).is_ok()
         && systemctl(&["daemon-reload"])
@@ -6596,8 +6598,8 @@ fn local_date(stamp: libc::time_t) -> Option<chrono::NaiveDate> {
 /// Tomorrow: the calendar day after the one `now` falls on (`local` gives it), never now
 /// plus 24 hours. On the night the clocks go back the day has 25 hours, so from any
 /// moment before the repeated hour now plus 24 hours is still today: the retry timer
-/// would be set for a time already passed (Persistent=false, so it would never fire)
-/// while the report promised the update would try again.
+/// would be set for a time already passed and fire at once, by day, while the report
+/// promised the next night.
 fn next_night_at(
     time: &str,
     now: libc::time_t,
@@ -7828,6 +7830,8 @@ pub(crate) mod tests {
         );
         assert!(text.contains("Unit=nekoserver-maintenance.service\n"));
         assert!(text.contains("WantedBy=timers.target\n"));
+        // A retry night the server was off for is caught up when it starts again.
+        assert!(text.contains("Persistent=true\n"));
         assert_eq!(
             *ran.borrow(),
             [
