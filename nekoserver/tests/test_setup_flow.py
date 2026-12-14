@@ -1305,8 +1305,12 @@ class SetupWindowTests(unittest.TestCase):
             'question': waiting,
             'outcome': {'outcome': 'attention', 'optional': 1, 'badge': 'Needs fixing', 'label': 'NEEDS ATTENTION'},
         }
-        seen = self.page([done, {**done, 'finishRetry': True}])
+        # The same page comes back with a new question when the try was refused or failed
+        # the same way: the button can be pressed again.
+        again = {**done, 'question': {**waiting, 'seq': 42}, 'finishRetry': True}
+        seen = self.page([done, {**done, 'finishRetry': True}, again])
         self.assertIn(['api/answer', {'seq': 41, 'text': 'docker'}], seen['posts'])
+        self.assertIn(['api/answer', {'seq': 42, 'text': 'docker'}], seen['posts'])
         text = seen['finishText']
         for words in (
             'Needs fixing',

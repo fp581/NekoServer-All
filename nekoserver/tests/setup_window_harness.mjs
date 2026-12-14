@@ -275,12 +275,12 @@ const BEFORE_LOGIN = [
 // Every element under `node`, itself first (a string child is text, not an element).
 const under = node =>
   node ? [node, ...(node.children ?? []).filter(c => c && typeof c === 'object').flatMap(under)] : [];
-// The finishing page: {"finishRetry": true} presses its first "Try this step again".
+// The finishing page: {"finishRetry": true} presses its first "Try this step again",
+// unless it is greyed out (a browser sends no click then).
 function finishRetry(state) {
   if (!state.finishRetry) return;
-  under(elements['finish-page'])
-    .find(node => node.textContent === 'Try this step again')
-    ?.fire('click');
+  const button = under(elements['finish-page']).find(node => node.textContent === 'Try this step again');
+  if (!button?.disabled) button?.fire('click');
 }
 const AFTER_LOGIN = [retryCard, leaveCards, chooseOption, finishRetry];
 
