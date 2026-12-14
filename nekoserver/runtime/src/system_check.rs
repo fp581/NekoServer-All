@@ -17,6 +17,7 @@ use regex::Regex;
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
+    os::unix::fs::MetadataExt,
     path::Path,
     sync::LazyLock,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -507,7 +508,10 @@ struct Kernels<'a> {
 /// check of its own, and on Fedora and RHEL when dnf's check gives no answer: both keep
 /// the running kernel's modules when a newer kernel is installed. A newer kernel set up
 /// before the computer last started is one the boot loader does not start (an older
-/// kernel is kept as the default, say), so a restart would not start it either.
+/// kernel is kept as the default, say), so a restart would not start it either. When it
+/// was set up is the status-change time of its modules.order: the package tool writes
+/// that file once, and neither depmod nor a DKMS rebuild (NVIDIA, ZFS) touches it, as
+/// they do the folder.
 fn restart_needed(family: &str, call: Call, kernels: &Kernels) -> (&'static str, Vec<String>) {
     let (mut needed, mut unknown, mut partly) = (Vec::new(), Vec::new(), Vec::new());
     let check = restart_check(family);
@@ -535,9 +539,13 @@ fn restart_needed(family: &str, call: Call, kernels: &Kernels) -> (&'static str,
             .collect();
         kernels_answer = true;
         let waiting = |newer: &String| {
-            std::fs::metadata(kernels.modules.join(newer))
-                .and_then(|folder| folder.modified())
-                .map_or(true, |set_up| set_up > kernels.booted)
+            std::fs::metadata(kernels.modules.join(newer).join("modules.order")).map_or(
+                true,
+                |order| {
+                    let set_up = Duration::new(order.ctime() as u64, order.ctime_nsec() as u32);
+                    UNIX_EPOCH + set_up > kernels.booted
+                },
+            )
         };
         if let Some(newer) = newer_kernel(running, &installed).filter(waiting) {
             needed.push(format!(
@@ -1163,10 +1171,16 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
         // A newer kernel set up before the computer last started is one the boot loader
         // does not start (an older kernel kept as the default), so a restart would not
         // start it either.
+        let set_up = modules.join("6.1.0-26-amd64");
+        std::fs::write(set_up.join("modules.order"), "").unwrap();
+        std::thread::sleep(Duration::from_millis(20));
         let started_since = Kernels {
-            booted: SystemTime::now() + Duration::from_secs(60),
+            booted: SystemTime::now(),
             ..at("6.1.0-25-amd64")
         };
+        // A DKMS rebuild after that start runs depmod there, which changes the folder.
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(set_up.join("modules.dep"), "").unwrap();
         assert_eq!(
             restart_needed("debian", &quiet, &started_since),
             (NOT_REQUIRED, vec![])
