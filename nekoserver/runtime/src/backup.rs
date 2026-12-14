@@ -5532,6 +5532,14 @@ fn paused_cloud(
             )
         }
     };
+    // An earlier pause's note that still cannot be settled: its containers are not
+    // paused over it (that would lose what it names), and the week says why.
+    if let Err(e) = resume_app(&NEXTCLOUD, ctl, journal) {
+        return (
+            Ok(None),
+            said(format!("it did not start again after an earlier pause, so no database copy was made this week ({e})")),
+        );
+    }
     let stopped = match pause_app(&NEXTCLOUD, ctl, journal) {
         Ok(stopped) => stopped,
         Err(e) => {
@@ -5592,8 +5600,14 @@ pub fn weekly(a: &Args) -> Result<()> {
     let data = common::mount_path(a.get("data")?)?;
     let media = common::mount_path(a.get("media-root")?)?;
     // Nextcloud left paused by a weekly copy that was cut off is started again first.
-    // Its database copy is made with Nextcloud paused, during the copy (paused_cloud).
-    let resumed = no_monthly_run(&cfg, &data, &media, || resume_in_docker(&NEXTCLOUD));
+    // One that does not start stops only its paused pass (paused_cloud says why), not
+    // the copy of the photos, the password list and the app settings.
+    let resumed = no_monthly_run(&cfg, &data, &media, || {
+        if let Err(e) = resume_in_docker(&NEXTCLOUD) {
+            println!("Nextcloud: {e}");
+        }
+        Ok(())
+    });
     match resumed {
         Ok(()) => usb_copy(a, Check::Quick, true),
         // Setup or the monthly run was working: no failure recorded, the copy runs next
@@ -10514,6 +10528,20 @@ mod tests {
         assert!(second.unwrap().is_none());
         assert!(problem.unwrap().contains("did not stop"));
         assert!(!journal.exists());
+        // An earlier pause's note that cannot be settled: nothing paused over it, no
+        // dump, said, and the note kept for the next try.
+        fs::write(&journal, b"{}").unwrap();
+        let fake = nextcloud_up();
+        let (second, problem) = paused_cloud(
+            &fake,
+            &journal,
+            || Ok(fs::File::create(root.join("lock"))?),
+            || panic!("no dump over an earlier pause"),
+            || panic!("no paused pass over an earlier pause"),
+        );
+        assert!(second.unwrap().is_none());
+        assert!(problem.unwrap().contains("after an earlier pause"));
+        assert!(fake.done.borrow().is_empty() && journal.exists());
         let _ = fs::remove_dir_all(root);
     }
     #[test]
