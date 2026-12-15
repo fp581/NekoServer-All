@@ -74,6 +74,12 @@ The last round of bug hunting by reading the code (round 18), and what running t
 - When a new app's login could not be verified, Add apps says no app address is added and the ones made before stay as they were.
 - RECOVERY.md and STORAGE.md send a failed mirror drive to the Drives page's button first; FAMILY-NEST.md says what removing a slot or pairing again leaves of a family's backups.
 
+#### Family Nest, run between two servers in two Tailscale accounts
+- **Test the connection names the right missing step**: a server shared one way only now gets "Step 1 is missing" (the share), and a nest that left Tailscale gets "The nest is offline", where both used to be told to add an access rule.
+- A backup that cannot reach the nest says "Connecting to the nest." instead of "Looking at the files to back up.", and FAMILY-NEST.md gives the real time before the warning (about four hours, up to about seven when the nest does not answer at all).
+- A folder brought back from Family Nest can be opened by the people on the server; the files inside keep their own owners.
+- An old error is cleared when a backup passes, the alert for no chosen folders says "Nothing is being backed up to …", and FAMILY-NEST.md says how the first nest is changed and that daily keeps one restore point per day.
+
 #### Found by the review of round 19's own changes
 - **The media check after an update waits only for what the update is held to**: a row that was already waiting for you (Seerr never set up, say), or another app's trouble an app's update is not judged on, no longer makes every update and every monthly check wait the full `health_wait_seconds` (5 minutes by default) for nothing. While it does wait, the log says so.
 - RECOVERY.md and STORAGE.md send a failed mirror drive to the **Drives** page, where the **Add the replacement drive** button is, not to Server health's drive list, which has no such button.

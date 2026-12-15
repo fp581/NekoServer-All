@@ -166,13 +166,22 @@ def sources_added(key):
 
 
 def torrentio_finds(key, torrentio):
-    """A search through Prowlarr's Torznab answer, as Sonarr and Radarr make it."""
+    """A search through Prowlarr's Torznab answer, as Sonarr and Radarr make it.
+
+    Torrentio limits how often one address may ask, and GitHub's machines share theirs:
+    "429 Too Many Requests" is asked again after a wait, a few times, before it counts.
+    """
     query = urllib.parse.urlencode({'apikey': key, 't': 'movie', 'imdbid': '0063350'})
-    try:
-        with urllib.request.urlopen(f'{PROWLARR}/{torrentio["id"]}/api?{query}', timeout=180) as answer:
-            found = answer.read().count(b'<item>')
-    except OSError as exc:  # HTTPError included
-        found = f'no answer ({exc})'
+    for wait in (60, 120, 240, 0):
+        try:
+            with urllib.request.urlopen(f'{PROWLARR}/{torrentio["id"]}/api?{query}', timeout=180) as answer:
+                found = answer.read().count(b'<item>')
+        except OSError as exc:  # HTTPError included
+            found = f'no answer ({exc})'
+        if not (wait and isinstance(found, str) and '429' in found):
+            break
+        print(f'   Torrentio said too many requests; asking again in {wait} seconds')
+        time.sleep(wait)
     check(isinstance(found, int) and found > 0, 'Torrentio finds a film through Prowlarr', found)
 
 
