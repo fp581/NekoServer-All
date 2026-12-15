@@ -99,7 +99,7 @@ fn standby(cfg: &serde_json::Value) -> Result<u64> {
         "keep_spinning" => Ok(0),
         "idle" => {
             let minutes = cfg["server_os"]["hdd_idle_minutes"].as_u64().unwrap_or(0);
-            if !(30..=330).contains(&minutes) || minutes % 30 != 0 {
+            if !(30..=330).contains(&minutes) || !minutes.is_multiple_of(30) {
                 return Err(Error::new("Invalid HDD idle time"));
             }
             Ok(240 + minutes / 30)

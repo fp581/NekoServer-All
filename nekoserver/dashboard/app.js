@@ -7545,7 +7545,7 @@ function appsTab(s) {
     'section-note',
     'NekoServer looks for new versions every day. Each one waits ' +
       (numeric(found.settle_days) ? found.settle_days : 7) +
-      ' days (most bad releases are fixed or pulled by then), and is then installed on the weekly update night: one app at a time, a snapshot first, the app checked afterwards, and undone if it fails. Bigger version jumps wait for you.'
+      ' days (time for a bad release to be reported; to skip one, choose a newer version below), and is then installed on the weekly update night: one app at a time, a snapshot first, the app checked afterwards, and undone if it fails. Bigger version jumps wait for you.'
   );
   const actions = el('div', 'update-actions');
   actions.append(

@@ -1790,7 +1790,7 @@ fn stop_patiently(child: &mut std::process::Child, pid: i32) {
     let asked = Instant::now();
     let mut terminated = false;
     while matches!(child.try_wait(), Ok(None)) {
-        if !terminated && asked.elapsed() >= Duration::from_secs(STOP_GRACE) && !runs_dpkg(pid) {
+        if !terminated && asked.elapsed() >= Duration::from_secs(STOP_GRACE) && !runs(pid, "dpkg") {
             unsafe {
                 libc::kill(pid, libc::SIGTERM);
             }
@@ -1799,14 +1799,14 @@ fn stop_patiently(child: &mut std::process::Child, pid: i32) {
         thread::sleep(Duration::from_millis(100));
     }
 }
-/// Whether the process `pid` has a dpkg at work (apt's install step).
-fn runs_dpkg(pid: i32) -> bool {
+/// Whether the process `pid` has a `program` at work (apt's install step: dpkg).
+fn runs(pid: i32, program: &str) -> bool {
     fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))
         .unwrap_or_default()
         .split_whitespace()
         .any(|child| {
             fs::read_to_string(format!("/proc/{child}/comm"))
-                .is_ok_and(|name| name.trim() == "dpkg")
+                .is_ok_and(|name| name.trim() == program)
         })
 }
 /// A thread's result if it ends within `max`; None (it is left to finish alone) if not.
@@ -2478,7 +2478,7 @@ mod lock_tests {
         let cut = sanitize(&quoted);
         assert!(cut.chars().count() <= 300, "{cut}");
         assert!(
-            cut.ends_with("…\"") && cut.matches('"').count() % 2 == 0,
+            cut.ends_with("…\"") && cut.matches('"').count().is_multiple_of(2),
             "{cut}"
         );
         assert!(
@@ -2517,24 +2517,40 @@ mod lock_tests {
     fn a_package_manager_is_asked_to_stop_never_killed() {
         let root = scratch("package-tool");
         private(&root);
+        // Waits for what a busy machine may take a while to do, never for a set time.
+        let until = |what: &str, done: &dyn Fn() -> bool| {
+            let start = std::time::Instant::now();
+            while !done() {
+                assert!(start.elapsed() < Duration::from_secs(60), "{what}");
+                thread::sleep(Duration::from_millis(10));
+            }
+        };
         let dnf = root.join("dnf");
-        let note = root.join("asked");
+        let (note, listening) = (root.join("asked"), root.join("listening"));
         fs::write(
             &dnf,
             format!(
-                "#!/bin/sh\ntrap 'echo asked > {}; exit 1' INT\nwhile :; do sleep 0.1; done\n",
-                note.display()
+                "#!/bin/sh\ntrap 'echo asked > {}; exit 1' INT\ntouch {}\nwhile :; do sleep 0.1; done\n",
+                note.display(),
+                listening.display()
             ),
         )
         .unwrap();
         fs::set_permissions(&dnf, fs::Permissions::from_mode(0o755)).unwrap();
-        let error = command(&[&dnf.to_string_lossy()], 1)
+        // Out of time at once: the error names the tool. It may be asked before its shell
+        // has set the trap, so how it was asked is checked below, on one that listens.
+        let error = command(&[&dnf.to_string_lossy()], 0)
             .unwrap_err()
             .to_string();
         assert!(
             error.starts_with("dnf was still at work after 0 minutes"),
             "{error}"
         );
+        let _ = (fs::remove_file(&note), fs::remove_file(&listening));
+        let mut tool = Command::new(&dnf).spawn().unwrap();
+        until("the tool to set its trap", &|| listening.exists());
+        let pid = tool.id() as i32;
+        stop_patiently(&mut tool, pid);
         assert_eq!(fs::read_to_string(&note).unwrap(), "asked\n");
         let pacman = root.join("pacman");
         fs::write(&pacman, "#!/bin/sh\nhead -c 3000000 /dev/zero\nexit 0\n").unwrap();
@@ -2543,19 +2559,22 @@ mod lock_tests {
         // apt with its dpkg at work is never sent SIGTERM: that dpkg would be left alone.
         let dpkg = root.join("dpkg");
         fs::copy("/bin/sleep", &dpkg).unwrap();
-        let apt = |run: &Path| {
+        let apt = |run: &Path, seen: &dyn Fn(i32)| {
             let mut apt = Command::new("/bin/sh")
                 .args(["-c", &format!("{} 5; :", run.display())])
                 .spawn()
                 .unwrap();
-            thread::sleep(Duration::from_millis(300));
-            let at_work = runs_dpkg(apt.id() as i32);
+            seen(apt.id() as i32);
             let _ = apt.kill();
             let _ = apt.wait();
-            at_work
         };
-        assert!(apt(&dpkg));
-        assert!(!apt(Path::new("/bin/sleep")));
+        apt(&dpkg, &|pid| {
+            until("apt's dpkg to be seen", &|| runs(pid, "dpkg"))
+        });
+        apt(Path::new("/bin/sleep"), &|pid| {
+            until("apt's other step to start", &|| runs(pid, "sleep"));
+            assert!(!runs(pid, "dpkg"));
+        });
         fs::remove_dir_all(&root).unwrap();
     }
     /// Each thread's failure names its own command's error output, even when another

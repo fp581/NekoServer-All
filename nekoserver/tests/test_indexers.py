@@ -597,13 +597,13 @@ class RealAppsTorrentioTests(unittest.TestCase):
             return self.lab.torrentio_silent(), str(said.call_args_list)
 
     def test_torrentio_limiting_requests_is_not_judged(self):
-        limited = urllib.error.HTTPError(self.lab.TORRENTIO, 429, 'Too Many Requests', {}, None)
+        limited = urllib.error.HTTPError(self.lab.TORRENTIO, 429, 'Too Many Requests', {}, io.BytesIO())
         why, said = self.silent([limited, limited, limited])
         self.assertIn('429', why)
         self.assertIn('NOT JUDGED: Torrentio does not answer from this machine', said)
 
     def test_torrentio_answering_after_a_wait_is_judged(self):
-        limited = urllib.error.HTTPError(self.lab.TORRENTIO, 429, 'Too Many Requests', {}, None)
+        limited = urllib.error.HTTPError(self.lab.TORRENTIO, 429, 'Too Many Requests', {}, io.BytesIO())
         why, said = self.silent([limited, None])
         self.assertIsNone(why)
         self.assertNotIn('NOT JUDGED', said)
