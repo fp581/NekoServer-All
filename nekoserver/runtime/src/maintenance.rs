@@ -1790,7 +1790,7 @@ impl Probe<'_> {
 }
 
 /// Seconds an app gets to answer after a maintenance run starts it ("health_wait_seconds").
-pub(crate) fn health_wait(cfg: &Value) -> u64 {
+fn health_wait(cfg: &Value) -> u64 {
     cfg["maintenance"]["health_wait_seconds"]
         .as_u64()
         .unwrap_or(300)
