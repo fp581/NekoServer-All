@@ -3322,9 +3322,7 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
                 message,
             ),
             (true, _, _) => (format!("Backups to {who} failed"), message),
-            (false, _, _) if nothing => {
-                (format!("Nothing is being backed up to {who}"), message)
-            }
+            (false, _, _) if nothing => (format!("Nothing is being backed up to {who}"), message),
             (false, true, Some(at)) => (
                 format!(
                     "No backup to {who} for {} days",
