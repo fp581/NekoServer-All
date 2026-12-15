@@ -17,6 +17,7 @@ The last round of bug hunting by reading the code (round 18), and what running t
 - DASHBOARD.md says where the dashboard PIN is kept: the control service keeps only its hash, and a PIN from setup's passwords page is also kept in plain text with the app logins (readable by root only), as *Forgot it?* already used.
 - SECURITY.md says that monthly snapshots encrypt the password files once a backup password is chosen, and keep them unencrypted (root only) without one, as MONTHLY-MAINTENANCE.md says.
 - SECURITY.md and FAMILY-NEST.md say what the dashboard PIN gives: its root-run jobs, among them Family Nest backups and restores of any folder outside the system's own, with the owners and permissions the backup holds; and that on the server itself fans and lights change without it.
+- FAMILY-NEST.md says what reaches the nest's backup service: it is published on Tailscale addresses only, but a home-network device routed to this server's Tailscale address by hand reaches its login, where each slot's own login is needed.
 
 ### Bug hunt fixes, round 18
 

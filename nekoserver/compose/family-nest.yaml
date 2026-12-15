@@ -15,8 +15,10 @@
 # seconds for a sign-in, then starts over with a new sign-in link (seen on the VMs). Its
 # state (who it is) stays on the app SSD, so it is the same machine after a restart.
 #
-# The port stays on this server's own Tailscale address too, for slots paired before:
-# nothing on the home network or the internet can reach it. Setup fills in the NEKO_
+# The port stays on this server's own Tailscale address too, for slots paired before.
+# Docker forwards to it whichever network card a packet arrives on, so a home-network
+# device routed to that address by hand reaches the login (FAMILY-NEST.md, Security
+# notes). Setup fills in the NEKO_
 # values; the defaults after ":-" are only for `docker compose config` in CI.
 services:
   tailscale:
