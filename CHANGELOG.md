@@ -78,6 +78,7 @@ The last round of bug hunting by reading the code (round 18), and what running t
 #### Found by the review of round 19's own changes
 - **The media check after an update waits only for what the update is held to**: a row that was already waiting for you (Seerr never set up, say), or another app's trouble an app's update is not judged on, no longer makes every update and every monthly check wait the full `health_wait_seconds` (5 minutes by default) for nothing. While it does wait, the log says so.
 - RECOVERY.md and STORAGE.md send a failed mirror drive to the **Drives** page, where the **Add the replacement drive** button is, not to Server health's drive list, which has no such button.
+- After a monthly check or an app update is committed, the log says that the snapshots kept are being checked and older ones removed: on the test machine this read every kept snapshot back from the drive for 8 minutes with no line in the log.
 
 ## v2.0.0-rc.11
 

@@ -4560,6 +4560,12 @@ fn pruned_after(
     run: &str,
     audit: bool,
 ) -> Value {
+    // Each snapshot kept is read back from the drive first, which takes minutes on a big
+    // one: said, so the log does not go quiet until the run ends.
+    println!(
+        "{}: checking the snapshots kept against their checksums, then removing older ones (each is read back from the drive, which can take several minutes)",
+        if audit { "Monthly retention" } else { "App update snapshots" }
+    );
     let pruned = mounts(cfgpath, cfg, false).and_then(|_| {
         if audit {
             prune_monthly(
