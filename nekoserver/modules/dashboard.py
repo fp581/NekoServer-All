@@ -720,7 +720,7 @@ def choose_pin(binary, log, ask=getpass.getpass):
         )
         return False
     print(
-        '\nChoose a PIN (6 to 8 digits) for the dashboard: it lets you change fans and lights from your phone or tablet,\n'
+        '\nChoose a PIN (6 to 8 digits, not an easy one like 123456) for the dashboard: it lets you change fans and lights from your phone or tablet,\n'
         'and change apps: restart or close them, updates, Ask Neko, media folders, drives and backup cards (on every device, the server too).\n'
         'Press Enter to skip: fans and lights then change on the server itself only, and none of those app changes can be made from the dashboard.'
     )
@@ -732,6 +732,8 @@ def choose_pin(binary, log, ask=getpass.getpass):
 
 def asked_pin(binary, log, ask):
     """The PIN asked for and saved (choose_pin): True once one is saved."""
+    import account_store
+
     for _ in range(3):
         pin = setup_progress.page_field('password', ask, 'PIN: ').strip()
         if not pin:
@@ -741,6 +743,9 @@ def asked_pin(binary, log, ask):
         # \d and str.isdigit also take other scripts' digits, which it would refuse).
         if not re.fullmatch(r'\d{6,8}', pin, re.ASCII):
             print('A PIN is 6 to 8 digits (0-9).')
+            continue
+        if account_store.easy_pin(pin):
+            print(account_store.EASY_PIN + '.')
             continue
         if setup_progress.page_field('again', ask, 'Same PIN again: ').strip() != pin:
             print('The two PINs differ.')
