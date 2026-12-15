@@ -1,8 +1,8 @@
 """Family Nest's Tailscale help, as the dashboard draws it (dashboard_harness.mjs).
 
-The nest's slot card says the two Tailscale steps (share this server with the family
-member's login, which they must accept; add the access rule, with its Copy button) and
-links to Tailscale's admin console. The backing-up server's card says how to accept the
+The nest's slot card says how the family member reaches the nest: share the nest's own
+machine (or, for a slot made before it, this server and an access rule with its Copy
+button), which they must accept, with links to Tailscale's admin console. The backing-up server's card says how to accept the
 share and links to Machines. Both use each server's own names, never an example name."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
@@ -221,11 +221,16 @@ class NestMachineTests(unittest.TestCase):
         self.assertNotIn('Share this server', help_['words'])
         self.assertNotIn('policy is strict', help_['words'])  # its rule would name this server
 
-    def test_a_slot_invited_before_keeps_the_two_steps(self):
+    def test_a_slot_invited_before_keeps_the_two_steps_and_says_what_the_share_opens(self):
         slot = {'name': 'Amy', 'policy': RULE, 'usage': {}}
         [help_] = page(('nestReach', {'host': {'machine': self.ON, 'host_name': 'nekotest'}, 'slot': slot}))
-        self.assertIn('1. Share this server with Amy', help_['words'])
-        self.assertIn('2. Let only Amy reach the backup service', help_['words'])
+        words = help_['words']
+        self.assertIn('1. Share this server with Amy', words)
+        self.assertIn('2. In Access controls, add this rule', words)
+        # Under Tailscale's default policy the rule limits nothing: the card says so.
+        self.assertNotIn('Let only Amy', words)
+        self.assertIn('only if your Tailscale policy is strict', words)
+        self.assertIn('make a new slot for Amy', words)
 
 
 @unittest.skipUnless(shutil.which('node'), 'needs node')

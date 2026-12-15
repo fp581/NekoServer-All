@@ -4164,9 +4164,11 @@ function outsideLink(label, address) {
   a.rel = 'noopener noreferrer';
   return a;
 }
-/* How the family member reaches this server over Tailscale, in this slot's own names: the
-   share (their Tailscale login, and that they must accept it) and the access rule (with
-   its Copy button). Open until backups have come in, then folded away. */
+/* How the family member reaches this server over Tailscale, in this slot's own names. A
+   slot made before the nest had a machine of its own names this whole server: the share
+   (their Tailscale login, and that they must accept it), the access rule (with its Copy
+   button), and what the share opens under Tailscale's default policy. Open until backups
+   have come in, then folded away. */
 function nestReachHelp(h, slot) {
   const machine = object(h.machine);
   // A slot invited at the nest machine keeps its one step while that machine is not on for
@@ -4201,12 +4203,19 @@ function nestReachHelp(h, slot) {
     el(
       'p',
       '',
-      '2. Let only ' +
-        who +
-        ' reach the backup service. In Access controls, add this rule to the policy file (inside its "grants" list, or as that list if there is none), then save:'
+      '2. In Access controls, add this rule to the policy file (inside its "grants" list, or as that list if there is none), then save:'
     ),
     commandBox(text(slot.policy)),
-    outsideLink('Open Access controls', TAILSCALE_ACCESS)
+    outsideLink('Open Access controls', TAILSCALE_ACCESS),
+    el(
+      'p',
+      'reason',
+      'The rule keeps ' +
+        who +
+        ' to the backup service only if your Tailscale policy is strict. A new Tailscale account lets everyone this server is shared with reach all of it: the dashboard and every app’s sign-in page too. To share the backup service alone, make a new slot for ' +
+        who +
+        ' (it names the nest’s own machine), send them its invite, and remove this slot once their backups reach the new one.'
+    )
   );
   if (!login) {
     box.append(

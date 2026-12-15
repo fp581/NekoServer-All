@@ -58,29 +58,36 @@ dashboard's **Family Nest** page, which asks for the dashboard PIN.
 
 ### 1. The nest's owner makes a slot
 
-1. On the nest's dashboard, **Family Nest**, under **Family backups kept here**, find the
-   card **Keep a family member's backups here**.
-2. Fill in **Who it is for** (the family member's household name), **Size (GB)**, and optionally
+1. Once, before the first slot: on the nest's dashboard, **Family Nest**, the card **The
+   nest on Tailscale**, press **Sign the nest in to Tailscale**, open the link, sign in with
+   your server's Tailscale account and press Connect. This gives the nest a Tailscale
+   machine of its own, named like `<your server>-nest`, that runs only the backup service.
+   In Tailscale's **Machines** page, open its **⋯** menu and choose **Disable key expiry**.
+   A slot can't be made until the nest is signed in: every invite names this machine.
+2. Under **Family backups kept here**, find the card **Keep a family member's backups here**.
+3. Fill in **Who it is for** (the family member's household name), **Size (GB)**, and optionally
    **Their Tailscale login (email)**, then **Make the slot**. The room is set aside on the
    media drive at once. **Your household's name, as they will see it** goes into the
    invite and is filled in again for the next slot; an invite already given keeps the
    name it had.
-3. Press **Show the invite**. It is shown **once**, then deleted from the nest.
+4. Press **Show the invite**. It is shown **once**, then deleted from the nest.
    **Copy** it and send it to the family member by a private way (a message app, a phone
    call). Not by email: anyone with the line can read their backups.
 
-### 2. The nest's owner shares the server over Tailscale
+### 2. The nest's owner shares the nest over Tailscale
 
 Two homes usually have two Tailscale accounts. The slot's card on the nest's dashboard has
-these steps under **Let *name* reach this server (Tailscale)**, open until backups come in,
+these steps under **Let *name* reach this nest (Tailscale)**, open until backups come in,
 with links to Tailscale's admin console:
 
-1. **Share this server with the family member.** **Open Machines**, find this server,
-   open its **⋯** menu, choose **Share…**, and send the share to the family member's
-   Tailscale login (the slot's **Their Tailscale login**, if you gave one). **They must
-   accept it** (next step), or their server cannot see the nest. Their server then sees
-   the nest, and nothing else in your Tailscale.
-2. **Let only them reach the backup service.** **Open Access controls**, and add the rule
+1. **Share the nest machine with the family member.** **Open Machines**, find the nest
+   machine (`<your server>-nest`), open its **⋯** menu, choose **Share…**, and send the
+   share to the family member's Tailscale login (the slot's **Their Tailscale login**, if
+   you gave one). **They must accept it** (next step), or their server cannot see the
+   nest. The nest machine runs only the backup service, so they reach that and nothing
+   else of your server.
+2. **Only if your Tailscale policy is strict** (you changed it so people a machine is
+   shared with reach only what a rule allows): **Open Access controls**, and add the rule
    shown (its **Copy** button copies it) to the policy file, inside its `grants` list, or
    as that list if there is none. Then save. It looks like this:
 
@@ -88,11 +95,18 @@ with links to Tailscale's admin console:
    {"grants": [{"src": ["family-member@example.com"], "dst": ["100.101.102.103/32"], "ip": ["tcp:8765"]}]}
    ```
 
-   The family member reaches port 8765 (the backup service) only. With no login given for
-   the slot, the rule says `family-member@example.com`: put their Tailscale email in its
-   place.
+   With no login given for the slot, the rule says `family-member@example.com`: put their
+   Tailscale email in its place. A new Tailscale account needs no rule.
 
-If both servers are in one Tailscale account, skip the share and add the rule only.
+If both servers are in one Tailscale account, skip the share.
+
+A slot made by an older NekoServer, before the nest had a machine of its own, names this
+whole server in its invite, and its card says to share this server and add the rule.
+Under Tailscale's default policy, sharing the whole server lets the family member reach
+everything it offers over Tailscale (the dashboard and every app's sign-in page too), not
+only the backup service: the rule limits them only under a strict policy. To share the
+backup service alone, make a new slot for them, send them its invite, and remove the old
+slot once their backups reach the new one.
 
 **On the family member's side: accept the share.** Tailscale emails them a link. They
 open it, signed in to the Tailscale account their server uses, and accept. The nest is

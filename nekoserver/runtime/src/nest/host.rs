@@ -202,18 +202,6 @@ pub fn copy_on_write(image: &Path) -> bool {
     }
 }
 
-/// Where family members reach the backup service, for a new invite: the nest's own
-/// Tailscale machine once it is signed in (sharing it lets them reach the backup service
-/// only), else this server's own address. (address, Tailscale name, whether
-/// it is the nest's own machine.)
-fn reached_from(machine: &Value, host: &Value) -> (String, String, bool) {
-    let text = |v: &Value| v.as_str().unwrap_or("").to_string();
-    match (machine["state"].as_str(), machine["address"].as_str()) {
-        (Some("on"), Some(address)) => (address.to_string(), text(&machine["host_name"]), true),
-        _ => (text(&host["address"]), text(&host["host_name"]), false),
-    }
-}
-
 /// A slot's use, for the page: used, size, share, and whether it is nearly full (95%).
 pub fn usage(place: &Place, slot: &str) -> Value {
     let mount = mount_of(place, slot);
@@ -477,16 +465,18 @@ pub fn create(place: &Place, request: &SlotRequest, machine: &Value) -> Result<S
             "This server does not keep family backups: switch Family Nest on in setup",
         ));
     }
+    // Every invite names the nest's own Tailscale machine, which runs only the backup
+    // service: sharing it gives the family member that and nothing else of this server.
+    let address = machine["address"].as_str().unwrap_or("");
+    if machine["state"] != "on" || !invite::tailscale_ipv4(address) {
+        return Err(Error::new("The nest is not signed in to Tailscale and running yet. Sign it in under The nest on Tailscale on this page (or wait a minute while it restarts), then make the slot. Nothing was made"));
+    }
     if images_drive_away(place) {
         return Err(Error::new(
             "The media drive is not connected. Connect it (or restart the server), then make the slot",
         ));
     }
     restic::new_enough(&place.restic)?;
-    let address = place.settings["host"]["address"].as_str().unwrap_or("");
-    if !invite::tailscale_ipv4(address) {
-        return Err(Error::new("This server has no Tailscale address yet. Connect Tailscale (run setup again), then make the slot"));
-    }
     common::directory(&place.images, 0o700)?;
     let bytes = request.quota_gb * 1_000_000_000;
     let (_, free) = common::room(&place.images)?;
@@ -496,11 +486,6 @@ pub fn create(place: &Place, request: &SlotRequest, machine: &Value) -> Result<S
             super::size_words(free),
             request.quota_gb
         )));
-    }
-    // A machine that did not answer, or is still starting, is asked again later rather than
-    // the invite quietly naming this whole server instead of it.
-    if matches!(machine["state"].as_str(), Some("off" | "starting")) {
-        return Err(Error::new("The nest's Tailscale machine did not answer just now: Docker may be busy, or it is restarting. Nothing was made. Make the slot again in a minute"));
     }
     let slot = format!("nest-{}", invite::secret(8)?.to_lowercase());
     // Kept while the slot is being made: a restart part-way leaves it, and the next start
@@ -589,10 +574,10 @@ fn make(
     htpasswd.push(slot.to_string());
     tool(&htpasswd, &format!("{password}\n"), 120)?;
     start_service(place)?;
-    let (address, host_name, own_machine) = reached_from(machine, host);
+    let text = |v: &Value| v.as_str().unwrap_or("").to_string();
     let invite = Invite {
-        address,
-        host_name,
+        address: text(&machine["address"]),
+        host_name: text(&machine["host_name"]),
         port: u16::try_from(host["port"].as_u64().unwrap_or(super::port() as u64))
             .unwrap_or(super::port()),
         user: slot.to_string(),
@@ -611,7 +596,7 @@ fn make(
             "id": slot, "name": request.name, "quota_gb": request.quota_gb, "login": request.login,
             "created": super::now(),
             // Invited at the nest's own Tailscale machine: sharing that machine is enough.
-            "own_machine": own_machine,
+            "own_machine": true,
             "retention": {"daily": DEFAULT_RETENTION.0, "weekly": DEFAULT_RETENTION.1, "monthly": DEFAULT_RETENTION.2},
         });
         match all["slots"].as_array_mut() {
@@ -1195,9 +1180,8 @@ mod tests {
             "media_mount": media.display().to_string(), "host": {"enabled": true}}))
         .unwrap();
         let request = SlotRequest::from_value(&json!({"name": "Grandma", "quota_gb": 5})).unwrap();
-        let refused = create(&place, &request, &json!({"state": "on"}))
-            .unwrap_err()
-            .to_string();
+        let machine = json!({"state": "on", "address": "100.110.79.102"});
+        let refused = create(&place, &request, &machine).unwrap_err().to_string();
         assert!(
             refused.starts_with("The media drive is not connected"),
             "{refused}"
@@ -1329,34 +1313,27 @@ mod tests {
     }
 
     #[test]
-    fn a_new_invite_names_the_nest_machine_once_it_is_signed_in() {
-        let host = json!({"address": "100.122.164.7", "host_name": "nekotest.tail4772a4.ts.net"});
-        let on = json!({"state": "on", "address": "100.110.79.102", "host_name": "nekotest-nest-1.tail4772a4.ts.net"});
-        assert_eq!(
-            reached_from(&on, &host),
-            (
-                "100.110.79.102".into(),
-                "nekotest-nest-1.tail4772a4.ts.net".into(),
-                true
-            )
-        );
-        // A machine that did not answer or is starting stops the slot before anything is made.
-        let source = include_str!("host.rs");
-        let create = &source[source.find("pub fn create(").unwrap()..];
-        assert!(
-            create.find("Some(\"off\" | \"starting\")").unwrap()
-                < create.find("let slot = ").unwrap()
-        );
-        // Not signed in yet (or no container): this server's own address.
-        for machine in [json!({"state": "sign_in"}), json!({"state": "off"})] {
-            assert_eq!(
-                reached_from(&machine, &host),
-                (
-                    "100.122.164.7".into(),
-                    "nekotest.tail4772a4.ts.net".into(),
-                    false
-                )
+    fn no_slot_is_made_before_the_nest_machine_is_signed_in() {
+        // Until then an invite could only name this whole server.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/nest-unsigned-{}", std::process::id()));
+        let place = Place::from_settings(&json!({"data_mount": root.display().to_string(),
+            "host": {"enabled": true, "address": "100.122.164.7"}}))
+        .unwrap();
+        let request = SlotRequest::from_value(&json!({"name": "Grandma", "quota_gb": 5})).unwrap();
+        for machine in [
+            json!({"state": "sign_in"}),
+            json!({"state": "starting"}),
+            json!({"state": "off"}),
+            json!({"state": "on"}),
+        ] {
+            let refused = create(&place, &request, &machine).unwrap_err().to_string();
+            assert!(
+                refused.starts_with("The nest is not signed in"),
+                "{refused}"
             );
         }
+        assert!(!place.images.exists());
+        let _ = fs::remove_dir_all(&root);
     }
 }
