@@ -85,6 +85,7 @@ The last round of bug hunting by reading the code (round 18), and what running t
 - GATEWAY.md says what installing the server's certificate means: a device that trusts it accepts any website certificate the server's key signs, so the certificate should be removed from each device when the server or its SSD leaves the house.
 - **SECURITY.md says which backups are encrypted** (the password list and the apps' password files, and the app settings on the USB drive) and that the rest, on the HDD, the USB drive and the cards, can be read by anyone holding the drive; STORAGE.md says the USB drive is not encrypted.
 - SECURITY.md says that nothing on the server can be reached from the internet but the optional torrent peer port, and that the apps reach out to the internet.
+- SECURITY.md names the containers that keep Docker's usual rights and the one that gets one more (the download VPN's).
 
 #### Found by the review of round 19's own changes
 - **The media check after an update waits only for what the update is held to**: a row that was already waiting for you (Seerr never set up, say), or another app's trouble an app's update is not judged on, no longer makes every update and every monthly check wait the full `health_wait_seconds` (5 minutes by default) for nothing. While it does wait, the log says so.
