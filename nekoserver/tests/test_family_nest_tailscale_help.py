@@ -2,8 +2,9 @@
 
 The nest's slot card says how the family member reaches the nest: share the nest's own
 machine (or, for a slot made before it, this server and an access rule with its Copy
-button), which they must accept, with links to Tailscale's admin console. The backing-up server's card says how to accept the
-share and links to Machines. Both use each server's own names, never an example name."""
+button), which they must accept, with links to Tailscale's admin console. The backing-up
+server's card says how to accept the share and links to Machines. Both use each server's
+own names, never an example name."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import shutil

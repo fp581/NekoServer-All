@@ -367,8 +367,9 @@ the nest reachable (shared with your new server's Tailscale account, step 2 abov
    **Look again** if you plugged it in just now), then type its passphrase. Or choose
    **I will type the kit** and paste the `NEST1-` line.
 4. Setup pairs with your slot on the nest, tests the connection, and lists the restore points,
-   newest first, each with every folder it puts back. Choose one whose folders you know. A nest that does not answer now (asleep, offline for the night)
-   leaves the apps to start with empty folders, and the next `sudo bash install.sh` asks again.
+   newest first, each with every folder it puts back. Choose one whose folders you know. A
+   nest that does not answer now (asleep, offline for the night) leaves the apps to start
+   with empty folders, and the next `sudo bash install.sh` asks again.
 5. The restore starts. Every folder is restored in its place. A file already there is
    kept, never overwritten, so a folder on a drive that survived only gets back what it
    is missing, not a second copy. Setup waits for the restore and says how long it has run, so
