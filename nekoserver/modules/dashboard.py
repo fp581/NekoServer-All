@@ -699,7 +699,8 @@ def choose_pin(binary, log, ask=getpass.getpass):
     """Phones and tablets need a PIN to change fans and lights (the server itself
     doesn't), and app changes (restart or close, updates, Ask Neko, media folders, backup
     cards) need it everywhere (control.rs). Asked once; skipped
-    without a keyboard. Only a slow salted hash is kept."""
+    without a keyboard. The control service keeps only a slow salted hash (a PIN from the
+    accounts page is also in the account store)."""
     if (CONTROL_CONFIG / 'pin.json').exists():
         return False
     import account_store
