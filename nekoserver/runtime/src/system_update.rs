@@ -551,10 +551,7 @@ pub fn run(a: &Args) -> Result<()> {
         // is put right first.
         let restart_now = restart && stopped.is_none();
         if restart_now && backup_elsewhere(&nest) {
-            wait_for_backups(&nest, &mut lock);
-            if lock.is_none() {
-                lock = crate::maintenance::job_lock_within(&data, std::time::Duration::ZERO).ok();
-            }
+            wait_for_backups(&nest, &mut lock, &data);
         }
         // The night is looked at again now: waiting for the lock and installing can take
         // hours, and a restart is never started once people may be using the server.
@@ -834,10 +831,10 @@ fn stopped_part_way(
 /// Waits up to NEST_WAIT for a Family Nest backup or restore, or a weekly USB copy, at
 /// work to finish. The weekly USB copy needs the jobs' `lock` for its Nextcloud and
 /// settings steps: it is let go as soon as the copy is seen at work, also when the copy
-/// starts during the wait, and the caller takes it again (at once, or no restart). A
-/// Family Nest job never takes it: kept then, so the backups waiting behind these updates
-/// do not take it meanwhile.
-fn wait_for_backups(nest: &Value, lock: &mut Option<std::fs::File>) {
+/// starts during the wait, and taken again after it (at once, on the apps drive `data`,
+/// or no restart). A Family Nest job never takes it: kept then, so the backups waiting
+/// behind these updates do not take it meanwhile.
+fn wait_for_backups(nest: &Value, lock: &mut Option<std::fs::File>, data: &Path) {
     let waited = std::time::Instant::now();
     while backup_elsewhere(nest) && waited.elapsed() < NEST_WAIT {
         if common::operation_elsewhere(Path::new(crate::backup::USB_LOCK)) {
@@ -847,6 +844,9 @@ fn wait_for_backups(nest: &Value, lock: &mut Option<std::fs::File>) {
             "waiting for a Family Nest job or the weekly USB copy to finish before the restart",
         );
         std::thread::sleep(std::time::Duration::from_secs(60));
+    }
+    if lock.is_none() {
+        *lock = crate::maintenance::job_lock_within(data, std::time::Duration::ZERO).ok();
     }
 }
 
@@ -1517,13 +1517,15 @@ mod tests {
         // The weekly USB copy waited for needs the lock itself: let go during that wait, and
         // with it not taken again at once, no restart.
         // A Family Nest job does not need it: kept then.
-        let wait = body.find("wait_for_backups(&nest, &mut lock);").unwrap();
+        let wait = body
+            .find("wait_for_backups(&nest, &mut lock, &data);")
+            .unwrap();
         let waits = &source[source.find("fn wait_for_backups(").unwrap()..];
         let pass = &waits[waits.find("while backup_elsewhere(nest)").unwrap()..];
         assert!(
             pass.find("drop(lock.take());").unwrap() < pass.find("std::thread::sleep").unwrap()
         );
-        assert!(body[wait..].contains("if lock.is_none() {\n                lock = crate::maintenance::job_lock_within(&data, std::time::Duration::ZERO).ok();"));
+        assert!(pass.contains("if lock.is_none() {\n        *lock = crate::maintenance::job_lock_within(data, std::time::Duration::ZERO).ok();"));
         assert!(body[wait..].contains("&& lock.is_some()"));
         assert!(body.trim_end().ends_with("result"));
     }
