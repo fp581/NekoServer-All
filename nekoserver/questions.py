@@ -527,7 +527,8 @@ Q = {
         'screen': NEST,
         'title': 'Which backup should come back?',
         'hint': 'The newest is first. Folders that are empty or missing here are restored in their places; '
-        'a folder with files in it gets its copy beside it, so nothing here is overwritten.',
+        'a folder with files in it gets its copy beside it, so nothing here is overwritten. '
+        'Each lists every folder it puts back: choose one whose folders you know.',
         'kind': 'choice',
     },
     # ---- recovery

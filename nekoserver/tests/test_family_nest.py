@@ -65,9 +65,9 @@ class KitTests(unittest.TestCase):
 
 
 class RestorePointTests(unittest.TestCase):
-    def test_a_restore_point_is_named_by_its_time_and_folders(self):
+    def test_a_restore_point_is_named_by_its_time_and_every_folder(self):
         point = {'time': '2026-11-30T02:00:41.1Z', 'paths': ['/a', '/b', '/c', '/d', '/e']}
-        self.assertEqual(family_nest.restore_point_label(point), '2026-11-30 02:00: /a, /b, /c and 2 more')
+        self.assertEqual(family_nest.restore_point_label(point), '2026-11-30 02:00: /a, /b, /c, /d, /e')
         self.assertEqual(family_nest.restore_point_label({'time': '', 'paths': None}), ': ')
 
     def test_the_restore_is_asked_into_the_folders_own_places(self):

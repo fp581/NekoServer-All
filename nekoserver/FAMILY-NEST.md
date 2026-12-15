@@ -366,7 +366,7 @@ the nest reachable (shared with your new server's Tailscale account, step 2 abov
    **Look again** if you plugged it in just now), then type its passphrase. Or choose
    **I will type the kit** and paste the `NEST1-` line.
 4. Setup pairs with your slot on the nest, tests the connection, and lists the restore points,
-   newest first. Choose one. A nest that does not answer now (asleep, offline for the night)
+   newest first, each with every folder it puts back. Choose one whose folders you know. A nest that does not answer now (asleep, offline for the night)
    leaves the apps to start with empty folders, and the next `sudo bash install.sh` asks again.
 5. The restore starts. Every folder is restored in its place. A file already there is
    kept, never overwritten, so a folder on a drive that survived only gets back what it
@@ -414,7 +414,10 @@ Recovery Kit**, pair, then **Restore files**.
   `my-config.json`; restic's own messages are cleaned of them before they are saved.
 - The nest's own login to each slot (to remove old backups) is a separate restic key that
   never leaves the nest (root only). Like the family's own key, it opens the slot's
-  repository: restic has one master key per repository.
+  repository: restic has one master key per repository. So it can also add a restore
+  point. A restore onto a new server puts each folder of the chosen restore point back in
+  its own place, as root, except the system's own folders: setup names every folder of
+  each restore point, so choose one whose folders you know.
 - The backup service listens on the nest's Tailscale address only, never the home network.
 
 ## Test results
