@@ -578,6 +578,7 @@ impl<'a> Backup<'a> {
         self.status["attempt"] = json!(0);
         self.status["next_retry_at"] = Value::Null;
         self.status["error_kind"] = Value::Null;
+        self.status["last_error"] = Value::Null;
         self.status["progress"] = Value::Null;
         // A size that could not be read keeps the last one known.
         let usage = self.usage();
@@ -1143,17 +1144,16 @@ pub fn restore(place: &Place) -> Result<()> {
         let (written_again, kept): (Vec<String>, Vec<String>) =
             paths.into_iter().partition(cut_off);
         let rewrites = !written_again.is_empty();
-        let (mut files, mut bytes) = (0, 0);
+        let mut bytes = 0;
         for (group, overwrite) in [(kept, "never"), (written_again, "if-changed")] {
             if group.is_empty() && !(everything && overwrite == "never") {
                 continue;
             }
             let last = restore_into(&restic, &invite, &snapshot, &target, &group, overwrite)?;
-            files += last["files_restored"].as_u64().unwrap_or(0);
             bytes += last["bytes_restored"].as_u64().unwrap_or(0);
         }
         Ok(
-            json!({"files": files, "bytes": bytes, "target": place_words, "rewrites": rewrites, "not_here": not_here, "restored": restored, "left_out": left_out}),
+            json!({"bytes": bytes, "target": place_words, "rewrites": rewrites, "not_here": not_here, "restored": restored, "left_out": left_out}),
         )
     })();
     state["finished_at"] = json!(super::now());
@@ -1205,7 +1205,6 @@ fn not_here_words(left_out: &[String], cut_off: impl Fn(&String) -> bool) -> Str
 /// are chosen for the backups.
 fn completed(place: &Place, state: &mut Value, done: &Value, original: bool, unfinished: &Path) {
     state["state"] = json!("completed");
-    state["files"] = done["files"].clone();
     state["bytes"] = done["bytes"].clone();
     // The folders not restored, so the card and setup say it worked only in part.
     state["left_out"] = done["left_out"].clone();
@@ -1701,6 +1700,8 @@ mod tests {
             .collect();
         assert_eq!(restores.len(), 1, "{args}");
         assert!(restores[0].contains("--overwrite never") && !restores[0].contains("--include"));
+        // restic counts the folders it makes as files: no count of files is said.
+        assert!(read(&place.client_file("restore.json")).get("files").is_none());
         // A backup bigger than the room on the folder's drive is never started.
         std::fs::remove_dir_all(root.join("restored")).unwrap();
         std::fs::remove_file(root.join("args")).unwrap();
@@ -1766,11 +1767,13 @@ mod tests {
             data_added: 10,
             files_new: 1,
         };
-        Backup::new(&place, invite, json!({}), json!({}), lock)
+        let failed_before = json!({"last_error": "rest:http://nest-k3x9q2:***@100.101.102.103:8765/ unreachable"});
+        Backup::new(&place, invite, json!({}), failed_before, lock)
             .saved(&ended)
             .unwrap();
         let status = read(&place.client_file("status.json"));
         assert_eq!(status["state"], "completed_unreadable");
+        assert_eq!(status["last_error"], Value::Null);
         assert_eq!(status["last_success"]["snapshot"], "abc123");
         let _ = std::fs::remove_dir_all(&root);
     }

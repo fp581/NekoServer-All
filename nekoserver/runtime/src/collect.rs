@@ -3326,7 +3326,7 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
                 ),
                 message,
             ),
-            (false, _, None) if none_yet => (format!("Nothing is backed up to {who} yet"), message),
+            (false, _, None) if none_yet => (format!("Nothing is being backed up to {who}"), message),
             _ if !missing.is_empty() => (
                 format!("Backups to {who} leave folders out"),
                 format!(
@@ -9222,7 +9222,7 @@ mod split_tests {
             [
                 "Backups to Dana failed",
                 "No backup to the family nest for 5 days",
-                "Nothing is backed up to Ari yet",
+                "Nothing is being backed up to Ari",
                 "Backups to Ana leave folders out",
                 "Backups to Eve wait for setup's restore"
             ]
