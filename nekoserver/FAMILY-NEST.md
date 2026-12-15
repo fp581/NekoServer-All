@@ -107,9 +107,9 @@ Machines** link to check.
 2. Press **Test the connection**. It tells these apart:
    - **Connected**, and whether **directly** or **through a Tailscale relay** (a relay
      works, only slower).
-   - **Step 1 is missing: *name*'s server is not shared with your Tailscale**: the nest's owner
-     has not shared the server with your Tailscale login, or you have not accepted the
-     share. Having shared your own server with them does not count: each side shares
+   - **Step 1 is missing: *name*'s server is not shared with your Tailscale**: the nest's
+     owner has not shared the server with your Tailscale login, or you have not accepted
+     the share. Having shared your own server with them does not count: each side shares
      its own.
    - **Step 2 is missing: *name*'s server is in your Tailscale and online, but its backup
      service does not let this home in**: the access rule is missing (or leaves you out),
@@ -139,10 +139,10 @@ backups to any nest failed, or have not worked for 3 days.
 
 **Stop backing up to <their name>** ends the backups to a nest added later; your backups
 there stay until its owner removes your slot. The first nest has no such button: it is
-changed by pairing with another invite, as before. The backups at the old nest are not deleted: they stay there
-until its owner removes your slot, and your old Recovery Kit opens only them. Save the
-**Recovery Kit** again after the new pairing: it is the only one that opens the backups at
-the new nest.
+changed by pairing with another invite. The backups at the old nest are not deleted: they
+stay there until its owner removes your slot, and your old Recovery Kit opens only them.
+Save the **Recovery Kit** again after the new pairing: it is the only one that opens the
+backups at the new nest.
 
 ## Share your library
 
