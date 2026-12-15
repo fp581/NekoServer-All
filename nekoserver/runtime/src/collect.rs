@@ -1419,7 +1419,7 @@ fn startup() -> Value {
     let mut args = vec![
         "systemctl",
         "show",
-        "--property=Id,LoadState,UnitFileState,ActiveState,TriggeredBy",
+        "--property=Id,LoadState,UnitFileState,ActiveState,TriggeredBy,Job",
     ];
     args.extend(STARTUP.iter().map(|u| u.0));
     args.extend(STARTUP_SOCKETS);
@@ -1463,6 +1463,11 @@ fn parse_startup(out: &str) -> Vec<Value> {
                 && socket.split_whitespace().any(&listening)
             {
                 active = "active";
+            }
+            // A start still queued (at boot, the control service waits for Docker, slow
+            // on a slow disk) reads "inactive" with a job: it is starting, not stopped.
+            if active == "inactive" && fields.get("Job").is_some_and(|j| !j.is_empty()) {
+                active = "activating";
             }
             Some(json!({"unit": id, "name": label, "enabled": enabled, "active": active}))
         })
@@ -6670,6 +6675,14 @@ mod os_tests {
             .unwrap()
             .iter()
             .any(|a| a["id"] == "startup:nekoserver-dashboard.service:failed"));
+        // The control service whose start is still queued behind Docker at boot is
+        // starting, not "not running"; with no start queued, it is not running.
+        let control = |job: &str| {
+            let units = parse_startup(&format!("Id=nekoserver-control.service\nLoadState=loaded\nUnitFileState=enabled\nActiveState=inactive\nJob={job}"));
+            alerts(&json!({ "startup": units }))[0]["title"].clone()
+        };
+        assert_eq!(control("2041"), Value::Null);
+        assert_eq!(control(""), "Fan & light control is not running");
         // Enabled but failed is not healthy; a finished one-shot is.
         let units = parse_startup("Id=smb.service\nLoadState=loaded\nUnitFileState=enabled\nActiveState=failed\n\nId=nekoserver-app-resume.service\nLoadState=loaded\nUnitFileState=enabled\nActiveState=inactive");
         let shown = alerts(&json!({ "startup": units }));

@@ -4949,16 +4949,10 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
     // A failed run comes back the next night (a few nights), not next month: a month
     // without a verified snapshot and the updates is too long for a passing trouble.
     let retried = |failure: Error| -> Error {
-        if tried < RETRY_NIGHTS {
-            Error::new(&format!(
-                "{failure}; {}",
-                retry_next_night(&cfg, &cfgpath, &data, tried)
-            ))
-        } else {
-            Error::new(&format!(
-                "{failure}; it failed {RETRY_NIGHTS} nights running, so it runs again next month"
-            ))
-        }
+        Error::new(&format!(
+            "{failure}; {}",
+            retry_next_night(&cfg, &cfgpath, &data, tried)
+        ))
     };
     // A night that fails before its report opens is still reported and still gets its
     // next night; otherwise the dashboard would keep saying "tries again on <the night
@@ -5085,9 +5079,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
             if cut_in.is_none() && std::env::var("SERVICE_RESULT").is_ok_and(|r| r == "timeout") {
                 mark_night_ran_out(&data);
             }
-            if tried < RETRY_NIGHTS {
-                retry_next_night(&cfg, &cfgpath, &data, tried);
-            }
+            retry_next_night(&cfg, &cfgpath, &data, tried);
         }
         return Ok(());
     }
@@ -6316,8 +6308,13 @@ fn finish_report(
     common::atomic_json(report, &value).map(|_| !installed)
 }
 /// Arrange the failed monthly run's next night (after `tried` nights) and note it in its
-/// report: what is said about it.
+/// report, or after RETRY_NIGHTS nights leave it to next month and remove the next-night
+/// timer an earlier try set: what is said about it.
 fn retry_next_night(cfg: &Value, cfgpath: &Path, data: &Path, tried: u64) -> String {
+    if tried >= RETRY_NIGHTS {
+        retry_timer(Path::new("/etc/systemd/system"), None, &systemctl);
+        return format!("it failed {RETRY_NIGHTS} nights running, so it runs again next month");
+    }
     let again = again_next_night(cfg);
     let said = format!("{again} (night {} of {RETRY_NIGHTS})", tried + 1);
     // On a line of its own too: a long failure text leaves no room for it in the
@@ -6563,12 +6560,7 @@ fn again_next_night(cfg: &Value) -> String {
     // The service runs with TZ set to the server's time zone, like the monthly timer.
     let zone = std::env::var("TZ").unwrap_or_default();
     let when = format!("{day} {time}:00 {zone}").trim().to_string();
-    let systemctl = |args: &[&str]| {
-        let mut all = vec!["systemctl"];
-        all.extend_from_slice(args);
-        common::probe(&all, 60).0 == 0
-    };
-    if retry_timer(Path::new("/etc/systemd/system"), &when, &systemctl) {
+    if retry_timer(Path::new("/etc/systemd/system"), Some(&when), &systemctl) {
         format!("{TRIES_AGAIN_ON}{when}")
     } else {
         "it could not be set to try again tomorrow night, so it runs next month (or start it in a night yourself: sudo systemctl start nekoserver-maintenance.service)".to_string()
@@ -6576,11 +6568,23 @@ fn again_next_night(cfg: &Value) -> String {
 }
 const TRIES_AGAIN_ON: &str = "the monthly update tries again on ";
 pub(crate) const RETRY_NIGHT_TIMER: &str = "nekoserver-maintenance-next-night.timer";
+/// Runs systemctl with the given arguments: whether it succeeded.
+fn systemctl(args: &[&str]) -> bool {
+    let mut all = vec!["systemctl"];
+    all.extend_from_slice(args);
+    common::probe(&all, 60).0 == 0
+}
 /// Write the next night's timer (`when`, a systemd calendar time) into `units` and switch
-/// it on; `systemctl` runs systemctl with the given arguments. A night the server was off
-/// for is caught up at its next start (Persistent=true): the run then waits for the night
-/// when it starts in the day ("Not started", tried again the next night).
-fn retry_timer(units: &Path, when: &str, systemctl: &dyn Fn(&[&str]) -> bool) -> bool {
+/// it on, or with no `when` switch it off and remove it; `systemctl` runs systemctl with
+/// the given arguments. A night the server was off for is caught up at its next start
+/// (Persistent=true): the run then waits for the night when it starts in the day ("Not
+/// started", tried again the next night).
+fn retry_timer(units: &Path, when: Option<&str>, systemctl: &dyn Fn(&[&str]) -> bool) -> bool {
+    let Some(when) = when else {
+        systemctl(&["disable", "--now", RETRY_NIGHT_TIMER]);
+        let _ = fs::remove_file(units.join(RETRY_NIGHT_TIMER));
+        return systemctl(&["daemon-reload"]);
+    };
     let text = format!(
         "[Unit]\nDescription=NekoServer monthly update, tried again the next night\n[Timer]\nOnCalendar={when}\nAccuracySec=1min\nPersistent=true\nUnit=nekoserver-maintenance.service\n[Install]\nWantedBy=timers.target\n"
     );
@@ -7839,7 +7843,7 @@ pub(crate) mod tests {
         };
         assert!(retry_timer(
             &units,
-            "2026-11-03 02:30:00 Europe/Lisbon",
+            Some("2026-11-03 02:30:00 Europe/Lisbon"),
             &systemctl
         ));
         let text = fs::read_to_string(units.join(RETRY_NIGHT_TIMER)).unwrap();
@@ -7860,7 +7864,18 @@ pub(crate) mod tests {
             ]
         );
         // systemd refusing it is said (the report then promises no retry).
-        assert!(!retry_timer(&units, "x", &|_: &[&str]| false));
+        assert!(!retry_timer(&units, Some("x"), &|_: &[&str]| false));
+        // Left to next month, the timer is switched off and removed: it would run again.
+        ran.borrow_mut().clear();
+        assert!(retry_timer(&units, None, &systemctl));
+        assert!(!units.join(RETRY_NIGHT_TIMER).exists());
+        assert_eq!(
+            *ran.borrow(),
+            [
+                format!("disable --now {RETRY_NIGHT_TIMER}"),
+                "daemon-reload".to_string()
+            ]
+        );
         let source = include_str!("maintenance.rs");
         let body = &source[source.find("fn again_next_night(").unwrap()..];
         assert!(!body[..body.find("\n}\n").unwrap()].contains("systemd-run"));
@@ -9605,9 +9620,11 @@ pub(crate) mod tests {
         let source = include_str!("maintenance.rs");
         let run = &source[source.find("pub fn run(a: &Args, recover: bool)").unwrap()..];
         let run = &run[..run.find("\n}\n").unwrap()];
-        assert!(
-            run.contains("if tried < RETRY_NIGHTS {") && run.contains("again_next_night(&cfg)")
-        );
+        assert!(run.contains("retry_next_night(&cfg, &cfgpath, &data, tried)"));
+        let retry = &source[source.find("fn retry_next_night(").unwrap()..];
+        assert!(retry.contains(
+            "if tried >= RETRY_NIGHTS {\n        retry_timer(Path::new(\"/etc/systemd/system\"), None, &systemctl);"
+        ));
         assert!(
             run.contains("Err(failure) if !common::postponed(&failure) => Err(retried(failure)),"),
             "a postponed run already has its night"
