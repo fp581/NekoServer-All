@@ -243,7 +243,8 @@ It asks for the passphrase and prints the `NEST1-` line.
 
 Every 10 minutes the server looks whether a backup is due. A backup:
 
-- shows **Looking at files**, then **Uploading** with how much is done;
+- shows **Preparing** (connecting to the nest, then looking at the files), then
+  **Uploading** with how much is done;
 - saves a *restore point* (a restic snapshot) on the nest;
 - shows **Backed up** once the restore point is confirmed there (asked back from the
   nest). **Last successful backup** changes only then;
@@ -252,8 +253,10 @@ Every 10 minutes the server looks whether a backup is due. A backup:
   the files skipped.
 
 **When it fails**, it waits and tries again by itself: after 2, 5, 10, 20, 40, 60, 60 and
-60 minutes, 9 tries in all (about four hours), also across a restart of the server. Each try runs the same
-backup again; it never runs twice at once. The page says **Waiting to retry** and when.
+60 minutes, 9 tries in all, also across a restart of the server. That is about four hours,
+or up to about seven when the nest does not answer at all, because restic itself waits
+up to 15 minutes for it on each try. Each try runs the same backup again; it never runs
+twice at once. The page says **Waiting to retry** and when.
 
 A cut-off upload loses little: restic saves the list of what reached the nest (its index)
 every 10 minutes, and the next try sends only what is not on that list. At most the last

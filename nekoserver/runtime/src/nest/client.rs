@@ -26,8 +26,10 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// The waits before each new try, in minutes: about four hours in all. A nest still
-/// unreachable after that is left until the next scheduled backup, and said so.
+/// The waits before each new try, in minutes: about four hours in all, and up to about
+/// seven when the nest does not answer at all (restic waits up to 15 minutes for it on
+/// each try). A nest still unreachable after that is left until the next scheduled
+/// backup, and said so.
 pub const RETRY_MINUTES: [u64; 8] = [2, 5, 10, 20, 40, 60, 60, 60];
 /// The slot is said to be nearly full from here on.
 pub const NEARLY_FULL: f64 = 0.95;
@@ -440,7 +442,9 @@ impl<'a> Backup<'a> {
             }
             self.status["started_at"] = json!(super::now());
             self.status["progress"] = Value::Null;
-            self.say("scanning", "Looking at the files to back up.")?;
+            // restic first waits for the nest (up to 15 minutes when it does not answer);
+            // its first progress line says it is looking at the files.
+            self.say("scanning", "Connecting to the nest.")?;
             let ended = self.attempt(&present)?;
             match ended.kind {
                 Kind::Done | Kind::DoneWithUnreadable => match self.confirmed(&ended.snapshot) {
@@ -621,7 +625,7 @@ impl<'a> Backup<'a> {
             }
             self.status["error_kind"] = json!("gave_up");
             self.status["next_retry_at"] = Value::Null;
-            self.say("failed", &format!("The nest could not be reached for about four hours, so this backup gave up. The next scheduled backup tries again. Earlier backups are safe. Last reason: {}", ended.reason))?;
+            self.say("failed", &format!("The nest could not be reached for several hours, so this backup gave up. The next scheduled backup tries again. Earlier backups are safe. Last reason: {}", ended.reason))?;
             return Ok(false);
         };
         let at = super::now() + wait.as_secs();
@@ -1714,6 +1718,34 @@ mod tests {
         let body = &source[source.find("fn restore_into(").unwrap()..];
         let body = &body[..body.find("\n}\n").unwrap()];
         assert!(body.contains("restic.stream(&args, Duration::MAX,"));
+    }
+
+    #[test]
+    fn a_try_says_it_connects_until_restic_looks_at_the_files() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, place, invite) = paired_place("connecting");
+        let restic = root.join("no-restic");
+        let status = place.client_file("status.json");
+        std::fs::write(
+            &restic,
+            format!(
+                "#!/bin/sh\ncase \"$*\" in\n*version*) echo 'restic 0.18.1 compiled with go1.24';;\n*backup\\ --json*) cp '{}' '{}/seen'; echo '{{\"message_type\":\"summary\",\"snapshot_id\":\"abc123\"}}';;\n*snapshots*) echo '[{{\"id\":\"abc123\"}}]';;\nesac\n",
+                status.display(),
+                root.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let lock = common::lock(&place.client_file("backup.lock")).unwrap();
+        let settings = json!({"folders": [root.display().to_string()]});
+        Backup::new(&place, invite, settings, json!({}), lock)
+            .run(Why::Asked)
+            .unwrap();
+        let seen: Value =
+            serde_json::from_str(&std::fs::read_to_string(root.join("seen")).unwrap()).unwrap();
+        assert_eq!(seen["message"], "Connecting to the nest.");
+        assert_eq!(read(&status)["state"], "completed");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
