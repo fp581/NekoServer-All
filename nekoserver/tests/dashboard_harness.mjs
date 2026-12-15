@@ -35,6 +35,7 @@ const CALLS = new Set([
   'panelAlerts',
   'jobLine',
   'lastUpdate',
+  'updateCard',
   'gettingStarted',
   'companionWords',
   'upgradeAtWork',
@@ -1037,6 +1038,12 @@ SPECIAL.streamingKeyCard = status => {
   keptPage();
   const card = app.streamingKeyCard(status);
   return card ? shown(card) : null;
+};
+
+/* A card on the Updates page's Apps tab: every word it shows. */
+SPECIAL.updateCard = u => {
+  keptPage();
+  return shown(app.updateCard(u));
 };
 
 /* One call after the other: the ones above each bring their own page and server. */

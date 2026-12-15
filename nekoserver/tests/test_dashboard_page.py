@@ -116,6 +116,21 @@ class DashboardPageTests(unittest.TestCase):
             ],
         )
 
+    def test_a_part_beside_the_apps_has_no_snapshot_and_no_update_now(self):
+        # Tailscale, rest-server and Ollama are checked and put back to their previous
+        # image (maintenance/parts.rs): no snapshot is taken, and Update now is not offered.
+        waiting = {'version': '1.106.6', 'sig': 'ab12cd34ef56ab78', 'first_seen': 1, 'installs_from': 2}
+        part, app = page(
+            ('updateCard', {'app': 'tailscale', 'installed': '1.104.7', 'waiting': [waiting], 'history': {}}),
+            ('updateCard', {'app': 'jellyfin', 'installed': '10.11.2', 'waiting': [waiting], 'history': {}}),
+        )
+        self.assertIn('Tailscale (Family Nest’s machines)', part)
+        self.assertIn('Install at the next update night', part)
+        self.assertNotIn('Update now', part)
+        self.assertNotIn('snapshot', part)
+        self.assertIn('Update now', app)
+        self.assertIn('Last snapshot', app)
+
     def test_the_temperatures_badge_counts_the_temperatures_shown(self):
         # The count above the temperatures counts temperatures only (not fans or voltages),
         # and a probe with no reading is not listed on the Fans page.

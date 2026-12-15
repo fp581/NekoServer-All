@@ -403,6 +403,15 @@ Recovery Kit**, pair, then **Restore files**.
   never leaves the nest (root only). Like the family's own key, it opens the slot's
   repository: restic has one master key per repository.
 - The backup service listens on the nest's Tailscale address only, never the home network.
+- The nest's Tailscale machines and the backup service follow their makers' releases
+  (`tailscale/tailscale:stable`, `restic/rest-server:latest`) on the weekly update nights,
+  after the settle days. Each update is checked before it is kept: the machines must still
+  be the same signed-in Tailscale machines, and the backup service must take a login made
+  with its own tool (one the check adds for itself and removes afterwards: the nest keeps
+  only the hashes of the family members' logins), refuse a wrong password, and run with
+  `--append-only` and `--private-repos`. Otherwise the previous image is put back. A family
+  member's backup that runs during the minute the service restarts fails that once and
+  goes on at its next time (MONTHLY-MAINTENANCE.md, "Parts beside the apps").
 
 ## Test results
 

@@ -7385,6 +7385,14 @@ const APP_NAMES = {
   seerr: 'Seerr',
   qbittorrent: 'qBittorrent'
 };
+/* The parts beside the apps (maintenance/parts.rs): updated on the same nights, checked
+ * and put back to their previous image when the check fails, with no snapshot (they keep
+ * no data an update changes) and no Update now. */
+const PART_NAMES = {
+  tailscale: 'Tailscale (Family Nest’s machines)',
+  'rest-server': 'Family Nest’s backup service',
+  ollama: 'Ollama (Ask Neko)'
+};
 /* Where each app publishes what changed in a release (its own page, never ours). */
 function releaseNotes(app, version) {
   const tag = /^v\d+\.\d+\.\d+$/.test(version) ? version : '';
@@ -7398,7 +7406,10 @@ function releaseNotes(app, version) {
     lidarr: 'https://github.com/Lidarr/Lidarr/releases',
     prowlarr: 'https://github.com/Prowlarr/Prowlarr/releases',
     seerr: 'https://github.com/seerr-team/seerr/releases',
-    qbittorrent: 'https://www.qbittorrent.org/news'
+    qbittorrent: 'https://www.qbittorrent.org/news',
+    tailscale: 'https://tailscale.com/changelog',
+    'rest-server': 'https://github.com/restic/rest-server/releases',
+    ollama: 'https://github.com/ollama/ollama/releases'
   };
   return pages[app] || '';
 }
@@ -7447,9 +7458,11 @@ function waitingRow(app, name, w, waiting = [w]) {
   const when = waitingWhen(w, waiting);
   row.append(el('span', '', text(w.version, 'new version') + ' · found ' + day(w.first_seen) + ' · ' + when));
   const actions = el('div', 'update-actions');
-  actions.append(
-    button('Update now', () => confirmUpdateNow(app, name, text(w.version, 'the new version'), text(w.sig)))
-  );
+  if (!(app in PART_NAMES)) {
+    actions.append(
+      button('Update now', () => confirmUpdateNow(app, name, text(w.version, 'the new version'), text(w.sig)))
+    );
+  }
   if (!w.approved) {
     actions.append(
       button('Install at the next update night', () =>
@@ -7493,22 +7506,24 @@ function jobLine(label, job) {
 }
 function updateCard(u) {
   const app = text(u.app),
-    name = APP_NAMES[app] || app;
+    name = APP_NAMES[app] || PART_NAMES[app] || app;
   const card = el('div', 'card');
   card.append(el('strong', '', name));
   card.append(el('p', '', 'Installed: ' + text(u.installed, 'not checked yet')));
   const history = object(u.history),
     last = object(history.last_update);
-  card.append(
-    el(
-      'p',
-      'section-note',
-      joined([
-        'Last snapshot: ' + (numeric(history.last_snapshot) ? ago(history.last_snapshot) : 'none yet'),
-        lastUpdate(last)
-      ])
-    )
-  );
+  if (!(app in PART_NAMES)) {
+    card.append(
+      el(
+        'p',
+        'section-note',
+        joined([
+          'Last snapshot: ' + (numeric(history.last_snapshot) ? ago(history.last_snapshot) : 'none yet'),
+          lastUpdate(last)
+        ])
+      )
+    );
+  }
   const waiting = list(u.waiting);
   card.append(
     ...(waiting.length ? waiting.map(w => waitingRow(app, name, w, waiting)) : [el('p', '', 'No update listed.')])
