@@ -24,7 +24,7 @@ use super::{read, write, Place};
 use crate::common::{self, Error, Result};
 use serde_json::{json, Value};
 use std::fs::{self, OpenOptions};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -666,7 +666,11 @@ fn mount_one(place: &Place, slot: &str) -> Result<()> {
     if common::mount_table_entry(&mount).is_some() || common::mounted(&mount) {
         return Ok(());
     }
+    // Read-only while nothing is mounted on it: the backup service, which runs without
+    // the power to override permissions, can then write nothing onto the system disk
+    // while a slot's image is not mounted (its media drive late or away).
     fs::create_dir_all(&mount)?;
+    fs::set_permissions(&mount, fs::Permissions::from_mode(0o555))?;
     tool(
         &restic::args(&[
             "mount",
@@ -1310,6 +1314,24 @@ mod tests {
         assert!(!late(written, written + LATE_AFTER - 1));
         assert!(late(written, written + LATE_AFTER));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_slot_folder_is_read_only_while_nothing_is_mounted_on_it() {
+        // Also a folder an older NekoServer left open: it is made read-only at the next mount.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/nest-unmounted-{}", std::process::id()));
+        let place = Place::from_settings(&json!({"data_mount": root.display().to_string(),
+            "mounts": root.join("mounts").display().to_string()}))
+        .unwrap();
+        let mount = mount_of(&place, "nest-ab12");
+        fs::create_dir_all(&mount).unwrap();
+        fs::set_permissions(&mount, fs::Permissions::from_mode(0o755)).unwrap();
+        // No image here, so the mount itself fails.
+        assert!(mount_one(&place, "nest-ab12").is_err());
+        let mode = fs::metadata(&mount).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o555);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
