@@ -5538,7 +5538,15 @@ fn look_for_updates(cfg: &Value, data: &Path, media: &Path) -> Result<Vec<String
             common::now(),
             settle,
         )? {
-            println!("{name}: {version} found; it is installed on an update night once it has waited {}, or at the next one if you choose \"Install at the next update night\" on the dashboard", common::plural(settle, "day", "days"));
+            let when = if crate::updates::major_jump(&pending, name, &version) {
+                "a new major version, it is installed only".to_string()
+            } else {
+                format!(
+                    "it is installed on an update night once it has waited {}, or at the next one",
+                    common::plural(settle, "day", "days")
+                )
+            };
+            println!("{name}: {version} found; {when} if you choose \"Install at the next update night\" on the dashboard");
         }
     }
     crate::updates::forget_all_but(data, &mut pending, &names)?;

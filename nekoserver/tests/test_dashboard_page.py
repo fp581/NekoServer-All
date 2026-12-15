@@ -105,6 +105,16 @@ class DashboardPageTests(unittest.TestCase):
             ],
         )
         self.assertIn('an update, an upgrade) need your PIN', (ROOT / 'dashboard/app.js').read_text())
+        # A new major version never installs by itself: the newest one of the same major does.
+        major = {**old, 'version': '11.0.0', 'first_seen': now - 8 * day, 'major': True}
+        [said] = page(('waitingWhen', {'waiting': [major, old], 'now': now}))
+        self.assertEqual(
+            said,
+            [
+                'a new major version: installed only when you choose it (read What changed first)',
+                'has waited long enough: installs at the next update night',
+            ],
+        )
 
     def test_the_temperatures_badge_counts_the_temperatures_shown(self):
         # The count above the temperatures counts temperatures only (not fans or voltages),

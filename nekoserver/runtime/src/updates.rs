@@ -242,9 +242,27 @@ fn remove_candidate(data: &Path, app: &str, sig: &str) -> Result<()> {
     }
     Ok(())
 }
+/// Whether `version` of `app` is a new major version, as the images label their versions
+/// ("4.0.15.2941-ls290", "v2.1.0": the leading number). Breaking changes come with a new
+/// major, so it is installed only when you choose it on the dashboard, never by itself.
+/// Immich and Nextcloud have a major rule of their own (their settings), and a version
+/// with no number (an image without a version label) is not held.
+pub(crate) fn major_jump(pending: &Value, app: &str, version: &str) -> bool {
+    let major = |v: &str| {
+        v.trim_start_matches('v')
+            .split(|c: char| !c.is_ascii_digit())
+            .next()?
+            .parse::<u64>()
+            .ok()
+    };
+    let now = pending["installed"][app]["version"].as_str().unwrap_or("");
+    !["immich", "nextcloud"].contains(&app)
+        && matches!((major(now), major(version)), (Some(a), Some(b)) if a != b)
+}
 /// The version of `app` the weekly update installs now, or None: the one you chose to
-/// install, else the newest one that has waited `settle_days`. A version whose settings
-/// or images are not here any more (`ready`) is passed over.
+/// install, else the newest one that has waited `settle_days` and is no new major
+/// version. A version whose settings or images are not here any more (`ready`) is
+/// passed over.
 pub(crate) fn due(
     pending: &Value,
     approved: &Value,
@@ -265,6 +283,7 @@ pub(crate) fn due(
     found
         .iter()
         .filter(|c| now - c["first_seen"].as_f64().unwrap_or(now) >= settle_days as f64 * DAY)
+        .filter(|c| !major_jump(pending, app, c["version"].as_str().unwrap_or("")))
         .find(|c| ready(c["sig"].as_str().unwrap_or("")))
         .cloned()
 }
@@ -334,6 +353,7 @@ pub(crate) fn for_dashboard(data: &Path, settle_days: u64, now: f64) -> Value {
                     "first_seen": first,
                     "installs_from": first + settle_days as f64 * DAY,
                     "approved": chosen["apps"][app.as_str()] == c["sig"],
+                    "major": major_jump(&found, app, c["version"].as_str().unwrap_or("")),
                 }));
             }
         }
@@ -759,6 +779,37 @@ mod tests {
         assert!(due(&found, &none, "jellyfin", NOW, 7, &|s: &str| s != "aaaa").is_none());
         // Nothing waits for an app with nothing found.
         assert!(due(&found, &none, "immich", NOW, 7, &ready).is_none());
+        // A new major version waits for you, however long it has settled; a version of
+        // the major it runs still goes in by itself, and so does the major you chose.
+        let mut found = pending(&data);
+        note_installed(&mut found, "radarr", "5.2.6.9671-ls250", NOW);
+        let (major, minor) = (("ffff", "6.0.0.1-ls1"), ("abab", "5.2.7.1-ls251"));
+        record(&data, &mut found, "radarr", major, NOW - 9.0 * DAY, 7).unwrap();
+        save_pending(&data, &found).unwrap();
+        assert!(due(&found, &none, "radarr", NOW, 7, &ready).is_none());
+        let page = for_dashboard(&data, 7, NOW);
+        let radarr = page["apps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["app"] == "radarr");
+        assert_eq!(radarr.unwrap()["waiting"][0]["major"], true);
+        record(&data, &mut found, "radarr", minor, NOW - 8.0 * DAY, 7).unwrap();
+        save_pending(&data, &found).unwrap();
+        let first = due(&found, &none, "radarr", NOW, 7, &ready).unwrap();
+        assert_eq!(first["sig"], "abab");
+        approve(&data, "radarr", "ffff").unwrap();
+        let chosen = due(&found, &approved(&data), "radarr", NOW, 7, &ready).unwrap();
+        assert_eq!(chosen["sig"], "ffff");
+        // Immich and Nextcloud keep their own major rule; an image with no version label is
+        // not held.
+        note_installed(&mut found, "nextcloud", "31.0.6", NOW);
+        assert!(!major_jump(
+            &found,
+            "nextcloud",
+            "32 (a new major version you approved)"
+        ));
+        assert!(!major_jump(&found, "sonarr", "new build of 2026-12-01"));
         let _ = fs::remove_dir_all(data);
     }
     #[test]

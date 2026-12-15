@@ -35,7 +35,8 @@ jobs:
       - name: Check Cargo.lock against the RustSec list
         working-directory: ${{ env.RELEASE_DIR }}/runtime
         shell: bash
-        run: cargo audit --deny warnings 2>&1 | tee "$RUNNER_TEMP/cargo-audit.txt"
+        # RUSTSEC-2026-0543 only says chrono is unmaintained (no hole and no fixed version); the runtime uses it for local time throughout.
+        run: cargo audit --deny warnings --ignore RUSTSEC-2026-0543 2>&1 | tee "$RUNNER_TEMP/cargo-audit.txt"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:

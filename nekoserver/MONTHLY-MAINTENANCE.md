@@ -41,7 +41,7 @@ The page has these buttons, each needing the dashboard PIN:
 
 Both update buttons start a background service (`nekoserver-update-now@<app>.service`), so closing the browser stops nothing. Reopening the page shows how far it is.
 
-**Bigger version jumps** (a new Immich or Nextcloud major) are not installed until you approve them. See "Major version updates" below. Nor is a release whose files NekoServer does not recognise: an Immich release with an unknown Compose layout, say.
+**Bigger version jumps** are not installed until you approve them, since breaking changes come with a new major version. For any app, a version whose leading number differs from the one it runs (Sonarr 5 while it runs 4, as the image labels its version) waits on the Updates page as "a new major version": it goes in only when you press **Install at the next update night** or **Update now**. Immich and Nextcloud have a setting of their own for it (see "Major version updates" below). Nor is a release whose files NekoServer does not recognise: an Immich release with an unknown Compose layout, say.
 
 ## Upgrading NekoServer itself
 

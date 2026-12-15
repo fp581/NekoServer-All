@@ -5,7 +5,10 @@
 # the VPN is down, gluetun's firewall lets nothing of it out (the kill switch).
 services:
   gluetun:
-    image: qmcgaw/gluetun:v3.41.3
+    # The maker's stable major tag: each new v3 release is found by the daily check and
+    # installed with qBittorrent's weekly update (its snapshot, gluetun's own health check
+    # that the VPN is up, and the undo); a v4 comes with a NekoServer release.
+    image: qmcgaw/gluetun:v3
     environment:
       TZ: "${NEKO_TZ}"
       # The provider's own file, whichever provider.

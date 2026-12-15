@@ -489,31 +489,36 @@ def indexer_tried(entry, name, key, apply):
 def created_indexer(entry, name, key):
     """The indexer made in Prowlarr. A site Cloudflare guards ("blocked by CloudFlare
     Protection") is tried once more through Byparr, and added through it even when
-    Cloudflare turns Byparr away this time. Prowlarr tests a new source by visiting
-    it (through Byparr, a browser's visit: half a minute or more), so the request may
-    take that long."""
+    Cloudflare turns Byparr away this time. A source without a login of its own (so no
+    key that could be wrong) that does not answer right now is added all the same too.
+    Prowlarr tests a new source by visiting it (through Byparr, a browser's visit: half
+    a minute or more), so the request may take that long."""
     try:
         return request('prowlarr', key, INDEXERS, 'POST', entry, REQUEST_TIME_LIMIT)
     except RuntimeError as exc:
-        tag = cloudflare_tag(key) if blocked_by_cloudflare(str(exc)) else None
-        if tag is None:
-            raise
         reason = exc
-    if tag not in entry.get('tags', []):
+    cloudflare = blocked_by_cloudflare(str(reason))
+    tag = cloudflare_tag(key) if cloudflare else None
+    # Prowlarr's words when the source did not answer its test now (down, slow, or limiting).
+    down = any(words in str(reason).lower() for words in ('unable to connect to indexer', 'too many requests'))
+    if tag is None and (cloudflare or needs_login(entry) or not down):
+        raise reason
+    if tag is not None and tag not in entry.get('tags', []):
         print(f'{name}: Cloudflare guards this site; trying again through Byparr')
         entry['tags'] = [*entry.get('tags', []), tag]
         try:
             return request('prowlarr', key, INDEXERS, 'POST', entry, REQUEST_TIME_LIMIT)
         except RuntimeError as exc:
             reason = exc
-    # Cloudflare turned Byparr away (it is stricter with some connections, and Byparr
-    # may still be starting); a site already opened through Byparr comes here at once.
-    # The source is added all the same, through Byparr: Prowlarr tries it again at
-    # every search, so it is not left to be added by hand.
+    # The site did not answer now, or Cloudflare turned Byparr away (it is stricter with
+    # some connections, and Byparr may still be starting); a site already opened through
+    # Byparr comes here at once. The source is added all the same: Prowlarr tries it again
+    # at every search, so it is not left to be added by hand.
     made = next((row for row in listed('prowlarr', key, INDEXERS) if already_there([row], entry)), None)
     if made is not None:
         return made  # Prowlarr finished saving it after all
-    print(f'{name}: not reached through Byparr yet ({reason}); added anyway, and Prowlarr tries it again by itself')
+    how = ' through Byparr' if tag is not None else ''
+    print(f'{name}: not reached{how} yet ({reason}); added anyway, and Prowlarr tries it again by itself')
     return request('prowlarr', key, INDEXERS + FORCE_SAVE, 'POST', entry, REQUEST_TIME_LIMIT)
 
 

@@ -3527,11 +3527,15 @@ function nestSettingsCard(c) {
   );
   return card;
 }
-function restoreTarget(point) {
+/* A new folder for the restored files. The last restore's folder is not empty any more,
+   so when it had this name the next number is offered. */
+function restoreTarget(point, last) {
   const first = text(words(point?.paths)[0], '/srv/nekoserver');
   const parent = first.replace(/\/[^/]*\/?$/, '') || '/srv';
   const day = text(point?.time).slice(0, 10) || 'restore';
-  return parent + '/Restored from Family Nest ' + day;
+  const name = parent + '/Restored from Family Nest ' + day;
+  const used = text(last).startsWith(name) ? Number(text(last).slice(name.length).trim() || 1) : 0;
+  return used ? name + ' ' + (used + 1) : name;
 }
 /* The list of restore points asked for and not there yet (a quarter of an hour at most). */
 function nestAskingForPoints(listed) {
@@ -3579,7 +3583,7 @@ function nestRestoreCard(c) {
   // One chosen before stays chosen while that nest still lists it.
   pick.value = (points.find(p => p.id === NEST.restorePick[text(c.id)]) || points[0]).id;
   const chosen = () => points.find(p => p.id === pick.value) || points[0];
-  const target = inputOf('text', restoreTarget(chosen()));
+  const target = inputOf('text', restoreTarget(chosen(), restore.target));
   const only = el('div', 'checks');
   const drawFolders = () => {
     only.replaceChildren(
@@ -3595,7 +3599,7 @@ function nestRestoreCard(c) {
   drawFolders();
   pick.addEventListener('change', () => {
     NEST.restorePick[text(c.id)] = pick.value;
-    target.value = restoreTarget(chosen());
+    target.value = restoreTarget(chosen(), restore.target);
     drawFolders();
   });
   const go = button(
@@ -7417,7 +7421,8 @@ function confirmUpdateNow(app, name, version, sig) {
   );
 }
 /* When a version waiting installs by itself, as the update night chooses (updates.rs
- * `due`): the one you chose; else the newest that has waited long enough. */
+ * `due`): the one you chose; else the newest that has waited long enough and is no new
+ * major version. */
 function waitingWhen(w, waiting, now = nowSeconds()) {
   if (w.approved) {
     return 'installs at the next update night (you chose it)';
@@ -7425,10 +7430,13 @@ function waitingWhen(w, waiting, now = nowSeconds()) {
   if (waiting.some(o => o.approved)) {
     return 'not installed by itself (you chose another version for the next update night)';
   }
+  if (w.major) {
+    return 'a new major version: installed only when you choose it (read What changed first)';
+  }
   if (!(numeric(w.installs_from) && w.installs_from <= now)) {
     return 'installs from ' + day(w.installs_from);
   }
-  const settled = waiting.filter(o => numeric(o.installs_from) && o.installs_from <= now);
+  const settled = waiting.filter(o => !o.major && numeric(o.installs_from) && o.installs_from <= now);
   const newest = settled.reduce((a, o) => (numeric(o.first_seen) && o.first_seen > a.first_seen ? o : a), settled[0]);
   return newest === w
     ? 'has waited long enough: installs at the next update night'

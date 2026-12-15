@@ -39,6 +39,7 @@ class Prowlarr:
         self.failing, self.tags, self.calls = set(failing), [], []
         # Sites Cloudflare turns away through Byparr too (it does from some networks).
         self.stubborn = set(stubborn)
+        self.stubborn_reason = 'prowlarr /indexer: HTTP 400: Empty cookies returned by FlareSolverr.'
 
     def through_byparr(self, entry):
         ours = [t['id'] for t in self.tags if t['label'] == 'cloudflare']
@@ -68,7 +69,7 @@ class Prowlarr:
             if payload['name'] in self.guarded and not self.through_byparr(payload) and not forced:
                 raise RuntimeError(BLOCKED)
             if payload['name'] in self.stubborn and not forced:
-                raise RuntimeError('prowlarr /indexer: HTTP 400: Empty cookies returned by FlareSolverr.')
+                raise RuntimeError(self.stubborn_reason)
             if endpoint == '/indexer':
                 self.sources.append(payload)
             return payload
@@ -121,6 +122,24 @@ class NewSourceTests(unittest.TestCase):
             made = connect.created_indexer({'name': 'EZTV', 'tags': [7]}, 'EZTV', 'k')
         self.assertEqual(made['tags'], [7])
         self.assertEqual(len([c for c in prowlarr.calls if c == ('POST', '/indexer')]), 1)
+
+    def test_a_site_that_does_not_answer_now_is_added_all_the_same(self):
+        # Torrentio down or limiting requests: added, as the sites behind Cloudflare are.
+        down = 'prowlarr /indexer: HTTP 400: Unable to connect to indexer, check the log for more details'
+        prowlarr = Prowlarr(stubborn={'Torrentio'})
+        prowlarr.stubborn_reason = down
+        with mock.patch.object(connect, 'request', prowlarr), quiet() as said:
+            made = connect.created_indexer({'name': 'Torrentio', 'tags': []}, 'Torrentio', 'k')
+        self.assertEqual(made['tags'], [])  # reached directly, not through Byparr
+        self.assertEqual([s['name'] for s in prowlarr.sources], ['Torrentio'])
+        self.assertIn('Torrentio: not reached yet', str(said.call_args_list))
+        # One with a login of its own may have a wrong key: refused, so it is asked again.
+        login = {'name': 'Private', 'tags': [], 'fields': [{'name': 'apiKey', 'required': True}]}
+        prowlarr = Prowlarr(stubborn={'Private'})
+        prowlarr.stubborn_reason = down
+        with mock.patch.object(connect, 'request', prowlarr), quiet(), self.assertRaises(RuntimeError):
+            connect.created_indexer(login, 'Private', 'k')
+        self.assertEqual(prowlarr.sources, [])
 
     def test_other_sites_are_reached_directly(self):
         prowlarr = Prowlarr(guarded={'EZTV'})
