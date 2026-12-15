@@ -3428,9 +3428,10 @@ function nestBackupCard(c) {
   return card;
 }
 /* What the person keeping the nest can see of this home's backups, said as plainly as the
-   guide says it (FAMILY-NEST.md, "Encrypted before it leaves"): their dashboard shows sizes
-   and dates, never files; their server keeps a key only to remove old backups. The idea
-   is Backup Buddies' "what your buddy sees" (docs/family-sharing-design.md). */
+   guide says it (FAMILY-NEST.md, "Encrypted before it leaves"): their slot card shows sizes
+   and dates, never files, and two keys open the backups: the one in the invite they send,
+   and their server's own. The idea is Backup Buddies' "what your buddy sees"
+   (docs/family-sharing-design.md). */
 function nestVisibleHelp(nest) {
   const who = text(nest.from, 'the nest\u2019s owner');
   const box = el('details');
@@ -3443,17 +3444,13 @@ function nestVisibleHelp(nest) {
         (numeric(nest.quota_gb) ? ' (' + slotSize(nest.quota_gb) + ' GB)' : '') +
         ', how much of it is used, and when your last backup came in. If your backups stop for 3 days, it tells them, so they can ask you.'
     ),
+    el('p', '', 'Not your files: they are encrypted on this server before they are sent.'),
     el(
       'p',
       '',
-      'Not your files. They are encrypted on this server before they are sent, so ' +
+      'The key that opens them is in the invite, which ' +
         who +
-        ' can\u2019t browse or open them from their dashboard or their file folders.'
-    ),
-    el(
-      'p',
-      '',
-      'Their server keeps a key only to remove your old backups; using it would take their server\u2019s admin password and working by hand in a terminal. Choose a nest you trust.'
+        ' sees once, when they send it to you, and their server keeps a key of its own to remove your old backups. Either key opens your backups: choose a nest you trust.'
     )
   );
   return box;

@@ -164,22 +164,25 @@ class GuideNamesTests(unittest.TestCase):
 @unittest.skipUnless(shutil.which('node'), 'needs node')
 class WhatTheNestSeesTests(unittest.TestCase):
     """The backing-up card says what the person keeping the nest can see, as honestly as
-    FAMILY-NEST.md does: sizes and dates, not files, and the key their server keeps."""
+    FAMILY-NEST.md does: sizes and dates, not files, and the two keys that open the backups."""
 
     def test_it_names_them_and_says_the_key_plainly(self):
         [words] = page(('nestVisible', {'from': 'The Levi house', 'quota_gb': 50}))
         self.assertIn('What The Levi house can see', words)
         self.assertIn('how big your slot is (50 GB)', words)
-        self.assertIn('can’t browse or open them from their dashboard or their file folders', words)
-        self.assertIn('keeps a key only to remove your old backups', words)
-        self.assertIn('Choose a nest you trust', words)
+        self.assertIn('Not your files', words)
+        # The invite holds the key, and the person keeping the nest sees it when they send it.
+        self.assertNotIn('can’t browse or open them', words)
+        self.assertIn('is in the invite, which The Levi house sees once', words)
+        self.assertIn('choose a nest you trust', words)
 
     def test_the_page_and_the_guide_say_the_same_about_the_key(self):
         guide = (Path(__file__).resolve().parents[1] / 'FAMILY-NEST.md').read_text()
         flat = ' '.join(guide.split())
-        self.assertIn('Their server keeps a key only to remove your old backups; using it would take', flat)
+        said = 'their server keeps a key of its own to remove your old backups. Either key opens your backups'
+        self.assertIn(said, flat)
         [words] = page(('nestVisible', {}))
-        self.assertIn('Their server keeps a key only to remove your old backups; using it would take', words)
+        self.assertIn(said, words)
 
 
 @unittest.skipUnless(shutil.which('node'), 'needs node')

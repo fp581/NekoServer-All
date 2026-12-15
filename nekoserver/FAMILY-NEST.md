@@ -7,10 +7,9 @@ burglary that takes your server leaves a copy across town.
 - **No router settings.** Both servers talk over Tailscale, which works behind any home
   router, also behind a provider's shared address (CGNAT). No port is opened.
 - **Encrypted before it leaves.** Your files are encrypted on your server before they are
-  sent. The person who keeps your nest can't browse or open them from their dashboard or
-  their file folders. Their server keeps a key only to remove your old backups; using it
-  would take their server's admin password and working by hand in a terminal. Choose a
-  nest you trust.
+  sent, and only a key opens them. The key that opens them is in the invite, which the
+  nest's owner sees once, when they send it to you, and their server keeps a key of its
+  own to remove your old backups. Either key opens your backups: choose a nest you trust.
 - **You can see what they can see.** Under **What <their name> can see** on your backup
   card: your slot's size, how much of it is used and when your last backup came in. If
   your backups stop for 3 days, their dashboard (and their phone alerts) tell them, so they

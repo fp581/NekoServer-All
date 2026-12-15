@@ -88,6 +88,7 @@ The last round of bug hunting by reading the code (round 18), and what running t
 
 #### Security review
 - **A Family Nest slot is made only once the nest is signed in to Tailscale,** so every invite names the nest's own machine, which runs only the backup service. FAMILY-NEST.md and the dashboard say what sharing the whole server opens for a slot made before that, and that its access rule limits only under a strict Tailscale policy.
+- FAMILY-NEST.md and the backup card's **What … can see** say plainly that the key in the invite opens the backups, and that the person keeping the nest sees the invite once, when they send it.
 
 ## v2.0.0-rc.11
 
