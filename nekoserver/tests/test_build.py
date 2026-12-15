@@ -680,11 +680,13 @@ class ToolchainTests(unittest.TestCase):
     class Family:
         name = 'debian'
 
-        def __init__(self, ubuntu=True, offers=None, has=()):
+        def __init__(self, ubuntu=True, offers=None, has=(), removes=None):
             self.installed = []
             self.is_ubuntu = ubuntu
             self.offers = offers or {'rustc': (1, 75)}  # apt's candidate versions
             self.present = set(has)
+            # What apt's dry run would remove: by default the older rustc and cargo there.
+            self.removes = [name for name in ('rustc', 'cargo') if name in self.present] if removes is None else removes
 
         def ubuntu(self):
             return self.is_ubuntu
@@ -697,6 +699,12 @@ class ToolchainTests(unittest.TestCase):
 
         def install(self, wanted, timeout=900):
             self.installed.append(list(wanted))
+
+        def removed_by(self, names):
+            return list(self.removes)
+
+        def upgrade(self, names, timeout=900):
+            self.installed.append(list(names))
 
     def test_the_plain_rust_when_it_is_new_enough(self):
         import host
@@ -778,31 +786,123 @@ class ToolchainTests(unittest.TestCase):
         self.assertEqual(installs[0][-1], 'gcc')
         self.assertFalse({'rustc', 'cargo'} & set(installs[0]))
 
+    def test_debian_13s_older_rustc_is_switched_through_real_apt(self):
+        """Through the real Debian family on Debian 13 with its own rustc 1.85 installed: apt's
+        dry run first, then rustc-web and cargo-web asked for although rustc is there."""
+        import host
+
+        apt = []
+        present = {'rustc', 'cargo', 'gcc'}
+        policies = {'rustc': 'Candidate: 1.85.0+dfsg3-1\n', 'rustc-web': 'Candidate: 1.96.0+dfsg1-1~deb13u1+b1\n'}
+
+        def run(argv, **kw):
+            if argv[0] == 'dpkg-query':
+                there = argv[-1] in present
+                return mock.Mock(
+                    returncode=0 if there else 1, stdout='install ok installed' if there else '', stderr=''
+                )
+            if argv[0] == 'apt-cache':
+                return mock.Mock(returncode=0, stdout=policies.get(argv[-1], ''), stderr='')
+            if argv[0] == 'apt-get':
+                apt.append(argv)
+                if '-s' in argv:
+                    said = 'Remv cargo [1.85.0+dfsg1-1]\nRemv rustc [1.85.0+dfsg3-1]\nInst rustc-web (1.96.0)\n'
+                    return mock.Mock(returncode=0, stdout=said, stderr='')
+            return mock.Mock(returncode=0, stdout='', stderr='')
+
+        with (
+            mock.patch('host.shutil.which', return_value='/usr/bin/apt-get'),
+            mock.patch('host.setup_progress.packages'),
+        ):
+            family = host.Debian(run, {'ID': 'debian', 'VERSION_ID': '13', 'VERSION_CODENAME': 'trixie'})
+            family.refreshed, family.journal, family._reconcile = True, None, lambda: None
+            family.locked = contextlib.nullcontext  # not this test PC's package lock
+            family.dpkg_idle = lambda: True  # nor its dpkg lock files
+            version = lambda: (1, 96) if any('-y' in argv for argv in apt) else (1, 85)
+            host.toolchain(family, log=lambda line: None, oldest=(1, 89), version=version)
+        self.assertEqual(apt[0][:3], ['apt-get', '-s', 'install'])
+        self.assertEqual(apt[0][3:], ['rustc-web', 'cargo-web'])
+        installs = [argv for argv in apt if '-y' in argv]
+        self.assertEqual(len(installs), 1)
+        self.assertEqual(installs[0][-2:], ['rustc-web', 'cargo-web'])
+
     def test_ubuntus_versioned_rust_when_the_plain_one_is_too_old(self):
         import host
 
         family = self.Family()
-        host.toolchain(family, log=lambda line: None, oldest=(1, 85), version=lambda: (1, 75))
-        self.assertEqual(family.installed, [['rust', 'gcc'], ['rustc-1.85', 'cargo-1.85']])
+        host.toolchain(family, log=lambda line: None, oldest=(1, 89), version=lambda: (1, 75))
+        self.assertEqual(family.installed, [['rust', 'gcc'], ['rustc-1.89', 'cargo-1.89']])
+
+    def test_ubuntu_with_an_older_versioned_rust_gets_the_one_now_needed_beside_it(self):
+        """An Ubuntu 24.04 that built with rustc-1.85: rustc-1.89 goes beside it, and
+        build.py takes the newest versioned pair."""
+        import host
+
+        family = self.Family(has={'rustc', 'cargo', 'gcc', 'rustc-1.85', 'cargo-1.85'})
+        host.toolchain(family, log=lambda line: None, oldest=(1, 89), version=lambda: (1, 75))
+        self.assertEqual(family.installed[-1], ['rustc-1.89', 'cargo-1.89'])
 
     def test_debian_12_gets_rustc_web_debians_newer_rust(self):
         """Stock Debian 12 has rustc 1.63, and the versioned names Ubuntu
-        uses (rustc-1.85) do not exist there."""
+        uses (rustc-1.89) do not exist there."""
         import host
 
-        family = self.Family(ubuntu=False, offers={'rustc': (1, 63), 'rustc-web': (1, 85)})
-        version = lambda: (1, 85) if family.installed else None  # rustc appears once installed
-        host.toolchain(family, log=lambda line: None, oldest=(1, 85), version=version)
-        self.assertEqual(family.installed, [['gcc', 'rustc-web', 'cargo-web']])
-        self.assertFalse(any('rustc-1.85' in names for names in family.installed))
+        family = self.Family(ubuntu=False, offers={'rustc': (1, 63), 'rustc-web': (1, 96)})
+        version = lambda: (1, 96) if family.installed else None  # rustc appears once installed
+        host.toolchain(family, log=lambda line: None, oldest=(1, 89), version=version)
+        self.assertEqual(family.installed, [['gcc'], ['rustc-web', 'cargo-web']])
+        self.assertFalse(any('rustc-1.89' in names for names in family.installed))
 
-    def test_debian_12_with_an_older_rust_installed_is_told_how_to_switch(self):
+    def test_debian_with_its_older_rustc_installed_switches_to_rustc_web_by_itself(self):
+        """Debian 13 that built an earlier release with its own rustc 1.85, and Debian 12
+        with its 1.63: the same rule. rustc-web provides rustc and cargo, so an update with no
+        one at the screen goes on."""
         import host
 
-        family = self.Family(ubuntu=False, offers={'rustc': (1, 63), 'rustc-web': (1, 96)}, has={'rustc', 'cargo'})
-        with self.assertRaisesRegex(RuntimeError, r'older than 1.85.*sudo apt install rustc-web cargo-web'):
-            host.toolchain(family, log=lambda line: None, oldest=(1, 85), version=lambda: (1, 63))
+        for plain in ((1, 85), (1, 63)):
+            with self.subTest(plain=plain):
+                family = self.Family(
+                    ubuntu=False, offers={'rustc': plain, 'rustc-web': (1, 96)}, has={'rustc', 'cargo', 'gcc'}
+                )
+                version = lambda: (1, 96) if len(family.installed) > 1 else plain
+                said = []
+                host.toolchain(family, log=said.append, oldest=(1, 89), version=version)
+                self.assertEqual(family.installed, [['gcc'], ['rustc-web', 'cargo-web']])
+                self.assertIn('in place of the older rustc and cargo', said[-1])
+
+    def test_debian_12s_older_rustc_web_is_brought_up_to_date(self):
+        """A Debian 12 that built with rustc-web 1.85 before its security update came."""
+        import host
+
+        family = self.Family(
+            ubuntu=False, offers={'rustc': (1, 63), 'rustc-web': (1, 96)}, has={'rustc-web', 'cargo-web', 'gcc'}
+        )
+        version = lambda: (1, 96) if len(family.installed) > 1 else (1, 85)
+        host.toolchain(family, log=lambda line: None, oldest=(1, 89), version=version)
+        self.assertEqual(family.installed, [['gcc'], ['rustc-web', 'cargo-web']])
+
+    def test_debian_stops_when_switching_would_remove_more_than_the_older_rust(self):
+        import host
+
+        family = self.Family(
+            ubuntu=False,
+            offers={'rustc': (1, 85), 'rustc-web': (1, 96)},
+            has={'rustc', 'cargo', 'rust-clippy'},
+            removes=['rustc', 'cargo', 'rust-clippy'],
+        )
+        with self.assertRaisesRegex(
+            RuntimeError, r'older than 1.89.*also remove rust-clippy\..*sudo apt install rustc-web cargo-web'
+        ):
+            host.toolchain(family, log=lambda line: None, oldest=(1, 89), version=lambda: (1, 85))
         self.assertEqual(family.installed, [])  # nothing replaced behind your back
+
+    def test_debian_with_an_older_rust_not_from_its_packages_is_told_to_update_it(self):
+        import host
+
+        family = self.Family(ubuntu=False, offers={'rustc': (1, 85), 'rustc-web': (1, 96)})
+        with self.assertRaisesRegex(RuntimeError, r'Rust \(1.80, not one of Debian.s packages\).*rustup update'):
+            host.toolchain(family, log=lambda line: None, oldest=(1, 89), version=lambda: (1, 80))
+        self.assertEqual(family.installed, [])
 
     def test_debian_without_a_new_enough_rust_says_what_to_check(self):
         import host
@@ -818,7 +918,7 @@ class ToolchainTests(unittest.TestCase):
         family = self.Family(ubuntu=False, offers={'rustc': (1, 85), 'rustc-web': (1, 96)})
         version = lambda: (1, 96) if family.installed else None
         host.toolchain(family, log=lambda line: None, oldest=host.oldest_rust(), version=version)
-        self.assertEqual(family.installed, [['gcc', 'rustc-web', 'cargo-web']])
+        self.assertEqual(family.installed, [['gcc'], ['rustc-web', 'cargo-web']])
 
     def test_a_debian_whose_own_rust_is_new_enough_uses_it(self):
         import host

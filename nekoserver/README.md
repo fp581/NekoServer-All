@@ -39,7 +39,7 @@ Also included: shared folders on your home network (Samba) and, if you want them
 - **Linux, 64-bit (x86_64)**, already installed, up to date, and connected to the internet. One of:
   - **Arch Linux** or **Nyarch**
   - **Debian 12** or newer, or **Ubuntu 24.04** or newer (also Linux Mint and other Ubuntu-based systems built on those)
-    - On Debian 12 and 13, setup builds NekoServer's program with Debian's newer Rust (`rustc-web`), since their own `rustc` is too old. If you installed Debian's `rustc` yourself before, setup asks you to run `sudo apt install rustc-web cargo-web` once (it replaces the older one) and then `sudo bash install.sh` again.
+    - On Debian 12 and 13, setup builds NekoServer's program with Debian's newer Rust (`rustc-web`), since their own `rustc` is too old. When Debian's older `rustc` is already installed, setup puts `rustc-web` in its place by itself (it provides the same commands); it asks you to run `sudo apt install rustc-web cargo-web` yourself only when apt would also remove something else with the older Rust.
   - **Fedora 42** or newer (new: tried only in a test setup so far; see *Fedora* below)
   - **RHEL 10**, **Rocky Linux 10**, **AlmaLinux 10** or **CentOS Stream 10**, or newer (new: tried only on AlmaLinux in a test setup so far; see *RHEL* below). Version 9 is not enough: its Python is too old.
   - **openSUSE Leap 16** or newer, **Tumbleweed** or **Slowroll** (tried on Leap 16 and Tumbleweed in a test setup; see *openSUSE* below). Leap 15 is not enough: its Python is too old.
