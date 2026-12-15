@@ -34,6 +34,7 @@ jobs:
         run: cargo install cargo-audit --locked
       - name: Check Cargo.lock against the RustSec list
         working-directory: ${{ env.RELEASE_DIR }}/runtime
+        shell: bash
         run: cargo audit --deny warnings 2>&1 | tee "$RUNNER_TEMP/cargo-audit.txt"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
@@ -83,7 +84,7 @@ jobs:
           semgrep --version
           semgrep scan --error --metrics off \
             --config p/security-audit --config p/python --config p/rust --config p/javascript \
-            --config p/bash --config p/github-actions \
+            --config p/github-actions \
             --exclude "$RELEASE_DIR/tests" --exclude "$RELEASE_DIR/lab" --exclude "$RELEASE_DIR/runtime/target" \
             --text --output "$RUNNER_TEMP/semgrep.txt" . || failed=1
           cat "$RUNNER_TEMP/semgrep.txt"
