@@ -571,3 +571,39 @@ class KeptAnswerTests(unittest.TestCase):
                 connect.configure_indexers(Path(d), True, {'data_mount': d}, picker=False)
         self.assertEqual([entry['name'] for entry in prowlarr.posted], [CATALOGUE[0]['name']])
         self.assertTrue(prowlarr.posted[0]['enable'])
+
+
+class RealAppsTorrentioTests(unittest.TestCase):
+    """lab/real_setup.py: a check that needs Torrentio itself is judged only when Torrentio
+    answers this machine directly."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location('real_setup', ROOT / 'lab' / 'real_setup.py')
+        self.lab = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.lab)
+
+    def silent(self, answers):
+        def opened(request, timeout):
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return io.BytesIO(b'{"streams": []}')
+
+        with (
+            mock.patch.object(self.lab.urllib.request, 'urlopen', opened),
+            mock.patch.object(self.lab.time, 'sleep'),
+            mock.patch('builtins.print') as said,
+        ):
+            return self.lab.torrentio_silent(), str(said.call_args_list)
+
+    def test_torrentio_limiting_requests_is_not_judged(self):
+        limited = urllib.error.HTTPError(self.lab.TORRENTIO, 429, 'Too Many Requests', {}, None)
+        why, said = self.silent([limited, limited, limited])
+        self.assertIn('429', why)
+        self.assertIn('NOT JUDGED: Torrentio does not answer from this machine', said)
+
+    def test_torrentio_answering_after_a_wait_is_judged(self):
+        limited = urllib.error.HTTPError(self.lab.TORRENTIO, 429, 'Too Many Requests', {}, None)
+        why, said = self.silent([limited, None])
+        self.assertIsNone(why)
+        self.assertNotIn('NOT JUDGED', said)

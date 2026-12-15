@@ -165,6 +165,30 @@ def sources_added(key):
     return indexers
 
 
+# Torrentio itself, asked for the film the checks search for.
+TORRENTIO = 'https://torrentio.strem.fun/stream/movie/tt0063350.json'
+
+
+def torrentio_silent():
+    """Why Torrentio does not answer from this machine at all (down, or limiting the
+    address GitHub's machines share), asked directly and again after a wait; None when it
+    answers. A check that needs Torrentio itself is then not judged: it says nothing about
+    NekoServer. Every other check still counts."""
+    for wait in (60, 120, 0):
+        try:
+            with urllib.request.urlopen(
+                urllib.request.Request(TORRENTIO, headers={'User-Agent': 'Mozilla/5.0'}), timeout=60
+            ):
+                return None
+        except OSError as exc:  # HTTPError included
+            why = str(exc)
+        if wait:
+            print(f'   Torrentio does not answer from here ({why}); asking again in {wait} seconds')
+            time.sleep(wait)
+    print(f'NOT JUDGED: Torrentio does not answer from this machine ({why})', flush=True)
+    return why
+
+
 def torrentio_finds(key, torrentio):
     """A search through Prowlarr's Torznab answer, as Sonarr and Radarr make it.
 
@@ -197,7 +221,7 @@ def check_server():
     text = (data / 'appdata' / 'prowlarr' / 'config.xml').read_text()
     key = re.search(r'<ApiKey>([^<]+)</ApiKey>', text).group(1)
     indexers = sources_added(key)
-    if 'Torrentio' in indexers:
+    if 'Torrentio' in indexers and not torrentio_silent():
         torrentio_finds(key, indexers['Torrentio'])
     print('\nAll passed.' if not FAILED else '\nFailed: ' + '; '.join(FAILED))
     return 1 if FAILED else 0
