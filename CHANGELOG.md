@@ -89,6 +89,7 @@ The last round of bug hunting by reading the code (round 18), and what running t
 #### Security review
 - MONTHLY-MAINTENANCE.md says what settling really does: it gives a bad release time to be reported, but a version that a newer build followed is still installed once it has settled; choosing the newer version on the Updates page passes over it.
 - SECURITY.md has a new section, **What updates trust**: the apps' images come from their publishers, and the Jellyfin plugins setup installs are updated by Jellyfin itself from their developers' repositories, without the settle days or a snapshot.
+- The same section says that NekoServer's own releases and the runtime program are not signed yet, so updates trust whoever can publish on the project's GitHub, and how to keep upgrades to yourself.
 
 ## v2.0.0-rc.11
 
