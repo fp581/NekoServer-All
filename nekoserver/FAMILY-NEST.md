@@ -403,6 +403,10 @@ Recovery Kit**, pair, then **Restore files**.
   never leaves the nest (root only). Like the family's own key, it opens the slot's
   repository: restic has one master key per repository.
 - The backup service listens on the nest's Tailscale address only, never the home network.
+- The dashboard PIN decides what is backed up and to which nest: any folder outside the
+  system's own may be chosen, folders readable by root only included, and a restore writes
+  the files back as root, with the owners and permissions the backup holds. Keep the PIN as
+  private as the server's admin password.
 
 ## Test results
 

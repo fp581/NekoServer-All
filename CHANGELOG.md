@@ -16,6 +16,7 @@ The last round of bug hunting by reading the code (round 18), and what running t
 - **Setup refuses a dashboard PIN that is easy to guess** when one is typed (a digit or group repeated, such as 000000 or 121212, or a straight run such as 123456): on the accounts page and in the terminal. A PIN already saved keeps working, and one setup makes for you is 8 random digits as before.
 - DASHBOARD.md says where the dashboard PIN is kept: the control service keeps only its hash, and a PIN from setup's passwords page is also kept in plain text with the app logins (readable by root only), as *Forgot it?* already used.
 - SECURITY.md says that monthly snapshots encrypt the password files once a backup password is chosen, and keep them unencrypted (root only) without one, as MONTHLY-MAINTENANCE.md says.
+- SECURITY.md and FAMILY-NEST.md say what the dashboard PIN gives: its root-run jobs, among them Family Nest backups and restores of any folder outside the system's own, with the owners and permissions the backup holds; and that on the server itself fans and lights change without it.
 
 ### Bug hunt fixes, round 18
 

@@ -17,6 +17,6 @@ Report it privately through GitHub: on the repository's **Security** tab, choose
 ## How NekoServer is designed to be safe
 
 - Every app listens on the server only; you reach the apps from your own devices over Tailscale, or optionally on your home network, always over HTTPS. Nothing is opened to the internet.
-- Changing anything on the dashboard needs a PIN, with lockouts after wrong tries. The dashboard's web server runs without rights to change the server; a separate control service does the changes.
+- Changing anything from a phone or another device, and any app change on every device, needs the dashboard PIN, with lockouts after wrong tries (on the server itself, fans and lights change without it). The PIN gives the dashboard's root-run jobs, among them Family Nest backups and restores of any folder outside the system's own, so keep it as private as the server's admin password. The dashboard's web server runs without rights to change the server; a separate control service does the changes.
 - Passwords and keys are stored readable by root only. Monthly snapshots keep the files of passwords encrypted with a key only you can open, once a backup password is chosen in setup; without one, a snapshot keeps them unencrypted, readable by root only (see `nekoserver/MONTHLY-MAINTENANCE.md`).
 - Containers run without extra privileges (`no-new-privileges`), never in host networking, and never with access to Docker itself.
