@@ -3326,7 +3326,9 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
                 ),
                 message,
             ),
-            (false, _, None) if none_yet => (format!("Nothing is being backed up to {who}"), message),
+            (false, _, None) if none_yet => {
+                (format!("Nothing is being backed up to {who}"), message)
+            }
             _ if !missing.is_empty() => (
                 format!("Backups to {who} leave folders out"),
                 format!(

@@ -1691,7 +1691,10 @@ mod tests {
         write(&place.client_file("restore-request.json"), &request).unwrap();
         restore(&place).unwrap();
         // The person who asked opens it without sudo.
-        let mode = std::fs::metadata(root.join("restored")).unwrap().permissions().mode();
+        let mode = std::fs::metadata(root.join("restored"))
+            .unwrap()
+            .permissions()
+            .mode();
         assert_eq!(mode & 0o777, 0o755);
         let args = std::fs::read_to_string(root.join("args")).unwrap();
         let restores: Vec<&str> = args
@@ -1701,7 +1704,9 @@ mod tests {
         assert_eq!(restores.len(), 1, "{args}");
         assert!(restores[0].contains("--overwrite never") && !restores[0].contains("--include"));
         // restic counts the folders it makes as files: no count of files is said.
-        assert!(read(&place.client_file("restore.json")).get("files").is_none());
+        assert!(read(&place.client_file("restore.json"))
+            .get("files")
+            .is_none());
         // A backup bigger than the room on the folder's drive is never started.
         std::fs::remove_dir_all(root.join("restored")).unwrap();
         std::fs::remove_file(root.join("args")).unwrap();
@@ -1767,7 +1772,8 @@ mod tests {
             data_added: 10,
             files_new: 1,
         };
-        let failed_before = json!({"last_error": "rest:http://nest-k3x9q2:***@100.101.102.103:8765/ unreachable"});
+        let failed_before =
+            json!({"last_error": "rest:http://nest-k3x9q2:***@100.101.102.103:8765/ unreachable"});
         Backup::new(&place, invite, json!({}), failed_before, lock)
             .saved(&ended)
             .unwrap();

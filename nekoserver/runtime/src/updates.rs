@@ -981,13 +981,7 @@ mod tests {
         );
         // What the dashboard sees, and the only tag it may start an upgrade to.
         let data = scratch("release");
-        save_release(
-            &data,
-            "beta",
-            newest_release(&list, "beta", "0.42.1"),
-            NOW,
-        )
-        .unwrap();
+        save_release(&data, "beta", newest_release(&list, "beta", "0.42.1"), NOW).unwrap();
         let shown = release_shown(&data, "0.42.1");
         assert_eq!(shown["available"]["tag"], "v0.43.1Beta");
         // The version running is the reading's own "version"; the check's note names none,
