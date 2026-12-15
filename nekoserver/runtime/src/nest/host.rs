@@ -383,7 +383,7 @@ fn room_still_needed(image: &Path, quota_gb: u64) -> Result<u64> {
 /// Remove the slot `id` and every backup in it: its login first (so nothing can reach
 /// it any more; the backup service reads its logins again when they change), then its
 /// mount, disk image, maintenance key, invite and dry run. Refused while a backup is at
-/// work in it.
+/// work in it, with its login already gone, so a try a few minutes later finds it quiet.
 pub fn remove(place: &Place, id: &str) -> Result<String> {
     find_slot(place, id)?;
     let Ok(_tidying) = common::lock(&place.host_file("maintenance.lock")) else {
@@ -400,11 +400,6 @@ pub fn remove(place: &Place, id: &str) -> Result<String> {
             "The media drive that holds this slot is not connected. Connect it, then remove the slot",
         ));
     }
-    if common::mounted(&mount) && backup_at_work(&mount) {
-        return Err(Error::new(
-            "A backup is at work in this slot right now. Try again in a few minutes",
-        ));
-    }
     if let Some(auth) = place.settings["host"]["auth_file"].as_str() {
         let auth = Path::new(auth);
         let text = String::from_utf8(common::bytes(auth, 1 << 20)?).unwrap_or_default();
@@ -412,6 +407,11 @@ pub fn remove(place: &Place, id: &str) -> Result<String> {
         if kept != text {
             common::atomic(auth, kept.as_bytes(), 0o600)?;
         }
+    }
+    if backup_at_work(&mount) {
+        return Err(Error::new(
+            "A backup is at work in this slot right now. Its login is removed already, so it stops soon: try again in a few minutes",
+        ));
     }
     common::stage("removing the slot");
     if common::mounted(&mount) {
@@ -1314,6 +1314,33 @@ mod tests {
         assert!(!late(written, written + LATE_AFTER - 1));
         assert!(late(written, written + LATE_AFTER));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_slot_removal_that_waits_for_a_backup_takes_its_login_away_first() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/nest-remove-{}", std::process::id()));
+        let auth = root.join("auth");
+        let place = Place::from_settings(&json!({"data_mount": root.display().to_string(),
+            "mounts": root.join("mounts").display().to_string(),
+            "host": {"enabled": true, "auth_file": auth.display().to_string()}}))
+        .unwrap();
+        fs::create_dir_all(place.host()).unwrap();
+        fs::create_dir_all(&place.images).unwrap();
+        fs::write(image_of(&place, "nest-ab12"), "").unwrap();
+        write(
+            &place.host_file("slots.json"),
+            &json!({"slots": [{"id": "nest-ab12"}]}),
+        )
+        .unwrap();
+        fs::write(&auth, "nest-ab12:$2y$hash1\nnest-cd34:$2y$hash2\n").unwrap();
+        fs::create_dir_all(mount_of(&place, "nest-ab12").join("locks")).unwrap();
+        fs::write(mount_of(&place, "nest-ab12").join("locks/new"), "lock").unwrap();
+        let refused = remove(&place, "nest-ab12").unwrap_err().to_string();
+        assert!(refused.starts_with("A backup is at work"), "{refused}");
+        assert_eq!(fs::read_to_string(&auth).unwrap(), "nest-cd34:$2y$hash2\n");
+        assert_eq!(slots(&place).len(), 1);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

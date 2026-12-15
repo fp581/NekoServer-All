@@ -298,7 +298,8 @@ On the nest, under the slot, open **Change size or remove**:
   enter it as **Size of your slot at the nest**, so their page measures against it.
 - **Remove the slot**: type the slot's name and press **Remove the slot**. Its login
   stops working at once, and the slot with every backup in it is deleted for good. It is
-  refused while a backup or the daily tidy-up is at work; try again a few minutes later.
+  refused while the daily tidy-up is at work, and while a backup is at work in the slot
+  (its login is removed then too, so the backup stops); try again a few minutes later.
   The slot is that family's **off-site copy**, the one that survives a fire or theft at
   their home. **Tell them before you remove it**: NekoServer tells them only when their
   next backup fails, and until they pair with another nest they have no copy away from home.

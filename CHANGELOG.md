@@ -92,6 +92,7 @@ The last round of bug hunting by reading the code (round 18), and what running t
 - **A family's slot folder is read-only while its disk image is not mounted** (its media drive late or away), so the backup service can write nothing onto the nest's system disk there, and a slot keeps to its size.
 - The nest's daily tidy-up opens a family's repository on its own disk without restic's cache, so it copies nothing of the slot onto the app SSD, outside the slot's size.
 - Setup's restore from a Family Nest lists every folder of each restore point, none left as "and 2 more", and FAMILY-NEST.md says to choose one whose folders you know: the nest's own key can add a restore point too.
+- **Removing a family's slot takes its login away first**, also when the removal must wait for a backup at work in the slot, so that backup stops and a try a few minutes later goes through.
 
 ## v2.0.0-rc.11
 
