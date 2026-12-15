@@ -20,3 +20,8 @@ Report it privately through GitHub: on the repository's **Security** tab, choose
 - Changing anything on the dashboard needs a PIN, with lockouts after wrong tries. The dashboard's web server runs without rights to change the server; a separate control service does the changes.
 - Passwords and keys are stored readable by root only. Backups of passwords are encrypted with a key only you can open.
 - Containers run without extra privileges (`no-new-privileges`), never in host networking, and never with access to Docker itself.
+
+## What updates trust
+
+- **Apps** come as images from each app's own publisher (LinuxServer.io, the Immich and Nextcloud projects and the others in `nekoserver/compose`). A new version waits the settle days, then is installed with a snapshot first and undone if it fails its checks. Waiting gives a bad release time to be reported; it does not check where the image came from. See [MONTHLY-MAINTENANCE.md](nekoserver/MONTHLY-MAINTENANCE.md#weekly-app-updates).
+- **Jellyfin's plugins** that setup installs (Jellyfin Enhanced, Streamyfin and P2P Stream, each made by a community developer) come from their developers' own repositories on GitHub, and Jellyfin updates them by itself with its other plugins. Those updates do not wait the settle days and take no snapshot. Setting a plugin's switch under `"onboarding"` to `false` (`search_and_request_in_jellyfin`, `streamyfin`, `streaming`) leaves it out; one installed before stays until you remove it in Jellyfin (*Dashboard* → *Plugins*).
