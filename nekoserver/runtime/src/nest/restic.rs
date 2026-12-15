@@ -28,7 +28,8 @@ pub struct Restic {
     /// `rest:http://user:password@100.x.y.z:8765/user/` or a local folder.
     pub repository: String,
     pub password: String,
-    /// restic's cache (it speeds up every run after the first).
+    /// restic's cache for a repository over the network (it speeds up every run after the
+    /// first).
     pub cache: PathBuf,
 }
 
@@ -43,6 +44,11 @@ pub struct Finished {
 impl Restic {
     fn command(&self, args: &[String]) -> Command {
         let mut cmd = Command::new(&self.program);
+        // A repository on this disk (the nest's own tidy-up) needs no cache: the cache would
+        // copy part of a family's slot onto the app SSD, outside the slot's size.
+        if self.repository.starts_with('/') {
+            cmd.arg("--no-cache");
+        }
         cmd.args(args)
             .env_clear()
             .env("PATH", "/usr/local/bin:/usr/bin:/bin")
@@ -426,6 +432,32 @@ pub fn new_enough(program: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_repository_on_this_disk_is_opened_without_a_cache() {
+        let restic = |repository: &str| Restic {
+            program: PathBuf::from("/bin/echo"),
+            repository: repository.to_string(),
+            password: String::new(),
+            cache: std::env::temp_dir(),
+        };
+        let said = |r: Restic| {
+            r.run(&args(&["prune"]), Duration::from_secs(10))
+                .unwrap()
+                .stdout
+        };
+        assert_eq!(
+            said(restic("/srv/nekoserver-nest/nest-ab12")).trim(),
+            "--no-cache prune"
+        );
+        assert_eq!(
+            said(restic(
+                "rest:http://nest-ab12:pw@100.64.0.1:8765/nest-ab12/"
+            ))
+            .trim(),
+            "prune"
+        );
+    }
 
     #[test]
     fn megabits_become_kibibytes_and_never_zero() {

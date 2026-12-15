@@ -526,8 +526,8 @@ Q = {
     'nest_restore_point': {
         'screen': NEST,
         'title': 'Which backup should come back?',
-        'hint': 'The newest is first. Folders that are empty or missing here are restored in their places; '
-        'a folder with files in it gets its copy beside it, so nothing here is overwritten.',
+        'hint': 'The newest is first, each with every folder it puts back: choose one whose folders you know. '
+        'Each folder is restored in its place; a file already there is kept, never overwritten.',
         'kind': 'choice',
     },
     # ---- recovery

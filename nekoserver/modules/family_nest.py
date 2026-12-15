@@ -556,11 +556,10 @@ def invite_from_kit(ctx, binary, prompt=None, ask=None):
 
 
 def restore_point_label(point):
+    """A restore point with every folder it puts back in its place, none left unnamed: the
+    nest's own key can add a restore point too."""
     when = str(point.get('time', ''))[:16].replace('T', ' ')
-    paths = [str(path) for path in point.get('paths') or []]
-    first, rest = paths[:3], len(paths) - 3
-    shown = ', '.join(first) + (f' and {rest} more' if rest > 0 else '')
-    return f'{when}: {shown}'
+    return f"{when}: {', '.join(str(path) for path in point.get('paths') or [])}"
 
 
 def offer_restore(ctx, binary, prompt=None, ask=None):

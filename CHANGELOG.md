@@ -102,6 +102,13 @@ The last round of bug hunting by reading the code (round 18), and what running t
 - **The browser sign-in sends the saved logins only to the Firefox it started**: before anything is sent, the kernel's table of connections must show that Firefox's remote-control port is held by the desktop person's own account.
 - **An app's key is sent only to the app itself**: before NekoServer's own requests to an app on this server carry its key or a login, the kernel's table of connections must show that the port is held by Docker or the app's container, not by a program of another account while the app is stopped.
 - SECURITY.md says which passwords and keys are readable by root only (those NekoServer saves itself), that each media app's own settings belong to the account the apps run as, and that backups keep the passwords unencrypted until a backup key exists.
+- **A Family Nest slot is made only once the nest is signed in to Tailscale,** so every invite names the nest's own machine, which runs only the backup service. FAMILY-NEST.md and the dashboard say what sharing the whole server opens for a slot made before that, and that its access rule limits only under a strict Tailscale policy.
+- FAMILY-NEST.md and the backup card's **What … can see** say plainly that the key in the invite opens the backups, and that the person keeping the nest sees the invite once, when they send it.
+- **A family's slot folder is read-only while its disk image is not mounted** (its media drive late or away), so the backup service can write nothing onto the nest's system disk there, and a slot keeps to its size.
+- The nest's daily tidy-up opens a family's repository on its own disk without restic's cache, so it copies nothing of the slot onto the app SSD, outside the slot's size.
+- Setup's restore from a Family Nest lists every folder of each restore point, none left as "and 2 more", and FAMILY-NEST.md says to choose one whose folders you know: the nest's own key can add a restore point too. The question now says what the restore does: each folder goes back in its place and a file already there is kept (it said a folder with files got its copy beside it).
+- **Removing a family's slot takes its login away first**, also when the removal must wait for a backup at work in the slot, so that backup stops and a try a few minutes later goes through.
+- The nest's dry run of its tidy-up keeps the names of a family's folders to itself: the page gets each restore point's time and ID only, and the family's **What … can see** now names those times too.
 
 ## v2.0.0-rc.11
 
