@@ -3290,13 +3290,16 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
         let last = nest["last_success"].as_u64();
         let failed = nest["state"] == "failed";
         let stale = last.is_some_and(|at| crate::nest::host::late(at, now));
-        // Paired a day ago and nothing backed up since: no folders chosen, or none worked.
-        // A first backup still uploading can take longer than a day, and is no fault.
-        let none_yet = last.is_none()
-            && !crate::nest::client::RUNNING.contains(&text(&nest["state"]))
-            && nest["paired_at"]
-                .as_f64()
-                .is_some_and(|at| now as f64 - at > 86_400.0);
+        // Nothing is backed up now: no folders are chosen, or none worked in the day after
+        // pairing. A first backup still uploading can take longer than a day, and is no fault.
+        let no_folders = nest["no_folders"] == true;
+        let nothing = !crate::nest::client::RUNNING.contains(&text(&nest["state"]))
+            && match last {
+                Some(_) => no_folders,
+                None => nest["paired_at"]
+                    .as_f64()
+                    .is_some_and(|at| now as f64 - at > 86_400.0),
+            };
         // A folder whose drive is not connected is left out of every backup, which still
         // ends "Backed up": said here, or the folder could go unbacked for months.
         let missing: Vec<&str> = nest["missing_folders"]
@@ -3319,6 +3322,9 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
                 message,
             ),
             (true, _, _) => (format!("Backups to {who} failed"), message),
+            (false, _, _) if nothing => {
+                (format!("Nothing is being backed up to {who}"), message)
+            }
             (false, true, Some(at)) => (
                 format!(
                     "No backup to {who} for {} days",
@@ -3326,9 +3332,6 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
                 ),
                 message,
             ),
-            (false, _, None) if none_yet => {
-                (format!("Nothing is being backed up to {who}"), message)
-            }
             _ if !missing.is_empty() => (
                 format!("Backups to {who} leave folders out"),
                 format!(
@@ -3349,7 +3352,7 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
             "warning",
             title,
             &match detail.as_str() {
-                _ if none_yet && nest["no_folders"] == true => {
+                _ if nothing && no_folders => {
                     "No folders are chosen for it. Choose them on the Family Nest page.".to_string()
                 }
                 "" => "The Family Nest page says why, and has Test the connection.".to_string(),
@@ -9215,6 +9218,8 @@ mod split_tests {
                 "missing_folders": ["/srv/usb/Photos"]},
             {"id": "n8", "from": "Eve", "state": "failed", "last_success": 9 * day,
                 "message": crate::nest::client::SETUP_RESTORE_UNFINISHED},
+            {"id": "n9", "from": "Flo", "state": "completed", "last_success": 10 * day - 60,
+                "paired_at": (10 * day - 120) as f64, "no_folders": true},
         ]}});
         let mut out = Alerts::default();
         nest_backup_alerts(&mut out, &s);
@@ -9226,9 +9231,14 @@ mod split_tests {
                 "No backup to the family nest for 5 days",
                 "Nothing is being backed up to Ari",
                 "Backups to Ana leave folders out",
-                "Backups to Eve wait for setup's restore"
+                "Backups to Eve wait for setup's restore",
+                "Nothing is being backed up to Flo"
             ]
         );
+        assert!(out.0[5]["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("No folders are chosen"));
         assert_eq!(
             out.0[4]["detail"],
             crate::nest::client::SETUP_RESTORE_UNFINISHED
