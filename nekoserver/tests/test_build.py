@@ -811,7 +811,16 @@ class ToolchainTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'rustc-web is not available.*security repositories.*Debian 13'):
             host.toolchain(family, log=lambda line: None, oldest=(1, 85), version=lambda: None)
 
-    def test_debian_13s_own_rust_is_used(self):
+    def test_debian_13_gets_rustc_web_since_its_own_rust_is_too_old(self):
+        """Debian 13's own rustc is 1.85, older than Cargo.toml's rust-version."""
+        import host
+
+        family = self.Family(ubuntu=False, offers={'rustc': (1, 85), 'rustc-web': (1, 96)})
+        version = lambda: (1, 96) if family.installed else None
+        host.toolchain(family, log=lambda line: None, oldest=host.oldest_rust(), version=version)
+        self.assertEqual(family.installed, [['gcc', 'rustc-web', 'cargo-web']])
+
+    def test_a_debian_whose_own_rust_is_new_enough_uses_it(self):
         import host
 
         family = self.Family(ubuntu=False, offers={'rustc': (1, 85)})
@@ -850,7 +859,7 @@ class ToolchainTests(unittest.TestCase):
     def test_the_oldest_rust_comes_from_cargo_toml(self):
         import host
 
-        self.assertGreaterEqual(host.oldest_rust(), (1, 85))
+        self.assertGreaterEqual(host.oldest_rust(), (1, 89))
         self.assertEqual(
             host.rustc_version(run=lambda *a, **k: mock.Mock(stdout='rustc 1.85.1 (4eb161250 2025-03-15)')), (1, 85)
         )

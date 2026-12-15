@@ -1991,7 +1991,7 @@ def bootstrap(family=None, log=print):
 # What building the runtime on this PC needs (runtime/build.py): Rust with cargo, and
 # the C compiler cargo links with. Cargo.toml's rust-version is the oldest Rust that
 # builds it; a family whose Rust is older offers a newer one: Ubuntu 24.04 beside the old
-# one under a versioned name (rustc-1.85, cargo-1.85), Debian 12 in place of it as
+# one under a versioned name (rustc-1.89, cargo-1.89), Debian 12 and 13 in place of it as
 # rustc-web and cargo-web (Debian's newer Rust, the same rustc and cargo commands).
 DEBIAN_NEWER_RUST = ('rustc-web', 'cargo-web')
 TOOLCHAIN_PACKAGES = ('rust', 'gcc')

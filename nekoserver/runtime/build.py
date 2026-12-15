@@ -30,7 +30,7 @@ def rust_version(rustc):
 
 def pairs(which=shutil.which, listing=None):
     """Every (cargo, rustc) on PATH: the plain pair, then the versioned ones Ubuntu
-    installs beside an older plain Rust (cargo-1.85 with rustc-1.85), newest first."""
+    installs beside an older plain Rust (cargo-1.89 with rustc-1.89), newest first."""
     found = []
     if which('cargo') and which('rustc'):
         found.append((which('cargo'), which('rustc')))

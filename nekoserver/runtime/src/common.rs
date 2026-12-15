@@ -2478,7 +2478,7 @@ mod lock_tests {
         let cut = sanitize(&quoted);
         assert!(cut.chars().count() <= 300, "{cut}");
         assert!(
-            cut.ends_with("…\"") && cut.matches('"').count() % 2 == 0,
+            cut.ends_with("…\"") && cut.matches('"').count().is_multiple_of(2),
             "{cut}"
         );
         assert!(

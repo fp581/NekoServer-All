@@ -90,6 +90,7 @@ The last round of bug hunting by reading the code (round 18), and what running t
 - MONTHLY-MAINTENANCE.md says what settling really does: it gives a bad release time to be reported, but a version that a newer build followed is still installed once it has settled; choosing the newer version on the Updates page passes over it.
 - SECURITY.md has a new section, **What updates trust**: the apps' images come from their publishers, and the Jellyfin plugins setup installs are updated by Jellyfin itself from their developers' repositories, without the settle days or a snapshot.
 - The same section says that NekoServer's own releases and the runtime program are not signed yet, so updates trust whoever can publish on the project's GitHub, and how to keep upgrades to yourself.
+- The runtime's SQLite comes from rusqlite 0.41, which carries SQLite's fix for RUSTSEC-2026-0459. Building the runtime now needs Rust 1.89: setup installs Debian's newer Rust (`rustc-web`) on Debian 13 too, as it already did on Debian 12, and `rustc-1.89` on Ubuntu 24.04.
 
 ## v2.0.0-rc.11
 
