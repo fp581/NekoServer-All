@@ -1,9 +1,10 @@
 //! The weekly protected app updates' bookkeeping (MONTHLY-MAINTENANCE.md, "Weekly app
 //! updates"). The daily check writes down each new version it finds for an app and when it
 //! first saw it; the weekly update installs the newest one that has settled (waited
-//! `maintenance.settle_days`, 7 by default, so a release with a bad bug is usually fixed
-//! or pulled first), or the one you chose "Install at the next update night" for on the
-//! dashboard. Kept on the SSD, root's only: the found version's settings hold the app's
+//! `maintenance.settle_days`, 7 by default, so a bad release has time to be reported), or
+//! the one you chose "Install at the next update night" for on the dashboard. A waiting
+//! version is dropped only when the image goes back to what the app runs; one that a newer
+//! build followed is still installed once it has settled. Kept on the SSD, root's only: the found version's settings hold the app's
 //! passwords, like its compose files.
 use crate::common::{self, Error, Result};
 use serde_json::{json, Value};

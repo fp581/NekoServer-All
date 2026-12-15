@@ -86,6 +86,9 @@ The last round of bug hunting by reading the code (round 18), and what running t
 - After a monthly check or an app update is committed, the log says that the snapshots kept are being checked and older ones removed: on the test machine this read every kept snapshot back from the drive for 8 minutes with no line in the log.
 - **Add apps says when the server is already short of memory**: while the "Available RAM is low" alert is up, each Add and Try again says that adding an app now can stall the server and the add fail. On a test machine three apps were added with no warning, and the server stalled for half an hour. (The memory warning of release 2.1 goes further.)
 
+#### Security review
+- MONTHLY-MAINTENANCE.md says what settling really does: it gives a bad release time to be reported, but a version that a newer build followed is still installed once it has settled; choosing the newer version on the Updates page passes over it.
+
 ## v2.0.0-rc.11
 
 Three more rounds of bug hunting through the code (rounds 15 to 17): about 100 more real problems fixed, each with a test and checked again by a second review, and each round's own changes reviewed for side effects. The rules for what waits while another job is at work or was left unfinished are now one table. Immich, Nextcloud and Navidrome are installed for real on every change, with a backup restored to prove it. No new features.
