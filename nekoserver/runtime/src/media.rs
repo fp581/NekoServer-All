@@ -872,7 +872,7 @@ fn inspect(app: &str, data: &Path, media: &Path, music: &Path, checking: bool) -
     let http_status = if running { reachability(app) } else { None };
     let reachable = http_status.is_some();
     Ok(
-        json!({"result":if running&&health!="unhealthy"&&network&&appdata&&media_ok&&reachable {"pass"}else{"fail"},"container":item["State"]["Status"],"docker_health":health,"network":network,"appdata_mount":appdata,"media_mount":media_ok,"http_status":http_status}),
+        json!({"result":if running&&health!="unhealthy"&&network&&appdata&&media_ok&&reachable {"pass"}else{"fail"},"container":item["State"]["Status"],"docker_health":health,"network":network,"appdata_mount":appdata,"media_mount":media_ok,"http_status":http_status,"started_at":item["State"]["StartedAt"]}),
     )
 }
 /// The container is on the apps' network (nekoserver-media), itself or, for qBittorrent
@@ -993,25 +993,29 @@ fn integration(app: &str, data: &Path, selected: &[&str]) -> Value {
     }
     row
 }
-/// Each app's row (`inspect`), asked again every 5 seconds for up to `wait` seconds while
-/// an app runs but its page does not answer yet: an app that answers its health address
-/// can still answer 503 on its pages for a while as it finishes starting, and the
-/// connections to it are only checked once it does.
-fn once_started(apps: &[&str], wait: u64, inspect: impl Fn(&str) -> Value) -> Value {
+/// The media check's report (`check`), made again every 5 seconds for up to `wait` seconds
+/// while a row is not ready and an app started less than `wait` seconds ago. An app
+/// started moments ago can answer its page while its accounts, keys, libraries and the
+/// links to it still fail, so only the last report is judged. Apps up for longer are
+/// judged at once, and so is every app when `wait` is 0 (the hourly check).
+fn once_started(wait: u64, check: impl Fn() -> Value) -> Value {
     let start = Instant::now();
-    let mut services = json!({});
-    for app in apps {
-        services[app] = inspect(app);
-    }
-    let starting = |row: &Value| row["container"] == "running" && row["http_status"].is_null();
-    while start.elapsed().as_secs() < wait && apps.iter().any(|a| starting(&services[a])) {
+    let mut report = check();
+    while start.elapsed().as_secs() < wait
+        && started_within(&report, wait)
+        && !crate::maintenance::media_ready(&report, None, None).is_ok_and(|w| w.is_empty())
+    {
         std::thread::sleep(Duration::from_secs(5));
-        let again: Vec<_> = apps.iter().filter(|a| starting(&services[**a])).collect();
-        for app in again {
-            services[app] = inspect(app);
-        }
+        report = check();
     }
-    services
+    report
+}
+/// Whether an app's container started (Docker's StartedAt) less than `wait` seconds ago.
+fn started_within(report: &Value, wait: u64) -> bool {
+    let now = chrono::Utc::now();
+    let rows = report["services"].as_object().into_iter().flatten();
+    rows.filter_map(|(_, row)| chrono::DateTime::parse_from_rfc3339(text(&row["started_at"])).ok())
+        .any(|at| (now - at.with_timezone(&chrono::Utc)).num_seconds() < wait as i64)
 }
 pub fn run(a: &Args) -> Result<()> {
     common::require_root()?;
@@ -1039,7 +1043,6 @@ pub fn run(a: &Args) -> Result<()> {
         common::lock(lock)?
     };
     let selected = checked_apps(&cfg)?;
-    let mut integrations = json!({});
     let checking = a.flag("checking");
     // A maintenance run started its apps seconds ago: one still starting gets its time.
     let wait = if checking {
@@ -1047,28 +1050,31 @@ pub fn run(a: &Args) -> Result<()> {
     } else {
         0
     };
-    let services = once_started(&selected, wait, |app| {
-        inspect(app, &data, &films, &music, checking).unwrap_or_else(|_| json!({"result":"fail","reason":"Container, mounts or local HTTP inspection failed"}))
+    let mut report = once_started(wait, || {
+        let mut services = json!({});
+        for app in &selected {
+            services[app] = inspect(app, &data, &films, &music, checking).unwrap_or_else(|_| json!({"result":"fail","reason":"Container, mounts or local HTTP inspection failed"}));
+        }
+        let mut integrations = json!({});
+        for app in ["sonarr", "radarr", "lidarr", "prowlarr"]
+            .iter()
+            .filter(|a| selected.contains(a))
+        {
+            integrations[app] = integration(app, &data, &selected);
+        }
+        json!({"services":services,"integrations":integrations,"readiness":readiness(&cfg, &data, &selected)})
     });
-    for app in ["sonarr", "radarr", "lidarr", "prowlarr"]
-        .iter()
-        .filter(|a| selected.contains(a))
-    {
-        integrations[app] = integration(app, &data, &selected);
-    }
-    let readiness = readiness(&cfg, &data, &selected);
     let mut counts = json!({"pass":0,"warning":0,"fail":0,"needs_setup":0});
-    for group in [&services, &integrations, &readiness] {
-        for row in group.as_object().unwrap().values() {
+    for group in ["services", "integrations", "readiness"] {
+        for row in report[group].as_object().unwrap().values() {
             let key = text(&row["result"]);
             counts[key] = json!(counts[key].as_u64().unwrap_or(0) + 1);
         }
     }
     backup::guard(&config, &data, &media)?;
-    common::atomic_json(
-        &output,
-        &json!({"generated_at":chrono::Utc::now().to_rfc3339(),"services":services,"integrations":integrations,"readiness":readiness,"summary":counts}),
-    )?;
+    report["generated_at"] = json!(chrono::Utc::now().to_rfc3339());
+    report["summary"] = counts.clone();
+    common::atomic_json(&output, &report)?;
     if counts["fail"].as_u64().unwrap_or(0) > 0 {
         std::process::exit(2);
     }
@@ -1419,50 +1425,62 @@ mod status_line_tests {
         assert_eq!(status_code(b"HTTP/1.1 302 Found\r\n"), 302);
         assert_eq!(status_code(b"garbage"), 0);
     }
-    /// An app on this port that answers 503 to its first `busy` requests, then 302.
-    fn starting_app(busy: usize) -> u16 {
+    /// An app on this port that gives each answer in `said` in turn, then the last again.
+    fn app_answering(said: &'static [&'static str]) -> u16 {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
             for (n, stream) in listener.incoming().enumerate() {
                 let mut stream = stream.unwrap();
                 let _ = stream.read(&mut [0u8; 1024]);
-                let status = if n < busy {
-                    "503 Service Unavailable"
-                } else {
-                    "302 Found"
-                };
+                let status = said[n.min(said.len() - 1)];
                 let _ = stream.write_all(format!("HTTP/1.1 {status}\r\n\r\n").as_bytes());
             }
         });
         port
     }
-    fn row(port: u16) -> Value {
-        let http_status = answers(port);
-        json!({"container": "running", "http_status": http_status,
-            "result": if http_status.is_some() { "pass" } else { "fail" }})
+    /// Jellyfin's report: its page on `page`, its libraries through its API on `api` (an
+    /// answer of 401 is a key it does not take yet), its container started `up` seconds ago.
+    fn report(page: u16, api: u16, up: i64) -> Value {
+        let started = chrono::Utc::now() - chrono::Duration::seconds(up);
+        let http_status = answers(page);
+        let libraries = match answers(api) {
+            Some(200) => "pass",
+            Some(401) => "needs_setup",
+            _ => "fail",
+        };
+        json!({"services": {"jellyfin": {"container": "running", "http_status": http_status,
+            "started_at": started.to_rfc3339(),
+            "result": if http_status.is_some() { "pass" } else { "fail" }}},
+            "integrations": {}, "readiness": {"jellyfin:current_libraries": {"result": libraries}}})
     }
-    /// Jellyfin started seconds ago answers 503 on its pages for a while: the check waits
-    /// for it and passes. One that never answers within the wait fails, named.
+    /// Jellyfin started seconds ago answers its page at once but its API with 503, then
+    /// 401, before it answers right: every row gets its waiting time and the check passes.
+    /// An API that never comes right fails, named; an app up for long, or the hourly check
+    /// (no wait), is judged at once.
     #[test]
     fn an_app_still_starting_is_waited_for_and_one_that_never_starts_fails() {
-        let port = starting_app(1);
-        let services = once_started(&["jellyfin"], 60, |_| row(port));
-        assert_eq!(services["jellyfin"]["http_status"], 302);
-        let report = json!({"services": services, "integrations": {}, "readiness": {}});
-        assert!(crate::maintenance::media_ready(&report, None, None).is_ok());
+        let page = app_answering(&["302 Found"]);
+        let api = app_answering(&["503 Service Unavailable", "401 Unauthorized", "200 OK"]);
+        let ready = once_started(60, || report(page, api, 0));
+        assert!(crate::maintenance::media_ready(&ready, None, None).is_ok_and(|w| w.is_empty()));
 
-        let port = starting_app(usize::MAX);
-        let services = once_started(&["seerr", "jellyfin"], 1, |_| row(port));
-        let report = json!({"services": services, "integrations": {}, "readiness": {}});
-        let said = crate::maintenance::media_ready(&report, None, None).unwrap_err();
-        assert!(said.to_string().contains("jellyfin: fail"), "{said}");
-        // The hourly check (no wait) judges at once.
-        let port = starting_app(1);
-        assert_eq!(
-            once_started(&["jellyfin"], 0, |_| row(port))["jellyfin"]["result"],
-            "fail"
-        );
+        let api = app_answering(&["503 Service Unavailable"]);
+        let said =
+            crate::maintenance::media_ready(&once_started(6, || report(page, api, 0)), None, None);
+        assert!(said
+            .unwrap_err()
+            .to_string()
+            .contains("jellyfin:current_libraries: fail"));
+
+        for (wait, up) in [(60, 3600), (0, 0)] {
+            let api = app_answering(&["503 Service Unavailable", "200 OK"]);
+            let at_once = once_started(wait, || report(page, api, up));
+            assert_eq!(
+                at_once["readiness"]["jellyfin:current_libraries"]["result"],
+                "fail"
+            );
+        }
     }
 }
 
