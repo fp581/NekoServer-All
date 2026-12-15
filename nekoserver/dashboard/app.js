@@ -7421,7 +7421,8 @@ function confirmUpdateNow(app, name, version, sig) {
   );
 }
 /* When a version waiting installs by itself, as the update night chooses (updates.rs
- * `due`): the one you chose; else the newest that has waited long enough. */
+ * `due`): the one you chose; else the newest that has waited long enough and is no new
+ * major version. */
 function waitingWhen(w, waiting, now = nowSeconds()) {
   if (w.approved) {
     return 'installs at the next update night (you chose it)';
@@ -7429,10 +7430,13 @@ function waitingWhen(w, waiting, now = nowSeconds()) {
   if (waiting.some(o => o.approved)) {
     return 'not installed by itself (you chose another version for the next update night)';
   }
+  if (w.major) {
+    return 'a new major version: installed only when you choose it (read What changed first)';
+  }
   if (!(numeric(w.installs_from) && w.installs_from <= now)) {
     return 'installs from ' + day(w.installs_from);
   }
-  const settled = waiting.filter(o => numeric(o.installs_from) && o.installs_from <= now);
+  const settled = waiting.filter(o => !o.major && numeric(o.installs_from) && o.installs_from <= now);
   const newest = settled.reduce((a, o) => (numeric(o.first_seen) && o.first_seen > a.first_seen ? o : a), settled[0]);
   return newest === w
     ? 'has waited long enough: installs at the next update night'
