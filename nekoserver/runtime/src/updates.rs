@@ -4,8 +4,8 @@
 //! `maintenance.settle_days`, 7 by default, so a bad release has time to be reported), or
 //! the one you chose "Install at the next update night" for on the dashboard. A waiting
 //! version is dropped only when the image goes back to what the app runs; one that a newer
-//! build followed is still installed once it has settled. Kept on the SSD, root's only: the found version's settings hold the app's
-//! passwords, like its compose files.
+//! build followed is still installed once it has settled. Kept on the SSD, root's only:
+//! the found version's settings hold the app's passwords, like its compose files.
 use crate::common::{self, Error, Result};
 use serde_json::{json, Value};
 use std::{
