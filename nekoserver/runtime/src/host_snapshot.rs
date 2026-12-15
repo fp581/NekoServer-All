@@ -203,6 +203,11 @@ fn copied_now(selected: &[Source], leave_steam: bool) -> (Vec<Source>, Vec<Strin
         .collect();
     (now, left_out)
 }
+/// Never copied: the home certificate authority's private keys, which every device that
+/// installed its certificate trusts for any website (Caddy makes a new authority when
+/// it is missing), and the dashboard PIN's hash (setup asks for a PIN when there is
+/// none). A drive taken away then holds neither.
+const NEVER_KEPT: [&str; 2] = ["caddy-state/caddy/pki", "etc/nekoserver-control/pin.json"];
 /// Sockets, FIFOs, devices and nested filesystems are skipped and listed rather than
 /// failing the backup; hard-linked files are copied as independent files. Python's
 /// __pycache__ folders are left out: Python rebuilds them, and a program's first run
@@ -214,7 +219,9 @@ fn walk(
     out: &mut Vec<Value>,
     skipped: &mut Vec<Value>,
 ) -> Result<()> {
-    if relative.file_name() == Some("__pycache__".as_ref()) {
+    if relative.file_name() == Some("__pycache__".as_ref())
+        || NEVER_KEPT.iter().any(|tail| source.ends_with(tail))
+    {
         return Ok(());
     }
     common::safe(
@@ -945,6 +952,37 @@ mod tests {
         let cfg = json!({"host_backup":{"sources":[{"id":"source0","path":"/etc/../etc/hosts","optional":true}]}});
         assert!(sources(&cfg, Path::new("/media")).is_err());
         let _ = fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn the_certificate_keys_and_the_pin_hash_are_never_copied() {
+        let root = std::env::temp_dir().join(format!("neko-host-never-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let keys = root.join("gateway/caddy-state/caddy/pki/authorities/local");
+        fs::create_dir_all(&keys).unwrap();
+        fs::write(keys.join("root.key"), "key").unwrap();
+        fs::write(root.join("gateway/caddy-state/caddy/a.crt"), "cert").unwrap();
+        let control = root.join("etc/nekoserver-control");
+        fs::create_dir_all(&control).unwrap();
+        fs::write(control.join("pin.json"), "{}").unwrap();
+        fs::write(control.join("fans.json"), "{}").unwrap();
+        let selected: Vec<Source> = vec![
+            ("source1".into(), root.join("gateway"), false, false),
+            ("source2".into(), control, false, false),
+        ];
+        let (files, _, _) = inventory(&selected).unwrap();
+        let paths: Vec<&str> = files.iter().filter_map(|r| r["path"].as_str()).collect();
+        assert!(
+            paths.contains(&"source1/caddy-state/caddy/a.crt"),
+            "{paths:?}"
+        );
+        assert!(paths.contains(&"source2/fans.json"), "{paths:?}");
+        assert!(
+            !paths
+                .iter()
+                .any(|p| p.contains("pki") || p.contains("pin.json")),
+            "{paths:?}"
+        );
+        fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn root_refused() {
