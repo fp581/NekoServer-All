@@ -1,0 +1,120 @@
+name: Security scans
+
+# Mechanical security checks, beside the reading a person or a review does:
+#   - the Rust libraries the runtime is built from, against the RustSec list of known holes
+#   - risky patterns in NekoServer's own Python (bandit) and in all its code (semgrep)
+#   - a key or password committed by mistake, anywhere in the history (gitleaks)
+# The Python side uses the standard library only, so it has no library list to audit.
+#
+# It runs every Monday and by hand (Actions -> Security scans -> Run workflow, or:
+# gh workflow run security.yml --ref <branch>). Each scan prints what it found and keeps
+# its full report as a file on the run; a finding fails its job. It also runs when this
+# file itself changes, so a change to the scans is tried at once.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/security.yml
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_DIR: nekoserver
+
+jobs:
+  rust-libraries:
+    name: Rust libraries with known holes
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+      - name: Check Cargo.lock against the RustSec list
+        working-directory: ${{ env.RELEASE_DIR }}/runtime
+        run: cargo audit --deny warnings 2>&1 | tee "$RUNNER_TEMP/cargo-audit.txt"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: cargo-audit
+          path: ${{ runner.temp }}/cargo-audit.txt
+
+  python-patterns:
+    name: Risky patterns in the Python code
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        with:
+          python-version: "3.13"
+      - name: Install bandit
+        run: python -m pip install --quiet bandit
+      # Tests and the lab tools run only on a developer's or a test machine.
+      - name: Scan setup and its modules
+        working-directory: ${{ env.RELEASE_DIR }}
+        run: |
+          bandit --version
+          bandit -r . -x ./tests,./lab,./runtime/target --severity-level medium --confidence-level medium \
+            -f txt -o "$RUNNER_TEMP/bandit.txt" || failed=1
+          cat "$RUNNER_TEMP/bandit.txt"
+          exit "${failed:-0}"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: bandit
+          path: ${{ runner.temp }}/bandit.txt
+
+  code-patterns:
+    name: Risky patterns in all the code
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        with:
+          python-version: "3.13"
+      - name: Install semgrep
+        run: python -m pip install --quiet semgrep
+      - name: Scan with the security rule sets
+        env:
+          SEMGREP_SEND_METRICS: "off"
+        run: |
+          semgrep --version
+          semgrep scan --error --metrics off \
+            --config p/security-audit --config p/python --config p/rust --config p/javascript \
+            --config p/bash --config p/github-actions \
+            --exclude "$RELEASE_DIR/tests" --exclude "$RELEASE_DIR/lab" --exclude "$RELEASE_DIR/runtime/target" \
+            --text --output "$RUNNER_TEMP/semgrep.txt" . || failed=1
+          cat "$RUNNER_TEMP/semgrep.txt"
+          exit "${failed:-0}"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: semgrep
+          path: ${{ runner.temp }}/semgrep.txt
+
+  secrets:
+    name: Keys or passwords committed by mistake
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - name: Scan the whole history with gitleaks
+        run: |
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:latest \
+            git /repo --redact --no-banner --report-format json --report-path /repo/gitleaks.json || failed=1
+          python3 - <<'PY'
+          import json
+          rows = json.load(open('gitleaks.json'))
+          print(len(rows), 'finding(s)')
+          for row in rows:
+              print(' ', row['RuleID'], row['File'], 'line', row['StartLine'], 'commit', row['Commit'][:8])
+          PY
+          exit "${failed:-0}"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: gitleaks
+          path: gitleaks.json
