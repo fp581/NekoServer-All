@@ -101,6 +101,8 @@ Since 0.50.0 the **media drive** and the **backup drive** can also be folders th
 
 **NFS is slower** than a drive connected to this PC, and than an iSCSI disk on the same NAS. It is fine for films, music and backups.
 
+**NFS trusts this PC's address, not a password,** and its files cross the home network unencrypted (NekoServer sets up no Kerberos and no NFS over TLS). So a NAS folder is only as safe as your home network: a device on it that takes this PC's address can read and change everything in the folder, backups included. Keep the NAS and this PC on a cable, ideally on a network of their own (a separate VLAN), and prefer iSCSI with a CHAP password where the NAS offers it.
+
 **On the NAS first:**
 1. Switch NFS on (version 4 where it is offered; version 3 works too).
 2. Share one folder for the media and, if you want, a second one for the backup, on other disks of the NAS when it has them. Neither may be inside the other.
