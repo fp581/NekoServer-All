@@ -164,7 +164,7 @@ class MarionetteTests(unittest.TestCase):
 
     def test_a_command_is_sent_and_its_value_read(self):
         port, received = self.serve([(None, {'value': True}), (None, {'sessionId': 'abc'})])
-        browser = browser_signin.Marionette(port)
+        browser = browser_signin.Marionette(port, USER.pw_uid)
         self.addCleanup(browser.close)
         self.assertIs(browser.script('return true;', 'neko'), True)
         self.assertEqual(received[0], [0, 1, 'WebDriver:ExecuteScript', {'script': 'return true;', 'args': ['neko']}])
@@ -172,12 +172,19 @@ class MarionetteTests(unittest.TestCase):
 
     def test_a_refusal_names_firefoxs_word_and_nothing_typed(self):
         port, _ = self.serve([({'error': 'no such element', 'message': 'secret-password in here'}, None)])
-        browser = browser_signin.Marionette(port)
+        browser = browser_signin.Marionette(port, USER.pw_uid)
         self.addCleanup(browser.close)
         with self.assertRaises(browser_signin.Refused) as raised:
             browser.send('WebDriver:ElementClear', id='x')
         self.assertIn('no such element', str(raised.exception))
         self.assertNotIn('secret-password', str(raised.exception))
+
+    def test_nothing_is_read_from_a_port_another_account_holds(self):
+        port, received = self.serve([(None, {'value': True})])
+        with self.assertRaises(browser_signin.Refused) as raised:
+            browser_signin.Marionette(port, USER.pw_uid + 1)
+        self.assertIn('not the Firefox started', str(raised.exception))
+        self.assertEqual(received, [])
 
     def test_the_browser_runs_without_a_window_as_the_desktops_person(self):
         other = SimpleNamespace(pw_name='mary', pw_uid=USER.pw_uid + 1)

@@ -10,7 +10,8 @@ cookie, or its saved sign-in), so the shortcut opens the app signed in in this P
 until the app ends that sign-in. Other browsers, phones and TVs sign in by themselves.
 
 Firefox is driven over Marionette, its own remote-control connection (what Selenium
-uses), on this computer only and only while this step runs. Nothing is installed for it.
+uses), on this computer only and only while this step runs, and only once the kernel shows
+that the port is held by the desktop person's own account. Nothing is installed for it.
 A password is sent to the app's page and nowhere else: never to a command line, a file or
 the log.
 
@@ -29,6 +30,8 @@ import socket
 import subprocess
 import time
 from pathlib import Path
+
+from setup_gui import peer_uid
 
 # Firefox's Marionette port (its own default; it is not open outside this step).
 PORT = 2828
@@ -112,8 +115,13 @@ class Refused(RuntimeError):
 class Marionette:
     """Firefox's remote-control connection: each message is its length, a colon, and JSON."""
 
-    def __init__(self, port=PORT, seconds=60):
+    def __init__(self, port, owner, seconds=60):
         self.socket = socket.create_connection(('127.0.0.1', port), timeout=seconds)
+        # Logins go only to the Firefox this step started: the kernel's table of connections
+        # must show that the other end of this one belongs to its account.
+        if peer_uid(self.socket.getpeername(), self.socket.getsockname()) != owner:
+            self.close()
+            raise Refused('the program on the port is not the Firefox started for this step')
         self.number = 0
         self.buffer = b''
         hello = self.read()
@@ -369,11 +377,11 @@ def command(firefox, user, home, profile=None):
     return ['runuser', '-u', user.pw_name, '--', 'env', *env, *argv]
 
 
-def connect(port=PORT, seconds=60, clock=time.monotonic, sleep=time.sleep):
+def connect(port, owner, seconds=60, clock=time.monotonic, sleep=time.sleep):
     end = clock() + seconds
     while True:
         try:
-            return Marionette(port)
+            return Marionette(port, owner)
         except (OSError, Refused):
             if clock() >= end:
                 raise Refused('the browser did not start in time') from None
@@ -400,7 +408,7 @@ def sign_in_all(logins, user, home, firefox=None, profile=None, output=print, po
     browser = None
     results = {}
     try:
-        browser = connect(port)
+        browser = connect(port, user.pw_uid)
         browser.send('WebDriver:NewSession', capabilities={'alwaysMatch': {'pageLoadStrategy': 'eager'}})
         browser.send('WebDriver:SetTimeouts', script=20000, pageLoad=30000)
         for app, title, app_port, username, password in logins:
