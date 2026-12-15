@@ -994,8 +994,10 @@ fn restore_into(
     includes: &[String],
     overwrite: &str,
 ) -> Result<Value> {
+    // The new folder opens for everyone, like the folders restic restores inside it: each
+    // file keeps its own owner and mode, so a private file stays private.
     if target != Path::new("/") {
-        common::directory(target, 0o750)?;
+        common::directory(target, 0o755)?;
     }
     // The SELinux label belongs to this computer, not the backup, so restores leave it
     // alone: otherwise restic removes the label from files a backup from a system without
@@ -1689,6 +1691,9 @@ mod tests {
         let request = json!({"snapshot": "ab12", "target": into, "paths": []});
         write(&place.client_file("restore-request.json"), &request).unwrap();
         restore(&place).unwrap();
+        // The person who asked opens it without sudo.
+        let mode = std::fs::metadata(root.join("restored")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o755);
         let args = std::fs::read_to_string(root.join("args")).unwrap();
         let restores: Vec<&str> = args
             .lines()

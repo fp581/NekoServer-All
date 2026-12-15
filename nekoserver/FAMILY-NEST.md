@@ -318,6 +318,8 @@ The nest, not the family member's server, removes old restore points: the family
 **Restore files** → **Show the restore points**, choose one, tick the **Folders to
 restore**, and choose **Into this new folder**. Restored files always go to a new or empty
 folder, so nothing on the server is overwritten. Every file is checked as it is written.
+The new folder is open to every user of the server; each file in it keeps its own owner
+and permissions, as it had when it was backed up.
 A restore whose files would not fit on that folder's drive, with 2 GB to spare, is
 refused before it starts, and says how much it needs and how much is free. A folder on a
 drive that is not mounted now (one /etc/fstab mounts) is refused too, and names that
