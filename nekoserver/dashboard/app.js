@@ -3527,11 +3527,15 @@ function nestSettingsCard(c) {
   );
   return card;
 }
-function restoreTarget(point) {
+/* A new folder for the restored files. The last restore's folder is not empty any more,
+   so when it had this name the next number is offered. */
+function restoreTarget(point, last) {
   const first = text(words(point?.paths)[0], '/srv/nekoserver');
   const parent = first.replace(/\/[^/]*\/?$/, '') || '/srv';
   const day = text(point?.time).slice(0, 10) || 'restore';
-  return parent + '/Restored from Family Nest ' + day;
+  const name = parent + '/Restored from Family Nest ' + day;
+  const used = text(last).startsWith(name) ? Number(text(last).slice(name.length).trim() || 1) : 0;
+  return used ? name + ' ' + (used + 1) : name;
 }
 /* The list of restore points asked for and not there yet (a quarter of an hour at most). */
 function nestAskingForPoints(listed) {
@@ -3579,7 +3583,7 @@ function nestRestoreCard(c) {
   // One chosen before stays chosen while that nest still lists it.
   pick.value = (points.find(p => p.id === NEST.restorePick[text(c.id)]) || points[0]).id;
   const chosen = () => points.find(p => p.id === pick.value) || points[0];
-  const target = inputOf('text', restoreTarget(chosen()));
+  const target = inputOf('text', restoreTarget(chosen(), restore.target));
   const only = el('div', 'checks');
   const drawFolders = () => {
     only.replaceChildren(
@@ -3595,7 +3599,7 @@ function nestRestoreCard(c) {
   drawFolders();
   pick.addEventListener('change', () => {
     NEST.restorePick[text(c.id)] = pick.value;
-    target.value = restoreTarget(chosen());
+    target.value = restoreTarget(chosen(), restore.target);
     drawFolders();
   });
   const go = button(

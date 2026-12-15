@@ -348,6 +348,18 @@ class EachNestTests(unittest.TestCase):
         self.assertIn('Restored in part', part)
         self.assertNotIn('Restored in part', whole)
 
+    def test_a_second_restore_of_a_day_is_offered_a_new_folder(self):
+        def card(last):
+            point = {'id': 'a1', 'time': '2026-12-15T08:35:00Z', 'paths': ['/srv/Photos']}
+            return {'id': '', 'restore': {'state': 'completed', 'target': last}, 'snapshots': {'snapshots': [point]}}
+
+        base = '/srv/Restored from Family Nest 2026-12-15'
+        offered = page(*[('nestRestore', card(last)) for last in ('', base, base + ' 2', '/srv/Elsewhere')])
+        wanted = [base, base + ' 2', base + ' 3', base]
+        self.assertEqual(
+            [[line for line in shown.split('\n') if line.startswith(base)] for shown in offered], [[w] for w in wanted]
+        )
+
     def test_a_restore_point_chosen_on_one_nest_is_not_taken_to_another(self):
         def nest(id_, *points):
             return {'id': id_, 'snapshots': {'snapshots': [{'id': p, 'time': 0, 'paths': ['/srv']} for p in points]}}
