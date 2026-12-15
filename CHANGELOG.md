@@ -8,6 +8,11 @@ Changes merged after the newest tag below go here, one plain line each, until th
 
 The last round of bug hunting by reading the code (round 18), and what running the release on real test machines found. The monthly check now passes on servers with Prowlarr and qBittorrent, and it is run for real on every change. No new features.
 
+### Bug hunt fixes, round 19
+
+#### Security review
+- **The server's own wrong PINs have a shared limit too.** All of the server's accounts and programs together may type 50 wrong PINs, then one more every two hours, as phones and tablets together already had; the list of sources the control service keeps stays bounded. Phones and tablets are not held up by it, and choosing a new PIN starts it over.
+
 ### Bug hunt fixes, round 18
 
 #### One rule for what waits for an unfinished job

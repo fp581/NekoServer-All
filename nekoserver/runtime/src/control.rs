@@ -161,10 +161,12 @@ impl Strikes {
     }
 }
 
-/// Wrong PINs that all other devices together may still type. Each device has its own
+/// Wrong PINs that many sources together may still type. Each device has its own
 /// lockout, so one phone typing wrong PINs never locks out another (or the server). This
-/// shared allowance stops many devices from guessing side by side: it refills slowly
-/// (one try every two hours), and when it is used up, only the server itself can unlock.
+/// shared allowance stops many sources from guessing side by side: it refills slowly
+/// (one try every two hours). All other devices share one, and the server itself (its
+/// accounts and programs, whatever the web server names them) shares another, so each
+/// side can still unlock when the other has used up its own.
 struct Allowance {
     left: f64,
     refilled: Instant,
@@ -261,6 +263,7 @@ pub struct Gate {
     tokens: BTreeMap<String, Instant>,
     strikes: BTreeMap<String, Strikes>,
     shared: Allowance,
+    on_server: Allowance,
     /// Where the unlocks are kept across a restart of this service (kept_in), and the
     /// ones read from there: each unlock's fingerprint and when it was made.
     kept: Option<PathBuf>,
@@ -289,8 +292,8 @@ fn seconds_now() -> u64 {
 fn source_of(request: &Value) -> String {
     if request["local"] == true {
         // Each account on the server itself counts on its own (the web server tells the
-        // account from the connection): another account's program typing wrong PINs never
-        // locks out the person at the server.
+        // account from the connection): another account's program typing wrong PINs does
+        // not lock out the person at the server, until the server's shared tries run out.
         return match request["source"]
             .as_str()
             .and_then(|s| s.strip_prefix("account:"))
@@ -316,11 +319,13 @@ fn is_local(source: &str) -> bool {
 }
 /// A program of another account on the server itself that sent Tailscale's headers (the
 /// web server saw that the connection was not Tailscale's). It has its own lockout and
-/// never uses up the wrong PINs that the devices share.
+/// shares the server's wrong PINs, never the devices'.
 const PROGRAM: &str = "remote:program:";
 /// The refusal when the devices together typed too many wrong PINs: not this device's
 /// own lockout, so it says so.
 const SHARED_USED_UP: &str = "Too many wrong PINs from other devices together, so phones and tablets must wait (one more try every 2 hours). On the server itself you can still unlock.";
+/// The same for the server itself: phones and tablets can still unlock.
+const SERVER_USED_UP: &str = "Too many wrong PINs on the server itself, so it must wait (one more try every 2 hours). Choosing a new PIN in setup starts it over.";
 impl Gate {
     pub fn new(pin: Option<Value>) -> Self {
         Gate {
@@ -370,8 +375,13 @@ impl Gate {
                     },
                 );
             }
-            if let Some(left) = found["shared_left"].as_f64() {
-                self.shared.left = left.clamp(0.0, SHARED_TRIES);
+            for (field, allowance) in [
+                ("shared_left", &mut self.shared),
+                ("server_left", &mut self.on_server),
+            ] {
+                if let Some(left) = found[field].as_f64() {
+                    allowance.left = left.clamp(0.0, SHARED_TRIES);
+                }
             }
         }
         self.kept = Some(file);
@@ -403,7 +413,7 @@ impl Gate {
             })
             .collect();
         let record = json!({"format": "neko-unlocks-v1", "pin": self.pin_fingerprint(), "unlocks": unlocks,
-            "strikes": strikes, "shared_left": self.shared.left});
+            "strikes": strikes, "shared_left": self.shared.left, "server_left": self.on_server.left});
         let _ = common::atomic(file, record.to_string().as_bytes(), 0o600);
     }
     /// The record for this source, making room when the list is full.
@@ -421,15 +431,23 @@ impl Gate {
         if !self.strikes.contains_key(source) && self.strikes.len() >= MAX_SOURCES {
             self.strikes.retain(|_, s| !s.quiet());
         }
-        let key = if is_local(source)
-            || self.strikes.contains_key(source)
-            || self.strikes.len() < MAX_SOURCES
-        {
-            source.to_string()
+        // The server's accounts count toward the limit too; past it they share "local".
+        let key = if self.strikes.contains_key(source) || self.strikes.len() < MAX_SOURCES {
+            source
+        } else if is_local(source) {
+            LOCAL
         } else {
-            "remote:others".to_string()
+            "remote:others"
         };
-        self.strikes.entry(key).or_default()
+        self.strikes.entry(key.to_string()).or_default()
+    }
+    /// The wrong PINs this source shares with others, and what is said when they run out.
+    fn allowance(&mut self, source: &str) -> (&mut Allowance, &'static str) {
+        if is_local(source) || source.starts_with(PROGRAM) {
+            (&mut self.on_server, SERVER_USED_UP)
+        } else {
+            (&mut self.shared, SHARED_USED_UP)
+        }
     }
     pub fn unlock(&mut self, pin: &str, request: &Value) -> Value {
         if let Some(refused) = self.check_pin(pin, request) {
@@ -448,13 +466,12 @@ impl Gate {
     /// is right, else the refusal. Wrong ones count against the same lockouts as unlock.
     pub fn check_pin(&mut self, pin: &str, request: &Value) -> Option<Value> {
         let source = source_of(request);
-        let local = is_local(&source);
-        let shares = !local && !source.starts_with(PROGRAM);
         if let Some(wait) = self.strikes_for(&source).wait() {
             return Some(locked_out(wait));
         }
-        if shares && self.shared.used_up() {
-            return Some(refuse_waiting("E45", SHARED_USED_UP, self.shared.wait()));
+        let (shared, used_up) = self.allowance(&source);
+        if shared.used_up() {
+            return Some(refuse_waiting("E45", used_up, shared.wait()));
         }
         let Some(record) = &self.pin else {
             return Some(refuse(
@@ -464,24 +481,20 @@ impl Gate {
         };
         if !valid_pin(pin) || !pin_matches(record, pin) {
             self.strikes_for(&source).failed();
-            if shares {
-                self.shared.left -= 1.0;
-            }
+            self.allowance(&source).0.left -= 1.0;
             self.keep();
             let strikes = self.strikes_for(&source);
-            let (mut left, wait) = (strikes.left(), strikes.wait());
-            if shares {
-                // The tries all devices share can run out first.
-                if wait.is_none() && self.shared.left < 1.0 {
-                    return Some(refuse_waiting(
-                        "E44",
-                        &format!("Wrong PIN. {SHARED_USED_UP}"),
-                        self.shared.wait(),
-                    ));
-                }
-                left = left.min(self.shared.left as usize);
+            let (left, wait) = (strikes.left(), strikes.wait());
+            let (shared, used_up) = self.allowance(&source);
+            // The tries shared with others can run out first.
+            if wait.is_none() && shared.left < 1.0 {
+                return Some(refuse_waiting(
+                    "E44",
+                    &format!("Wrong PIN. {used_up}"),
+                    shared.wait(),
+                ));
             }
-            return Some(wrong_pin(left, wait));
+            return Some(wrong_pin(left.min(shared.left as usize), wait));
         }
         // The right PIN starts this device over; the shared allowance only refills with time.
         self.strikes.remove(&source);
@@ -4226,6 +4239,12 @@ mod tests {
         // the devices used are still used.
         assert_eq!(again.unlock("4321", &phone)["ok"], false);
         assert!(again.shared.left <= left);
+        // So are the server's own.
+        assert_eq!(again.unlock("0000", &json!({"local": true}))["ok"], false);
+        let server_left = again.on_server.left;
+        assert!(server_left < SHARED_TRIES);
+        let restarted = Gate::new(Some(quick_pin("4321"))).kept_in(file.clone());
+        assert_eq!(restarted.on_server.left, server_left);
         // A lockout that ended while the service ran on is not started again by a restart.
         let mut record: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
         let row = &mut record["strikes"]["remote:phone@example.com"];
@@ -4347,21 +4366,28 @@ mod tests {
         assert_eq!(gate.unlock("4321", &tablet)["error"], "E45");
         assert_eq!(gate.unlock("4321", &phone)["ok"], true);
     }
-    /// Programs on the server pretending to be devices can't use up what the devices
-    /// share; when the devices did, the refusal says so instead of blaming this device.
+    /// Programs on the server pretending to be devices use up the server's shared tries,
+    /// never the devices'; when the devices used theirs, the refusal says so instead of
+    /// blaming this device.
     #[test]
     fn local_programs_never_use_up_the_devices_allowance() {
         let mut gate = Gate::new(Some(quick_pin("4321")));
-        for n in 0..SHARED_TRIES as usize * 2 {
+        for n in 0..SHARED_TRIES as usize {
             let program = json!({"source": format!("program:{}", 1000 + n)});
             assert_eq!(gate.unlock("0000", &program)["error"], "E44");
         }
+        let refused = gate.unlock("4321", &json!({"source": "program:999"}));
+        assert_eq!(
+            (refused["error"].as_str(), refused["message"].as_str()),
+            (Some("E45"), Some(SERVER_USED_UP))
+        );
         assert_eq!(gate.shared.left, SHARED_TRIES);
         assert_eq!(
             gate.unlock("4321", &json!({"source": "ip:100.64.0.7"}))["ok"],
             true
         );
         // A program has its own lockout, with the usual message.
+        gate.on_server.left = SHARED_TRIES;
         let program = json!({"source": "program:1000"});
         for _ in 0..MAX_TRIES {
             gate.unlock("0000", &program);
@@ -4428,6 +4454,34 @@ mod tests {
     }
     fn text_of(answer: &Value) -> String {
         answer["message"].as_str().unwrap_or("").to_string()
+    }
+    /// However many accounts the server itself names, together they have the server's
+    /// one shared allowance, and the list of sources stays bounded.
+    #[test]
+    fn the_servers_accounts_share_one_allowance() {
+        let mut gate = Gate::new(Some(quick_pin("4321")));
+        let account = |n: usize| json!({"local": true, "source": format!("account:{n}")});
+        let mut tried = 0;
+        while gate.unlock("0000", &account(tried))["error"] == "E44" {
+            tried += 1;
+            assert!(tried <= 100, "never stopped");
+        }
+        assert_eq!(tried, SHARED_TRIES as usize);
+        let refused = gate.unlock("4321", &account(1000));
+        assert_eq!(
+            (refused["error"].as_str(), refused["message"].as_str()),
+            (Some("E45"), Some(SERVER_USED_UP))
+        );
+        // Phones and tablets are not held up by it.
+        assert_eq!(
+            gate.unlock("4321", &json!({"source": "ip:100.64.0.7"}))["ok"],
+            true
+        );
+        for n in 0..MAX_SOURCES + 10 {
+            gate.on_server.left = SHARED_TRIES;
+            gate.unlock("0000", &account(5000 + n));
+        }
+        assert!(gate.strikes.len() <= MAX_SOURCES + 2);
     }
     #[test]
     fn many_devices_guessing_side_by_side_are_still_stopped() {
