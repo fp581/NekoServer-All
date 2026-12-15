@@ -10767,6 +10767,10 @@ const ADD_BADGES = {
 };
 const TAILSCALE_SIGN_IN =
   'This server is not signed in to Tailscale. On the server, run  sudo tailscale up  and open the link it prints.';
+/* Said on a part's Add while the reading has the "Available RAM is low" alert (collect.rs
+ * memory-pressure): an add on a server already short of memory can stall it for long. */
+const SHORT_OF_MEMORY =
+  'This server is short of memory now (the "Available RAM is low" alert): adding an app now can stall the server for a long time and the add fail. Free some memory first (Processes shows what uses it), or restart the PC.';
 /* What one part's card says and offers: its badge, the lines under it and its button (Add,
  * Try again, or the card on Your apps that adds it), or none. `s`: the reading (the
  * download VPN's own switch, and Tailscale's sign-in); `busy`: an add is at work. */
@@ -10817,6 +10821,9 @@ function addCard(item, s = {}, busy = false) {
     lines.push('Comes once this is on: ' + text(item.reason) + '.');
   } else if (state === 'addable') {
     action = add('');
+  }
+  if (action?.kind === 'add' && list(s.alerts).some(a => text(a?.id) === 'memory-pressure')) {
+    lines.push(SHORT_OF_MEMORY);
   }
   if (item.id === 'family_nest' && state !== 'installed' && s.tailscale && text(s.tailscale.state) !== 'Running') {
     lines.push(TAILSCALE_SIGN_IN);

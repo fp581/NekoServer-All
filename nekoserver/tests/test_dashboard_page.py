@@ -1102,7 +1102,8 @@ class CatCompanionTests(unittest.TestCase):
             }
 
         choice = {'label': 'Also find and download new ones', 'default': True}
-        installed, addable, busy, not_here, terminal, card, vpn_on, needs_you, unfinished, nest = page(
+        short = {'alerts': [{'id': 'memory-pressure', 'title': 'Available RAM is low'}]}
+        installed, addable, busy, not_here, terminal, card, vpn_on, needs_you, unfinished, nest, starved, done = page(
             ('addCard', [item('installed', choice=choice), {}, False]),
             ('addCard', [item('addable', choice=choice), {}, False]),
             ('addCard', [item('addable'), {}, True]),
@@ -1120,6 +1121,8 @@ class CatCompanionTests(unittest.TestCase):
             ('addCard', [item('needs_you', reason='Sign in to Steam on the TV'), {}, False]),
             ('addCard', [item('unfinished', reason='restic did not install'), {}, False]),
             ('addCard', [item('addable', id='family_nest'), {'tailscale': {'state': 'NeedsLogin'}}, False]),
+            ('addCard', [item('addable'), short, False]),
+            ('addCard', [item('installed'), short, False]),
         )
         self.assertEqual((installed['label'], installed['action'], installed['choice']), ('Installed', None, None))
         self.assertNotIn('Needs: Room on the apps drive for your music.', installed['lines'])
@@ -1143,6 +1146,10 @@ class CatCompanionTests(unittest.TestCase):
         self.assertEqual(unfinished['action']['label'], 'Try again')
         self.assertTrue(any('sudo tailscale up' in line for line in nest['lines']))
         self.assertEqual(nest['links'][0]['url'], 'https://login.tailscale.com/admin/machines')
+        # A server already short of memory is told so before an add, not after it stalled.
+        short_said = [line for line in starved['lines'] if 'short of memory' in line]
+        self.assertEqual(len(short_said), 1, starved['lines'])
+        self.assertFalse(any('short of memory' in line for line in addable['lines'] + done['lines']))
 
     def test_back_up_now_on_a_second_nest_is_sent_while_the_first_is_on_its_way(self):
         # A second press on the same nest is still dropped (one request at a time); so is
