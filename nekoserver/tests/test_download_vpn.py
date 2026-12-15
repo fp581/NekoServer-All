@@ -75,9 +75,10 @@ class TemplateTests(unittest.TestCase):
         self.assertIn('      - NET_ADMIN\n', vpn)
         self.assertIn('      - /dev/net/tun:/dev/net/tun\n', vpn)
 
-    def test_the_vpn_image_is_pinned_to_a_release(self):
+    def test_the_vpn_image_follows_its_makers_stable_major(self):
+        # A moving tag, so the weekly updates bring each new release of that major.
         image = re.search(r'image: (\S+)', media.template('gluetun')).group(1)
-        self.assertRegex(image, r'^qmcgaw/gluetun:v\d+\.\d+\.\d+$')
+        self.assertEqual(image, 'qmcgaw/gluetun:v3')
 
     def test_the_vpn_file_and_its_login_are_bound_read_only_from_the_secrets(self):
         files = '/srv/nekoserver/secrets/download-vpn/'

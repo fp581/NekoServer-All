@@ -34,7 +34,7 @@ The VPN file and its login are kept on the apps drive in `secrets/download-vpn`,
 - **No peer port through the VPN.** `"torrent_port"` under `"media"` lets other peers connect to qBittorrent through your router; through a VPN that port would lead nowhere, so it is left out while the VPN is on. Downloads still work: qBittorrent connects out to the others.
 - **Prowlarr's searches** go through the VPN's proxy (Prowlarr's own *Settings*, *General*, *Proxy*, which NekoServer sets and takes away again). A proxy you set there yourself is left as it is, and then its searches don't use the VPN. Sites behind Cloudflare that Prowlarr opens through Byparr are opened by Byparr, which does not use the VPN.
 - **Sonarr, Radarr and Lidarr** reach qBittorrent where they always did: nothing in them changes.
-- **Updates:** the VPN container (gluetun, `qmcgaw/gluetun`) is pinned to the version this release of NekoServer was tested with; a newer NekoServer brings a newer one. The weekly app updates keep it with qBittorrent, take it into qBittorrent's snapshot and put it back with qBittorrent if an update fails.
+- **Updates:** the VPN container (gluetun, `qmcgaw/gluetun:v3`) follows its maker's stable major version. The daily check finds each new v3 release, and it is installed with qBittorrent's weekly update: it goes into qBittorrent's snapshot, must come back healthy (gluetun's own health check says the VPN is up) with qBittorrent's page answering through it, and is put back with qBittorrent if not. A new major (v4) comes with a NekoServer release.
 
 ## How it works
 
