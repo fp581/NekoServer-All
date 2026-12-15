@@ -62,7 +62,9 @@ dashboard's **Family Nest** page, which asks for the dashboard PIN.
    card **Keep a family member's backups here**.
 2. Fill in **Who it is for** (the family member's household name), **Size (GB)**, and optionally
    **Their Tailscale login (email)**, then **Make the slot**. The room is set aside on the
-   media drive at once.
+   media drive at once. **Your household's name, as they will see it** goes into the
+   invite and is filled in again for the next slot; an invite already given keeps the
+   name it had.
 3. Press **Show the invite**. It is shown **once**, then deleted from the nest.
    **Copy** it and send it to the family member by a private way (a message app, a phone
    call). Not by email: anyone with the line can read their backups.
@@ -136,8 +138,8 @@ offline nest never holds up the others. **Needs attention** and your phone say w
 backups to any nest failed, or have not worked for 3 days.
 
 **Stop backing up to <their name>** ends the backups to a nest added later; your backups
-there stay until its owner removes your slot. The first nest is changed by pairing with
-another invite, as before. The backups at the old nest are not deleted: they stay there
+there stay until its owner removes your slot. The first nest has no such button: it is
+changed by pairing with another invite, as before. The backups at the old nest are not deleted: they stay there
 until its owner removes your slot, and your old Recovery Kit opens only them. Save the
 **Recovery Kit** again after the new pairing: it is the only one that opens the backups at
 the new nest.
@@ -299,7 +301,8 @@ On the nest, under the slot, open **Change size or remove**:
 The nest, not the family member's server, removes old restore points: the family member's server can't remove anything.
 
 - Each slot has **How many old backups are kept**: daily (7), weekly (4) and monthly (6)
-  restore points.
+  restore points. Daily keeps the last restore point of each day, so an earlier one from
+  the same day is removed at the next tidy-up.
 - The newest backup holding each folder is kept too, as long as the rule keeps any backup
   that old: a folder on a drive plugged in only now and then keeps its last copy.
 - **Dry run: what would be removed?** lists exactly the restore points the next tidy-up
