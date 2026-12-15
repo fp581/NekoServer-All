@@ -275,7 +275,7 @@ def planned(host, client):
     if client:
         parts.append('backs this home\'s chosen folders up to a family member\'s server')
     if host:
-        parts.append('keeps family members\' backups here, reachable over Tailscale only')
+        parts.append('keeps family members\' backups here, served on Tailscale addresses only')
     return ', and '.join(parts)
 
 

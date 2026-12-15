@@ -192,7 +192,7 @@ Type 1 or 2, then press Enter. Enter alone takes the first.
 
 Type `1` and press Enter (recommended). Setup then makes a long random password for each app, an 8-digit dashboard PIN and the shared-folder password, and saves them on the server. Nothing more is asked. You never have to remember them: [Seeing an app's password](#seeing-an-apps-password) shows how to look one up.
 
-Choose `2` only if you want to type your own. Then you type a username and password for every new app (12 characters or more), the dashboard PIN (6 to 8 digits; Enter alone for no PIN) and the shared-folder password, each one twice; nothing appears while you type. These are saved on the server too, and "Show login" shows them.
+Choose `2` only if you want to type your own. Then you type a username and password for every new app (12 characters or more), the dashboard PIN (6 to 8 digits, not an easy one like 123456 or 121212; Enter alone for no PIN) and the shared-folder password, each one twice; nothing appears while you type. These are saved on the server too, and "Show login" shows them.
 
 **The backup password** (first install only) is typed by you with either choice, twice, 8 characters or more. You choose it yourself because you need it to open the saved app logins in your backups on a new or rebuilt server, and it cannot be recovered or shown again: write it down. It is not saved anywhere readable, and "Show login" does not show it ([step 14](#14-the-backup-password)).
 

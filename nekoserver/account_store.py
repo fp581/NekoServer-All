@@ -158,6 +158,18 @@ def generate_other(key):
     return generate('shared')[1]
 
 
+# Said when a PIN being chosen is one anyone tries first.
+EASY_PIN = 'That PIN is easy to guess (a digit or group repeated, or a run like 123456): choose another'
+
+
+def easy_pin(pin):
+    """True for a PIN anyone tries first: a digit or a short group repeated (000000,
+    121212, 123123) or a straight run up or down (123456, 987654). Only a PIN being
+    chosen is refused for it; one already saved keeps working."""
+    steps = {int(b) - int(a) for a, b in zip(pin, pin[1:])}
+    return steps in ({1}, {-1}) or any(pin[n:] == pin[:-n] for n in range(1, len(pin) // 2 + 1))
+
+
 def validate_other(key, value):
     """The dashboard PIN: 6 to 8 digits (0-9), or nothing (no PIN). The shared folders'
     password: 12 to 128 characters and no control characters."""
@@ -724,6 +736,8 @@ def asked_other(key, mode, password_prompt, output):
         again = setup_progress.page_field(AGAIN_KEY + key, password_prompt, 'The same once more: ')
         try:
             validate_other(key, value)
+            if key == 'dashboard_pin' and value and easy_pin(value):
+                raise ValueError(EASY_PIN)
             if value != again:
                 raise ValueError('The two did not match; try again')
         except ValueError as exc:

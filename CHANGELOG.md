@@ -8,6 +8,17 @@ Changes merged after the newest tag below go here, one plain line each, until th
 
 The last round of bug hunting by reading the code (round 18), and what running the release on real test machines found. The monthly check now passes on servers with Prowlarr and qBittorrent, and it is run for real on every change. No new features.
 
+### Bug hunt fixes, round 19
+
+#### Security review
+- **The server's own wrong PINs have a shared limit too.** All of the server's accounts and programs together may type 50 wrong PINs, then one more every two hours, as phones and tablets together already had; the list of sources the control service keeps stays bounded. Phones and tablets are not held up by it, and choosing a new PIN starts it over.
+- DASHBOARD.md says that a device on the tailnet that keeps typing wrong PINs can keep phones and tablets waiting for as long as it goes on, and that removing it from the tailnet ends it.
+- **Setup refuses a dashboard PIN that is easy to guess** when one is typed (a digit or group repeated, such as 000000 or 121212, or a straight run such as 123456): on the accounts page and in the terminal. A PIN already saved keeps working, and one setup makes for you is 8 random digits as before.
+- DASHBOARD.md says where the dashboard PIN is kept: the control service keeps only its hash, and a PIN from setup's passwords page is also kept in plain text with the app logins (readable by root only), as *Forgot it?* already used.
+- SECURITY.md says that monthly snapshots encrypt the password files once a backup password is chosen, and keep them unencrypted (root only) without one, as MONTHLY-MAINTENANCE.md says.
+- SECURITY.md and FAMILY-NEST.md say what the dashboard PIN gives: its root-run jobs, among them Family Nest backups and restores of any folder outside the system's own, with the owners and permissions the backup holds; and that on the server itself fans and lights change without it.
+- FAMILY-NEST.md says what reaches the nest's backup service: it is published on Tailscale addresses only, but a home-network device routed to this server's Tailscale address by hand reaches its login, where each slot's own login is needed.
+
 ### Bug hunt fixes, round 18
 
 #### One rule for what waits for an unfinished job

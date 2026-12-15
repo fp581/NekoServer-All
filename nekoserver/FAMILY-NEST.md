@@ -402,7 +402,15 @@ Recovery Kit**, pair, then **Restore files**.
 - The nest's own login to each slot (to remove old backups) is a separate restic key that
   never leaves the nest (root only). Like the family's own key, it opens the slot's
   repository: restic has one master key per repository.
-- The backup service listens on the nest's Tailscale address only, never the home network.
+- The backup service is published on Tailscale addresses only: the nest's own machine,
+  and this server's own Tailscale address for slots paired before 2.1. The home network
+  has no route to them, but a device there that is set up by hand to route this server's
+  Tailscale address through it can still reach the service's login, where each slot's own
+  login is needed.
+- The dashboard PIN decides what is backed up and to which nest: any folder outside the
+  system's own may be chosen, folders readable by root only included, and a restore writes
+  the files back as root, with the owners and permissions the backup holds. Keep the PIN as
+  private as the server's admin password.
 - The nest's Tailscale machines and the backup service follow their makers' releases
   (`tailscale/tailscale:stable`, `restic/rest-server:latest`) on the weekly update nights,
   after the settle days. Each update is checked before it is kept: the machines must still

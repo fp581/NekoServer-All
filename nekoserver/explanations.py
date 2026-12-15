@@ -41,7 +41,7 @@ STEP_EXPLANATIONS = {
     'maintenance': 'Schedules weekly app updates (each app snapshotted first, undone if a check fails) and a monthly '
     'backup check (backups verified, and a test restore).',
     'backup_cards': 'Schedules a nightly copy of your photos and documents onto your backup cards, when one is plugged in.',
-    'family_nest': "Installs restic and the Family Nest's schedule; keeps room for a family member's backups, reachable over Tailscale only.",
+    'family_nest': "Installs restic and the Family Nest's schedule; keeps room for a family member's backups, served on Tailscale addresses only.",
     'family_library': 'Gives your films, shows and music a Tailscale machine of their own, to share what you choose with family.',
 }
 

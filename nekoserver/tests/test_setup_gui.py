@@ -363,12 +363,12 @@ class ProgressTests(unittest.TestCase):
             mock.patch.object(dashboard.subprocess, 'run', return_value=saved) as run,
             mock.patch('builtins.print'),
         ):
-            self.assertTrue(dashboard.choose_pin('/bin/runtime', lambda line: None, typing('123456', '123456')))
+            self.assertTrue(dashboard.choose_pin('/bin/runtime', lambda line: None, typing('583920', '583920')))
         rules = {k: pages[0][k] for k in ('what', 'least', 'most', 'digits', 'optional')}
         self.assertEqual(rules, {'what': 'Dashboard PIN', 'least': 6, 'most': 8, 'digits': True, 'optional': True})
         # The PIN goes to the control service on its input, never on its command line.
-        self.assertEqual(run.call_args.kwargs['input'], '123456\n')
-        self.assertNotIn('123456', json.dumps(run.call_args.args))
+        self.assertEqual(run.call_args.kwargs['input'], '583920\n')
+        self.assertNotIn('583920', json.dumps(run.call_args.args))
 
 
 class WindowTests(unittest.TestCase):
