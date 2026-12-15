@@ -93,6 +93,7 @@ The last round of bug hunting by reading the code (round 18), and what running t
 - The nest's daily tidy-up opens a family's repository on its own disk without restic's cache, so it copies nothing of the slot onto the app SSD, outside the slot's size.
 - Setup's restore from a Family Nest lists every folder of each restore point, none left as "and 2 more", and FAMILY-NEST.md says to choose one whose folders you know: the nest's own key can add a restore point too.
 - **Removing a family's slot takes its login away first**, also when the removal must wait for a backup at work in the slot, so that backup stops and a try a few minutes later goes through.
+- The nest's dry run of its tidy-up keeps the names of a family's folders to itself: the page gets each restore point's time and ID only, and the family's **What … can see** now names those times too.
 
 ## v2.0.0-rc.11
 

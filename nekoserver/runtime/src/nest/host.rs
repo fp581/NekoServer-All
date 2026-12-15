@@ -833,6 +833,13 @@ pub fn preview_from(listed: &Value, policy: (u64, u64, u64)) -> Value {
             gone.push(s);
         }
     }
+    // The folders served only the rule above: the page, which the person keeping the nest
+    // sees, gets each backup's time and ID, not the names of the family's folders.
+    for s in keep.iter_mut().chain(gone.iter_mut()) {
+        if let Some(fields) = s.as_object_mut() {
+            fields.remove("paths");
+        }
+    }
     json!({"at": super::now(), "policy": {"daily": policy.0, "weekly": policy.1, "monthly": policy.2}, "keep": keep, "remove": gone})
 }
 
@@ -1273,6 +1280,13 @@ mod tests {
         };
         assert_eq!(ids("keep"), ["k", "k0", "usb2"]);
         assert_eq!(ids("remove"), ["usb1", "old"]);
+        for list in ["keep", "remove"] {
+            assert!(p[list]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|s| s.get("paths").is_none()));
+        }
         // Grouped by home only, so backups of folders taken off the list age out.
         let source = include_str!("host.rs");
         let dry_run = &source[source.find("pub fn preview(").unwrap()..];

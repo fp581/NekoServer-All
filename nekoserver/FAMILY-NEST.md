@@ -11,9 +11,9 @@ burglary that takes your server leaves a copy across town.
   nest's owner sees once, when they send it to you, and their server keeps a key of its
   own to remove your old backups. Either key opens your backups: choose a nest you trust.
 - **You can see what they can see.** Under **What <their name> can see** on your backup
-  card: your slot's size, how much of it is used and when your last backup came in. If
-  your backups stop for 3 days, their dashboard (and their phone alerts) tell them, so they
-  can ask you.
+  card: your slot's size, how much of it is used, when your last backup came in and, in
+  the dry run of their tidy-up, the time of each restore point. If your backups stop for
+  3 days, their dashboard (and their phone alerts) tell them, so they can ask you.
 - **Backups can't be erased from your side.** Your server can only add backups. Old ones
   are removed by the server that keeps them, on its own schedule, so a virus on your
   computers can't delete them.

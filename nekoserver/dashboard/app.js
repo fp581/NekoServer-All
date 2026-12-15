@@ -3442,7 +3442,7 @@ function nestVisibleHelp(nest) {
       '',
       'On their dashboard: how big your slot is' +
         (numeric(nest.quota_gb) ? ' (' + slotSize(nest.quota_gb) + ' GB)' : '') +
-        ', how much of it is used, and when your last backup came in. If your backups stop for 3 days, it tells them, so they can ask you.'
+        ', how much of it is used, when your last backup came in, and the time of each restore point. If your backups stop for 3 days, it tells them, so they can ask you.'
     ),
     el('p', '', 'Not your files: they are encrypted on this server before they are sent.'),
     el(

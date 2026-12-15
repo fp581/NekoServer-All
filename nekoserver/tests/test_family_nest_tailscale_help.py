@@ -170,6 +170,7 @@ class WhatTheNestSeesTests(unittest.TestCase):
         [words] = page(('nestVisible', {'from': 'The Levi house', 'quota_gb': 50}))
         self.assertIn('What The Levi house can see', words)
         self.assertIn('how big your slot is (50 GB)', words)
+        self.assertIn('the time of each restore point', words)
         self.assertIn('Not your files', words)
         # The invite holds the key, and the person keeping the nest sees it when they send it.
         self.assertNotIn('can’t browse or open them', words)
