@@ -993,22 +993,33 @@ fn integration(app: &str, data: &Path, selected: &[&str]) -> Value {
     }
     row
 }
-/// The media check's report (`check`), made again every 5 seconds for up to `wait` seconds
-/// while a row is not ready and an app started less than `wait` seconds ago. An app
-/// started moments ago can answer its page while its accounts, keys, libraries and the
-/// links to it still fail, so only the last report is judged. Apps up for longer are
-/// judged at once, and so is every app when `wait` is 0 (the hourly check).
-fn once_started(wait: u64, check: impl Fn() -> Value) -> Value {
+/// The media check's report (`check`) judged by `judge`, checked again every 5 seconds for
+/// up to `wait` seconds while the judgement fails and an app started less than `wait`
+/// seconds ago. An app started moments ago can answer its page while its accounts, keys,
+/// libraries and the links to it still fail, so only the last judgement counts. Apps up
+/// for longer are judged at once. The caller's own judgement decides, so a row a person
+/// never finished, or another app's trouble an update is not held to, is no reason to wait.
+pub(crate) fn once_started<T>(
+    wait: u64,
+    check: impl Fn() -> Result<Value>,
+    judge: impl Fn(&Value) -> Result<T>,
+) -> Result<T> {
     let start = Instant::now();
-    let mut report = check();
-    while start.elapsed().as_secs() < wait
-        && started_within(&report, wait)
-        && !crate::maintenance::media_ready(&report, None, None).is_ok_and(|w| w.is_empty())
-    {
+    let mut said = false;
+    loop {
+        let report = check()?;
+        let judged = judge(&report);
+        let waited = start.elapsed().as_secs();
+        let Err(e) = &judged else { return judged };
+        if waited >= wait || !started_within(&report, wait) {
+            return judged;
+        }
+        if !said {
+            println!("Media check: an app was started moments ago and is not ready yet ({e}); checking again every 5 seconds for up to {}", common::plural(wait.div_ceil(60), "minute", "minutes"));
+            said = true;
+        }
         std::thread::sleep(Duration::from_secs(5));
-        report = check();
     }
-    report
 }
 /// Whether an app's container started (Docker's StartedAt) less than `wait` seconds ago.
 fn started_within(report: &Value, wait: u64) -> bool {
@@ -1044,26 +1055,18 @@ pub fn run(a: &Args) -> Result<()> {
     };
     let selected = checked_apps(&cfg)?;
     let checking = a.flag("checking");
-    // A maintenance run started its apps seconds ago: one still starting gets its time.
-    let wait = if checking {
-        crate::maintenance::health_wait(&cfg)
-    } else {
-        0
-    };
-    let mut report = once_started(wait, || {
-        let mut services = json!({});
-        for app in &selected {
-            services[app] = inspect(app, &data, &films, &music, checking).unwrap_or_else(|_| json!({"result":"fail","reason":"Container, mounts or local HTTP inspection failed"}));
-        }
-        let mut integrations = json!({});
-        for app in ["sonarr", "radarr", "lidarr", "prowlarr"]
-            .iter()
-            .filter(|a| selected.contains(a))
-        {
-            integrations[app] = integration(app, &data, &selected);
-        }
-        json!({"services":services,"integrations":integrations,"readiness":readiness(&cfg, &data, &selected)})
-    });
+    let mut services = json!({});
+    for app in &selected {
+        services[app] = inspect(app, &data, &films, &music, checking).unwrap_or_else(|_| json!({"result":"fail","reason":"Container, mounts or local HTTP inspection failed"}));
+    }
+    let mut integrations = json!({});
+    for app in ["sonarr", "radarr", "lidarr", "prowlarr"]
+        .iter()
+        .filter(|a| selected.contains(a))
+    {
+        integrations[app] = integration(app, &data, &selected);
+    }
+    let mut report = json!({"services":services,"integrations":integrations,"readiness":readiness(&cfg, &data, &selected)});
     let mut counts = json!({"pass":0,"warning":0,"fail":0,"needs_setup":0});
     for group in ["services", "integrations", "readiness"] {
         for row in report[group].as_object().unwrap().values() {
@@ -1455,32 +1458,47 @@ mod status_line_tests {
             "integrations": {}, "readiness": {"jellyfin:current_libraries": {"result": libraries}}})
     }
     /// Jellyfin started seconds ago answers its page at once but its API with 503, then
-    /// 401, before it answers right: every row gets its waiting time and the check passes.
-    /// An API that never comes right fails, named; an app up for long, or the hourly check
-    /// (no wait), is judged at once.
+    /// 401, before it answers right: after an update (nothing waited for a person before),
+    /// every row gets its waiting time and the check passes. An API that never comes right
+    /// fails, named; an app up for long is judged at once.
     #[test]
     fn an_app_still_starting_is_waited_for_and_one_that_never_starts_fails() {
+        let after_update = |r: &Value| crate::maintenance::media_ready(r, Some(&[]), None);
         let page = app_answering(&["302 Found"]);
         let api = app_answering(&["503 Service Unavailable", "401 Unauthorized", "200 OK"]);
-        let ready = once_started(60, || report(page, api, 0));
-        assert!(crate::maintenance::media_ready(&ready, None, None).is_ok_and(|w| w.is_empty()));
+        let ready = once_started(60, || Ok(report(page, api, 0)), after_update);
+        assert!(ready.is_ok_and(|w| w.is_empty()));
 
         let api = app_answering(&["503 Service Unavailable"]);
-        let said =
-            crate::maintenance::media_ready(&once_started(6, || report(page, api, 0)), None, None);
+        let said = once_started(6, || Ok(report(page, api, 0)), after_update);
         assert!(said
             .unwrap_err()
             .to_string()
             .contains("jellyfin:current_libraries: fail"));
 
-        for (wait, up) in [(60, 3600), (0, 0)] {
-            let api = app_answering(&["503 Service Unavailable", "200 OK"]);
-            let at_once = once_started(wait, || report(page, api, up));
-            assert_eq!(
-                at_once["readiness"]["jellyfin:current_libraries"]["result"],
-                "fail"
-            );
-        }
+        let api = app_answering(&["503 Service Unavailable", "200 OK"]);
+        let at_once = once_started(60, || Ok(report(page, api, 3600)), after_update);
+        assert!(at_once
+            .unwrap_err()
+            .to_string()
+            .contains("jellyfin:current_libraries: fail"));
+    }
+    /// A row a person left unfinished before the update (the first check found it waiting
+    /// for them) is judged as the caller judges it, at once: it would wait in vain, the
+    /// whole waiting time, on every update and every monthly check.
+    #[test]
+    fn a_row_left_to_a_person_is_no_reason_to_wait() {
+        let page = app_answering(&["302 Found"]);
+        let api = app_answering(&["401 Unauthorized"]);
+        let waiting = ["jellyfin:current_libraries: needs_setup".to_string()];
+        let start = Instant::now();
+        let judged = once_started(
+            60,
+            || Ok(report(page, api, 0)),
+            |r| crate::maintenance::media_ready(r, Some(&waiting), None),
+        );
+        assert_eq!(judged.unwrap(), waiting);
+        assert!(start.elapsed() < Duration::from_secs(5));
     }
 }
 

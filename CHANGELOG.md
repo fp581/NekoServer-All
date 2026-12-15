@@ -75,6 +75,9 @@ The last round of bug hunting by reading the code (round 18), and what running t
 - When a new app's login could not be verified, Add apps says no app address is added and the ones made before stay as they were.
 - RECOVERY.md and STORAGE.md send a failed mirror drive to the Drives page's button first; FAMILY-NEST.md says what removing a slot or pairing again leaves of a family's backups.
 
+#### Found by the review of round 19's own changes
+- **The media check after an update waits only for what the update is held to**: a row that was already waiting for you (Seerr never set up, say), or another app's trouble an app's update is not judged on, no longer makes every update and every monthly check wait the full `health_wait_seconds` (5 minutes by default) for nothing. While it does wait, the log says so.
+
 ## v2.0.0-rc.11
 
 Three more rounds of bug hunting through the code (rounds 15 to 17): about 100 more real problems fixed, each with a test and checked again by a second review, and each round's own changes reviewed for side effects. The rules for what waits while another job is at work or was left unfinished are now one table. Immich, Nextcloud and Navidrome are installed for real on every change, with a backup restored to prove it. No new features.

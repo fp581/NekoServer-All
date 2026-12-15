@@ -3357,13 +3357,18 @@ fn integrations(
         &*output,
         "--checking",
     ];
-    // Time for an hourly check at work, then for apps still starting (media::once_started).
-    let (code, _) = common::command(&args, 900 + health_wait(cfg))?;
-    // 2: a row failed, 3: a row needs setup; the report names them either way.
-    if ![0, 2, 3].contains(&code) {
-        return Err(Error::new(&format!("Live automated media connections are not ready (the media check stopped with code {code})")));
-    }
-    media_ready(&load(&report)?, waiting, only)
+    let check = || {
+        let (code, _) = common::command(&args, 900)?;
+        // 2: a row failed, 3: a row needs setup; the report names them either way.
+        if ![0, 2, 3].contains(&code) {
+            return Err(Error::new(&format!("Live automated media connections are not ready (the media check stopped with code {code})")));
+        }
+        load(&report)
+    };
+    // The apps this run started moments ago get time to finish starting.
+    crate::media::once_started(health_wait(cfg), check, |report| {
+        media_ready(report, waiting, only)
+    })
 }
 
 fn keep_snapshots(cfg: &Value) -> u64 {
