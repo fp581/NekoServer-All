@@ -631,7 +631,7 @@ pub const UNTRUSTED: u32 = u32::MAX;
 /// program is counted on its own (`program:<account>`), so it can't use up the wrong
 /// PINs that all devices share. When the tables can't be read, it counts as Tailscale.
 fn forwarded_source(server: &Server, stream: &TcpStream, named: Option<String>) -> Option<String> {
-    match connection_owner(server, stream) {
+    match connection_owner(&server.tables, stream) {
         Some(uid) if uid != 0 => Some(format!("program:{uid}")),
         _ => named,
     }
@@ -639,9 +639,8 @@ fn forwarded_source(server: &Server, stream: &TcpStream, named: Option<String>) 
 
 /// The account of the program at the other end of a connection made on this computer
 /// (its connection table's owner column), or None when it can't be told.
-fn connection_owner(server: &Server, stream: &TcpStream) -> Option<u32> {
-    let tables = server
-        .tables
+pub(crate) fn connection_owner(tables: &[impl AsRef<Path>], stream: &TcpStream) -> Option<u32> {
+    let tables = tables
         .iter()
         .filter_map(|t| fs::read_to_string(t).ok())
         .collect::<Vec<_>>();
@@ -958,7 +957,7 @@ fn handle(mut stream: TcpStream, server: &Server, accepted: Instant, first: Vec<
             [one] => printable(one),
             _ => None,
         }
-        .filter(|_| !matches!(connection_owner(server, &stream), Some(uid) if uid != 0));
+        .filter(|_| !matches!(connection_owner(&server.tables, &stream), Some(uid) if uid != 0));
         let body = read_body(&mut stream, buf[body_start..].to_vec(), length, start);
         let result = crate::preferences::answer(
             server.prefs.as_deref(),
@@ -1128,7 +1127,7 @@ fn is_local(forwarded: bool, host: &[u8]) -> bool {
 /// named (`named`), or the program on this computer that sent Tailscale's headers.
 fn caller(server: &Server, stream: &TcpStream, local: bool, named: Option<String>) -> Who {
     let source = if local {
-        connection_owner(server, stream).map(|uid| format!("account:{uid}"))
+        connection_owner(&server.tables, stream).map(|uid| format!("account:{uid}"))
     } else {
         forwarded_source(server, stream, named)
     };

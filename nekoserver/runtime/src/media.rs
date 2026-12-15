@@ -4,7 +4,7 @@
 use crate::{
     backup,
     common::{self, Error, Result, MEDIA_APPS},
-    Args,
+    serve, Args,
 };
 use serde_json::{json, Value};
 use std::{
@@ -149,6 +149,14 @@ fn read_answer(
 fn get(app: &str, endpoint: &str, auth: Option<(&str, &str)>) -> Result<Value> {
     call(app, "GET", endpoint, auth, None, QUICK)
 }
+/// Whether this local connection reaches the app: Docker's port keeper (root), or the
+/// app's container, whose end is not in this computer's tables. An app's key and a
+/// family member's login go nowhere else, not to another account's program on the port
+/// while the app is stopped.
+fn app_end(tables: &[impl AsRef<Path>], stream: &TcpStream) -> bool {
+    let own = unsafe { libc::geteuid() };
+    !matches!(serve::connection_owner(tables, stream), Some(uid) if uid != 0 && uid != own)
+}
 /// One request to a media app on this server (127.0.0.1, its own port), with a JSON body
 /// when one is given, answered within `wait`; its JSON answer, or null for an answer with
 /// nothing in it.
@@ -170,6 +178,9 @@ pub(crate) fn call(
     let address = SocketAddr::from(([127, 0, 0, 1], port));
     let start = Instant::now();
     let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(3))?;
+    if !app_end(&serve::CONNECTION_TABLES, &stream) {
+        return Err(Error::new("Another account's program holds the app's port"));
+    }
     stream.set_write_timeout(Some(Duration::from_secs(3)))?;
     let mut request=format!("{method} {endpoint} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAccept: application/json\r\nUser-Agent: NekoServer\r\n");
     request.push_str(&auth_headers(auth)?);
@@ -1090,6 +1101,42 @@ pub fn run(a: &Args) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A key goes to Docker's port keeper (root) or into a container, never to another
+    /// account's program that holds the app's port.
+    #[test]
+    fn an_apps_key_goes_only_to_the_apps_own_end() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let _held = listener.accept().unwrap();
+        let hex = |a: SocketAddr| match a.ip() {
+            std::net::IpAddr::V4(v4) => {
+                format!("{:08X}:{:04X}", u32::from_ne_bytes(v4.octets()), a.port())
+            }
+            std::net::IpAddr::V6(_) => unreachable!(),
+        };
+        let table = std::env::temp_dir().join(format!("neko-app-end-{}", std::process::id()));
+        let owned_by = |uid: u32| {
+            std::fs::write(
+                &table,
+                format!(
+                    "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid\n   1: {} {} 01 00000000:00000000 00:00000000 00000000 {uid} 0 1\n",
+                    hex(stream.peer_addr().unwrap()),
+                    hex(stream.local_addr().unwrap())
+                ),
+            )
+            .unwrap();
+            app_end(std::slice::from_ref(&table), &stream)
+        };
+        assert!(owned_by(0), "Docker's port keeper runs as root");
+        assert!(!owned_by(unsafe { libc::geteuid() } + 1));
+        assert!(!owned_by(serve::UNTRUSTED));
+        std::fs::write(&table, "").unwrap();
+        assert!(
+            app_end(std::slice::from_ref(&table), &stream),
+            "inside a container"
+        );
+        let _ = std::fs::remove_file(&table);
+    }
     fn fields(pairs: &[(&str, Value)]) -> Value {
         json!(pairs
             .iter()
