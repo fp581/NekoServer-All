@@ -18,5 +18,5 @@ Report it privately through GitHub: on the repository's **Security** tab, choose
 
 - Every app listens on the server only; you reach the apps from your own devices over Tailscale, or optionally on your home network, always over HTTPS. Nothing is opened to the internet.
 - Changing anything on the dashboard needs a PIN, with lockouts after wrong tries. The dashboard's web server runs without rights to change the server; a separate control service does the changes.
-- Passwords and keys are stored readable by root only. Backups of passwords are encrypted with a key only you can open.
+- The passwords and keys NekoServer saves itself are stored readable by root only. Backups of passwords are encrypted with a key only you can open. Each media app (Jellyfin, Navidrome, Sonarr, Radarr, Lidarr, Prowlarr, Seerr, qBittorrent) keeps its own settings, its keys among them, in its folder under `appdata`, which belongs to the account and group the apps run as (`media.uid` and `media.gid` in `my-config.json`; setup sets them to the account you ran it from with sudo). Programs running as that account can read them.
 - Containers run without extra privileges (`no-new-privileges`), never in host networking, and never with access to Docker itself.

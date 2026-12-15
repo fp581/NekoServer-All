@@ -89,6 +89,7 @@ The last round of bug hunting by reading the code (round 18), and what running t
 #### Security review
 - **The browser sign-in sends the saved logins only to the Firefox it started**: before anything is sent, the kernel's table of connections must show that Firefox's remote-control port is held by the desktop person's own account.
 - **An app's key is sent only to the app itself**: before NekoServer's own requests to an app on this server carry its key or a login, the kernel's table of connections must show that the port is held by Docker or the app's container, not by a program of another account while the app is stopped.
+- SECURITY.md says which passwords and keys are readable by root only (those NekoServer saves itself) and that each media app's own settings belong to the account the apps run as.
 
 ## v2.0.0-rc.11
 
