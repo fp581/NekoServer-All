@@ -105,14 +105,16 @@ Machines** link to check.
 2. Press **Test the connection**. It tells these apart:
    - **Connected**, and whether **directly** or **through a Tailscale relay** (a relay
      works, only slower).
-   - **Step 1 is missing: *name*'s server is not in your Tailscale**: the nest's owner
+   - **Step 1 is missing: *name*'s server is not shared with your Tailscale**: the nest's owner
      has not shared the server with your Tailscale login, or you have not accepted the
-     share.
+     share. Having shared your own server with them does not count: each side shares
+     its own.
    - **Step 2 is missing: *name*'s server is in your Tailscale and online, but its backup
      service does not let this home in**: the access rule is missing (or leaves you out),
      or Family Nest is off on the nest.
-   - **The nest is offline**: the nest is switched off or not on the internet. Backups wait
-     and try again by themselves.
+   - **The nest is offline**: the nest is switched off, not on the internet, or not
+     connected to Tailscale (even while Tailscale still lists it online for a while).
+     Backups wait and try again by themselves.
    - **The nest refused this home's login** (or the repository key is wrong): the invite
      was mistyped, or the slot was removed.
 3. Under **What is backed up, and when**, put one folder per line, choose **Every day at**
