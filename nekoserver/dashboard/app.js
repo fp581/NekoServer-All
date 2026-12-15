@@ -10784,25 +10784,40 @@ function addCard(item, s = {}, busy = false) {
   if (text(item.small)) lines.push(text(item.small));
   if (text(item.requires) && state !== 'installed') lines.push('Needs: ' + text(item.requires));
   const links = [];
+  const offer = addOffer(item, state, busy);
+  const action = offer.action;
+  lines.push(...offer.lines);
+  if (action?.kind === 'add' && list(s.alerts).some(a => text(a?.id) === 'memory-pressure')) {
+    lines.push(SHORT_OF_MEMORY);
+  }
+  if (item.id === 'family_nest' && state !== 'installed' && s.tailscale && text(s.tailscale.state) !== 'Running') {
+    lines.push(TAILSCALE_SIGN_IN);
+    links.push({ label: 'Tailscale machines', url: TAILSCALE_MACHINES });
+  }
+  const choice = addChoice(item, action, s.add_apps?.job);
+  return { state, badge: badgeState, label, lines: lines.filter(Boolean), action, choice, links };
+}
+/* What a part in this state says about itself and which button it offers, if any. */
+function addOffer(item, state, busy) {
+  const lines = [];
   let action = null;
   // Only the parts the control service adds come with way "add" (shared.json
   // add_apps.items; the collector gives every other part its own way): only they get an
   // Add or Try again button.
   const added = text(item.way) === 'add';
-  const add = (words, again = false) =>
-    added ? { kind: 'add', label: again ? 'Try again' : 'Add', disabled: busy, words } : null;
+  const add = again => (added ? { kind: 'add', label: again ? 'Try again' : 'Add', disabled: busy, words: '' } : null);
   const yourApps = { kind: 'open', label: 'Open Your apps', href: '#apps', disabled: false };
   if (state === 'needs_you') {
     lines.push('Still to do: ' + text(item.reason, 'something only you can do') + '.');
     // Once that is done, Try again finishes it from here.
-    action = add('', true);
+    action = add(true);
   } else if (state === 'unfinished') {
     lines.push(
       'It is switched on, but its setup did not finish' + (text(item.reason) ? ': ' + text(item.reason) : '.')
     );
     // Its own way when this page does not add it.
     if (added) {
-      action = add('', true);
+      action = add(true);
     } else if (text(item.way) === 'card') {
       lines.push('Use the ' + text(item.title, 'its') + ' card on Your apps.');
       action = yourApps;
@@ -10820,24 +10835,17 @@ function addCard(item, s = {}, busy = false) {
   } else if (state === 'needs_first') {
     lines.push('Comes once this is on: ' + text(item.reason) + '.');
   } else if (state === 'addable') {
-    action = add('');
+    action = add(false);
   }
-  if (action?.kind === 'add' && list(s.alerts).some(a => text(a?.id) === 'memory-pressure')) {
-    lines.push(SHORT_OF_MEMORY);
-  }
-  if (item.id === 'family_nest' && state !== 'installed' && s.tailscale && text(s.tailscale.state) !== 'Running') {
-    lines.push(TAILSCALE_SIGN_IN);
-    links.push({ label: 'Tailscale machines', url: TAILSCALE_MACHINES });
-  }
-  let choice = action?.kind === 'add' && item.choice && typeof item.choice === 'object' ? item.choice : null;
-  if (choice) {
-    // A Try again starts with the tick the last add of it was started with (the server's
-    // record), so a reload never puts back a tick the person took off.
-    const job = s.add_apps?.job;
-    const again = action.label === 'Try again' && text(job?.item) === text(item.id) && typeof job?.choice === 'boolean';
-    choice = { ...choice, start: again ? job.choice : choice.default !== false };
-  }
-  return { state, badge: badgeState, label, lines: lines.filter(Boolean), action, choice, links };
+  return { lines, action };
+}
+/* The tick an Add or Try again comes with, for a part that has one; null otherwise. A Try
+ * again starts with the tick the last add of it was started with (the server's record,
+ * `job`), so a reload never puts back a tick the person took off. */
+function addChoice(item, action, job) {
+  if (action?.kind !== 'add' || !item.choice || typeof item.choice !== 'object') return null;
+  const again = action.label === 'Try again' && text(job?.item) === text(item.id) && typeof job?.choice === 'boolean';
+  return { ...item.choice, start: again ? job.choice : item.choice.default !== false };
 }
 /* What the add at work, or the last one, shows: a heading, the step setup is on with a
  * share for the bar while it runs, what it said at the end, and the last lines of its log.
