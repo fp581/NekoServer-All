@@ -600,11 +600,6 @@ class TemplateTests(unittest.TestCase):
         # cgroup io.weight: the model's download and load wait for the apps and the system.
         self.assertIn('    blkio_config:\n      weight: 10\n', self.rendered())
 
-    def test_the_image_is_pinned(self):
-        text = (ROOT / 'compose/assistant.yaml').read_text()
-        self.assertIn('image: ollama/ollama:0.40.16', text)
-        self.assertNotIn(':latest', text)
-
     def test_the_port_is_the_shared_one(self):
         self.assertEqual(neko_common.OLLAMA_PORT, 11434)
         self.assertNotIn(11434, neko_common.APP_PORTS)

@@ -417,14 +417,7 @@ pub fn remove(place: &Place, id: &str) -> Result<String> {
             "A backup is at work in this slot right now. Try again in a few minutes",
         ));
     }
-    if let Some(auth) = place.settings["host"]["auth_file"].as_str() {
-        let auth = Path::new(auth);
-        let text = String::from_utf8(common::bytes(auth, 1 << 20)?).unwrap_or_default();
-        let kept = without_login(&text, id);
-        if kept != text {
-            common::atomic(auth, kept.as_bytes(), 0o600)?;
-        }
-    }
+    remove_login(&place.settings["host"], id)?;
     common::stage("removing the slot");
     if common::mounted(&mount) {
         tool(
@@ -455,8 +448,35 @@ pub fn remove(place: &Place, id: &str) -> Result<String> {
     Ok(id.to_string())
 }
 
+/// The login `id` with `password` added to the backup service's logins file, by the login
+/// tool setup named (`host`: the settings' "host"), which keeps only its hash.
+pub fn add_login(host: &Value, id: &str, password: &str) -> Result<()> {
+    let mut htpasswd = words(&host["htpasswd"]);
+    if htpasswd.is_empty() {
+        return Err(Error::new(
+            "The backup service's login tool is not set up. Run setup again",
+        ));
+    }
+    htpasswd.push(id.to_string());
+    tool(&htpasswd, &format!("{password}\n"), 120)
+}
+
+/// The login `id` taken out of the backup service's logins file (`host`: the settings'
+/// "host").
+pub fn remove_login(host: &Value, id: &str) -> Result<()> {
+    if let Some(auth) = host["auth_file"].as_str() {
+        let auth = Path::new(auth);
+        let text = String::from_utf8(common::bytes(auth, 1 << 20)?).unwrap_or_default();
+        let kept = without_login(&text, id);
+        if kept != text {
+            common::atomic(auth, kept.as_bytes(), 0o600)?;
+        }
+    }
+    Ok(())
+}
+
 /// The logins file (htpasswd: one `login:hash` a line) without the login `id`.
-pub fn without_login(text: &str, id: &str) -> String {
+fn without_login(text: &str, id: &str) -> String {
     let prefix = format!("{id}:");
     text.lines()
         .filter(|line| !line.starts_with(&prefix))
@@ -580,14 +600,7 @@ fn make(
             common::atomic(auth, b"", 0o600)?;
         }
     }
-    let mut htpasswd = words(&host["htpasswd"]);
-    if htpasswd.is_empty() {
-        return Err(Error::new(
-            "The backup service's login tool is not set up. Run setup again",
-        ));
-    }
-    htpasswd.push(slot.to_string());
-    tool(&htpasswd, &format!("{password}\n"), 120)?;
+    add_login(host, slot, &password)?;
     start_service(place)?;
     let (address, host_name, own_machine) = reached_from(machine, host);
     let invite = Invite {
@@ -628,16 +641,7 @@ fn make(
 /// What a slot that could not be made left behind is taken away again.
 fn undo(place: &Place, slot: &str) {
     // Its login too: it is added before steps that can fail, so it must be removed here.
-    if let Some(auth) = place.settings["host"]["auth_file"].as_str() {
-        let auth = Path::new(auth);
-        if let Ok(bytes) = common::bytes(auth, 1 << 20) {
-            let text = String::from_utf8(bytes).unwrap_or_default();
-            let kept = without_login(&text, slot);
-            if kept != text {
-                let _ = common::atomic(auth, kept.as_bytes(), 0o600);
-            }
-        }
-    }
+    let _ = remove_login(&place.settings["host"], slot);
     let mount = mount_of(place, slot);
     if common::mounted(&mount) {
         let _ = tool(

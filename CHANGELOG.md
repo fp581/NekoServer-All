@@ -66,6 +66,7 @@ The last round of bug hunting by reading the code (round 18), and what running t
 
 #### Updates page, system check and their words
 - **The Updates page shows the new version as installed as soon as an app update goes in.**
+- **Tailscale, rest-server and Ollama now follow their makers' releases** (Tailscale's `stable`, rest-server's and Ollama's `latest`) instead of waiting for a NekoServer release: the daily check finds a new image, it waits the settle days, and the update night installs it, checks that each Tailscale machine is still the same signed-in machine, that the family backup service still takes logins and keeps append-only and private repositories, and that Ask Neko's model still answers, and otherwise puts the previous image back. They are listed on the Updates page (MONTHLY-MAINTENANCE.md, "Parts beside the apps").
 - The start-up system check waits for the network, and hints at dnf's plugins only when they are really missing.
 - An app update that was undone as designed no longer leaves its service failed; the reason names qBittorrent as the page does, and advises a longer wait only for an app whose container kept running.
 - The system updates' log lists the packages set up (apt and pacman); dnf's skipped packages and a broken package source are worded plainly, with how to switch the source off; the upgrade log is readable by root only.
