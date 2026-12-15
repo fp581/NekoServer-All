@@ -43,6 +43,17 @@ Both update buttons start a background service (`nekoserver-update-now@<app>.ser
 
 **Bigger version jumps** are not installed until you approve them, since breaking changes come with a new major version. For any app, a version whose leading number differs from the one it runs (Sonarr 5 while it runs 4, as the image labels its version) waits on the Updates page as "a new major version": it goes in only when you press **Install at the next update night** or **Update now**. Immich and Nextcloud have a setting of their own for it (see "Major version updates" below). Nor is a release whose files NekoServer does not recognise: an Immich release with an unknown Compose layout, say.
 
+### Parts beside the apps
+
+Three parts beside the apps follow their makers' releases on the same nights: **Tailscale** (`tailscale/tailscale:stable`, Family Nest's two machines, the nest and the library), **rest-server** (`restic/rest-server:latest`, Family Nest's backup service) and **Ollama** (`ollama/ollama:latest`, Ask Neko). rest-server and Ollama publish no tag that stays within a major version, so they follow `latest`, held by the rule for a new major version. Tailscale's `stable` tag moves some days after each stable release.
+
+- **The daily check** downloads a new image under the part's tag and puts the tag back on the image the part runs, so setup and every restart keep starting the one that was checked. The new version then waits the settle days and is shown on the Updates page like an app's, with **Install at the next update night** (a new major version waits for it). Update now is not offered for them.
+- **On the update night**, after the apps, each part with a settled version is checked as it runs now, the new image is tagged and the part's Compose projects are started from it, and the same checks must pass again. Otherwise the previous image (kept by its ID) is tagged and started again and checked once more. There is no snapshot: none of them keeps data an image changes, and nothing of theirs is copied or put back.
+- **The checks:** each Tailscale machine answers `tailscale status`, is still signed in as the same machine (its node key and ID) when it was signed in, and passes through the same ports. The backup service answers on its port; a login the check makes for itself with the service's own login tool (the nest keeps only the hashes of the family members' logins, so none of theirs can be tried) is taken, a wrong password is refused, and it runs with `--append-only` and `--private-repos`. The check's login is removed afterwards. Ollama answers, and its model answers a short question (with no model downloaded yet, only Ollama itself must answer).
+- **Cut off part-way** (a power cut during a download or an update), the next check or update night puts the part back on the image it ran before (`backups/updates/part-update.json` on the SSD names it). A way back that fails is tried again by the next check.
+
+A Tailscale machine's identity stays in its state file on the app SSD, which neither the update nor the way back touches. Tailscale does not promise that an older version reads a state a newer one wrote. If it ever could not, the machine would fail its check after the way back, the night would say so (not "undone"), and the machine would need to be signed in again on the Family Nest page, or come back with the next night's try of the newer version, which reads its own state.
+
 ## Upgrading NekoServer itself
 
 The daily check also looks for new NekoServer releases on GitHub, on your channel:

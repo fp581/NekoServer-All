@@ -1723,7 +1723,7 @@ fn update_now(config: &Path, app: &str, sig: &str) -> Value {
     match chosen {
         Ok(version) => {
             let next = crate::collect::timer_of("nekoserver-updates")["next_run_at"].as_f64();
-            json!({"ok": true, "message": format!("{app} {version} is installed at the next update night ({}), with a snapshot first.", update_night(&cfg, next))})
+            json!({"ok": true, "message": format!("{app} {version} is installed at the next update night ({}), checked, and undone if it fails.", update_night(&cfg, next))})
         }
         Err(e) => refuse("E42", &e.to_string()),
     }

@@ -16,6 +16,7 @@ use std::{
 pub(crate) static JOURNAL: std::sync::LazyLock<&str> =
     std::sync::LazyLock::new(|| crate::common::journal("maintenance"));
 use crate::common::MEDIA_APPS as MEDIA;
+mod parts;
 fn checked(args: &[&str], seconds: u64) -> Result<String> {
     let (code, output) = common::command(args, seconds)?;
     if code != 0 {
@@ -5530,26 +5531,11 @@ fn look_for_updates(cfg: &Value, data: &Path, media: &Path) -> Result<Vec<String
             release.as_deref(),
             step,
         )?;
-        if crate::updates::record(
-            data,
-            &mut pending,
-            name,
-            (&sig, &version),
-            common::now(),
-            settle,
-        )? {
-            let when = if crate::updates::major_jump(&pending, name, &version) {
-                "a new major version, it is installed only".to_string()
-            } else {
-                format!(
-                    "it is installed on an update night once it has waited {}, or at the next one",
-                    common::plural(settle, "day", "days")
-                )
-            };
-            println!("{name}: {version} found; {when} if you choose \"Install at the next update night\" on the dashboard");
-        }
+        note_found(data, &mut pending, name, (&sig, &version), settle)?;
     }
-    crate::updates::forget_all_but(data, &mut pending, &names)?;
+    let mut shown = names.clone();
+    shown.extend(parts::look(cfg, data, &mut pending, settle, &mut said)?);
+    crate::updates::forget_all_but(data, &mut pending, &shown)?;
     crate::updates::save_pending(data, &pending)?;
     let _ = fs::remove_dir_all(common::safe(&work)?);
     // The images of versions no longer waiting (a newer one replaced them, the app runs
@@ -5562,6 +5548,30 @@ fn look_for_updates(cfg: &Value, data: &Path, media: &Path) -> Result<Vec<String
         );
     }
     Ok(said)
+}
+/// The version `found` of `app` noted in `pending` (updates::record), and said in the
+/// check's log when it is new: when it installs by itself, or that a new major waits for
+/// the owner.
+fn note_found(
+    data: &Path,
+    pending: &mut Value,
+    app: &str,
+    found: (&str, &str),
+    settle: u64,
+) -> Result<()> {
+    let version = found.1;
+    if crate::updates::record(data, pending, app, found, common::now(), settle)? {
+        let when = if crate::updates::major_jump(pending, app, version) {
+            "a new major version, it is installed only".to_string()
+        } else {
+            format!(
+                "it is installed on an update night once it has waited {}, or at the next one",
+                common::plural(settle, "day", "days")
+            )
+        };
+        println!("{app}: {version} found; {when} if you choose \"Install at the next update night\" on the dashboard");
+    }
+    Ok(())
 }
 /// NekoServer's own releases: the newest one on the server's channel, noted for the
 /// NekoServer tab. Looked up before the apps, so an app that fails its check, or the
@@ -6117,6 +6127,9 @@ fn install_due(
                 }
             }
         }
+    }
+    if only.is_none() {
+        parts::update(cfg, data, undone, &mut done, &mut failed)?;
     }
     night_outcome(&done, &failed)
 }

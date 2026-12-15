@@ -102,4 +102,4 @@ Here `/srv/nekoserver` is the app SSD's folder (`data_mount` in the settings).
 
 - The model runs on the processor only; a graphics card is not used.
 - On a busy server (a monthly check, a film being converted) answers are slower: the other apps come first by design.
-- Ollama is updated by NekoServer releases, not by the weekly app updates.
+- Ollama follows its maker's releases (`ollama/ollama:latest`) on the weekly update nights, after the settle days: its model must still answer a short question, or the previous image is put back. It has no snapshot (the models are not touched) and no Update now (MONTHLY-MAINTENANCE.md, "Parts beside the apps").

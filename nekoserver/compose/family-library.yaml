@@ -13,7 +13,8 @@
 # the NEKO_ value; the default after ":-" is only for `docker compose config` in CI.
 services:
   tailscale:
-    image: tailscale/tailscale:v1.104.7
+    # Tailscale's own stable tag, updated with the nest's machine (family-nest.yaml).
+    image: tailscale/tailscale:stable
     container_name: nekoserver-library-tailscale
     entrypoint:
       - tailscaled
