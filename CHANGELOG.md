@@ -83,6 +83,7 @@ The last round of bug hunting by reading the code (round 18), and what running t
 #### Security review
 - **The nightly settings backup no longer copies the home certificate authority's private keys or the dashboard PIN's hash** to the media drive, so a drive that leaves the house carries neither. After a lost SSD the server makes a new authority and devices install its certificate again; after Linux is installed again setup asks for a PIN.
 - GATEWAY.md says what installing the server's certificate means: a device that trusts it accepts any website certificate the server's key signs, so the certificate should be removed from each device when the server or its SSD leaves the house.
+- **SECURITY.md says which backups are encrypted** (the password list and the apps' password files, and the app settings on the USB drive) and that the rest, on the HDD, the USB drive and the cards, can be read by anyone holding the drive; STORAGE.md says the USB drive is not encrypted.
 
 #### Found by the review of round 19's own changes
 - **The media check after an update waits only for what the update is held to**: a row that was already waiting for you (Seerr never set up, say), or another app's trouble an app's update is not judged on, no longer makes every update and every monthly check wait the full `health_wait_seconds` (5 minutes by default) for nothing. While it does wait, the log says so.
