@@ -80,6 +80,9 @@ The last round of bug hunting by reading the code (round 18), and what running t
 - A folder brought back from Family Nest can be opened by the people on the server; the files inside keep their own owners.
 - An old error is cleared when a backup passes, the alert for no chosen folders says "Nothing is being backed up to …", and FAMILY-NEST.md says how the first nest is changed and that daily keeps one restore point per day.
 
+#### Security review
+- **The nightly settings backup no longer copies the home certificate authority's private keys or the dashboard PIN's hash** to the media drive, so a drive that leaves the house carries neither. After a lost SSD the server makes a new authority and devices install its certificate again; after Linux is installed again setup asks for a PIN.
+
 #### Found by the review of round 19's own changes
 - **The media check after an update waits only for what the update is held to**: a row that was already waiting for you (Seerr never set up, say), or another app's trouble an app's update is not judged on, no longer makes every update and every monthly check wait the full `health_wait_seconds` (5 minutes by default) for nothing. While it does wait, the log says so.
 - RECOVERY.md and STORAGE.md send a failed mirror drive to the **Drives** page, where the **Add the replacement drive** button is, not to Server health's drive list, which has no such button.
