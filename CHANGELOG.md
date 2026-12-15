@@ -12,6 +12,7 @@ The last round of bug hunting by reading the code (round 18), and what running t
 
 #### Security review
 - **The server's own wrong PINs have a shared limit too.** All of the server's accounts and programs together may type 50 wrong PINs, then one more every two hours, as phones and tablets together already had; the list of sources the control service keeps stays bounded. Phones and tablets are not held up by it, and choosing a new PIN starts it over.
+- DASHBOARD.md says that a device on the tailnet that keeps typing wrong PINs can keep phones and tablets waiting for as long as it goes on, and that removing it from the tailnet ends it.
 
 ### Bug hunt fixes, round 18
 
