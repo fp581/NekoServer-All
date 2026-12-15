@@ -368,7 +368,7 @@ class ProgressTests(unittest.TestCase):
         self.assertEqual(rules, {'what': 'Dashboard PIN', 'least': 6, 'most': 8, 'digits': True, 'optional': True})
         # The PIN goes to the control service on its input, never on its command line.
         self.assertEqual(run.call_args.kwargs['input'], '583920\n')
-        self.assertNotIn('123456', json.dumps(run.call_args.args))
+        self.assertNotIn('583920', json.dumps(run.call_args.args))
 
 
 class WindowTests(unittest.TestCase):

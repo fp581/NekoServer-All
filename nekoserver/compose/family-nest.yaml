@@ -18,8 +18,8 @@
 # The port stays on this server's own Tailscale address too, for slots paired before.
 # Docker forwards to it whichever network card a packet arrives on, so a home-network
 # device routed to that address by hand reaches the login (FAMILY-NEST.md, Security
-# notes). Setup fills in the NEKO_
-# values; the defaults after ":-" are only for `docker compose config` in CI.
+# notes). Setup fills in the NEKO_ values; the defaults after ":-" are only for
+# `docker compose config` in CI.
 services:
   tailscale:
     image: tailscale/tailscale:v1.104.7
