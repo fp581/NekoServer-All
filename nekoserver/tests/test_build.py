@@ -147,11 +147,12 @@ class FailureTests(unittest.TestCase):
             self.assertEqual(compiled[-len(build.LIGHT_BUILD) - 2 : -2] == build.LIGHT_BUILD, light, compiled)
         # Without a kill by Linux meanwhile, a failed compile is said as before.
         process = popen_with(lambda argv, **kwargs: mock.Mock(returncode=101))
+        compiling = build.Compiled(1, None, say=list, tty=True)
         with (
             mock.patch.object(build, 'oom_kills', side_effect=[3, 3]),
             self.assertRaisesRegex(RuntimeError, 'Compiling the runtime failed'),
         ):
-            build.compile_runtime(['cargo', 'build'], build.Compiled(1, None, say=list, tty=True), popen=process)
+            build.compile_runtime(['cargo', 'build'], compiling, popen=process)
         # The figures are read from Linux's own files; one that cannot be read is no figure.
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / 'meminfo').write_text('MemTotal:        2560000 kB\nMemAvailable:     921600 kB\n')
