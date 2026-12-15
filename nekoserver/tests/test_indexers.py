@@ -63,7 +63,7 @@ class Prowlarr:
             name = payload['name']
             if self.refuses.get(name, 0) > 0:
                 self.refuses[name] -= 1
-                raise RuntimeError(f'HTTP 400: Unable to connect to indexer {name}, check the API key')
+                raise RuntimeError(f'HTTP 400: Invalid API Key for indexer {name}')
             self.configured.append({'name': name, 'implementation': payload['implementation']})
             return {'name': name}
         return {
@@ -265,7 +265,7 @@ class AddingTests(unittest.TestCase):
         self.assertEqual([row['name'] for row in prowlarr.configured], ['Alpha', 'Epsilon'])
         row = next(line for line in said if isinstance(line, dict))
         self.assertEqual(row['title'], 'Gamma')
-        self.assertIn('Prowlarr refused it: HTTP 400: Unable to connect to indexer Gamma', row['reason'])
+        self.assertIn('Prowlarr refused it: HTTP 400: Invalid API Key for indexer Gamma', row['reason'])
         by_hand.assert_called_once()  # then it can be finished in Prowlarr's own page
         self.assertEqual(self.remembered(), 'Alpha, Epsilon')
 
