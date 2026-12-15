@@ -1108,23 +1108,11 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let _held = listener.accept().unwrap();
-        let hex = |a: SocketAddr| match a.ip() {
-            std::net::IpAddr::V4(v4) => {
-                format!("{:08X}:{:04X}", u32::from_ne_bytes(v4.octets()), a.port())
-            }
-            std::net::IpAddr::V6(_) => unreachable!(),
-        };
         let table = std::env::temp_dir().join(format!("neko-app-end-{}", std::process::id()));
         let owned_by = |uid: u32| {
-            std::fs::write(
-                &table,
-                format!(
-                    "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid\n   1: {} {} 01 00000000:00000000 00:00000000 00000000 {uid} 0 1\n",
-                    hex(stream.peer_addr().unwrap()),
-                    hex(stream.local_addr().unwrap())
-                ),
-            )
-            .unwrap();
+            let (app, here) = (stream.peer_addr().unwrap(), stream.local_addr().unwrap());
+            let line = serve::tests::table_line(app, here, uid);
+            std::fs::write(&table, format!("{}\n{line}\n", serve::tests::TABLE_HEAD)).unwrap();
             app_end(std::slice::from_ref(&table), &stream)
         };
         assert!(owned_by(0), "Docker's port keeper runs as root");

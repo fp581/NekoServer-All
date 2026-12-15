@@ -1463,7 +1463,7 @@ pub fn hardware() -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     #[test]
     fn tailscale_name_is_the_only_extra_host() {
@@ -1976,7 +1976,7 @@ mod tests {
             .clone()
     }
     /// A connection table line as the kernel writes it (IPv4, this computer's order).
-    fn table_line(client: SocketAddr, server: SocketAddr, uid: u32) -> String {
+    pub(crate) fn table_line(client: SocketAddr, server: SocketAddr, uid: u32) -> String {
         let hex = |a: SocketAddr| match a.ip() {
             IpAddr::V4(v4) => format!("{:08X}:{:04X}", u32::from_ne_bytes(v4.octets()), a.port()),
             IpAddr::V6(_) => unreachable!(),
@@ -1987,7 +1987,7 @@ mod tests {
             hex(server)
         )
     }
-    const TABLE_HEAD: &str = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode";
+    pub(crate) const TABLE_HEAD: &str = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode";
     #[test]
     fn the_owner_of_a_connection_is_read_from_the_kernels_tables() {
         let client: SocketAddr = "127.0.0.1:53412".parse().unwrap();
