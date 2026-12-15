@@ -55,6 +55,9 @@ The last round of bug hunting by reading the code (round 18), and what running t
 - **The monthly check waits for a media app still starting before it judges the connections between the apps**, so a slow server no longer fails it on a Jellyfin that answers "busy" for a few seconds more.
 - A retry night the server was off for is caught up at the next start, and the Backups page shows the retry night as the monthly check's next run.
 - A refused restart during a monthly check names the monthly check and says NekoServer finishes it on its own; each app that failed is named once in the check's note.
+- **The monthly check waits for every part of an app that was just started,** not only its page: on a slower server Jellyfin answered its page while its libraries were not ready yet, and the check failed. Found by running the first fix again on the same test machine.
+- **After the last retry night the retry timer is removed,** as the report already said ("runs again next month").
+- **A service still waiting for Docker at start-up is shown as starting,** not as the critical alert "is not running".
 
 #### Upgrades and the settings backup
 - **The first settings backup after an upgrade no longer fails with "Host inventory changed"**: Python's compiled files are left out of it.
