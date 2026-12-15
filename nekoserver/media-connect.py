@@ -486,13 +486,6 @@ def indexer_tried(entry, name, key, apply):
     return 'added', str(result.get('name') or name)
 
 
-def unreachable_now(reason):
-    """Prowlarr's words when a source did not answer its test right now (down, slow, or
-    limiting requests)."""
-    reason = reason.lower()
-    return 'unable to connect to indexer' in reason or 'too many requests' in reason
-
-
 def created_indexer(entry, name, key):
     """The indexer made in Prowlarr. A site Cloudflare guards ("blocked by CloudFlare
     Protection") is tried once more through Byparr, and added through it even when
@@ -506,7 +499,9 @@ def created_indexer(entry, name, key):
         reason = exc
     cloudflare = blocked_by_cloudflare(str(reason))
     tag = cloudflare_tag(key) if cloudflare else None
-    if tag is None and (cloudflare or needs_login(entry) or not unreachable_now(str(reason))):
+    # Prowlarr's words when the source did not answer its test now (down, slow, or limiting).
+    down = any(words in str(reason).lower() for words in ('unable to connect to indexer', 'too many requests'))
+    if tag is None and (cloudflare or needs_login(entry) or not down):
         raise reason
     if tag is not None and tag not in entry.get('tags', []):
         print(f'{name}: Cloudflare guards this site; trying again through Byparr')
