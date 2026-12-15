@@ -26,8 +26,10 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// The waits before each new try, in minutes: about four hours in all. A nest still
-/// unreachable after that is left until the next scheduled backup, and said so.
+/// The waits before each new try, in minutes: about four hours in all, and up to about
+/// seven when the nest does not answer at all (restic waits up to 15 minutes for it on
+/// each try). A nest still unreachable after that is left until the next scheduled
+/// backup, and said so.
 pub const RETRY_MINUTES: [u64; 8] = [2, 5, 10, 20, 40, 60, 60, 60];
 /// The slot is said to be nearly full from here on.
 pub const NEARLY_FULL: f64 = 0.95;
@@ -440,7 +442,9 @@ impl<'a> Backup<'a> {
             }
             self.status["started_at"] = json!(super::now());
             self.status["progress"] = Value::Null;
-            self.say("scanning", "Looking at the files to back up.")?;
+            // restic first waits for the nest (up to 15 minutes when it does not answer);
+            // its first progress line says it is looking at the files.
+            self.say("scanning", "Connecting to the nest.")?;
             let ended = self.attempt(&present)?;
             match ended.kind {
                 Kind::Done | Kind::DoneWithUnreadable => match self.confirmed(&ended.snapshot) {
@@ -574,6 +578,7 @@ impl<'a> Backup<'a> {
         self.status["attempt"] = json!(0);
         self.status["next_retry_at"] = Value::Null;
         self.status["error_kind"] = Value::Null;
+        self.status["last_error"] = Value::Null;
         self.status["progress"] = Value::Null;
         // A size that could not be read keeps the last one known.
         let usage = self.usage();
@@ -621,7 +626,7 @@ impl<'a> Backup<'a> {
             }
             self.status["error_kind"] = json!("gave_up");
             self.status["next_retry_at"] = Value::Null;
-            self.say("failed", &format!("The nest could not be reached for about four hours, so this backup gave up. The next scheduled backup tries again. Earlier backups are safe. Last reason: {}", ended.reason))?;
+            self.say("failed", &format!("The nest could not be reached for several hours, so this backup gave up. The next scheduled backup tries again. Earlier backups are safe. Last reason: {}", ended.reason))?;
             return Ok(false);
         };
         let at = super::now() + wait.as_secs();
@@ -990,8 +995,10 @@ fn restore_into(
     includes: &[String],
     overwrite: &str,
 ) -> Result<Value> {
+    // The new folder opens for everyone, like the folders restic restores inside it: each
+    // file keeps its own owner and mode, so a private file stays private.
     if target != Path::new("/") {
-        common::directory(target, 0o750)?;
+        common::directory(target, 0o755)?;
     }
     // The SELinux label belongs to this computer, not the backup, so restores leave it
     // alone: otherwise restic removes the label from files a backup from a system without
@@ -1137,17 +1144,16 @@ pub fn restore(place: &Place) -> Result<()> {
         let (written_again, kept): (Vec<String>, Vec<String>) =
             paths.into_iter().partition(cut_off);
         let rewrites = !written_again.is_empty();
-        let (mut files, mut bytes) = (0, 0);
+        let mut bytes = 0;
         for (group, overwrite) in [(kept, "never"), (written_again, "if-changed")] {
             if group.is_empty() && !(everything && overwrite == "never") {
                 continue;
             }
             let last = restore_into(&restic, &invite, &snapshot, &target, &group, overwrite)?;
-            files += last["files_restored"].as_u64().unwrap_or(0);
             bytes += last["bytes_restored"].as_u64().unwrap_or(0);
         }
         Ok(
-            json!({"files": files, "bytes": bytes, "target": place_words, "rewrites": rewrites, "not_here": not_here, "restored": restored, "left_out": left_out}),
+            json!({"bytes": bytes, "target": place_words, "rewrites": rewrites, "not_here": not_here, "restored": restored, "left_out": left_out}),
         )
     })();
     state["finished_at"] = json!(super::now());
@@ -1199,7 +1205,6 @@ fn not_here_words(left_out: &[String], cut_off: impl Fn(&String) -> bool) -> Str
 /// are chosen for the backups.
 fn completed(place: &Place, state: &mut Value, done: &Value, original: bool, unfinished: &Path) {
     state["state"] = json!("completed");
-    state["files"] = done["files"].clone();
     state["bytes"] = done["bytes"].clone();
     // The folders not restored, so the card and setup say it worked only in part.
     state["left_out"] = done["left_out"].clone();
@@ -1685,6 +1690,12 @@ mod tests {
         let request = json!({"snapshot": "ab12", "target": into, "paths": []});
         write(&place.client_file("restore-request.json"), &request).unwrap();
         restore(&place).unwrap();
+        // The person who asked opens it without sudo.
+        let mode = std::fs::metadata(root.join("restored"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o755);
         let args = std::fs::read_to_string(root.join("args")).unwrap();
         let restores: Vec<&str> = args
             .lines()
@@ -1692,6 +1703,10 @@ mod tests {
             .collect();
         assert_eq!(restores.len(), 1, "{args}");
         assert!(restores[0].contains("--overwrite never") && !restores[0].contains("--include"));
+        // restic counts the folders it makes as files: no count of files is said.
+        assert!(read(&place.client_file("restore.json"))
+            .get("files")
+            .is_none());
         // A backup bigger than the room on the folder's drive is never started.
         std::fs::remove_dir_all(root.join("restored")).unwrap();
         std::fs::remove_file(root.join("args")).unwrap();
@@ -1717,6 +1732,34 @@ mod tests {
     }
 
     #[test]
+    fn a_try_says_it_connects_until_restic_looks_at_the_files() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, place, invite) = paired_place("connecting");
+        let restic = root.join("no-restic");
+        let status = place.client_file("status.json");
+        std::fs::write(
+            &restic,
+            format!(
+                "#!/bin/sh\ncase \"$*\" in\n*version*) echo 'restic 0.18.1 compiled with go1.24';;\n*backup\\ --json*) cp '{}' '{}/seen'; echo '{{\"message_type\":\"summary\",\"snapshot_id\":\"abc123\"}}';;\n*snapshots*) echo '[{{\"id\":\"abc123\"}}]';;\nesac\n",
+                status.display(),
+                root.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let lock = common::lock(&place.client_file("backup.lock")).unwrap();
+        let settings = json!({"folders": [root.display().to_string()]});
+        Backup::new(&place, invite, settings, json!({}), lock)
+            .run(Why::Asked)
+            .unwrap();
+        let seen: Value =
+            serde_json::from_str(&std::fs::read_to_string(root.join("seen")).unwrap()).unwrap();
+        assert_eq!(seen["message"], "Connecting to the nest.");
+        assert_eq!(read(&status)["state"], "completed");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_backup_with_files_skipped_still_counts_as_a_backup() {
         let (root, place, invite) = paired_place("skipped");
         let lock = common::lock(&place.client_file("backup.lock")).unwrap();
@@ -1729,11 +1772,14 @@ mod tests {
             data_added: 10,
             files_new: 1,
         };
-        Backup::new(&place, invite, json!({}), json!({}), lock)
+        let failed_before =
+            json!({"last_error": "rest:http://nest-k3x9q2:***@100.101.102.103:8765/ unreachable"});
+        Backup::new(&place, invite, json!({}), failed_before, lock)
             .saved(&ended)
             .unwrap();
         let status = read(&place.client_file("status.json"));
         assert_eq!(status["state"], "completed_unreadable");
+        assert_eq!(status["last_error"], Value::Null);
         assert_eq!(status["last_success"]["snapshot"], "abc123");
         let _ = std::fs::remove_dir_all(&root);
     }

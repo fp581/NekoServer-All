@@ -5570,7 +5570,7 @@ fn look_for_release(cfg: &Value, data: &Path) -> Result<Option<String>> {
                 Some(tag) => println!("NekoServer: {tag} is available (this server runs {VERSION}); upgrade from the dashboard's Updates page when you are ready"),
                 None => println!("NekoServer: {VERSION} is the newest release on the {channel} channel"),
             }
-            crate::updates::save_release(data, VERSION, channel, found, common::now())?;
+            crate::updates::save_release(data, channel, found, common::now())?;
             Ok(None)
         }
         Err(e) => Ok(Some(format!(

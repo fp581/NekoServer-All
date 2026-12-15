@@ -3111,7 +3111,7 @@ const NEST = {
 };
 const NEST_STATES = {
   idle: ['unknown', 'Not backed up yet'],
-  scanning: ['running', 'Looking at files'],
+  scanning: ['running', 'Preparing'],
   uploading: ['running', 'Uploading'],
   waiting_retry: ['warning', 'Waiting to retry'],
   completed: ['pass', 'Backed up'],

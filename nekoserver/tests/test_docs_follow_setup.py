@@ -218,9 +218,10 @@ class AfterALostDriveTests(unittest.TestCase):
         removing = nest.split('- **Remove the slot**')[1].split('\n- ')[0]
         self.assertIn('off-site copy', removing)
         self.assertIn('**Tell them before you remove it**', removing)
-        pairing_again = nest.split('The first nest is changed by pairing')[1].split('\n\n')[0]
-        self.assertIn('they stay there\nuntil its owner removes your slot', pairing_again)
-        self.assertIn('Save the\n**Recovery Kit** again', pairing_again)
+        pairing_again = ' '.join(nest.split('The first nest has no such button')[1].split('\n\n')[0].split())
+        self.assertIn('changed by pairing with another invite', pairing_again)
+        self.assertIn('they stay there until its owner removes your slot', pairing_again)
+        self.assertIn('Save the **Recovery Kit** again', pairing_again)
 
 
 class FirstReadTests(unittest.TestCase):

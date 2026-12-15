@@ -26,7 +26,9 @@ pub enum Peer {
     NoTailscale,
 }
 
-/// The nest in `tailscale status --json`, found by its address.
+/// The nest in `tailscale status --json`, found by its address. A machine this server
+/// only shared out (`ShareeNode`) is listed too, but this server cannot open connections
+/// to it: until its owner shares it back, it counts as not shared.
 pub fn peer_in_status(status: &Value, address: &str) -> Peer {
     if status["BackendState"] != "Running" {
         return Peer::NoTailscale;
@@ -37,7 +39,9 @@ pub fn peer_in_status(status: &Value, address: &str) -> Peer {
     for peer in peers.values() {
         let ips = peer["TailscaleIPs"].as_array().cloned().unwrap_or_default();
         if ips.iter().any(|ip| ip == address) {
-            return if peer["Online"] == true {
+            return if peer["ShareeNode"] == true {
+                Peer::Unknown
+            } else if peer["Online"] == true {
                 Peer::Online
             } else {
                 Peer::Offline
@@ -160,6 +164,13 @@ pub fn verdict(
     } else {
         who
     };
+    // Tailscale keeps a machine "online" for many minutes after it left; one that answers
+    // neither ping nor its port is offline.
+    let peer = if peer == Peer::Online && path.is_none() && !port {
+        Peer::Offline
+    } else {
+        peer
+    };
     let (result, message) = match (&peer, port, login, key) {
         (_, true, Some(200), Some(restic::Kind::Done)) => ("ok", "Connected. Backups can reach the nest.".to_string()),
         (_, true, Some(200), Some(restic::Kind::Credentials)) => ("invalid_credentials", "The nest took the login, but the repository key in the invite is wrong. Paste the invite again exactly as it was given.".to_string()),
@@ -170,7 +181,7 @@ pub fn verdict(
         (Peer::NoTailscale, false, _, _) => ("offline", "Tailscale is not running on this server. Connect it again (run setup), then test again.".to_string()),
         // Which of the two Tailscale steps is missing, said plainly (FAMILY-NEST.md): the
         // share (step 1), or the access rule (step 2).
-        (Peer::Unknown, false, _, _) => ("not_shared", format!("Step 1 is missing: {who}'s server is not in your Tailscale. Ask {who} to share it with your Tailscale login, then accept the share in your own Tailscale account (Tailscale emails you a link). Then test again.")),
+        (Peer::Unknown, false, _, _) => ("not_shared", format!("Step 1 is missing: {who}'s server is not shared with your Tailscale. Ask {who} to share it with your Tailscale login, then accept the share in your own Tailscale account (Tailscale emails you a link). Then test again.")),
         (Peer::Offline, false, _, _) => ("offline", format!("The nest is offline: {who}'s server is switched off or not connected to the internet. Backups wait and try again by themselves.")),
         (Peer::Online, false, _, _) => ("no_access", format!("Step 2 is missing: {who}'s server is in your Tailscale and online, but its backup service does not let this home in. Ask {who} to add the access rule shown on your slot on their dashboard (Tailscale's Access controls), and to check Family Nest is on there. Then test again.")),
     };
@@ -195,9 +206,12 @@ mod tests {
     fn the_nest_is_found_by_its_address() {
         let status = json!({"BackendState": "Running", "Peer": {
             "k1": {"TailscaleIPs": ["100.101.102.103", "fd7a::1"], "Online": true},
-            "k2": {"TailscaleIPs": ["100.90.1.1"], "Online": false}}});
+            "k2": {"TailscaleIPs": ["100.90.1.1"], "Online": false},
+            "k3": {"HostName": "nest", "TailscaleIPs": ["100.126.195.3"], "Online": true, "ShareeNode": true}}});
         assert_eq!(peer_in_status(&status, "100.101.102.103"), Peer::Online);
         assert_eq!(peer_in_status(&status, "100.90.1.1"), Peer::Offline);
+        // Shared out by this server only: the nest's owner has not shared theirs back.
+        assert_eq!(peer_in_status(&status, "100.126.195.3"), Peer::Unknown);
         assert_eq!(peer_in_status(&status, "100.64.9.9"), Peer::Unknown);
         assert_eq!(
             peer_in_status(&json!({"BackendState": "Stopped"}), "100.90.1.1"),
@@ -225,14 +239,15 @@ mod tests {
     #[test]
     fn the_missing_tailscale_step_is_named_with_the_nest_s_own_name() {
         let said = |peer| {
-            verdict("Grandma's house", peer, None, false, None, None)["message"]
+            let pong = Some(("relayed".to_string(), "fra".to_string()));
+            verdict("Grandma's house", peer, pong, false, None, None)["message"]
                 .as_str()
                 .unwrap()
                 .to_string()
         };
         let share = said(Peer::Unknown);
         assert!(share.starts_with("Step 1 is missing"), "{share}");
-        assert!(share.contains("Grandma's house's server is not in your Tailscale"));
+        assert!(share.contains("Grandma's house's server is not shared with your Tailscale"));
         assert!(share.contains("accept the share"));
         let rule = said(Peer::Online);
         assert!(rule.starts_with("Step 2 is missing"), "{rule}");
@@ -255,10 +270,15 @@ mod tests {
             r(verdict("Gran", Peer::Unknown, None, false, None, None)),
             "not_shared"
         );
+        let pong = || Some(("relayed".to_string(), "fra".to_string()));
         assert_eq!(
-            r(verdict("Gran", Peer::Online, None, false, None, None)),
+            r(verdict("Gran", Peer::Online, pong(), false, None, None)),
             "no_access"
         );
+        // Still listed online, but it answers no ping: it left Tailscale.
+        let gone = verdict("Gran", Peer::Online, None, false, None, None);
+        assert_eq!(r(gone.clone()), "offline");
+        assert_eq!(gone["peer"], "offline");
         assert_eq!(
             r(verdict("Gran", Peer::Online, None, true, Some(401), None)),
             "invalid_credentials"

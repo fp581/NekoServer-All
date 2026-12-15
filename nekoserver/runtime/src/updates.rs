@@ -456,10 +456,9 @@ pub(crate) fn newest_release(releases: &Value, channel: &str, current: &str) -> 
             })
         })
 }
-/// Note what the check found: this release, and the newest one offered (or none).
+/// Note what the check found: the newest release offered (or none).
 pub(crate) fn save_release(
     data: &Path,
-    installed: &str,
     channel: &str,
     available: Option<Value>,
     now: f64,
@@ -477,7 +476,7 @@ pub(crate) fn save_release(
     });
     common::atomic_json(
         &folder(data).join(RELEASE_FILE),
-        &json!({"format": "neko-release-check-v1", "installed": installed, "channel": channel, "available": available, "checked_at": now}),
+        &json!({"format": "neko-release-check-v1", "channel": channel, "available": available, "checked_at": now}),
     )
 }
 /// Whether the update night installs NekoServer's new releases by itself
@@ -555,7 +554,6 @@ fn release_shown(data: &Path, current: &str) -> Value {
     let channel = chosen(data).map_or_else(|| saved["channel"].clone(), |c| json!(c));
     let allowed = |tag: &&str| newer(tag, current) && (channel == "beta" || !pre_release(tag));
     json!({
-        "installed": saved["installed"],
         "channel": channel,
         "checked_at": saved["checked_at"],
         "available": saved["available"]["tag"].as_str().filter(allowed).map(|tag| json!({
@@ -598,10 +596,10 @@ mod tests {
         let data = scratch("release-due");
         let found = || Some(json!({"tag": "v1.3.0", "name": "", "published_at": "", "notes": ""}));
         let cfg = json!({"maintenance": {}});
-        save_release(&data, "1.2.1", "stable", found(), NOW).unwrap();
+        save_release(&data, "stable", found(), NOW).unwrap();
         assert_eq!(release_due_for(&cfg, &data, NOW + 6.0 * DAY, "1.2.1"), None);
         // A later check keeps when the release was first found.
-        save_release(&data, "1.2.1", "stable", found(), NOW + 3.0 * DAY).unwrap();
+        save_release(&data, "stable", found(), NOW + 3.0 * DAY).unwrap();
         assert_eq!(
             release_due_for(&cfg, &data, NOW + 7.0 * DAY, "1.2.1").as_deref(),
             Some("v1.3.0")
@@ -654,7 +652,7 @@ mod tests {
         );
         // A newer release found waits again from when it was found.
         let newer = Some(json!({"tag": "v1.4.0", "name": "", "published_at": "", "notes": ""}));
-        save_release(&data, "1.2.1", "stable", newer, NOW + 8.0 * DAY).unwrap();
+        save_release(&data, "stable", newer, NOW + 8.0 * DAY).unwrap();
         assert_eq!(release_due_for(&cfg, &data, NOW + 9.0 * DAY, "1.2.1"), None);
         let _ = fs::remove_dir_all(&data);
     }
@@ -983,16 +981,12 @@ mod tests {
         );
         // What the dashboard sees, and the only tag it may start an upgrade to.
         let data = scratch("release");
-        save_release(
-            &data,
-            "0.42.1",
-            "beta",
-            newest_release(&list, "beta", "0.42.1"),
-            NOW,
-        )
-        .unwrap();
+        save_release(&data, "beta", newest_release(&list, "beta", "0.42.1"), NOW).unwrap();
         let shown = release_shown(&data, "0.42.1");
         assert_eq!(shown["available"]["tag"], "v0.43.1Beta");
+        // The version running is the reading's own "version"; the check's note names none,
+        // which would stay the old one after an upgrade until the next check.
+        assert!(shown.get("installed").is_none());
         assert!(shown["available"]["notes"]
             .as_str()
             .unwrap()
@@ -1052,7 +1046,7 @@ mod tests {
         choose_channel(&data, "beta", 1.0).unwrap();
         assert_eq!(server_channel(&stable, &data), "beta");
         let found = json!({"tag": "v2.0.0-beta.2", "name": "", "notes": ""});
-        save_release(&data, "1.2.4", "beta", Some(found), 2.0).unwrap();
+        save_release(&data, "beta", Some(found), 2.0).unwrap();
         assert_eq!(
             release_shown(&data, "1.2.4")["available"]["tag"],
             "v2.0.0-beta.2"

@@ -62,7 +62,9 @@ dashboard's **Family Nest** page, which asks for the dashboard PIN.
    card **Keep a family member's backups here**.
 2. Fill in **Who it is for** (the family member's household name), **Size (GB)**, and optionally
    **Their Tailscale login (email)**, then **Make the slot**. The room is set aside on the
-   media drive at once.
+   media drive at once. **Your household's name, as they will see it** goes into the
+   invite and is filled in again for the next slot; an invite already given keeps the
+   name it had.
 3. Press **Show the invite**. It is shown **once**, then deleted from the nest.
    **Copy** it and send it to the family member by a private way (a message app, a phone
    call). Not by email: anyone with the line can read their backups.
@@ -105,14 +107,16 @@ Machines** link to check.
 2. Press **Test the connection**. It tells these apart:
    - **Connected**, and whether **directly** or **through a Tailscale relay** (a relay
      works, only slower).
-   - **Step 1 is missing: *name*'s server is not in your Tailscale**: the nest's owner
-     has not shared the server with your Tailscale login, or you have not accepted the
-     share.
+   - **Step 1 is missing: *name*'s server is not shared with your Tailscale**: the nest's
+     owner has not shared the server with your Tailscale login, or you have not accepted
+     the share. Having shared your own server with them does not count: each side shares
+     its own.
    - **Step 2 is missing: *name*'s server is in your Tailscale and online, but its backup
      service does not let this home in**: the access rule is missing (or leaves you out),
      or Family Nest is off on the nest.
-   - **The nest is offline**: the nest is switched off or not on the internet. Backups wait
-     and try again by themselves.
+   - **The nest is offline**: the nest is switched off, not on the internet, or not
+     connected to Tailscale (even while Tailscale still lists it online for a while).
+     Backups wait and try again by themselves.
    - **The nest refused this home's login** (or the repository key is wrong): the invite
      was mistyped, or the slot was removed.
 3. Under **What is backed up, and when**, put one folder per line, choose **Every day at**
@@ -134,11 +138,11 @@ offline nest never holds up the others. **Needs attention** and your phone say w
 backups to any nest failed, or have not worked for 3 days.
 
 **Stop backing up to <their name>** ends the backups to a nest added later; your backups
-there stay until its owner removes your slot. The first nest is changed by pairing with
-another invite, as before. The backups at the old nest are not deleted: they stay there
-until its owner removes your slot, and your old Recovery Kit opens only them. Save the
-**Recovery Kit** again after the new pairing: it is the only one that opens the backups at
-the new nest.
+there stay until its owner removes your slot. The first nest has no such button: it is
+changed by pairing with another invite. The backups at the old nest are not deleted: they
+stay there until its owner removes your slot, and your old Recovery Kit opens only them.
+Save the **Recovery Kit** again after the new pairing: it is the only one that opens the
+backups at the new nest.
 
 ## Share your library
 
@@ -241,7 +245,8 @@ It asks for the passphrase and prints the `NEST1-` line.
 
 Every 10 minutes the server looks whether a backup is due. A backup:
 
-- shows **Looking at files**, then **Uploading** with how much is done;
+- shows **Preparing** (connecting to the nest, then looking at the files), then
+  **Uploading** with how much is done;
 - saves a *restore point* (a restic snapshot) on the nest;
 - shows **Backed up** once the restore point is confirmed there (asked back from the
   nest). **Last successful backup** changes only then;
@@ -250,8 +255,10 @@ Every 10 minutes the server looks whether a backup is due. A backup:
   the files skipped.
 
 **When it fails**, it waits and tries again by itself: after 2, 5, 10, 20, 40, 60, 60 and
-60 minutes, 9 tries in all (about four hours), also across a restart of the server. Each try runs the same
-backup again; it never runs twice at once. The page says **Waiting to retry** and when.
+60 minutes, 9 tries in all, also across a restart of the server. That is about four hours,
+or up to about seven when the nest does not answer at all, because restic itself waits
+up to 15 minutes for it on each try. Each try runs the same backup again; it never runs
+twice at once. The page says **Waiting to retry** and when.
 
 A cut-off upload loses little: restic saves the list of what reached the nest (its index)
 every 10 minutes, and the next try sends only what is not on that list. At most the last
@@ -294,7 +301,8 @@ On the nest, under the slot, open **Change size or remove**:
 The nest, not the family member's server, removes old restore points: the family member's server can't remove anything.
 
 - Each slot has **How many old backups are kept**: daily (7), weekly (4) and monthly (6)
-  restore points.
+  restore points. Daily keeps the last restore point of each day, so an earlier one from
+  the same day is removed at the next tidy-up.
 - The newest backup holding each folder is kept too, as long as the rule keeps any backup
   that old: a folder on a drive plugged in only now and then keeps its last copy.
 - **Dry run: what would be removed?** lists exactly the restore points the next tidy-up
@@ -313,6 +321,8 @@ The nest, not the family member's server, removes old restore points: the family
 **Restore files** → **Show the restore points**, choose one, tick the **Folders to
 restore**, and choose **Into this new folder**. Restored files always go to a new or empty
 folder, so nothing on the server is overwritten. Every file is checked as it is written.
+The new folder is open to every user of the server; each file in it keeps its own owner
+and permissions, as it had when it was backed up.
 A restore whose files would not fit on that folder's drive, with 2 GB to spare, is
 refused before it starts, and says how much it needs and how much is free. A folder on a
 drive that is not mounted now (one /etc/fstab mounts) is refused too, and names that
