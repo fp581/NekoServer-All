@@ -125,6 +125,7 @@ The last round of bug hunting by reading the code (round 18), what running the r
 #### Found by the review of the security fixes
 - **Ollama is shown on the Updates page by the day its image was built**: its image's version label names only the Ubuntu it is built on (24.04), so every Ollama looked the same, and a new Ubuntu under it would have been taken for a new major version and waited for you forever.
 - **A new major version that waits for you is said on the dashboard**, as Immich's and Nextcloud's are: until you choose a version for that app, an alert names it, with the version it runs. It waited on the Updates page only, so an app could stay on its old version for good without anyone knowing.
+- While an app is still starting, NekoServer's own requests to it no longer fail with "Another account's program holds the app's port": Docker closes such a connection at once, and that is now said as what it is, "the app may still be starting". The request is still refused, as before.
 
 ## v2.0.0-rc.11
 

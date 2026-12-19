@@ -152,10 +152,20 @@ fn get(app: &str, endpoint: &str, auth: Option<(&str, &str)>) -> Result<Value> {
 /// Whether this local connection reaches the app: Docker's port keeper (root), or the
 /// app's container, whose end is not in this computer's tables. An app's key and a
 /// family member's login go nowhere else, not to another account's program on the port
-/// while the app is stopped.
-fn app_end(tables: &[impl AsRef<Path>], stream: &TcpStream) -> bool {
+/// while the app is stopped. Docker's port keeper closes the connection at once while
+/// the app in its container does not listen yet (it is starting): that end is closing,
+/// so it is refused too, and said as what it nearly always is.
+fn app_end(tables: &[impl AsRef<Path>], stream: &TcpStream) -> Result<()> {
     let own = unsafe { libc::geteuid() };
-    !matches!(serve::connection_owner(tables, stream), Some(uid) if uid != 0 && uid != own)
+    match serve::connection_owner(tables, stream) {
+        Some(serve::UNTRUSTED) => Err(Error::new(
+            "The app's port closed the connection at once (the app may still be starting)",
+        )),
+        Some(uid) if uid != 0 && uid != own => {
+            Err(Error::new("Another account's program holds the app's port"))
+        }
+        _ => Ok(()),
+    }
 }
 /// One request to a media app on this server (127.0.0.1, its own port), with a JSON body
 /// when one is given, answered within `wait`; its JSON answer, or null for an answer with
@@ -178,9 +188,7 @@ pub(crate) fn call(
     let address = SocketAddr::from(([127, 0, 0, 1], port));
     let start = Instant::now();
     let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(3))?;
-    if !app_end(&serve::CONNECTION_TABLES, &stream) {
-        return Err(Error::new("Another account's program holds the app's port"));
-    }
+    app_end(&serve::CONNECTION_TABLES, &stream)?;
     stream.set_write_timeout(Some(Duration::from_secs(3)))?;
     let mut request=format!("{method} {endpoint} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAccept: application/json\r\nUser-Agent: NekoServer\r\n");
     request.push_str(&auth_headers(auth)?);
@@ -1113,14 +1121,18 @@ mod tests {
             let (app, here) = (stream.peer_addr().unwrap(), stream.local_addr().unwrap());
             let line = serve::tests::table_line(app, here, uid);
             std::fs::write(&table, format!("{}\n{line}\n", serve::tests::TABLE_HEAD)).unwrap();
-            app_end(std::slice::from_ref(&table), &stream)
+            app_end(std::slice::from_ref(&table), &stream).map_err(|e| e.to_string())
         };
-        assert!(owned_by(0), "Docker's port keeper runs as root");
-        assert!(!owned_by(unsafe { libc::geteuid() } + 1));
-        assert!(!owned_by(serve::UNTRUSTED));
+        assert!(owned_by(0).is_ok(), "Docker's port keeper runs as root");
+        let other = owned_by(unsafe { libc::geteuid() } + 1).unwrap_err();
+        assert!(other.contains("Another account's program"), "{other}");
+        // Docker's port keeper closing at once while the app starts is refused as well,
+        // and not said as another account's program.
+        let closing = owned_by(serve::UNTRUSTED).unwrap_err();
+        assert!(closing.contains("may still be starting"), "{closing}");
         std::fs::write(&table, "").unwrap();
         assert!(
-            app_end(std::slice::from_ref(&table), &stream),
+            app_end(std::slice::from_ref(&table), &stream).is_ok(),
             "inside a container"
         );
         let _ = std::fs::remove_file(&table);
