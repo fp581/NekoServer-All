@@ -2791,6 +2791,30 @@ fn updates(cfg: &Value, data_ok: bool) -> Value {
     }
     json!(out)
 }
+/// A new major version of another app or part (updates.rs `major_jump`) waits until you
+/// choose it on the Updates page: shown and alerted like Immich's and Nextcloud's, so
+/// it never waits unseen. None for an app with a version chosen already.
+fn held_majors(waiting: &Value) -> Vec<Value> {
+    let apps = waiting["apps"].as_array().into_iter().flatten();
+    apps.filter_map(|app| {
+        let rows = app["waiting"].as_array()?;
+        if rows.iter().any(|w| w["approved"] == true) {
+            return None;
+        }
+        let newest = rows.iter().filter(|w| w["major"] == true).max_by(|a, b| {
+            a["first_seen"]
+                .as_f64()
+                .partial_cmp(&b["first_seen"].as_f64())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })?;
+        let id = text(&app["app"]);
+        Some(
+            json!({"app": id, "name": shown_app(id), "current": chars(text(&app["installed"]), 40),
+            "available": chars(text(&newest["version"]), 40), "chosen_on_updates_page": true}),
+        )
+    })
+    .collect()
+}
 /// Whether Immich's photos and videos live on the drive mounted at `folder` (where setup
 /// put them, "locations").
 fn holds_photos(cfg: &Value, folder: &Path) -> bool {
@@ -3977,7 +4001,11 @@ fn update_alerts(out: &mut Alerts, s: &Value) {
                     text(&u["available"]),
                     text(&u["current"])
                 ),
-                "A major version is not installed automatically, because it can need extra steps. Read MONTHLY-MAINTENANCE.md, \"Major version updates\".",
+                if u["chosen_on_updates_page"] == true {
+                    "A new major version can change how the app works, so it is installed only when you choose it: read What changed on the Updates page, then press Install at the next update night."
+                } else {
+                    "A major version is not installed automatically, because it can need extra steps. Read MONTHLY-MAINTENANCE.md, \"Major version updates\"."
+                },
             );
         }
     }
@@ -4392,6 +4420,10 @@ pub fn run(a: &Args) -> Result<()> {
     } else {
         json!({"apps": []})
     };
+    let held = held_majors(&result["waiting_updates"]);
+    if let Some(rows) = result["updates"].as_array_mut() {
+        rows.extend(held);
+    }
     // New recommended download sources an update found Prowlarr lacking, waiting for
     // "Add them" or "No thanks" (media-connect.py writes the list).
     result["recommended_sources"] =
@@ -6827,6 +6859,26 @@ mod os_tests {
         assert!(text(&shown[0]["title"]).contains("Nextcloud 32 is available"));
         assert_eq!(updates(&cfg, false), json!([]));
         let _ = fs::remove_dir_all(root);
+    }
+    /// A new major version of any other app waits for you, so it is said, as Immich's and
+    /// Nextcloud's are, until you choose a version for that app.
+    #[test]
+    fn a_new_major_version_waiting_for_you_is_alerted() {
+        let row = |version: &str, major: bool, approved: bool, seen: f64| json!({"version": version, "major": major, "approved": approved, "first_seen": seen});
+        let waiting = json!({"apps": [
+            {"app": "sonarr", "installed": "4.0.20.3014-ls9",
+                "waiting": [row("4.0.21.1-ls10", false, false, 1.0), row("5.0.1.1-ls1", true, false, 2.0)]},
+            {"app": "radarr", "installed": "7.0.3", "waiting": [row("8.0.0", true, true, 1.0)]},
+            {"app": "lidarr", "installed": "3.1.6", "waiting": [row("3.1.7", false, false, 1.0)]},
+        ]});
+        let held = held_majors(&waiting);
+        assert_eq!(held.len(), 1, "{held:?}");
+        let shown = alerts(&json!({ "updates": held }));
+        assert_eq!(
+            text(&shown[0]["title"]),
+            "Sonarr 5.0.1.1-ls1 is available (you have 4.0.20.3014-ls9)"
+        );
+        assert!(text(&shown[0]["detail"]).contains("only when you choose it"));
     }
     /// The weekly copy's missing USB drive, said whole on the dashboard: what to do if
     /// the drive was replaced is its last sentence.
