@@ -123,6 +123,7 @@ The last round of bug hunting by reading the code (round 18), what running the r
 - The Rust libraries with published advisories are updated (serde_json, serde, pin-project-lite), and GitHub's checks now run security scans of the code and its libraries on every change.
 - **A Family Nest invite that names this server's own address is refused**, when it is pasted and again before each backup: a nest is always another machine, so whatever answers at this server's own address is not one.
 - **A Family Nest restore no longer brings back a program that runs as its owner, nor a device file**: the set-user-ID and set-group-ID bits come off every file it wrote, and device files are removed, also when the restore stopped part-way.
+- **Setup's restore from a Family Nest puts back only the folders the restore point names**: a restore point that named none restored the whole backup into the system's own places. Restores also refuse a folder path that climbs with `..`, and the folder of the system's scheduled jobs (`/var/spool`) is now one of the system's own folders, never restored into or backed up.
 
 #### Found by the review of the security fixes
 - The project's GitHub workflows no longer leave their access token in the checked-out folder while they build and test.

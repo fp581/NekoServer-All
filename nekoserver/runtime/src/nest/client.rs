@@ -905,14 +905,32 @@ pub fn check(place: &Place) -> Result<()> {
 
 /// Where a restore may write: an absolute folder that is not there yet, or empty, and
 /// not one of the system's own. Restoring never overwrites a file.
-/// One of the system's own folders, or a folder inside one (never restored into).
+/// One of the system's own folders, or a folder inside one (never restored into). A path
+/// that climbs with ".." may lead into any of them, so it counts as one too. /var/spool
+/// holds the system's scheduled jobs (cron's tables).
 pub fn system_folder(path: &Path) -> bool {
-    [
-        "/", "/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/proc", "/root", "/run", "/sbin",
-        "/sys", "/usr", "/var/lib", "/var/log",
-    ]
-    .iter()
-    .any(|system| path == Path::new(system) || (*system != "/" && path.starts_with(system)))
+    path.components()
+        .any(|part| part == std::path::Component::ParentDir)
+        || [
+            "/",
+            "/bin",
+            "/boot",
+            "/dev",
+            "/etc",
+            "/lib",
+            "/lib64",
+            "/proc",
+            "/root",
+            "/run",
+            "/sbin",
+            "/sys",
+            "/usr",
+            "/var/lib",
+            "/var/log",
+            "/var/spool",
+        ]
+        .iter()
+        .any(|system| path == Path::new(system) || (*system != "/" && path.starts_with(system)))
 }
 
 pub fn restore_target(target: &str) -> Result<PathBuf> {
@@ -1155,8 +1173,10 @@ pub fn restore(place: &Place) -> Result<()> {
             .map(str::to_string)
             .collect();
         let restic = restic_for(place, &invite);
-        // No folders named is the whole backup (the dashboard's "everything").
-        let everything = paths.is_empty();
+        // No folders named is the whole backup (the dashboard's "everything"), only ever
+        // into a folder of its own: setup's restore puts back the folders the restore point
+        // names, and one that names none restores nothing.
+        let everything = paths.is_empty() && request["original"] != true;
         let (mut not_here, mut left_out) = (String::new(), Vec::new());
         let filled = read(&unfinished)["filled"].clone();
         let cut_off =
@@ -1764,6 +1784,27 @@ mod tests {
     }
 
     #[test]
+    fn a_restore_point_naming_no_folder_puts_nothing_back_in_place() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, place, _) = paired_place("restore-no-folder");
+        let restic = root.join("no-restic");
+        let script = format!("#!/bin/sh\necho \"$@\" >> {}/args\n", root.display());
+        std::fs::write(&restic, script).unwrap();
+        std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Never the whole backup into "/": a restore point names its folders.
+        let request = json!({"snapshot": "ab12", "paths": [], "original": true});
+        write(&place.client_file("restore-request.json"), &request).unwrap();
+        restore(&place).unwrap();
+        assert!(!root.join("args").exists());
+        let ended = read(&place.client_file("restore.json"));
+        assert!(ended["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Restored into none of its folders."));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_restore_of_everything_runs_restic_once_for_the_whole_backup() {
         use std::os::unix::fs::PermissionsExt;
         let (root, place, _) = paired_place("restore-all");
@@ -2287,7 +2328,13 @@ mod tests {
         assert_eq!(original_places(&paths).unwrap(), (paths.to_vec(), vec![]));
         std::fs::remove_dir_all(&root).unwrap();
         // A backup naming a system folder (only a made-up one could) is never restored.
-        for system in ["/root/.ssh", "/usr/local/sbin", "/etc"] {
+        for system in [
+            "/root/.ssh",
+            "/usr/local/sbin",
+            "/etc",
+            "/var/spool/cron",
+            "/home/a/../../etc",
+        ] {
             assert!(original_places(&[system.to_string()]).is_err(), "{system}");
         }
         // A folder of a drive (or an account) this server does not have, its parent
