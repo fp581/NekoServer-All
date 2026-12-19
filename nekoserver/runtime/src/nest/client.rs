@@ -23,7 +23,7 @@ use super::{read, write, Place};
 use crate::common::{self, Error, Result};
 use serde_json::{json, Value};
 use std::fs::File;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// Said of a nest at this server's own address: a nest is always another machine, so a
@@ -432,6 +432,10 @@ impl<'a> Backup<'a> {
             .iter()
             .map(|p| p.display().to_string())
             .collect::<Vec<_>>());
+        if super::own_address(self.place).as_deref() == Some(self.invite.address.as_str()) {
+            self.status["error_kind"] = json!("this_server");
+            return self.say("failed", AT_THIS_SERVER);
+        }
         let mut present = present;
         loop {
             // Read again before each try, so a speed limit or a folder added or removed
@@ -448,10 +452,6 @@ impl<'a> Backup<'a> {
             self.status["progress"] = Value::Null;
             // restic first waits for the nest (up to 15 minutes when it does not answer);
             // its first progress line says it is looking at the files.
-            if super::own_address(self.place).as_deref() == Some(self.invite.address.as_str()) {
-                self.status["error_kind"] = json!("this_server");
-                return self.say("failed", AT_THIS_SERVER);
-            }
             self.say("scanning", "Connecting to the nest.")?;
             let ended = self.attempt(&present)?;
             match ended.kind {
@@ -903,36 +903,37 @@ pub fn check(place: &Place) -> Result<()> {
     write(&place.client_file("check.json"), &found)
 }
 
-/// Where a restore may write: an absolute folder that is not there yet, or empty, and
-/// not one of the system's own. Restoring never overwrites a file.
 /// One of the system's own folders, or a folder inside one (never restored into). A path
 /// that climbs with ".." may lead into any of them, so it counts as one too. /var/spool
 /// holds the system's scheduled jobs (cron's tables).
 pub fn system_folder(path: &Path) -> bool {
-    path.components()
-        .any(|part| part == std::path::Component::ParentDir)
-        || [
-            "/",
-            "/bin",
-            "/boot",
-            "/dev",
-            "/etc",
-            "/lib",
-            "/lib64",
-            "/proc",
-            "/root",
-            "/run",
-            "/sbin",
-            "/sys",
-            "/usr",
-            "/var/lib",
-            "/var/log",
-            "/var/spool",
-        ]
-        .iter()
-        .any(|system| path == Path::new(system) || (*system != "/" && path.starts_with(system)))
+    if path.components().any(|part| part == Component::ParentDir) {
+        return true;
+    }
+    [
+        "/",
+        "/bin",
+        "/boot",
+        "/dev",
+        "/etc",
+        "/lib",
+        "/lib64",
+        "/proc",
+        "/root",
+        "/run",
+        "/sbin",
+        "/sys",
+        "/usr",
+        "/var/lib",
+        "/var/log",
+        "/var/spool",
+    ]
+    .iter()
+    .any(|system| path == Path::new(system) || (*system != "/" && path.starts_with(system)))
 }
 
+/// Where a restore may write: an absolute folder that is not there yet, or empty, and
+/// not one of the system's own. Restoring never overwrites a file.
 pub fn restore_target(target: &str) -> Result<PathBuf> {
     let path = PathBuf::from(target);
     if !path.is_absolute() {
@@ -1204,6 +1205,11 @@ pub fn restore(place: &Place) -> Result<()> {
             (target, words)
         };
         let restored = json!(paths);
+        // The folders the restore writes into: each folder's own place, or the chosen one.
+        let written: Vec<PathBuf> = match request["original"] == true {
+            true => paths.iter().map(PathBuf::from).collect(),
+            false => vec![target.clone()],
+        };
         let (written_again, kept): (Vec<String>, Vec<String>) =
             paths.into_iter().partition(cut_off);
         let rewrites = !written_again.is_empty();
@@ -1222,16 +1228,6 @@ pub fn restore(place: &Place) -> Result<()> {
             }
         }
         // Also after a restore that stopped: the files it wrote stay.
-        let written: Vec<PathBuf> = match request["original"] == true {
-            true => restored
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(PathBuf::from)
-                .collect(),
-            false => vec![target.clone()],
-        };
         for folder in written {
             plain_files_only(&folder)?;
         }
@@ -1627,7 +1623,11 @@ mod tests {
     fn no_backup_goes_to_a_nest_at_this_server_s_own_address() {
         use std::os::unix::fs::PermissionsExt;
         let (root, place, invite) = paired_place("backup-self");
-        let restic = format!("echo restic 0.18.0\necho \"$@\" >> {}/args", root.display());
+        // A backup that reaches restic ends at once (a refused key), never waiting to retry.
+        let restic = format!(
+            "echo restic 0.18.0\necho \"$@\" >> {}/args\ncase \"$*\" in *backup*) exit 12;; esac",
+            root.display()
+        );
         for (tool, script) in [
             ("no-restic", restic),
             ("no-tailscale", format!("echo {}", invite.address)),
