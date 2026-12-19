@@ -284,7 +284,8 @@ esac
     #[test]
     fn sign_in_is_judged_by_the_status_afterwards() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("neko-fake-docker-{}", std::process::id()));
+        let dir =
+            crate::testkit::temp_dir().join(format!("neko-fake-docker-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("docker"), FAKE_DOCKER).unwrap();
         std::fs::set_permissions(dir.join("docker"), std::fs::Permissions::from_mode(0o755))
