@@ -823,7 +823,6 @@ fn kit_saved(place: &Place, asked: &Value) -> Result<(String, String)> {
         &place.nest,
         asked["passphrase"].as_str().unwrap_or(""),
         &mount,
-        &place.private(),
     );
     if ours {
         let _ = common::command(&["sync"], 60);
@@ -1066,7 +1065,8 @@ mod tests {
 
     #[test]
     fn the_invite_of_a_nest_already_paired_is_not_paired_as_one_more() {
-        let root = std::env::temp_dir().join(format!("neko-pair-twice-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-pair-twice-{}", std::process::id()));
         let first = place(&root);
         std::fs::create_dir_all(first.client()).unwrap();
         let invite = crate::nest::invite::tests::sample().to_text();
