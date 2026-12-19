@@ -301,7 +301,7 @@ esac
                 "backend error: no network",
             ),
         ] {
-            let run = std::process::Command::new(std::env::current_exe().unwrap())
+            let run = std::process::Command::new(crate::testkit::this_test_program())
                 .args([
                     "--exact",
                     "nest::machine::tests::sign_in_with_the_fake_docker",

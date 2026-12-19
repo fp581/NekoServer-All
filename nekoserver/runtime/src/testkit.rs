@@ -11,6 +11,12 @@ pub fn temp_dir() -> PathBuf {
     std::env::temp_dir()
 }
 
+/// The test program itself, for a test that must run one of its tests in a process of its
+/// own (with its own PATH, say).
+pub fn this_test_program() -> PathBuf {
+    std::env::current_exe().expect("the test program's own path")
+}
+
 /// `path` last read and changed `seconds` after 1970 (as a file written long ago), or left
 /// as it is when it cannot be.
 pub fn set_times(path: &Path, seconds: u64) {
