@@ -292,10 +292,14 @@ pub fn slot_requested(place: &Place) -> Result<()> {
         Ok(slot) => {
             json!({"state": "done", "slot": slot, "change": request["change"], "at": super::now()})
         }
-        Err(e) => json!({"state": "failed", "message": e.to_string(), "at": super::now()}),
+        Err(e) => {
+            println!("Family Nest slot: {e}");
+            json!({"state": "failed", "message": e.to_string(), "at": super::now()})
+        }
     };
-    write(&place.host_file("slot-result.json"), &result)?;
-    done.map(|_| ())
+    // A refusal is the job's answer, said in its log and recorded for the page, never a
+    // failed unit.
+    write(&place.host_file("slot-result.json"), &result)
 }
 
 /// The slot `id` from the host's list.
@@ -1083,7 +1087,13 @@ pub fn tick(place: &Place) -> Result<()> {
     if slots(place).is_empty() {
         return Ok(());
     }
-    let _ = mount_all(place, true);
+    // While a part's update is at work or was cut off, the backup service is started only
+    // by the job that checks it or puts its previous image back.
+    let updating = place
+        .folder
+        .parent()
+        .is_some_and(|data| crate::maintenance::parts::changing(data).exists());
+    let _ = mount_all(place, !updating);
     note_address(place);
     let settings = host_settings(place);
     let state = read(&place.host_file("maintenance.json"));
@@ -1128,6 +1138,26 @@ mod tests {
                 "{flags}"
             );
         }
+    }
+
+    #[test]
+    fn a_refused_slot_change_is_recorded_for_the_page_and_the_job_ends_well() {
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-slot-refused-{}", std::process::id()));
+        let place = Place::from_settings(&json!({"data_mount": root.display().to_string(),
+            "mounts": root.join("mounts").display().to_string(), "host": {"enabled": true}}))
+        .unwrap();
+        fs::create_dir_all(place.host_file("")).unwrap();
+        write(
+            &place.host_file("slot-request.json"),
+            &json!({"change": "shrink", "slot": "nest-a"}),
+        )
+        .unwrap();
+        assert!(slot_requested(&place).is_ok());
+        let result = read(&place.host_file("slot-result.json"));
+        assert_eq!(result["state"], "failed");
+        assert_eq!(result["message"], "Unknown change to a slot");
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

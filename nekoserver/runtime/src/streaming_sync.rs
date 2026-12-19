@@ -380,12 +380,17 @@ pub fn run(a: &Args) -> Result<()> {
     unless_job_at_work(result, &data.join("installer/recovery.lock"))
 }
 /// A run that failed while a NekoServer job holds the jobs' lock (`lock`): that job (a
-/// backup, the monthly check) may have Jellyfin stopped, so the run is skipped quietly and
-/// the next one catches up.
+/// backup, the monthly check, an app's restart) may have Jellyfin stopped. A run that
+/// failed because Jellyfin does not answer yet (it starts for a few minutes after a
+/// restart). Either is skipped quietly, and the next run catches up.
 fn unless_job_at_work(result: Result<()>, lock: &Path) -> Result<()> {
     match result {
         Err(e) if crate::assist::held(lock) => {
             println!("Streaming in Jellyfin: skipped while a NekoServer job is at work ({e}); the next run catches up");
+            Ok(())
+        }
+        Err(e) if e.to_string().ends_with(media::STARTING) => {
+            println!("Streaming in Jellyfin: Jellyfin is not answering yet ({e}); trying again at the next run");
             Ok(())
         }
         other => other,
@@ -408,6 +413,18 @@ mod tests {
         drop(held);
         assert!(unless_job_at_work(refused(), &lock).is_err());
         let _ = fs::remove_file(lock);
+    }
+    /// Jellyfin that is still starting after a restart (it takes the connection but does
+    /// not answer in time): skipped, not a failed unit.
+    #[test]
+    fn a_jellyfin_still_starting_is_tried_again_at_the_next_run() {
+        let lock =
+            crate::testkit::temp_dir().join(format!("neko-sync-starting-{}", std::process::id()));
+        let silent = Error::new(&format!(
+            "The app did not answer within 5 seconds {}",
+            media::STARTING
+        ));
+        assert!(unless_job_at_work(Err(silent), &lock).is_ok());
     }
     use std::cell::{Cell, RefCell};
     use std::time::Duration;

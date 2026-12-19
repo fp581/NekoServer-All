@@ -607,6 +607,10 @@ def run(context):
     if not context.apply:
         context.log('Samba setup deferred; run --module samba --apply')
         return
+    # The nightly settings backup stops and starts Samba while it copies Samba's accounts:
+    # Samba is changed and restarted only under the lock that backup holds.
+    from recovery_tools import lock
+
     family = host.current()
     service = family.service('samba')
     settings = context.config.get('networking', {})
@@ -616,7 +620,8 @@ def run(context):
     settings = dict(settings, shares=media_drive_shares(context.config))
     if not anything_to_share(context.config):
         # Folders shared at an earlier run stop being shared, as one taken out of several does.
-        stop_sharing(service, context.log)
+        with lock(context.config, changes_apps=False):
+            stop_sharing(service, context.log)
         context.log(
             'Shared folders: nothing to share (the Media and Photos folders come with the media apps, which are '
             'left out); add a share of your own under "shares" in my-config.json to have one'
@@ -636,16 +641,17 @@ def run(context):
             'status': 'needs_setup',
             'reason': 'Shared folders wait for ' + ', '.join(waiting) + ': finish those steps, then run setup again',
         }
-    write_samba_config(context, (family, service), (settings, mode), (media, user, placed))
-    write_storage_guard(family, service, media, mode, placed)
-    call(['systemctl', 'daemon-reload'])
-    for unused in switch_off_unused(subprocess.run):
-        context.log(
-            f'Shared folders: switched off {unused}, which a standalone Samba server never uses '
-            '(it would also stop the nightly settings backup)'
-        )
-    call(['systemctl', 'enable', '--now', service], timeout=40)
-    call(['systemctl', 'restart', service], timeout=40)
+    with lock(context.config, changes_apps=False):
+        write_samba_config(context, (family, service), (settings, mode), (media, user, placed))
+        write_storage_guard(family, service, media, mode, placed)
+        call(['systemctl', 'daemon-reload'])
+        for unused in switch_off_unused(subprocess.run):
+            context.log(
+                f'Shared folders: switched off {unused}, which a standalone Samba server never uses '
+                '(it would also stop the nightly settings backup)'
+            )
+        call(['systemctl', 'enable', '--now', service], timeout=40)
+        call(['systemctl', 'restart', service], timeout=40)
     if not has_samba_account(user):
         no_password = account_made(context, user)
         if no_password:

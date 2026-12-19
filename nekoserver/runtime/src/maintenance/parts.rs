@@ -21,29 +21,34 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// A part: its service's name in its projects (also its row on the Updates page), the
-/// maker's tag it follows (the image line of its Compose file), and whether its image's
-/// version label is the maker's version. Ollama's names only the Ubuntu it is built on
-/// (24.04), so it is shown by the day it was built, and a new Ubuntu under it is not
-/// taken for a new major version of Ollama that would wait for you.
-pub(super) struct Part {
-    pub(super) name: &'static str,
+/// A part: its service's name in its projects (also its row on the Updates page), what it
+/// is called in what is said (as the page's PART_NAMES), the maker's tag it follows (the
+/// image line of its Compose file), and whether its image's version label is the maker's
+/// version. Ollama's names only the Ubuntu it is built on (24.04), so it is shown by the
+/// day it was built, and a new Ubuntu under it is not taken for a new major version of
+/// Ollama that would wait for you.
+pub(crate) struct Part {
+    pub(crate) name: &'static str,
+    what: &'static str,
     pub(super) image: &'static str,
     labelled: bool,
 }
-pub(super) static PARTS: [Part; 3] = [
+pub(crate) static PARTS: [Part; 3] = [
     Part {
         name: "tailscale",
+        what: "Tailscale (Family Nest's machines)",
         image: "tailscale/tailscale:stable",
         labelled: true,
     },
     Part {
         name: "rest-server",
+        what: "Family Nest's backup service",
         image: "restic/rest-server:latest",
         labelled: true,
     },
     Part {
         name: "ollama",
+        what: "Ollama (Ask Neko)",
         image: "ollama/ollama:latest",
         labelled: false,
     },
@@ -156,9 +161,10 @@ pub(super) fn install(server: &dyn Server, part: &Part, old: &str, new: &str) ->
 
 /// While a part's tag may name an image not checked yet (a download, an update), the
 /// image it ran before: a run cut off there (a power cut) is put back to it by the next
-/// check or update night. An update whose way back failed leaves it too, so the next one
-/// tries the way back again.
-fn changing(data: &Path) -> PathBuf {
+/// job that holds the backups' lock (the resume service at boot, a check, an update or
+/// monthly night), and the nest's tick starts nothing meanwhile. An update whose way back
+/// failed leaves it too, so the next one tries the way back again.
+pub(crate) fn changing(data: &Path) -> PathBuf {
     data.join(crate::updates::FOLDER).join("part-update.json")
 }
 fn mark(data: &Path, part: &Part, old: &str) -> Result<()> {
@@ -186,7 +192,7 @@ fn put_back_cut_off(server: &dyn Server, data: &Path) {
             server.tidy("rest-server");
             println!(
                 "{}: an update cut off part-way was put back to the image it ran before",
-                part.name
+                part.what
             )
         }),
         _ => Ok(()),
@@ -195,6 +201,11 @@ fn put_back_cut_off(server: &dyn Server, data: &Path) {
         Ok(()) => {}
         Err(e) => println!("An update of a part cut off part-way could not be put back yet ({e}); the next check tries again"),
     }
+}
+
+/// `put_back_cut_off` on this server, for the runs that finish what a cut-off one left.
+pub(super) fn put_back(cfg: &Value, data: &Path) {
+    put_back_cut_off(&Docker { cfg, data }, data);
 }
 
 /// The image ID `image` (a tag) names on this PC.
@@ -252,8 +263,8 @@ pub(super) fn look(
     settle: u64,
     said: &mut Vec<String>,
 ) -> Result<Vec<String>> {
+    put_back(cfg, data);
     let server = Docker { cfg, data };
-    put_back_cut_off(&server, data);
     let mut here = vec![];
     for part in &PARTS {
         if running(&server, part).is_empty() {
@@ -294,7 +305,8 @@ pub(super) fn look(
 }
 
 /// The update night of the parts: each one with a version due (settled, or chosen on the
-/// dashboard) is installed by `install`, after the apps.
+/// dashboard) is installed by `install`, after the apps (and after `resume` put back what
+/// a cut-off run left).
 pub(super) fn update(
     cfg: &Value,
     data: &Path,
@@ -303,12 +315,12 @@ pub(super) fn update(
     failed: &mut Vec<String>,
 ) -> Result<()> {
     let server = Docker { cfg, data };
-    put_back_cut_off(&server, data);
     let (pending, approved) = (
         crate::updates::pending(data),
         crate::updates::approved(data),
     );
     let (now, settle) = (common::now(), crate::updates::settle_days(cfg));
+    let said = failed.len();
     for part in &PARTS {
         let Some(found) =
             super::waiting_version(data, &pending, &approved, part.name, now, settle, None)
@@ -316,11 +328,11 @@ pub(super) fn update(
             continue;
         };
         let sig = found["sig"].as_str().unwrap_or("");
-        let name = format!("{} {}", part.name, found["version"].as_str().unwrap_or(""));
+        let name = format!("{} {}", part.what, found["version"].as_str().unwrap_or(""));
         if !super::night(cfg) {
             failed.push(format!(
                 "{}: the night ended first; it is updated on the next update night",
-                part.name
+                part.what
             ));
             continue;
         }
@@ -364,8 +376,7 @@ pub(super) fn update(
                 crate::updates::unchoose(data, part.name, sig)?;
                 undone.set(failed.is_empty() || undone.get());
                 failed.push(format!(
-                    "{name}: {why}; undone, {} runs its previous image again",
-                    part.name
+                    "{name}: {why}; undone, it runs its previous image again"
                 ));
             }
             Outcome::Broken(why, then) => {
@@ -373,6 +384,10 @@ pub(super) fn update(
                 failed.push(format!("{name}: {why}; then its previous image failed its check too ({then}); the next update check puts it back again"));
             }
         }
+    }
+    // Each part's failure in a line of the night's log, as its success is.
+    for failure in &failed[said..] {
+        println!("Update: {failure}");
     }
     Ok(())
 }
@@ -411,8 +426,11 @@ fn machine(project: &Project) -> &'static Machine {
 fn what(project: &Project, service: &str) -> String {
     match service {
         "tailscale" => format!("{}'s Tailscale machine", machine(project).what),
-        "rest-server" => "Family Nest's backup service".into(),
-        _ => "Ollama (Ask Neko)".into(),
+        _ => PARTS
+            .iter()
+            .find(|p| p.name == service)
+            .map_or(service, |p| p.what)
+            .into(),
     }
 }
 impl Server for Docker<'_> {
@@ -424,11 +442,20 @@ impl Server for Docker<'_> {
     fn start(&self, part: &Part, id: &str, projects: &[&Project]) -> Result<()> {
         docker(&["tag", id, part.image])?;
         for project in projects {
+            // Docker's own words are long: they go to the log, and the reason stays short
+            // enough for the report to hold every part's.
             compose(
                 &self.file(project),
                 project.name,
                 &["up", "-d", "--force-recreate"],
-            )?;
+            )
+            .map_err(|e| {
+                println!("{}: Docker said: {e}", project.name);
+                Error::new(&format!(
+                    "Docker could not start {} on it (what Docker said is in this run's log)",
+                    project.name
+                ))
+            })?;
         }
         Ok(())
     }
@@ -898,6 +925,19 @@ mod tests {
         assert_eq!(
             super::super::shown_version(&image("0.15.0"), labelled),
             "0.15.0"
+        );
+    }
+
+    /// What the night says names each part as the Updates page does, never by its image.
+    #[test]
+    fn the_parts_are_named_as_the_updates_page_names_them() {
+        let page = include_str!("../../../dashboard/app.js").replace('\u{2019}', "'");
+        for part in &PARTS {
+            assert!(page.contains(&format!("'{}'", part.what)), "{}", part.what);
+        }
+        assert_eq!(
+            what(&PROJECTS[0], "rest-server"),
+            "Family Nest's backup service"
         );
     }
 

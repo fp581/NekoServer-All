@@ -16,7 +16,7 @@ use std::{
 pub(crate) static JOURNAL: std::sync::LazyLock<&str> =
     std::sync::LazyLock::new(|| crate::common::journal("maintenance"));
 use crate::common::MEDIA_APPS as MEDIA;
-mod parts;
+pub(crate) mod parts;
 fn checked(args: &[&str], seconds: u64) -> Result<String> {
     let (code, output) = common::command(args, seconds)?;
     if code != 0 {
@@ -2446,6 +2446,7 @@ fn resume(cfgpath: &Path, cfg: &Value) -> Result<()> {
 /// `resume`, saying which app a cut-off or failed monthly check left not healthy: its
 /// record is closed all the same (nothing was installed), but the run is no success.
 fn resume_unwell(cfgpath: &Path, cfg: &Value) -> Result<Option<String>> {
+    parts::put_back(cfg, &common::mount_path(string(cfg, "data_mount")?)?);
     if !Path::new(*JOURNAL).exists() {
         return Ok(None);
     }
@@ -6720,10 +6721,12 @@ fn next_night_at(
 fn hourly_retry() -> bool {
     std::env::var_os(RETRY_ENV).is_some_and(|v| v == "1")
 }
-/// No unfinished monthly run: no journal, and the last run's report doesn't still say
-/// "running" (a run cut off before it wrote its journal is marked failed by recovery).
+/// No unfinished monthly run: no journal, no part's update left part-way, and the last
+/// run's report doesn't still say "running" (a run cut off before it wrote its journal is
+/// marked failed by recovery).
 fn nothing_to_finish(data: &Path) -> bool {
     !Path::new(*JOURNAL).exists()
+        && !parts::changing(data).exists()
         && ["maintenance", "updates"].iter().all(|job| {
             load(&data.join(format!("reports/jobs/{job}.json")))
                 .map_or(true, |r| r["status"] != "running")
@@ -6740,7 +6743,9 @@ fn cut_off_reason(phase: Option<&str>, update: bool) -> String {
         (Some("updating"), false) => "while it was starting the apps again",
         (Some("updating"), true) => "while it was installing the updates",
         (Some(_), _) => "part-way",
-        (None, _) => "before it took the snapshot",
+        (None, false) => "before it took the snapshot",
+        // Between two apps, or at a part beside them, which takes no snapshot.
+        (None, true) => "between its updates",
     };
     let kept = if update {
         " (apps it had already updated keep their new versions)"
@@ -6758,6 +6763,18 @@ fn committed() -> bool {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    /// A part's update cut off part-way brings the resume service to work at boot, which
+    /// puts its previous image back before the nest's tick starts anything.
+    #[test]
+    fn a_part_update_cut_off_part_way_is_finished_at_boot() {
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-part-boot-{}", std::process::id()));
+        let marker = parts::changing(&data);
+        fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        fs::write(&marker, r#"{"part": "rest-server"}"#).unwrap();
+        assert!(!nothing_to_finish(&data));
+        let _ = fs::remove_dir_all(&data);
+    }
     /// The update's check reads the folders setup wrote down, never works them out again
     /// (from the drive, then a fixed name).
     #[test]
@@ -9712,7 +9729,8 @@ pub(crate) mod tests {
         assert!(cut_off_reason(Some("snapshot"), true)
             .contains("taking the snapshot, with the apps stopped"));
         assert!(cut_off_reason(Some("backed_up"), false).contains("testing the snapshot"));
-        assert!(cut_off_reason(None, true).contains("before it took the snapshot"));
+        assert!(cut_off_reason(None, false).contains("before it took the snapshot"));
+        assert!(!cut_off_reason(None, true).contains("snapshot"));
         assert!(cut_off_reason(Some("odd"), true).contains("time limit) part-way"));
         assert!(
             cut_off_reason(Some("updating"), true).contains("it is tried again at its next time")
