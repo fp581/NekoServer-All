@@ -910,6 +910,10 @@ fn handle(mut stream: TcpStream, server: &Server, accepted: Instant, first: Vec<
         return;
     }
     let path = req.path.unwrap_or("").split('?').next().unwrap_or("");
+    if let Err(code) = listed(post, path) {
+        reply_error(&mut stream, code, head);
+        return;
+    }
     // The server itself: a loopback address that Tailscale did not forward.
     let forwarded = [
         "x-forwarded-for",
@@ -968,10 +972,6 @@ fn handle(mut stream: TcpStream, server: &Server, accepted: Instant, first: Vec<
         );
         return answered(&mut stream, result, head);
     }
-    if post {
-        reply_error(&mut stream, "E42", false);
-        return;
-    }
     #[cfg(feature = "test-fixtures")]
     if path == "/__fixture_metrics" {
         let mut metrics = json!({"fixture":true});
@@ -1016,6 +1016,120 @@ fn handle(mut stream: TcpStream, server: &Server, accepted: Instant, first: Vec<
     answered(&mut stream, result.map(|b| (200, b)), head)
 }
 
+/// Every operation the page may ask the control service for: POST `/api/control/<name>`,
+/// and the operation's name there. Whether it needs the PIN is decided by the control
+/// service; the test every_route_needs_the_pin_unless_it_is_listed_as_open calls each one.
+const CONTROL_OPS: &[(&str, &str)] = &[
+    ("unlock", "unlock"),
+    ("fan", "fan"),
+    ("light", "light"),
+    ("detect", "detect"),
+    ("detect-cancel", "detect_cancel"),
+    ("fan-group", "fan_group"),
+    ("fan-name", "fan_name"),
+    ("app-restart", "app_restart"),
+    ("update-now", "app_update_now"),
+    ("update-run", "app_update_run"),
+    ("update-check", "app_update_check"),
+    ("upgrade-nekoserver", "app_upgrade_nekoserver"),
+    ("update-sources", "app_recommended_sources"),
+    ("release-channel", "app_release_channel"),
+    ("app-streaming-key", "app_streaming_key"),
+    ("download-vpn", "app_download_vpn"),
+    ("app-add", "app_add"),
+    ("desktop-close", "desktop_close"),
+    ("desktop-force", "desktop_force"),
+    ("ask", "app_ask"),
+    ("assist-check", "app_assist_check"),
+    ("assist-run", "app_assist_run"),
+    ("media-state", "app_media_state"),
+    ("media-change", "app_media_change"),
+    ("media-browse", "app_media_browse"),
+    ("storage-state", "app_storage_state"),
+    ("storage-look", "app_storage_look"),
+    ("drive-use", "app_drive_use"),
+    ("drive-release", "app_drive_release"),
+    ("data-move", "app_data_move"),
+    ("data-move-back", "app_data_move_back"),
+    ("data-delete-old", "app_data_delete_old"),
+    ("mirror-add", "app_mirror_add"),
+    ("data-retry", "app_data_retry"),
+    ("data-give-up", "app_data_give_up"),
+    ("cards-list", "cards_list"),
+    ("cards-enrol", "cards_enrol"),
+    ("cards-write", "cards_write"),
+    ("cards-take-back", "cards_take_back"),
+    ("cards-check", "cards_check"),
+    // The Family Nest page (nest/page.rs).
+    ("nest-state", "nest_state"),
+    ("nest-slot-create", "nest_slot_create"),
+    ("nest-slot-change", "nest_slot_change"),
+    ("nest-invite", "nest_invite"),
+    ("nest-retention", "nest_retention"),
+    ("nest-host-settings", "nest_host_settings"),
+    ("nest-preview", "nest_preview"),
+    ("nest-maintain", "nest_maintain"),
+    ("nest-pair", "nest_pair"),
+    ("nest-settings", "nest_settings"),
+    ("nest-backup", "nest_backup"),
+    ("nest-check", "nest_check"),
+    ("nest-snapshots", "nest_snapshots"),
+    ("nest-restore", "nest_restore"),
+    ("nest-kit-drives", "nest_kit_drives"),
+    ("nest-kit-save", "nest_kit_save"),
+    ("nest-kit-text", "nest_kit_text"),
+    ("nest-machine-sign-in", "nest_machine_sign_in"),
+    ("nest-browse", "nest_browse"),
+    ("nest-forget", "nest_forget"),
+    // The family library (nest/library.rs).
+    ("nest-library", "nest_library"),
+    ("nest-library-sign-in", "nest_library_sign_in"),
+    ("nest-library-add", "nest_library_add"),
+    ("nest-library-change", "nest_library_change"),
+    ("nest-library-remove", "nest_library_remove"),
+    ("nest-library-find", "nest_library_find"),
+    ("nest-library-mark", "nest_library_mark"),
+];
+/// Every other route besides the page's files and the cats (ASSETS, cat_file):
+/// (method, path); a path ending in "/" is followed by an id. HEAD is answered as GET.
+const ROUTES: &[(&str, &str)] = &[
+    ("GET", "/api/status"),
+    ("GET", "/api/live"),
+    ("GET", "/api/processes"),
+    ("GET", "/api/control"),
+    ("GET", "/api/preferences"),
+    ("POST", "/api/preferences"),
+    ("GET", "/api/ask/"),
+];
+/// The development fixture's measurements (test-fixtures builds only, never installed).
+#[cfg(feature = "test-fixtures")]
+const FIXTURE_ROUTES: &[(&str, &str)] = &[("GET", "/__fixture_metrics")];
+#[cfg(not(feature = "test-fixtures"))]
+const FIXTURE_ROUTES: &[(&str, &str)] = &[];
+/// A request for a route in one of the lists above, or else its refusal: nothing outside
+/// them is ever handled, so a new route must be listed, and the route test then calls it
+/// without the PIN.
+fn listed(post: bool, path: &str) -> std::result::Result<(), &'static str> {
+    let method = if post { "POST" } else { "GET" };
+    let route = ROUTES.iter().chain(FIXTURE_ROUTES).any(|&(m, p)| {
+        m == method
+            && (p == path || (p.ends_with('/') && path.len() > p.len() && path.starts_with(p)))
+    });
+    let page = !post && (ASSETS.iter().any(|a| a.0 == path) || cat_file(path).is_some());
+    let op = post
+        && path
+            .strip_prefix("/api/control/")
+            .is_some_and(|name| CONTROL_OPS.iter().any(|o| o.0 == name));
+    let control = path == "/api/control" || path.starts_with("/api/control/");
+    match (route || page || op, post) {
+        (true, _) => Ok(()),
+        (false, true) if control => Err("E40"),
+        (false, false) if control => Err("E42"),
+        (false, true) => Err("E42"),
+        (false, false) => Err("E40"),
+    }
+}
+
 /// `/api/control` (GET: what can be controlled) and `/api/control/<op>` (POST).
 fn control(
     server: &Server,
@@ -1028,75 +1142,11 @@ fn control(
 ) -> std::result::Result<(u16, Vec<u8>), &'static str> {
     let op = match (path, post) {
         ("/api/control", false) => "status",
-        (p, true) => match p.trim_start_matches("/api/control/") {
-            op @ ("unlock" | "fan" | "light" | "detect") => op,
-            "detect-cancel" => "detect_cancel",
-            "fan-group" => "fan_group",
-            "fan-name" => "fan_name",
-            "app-restart" => "app_restart",
-            "update-now" => "app_update_now",
-            "update-run" => "app_update_run",
-            "update-check" => "app_update_check",
-            "upgrade-nekoserver" => "app_upgrade_nekoserver",
-            "update-sources" => "app_recommended_sources",
-            "release-channel" => "app_release_channel",
-            "app-streaming-key" => "app_streaming_key",
-            "download-vpn" => "app_download_vpn",
-            "app-add" => "app_add",
-            "desktop-close" => "desktop_close",
-            "desktop-force" => "desktop_force",
-            "ask" => "app_ask",
-            "assist-check" => "app_assist_check",
-            "assist-run" => "app_assist_run",
-            "media-state" => "app_media_state",
-            "media-change" => "app_media_change",
-            "media-browse" => "app_media_browse",
-            "storage-state" => "app_storage_state",
-            "storage-look" => "app_storage_look",
-            "drive-use" => "app_drive_use",
-            "drive-release" => "app_drive_release",
-            "data-move" => "app_data_move",
-            "data-move-back" => "app_data_move_back",
-            "data-delete-old" => "app_data_delete_old",
-            "mirror-add" => "app_mirror_add",
-            "data-retry" => "app_data_retry",
-            "data-give-up" => "app_data_give_up",
-            "cards-list" => "cards_list",
-            "cards-enrol" => "cards_enrol",
-            "cards-write" => "cards_write",
-            "cards-take-back" => "cards_take_back",
-            "cards-check" => "cards_check",
-            // The Family Nest page (nest/page.rs).
-            "nest-state" => "nest_state",
-            "nest-slot-create" => "nest_slot_create",
-            "nest-slot-change" => "nest_slot_change",
-            "nest-invite" => "nest_invite",
-            "nest-retention" => "nest_retention",
-            "nest-host-settings" => "nest_host_settings",
-            "nest-preview" => "nest_preview",
-            "nest-maintain" => "nest_maintain",
-            "nest-pair" => "nest_pair",
-            "nest-settings" => "nest_settings",
-            "nest-backup" => "nest_backup",
-            "nest-check" => "nest_check",
-            "nest-snapshots" => "nest_snapshots",
-            "nest-restore" => "nest_restore",
-            "nest-kit-drives" => "nest_kit_drives",
-            "nest-kit-save" => "nest_kit_save",
-            "nest-kit-text" => "nest_kit_text",
-            "nest-machine-sign-in" => "nest_machine_sign_in",
-            "nest-browse" => "nest_browse",
-            "nest-forget" => "nest_forget",
-            // The family library (nest/library.rs).
-            "nest-library" => "nest_library",
-            "nest-library-sign-in" => "nest_library_sign_in",
-            "nest-library-add" => "nest_library_add",
-            "nest-library-change" => "nest_library_change",
-            "nest-library-remove" => "nest_library_remove",
-            "nest-library-find" => "nest_library_find",
-            "nest-library-mark" => "nest_library_mark",
-            _ => return Err("E40"),
-        },
+        (p, true) => CONTROL_OPS
+            .iter()
+            .find(|o| p.strip_prefix("/api/control/") == Some(o.0))
+            .map(|o| o.1)
+            .ok_or("E40")?,
         _ => return Err("E42"),
     };
     let body = match body.len() {
@@ -2180,7 +2230,7 @@ pub(crate) mod tests {
         }
         assert!(sent.get("other").is_none());
         // The page's name for it, and no other request carries the file or the login.
-        assert!(include_str!("serve.rs").contains("\"download-vpn\" => \"app_download_vpn\""));
+        assert!(CONTROL_OPS.contains(&("download-vpn", "app_download_vpn")));
         for op in [
             "app_restart",
             "app_streaming_key",
@@ -2221,7 +2271,7 @@ pub(crate) mod tests {
             let other = control_request(op, &body, &who, None);
             assert!(other.get("option").is_none(), "{op}");
         }
-        assert!(include_str!("serve.rs").contains("\"app-add\" => \"app_add\""));
+        assert!(CONTROL_OPS.contains(&("app-add", "app_add")));
         // Every field the control service reads for it is passed on.
         let control = include_str!("control.rs");
         let start = control.find("fn start_add(config").unwrap();
@@ -2497,6 +2547,192 @@ Sec-Fetch-Dest: document
             "GET /api/control HTTP/1.1\r\nHost: {local}\r\n\r\n"
         ));
         assert_eq!(seen(&status)["op"], "status");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The routes anyone may use without the PIN, each with the reason: (method, path,
+    /// why). A path ending in "/" is followed by an id. The page's own files and the cats
+    /// are open too (the same for everyone, and no readings in them).
+    const OPEN: &[(&str, &str, &str)] = &[
+        (
+            "GET",
+            "/api/status",
+            "the readings every tailnet device is shown; no secret in them",
+        ),
+        ("GET", "/api/live", "live temperatures, load and fan speeds"),
+        (
+            "GET",
+            "/api/processes",
+            "the running programs' names, for the Processes page",
+        ),
+        (
+            "GET",
+            "/api/control",
+            "fan and light state, the actions, and whether this browser is unlocked",
+        ),
+        ("GET", "/api/preferences", "the asker's own theme"),
+        ("POST", "/api/preferences", "the asker's own theme"),
+        ("POST", "/api/control/unlock", "the PIN check itself"),
+        (
+            "GET",
+            "/api/ask/",
+            "an Ask Neko answer, only to the session that asked (checked below)",
+        ),
+        (
+            "GET",
+            "/__fixture_metrics",
+            "development fixture builds only, never installed",
+        ),
+    ];
+    /// Open without the PIN on the server itself only, never to another device: the fans
+    /// and the lights (the fans keep their floor and go to full speed when hot whatever is
+    /// chosen). POST /api/control/<name>.
+    const SERVER_ONLY: &[&str] = &[
+        "fan",
+        "fan-group",
+        "fan-name",
+        "detect",
+        "detect-cancel",
+        "light",
+    ];
+    /// The real control service on `socket`, with a PIN chosen.
+    fn real_control(root: &Path, socket: &Path) {
+        use crate::control::{answer_on, pin_record, Fans, Gate, Lighting, Service};
+        let board = crate::fans::tests::Board::new("routes");
+        let controller =
+            crate::fans::Controller::new(crate::fans::discover(&board.hwmon()), Default::default());
+        let config = root.join("control-config");
+        let run_dir = root.join("control-run");
+        fs::create_dir_all(&config).unwrap();
+        fs::create_dir_all(&run_dir).unwrap();
+        let service = Service::new(
+            Fans::new(controller, config.clone(), run_dir),
+            Lighting::new(json!({}), crate::openrgb::tests::nowhere(), config),
+            Gate::new(Some(pin_record("13572468", "salt"))),
+            true,
+        );
+        let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
+        answer_on(listener, service);
+    }
+    /// Every route the server answers (its lists: ROUTES, CONTROL_OPS and the page's files;
+    /// nothing outside them is handled) is asked without an unlock, with a wrong one, from
+    /// the server itself and from a tailnet device as Tailscale Serve passes it on. Each must
+    /// be refused for the PIN (E43), unless OPEN or SERVER_ONLY above says why it is not: a
+    /// new route fails here until someone decides.
+    #[test]
+    fn every_route_needs_the_pin_unless_it_is_listed_as_open() {
+        let _one_ask = crate::assist::tests::SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let root = std::env::temp_dir().join(format!("neko-routes-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let socket = root.join("control.sock");
+        real_control(&root, &socket);
+        let public = "neko.tail1234.ts.net";
+        let port = test_server(root.clone(), &root, socket, Some(public));
+        let mut routes: Vec<(&str, String)> = ROUTES
+            .iter()
+            .chain(FIXTURE_ROUTES)
+            .map(|&(method, path)| (method, path.to_string()))
+            .chain(
+                CONTROL_OPS
+                    .iter()
+                    .map(|o| ("POST", format!("/api/control/{}", o.0))),
+            )
+            .collect();
+        routes.extend(ASSETS.iter().map(|a| ("GET", a.0.to_string())));
+        routes.extend(asset_files().into_iter().filter_map(|file| {
+            let path = format!("/{file}");
+            cat_file(&path).map(|_| ("GET", path))
+        }));
+        let open = |method: &str, path: &str| {
+            OPEN.iter().any(|&(m, p, _)| m == method && p == path)
+                || ASSETS.iter().any(|a| a.0 == path)
+                || cat_file(path).is_some()
+        };
+        let server_only = |path: &str| {
+            path.strip_prefix("/api/control/")
+                .is_some_and(|name| SERVER_ONLY.contains(&name))
+        };
+        // No reason is kept for a route that is gone.
+        for (method, path, _) in OPEN {
+            let fixture = *path == "/__fixture_metrics" && !cfg!(feature = "test-fixtures");
+            assert!(
+                fixture || routes.iter().any(|(m, p)| m == method && p == path),
+                "{method} {path}"
+            );
+        }
+        for name in SERVER_ONLY {
+            assert!(CONTROL_OPS.iter().any(|o| o.0 == *name), "{name}");
+        }
+        let local = format!("127.0.0.1:{port}");
+        let tailnet = format!("{public}:{PUBLIC_PORT}");
+        let wrong = "X-Neko-Token: 0123456789abcdef0123456789abcdef0123456789abcdef\r\n";
+        let forwarded = format!("X-Forwarded-For: 100.64.0.7\r\nX-Forwarded-Host: {tailnet}\r\nTailscale-User-Login: amy@example.com\r\n");
+        let callers = [
+            ("the server itself, no unlock", &local, String::new(), false),
+            (
+                "the server itself, a wrong unlock",
+                &local,
+                wrong.to_string(),
+                false,
+            ),
+            (
+                "a tailnet device, no unlock",
+                &tailnet,
+                forwarded.clone(),
+                true,
+            ),
+            (
+                "a tailnet device, a wrong unlock",
+                &tailnet,
+                format!("{forwarded}{wrong}"),
+                true,
+            ),
+        ];
+        let mut opened = vec![];
+        for (method, route) in &routes {
+            let path = match route.strip_suffix('/') {
+                Some(prefix) => format!("{prefix}/an-id"),
+                None => route.clone(),
+            };
+            for (who, host, headers, remote) in &callers {
+                if open(method, route) || (!remote && server_only(route)) {
+                    continue;
+                }
+                let origin = if *remote { "https" } else { "http" };
+                let body = if *method == "POST" { "{}" } else { "" };
+                let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+                write!(
+                    s,
+                    "{method} {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}://{host}\r\nSec-Fetch-Site: same-origin\r\nContent-Type: application/json\r\n{headers}Content-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+                let mut answer = String::new();
+                let _ = s.read_to_string(&mut answer);
+                if !(answer.starts_with("HTTP/1.1 403") && answer.contains("\"E43\"")) {
+                    let first = answer.lines().next().unwrap_or("no answer");
+                    opened.push(format!("{method} {path} ({who}): {first}"));
+                }
+            }
+        }
+        assert!(
+            opened.is_empty(),
+            "answered without the PIN, and not listed as open:\n{}",
+            opened.join("\n")
+        );
+        // The open Ask Neko answers go to the session that asked alone.
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(
+            s,
+            "GET /api/ask/an-id HTTP/1.1\r\nHost: {tailnet}\r\n{forwarded}{wrong}\r\n"
+        )
+        .unwrap();
+        let mut answer = String::new();
+        let _ = s.read_to_string(&mut answer);
+        assert!(answer.contains("\"E40\""), "{answer}");
         let _ = fs::remove_dir_all(&root);
     }
     /// A request over MAX_BODY sent the way a browser sends it, head and body together (a

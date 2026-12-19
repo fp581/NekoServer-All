@@ -44,6 +44,12 @@ STATIC = {
     'logo.svg': ('../dashboard/logo.svg', 'image/svg+xml'),
 }
 NOT_FOUND = (404, b'Not found', PLAIN)
+# Every route the window answers under its token's address. Anything else is "not found"
+# before it is looked at, so a new route must be listed here, and the route test
+# (test_every_route_needs_the_cookie_unless_it_is_listed_as_open) then asks it without
+# the cookie.
+GET_ROUTES = ('', INDEX, 'api/state', *('static/' + name for name in STATIC))
+POST_ROUTES = ('api/continue', 'api/back', 'api/start', 'api/choose', 'api/login', 'api/test', 'api/answer')
 
 
 def refusal(title, text):
@@ -765,7 +771,8 @@ class Window:
             def log_message(self, *args):  # nothing on the terminal, nothing in a log
                 pass
 
-            def route(self):
+            def route(self, listed):
+                """The route asked for, after the token; None when it is not one of `listed`."""
                 prefix = '/t/' + window.token + '/'
                 port = str(window.server.server_address[1])
                 # Only this PC's own address: a web page elsewhere can't reach it by a
@@ -774,7 +781,8 @@ class Window:
                     return None
                 if not self.path.startswith(prefix):
                     return None
-                return self.path[len(prefix) :].split('?', 1)[0]
+                route = self.path[len(prefix) :].split('?', 1)[0]
+                return route if route in listed else None
 
             def handle_one_request(self):
                 # A window closed in the middle of a reply is not an error to print on
@@ -808,13 +816,13 @@ class Window:
                 self.wfile.write(body)
 
             def do_GET(self):
-                route = self.route()
+                route = self.route(GET_ROUTES)
                 if route is None:
                     return self.reply(NOT_FOUND)
                 self.reply(window.get(route) if self.admitted(route) else self.refusal)
 
             def do_POST(self):
-                route = self.route()
+                route = self.route(POST_ROUTES)
                 if route is None:
                     return self.reply(NOT_FOUND)
                 # A change comes from this window's own page only: the browser sends the

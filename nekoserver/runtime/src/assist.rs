@@ -1544,7 +1544,7 @@ pub fn suggested(answer: &str, offered: &[(String, String)]) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::net::TcpListener;
 
@@ -3015,8 +3015,8 @@ mod tests {
         assert!(why.contains("hung up without answering"), "{why}");
     }
 
-    /// The asks share one slot: these tests take it in turn.
-    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    /// The asks share one slot: these tests take it in turn (and serve.rs's route test).
+    pub(crate) static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn wait_until(mut ended: impl FnMut() -> bool) {
         let start = Instant::now();

@@ -84,7 +84,7 @@ class DashboardFilesTests(unittest.TestCase):
         control = (ROOT / 'runtime/src/control.rs').read_text()
         for prefix in ('app_', 'desktop_', 'cards_'):
             self.assertIn(f'op.starts_with("{prefix}")', control)
-        ops = re.findall(r'"([a-z-]+)" => "(?:app|desktop|cards)_[a-z_]+"', SERVE)
+        ops = re.findall(r'\("([a-z-]+)", "(?:app|desktop|cards)_[a-z_]+"\)', SERVE)
         words = {
             'app': 'apps',
             'desktop': 'apps',
