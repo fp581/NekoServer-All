@@ -428,8 +428,9 @@ Recovery Kit**, pair, then **Restore files**.
   where each slot's own login is needed.
 - The dashboard PIN decides what is backed up and to which nest: any folder outside the
   system's own may be chosen, folders readable by root only included, and a restore writes
-  the files back as root, with the owners and permissions the backup holds. Keep the PIN as
-  private as the server's admin password.
+  the files back as root, with the owners and permissions the backup holds, except that no
+  restored program runs as its owner (its set-user-ID and set-group-ID bits are taken off)
+  and device files are left out. Keep the PIN as private as the server's admin password.
 - The nest's Tailscale machines and the backup service follow their makers' releases
   (`tailscale/tailscale:stable`, `restic/rest-server:latest`) on the weekly update nights,
   after the settle days. Each update is checked before it is kept: the machines must still

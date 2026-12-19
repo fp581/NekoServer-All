@@ -133,19 +133,40 @@ def torznab(key, indexer_id, **query):
     return found
 
 
+def torrentio_asked(key, torrentio, **query):
+    """Torrentio's answer through Prowlarr, or None when Torrentio keeps saying "too many
+    requests" (GitHub's machines share an address that Torrentio limits): asked again
+    after a wait, a few times; that is the outside service's answer, not NekoServer's."""
+    for wait in (60, 120, 240, 0):
+        try:
+            return torznab(key, torrentio['id'], **query)
+        except urllib.error.HTTPError as error:
+            if error.code != 429:
+                raise
+        if wait:
+            print(f'   Torrentio said too many requests; asking again in {wait} seconds', flush=True)
+            time.sleep(wait)
+    print('NOT JUDGED: Torrentio keeps saying too many requests to this machine', flush=True)
+    return None
+
+
 def torrentio_test(key, have):
     section('Torrentio through Prowlarr, asked as P2P Stream asks')
     torrentio = have.get('torrentio')
     check(torrentio is not None, 'Torrentio was added by the sources step')
     if torrentio_silent():
         return
-    films = torznab(key, torrentio['id'], t='movie', imdbid=FILM[2:])
+    films = torrentio_asked(key, torrentio, t='movie', imdbid=FILM[2:])
+    if films is None:
+        return
     print('   e.g.', [f['title'] for f in films[:3]])
     check(
         any(f['magnet'] or f['hash'] for f in films), f'a film by IMDb ID ({FILM}): releases with magnets', len(films)
     )
     show, season, episode = EPISODE
-    episodes = torznab(key, torrentio['id'], t='tvsearch', imdbid=show[2:], season=season, ep=episode)
+    episodes = torrentio_asked(key, torrentio, t='tvsearch', imdbid=show[2:], season=season, ep=episode)
+    if episodes is None:
+        return
     print('   e.g.', [f['title'] for f in episodes[:3]])
     check(any(f['magnet'] or f['hash'] for f in episodes), 'an episode by IMDb ID, season and number, no category')
 

@@ -510,6 +510,9 @@ fn paired_with(place: &Place, text: &str) -> Result<()> {
         ));
     }
     let invite = Invite::from_text(text)?;
+    if super::own_address(place).as_deref() == Some(invite.address.as_str()) {
+        return Err(Error::new(client::AT_THIS_SERVER));
+    }
     let same_slot = client::paired(place).is_some_and(|now| now.same_slot(&invite));
     // Two pairings with one slot would show two copies where there is one.
     if let Some(other) = place
@@ -878,7 +881,23 @@ mod tests {
 
     fn place(root: &Path) -> Place {
         Place::from_settings(&json!({"data_mount": root.display().to_string(), "mounts": root.join("mounts").display().to_string(),
-            "client": {"enabled": true}})).unwrap()
+            "client": {"enabled": true}, "tailscale": root.join("no-tailscale").display().to_string()})).unwrap()
+    }
+
+    #[test]
+    fn an_invite_naming_this_server_itself_is_never_paired() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("neko-pair-self-{}", std::process::id()));
+        let p = place(&root);
+        std::fs::create_dir_all(p.client()).unwrap();
+        let tailscale = root.join("no-tailscale");
+        std::fs::write(&tailscale, "#!/bin/sh\necho 100.101.102.103\n").unwrap();
+        std::fs::set_permissions(&tailscale, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let invite = crate::nest::invite::tests::sample().to_text();
+        let refused = paired_with(&p, &invite).unwrap_err().to_string();
+        assert_eq!(refused, client::AT_THIS_SERVER);
+        assert!(!p.pairing_file().exists());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
