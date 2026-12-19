@@ -113,6 +113,9 @@ fn auth_headers(auth: Option<(&str, &str)>) -> Result<String> {
 }
 /// How long a request may take, whole answer read: the checks ask small questions.
 pub(crate) const QUICK: Duration = Duration::from_secs(5);
+/// How an error ends when the app's port is there but the app does not answer yet, as
+/// while it starts (streaming_sync.rs then waits for its next run).
+pub(crate) const STARTING: &str = "(the app may still be starting)";
 /// The whole answer, read within `wait` of `start`: (its bytes, where its headers end).
 fn read_answer(
     stream: &mut TcpStream,
@@ -127,7 +130,15 @@ fn read_answer(
             .checked_sub(start.elapsed())
             .ok_or_else(|| Error::new("API deadline"))?;
         stream.set_read_timeout(Some(left))?;
-        let count = stream.read(&mut buf)?;
+        // A read that ran out of time is said as that, not as the system's "Resource
+        // temporarily unavailable (os error 11)".
+        let count = stream.read(&mut buf).map_err(|e| match e.kind() {
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => Error::new(&format!(
+                "The app did not answer within {} seconds {STARTING}",
+                wait.as_secs()
+            )),
+            _ => e.into(),
+        })?;
         if count == 0 {
             return Ok((bytes, header_end));
         }
@@ -158,9 +169,9 @@ fn get(app: &str, endpoint: &str, auth: Option<(&str, &str)>) -> Result<Value> {
 fn app_end(tables: &[impl AsRef<Path>], stream: &TcpStream) -> Result<()> {
     let own = common::euid();
     match serve::connection_owner(tables, stream) {
-        Some(serve::UNTRUSTED) => Err(Error::new(
-            "The app's port closed the connection at once (the app may still be starting)",
-        )),
+        Some(serve::UNTRUSTED) => Err(Error::new(&format!(
+            "The app's port closed the connection at once {STARTING}"
+        ))),
         Some(uid) if uid != 0 && uid != own => {
             Err(Error::new("Another account's program holds the app's port"))
         }
@@ -1111,6 +1122,17 @@ mod tests {
     use super::*;
     /// A key goes to Docker's port keeper (root) or into a container, never to another
     /// account's program that holds the app's port.
+    #[test]
+    fn an_app_that_takes_the_connection_but_does_not_answer_yet_is_said_so() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let _held = listener.accept().unwrap();
+        let silent = read_answer(&mut stream, Instant::now(), Duration::from_millis(50))
+            .unwrap_err()
+            .to_string();
+        assert!(silent.ends_with(STARTING), "{silent}");
+        assert!(!silent.contains("os error"), "{silent}");
+    }
     #[test]
     fn an_apps_key_goes_only_to_the_apps_own_end() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
