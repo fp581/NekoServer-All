@@ -681,9 +681,11 @@ fn mount_one(place: &Place, slot: &str) -> Result<()> {
     }
     // Read-only while nothing is mounted on it: the backup service, which runs without
     // the power to override permissions, can then write nothing onto the system disk
-    // while a slot's image is not mounted (its media drive late or away).
+    // while a slot's image is not mounted (its media drive late or away). Only root, the
+    // folder's owner, may look in: the nest's jobs and the backup service's container,
+    // which runs as root; no one else needs the folder.
     fs::create_dir_all(&mount)?;
-    fs::set_permissions(&mount, fs::Permissions::from_mode(0o555))?;
+    fs::set_permissions(&mount, fs::Permissions::from_mode(0o500))?;
     tool(
         &restic::args(&[
             "mount",
@@ -1412,7 +1414,7 @@ mod tests {
         // No image here, so the mount itself fails.
         assert!(mount_one(&place, "nest-ab12").is_err());
         let mode = fs::metadata(&mount).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o555);
+        assert_eq!(mode & 0o777, 0o500);
         let _ = fs::remove_dir_all(&root);
     }
 
