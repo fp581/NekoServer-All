@@ -887,7 +887,8 @@ mod tests {
     #[test]
     fn an_invite_naming_this_server_itself_is_never_paired() {
         use std::os::unix::fs::PermissionsExt;
-        let root = std::env::temp_dir().join(format!("neko-pair-self-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-pair-self-{}", std::process::id()));
         let p = place(&root);
         std::fs::create_dir_all(p.client()).unwrap();
         let tailscale = root.join("no-tailscale");
