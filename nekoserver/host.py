@@ -162,6 +162,11 @@ INTERRUPTED_UPDATE = (
 )
 
 
+def _installing(names):
+    """The start of setup's words about installing these packages: "Installing a, b"."""
+    return 'Installing ' + ', '.join(names)
+
+
 def _reason(result):
     """Why the package manager failed, for the error setup stops with: its cause (with a
     word on the clock when that is what went wrong), and for a package source that was
@@ -638,8 +643,7 @@ class Family:
             self._after_interruption()
             # The time actually waited (a family may allow more than asked).
             raise RuntimeError(
-                'Installing '
-                + ', '.join(missing)
+                _installing(missing)
                 + ' did not finish within '
                 + str(int(exc.timeout or timeout) // 60)
                 + ' minutes; run setup again'
@@ -650,7 +654,7 @@ class Family:
         # Packages can be installed even when the whole command failed: tidy them first.
         self._reconcile()
         if result.returncode:
-            raise RuntimeError('Installing ' + ', '.join(missing) + ' failed: ' + _reason(result))
+            raise RuntimeError(_installing(missing) + ' failed: ' + _reason(result))
 
     def existing_units(self, units):
         """The services that are already there before installing (a Docker someone runs,
@@ -1208,7 +1212,7 @@ class Debian(PackageLock, Family):
             setup_progress.packages(names, names)
             result = self.retrying(lambda: self._install(list(names), timeout))
         if result.returncode:
-            raise RuntimeError('Installing ' + ', '.join(names) + ' failed: ' + _reason(result))
+            raise RuntimeError(_installing(names) + ' failed: ' + _reason(result))
 
     def names(self, wanted):
         return [self.unfolded(name) for name in super().names(wanted)]
@@ -2023,6 +2027,11 @@ def oldest_rust(cargo_toml=None):
     return (int(match[1]), int(match[2])) if match else (0, 0)
 
 
+def rust_older_than(label):
+    """The start of setup's words when this system's Rust is too old for the runtime."""
+    return "This system's Rust is older than " + label
+
+
 def rustc_version(run=subprocess.run):
     """(major, minor) of the rustc on PATH, or None when there is none."""
     try:
@@ -2064,7 +2073,7 @@ def toolchain(family=None, log=print, oldest=None, version=rustc_version, which=
             + '. Update it, or install a newer Rust and run setup again.'
         )
     # Ubuntu keeps the plain rustc at the release's version and newer ones beside it.
-    log('This system\'s Rust is older than ' + label + ': installing rustc-' + label + ' and cargo-' + label)
+    log(rust_older_than(label) + ': installing rustc-' + label + ' and cargo-' + label)
     family.install(['rustc-' + label, 'cargo-' + label])
 
 
@@ -2122,8 +2131,7 @@ def debian_newer_rust(family, oldest, label, log, version=rustc_version):
     others = [name for name in family.removed_by(DEBIAN_NEWER_RUST) if name not in ('rustc', 'cargo')]
     if others:
         raise RuntimeError(
-            'This system\'s Rust is older than '
-            + label
+            rust_older_than(label)
             + ', which building the runtime needs, and switching to Debian\'s newer Rust (rustc-web) would also '
             'remove '
             + ', '.join(others)
@@ -2131,8 +2139,7 @@ def debian_newer_rust(family, oldest, label, log, version=rustc_version):
             'again.'
         )
     log(
-        'This system\'s Rust is older than '
-        + label
+        rust_older_than(label)
         + ': installing rustc-web and cargo-web (Debian\'s newer Rust, the same commands'
         + (', in place of the older rustc and cargo)' if packaged else ')')
     )
