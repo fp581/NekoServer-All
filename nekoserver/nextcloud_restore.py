@@ -487,7 +487,7 @@ def unpacked(backup, stage):
             with tarfile.open(fileobj=counted, mode='r|') as tar:
                 root = os.path.realpath(hidden)
                 members = (by_hand(m, root) for m in tar if ours(m))
-                tar.extractall(hidden, members=members, numeric_owner=True, **filtered)
+                tar.extractall(hidden, members=members, numeric_owner=True, **filtered)  # nosec B202  # every member passes by_hand (paths and links stay inside the folder), and the tar filter where Python has it
         except tarfile.TarError as exc:
             raise RuntimeError(f'its data.tar holds something setup never unpacks ({exc})') from None
         read_rest(counted)
@@ -575,7 +575,7 @@ def role_sql(stage, user, config_php):
     if '$neko$' in password:
         raise RuntimeError('its database password cannot be given to psql as it is')
     text = (
-        f"DO $neko$BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{user}') THEN "
+        f"DO $neko$BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{user}') THEN "  # nosec B608  # the user name is \w only and the password's quotes are doubled; the backup is this server's own
         f"CREATE ROLE \"{user}\" LOGIN PASSWORD '{password}'; END IF; END$neko$;\n"
     )
     with open(stage / 'role.sql', 'x', encoding='utf-8', opener=lambda p, f: os.open(p, f, 0o600)) as out:

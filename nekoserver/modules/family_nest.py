@@ -130,7 +130,7 @@ def numbers(version):
 def download(url, timeout=300):
     import urllib.request
 
-    with urllib.request.urlopen(url, timeout=timeout) as answer:
+    with urllib.request.urlopen(url, timeout=timeout) as answer:  # nosec B310  # restic's fixed GitHub https address from shared.json; the caller checks its SHA-256
         return answer.read()
 
 

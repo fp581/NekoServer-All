@@ -334,7 +334,7 @@ def owner_kept(spot, export, uid, gid):
     try:
         mine.mkdir(mode=0o700)
         os.chown(mine, uid, gid, follow_symlinks=False)
-        os.chmod(mine, 0o2770)
+        os.chmod(mine, 0o2770)  # nosec B103  # the apps' own folder on the NAS: owner and the apps' group only
     except OSError as exc:
         if exc.errno in (errno.EPERM, errno.EACCES, errno.EINVAL):
             raise Refused(squashed(export)) from None

@@ -332,7 +332,7 @@ def arr(client, entry, config, app):
     log (ARR_LET_IN), or None."""
     key_file = safe_path(Path(config['data_mount']) / 'appdata' / app / 'config.xml')
     try:
-        key = ET.parse(key_file).findtext('ApiKey')
+        key = ET.parse(key_file).findtext('ApiKey')  # nosec B314  # the media app's own config.xml on this server; Python's expat loads no external entities and limits entity expansion
     except (OSError, ET.ParseError):
         raise NotRunning('Media manager API key is not ready') from None
     check(isinstance(key, str) and bool(key.strip()))

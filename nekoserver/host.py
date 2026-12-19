@@ -310,7 +310,7 @@ def _fetch(url, timeout=60):
     """A repository signing key (at most 64 KB) from its maker's https address."""
     if not url.startswith('https://'):
         raise RuntimeError('Repository keys are only downloaded over https')
-    with urllib.request.urlopen(url, timeout=timeout) as response:
+    with urllib.request.urlopen(url, timeout=timeout) as response:  # nosec B310  # https only (checked two lines above); a maker's signing-key address fixed in this code
         return response.read(65536)
 
 

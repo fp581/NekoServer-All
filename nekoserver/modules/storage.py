@@ -1596,7 +1596,7 @@ def given_up(text, binds, log, run=subprocess.run):
             run(['chattr', '-i', str(folder)], capture_output=True, text=True, timeout=30, check=False)
             # Its owner and group only: the media step hands an empty folder of root's to the
             # app's user, as it makes new app folders (0o750).
-            os.chmod(folder, 0o750)
+            os.chmod(folder, 0o750)  # nosec B103  # owner and group only; nothing for other accounts
             log(
                 f'{target}: the drive this app was installed on is no longer in the settings, so the app is set up '
                 'on the drive of NekoServer with empty settings. To bring its settings back from a backup, run  '

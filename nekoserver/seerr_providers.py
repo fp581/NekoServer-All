@@ -41,7 +41,7 @@ def wanted_folder(app, folder, standard, verify_only):
 def app_key(root, app):
     path = safe_path(Path(root) / 'appdata' / app / 'config.xml')
     try:
-        key = ET.parse(path).findtext('ApiKey')
+        key = ET.parse(path).findtext('ApiKey')  # nosec B314  # the media app's own config.xml on this server; Python's expat loads no external entities and limits entity expansion
     except (OSError, ET.ParseError):
         raise SetupRequired('Start the media manager and complete its initial authentication setup') from None
     if not key:

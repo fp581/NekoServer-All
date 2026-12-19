@@ -67,7 +67,7 @@ def app_key(app, root):
     if not config.is_file() or config.is_symlink():
         raise RuntimeError(f'{app}: missing configuration at {config}; start its container first')
     try:
-        key = ET.parse(config).findtext('ApiKey')
+        key = ET.parse(config).findtext('ApiKey')  # nosec B314  # the media app's own config.xml on this server; Python's expat loads no external entities and limits entity expansion
     except (ET.ParseError, OSError):
         raise RuntimeError(f'{app}: configuration XML unreadable') from None
     if not key:
