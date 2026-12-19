@@ -1143,6 +1143,30 @@ pub fn restore_problems(stderr: &str) -> Option<String> {
     })
 }
 
+/// Each group of folders restored with its own overwrite rule: the bytes restored, and how
+/// it ended (the first group that failed stops the rest). An empty group is skipped, but
+/// for the whole backup (`everything`), which names no folders and restores them all.
+fn restore_groups(
+    restic: &Restic,
+    invite: &Invite,
+    snapshot: &str,
+    target: &Path,
+    groups: [(Vec<String>, &str); 2],
+    everything: bool,
+) -> (u64, Result<()>) {
+    let mut bytes = 0;
+    for (group, overwrite) in groups {
+        if group.is_empty() && !(everything && overwrite == "never") {
+            continue;
+        }
+        match restore_into(restic, invite, snapshot, target, &group, overwrite) {
+            Ok(last) => bytes += last["bytes_restored"].as_u64().unwrap_or(0),
+            Err(e) => return (bytes, Err(e)),
+        }
+    }
+    (bytes, Ok(()))
+}
+
 /// nekoserver-nest@restore.service: the restore the page asked for (restore-request.json).
 pub fn restore(place: &Place) -> Result<()> {
     let invite = paired_now(place).ok_or_else(|| Error::new("Not paired with a family nest"))?;
@@ -1213,20 +1237,9 @@ pub fn restore(place: &Place) -> Result<()> {
         let (written_again, kept): (Vec<String>, Vec<String>) =
             paths.into_iter().partition(cut_off);
         let rewrites = !written_again.is_empty();
-        let mut bytes = 0;
-        let mut ended = Ok(());
-        for (group, overwrite) in [(kept, "never"), (written_again, "if-changed")] {
-            if group.is_empty() && !(everything && overwrite == "never") {
-                continue;
-            }
-            match restore_into(&restic, &invite, &snapshot, &target, &group, overwrite) {
-                Ok(last) => bytes += last["bytes_restored"].as_u64().unwrap_or(0),
-                Err(e) => {
-                    ended = Err(e);
-                    break;
-                }
-            }
-        }
+        let groups = [(kept, "never"), (written_again, "if-changed")];
+        let (bytes, ended) =
+            restore_groups(&restic, &invite, &snapshot, &target, groups, everything);
         // Also after a restore that stopped: the files it wrote stay.
         for folder in written {
             plain_files_only(&folder)?;
