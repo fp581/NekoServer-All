@@ -385,7 +385,7 @@ def run(ctx):
     subprocess.run(['systemctl', 'daemon-reload'], check=True, capture_output=True, timeout=30)
     subprocess.run(['systemctl', 'enable', MOUNTS], check=True, capture_output=True, timeout=30)
     backups_after_restore(ctx, client, binary)
-    ctx.log(ready_message(host))
+    ctx.log(ready_message(bool(host and address)))
 
 
 def backups_after_restore(ctx, client, binary):
@@ -417,15 +417,16 @@ def restore_question(ctx, binary):
         offer_restore(ctx, binary)
 
 
-def ready_message(host):
-    """The step's last line: the nest is ready, and where new slots are made when it keeps
-    backups: at the nest's own Tailscale machine, which the Family Nest page signs in."""
+def ready_message(keeps):
+    """The step's last line: the nest is ready, and, when it keeps backups (its backup
+    service running), where new slots are made: at the nest's own Tailscale machine, which
+    the Family Nest page signs in."""
     return (
         f'{TITLE}: ready. '
         + (
             'Family members get a slot at the nest\'s own Tailscale machine: the Family Nest page '
             'signs it in once and then shows its address. '
-            if host
+            if keeps
             else ''
         )
         + 'Set it up on the dashboard\'s Family Nest page (it asks for your PIN).'

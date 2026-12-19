@@ -113,12 +113,12 @@ class RestorePointTests(unittest.TestCase):
         """Family Nest's setup step on a paired server whose nest folder is `folder`, with
         the nest's settings in /etc there unless `SETTINGS` names a file that is not."""
         patched.setdefault('SETTINGS', folder / 'client')
+        patched.setdefault('wanted_sides', mock.Mock(return_value=(False, True)))
         with (
             # One patch for the module's own names: Python 3.11 allows only 20 nested blocks.
             mock.patch.multiple(
                 family_nest,
                 nest_enabled=mock.Mock(return_value=True),
-                wanted_sides=mock.Mock(return_value=(False, True)),
                 definitions=mock.Mock(return_value=[]),
                 folders=mock.Mock(return_value=(folder / 'p', folder)),
                 nest_folder=mock.Mock(return_value=folder),
@@ -146,6 +146,22 @@ class RestorePointTests(unittest.TestCase):
             mock.patch.object(family_nest.guided_setup, 'save_settings'),
         ):
             family_nest.run(ctx)
+
+    def test_a_nest_with_no_tailscale_address_offers_no_slot(self):
+        """Tailscale down on a new nest: its backup service is not started, so setup's last
+        line offers no slot."""
+        with tempfile.TemporaryDirectory() as folder:
+            said = []
+            ctx = SimpleNamespace(log=said.append, config={'data_mount': folder}, apply=True)
+            self.setup_run(
+                ctx,
+                Path(folder),
+                wanted_sides=mock.Mock(return_value=(True, False)),
+                tailscale_address=mock.Mock(return_value=(None, None)),
+                address_kept=mock.Mock(return_value=None),
+            )
+            self.assertIn('ready.', said[-1])
+            self.assertNotIn('slot', said[-1])
 
     def paired_folder(self, folder):
         folder = Path(folder)
