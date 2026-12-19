@@ -65,6 +65,15 @@ class KitTests(unittest.TestCase):
         self.assertEqual(family_nest.kit_label(both), "GRAN, kit saved 2026-11-30 (nest: Grandma's house)")
 
 
+class ReadyLineTests(unittest.TestCase):
+    def test_new_slots_are_said_to_be_at_the_nest_machine_not_this_server(self):
+        line = family_nest.ready_message(True)
+        self.assertIn("nest's own Tailscale machine", line)
+        self.assertIn('signs it in once', line)
+        self.assertNotIn('Tailscale address', line)
+        self.assertNotIn('slot', family_nest.ready_message(False))
+
+
 class RestorePointTests(unittest.TestCase):
     def test_a_restore_point_is_named_by_its_time_and_every_folder(self):
         point = {'time': '2026-11-30T02:00:41.1Z', 'paths': ['/a', '/b', '/c', '/d', '/e']}
