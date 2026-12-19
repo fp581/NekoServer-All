@@ -6743,7 +6743,9 @@ fn cut_off_reason(phase: Option<&str>, update: bool) -> String {
         (Some("updating"), false) => "while it was starting the apps again",
         (Some("updating"), true) => "while it was installing the updates",
         (Some(_), _) => "part-way",
-        (None, _) => "before it took the snapshot",
+        (None, false) => "before it took the snapshot",
+        // Between two apps, or at a part beside them, which takes no snapshot.
+        (None, true) => "between its updates",
     };
     let kept = if update {
         " (apps it had already updated keep their new versions)"
@@ -9727,7 +9729,8 @@ pub(crate) mod tests {
         assert!(cut_off_reason(Some("snapshot"), true)
             .contains("taking the snapshot, with the apps stopped"));
         assert!(cut_off_reason(Some("backed_up"), false).contains("testing the snapshot"));
-        assert!(cut_off_reason(None, true).contains("before it took the snapshot"));
+        assert!(cut_off_reason(None, false).contains("before it took the snapshot"));
+        assert!(!cut_off_reason(None, true).contains("snapshot"));
         assert!(cut_off_reason(Some("odd"), true).contains("time limit) part-way"));
         assert!(
             cut_off_reason(Some("updating"), true).contains("it is tried again at its next time")

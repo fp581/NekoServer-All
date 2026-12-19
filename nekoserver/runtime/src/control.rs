@@ -2085,7 +2085,14 @@ fn start_update_job(config: &Path, op: &str, app: &str, sig: &str) -> Value {
         "nekoserver-update-check.service".to_string()
     } else {
         let Some(app) = apps::installed(&cfg).into_iter().find(|a| *a == app) else {
-            return refuse("E42", "That app isn't installed on this server");
+            // A part beside the apps (maintenance/parts.rs) has no Update now.
+            let part = crate::maintenance::parts::PARTS
+                .iter()
+                .any(|p| p.name == app);
+            return refuse("E42", match part {
+                true => "This part is updated only on an update night: choose Install at the next update night on the Updates page",
+                false => "That app isn't installed on this server",
+            });
         };
         let waiting = crate::updates::valid_signature(sig)
             && guarded_ssd(config, &cfg).is_ok_and(|data| {
@@ -2980,6 +2987,22 @@ mod tests {
             went_on["message"], "That app isn't installed on this server",
             "{went_on}"
         );
+    }
+
+    #[test]
+    fn update_now_on_a_part_points_to_the_update_night() {
+        let config = Path::new("/nonexistent/settings.json");
+        let sig = "a".repeat(16);
+        let part = start_update_job(config, "app_update_run", "tailscale", &sig);
+        assert!(
+            part["message"]
+                .as_str()
+                .unwrap()
+                .contains("next update night"),
+            "{part}"
+        );
+        let app = start_update_job(config, "app_update_run", "jellyfin", &sig);
+        assert_eq!(app["message"], "That app isn't installed on this server");
     }
 
     #[test]
