@@ -78,6 +78,15 @@ To remove NekoServer, first preview the choices with `bash uninstall.sh --dry-ru
 - **Never writes onto the wrong drive.** If a drive is missing, the apps that need it stay stopped.
 - **Never says something passed that was not checked.**
 
+## How it is made and checked
+
+NekoServer is written with an AI coding assistant (Anthropic's Claude), directed by its owner, who decides what it does and what is released. That is worth knowing before you trust a server to it, so here is what stands between the code and your files:
+
+- **Every release is run with the real apps before it is published.** GitHub's machines install it from nothing, upgrade to it from three older versions, set up the real apps, make a backup and restore it.
+- **Release 2.0 was also run on test machines** through power cuts, failed updates, unplugged drives and two households backing up to each other, and soaked for days with every schedule sped up.
+- **Its security was reviewed by the project itself**, not by an outside firm: the way an attacker would look at it, with scanners on the code, its libraries and its history every week. [THREAT-MODEL.md](THREAT-MODEL.md) says what that found, what it protects and where its protection stops.
+- **It is young.** It has been tested hard by its makers and used by few people so far. Keep a second copy of anything you cannot lose, as you would with any server.
+
 ## Contributing
 
 Bug reports and ideas are welcome as [issues](https://github.com/fp581/NekoServer-All/issues). [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build and test, and [SECURITY.md](SECURITY.md) how to report a security problem privately. What changed in each release is in the [changelog](CHANGELOG.md).
