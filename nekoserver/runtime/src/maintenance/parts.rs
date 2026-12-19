@@ -89,6 +89,9 @@ pub(super) trait Server {
     fn check(&self, project: &Project, service: &str, before: &Value) -> Result<()>;
     /// What the check left behind is taken away.
     fn tidy(&self, service: &str);
+    /// The nest started as its tick starts it, which it does not while a part's update is
+    /// marked.
+    fn start_nest(&self) -> Result<()>;
 }
 
 /// How an update of a part ended.
@@ -143,13 +146,20 @@ pub(super) fn install(server: &dyn Server, part: &Part, old: &str, new: &str) ->
                 .try_for_each(|((p, s), b)| server.check(p, s, b))
         })
     };
+    // A check names the service that failed; the part's own is named by what is said of
+    // the part, so its name is said once.
+    let own = format!("{}: ", part.what);
+    let why = |e: Error| e.to_string().replacen(&own, "", 1);
     let outcome = match now {
-        Err(e) => Outcome::NotTried(format!("its check does not pass as it runs now ({e})")),
+        Err(e) => Outcome::NotTried(format!(
+            "its check does not pass as it runs now ({})",
+            why(e)
+        )),
         Ok(()) => match tried(new) {
             Ok(()) => Outcome::Kept,
             Err(e) => match tried(old) {
-                Ok(()) => Outcome::Undone(e.to_string()),
-                Err(then) => Outcome::Broken(e.to_string(), then.to_string()),
+                Ok(()) => Outcome::Undone(why(e)),
+                Err(then) => Outcome::Broken(why(e), why(then)),
             },
         },
     };
@@ -178,13 +188,14 @@ fn unmark(data: &Path) -> Result<()> {
     }
 }
 /// A part left part-way by a run that was cut off: its previous image tagged and started
-/// again, and the backup service's check login it may have left removed. Said, never a
-/// reason to stop the check or the night.
+/// again, the backup service's check login it may have left removed, and the nest, which
+/// its tick left alone meanwhile, started. Said, never a reason to stop the check or the
+/// night.
 fn put_back_cut_off(server: &dyn Server, data: &Path) {
-    let left = common::json(&changing(data), 64_000);
-    if left.is_null() {
+    if !changing(data).exists() {
         return;
     }
+    let left = common::json(&changing(data), 64_000);
     let part = PARTS.iter().find(|p| left["part"] == p.name);
     let old = left["old"].as_str().filter(|id| image_id(id));
     let put = match (part, old) {
@@ -198,7 +209,11 @@ fn put_back_cut_off(server: &dyn Server, data: &Path) {
         _ => Ok(()),
     };
     match put.and_then(|()| unmark(data)) {
-        Ok(()) => {}
+        Ok(()) => {
+            if let Err(e) = server.start_nest() {
+                println!("Family Nest could not be started again yet ({e}); its tick tries again within 10 minutes");
+            }
+        }
         Err(e) => println!("An update of a part cut off part-way could not be put back yet ({e}); the next check tries again"),
     }
 }
@@ -496,6 +511,13 @@ impl Server for Docker<'_> {
             }
         }
     }
+    fn start_nest(&self) -> Result<()> {
+        let settings = nest_settings();
+        if settings == json!({}) {
+            return Ok(()); // Family Nest is not set up here.
+        }
+        crate::nest::host::mount_all(&crate::nest::Place::from_settings(&settings)?, true)
+    }
 }
 
 /// A Tailscale machine as its check compares it: connected or not, who it is, and what it
@@ -679,7 +701,7 @@ mod tests {
         fn before(&self, _: &Project, service: &str) -> Result<Value> {
             Ok((self.reading)(service, &self.image.borrow()))
         }
-        fn check(&self, _: &Project, service: &str, before: &Value) -> Result<()> {
+        fn check(&self, project: &Project, service: &str, before: &Value) -> Result<()> {
             let now = (self.reading)(service, &self.image.borrow());
             let verdict = match service {
                 "tailscale" => same_machine(before, &now),
@@ -695,10 +717,14 @@ mod tests {
                         .ok_or_else(|| "the AI assistant stopped answering".to_string())
                 }),
             };
-            verdict.map_err(|e| Error::new(&format!("{service}: {e}")))
+            verdict.map_err(|e| Error::new(&format!("{}: {e}", what(project, service))))
         }
         fn tidy(&self, service: &str) {
             self.log.borrow_mut().push(format!("tidy {service}"));
+        }
+        fn start_nest(&self) -> Result<()> {
+            self.log.borrow_mut().push("start the nest".into());
+            Ok(())
         }
     }
     fn part(name: &str) -> &'static Part {
@@ -781,6 +807,25 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_check_names_the_service_only_when_it_is_not_the_part() {
+        let fake = Fake::new(&["nekoserver-nest"], reading);
+        assert_eq!(
+            install(&fake, part("rest-server"), "old", "new-flags"),
+            Outcome::Undone("it runs without --append-only".into())
+        );
+        // The nest's backup service fails after Tailscale's update: it is named.
+        let fake = Fake::new(&["nekoserver-nest"], |service, image| match service {
+            "rest-server" => reading(service, image.replace("new", "new-open").as_str()),
+            _ => reading(service, image),
+        });
+        let outcome = install(&fake, part("tailscale"), "old", "new");
+        assert!(
+            matches!(&outcome, Outcome::Undone(why) if why.starts_with("Family Nest's backup service: it answered 404")),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
     fn an_ollama_whose_model_no_longer_answers_goes_back() {
         let fake = Fake::new(&["neko-assistant"], reading);
         let outcome = install(&fake, part("ollama"), "old", "new-mute");
@@ -834,13 +879,15 @@ mod tests {
             fake.log(),
             [
                 format!("start {old} nekoserver-library"),
-                "tidy rest-server".into()
+                "tidy rest-server".into(),
+                // The nest, its containers left only made by the cut, is not running.
+                "start the nest".into()
             ]
         );
         assert!(!changing(&data).exists());
         // Nothing left: nothing is done.
         put_back_cut_off(&fake, &data);
-        assert_eq!(fake.log().len(), 2);
+        assert_eq!(fake.log().len(), 3);
         let _ = std::fs::remove_dir_all(&data);
     }
 

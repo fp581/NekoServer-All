@@ -2158,9 +2158,10 @@ fn undone(key: &str, saved: &Value) -> bool {
 fn undone_reason(saved: &Value) -> String {
     let said = text(&saved["reason"]);
     let why = said.split(". ").next().unwrap_or("").trim_end_matches('.');
-    let mut out = "The update was undone: your apps are back on their previous version and work as before. It is tried again next week.".to_string();
+    let mut out = "The update was undone: what it changed is back on its previous version and works as before. It is tried again next week.".to_string();
     if !why.trim().is_empty() {
-        out += &format!(" Why: {}.", capitalised(&whole(why, 200)));
+        // Whole: the report keeps each of the night's failures whole within its 300.
+        out += &format!(" Why: {}.", capitalised(&whole(why, 300)));
     }
     out
 }
@@ -3934,7 +3935,7 @@ fn job_alert(out: &mut Alerts, s: &Value, j: &Value) {
                 format!("{}: the USB drive was not plugged in", text(&j["name"]))
             } else if j["rolled_back"] == true {
                 format!(
-                    "{}: the update was undone, your apps work",
+                    "{}: an update was undone; everything runs as before",
                     text(&j["name"])
                 )
             } else {
@@ -7973,7 +7974,7 @@ mod user_panel_tests {
         ));
         assert_eq!(
             undone_reason(&saved),
-            "The update was undone: your apps are back on their previous version and work as before. It is tried again next week. Why: Failed while starting the updated apps: prowlarr 3.1.0.5799-ls170: prowlarr was not ready after 5 minutes (Missing healthy services)."
+            "The update was undone: what it changed is back on its previous version and works as before. It is tried again next week. Why: Failed while starting the updated apps: prowlarr 3.1.0.5799-ls170: prowlarr was not ready after 5 minutes (Missing healthy services)."
         );
         assert_eq!(job_status(&saved, undone("updates", &saved)), "partial");
         // A reason led by an app's id names the app as the page does.
@@ -7990,7 +7991,7 @@ mod user_panel_tests {
         assert_eq!(shown[0]["level"], "warning");
         assert_eq!(
             shown[0]["title"],
-            "Weekly app updates: the update was undone, your apps work"
+            "Weekly app updates: an update was undone; everything runs as before"
         );
     }
     /// A reason the report cut at 300 characters ends at a whole sentence or word, and the
@@ -8774,7 +8775,7 @@ mod behaviour_pins {
         "critical", "critical", "critical", "warning", "warning", "warning", "critical", "warning",
         "warning", "warning",
     ];
-    const PINNED_WORDS: &str = "e03d2f3a947f049ac70cb5aca04ae09acb33bba52d13013c7c2f08c9ca0426c7";
+    const PINNED_WORDS: &str = "82b2769c4be1fd9fbf01d5db9aae38f7f505f0090394db821c03bbe31e444651";
 }
 /// Tests of the short functions split out of `applications` and `backups`.
 #[cfg(test)]
