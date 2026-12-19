@@ -12,12 +12,13 @@ on:
   release:
     types: [published, edited]
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
   channel:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # to mark the release as a pre-release or not
     steps:
       - name: Mark the release as its tag says
         env:

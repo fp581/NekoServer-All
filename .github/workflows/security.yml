@@ -4,6 +4,7 @@ name: Security scans
 #   - the Rust libraries the runtime is built from, against the RustSec list of known holes
 #   - risky patterns in NekoServer's own Python (bandit) and in all its code (semgrep)
 #   - a key or password committed by mistake, anywhere in the history (gitleaks)
+#   - risky patterns in these GitHub workflows themselves (zizmor, and actionlint with shellcheck)
 # The Python side uses the standard library only, so it has no library list to audit.
 #
 # It runs every Monday and by hand (Actions -> Security scans -> Run workflow, or:
@@ -131,3 +132,36 @@ jobs:
         with:
           name: gitleaks
           path: gitleaks.json
+
+  workflow-patterns:
+    name: Risky patterns in the workflows
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        with:
+          python-version: "3.13"
+      - name: Install zizmor and actionlint (pinned; actionlint checked against its release checksum)
+        run: |
+          python -m pip install --quiet zizmor==1.33.1
+          curl -sSf --retry 5 --retry-all-errors --retry-delay 10 --proto '=https' --proto-redir '=https' -L -o "$RUNNER_TEMP/actionlint.tar.gz" \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+      # zizmor runs offline (no token): the checks that ask GitHub about each action are left out.
+      # A line judged safe carries "zizmor: ignore[<audit>] - <why>".
+      - name: Check the workflows
+        run: |
+          zizmor --version
+          zizmor --offline --format plain .github/workflows > "$RUNNER_TEMP/workflows.txt" 2>&1 || failed=1
+          "$RUNNER_TEMP/actionlint" -version
+          "$RUNNER_TEMP/actionlint" .github/workflows/*.yml >> "$RUNNER_TEMP/workflows.txt" 2>&1 || failed=1
+          cat "$RUNNER_TEMP/workflows.txt"
+          exit "${failed:-0}"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: workflows
+          path: ${{ runner.temp }}/workflows.txt
