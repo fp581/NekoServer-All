@@ -2981,30 +2981,18 @@ enum ImmichNext {
 /// it after the new major), which must not be noted as a "manual major upgrade
 /// required" to that older release.
 fn immich_next(current: &str, release: &Value, wanted: &str) -> Result<ImmichNext> {
-    let version = regex::Regex::new(r"^v([0-9]+)\.([0-9]+)\.([0-9]+)$").unwrap();
-    let parts = |c: &regex::Captures<'_>| -> Result<Vec<u64>> {
-        (1..=3)
-            .map(|i| {
-                c[i].parse()
-                    .map_err(|_| Error::new("Invalid version number"))
-            })
-            .collect()
-    };
-    let before = version
-        .captures(current)
-        .ok_or_else(|| Error::new("Invalid installed Immich version"))?;
+    let before =
+        immich_version(current).ok_or_else(|| Error::new("Invalid installed Immich version"))?;
     let tag = string(release, "tag_name")?;
-    let next = version
-        .captures(tag)
-        .ok_or_else(|| Error::new("Invalid stable Immich release"))?;
+    let next = immich_version(tag).ok_or_else(|| Error::new("Invalid stable Immich release"))?;
     if release["prerelease"] == true || release["draft"] == true {
         return Err(Error::new("Unstable Immich release refused"));
     }
-    if parts(&next)? <= parts(&before)? {
+    if next <= before {
         return Ok(ImmichNext::Nothing);
     }
     // A different major is installed only when you approved exactly this release.
-    if before[1] != next[1] && !immich_major_approved(wanted, tag, &next[1]) {
+    if before[0] != next[0] && !immich_major_approved(wanted, tag, &next[0].to_string()) {
         return Ok(ImmichNext::MajorWaits(tag.to_string()));
     }
     Ok(ImmichNext::Install(tag.to_string()))
@@ -3094,6 +3082,13 @@ fn immich_supported() -> u64 {
         .as_u64()
         .unwrap_or(0)
 }
+/// The numbers of a stable Immich release ("v3.4.3" is [3, 4, 3]); None for anything else.
+fn immich_version(tag: &str) -> Option<Vec<u64>> {
+    let parts = regex::Regex::new(r"^v([0-9]+)\.([0-9]+)\.([0-9]+)$")
+        .unwrap()
+        .captures(tag)?;
+    (1..=3).map(|i| parts[i].parse().ok()).collect()
+}
 /// The major of an Immich release ("v3.4.3") or of an approval ("v3").
 fn immich_major(tag: &str) -> Option<u64> {
     tag.strip_prefix('v')?.split('.').next()?.parse().ok()
@@ -3111,17 +3106,13 @@ fn immich_target(ask: &dyn Fn(&str) -> Result<String>) -> Result<Value> {
         return Ok(latest);
     }
     let refs = ask(&format!("{API}git/matching-refs/tags/v{supported}."))?;
-    let stable = regex::Regex::new(r"^v([0-9]+)\.([0-9]+)\.([0-9]+)$").unwrap();
     serde_json::from_str::<Value>(&refs)?
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|r| r["ref"].as_str()?.strip_prefix("refs/tags/"))
-        .filter_map(|tag| {
-            let c = stable.captures(tag)?;
-            let n: Vec<u64> = (1..=3).map(|i| c[i].parse().ok()).collect::<Option<_>>()?;
-            (n[0] == supported).then(|| (n, tag.to_string()))
-        })
+        .filter_map(|tag| Some((immich_version(tag)?, tag)))
+        .filter(|(version, _)| version[0] == supported)
         .max()
         .map(|(_, tag)| json!({"tag_name": tag}))
         .ok_or_else(|| Error::new(&format!("GitHub named no Immich {supported} release")))
