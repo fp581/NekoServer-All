@@ -399,7 +399,8 @@ mod tests {
     /// the failure stands.
     #[test]
     fn a_run_while_a_job_is_at_work_is_skipped_not_failed() {
-        let lock = std::env::temp_dir().join(format!("neko-sync-lock-{}", std::process::id()));
+        let lock =
+            crate::testkit::temp_dir().join(format!("neko-sync-lock-{}", std::process::id()));
         let refused = || Err(Error::new("Connection refused (os error 111)"));
         assert!(unless_job_at_work(refused(), &lock).is_err());
         let held = common::lock(&lock).unwrap();
@@ -415,7 +416,7 @@ mod tests {
     struct Folder(PathBuf);
     impl Folder {
         fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir()
+            let dir = crate::testkit::temp_dir()
                 .join(format!("neko-streaming-sync-{name}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             for (folder, _) in LIBRARIES {

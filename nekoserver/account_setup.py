@@ -10,7 +10,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml - only for the media app's own config.xml on this server; Python's expat loads no external entities and limits entity expansion
 
 import account_store as store
 from neko_common import SHARED, app_port, local_opener, occ_json, photo_library, safe_path
@@ -332,7 +332,7 @@ def arr(client, entry, config, app):
     log (ARR_LET_IN), or None."""
     key_file = safe_path(Path(config['data_mount']) / 'appdata' / app / 'config.xml')
     try:
-        key = ET.parse(key_file).findtext('ApiKey')
+        key = ET.parse(key_file).findtext('ApiKey')  # nosec B314  # nosemgrep: python.lang.security.use-defused-xml-parse.use-defused-xml-parse - the media app's own config.xml on this server; Python's expat loads no external entities and limits entity expansion
     except (OSError, ET.ParseError):
         raise NotRunning('Media manager API key is not ready') from None
     check(isinstance(key, str) and bool(key.strip()))

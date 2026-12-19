@@ -156,7 +156,7 @@ fn get(app: &str, endpoint: &str, auth: Option<(&str, &str)>) -> Result<Value> {
 /// the app in its container does not listen yet (it is starting): that end is closing,
 /// so it is refused too, and said as what it nearly always is.
 fn app_end(tables: &[impl AsRef<Path>], stream: &TcpStream) -> Result<()> {
-    let own = unsafe { libc::geteuid() };
+    let own = common::euid();
     match serve::connection_owner(tables, stream) {
         Some(serve::UNTRUSTED) => Err(Error::new(
             "The app's port closed the connection at once (the app may still be starting)",
@@ -1116,7 +1116,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let _held = listener.accept().unwrap();
-        let table = std::env::temp_dir().join(format!("neko-app-end-{}", std::process::id()));
+        let table = crate::testkit::temp_dir().join(format!("neko-app-end-{}", std::process::id()));
         let owned_by = |uid: u32| {
             let (app, here) = (stream.peer_addr().unwrap(), stream.local_addr().unwrap());
             let line = serve::tests::table_line(app, here, uid);
@@ -1124,7 +1124,7 @@ mod tests {
             app_end(std::slice::from_ref(&table), &stream).map_err(|e| e.to_string())
         };
         assert!(owned_by(0).is_ok(), "Docker's port keeper runs as root");
-        let other = owned_by(unsafe { libc::geteuid() } + 1).unwrap_err();
+        let other = owned_by(common::euid() + 1).unwrap_err();
         assert!(other.contains("Another account's program"), "{other}");
         // Docker's port keeper closing at once while the app starts is refused as well,
         // and not said as another account's program.
@@ -1221,7 +1221,7 @@ mod tests {
     /// name it (tvCategory, movieCategory, musicCategory), not a field "category".
     #[test]
     fn a_download_client_with_the_apps_own_category_field_counts() {
-        let data = std::env::temp_dir();
+        let data = crate::testkit::temp_dir();
         for (app, field_name, category) in [
             ("sonarr", "tvCategory", "tv"),
             ("radarr", "movieCategory", "movies"),
@@ -1250,7 +1250,8 @@ mod tests {
     /// Prowlarr masks the stored key: a link is judged by its addresses and sync level.
     #[test]
     fn a_prowlarr_link_with_a_masked_key_counts() {
-        let root = std::env::temp_dir().join(format!("neko-prowlarr-link-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-prowlarr-link-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("appdata/sonarr")).unwrap();
         std::fs::write(
@@ -1298,7 +1299,7 @@ mod tests {
                 .unwrap();
         for case in cases.as_array().unwrap() {
             let name = text(&case["name"]);
-            let root = std::env::temp_dir().join(format!(
+            let root = crate::testkit::temp_dir().join(format!(
                 "neko-jfkey-{}-{}",
                 name.replace(' ', "-"),
                 std::process::id()

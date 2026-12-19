@@ -2,7 +2,7 @@
 
 import re
 import time
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml - only for the media app's own config.xml on this server; Python's expat loads no external entities and limits entity expansion
 from pathlib import Path
 from media_libraries import NOT_NEEDED, REQUEST_PROVIDERS, Client, SetupRequired, open_seerr, row
 from neko_common import SHARED, app_port, safe_path
@@ -41,7 +41,7 @@ def wanted_folder(app, folder, standard, verify_only):
 def app_key(root, app):
     path = safe_path(Path(root) / 'appdata' / app / 'config.xml')
     try:
-        key = ET.parse(path).findtext('ApiKey')
+        key = ET.parse(path).findtext('ApiKey')  # nosec B314  # nosemgrep: python.lang.security.use-defused-xml-parse.use-defused-xml-parse - the media app's own config.xml on this server; Python's expat loads no external entities and limits entity expansion
     except (OSError, ET.ParseError):
         raise SetupRequired('Start the media manager and complete its initial authentication setup') from None
     if not key:

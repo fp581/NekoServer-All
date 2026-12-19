@@ -788,7 +788,8 @@ mod tests {
     /// are taken, chosen at run time.
     #[test]
     fn proton_saves_come_from_the_steam_signed_in_to_last() {
-        let root = std::env::temp_dir().join(format!("neko-host-proton-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-host-proton-{}", std::process::id()));
         let row = |id: &str, steam: &str| {
             let path = root.join(steam).join("steamapps/compatdata");
             json!({"id": id, "path": path, "optional": true, "steam": true})
@@ -845,7 +846,8 @@ mod tests {
     }
     #[test]
     fn steam_folders_too_big_for_a_snapshot_are_left_out_not_fatal() {
-        let root = std::env::temp_dir().join(format!("neko-host-steam-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-host-steam-{}", std::process::id()));
         let compatdata = root.join("compatdata");
         fs::create_dir_all(&compatdata).unwrap();
         let etc = root.join("etc");
@@ -873,7 +875,8 @@ mod tests {
     }
     #[test]
     fn the_last_snapshot_with_steam_outlives_the_ones_without() {
-        let root = std::env::temp_dir().join(format!("neko-host-keep-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-host-keep-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let snap = |name: &str, left_out: &[&str]| {
             let dir = root.join(name);
@@ -920,7 +923,8 @@ mod tests {
     /// kept as a link (its parents must still be real folders, and no path may climb).
     #[test]
     fn a_linked_source_is_kept_as_a_link() {
-        let root = std::env::temp_dir().join(format!("neko-host-link-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-host-link-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("etc/default")).unwrap();
         fs::write(
@@ -955,7 +959,8 @@ mod tests {
     }
     #[test]
     fn the_certificate_keys_and_the_pin_hash_are_never_copied() {
-        let root = std::env::temp_dir().join(format!("neko-host-never-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-host-never-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let keys = root.join("gateway/caddy-state/caddy/pki/authorities/local");
         fs::create_dir_all(&keys).unwrap();
@@ -1021,7 +1026,8 @@ mod split_helpers {
             open["application_consistency"],
             "Steam's files left out; managed Samba stopped; other files checked for changes"
         );
-        let root = std::env::temp_dir().join(format!("neko-host-keep2-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-host-keep2-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         // Steam copied: nothing is spared.
@@ -1035,7 +1041,8 @@ mod split_helpers {
     }
     #[test]
     fn a_snapshot_needs_room_for_its_files_and_the_chosen_reserve() {
-        let root = std::env::temp_dir().join(format!("neko-host-room-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-host-room-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         let gib = 1024u64 * 1024 * 1024;
         let files = [
@@ -1071,7 +1078,8 @@ mod split_helpers {
 
     #[test]
     fn the_copy_keeps_each_file_and_link_and_notices_a_change_meanwhile() {
-        let root = std::env::temp_dir().join(format!("neko-host-copy-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-host-copy-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let source = root.join("gateway");
         fs::create_dir_all(source.join("caddy")).unwrap();
@@ -1155,7 +1163,7 @@ mod split_tests {
     }
     #[test]
     fn the_reserve_is_taken_from_one_gib_to_one_tib() {
-        let root = std::env::temp_dir();
+        let root = crate::testkit::temp_dir();
         let reserve = |bytes: u64| json!({"host_backup":{"minimum_free_bytes":bytes}});
         let said = |bytes: u64| {
             room_for(&reserve(bytes), &root, &[])

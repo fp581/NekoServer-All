@@ -439,7 +439,7 @@ mod tests {
             program: PathBuf::from("/bin/echo"),
             repository: repository.to_string(),
             password: String::new(),
-            cache: std::env::temp_dir(),
+            cache: crate::testkit::temp_dir(),
         };
         let said = |r: Restic| {
             r.run(&args(&["prune"]), Duration::from_secs(10))

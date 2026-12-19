@@ -1076,7 +1076,8 @@ mod tests {
             .unwrap();
     }
     fn scratch(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("neko-app-{name}-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-app-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         dir(&root);
         root
@@ -1646,7 +1647,7 @@ mod split_helpers {
 
     #[test]
     fn every_listed_file_and_folder_is_copied_with_its_checksum() {
-        let root = std::env::temp_dir().join(format!("neko-app-copy-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-app-copy-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let data = root.join("ssd");
         fs::create_dir_all(data.join("appdata/jellyfin/empty")).unwrap();

@@ -120,7 +120,7 @@ fn short_note(root: &Path, removed: &[String], keep: u64) -> Result<Option<Strin
 fn private_root(root: &Path) -> Result<()> {
     common::directory(root, 0o700)?;
     let meta = fs::metadata(root)?;
-    if meta.mode() & 0o077 != 0 || meta.uid() != unsafe { libc::geteuid() } {
+    if meta.mode() & 0o077 != 0 || meta.uid() != common::euid() {
         return Err(Error::new("Private Nextcloud backup directory required"));
     }
     Ok(())
@@ -331,7 +331,8 @@ mod tests {
         }
     }
     fn scratch(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("neko-ncn-{name}-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-ncn-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::DirBuilder::new()
             .recursive(true)

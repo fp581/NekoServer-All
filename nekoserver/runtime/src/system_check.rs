@@ -809,7 +809,8 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
 ";
 
     fn scratch(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("neko-syscheck-{name}-{}", std::process::id()));
+        let dir =
+            crate::testkit::temp_dir().join(format!("neko-syscheck-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

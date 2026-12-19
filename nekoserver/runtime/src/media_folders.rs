@@ -597,8 +597,8 @@ mod tests {
         asked: Mutex<Vec<String>>,
     }
     fn folders(name: &str) -> (Folders, Arc<Systemd>, PathBuf) {
-        let folder =
-            std::env::temp_dir().join(format!("neko-media-folders-{name}-{}", std::process::id()));
+        let folder = crate::testkit::temp_dir()
+            .join(format!("neko-media-folders-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
         let systemd = Arc::new(Systemd {
             active: AtomicBool::new(false),
@@ -623,7 +623,7 @@ mod tests {
     #[test]
     fn the_extra_room_timers_run_is_a_change_at_work_too() {
         let folder =
-            std::env::temp_dir().join(format!("neko-media-overflow-{}", std::process::id()));
+            crate::testkit::temp_dir().join(format!("neko-media-overflow-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder).unwrap();
         // systemctl is-active answers one line per unit: the page's, then the timer's.
@@ -879,8 +879,8 @@ mod tests {
 
     #[test]
     fn a_change_at_work_is_not_said_as_stopped_when_systemd_answers_late() {
-        let folder =
-            std::env::temp_dir().join(format!("neko-media-folders-late-{}", std::process::id()));
+        let folder = crate::testkit::temp_dir()
+            .join(format!("neko-media-folders-late-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder).unwrap();
         // common::probe's answer when systemctl did not answer in time.
@@ -983,7 +983,8 @@ mod tests {
 
     #[test]
     fn the_folders_inside_are_names_only_without_links_hidden_or_own_folders() {
-        let top = std::env::temp_dir().join(format!("neko-media-browse-{}", std::process::id()));
+        let top =
+            crate::testkit::temp_dir().join(format!("neko-media-browse-{}", std::process::id()));
         let _ = fs::remove_dir_all(&top);
         // Looked at as if under /mnt: the page may look only there, so the test's own
         // folder stands in through the check that matters here (names_in).

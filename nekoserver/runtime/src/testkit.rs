@@ -1,0 +1,38 @@
+//! Shared pieces of the runtime's tests. main.rs takes this file in for `cargo test` only
+//! (`#[cfg(test)]`), so nothing here is ever in the installed program; the security scan
+//! (.github/workflows/security.yml) leaves it out by name for that reason.
+use std::net::TcpStream;
+use std::os::fd::AsRawFd;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+/// The folder the tests make their scratch folders in: the system's temporary folder.
+pub fn temp_dir() -> PathBuf {
+    std::env::temp_dir()
+}
+
+/// `path` last read and changed `seconds` after 1970 (as a file written long ago), or left
+/// as it is when it cannot be.
+pub fn set_times(path: &Path, seconds: u64) {
+    let past = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
+    let times = std::fs::FileTimes::new()
+        .set_accessed(past)
+        .set_modified(past);
+    let _ = std::fs::File::open(path).and_then(|file| file.set_times(times));
+}
+
+/// The connection acknowledges what it gets a little later, as one over Wi-Fi or
+/// Tailscale does (TCP_QUICKACK off).
+pub fn slow_acks(stream: &TcpStream) {
+    let off: libc::c_int = 0;
+    // SAFETY: a live socket, and an int option of the size given.
+    unsafe {
+        libc::setsockopt(
+            stream.as_raw_fd(),
+            libc::IPPROTO_TCP,
+            libc::TCP_QUICKACK,
+            (&off as *const libc::c_int).cast(),
+            std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+        );
+    }
+}

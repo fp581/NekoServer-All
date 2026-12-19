@@ -77,46 +77,53 @@ pub fn check_passphrase(passphrase: &str) -> Result<()> {
     Ok(())
 }
 
-/// Run OpenSSL on `input` with the passphrase in a root-only file of `scratch` (never on
-/// its command line, which every account can read).
-fn openssl(extra: &[&str], input: &[u8], passphrase: &str, scratch: &Path) -> Result<Vec<u8>> {
-    let pass_file = scratch.join(format!(".kit-pass-{}", std::process::id()));
-    common::atomic(&pass_file, passphrase.as_bytes(), 0o600)?;
-    let pass = format!("file:{}", pass_file.display());
-    let run = (|| -> Result<std::process::Output> {
-        let mut child = Command::new("openssl")
-            .args(OPENSSL)
-            .args(extra)
-            .args(["-pass", &pass])
-            .env("LC_ALL", "C")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|_| Error::new("OpenSSL is not installed on this server"))?;
-        child
-            .stdin
-            .take()
-            .ok_or_else(|| Error::new("OpenSSL could not be started"))?
-            .write_all(input)?;
-        Ok(child.wait_with_output()?)
-    })();
-    let _ = std::fs::remove_file(&pass_file);
-    let out = run?;
+/// Run OpenSSL on `input` with the passphrase as the first line of its standard input
+/// (`-pass stdin`): never on its command line, which every account can read, and never in a
+/// file, where a crash would leave it behind.
+fn openssl(extra: &[&str], input: &[u8], passphrase: &str) -> Result<Vec<u8>> {
+    run_openssl("openssl", extra, input, passphrase)
+}
+
+/// `openssl`, with `program` as the OpenSSL to run (a test gives a stand-in).
+fn run_openssl(program: &str, extra: &[&str], input: &[u8], passphrase: &str) -> Result<Vec<u8>> {
+    // OpenSSL takes the first line as the passphrase; the rest would be read as the kit.
+    if passphrase.contains(['\n', '\r']) {
+        return Err(Error::new("A passphrase cannot have a line break in it"));
+    }
+    let mut child = Command::new(program)
+        .args(OPENSSL)
+        .args(extra)
+        .args(["-pass", "stdin"])
+        .env("LC_ALL", "C")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|_| Error::new("OpenSSL is not installed on this server"))?;
+    let mut to = child
+        .stdin
+        .take()
+        .ok_or_else(|| Error::new("OpenSSL could not be started"))?;
+    let written = to
+        .write_all(passphrase.as_bytes())
+        .and_then(|()| to.write_all(b"\n"))
+        .and_then(|()| to.write_all(input));
+    drop(to);
+    let out = child.wait_with_output()?;
     if !out.status.success() {
         return Err(Error::new("The passphrase is wrong, or the kit is damaged"));
     }
+    written?;
     Ok(out.stdout)
 }
 
 /// The kit's text for `invite`, encrypted with `passphrase`.
-pub fn seal(invite: &Invite, passphrase: &str, scratch: &Path) -> Result<String> {
+pub fn seal(invite: &Invite, passphrase: &str) -> Result<String> {
     check_passphrase(passphrase)?;
     let sealed = openssl(
         &["-e", "-salt", "-a"],
         invite.to_text().as_bytes(),
         passphrase,
-        scratch,
     )?;
     let who = if invite.from.is_empty() {
         invite.host_name.as_str()
@@ -131,7 +138,7 @@ pub fn seal(invite: &Invite, passphrase: &str, scratch: &Path) -> Result<String>
 }
 
 /// The invite in a kit's text, opened with `passphrase`.
-pub fn open(text: &str, passphrase: &str, scratch: &Path) -> Result<Invite> {
+pub fn open(text: &str, passphrase: &str) -> Result<Invite> {
     let mut lines = text.lines();
     if lines.next().map(str::trim) != Some(FIRST_LINE) {
         return Err(Error::new("This is not a NekoServer Recovery Kit"));
@@ -140,25 +147,19 @@ pub fn open(text: &str, passphrase: &str, scratch: &Path) -> Result<Invite> {
         .filter(|l| !l.starts_with("Saved:"))
         .map(|l| format!("{}\n", l.trim()))
         .collect();
-    let plain = openssl(&["-d", "-a"], body.as_bytes(), passphrase, scratch)?;
+    let plain = openssl(&["-d", "-a"], body.as_bytes(), passphrase)?;
     Invite::from_text(&String::from_utf8_lossy(&plain))
 }
 
 /// Write nest `nest`'s kit onto the USB key mounted at `mount`, and read it back to be
 /// sure.
-pub fn save(
-    invite: &Invite,
-    nest: &str,
-    passphrase: &str,
-    mount: &Path,
-    scratch: &Path,
-) -> Result<PathBuf> {
-    let text = seal(invite, passphrase, scratch)?;
+pub fn save(invite: &Invite, nest: &str, passphrase: &str, mount: &Path) -> Result<PathBuf> {
+    let text = seal(invite, passphrase)?;
     let path = mount.join(file_name(nest));
     write_on_stick(&path, text.as_bytes())?;
     let back = String::from_utf8(common::bytes(&path, 65536)?)
         .map_err(|_| Error::new("The kit could not be read back from the USB key"))?;
-    if open(&back, passphrase, scratch)? != *invite {
+    if open(&back, passphrase)? != *invite {
         return Err(Error::new(
             "The kit read back from the USB key is not the one written. Try another USB key",
         ));
@@ -210,8 +211,7 @@ pub fn read_command(args: &crate::Args) -> Result<()> {
     std::io::stdin().read_line(&mut passphrase)?;
     let text = String::from_utf8(common::bytes(&args.path("kit")?, 65536)?)
         .map_err(|_| Error::new("This is not a NekoServer Recovery Kit"))?;
-    let scratch = std::env::temp_dir();
-    let invite = open(&text, passphrase.trim_end_matches(['\n', '\r']), &scratch)?;
+    let invite = open(&text, passphrase.trim_end_matches(['\n', '\r']))?;
     println!("{}", invite.to_text());
     Ok(())
 }
@@ -303,16 +303,49 @@ mod tests {
         if !openssl_here() {
             return;
         }
-        let scratch = std::env::temp_dir();
-        let text = seal(&sample(), "correct horse battery", &scratch).unwrap();
+        let text = seal(&sample(), "correct horse battery").unwrap();
         assert!(text.starts_with(FIRST_LINE));
         assert!(!text.contains(&"k".repeat(40)) && !text.contains("NEST1-"));
-        assert_eq!(
-            open(&text, "correct horse battery", &scratch).unwrap(),
-            sample()
+        assert_eq!(open(&text, "correct horse battery").unwrap(), sample());
+        assert!(open(&text, "wrong horse battery").is_err());
+        assert!(open("hello", "correct horse battery").is_err());
+        assert!(open(&text, "correct horse battery\nmore").is_err());
+    }
+
+    /// The passphrase reaches OpenSSL as the first line of its standard input: not on its
+    /// command line, and not in a file (a crash would leave one behind in /tmp).
+    #[test]
+    fn the_passphrase_goes_to_openssl_through_a_pipe() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::testkit::temp_dir().join(format!("nest-kit-pipe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A stand-in OpenSSL that keeps what it was given and answers "opened".
+        let fake = dir.join("openssl");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{0}/args'\ncat > '{0}/stdin'\nls -A '{1}' > '{0}/temp-listing'\nprintf opened\n",
+            dir.display(),
+            crate::testkit::temp_dir().display()
         );
-        assert!(open(&text, "wrong horse battery", &scratch).is_err());
-        assert!(open("hello", "correct horse battery", &scratch).is_err());
+        std::fs::write(&fake, script).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let passphrase = "correct horse battery";
+        let out = run_openssl(&fake.to_string_lossy(), &["-d"], b"the kit", passphrase).unwrap();
+        assert_eq!(out, b"opened");
+        let args = std::fs::read_to_string(dir.join("args")).unwrap();
+        assert!(args.ends_with("-d\n-pass\nstdin\n"), "{args}");
+        assert!(
+            !args.contains(passphrase) && !args.contains("file:"),
+            "{args}"
+        );
+        let given = std::fs::read(dir.join("stdin")).unwrap();
+        assert_eq!(given, b"correct horse battery\nthe kit");
+        // While OpenSSL ran, no passphrase file was in the temporary folder.
+        let listing = std::fs::read_to_string(dir.join("temp-listing")).unwrap();
+        assert!(
+            !listing.lines().any(|name| name.starts_with(".kit-pass")),
+            "{listing}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -320,14 +353,14 @@ mod tests {
         if !openssl_here() {
             return;
         }
-        let stick = std::env::temp_dir().join(format!("nest-kit-{}", std::process::id()));
+        let stick = crate::testkit::temp_dir().join(format!("nest-kit-{}", std::process::id()));
         std::fs::create_dir_all(&stick).unwrap();
-        let path = save(&sample(), "", "correct horse battery", &stick, &stick).unwrap();
+        let path = save(&sample(), "", "correct horse battery", &stick).unwrap();
         assert_eq!(path, stick.join("nekoserver-recovery.kit"));
         let leftovers: Vec<_> = std::fs::read_dir(&stick).unwrap().flatten().collect();
         assert_eq!(leftovers.len(), 1, "only the kit is left on the stick");
         // The second nest's kit goes beside the first one's, not over it ("-" sorts before ".").
-        let second = save(&sample(), "n2", "correct horse battery", &stick, &stick).unwrap();
+        let second = save(&sample(), "n2", "correct horse battery", &stick).unwrap();
         assert_eq!(kits_on(&stick), [second, path]);
         std::fs::remove_dir_all(&stick).unwrap();
     }

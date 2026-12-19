@@ -796,7 +796,8 @@ mod tests {
 
     #[test]
     fn a_run_cut_off_part_way_is_put_back_to_the_previous_image() {
-        let data = std::env::temp_dir().join(format!("neko-parts-cut-{}", std::process::id()));
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-parts-cut-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         let old = format!("sha256:{}", "a".repeat(64));
         mark(&data, part("tailscale"), &old).unwrap();

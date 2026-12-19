@@ -1814,7 +1814,8 @@ mod tests {
     #[test]
     fn a_member_with_requests_is_removed_and_changed_once_seerr_is_not_set_up_any_more() {
         // Seerr's settings stay on the SSD after it is taken out of the media apps.
-        let data = std::env::temp_dir().join(format!("neko-library-seerr-{}", std::process::id()));
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-library-seerr-{}", std::process::id()));
         std::fs::create_dir_all(data.join("appdata/seerr")).unwrap();
         std::fs::write(
             data.join("appdata/seerr/settings.json"),

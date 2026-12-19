@@ -567,8 +567,8 @@ pub mod tests {
     pub fn fake_server(devices: Vec<Vec<u8>>, delay: Duration) -> (PathBuf, Requests) {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("neko-openrgb-{}-{n}.sock", std::process::id()));
+        let path = crate::testkit::temp_dir()
+            .join(format!("neko-openrgb-{}-{n}.sock", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let seen = fake_server_at(devices, &path, delay);
         (path, seen)
@@ -580,7 +580,7 @@ pub mod tests {
 
     #[test]
     fn openrgb_is_reached_over_its_unix_socket() {
-        let dir = std::env::temp_dir().join(format!("neko-openrgb-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir().join(format!("neko-openrgb-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("openrgb.sock");
