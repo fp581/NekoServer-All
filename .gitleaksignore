@@ -60,3 +60,5 @@ ecf6974312de10f9265ddac4895000d71ebbc8fb:nekoserver-v0.18.0/audit-evidence/sha25
 ecf6974312de10f9265ddac4895000d71ebbc8fb:nekoserver-v0.18.0/tests/https_proxy_fixture.py:generic-api-key:59
 # made-up value in a test
 ecf6974312de10f9265ddac4895000d71ebbc8fb:nekoserver-v0.18.0/tests/test_media_monitor.py:generic-api-key:20
+# A made-up wrong unlock token in the test that asks every route without the PIN (the owner approved this entry on 2026-12-19; the test now builds it from a repeated digit).
+55fbb6378a61ffe09f6ea551a74671278b0412c7:nekoserver/runtime/src/serve.rs:generic-api-key:2671
