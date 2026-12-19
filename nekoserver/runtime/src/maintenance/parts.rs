@@ -89,6 +89,9 @@ pub(super) trait Server {
     fn check(&self, project: &Project, service: &str, before: &Value) -> Result<()>;
     /// What the check left behind is taken away.
     fn tidy(&self, service: &str);
+    /// The nest started as its tick starts it, which it does not while a part's update is
+    /// marked.
+    fn start_nest(&self) -> Result<()>;
 }
 
 /// How an update of a part ended.
@@ -185,13 +188,14 @@ fn unmark(data: &Path) -> Result<()> {
     }
 }
 /// A part left part-way by a run that was cut off: its previous image tagged and started
-/// again, and the backup service's check login it may have left removed. Said, never a
-/// reason to stop the check or the night.
+/// again, the backup service's check login it may have left removed, and the nest, which
+/// its tick left alone meanwhile, started. Said, never a reason to stop the check or the
+/// night.
 fn put_back_cut_off(server: &dyn Server, data: &Path) {
-    let left = common::json(&changing(data), 64_000);
-    if left.is_null() {
+    if !changing(data).exists() {
         return;
     }
+    let left = common::json(&changing(data), 64_000);
     let part = PARTS.iter().find(|p| left["part"] == p.name);
     let old = left["old"].as_str().filter(|id| image_id(id));
     let put = match (part, old) {
@@ -205,7 +209,11 @@ fn put_back_cut_off(server: &dyn Server, data: &Path) {
         _ => Ok(()),
     };
     match put.and_then(|()| unmark(data)) {
-        Ok(()) => {}
+        Ok(()) => {
+            if let Err(e) = server.start_nest() {
+                println!("Family Nest could not be started again yet ({e}); its tick tries again within 10 minutes");
+            }
+        }
         Err(e) => println!("An update of a part cut off part-way could not be put back yet ({e}); the next check tries again"),
     }
 }
@@ -503,6 +511,16 @@ impl Server for Docker<'_> {
             }
         }
     }
+    fn start_nest(&self) -> Result<()> {
+        // No settings: Family Nest is not set up here.
+        let settings = nest_settings();
+        match settings == json!({}) {
+            true => Ok(()),
+            false => {
+                crate::nest::host::mount_all(&crate::nest::Place::from_settings(&settings)?, true)
+            }
+        }
+    }
 }
 
 /// A Tailscale machine as its check compares it: connected or not, who it is, and what it
@@ -707,6 +725,10 @@ mod tests {
         fn tidy(&self, service: &str) {
             self.log.borrow_mut().push(format!("tidy {service}"));
         }
+        fn start_nest(&self) -> Result<()> {
+            self.log.borrow_mut().push("start the nest".into());
+            Ok(())
+        }
     }
     fn part(name: &str) -> &'static Part {
         PARTS.iter().find(|p| p.name == name).unwrap()
@@ -860,13 +882,15 @@ mod tests {
             fake.log(),
             [
                 format!("start {old} nekoserver-library"),
-                "tidy rest-server".into()
+                "tidy rest-server".into(),
+                // The nest, its containers left only made by the cut, is not running.
+                "start the nest".into()
             ]
         );
         assert!(!changing(&data).exists());
         // Nothing left: nothing is done.
         put_back_cut_off(&fake, &data);
-        assert_eq!(fake.log().len(), 2);
+        assert_eq!(fake.log().len(), 3);
         let _ = std::fs::remove_dir_all(&data);
     }
 
