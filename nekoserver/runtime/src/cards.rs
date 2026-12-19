@@ -162,7 +162,8 @@ mod tests {
     use serde_json::json;
 
     fn scratch(name: &str) -> PathBuf {
-        let p = std::env::temp_dir().join(format!("neko-cards-job-{}-{name}", std::process::id()));
+        let p = crate::testkit::temp_dir()
+            .join(format!("neko-cards-job-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(&p).unwrap();
         p

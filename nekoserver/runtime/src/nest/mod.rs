@@ -49,6 +49,14 @@ pub fn fact(key: &str) -> &'static str {
     common::shared("nest", key)
 }
 
+/// This server's own Tailscale IPv4 address, or None when Tailscale does not say it.
+pub fn own_address(place: &Place) -> Option<String> {
+    let tool = place.settings["tailscale"].as_str().unwrap_or("tailscale");
+    let (code, said) = common::probe(&[tool, "ip", "-4"], 20);
+    let address = said.lines().next().unwrap_or("").trim().to_string();
+    (code == 0 && !address.is_empty()).then_some(address)
+}
+
 /// The port of the backup service (shared.json "port").
 pub fn port() -> u16 {
     common::SHARED["nest"]["port"]

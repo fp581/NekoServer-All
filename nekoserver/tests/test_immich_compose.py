@@ -328,6 +328,31 @@ class ImmichReleaseTests(unittest.TestCase):
                 str(said.exception), 'GitHub did not answer with a stable Immich release; run setup again later'
             )
 
+    def test_a_newer_major_than_nekoserver_supports_installs_the_newest_supported_one(self):
+        # Immich 4.0.0 came out with a new folder in its Compose file: a new install
+        # must take the newest Immich 3, never a major NekoServer was not made for.
+        asked, said = [], []
+
+        def github(request, timeout):
+            asked.append(request.full_url.split('/immich/')[1])
+            if request.full_url.endswith('/releases/latest'):
+                return io.BytesIO(json.dumps({'tag_name': 'v4.0.0', 'prerelease': False}).encode())
+            tags = ['v3.3.6', 'v3.4.3', 'v3.4.0-rc.3', 'v3.10.0_1-dev', 'v3.4.10', 'v3.4.2']
+            return io.BytesIO(json.dumps([{'ref': 'refs/tags/' + t} for t in tags]).encode())
+
+        self.assertEqual(photos.IMMICH_MAJOR, 3)
+        self.assertEqual(photos.resolve_immich_version('auto', github, said.append), 'v3.4.10')
+        self.assertEqual(asked, ['releases/latest', 'git/matching-refs/tags/v3.'])
+        self.assertIn('Immich v4.0.0 is out, but NekoServer supports Immich 3 so far: this installs v3.4.10', said[0])
+        # The latest within the supported major: one question only, nothing said.
+        asked.clear()
+        latest = lambda request, timeout: asked.append(1) or io.BytesIO(b'{"tag_name": "v3.4.3"}')
+        self.assertEqual(photos.resolve_immich_version('auto', latest, said.append), 'v3.4.3')
+        self.assertEqual((asked, len(said)), ([1], 1))
+        # A release pinned by hand of a major NekoServer does not support is refused in words.
+        with self.assertRaisesRegex(RuntimeError, 'NekoServer does not support Immich 4 yet'):
+            photos.resolve_immich_version('v4.0.0')
+
 
 class ImmichFoldersAfterANewDriveTests(unittest.TestCase):
     """After a dead HDD with the photos on it, Immich's database (on the SSD) still knows

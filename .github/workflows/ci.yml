@@ -32,6 +32,8 @@ jobs:
         working-directory: ${{ env.RELEASE_DIR }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7
         with:
           python-version: ${{ matrix.python }}
@@ -42,7 +44,7 @@ jobs:
       # server has after install.sh: built here the same way (and skipped where none is).
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
         with:
-          toolchain: "1.85"
+          toolchain: "1.89"
       - name: Build the runtime for this PC
         run: python3 runtime/build.py
       - name: Compile every module
@@ -55,7 +57,7 @@ jobs:
       - name: Layout of the dashboard, the setup window and the shell scripts
         # Prettier (.prettierrc.json) and shfmt, pinned like ruff; `npx prettier@3.3.3 --write <file>`
         # and `shfmt -i 2 -ci -w <file>` put a file right.
-        run: |
+        run: | # zizmor: ignore[adhoc-packages] - prettier at an exact version, install scripts off, CI layout check only
           npm install --prefix "$RUNNER_TEMP/prettier" --no-package-lock --no-audit --no-fund --ignore-scripts prettier@3.3.3
           "$RUNNER_TEMP/prettier/node_modules/.bin/prettier" --check "dashboard/*.{js,css,html}" "setup-gui/*.{js,css,html}"
           # Tried again: GitHub's release downloads sometimes fail for a moment.
@@ -78,6 +80,8 @@ jobs:
         working-directory: ${{ env.RELEASE_DIR }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7
         with:
           python-version: "3.13"
@@ -89,7 +93,7 @@ jobs:
         working-directory: .
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
         with:
-          toolchain: "1.85"
+          toolchain: "1.89"
       - name: Build the runtime for this PC
         run: python3 runtime/build.py
       - name: Playwright and its Chromium, pinned
@@ -133,6 +137,8 @@ jobs:
         working-directory: ${{ env.RELEASE_DIR }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7
         with:
           python-version: "3.13"
@@ -158,6 +164,8 @@ jobs:
       NEKO_BIND: 127.0.0.1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
       - name: docker compose config
         run: for f in compose/*.yaml; do echo "::group::$f"; docker compose -f "$f" config -q; echo "::endgroup::"; done
 
@@ -169,6 +177,8 @@ jobs:
         working-directory: ${{ env.RELEASE_DIR }}/runtime
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
@@ -197,6 +207,8 @@ jobs:
         working-directory: ${{ env.RELEASE_DIR }}/runtime
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
@@ -230,13 +242,15 @@ jobs:
       matrix:
         include:
           - name: oldest Rust, this PC
-            toolchain: "1.85"
+            toolchain: "1.89"
             targets: ""
           - name: static release
             toolchain: "1.99.1"
             targets: x86_64-unknown-linux-musl
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
         with:
           toolchain: ${{ matrix.toolchain }}
@@ -246,12 +260,14 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
       - name: Build (writes bin/ and build.json)
         working-directory: ${{ env.RELEASE_DIR }}/runtime
+        env:
+          TARGETS: ${{ matrix.targets }}
         run: |
           python3 build.py
           python3 -c "import json; m = json.load(open('build.json')); print('target', m['target'], 'static', m['static'], 'version', m['version'])"
           # The static job must really be static: build.py falls back to this PC's own build
           # when something it needs (the musl C compiler, say) is missing.
-          if [ -n "${{ matrix.targets }}" ]; then python3 -c "import json, sys; sys.exit(0 if json.load(open('build.json'))['static'] else 'not a static build')"; fi
+          if [ -n "$TARGETS" ]; then python3 -c "import json, sys; sys.exit(0 if json.load(open('build.json'))['static'] else 'not a static build')"; fi
           ./bin/nekoserver-runtime --version
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f  # v6
         if: matrix.targets != ''

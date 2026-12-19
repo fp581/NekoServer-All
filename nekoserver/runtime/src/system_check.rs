@@ -17,6 +17,7 @@ use regex::Regex;
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
+    os::unix::fs::MetadataExt,
     path::Path,
     sync::LazyLock,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -410,15 +411,16 @@ fn mark_security(family: &str, found: &mut [Value], call: Call) -> Option<String
 }
 
 /// A system's own restart check: the command, its exit codes for "a restart is needed"
-/// and "it is not", whether a "needed" must come with its verdict printed, and the
-/// package it comes with when that is not the package manager's own. Any other answer
-/// (the tool missing, an error) is no answer, never "not needed".
+/// and "it is not", whether a "needed" must come with its verdict printed, and, when it
+/// is not the package manager's own, the exit code the package manager gives without it
+/// and the package it comes with. Any other answer (the tool missing, an error) is no
+/// answer, never "not needed".
 struct RestartCheck {
     argv: &'static [&'static str],
     yes: i32,
     no: i32,
     printed: bool,
-    package: Option<&'static str>,
+    package: Option<(i32, &'static str)>,
 }
 
 impl RestartCheck {
@@ -436,7 +438,8 @@ impl RestartCheck {
 /// The restart check by family. `dnf needs-restarting` comes with dnf5-plugins on Fedora
 /// 41 and newer (dnf5) and with dnf-plugins-core on RHEL (dnf4). Without it dnf5 exits
 /// with 2 and dnf4 with 1, each saying so on its error output only: so a 1 means "needed"
-/// only with the verdict printed.
+/// only with the verdict printed. dnf5 also exits with 1 when it cannot answer (no
+/// network yet, a broken repository), which says nothing of the plugin.
 fn restart_check(family: &str) -> Option<RestartCheck> {
     match family {
         "fedora" | "rhel" | "centos" => Some(RestartCheck {
@@ -445,9 +448,9 @@ fn restart_check(family: &str) -> Option<RestartCheck> {
             no: 0,
             printed: true,
             package: Some(if family == "fedora" {
-                "dnf5-plugins"
+                (2, "dnf5-plugins")
             } else {
-                "dnf-plugins-core"
+                (1, "dnf-plugins-core")
             }),
         }),
         "suse" => Some(RestartCheck {
@@ -477,7 +480,8 @@ fn asked_restart(check: &RestartCheck, call: Call) -> std::result::Result<bool, 
     } else {
         let from = check
             .package
-            .map(|package| format!(": it comes with {package}"))
+            .filter(|(without, _)| *without == code)
+            .map(|(_, package)| format!(": it comes with {package}"))
             .unwrap_or_default();
         Err(format!(
             "{} did not answer (exit code {code}){from}",
@@ -507,7 +511,10 @@ struct Kernels<'a> {
 /// check of its own, and on Fedora and RHEL when dnf's check gives no answer: both keep
 /// the running kernel's modules when a newer kernel is installed. A newer kernel set up
 /// before the computer last started is one the boot loader does not start (an older
-/// kernel is kept as the default, say), so a restart would not start it either.
+/// kernel is kept as the default, say), so a restart would not start it either. When it
+/// was set up is the status-change time of its modules.order: the package tool writes
+/// that file once, and neither depmod nor a DKMS rebuild (NVIDIA, ZFS) touches it, as
+/// they do the folder.
 fn restart_needed(family: &str, call: Call, kernels: &Kernels) -> (&'static str, Vec<String>) {
     let (mut needed, mut unknown, mut partly) = (Vec::new(), Vec::new(), Vec::new());
     let check = restart_check(family);
@@ -535,9 +542,13 @@ fn restart_needed(family: &str, call: Call, kernels: &Kernels) -> (&'static str,
             .collect();
         kernels_answer = true;
         let waiting = |newer: &String| {
-            std::fs::metadata(kernels.modules.join(newer))
-                .and_then(|folder| folder.modified())
-                .map_or(true, |set_up| set_up > kernels.booted)
+            std::fs::metadata(kernels.modules.join(newer).join("modules.order")).map_or(
+                true,
+                |order| {
+                    let set_up = Duration::new(order.ctime() as u64, order.ctime_nsec() as u32);
+                    UNIX_EPOCH + set_up > kernels.booted
+                },
+            )
         };
         if let Some(newer) = newer_kernel(running, &installed).filter(waiting) {
             needed.push(format!(
@@ -737,10 +748,9 @@ pub(crate) fn restart_required(family: &str) -> bool {
     restart_needed(family, &call, &this_pc(&running)).0 == REQUIRED
 }
 
-/// A package an install upgraded, as apt ("Setting up libc6:amd64 (...)") or pacman
-/// ("upgrading glibc...") says it, whose update needs a restart (REBOOT): Debian and Arch
-/// have no check of their own that sees a new glibc or systemd.
-pub(crate) fn restart_package(said: &str) -> Option<&str> {
+/// The packages an install set up or upgraded, as apt ("Setting up libc6:amd64 (...)") or
+/// pacman ("upgrading glibc...") says them.
+pub(crate) fn upgraded(said: &str) -> impl Iterator<Item = &str> {
     said.lines()
         .filter_map(|line| {
             let (_, rest) = line
@@ -749,7 +759,11 @@ pub(crate) fn restart_package(said: &str) -> Option<&str> {
             rest.split([' ', ':']).next()
         })
         .map(|name| name.trim_end_matches('.'))
-        .find(|name| REBOOT.is_match(name))
+}
+/// One of them whose update needs a restart (REBOOT): Debian and Arch have no check of
+/// their own that sees a new glibc or systemd.
+pub(crate) fn restart_package(said: &str) -> Option<&str> {
+    upgraded(said).find(|name| REBOOT.is_match(name))
 }
 
 /// `system-check --config <maintenance settings>`: the System tab's daily look.
@@ -795,7 +809,8 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
 ";
 
     fn scratch(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("neko-syscheck-{name}-{}", std::process::id()));
+        let dir =
+            crate::testkit::temp_dir().join(format!("neko-syscheck-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -1088,6 +1103,7 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
         let apt =
             "Setting up docker.io (26.1.5) ...\nSetting up libc6:amd64 (2.36-9+deb12u9) ...\n";
         assert_eq!(restart_package(apt), Some("libc6"));
+        assert_eq!(upgraded(apt).collect::<Vec<_>>(), ["docker.io", "libc6"]);
         assert_eq!(restart_package("(2/3) upgrading glibc...\n"), Some("glibc"));
         assert_eq!(
             restart_package("Setting up systemd-dev (252.33-1) ...\n"),
@@ -1163,10 +1179,16 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
         // A newer kernel set up before the computer last started is one the boot loader
         // does not start (an older kernel kept as the default), so a restart would not
         // start it either.
+        let set_up = modules.join("6.1.0-26-amd64");
+        std::fs::write(set_up.join("modules.order"), "").unwrap();
+        std::thread::sleep(Duration::from_millis(20));
         let started_since = Kernels {
-            booted: SystemTime::now() + Duration::from_secs(60),
+            booted: SystemTime::now(),
             ..at("6.1.0-25-amd64")
         };
+        // A DKMS rebuild after that start runs depmod there, which changes the folder.
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(set_up.join("modules.dep"), "").unwrap();
         assert_eq!(
             restart_needed("debian", &quiet, &started_since),
             (NOT_REQUIRED, vec![])
@@ -1334,6 +1356,12 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
         assert_eq!(state, NOT_REQUIRED);
         assert!(
             why[1].ends_with("it comes with dnf-plugins-core"),
+            "{why:?}"
+        );
+        // dnf5 that cannot answer yet (no network after a start) has its plugin: no hint.
+        let (_, why) = restart_needed("fedora", &answer(1, ""), &at("6.17.8-300.fc45.x86_64"));
+        assert_eq!(
+            why[1], "dnf needs-restarting did not answer (exit code 1)",
             "{why:?}"
         );
         let _ = std::fs::remove_dir_all(dir);

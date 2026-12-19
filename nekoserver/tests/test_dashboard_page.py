@@ -105,6 +105,31 @@ class DashboardPageTests(unittest.TestCase):
             ],
         )
         self.assertIn('an update, an upgrade) need your PIN', (ROOT / 'dashboard/app.js').read_text())
+        # A new major version never installs by itself: the newest one of the same major does.
+        major = {**old, 'version': '11.0.0', 'first_seen': now - 8 * day, 'major': True}
+        [said] = page(('waitingWhen', {'waiting': [major, old], 'now': now}))
+        self.assertEqual(
+            said,
+            [
+                'a new major version: installed only when you choose it (read What changed first)',
+                'has waited long enough: installs at the next update night',
+            ],
+        )
+
+    def test_a_part_beside_the_apps_has_no_snapshot_and_no_update_now(self):
+        # Tailscale, rest-server and Ollama are checked and put back to their previous
+        # image (maintenance/parts.rs): no snapshot is taken, and Update now is not offered.
+        waiting = {'version': '1.106.6', 'sig': 'ab12cd34ef56ab78', 'first_seen': 1, 'installs_from': 2}
+        part, app = page(
+            ('updateCard', {'app': 'tailscale', 'installed': '1.104.7', 'waiting': [waiting], 'history': {}}),
+            ('updateCard', {'app': 'jellyfin', 'installed': '10.11.2', 'waiting': [waiting], 'history': {}}),
+        )
+        self.assertIn('Tailscale (Family Nest’s machines)', part)
+        self.assertIn('Install at the next update night', part)
+        self.assertNotIn('Update now', part)
+        self.assertNotIn('snapshot', part)
+        self.assertIn('Update now', app)
+        self.assertIn('Last snapshot', app)
 
     def test_the_temperatures_badge_counts_the_temperatures_shown(self):
         # The count above the temperatures counts temperatures only (not fans or voltages),
@@ -1102,7 +1127,8 @@ class CatCompanionTests(unittest.TestCase):
             }
 
         choice = {'label': 'Also find and download new ones', 'default': True}
-        installed, addable, busy, not_here, terminal, card, vpn_on, needs_you, unfinished, nest = page(
+        short = {'alerts': [{'id': 'memory-pressure', 'title': 'Available RAM is low'}]}
+        installed, addable, busy, not_here, terminal, card, vpn_on, needs_you, unfinished, nest, starved, done = page(
             ('addCard', [item('installed', choice=choice), {}, False]),
             ('addCard', [item('addable', choice=choice), {}, False]),
             ('addCard', [item('addable'), {}, True]),
@@ -1120,6 +1146,8 @@ class CatCompanionTests(unittest.TestCase):
             ('addCard', [item('needs_you', reason='Sign in to Steam on the TV'), {}, False]),
             ('addCard', [item('unfinished', reason='restic did not install'), {}, False]),
             ('addCard', [item('addable', id='family_nest'), {'tailscale': {'state': 'NeedsLogin'}}, False]),
+            ('addCard', [item('addable'), short, False]),
+            ('addCard', [item('installed'), short, False]),
         )
         self.assertEqual((installed['label'], installed['action'], installed['choice']), ('Installed', None, None))
         self.assertNotIn('Needs: Room on the apps drive for your music.', installed['lines'])
@@ -1143,6 +1171,10 @@ class CatCompanionTests(unittest.TestCase):
         self.assertEqual(unfinished['action']['label'], 'Try again')
         self.assertTrue(any('sudo tailscale up' in line for line in nest['lines']))
         self.assertEqual(nest['links'][0]['url'], 'https://login.tailscale.com/admin/machines')
+        # A server already short of memory is told so before an add, not after it stalled.
+        short_said = [line for line in starved['lines'] if 'short of memory' in line]
+        self.assertEqual(len(short_said), 1, starved['lines'])
+        self.assertFalse(any('short of memory' in line for line in addable['lines'] + done['lines']))
 
     def test_back_up_now_on_a_second_nest_is_sent_while_the_first_is_on_its_way(self):
         # A second press on the same nest is still dropped (one request at a time); so is
@@ -1307,14 +1339,20 @@ class CatCompanionTests(unittest.TestCase):
         def reading(phase):
             progress = {'phase': phase, 'to': 'v9.0.0', 'previous': '/srv/nekoserver/v8.0.0'}
             release = {'upgrading': True, 'upgrade_progress': progress}
-            return status(nekoserver_release=release, backups=[])
+            report = {'id': 'upgrade', 'status': 'fail', 'reason': 'restart the computer, and the way back finishes'}
+            return status(nekoserver_release=release, backups=[report])
 
-        going_back, back_failed = page(
-            ('nekoserverWords', reading('going_back')), ('nekoserverWords', reading('back_failed'))
+        going_back, back_failed, back_waits = page(
+            ('nekoserverWords', reading('going_back')),
+            ('nekoserverWords', reading('back_failed')),
+            ('nekoserverWords', reading('back_waits')),
         )
         self.assertIn('An upgrade is at work', going_back)
         self.assertNotIn('An upgrade is at work', back_failed)
         self.assertIn('sudo bash install.sh  in /srv/nekoserver/v8.0.0.', back_failed)
+        # Waiting for a restart (or for stuck services to be stopped): what to do, not "at work".
+        self.assertNotIn('An upgrade is at work', back_waits)
+        self.assertIn('back waits for you: restart the computer, and the way back finishes', back_waits)
 
     def test_the_nekoserver_tab_distinguishes_first_check_from_no_release_listed(self):
         unchecked, checked = page(
@@ -1916,8 +1954,10 @@ class MonitorCardTests(unittest.TestCase):
         gone = {'status': 'pass', 'timer': {'installed': False, 'active': False}}
         off = {'status': 'fail', 'timer': {'installed': True, 'active': False}}  # setup: wanted false
         on = {'status': 'fail', 'timer': {'installed': True, 'active': True}}
-        said = page(('monitorBadge', gone), ('monitorBadge', off), ('monitorBadge', on))
-        self.assertEqual(said, [['neutral', 'Not set up'], ['neutral', 'Off'], ['fail']])
+        # systemd too busy to answer (collect.rs timer_of): not known to be off.
+        busy = {'status': 'pass', 'timer': {'installed': True, 'active': False, 'known': False}}
+        said = page(('monitorBadge', gone), ('monitorBadge', off), ('monitorBadge', on), ('monitorBadge', busy))
+        self.assertEqual(said, [['neutral', 'Not set up'], ['neutral', 'Off'], ['fail'], ['pass']])
 
 
 if __name__ == '__main__':

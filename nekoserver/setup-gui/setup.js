@@ -2166,11 +2166,12 @@
     // The question setup waits on while the page is open ("Try this step again" answers it).
     finishQuestion = state.question;
     // The finishing page, when setup made one: cards and buttons, no command lines. Made
-    // again only when it is a new one (after a step tried again), so a login shown stays.
+    // again only for a new page or a new question (after a step was tried again, or its
+    // try was refused), so a login shown stays and "Try this step again" works again.
     const page = state.finish_page;
     $('finish-page').hidden = !page;
     $('finish-lines').hidden = !!page;
-    const built = page ? JSON.stringify(page) : null;
+    const built = page ? JSON.stringify([page, finishQuestion?.seq]) : null;
     if (page && finishBuilt !== built) {
       buildFinish(page);
       finishBuilt = built;

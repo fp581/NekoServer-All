@@ -317,6 +317,33 @@ class QbittorrentLetsInWithoutAPassword(unittest.TestCase):
         self.assertIn('Wait an hour', text)
         self.assertNotIn('choose c', text)
 
+    def test_an_app_that_did_not_answer_gets_no_finish_step(self):
+        # Slow, restarting, stopped part-way or its own server error: the page it would
+        # open cannot load, and its saved login must not be re-typed. A login the app
+        # answered and refused still gets its step.
+        quiet = (
+            account_setup.NotAnswering(0, 180),
+            account_setup.HTTPFailure(0),
+            account_setup.HTTPFailure(503),
+            account_setup.HTTPFailure(500),
+        )
+        ctx = SimpleNamespace(config={}, log=lambda line: None)
+        for failure in quiet:
+            with (
+                self.subTest(failure=str(failure)),
+                mock.patch.object(account_setup, 'running', return_value=True),
+                mock.patch('guided_setup.checkpoint') as checkpoint,
+            ):
+                self.assertEqual(accounts.finish_pending(ctx, ['immich'], {'immich': failure}), ['immich'])
+                checkpoint.assert_not_called()
+        with (
+            mock.patch.object(account_setup, 'running', return_value=True),
+            mock.patch('guided_setup.checkpoint', return_value=True) as checkpoint,
+        ):
+            refused = {'immich': account_setup.HTTPFailure(401)}
+            self.assertEqual(accounts.finish_pending(ctx, ['immich'], refused), [])
+        checkpoint.assert_called_once()
+
 
 if __name__ == '__main__':
     unittest.main()

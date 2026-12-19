@@ -24,18 +24,20 @@ on:
         description: The release tag to build the runtime for (vX.Y.Z)
         required: true
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
   runtime:
     name: Static runtime for the release
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write # to attach the runtime to the release
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
+          persist-credentials: false
           ref: ${{ env.TAG }}
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
         with:
@@ -72,4 +74,5 @@ jobs:
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" "$RUNNER_TEMP/assets/"* --repo "${{ github.repository }}"
+          REPO: ${{ github.repository }}
+        run: gh release upload "$TAG" "$RUNNER_TEMP/assets/"* --repo "$REPO"

@@ -357,7 +357,7 @@ mod tests {
     /// Disks are named by their stable name, never by sdX alone: bus and serial first.
     #[test]
     fn the_stable_name_prefers_bus_and_serial() {
-        let dir = std::env::temp_dir().join(format!("neko-by-id-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir().join(format!("neko-by-id-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         for (name, to) in [
@@ -383,7 +383,8 @@ mod tests {
     /// and serial before its EUI, whichever is read first.
     #[test]
     fn the_rank_decides_before_the_alphabet() {
-        let dir = std::env::temp_dir().join(format!("neko-by-id-rank-{}", std::process::id()));
+        let dir =
+            crate::testkit::temp_dir().join(format!("neko-by-id-rank-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         for (name, to) in [

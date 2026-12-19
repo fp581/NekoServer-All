@@ -1,9 +1,10 @@
 """Family Nest's Tailscale help, as the dashboard draws it (dashboard_harness.mjs).
 
-The nest's slot card says the two Tailscale steps (share this server with the family
-member's login, which they must accept; add the access rule, with its Copy button) and
-links to Tailscale's admin console. The backing-up server's card says how to accept the
-share and links to Machines. Both use each server's own names, never an example name."""
+The nest's slot card says how the family member reaches the nest: share the nest's own
+machine (or, for a slot made before it, this server and an access rule with its Copy
+button), which they must accept, with links to Tailscale's admin console. The backing-up
+server's card says how to accept the share and links to Machines. Both use each server's
+own names, never an example name."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import shutil
@@ -164,22 +165,26 @@ class GuideNamesTests(unittest.TestCase):
 @unittest.skipUnless(shutil.which('node'), 'needs node')
 class WhatTheNestSeesTests(unittest.TestCase):
     """The backing-up card says what the person keeping the nest can see, as honestly as
-    FAMILY-NEST.md does: sizes and dates, not files, and the key their server keeps."""
+    FAMILY-NEST.md does: sizes and dates, not files, and the two keys that open the backups."""
 
     def test_it_names_them_and_says_the_key_plainly(self):
         [words] = page(('nestVisible', {'from': 'The Levi house', 'quota_gb': 50}))
         self.assertIn('What The Levi house can see', words)
         self.assertIn('how big your slot is (50 GB)', words)
-        self.assertIn('can’t browse or open them from their dashboard or their file folders', words)
-        self.assertIn('keeps a key only to remove your old backups', words)
-        self.assertIn('Choose a nest you trust', words)
+        self.assertIn('the time of each restore point', words)
+        self.assertIn('Not your files', words)
+        # The invite holds the key, and the person keeping the nest sees it when they send it.
+        self.assertNotIn('can’t browse or open them', words)
+        self.assertIn('is in the invite, which The Levi house sees once', words)
+        self.assertIn('choose a nest you trust', words)
 
     def test_the_page_and_the_guide_say_the_same_about_the_key(self):
         guide = (Path(__file__).resolve().parents[1] / 'FAMILY-NEST.md').read_text()
         flat = ' '.join(guide.split())
-        self.assertIn('Their server keeps a key only to remove your old backups; using it would take', flat)
+        said = 'their server keeps a key of its own to remove your old backups. Either key opens your backups'
+        self.assertIn(said, flat)
         [words] = page(('nestVisible', {}))
-        self.assertIn('Their server keeps a key only to remove your old backups; using it would take', words)
+        self.assertIn(said, words)
 
 
 @unittest.skipUnless(shutil.which('node'), 'needs node')
@@ -221,11 +226,16 @@ class NestMachineTests(unittest.TestCase):
         self.assertNotIn('Share this server', help_['words'])
         self.assertNotIn('policy is strict', help_['words'])  # its rule would name this server
 
-    def test_a_slot_invited_before_keeps_the_two_steps(self):
+    def test_a_slot_invited_before_keeps_the_two_steps_and_says_what_the_share_opens(self):
         slot = {'name': 'Amy', 'policy': RULE, 'usage': {}}
         [help_] = page(('nestReach', {'host': {'machine': self.ON, 'host_name': 'nekotest'}, 'slot': slot}))
-        self.assertIn('1. Share this server with Amy', help_['words'])
-        self.assertIn('2. Let only Amy reach the backup service', help_['words'])
+        words = help_['words']
+        self.assertIn('1. Share this server with Amy', words)
+        self.assertIn('2. In Access controls, add this rule', words)
+        # Under Tailscale's default policy the rule limits nothing: the card says so.
+        self.assertNotIn('Let only Amy', words)
+        self.assertIn('only if your Tailscale policy is strict', words)
+        self.assertIn('make a new slot for Amy', words)
 
 
 @unittest.skipUnless(shutil.which('node'), 'needs node')
@@ -347,6 +357,18 @@ class EachNestTests(unittest.TestCase):
         part, whole = page(('nestRestore', card(['/home/anna/Documents'])), ('nestRestore', card([])))
         self.assertIn('Restored in part', part)
         self.assertNotIn('Restored in part', whole)
+
+    def test_a_second_restore_of_a_day_is_offered_a_new_folder(self):
+        def card(last):
+            point = {'id': 'a1', 'time': '2026-12-15T08:35:00Z', 'paths': ['/srv/Photos']}
+            return {'id': '', 'restore': {'state': 'completed', 'target': last}, 'snapshots': {'snapshots': [point]}}
+
+        base = '/srv/Restored from Family Nest 2026-12-15'
+        offered = page(*[('nestRestore', card(last)) for last in ('', base, base + ' 2', '/srv/Elsewhere')])
+        wanted = [base, base + ' 2', base + ' 3', base]
+        self.assertEqual(
+            [[line for line in shown.split('\n') if line.startswith(base)] for shown in offered], [[w] for w in wanted]
+        )
 
     def test_a_restore_point_chosen_on_one_nest_is_not_taken_to_another(self):
         def nest(id_, *points):

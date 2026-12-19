@@ -510,7 +510,7 @@ class Btrfs(unittest.TestCase):
         cut = {'phase': 'rebuild', 'request': POOL, 'undo': {'array': f'btrfs-{UUID}', 'member': 'ata-NEW_S9'}}
         for runs in range(1, mirror_add.HOLD_RUNS + 1):
             result = mirror_add.finish(cut, stand.ctx)
-            self.assertIn('Restart the server once more', result['message'])
+            self.assertIn('Press "Try again" on the Drives page', result['message'])
             self.assertEqual(stand.cleared, 0)
             self.assertEqual(stand.journals[-1], ('rebuild', True, {**cut['undo'], 'runs': runs}))
             cut = {**cut, 'undo': stand.journals[-1][2]}
@@ -519,6 +519,17 @@ class Btrfs(unittest.TestCase):
         self.assertIn('lets go of the copy', last['message'])
         self.assertEqual(stand.cleared, 1)
         self.assertFalse(any(a.startswith('btrfs replace start') for a in stand.asked))
+
+    def test_a_rebuild_waits_for_its_pool_to_open_at_the_start(self):
+        """The drive-return service opens a pool that misses a drive only after its ordinary
+        mount has failed, often after the finish has started: the finish waits for it, then
+        balances."""
+        opens = [(1, ''), (1, ''), (0, '/mnt/nekoserver-media\n')]
+        stand = Stand('/nonexistent', self.dev, answers=self.answers(**shows(HEALED), findmnt=opens))
+        cut = {'phase': 'rebuild', 'request': POOL, 'undo': {'array': f'btrfs-{UUID}', 'member': 'ata-NEW_S9'}}
+        result = mirror_add.finish(cut, stand.ctx)
+        self.assertEqual(result['state'], 'done', result)
+        self.assertTrue(any(a.startswith('btrfs balance start') for a in stand.asked))
 
     def test_a_rebuild_whose_pool_lost_its_drive_waits_and_is_not_counted(self):
         """The pool's drive unplugged, Btrfs lists no such pool at all: that

@@ -22,6 +22,9 @@ runner, answered at a terminal by `lab/at_a_terminal.py`: a fresh install of thi
 upgrades from v1.0.0 and v1.1.0 (installed at a terminal, then upgraded without one, as from the
 dashboard). `lab/real_setup.py check` then wants every step finished, Byparr running, every
 recommended source in Prowlarr (the Cloudflare ones through Byparr) and the apps connected.
+Both kinds of job then run `lab/real_setup.py monthly`: the monthly check started by its own
+unit (`nekoserver-maintenance.service`, its clock set to the night by a drop-in for that run),
+which must pass with every app set up in its snapshot and each app's restore test passed.
 Its **Setup for real (photos, files and music)** job (`real-home`) is a fresh install, at a
 terminal, of a person who chose Photos (Immich), Personal files (Nextcloud) and Music
 (Navidrome, without finding and downloading) on one disk; `lab/real_home.py` says what it
@@ -200,8 +203,8 @@ and config files that run saved; the app answers at its old version; the report 
 next week (a weekly update night, or **Update now**); after the stop,
 `nekoserver-maintenance-resume.service` reads `/etc/nekoserver-backups/maintenance-resume.json`
 and finishes or rolls back; the journal is gone when it ends. A weekly update that was
-undone is shown on the dashboard as a warning, `Weekly app updates: the update was undone,
-your apps work`, with the reason in one sentence, never as `Urgent`; an app left broken
+undone is shown on the dashboard as a warning, `Weekly app updates: an update was undone;
+everything runs as before`, with the reason in one sentence, never as `Urgent`; an app left broken
 after another app's update was undone that night makes the night a failure. The update
 stays pending, and **Update now** with nothing made to fail installs it. The 1.0 round's
 drill: pin one app (Prowlarr) to its previous build, start its **Update now**, and kill the

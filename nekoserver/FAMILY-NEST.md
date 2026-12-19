@@ -7,14 +7,13 @@ burglary that takes your server leaves a copy across town.
 - **No router settings.** Both servers talk over Tailscale, which works behind any home
   router, also behind a provider's shared address (CGNAT). No port is opened.
 - **Encrypted before it leaves.** Your files are encrypted on your server before they are
-  sent. The person who keeps your nest can't browse or open them from their dashboard or
-  their file folders. Their server keeps a key only to remove your old backups; using it
-  would take their server's admin password and working by hand in a terminal. Choose a
-  nest you trust.
+  sent, and only a key opens them. The key that opens them is in the invite, which the
+  nest's owner sees once, when they send it to you, and their server keeps a key of its
+  own to remove your old backups. Either key opens your backups: choose a nest you trust.
 - **You can see what they can see.** Under **What <their name> can see** on your backup
-  card: your slot's size, how much of it is used and when your last backup came in. If
-  your backups stop for 3 days, their dashboard (and their phone alerts) tell them, so they
-  can ask you.
+  card: your slot's size, how much of it is used, when your last backup came in and, in
+  the dry run of their tidy-up, the time of each restore point. If your backups stop for
+  3 days, their dashboard (and their phone alerts) tell them, so they can ask you.
 - **Backups can't be erased from your side.** Your server can only add backups. Old ones
   are removed by the server that keeps them, on its own schedule, so a virus on your
   computers can't delete them.
@@ -58,27 +57,36 @@ dashboard's **Family Nest** page, which asks for the dashboard PIN.
 
 ### 1. The nest's owner makes a slot
 
-1. On the nest's dashboard, **Family Nest**, under **Family backups kept here**, find the
-   card **Keep a family member's backups here**.
-2. Fill in **Who it is for** (the family member's household name), **Size (GB)**, and optionally
+1. Once, before the first slot: on the nest's dashboard, **Family Nest**, the card **The
+   nest on Tailscale**, press **Sign the nest in to Tailscale**, open the link, sign in with
+   your server's Tailscale account and press Connect. This gives the nest a Tailscale
+   machine of its own, named like `<your server>-nest`, that runs only the backup service.
+   In Tailscale's **Machines** page, open its **⋯** menu and choose **Disable key expiry**.
+   A slot can't be made until the nest is signed in: every invite names this machine.
+2. Under **Family backups kept here**, find the card **Keep a family member's backups here**.
+3. Fill in **Who it is for** (the family member's household name), **Size (GB)**, and optionally
    **Their Tailscale login (email)**, then **Make the slot**. The room is set aside on the
-   media drive at once.
-3. Press **Show the invite**. It is shown **once**, then deleted from the nest.
+   media drive at once. **Your household's name, as they will see it** goes into the
+   invite and is filled in again for the next slot; an invite already given keeps the
+   name it had.
+4. Press **Show the invite**. It is shown **once**, then deleted from the nest.
    **Copy** it and send it to the family member by a private way (a message app, a phone
    call). Not by email: anyone with the line can read their backups.
 
-### 2. The nest's owner shares the server over Tailscale
+### 2. The nest's owner shares the nest over Tailscale
 
 Two homes usually have two Tailscale accounts. The slot's card on the nest's dashboard has
-these steps under **Let *name* reach this server (Tailscale)**, open until backups come in,
+these steps under **Let *name* reach this nest (Tailscale)**, open until backups come in,
 with links to Tailscale's admin console:
 
-1. **Share this server with the family member.** **Open Machines**, find this server,
-   open its **⋯** menu, choose **Share…**, and send the share to the family member's
-   Tailscale login (the slot's **Their Tailscale login**, if you gave one). **They must
-   accept it** (next step), or their server cannot see the nest. Their server then sees
-   the nest, and nothing else in your Tailscale.
-2. **Let only them reach the backup service.** **Open Access controls**, and add the rule
+1. **Share the nest machine with the family member.** **Open Machines**, find the nest
+   machine (`<your server>-nest`), open its **⋯** menu, choose **Share…**, and send the
+   share to the family member's Tailscale login (the slot's **Their Tailscale login**, if
+   you gave one). **They must accept it** (next step), or their server cannot see the
+   nest. The nest machine runs only the backup service, so they reach that and nothing
+   else of your server.
+2. **Only if your Tailscale policy is strict** (you changed it so people a machine is
+   shared with reach only what a rule allows): **Open Access controls**, and add the rule
    shown (its **Copy** button copies it) to the policy file, inside its `grants` list, or
    as that list if there is none. Then save. It looks like this:
 
@@ -86,11 +94,18 @@ with links to Tailscale's admin console:
    {"grants": [{"src": ["family-member@example.com"], "dst": ["100.101.102.103/32"], "ip": ["tcp:8765"]}]}
    ```
 
-   The family member reaches port 8765 (the backup service) only. With no login given for
-   the slot, the rule says `family-member@example.com`: put their Tailscale email in its
-   place.
+   With no login given for the slot, the rule says `family-member@example.com`: put their
+   Tailscale email in its place. A new Tailscale account needs no rule.
 
-If both servers are in one Tailscale account, skip the share and add the rule only.
+If both servers are in one Tailscale account, skip the share.
+
+A slot made by an older NekoServer, before the nest had a machine of its own, names this
+whole server in its invite, and its card says to share this server and add the rule.
+Under Tailscale's default policy, sharing the whole server lets the family member reach
+everything it offers over Tailscale (the dashboard and every app's sign-in page too), not
+only the backup service: the rule limits them only under a strict policy. To share the
+backup service alone, make a new slot for them, send them its invite, and remove the old
+slot once their backups reach the new one.
 
 **On the family member's side: accept the share.** Tailscale emails them a link. They
 open it, signed in to the Tailscale account their server uses, and accept. The nest is
@@ -105,14 +120,16 @@ Machines** link to check.
 2. Press **Test the connection**. It tells these apart:
    - **Connected**, and whether **directly** or **through a Tailscale relay** (a relay
      works, only slower).
-   - **Step 1 is missing: *name*'s server is not in your Tailscale**: the nest's owner
-     has not shared the server with your Tailscale login, or you have not accepted the
-     share.
+   - **Step 1 is missing: *name*'s server is not shared with your Tailscale**: the nest's
+     owner has not shared the server with your Tailscale login, or you have not accepted
+     the share. Having shared your own server with them does not count: each side shares
+     its own.
    - **Step 2 is missing: *name*'s server is in your Tailscale and online, but its backup
      service does not let this home in**: the access rule is missing (or leaves you out),
      or Family Nest is off on the nest.
-   - **The nest is offline**: the nest is switched off or not on the internet. Backups wait
-     and try again by themselves.
+   - **The nest is offline**: the nest is switched off, not on the internet, or not
+     connected to Tailscale (even while Tailscale still lists it online for a while).
+     Backups wait and try again by themselves.
    - **The nest refused this home's login** (or the repository key is wrong): the invite
      was mistyped, or the slot was removed.
 3. Under **What is backed up, and when**, put one folder per line, choose **Every day at**
@@ -134,8 +151,11 @@ offline nest never holds up the others. **Needs attention** and your phone say w
 backups to any nest failed, or have not worked for 3 days.
 
 **Stop backing up to <their name>** ends the backups to a nest added later; your backups
-there stay until its owner removes your slot. The first nest is changed by pairing with
-another invite, as before.
+there stay until its owner removes your slot. The first nest has no such button: it is
+changed by pairing with another invite. The backups at the old nest are not deleted: they
+stay there until its owner removes your slot, and your old Recovery Kit opens only them.
+Save the **Recovery Kit** again after the new pairing: it is the only one that opens the
+backups at the new nest.
 
 ## Share your library
 
@@ -238,7 +258,8 @@ It asks for the passphrase and prints the `NEST1-` line.
 
 Every 10 minutes the server looks whether a backup is due. A backup:
 
-- shows **Looking at files**, then **Uploading** with how much is done;
+- shows **Preparing** (connecting to the nest, then looking at the files), then
+  **Uploading** with how much is done;
 - saves a *restore point* (a restic snapshot) on the nest;
 - shows **Backed up** once the restore point is confirmed there (asked back from the
   nest). **Last successful backup** changes only then;
@@ -247,8 +268,10 @@ Every 10 minutes the server looks whether a backup is due. A backup:
   the files skipped.
 
 **When it fails**, it waits and tries again by itself: after 2, 5, 10, 20, 40, 60, 60 and
-60 minutes, 9 tries in all (about four hours), also across a restart of the server. Each try runs the same
-backup again; it never runs twice at once. The page says **Waiting to retry** and when.
+60 minutes, 9 tries in all, also across a restart of the server. That is about four hours,
+or up to about seven when the nest does not answer at all, because restic itself waits
+up to 15 minutes for it on each try. Each try runs the same backup again; it never runs
+twice at once. The page says **Waiting to retry** and when.
 
 A cut-off upload loses little: restic saves the list of what reached the nest (its index)
 every 10 minutes, and the next try sends only what is not on that list. At most the last
@@ -275,7 +298,11 @@ On the nest, under the slot, open **Change size or remove**:
   enter it as **Size of your slot at the nest**, so their page measures against it.
 - **Remove the slot**: type the slot's name and press **Remove the slot**. Its login
   stops working at once, and the slot with every backup in it is deleted for good. It is
-  refused while a backup or the daily tidy-up is at work; try again a few minutes later.
+  refused while the daily tidy-up is at work, and while a backup is at work in the slot
+  (its login is removed then too, so the backup stops); try again a few minutes later.
+  The slot is that family's **off-site copy**, the one that survives a fire or theft at
+  their home. **Tell them before you remove it**: NekoServer tells them only when their
+  next backup fails, and until they pair with another nest they have no copy away from home.
 - A slot on a Btrfs media drive made by an older NekoServer says so on its card: its room
   is copy-on-write, so its backups can fail once other files fill the drive. Make a new
   slot for that family member, send them its invite, and remove the old slot once their
@@ -288,7 +315,8 @@ On the nest, under the slot, open **Change size or remove**:
 The nest, not the family member's server, removes old restore points: the family member's server can't remove anything.
 
 - Each slot has **How many old backups are kept**: daily (7), weekly (4) and monthly (6)
-  restore points.
+  restore points. Daily keeps the last restore point of each day, so an earlier one from
+  the same day is removed at the next tidy-up.
 - The newest backup holding each folder is kept too, as long as the rule keeps any backup
   that old: a folder on a drive plugged in only now and then keeps its last copy.
 - **Dry run: what would be removed?** lists exactly the restore points the next tidy-up
@@ -307,6 +335,8 @@ The nest, not the family member's server, removes old restore points: the family
 **Restore files** → **Show the restore points**, choose one, tick the **Folders to
 restore**, and choose **Into this new folder**. Restored files always go to a new or empty
 folder, so nothing on the server is overwritten. Every file is checked as it is written.
+The new folder is open to every user of the server; each file in it keeps its own owner
+and permissions, as it had when it was backed up.
 A restore whose files would not fit on that folder's drive, with 2 GB to spare, is
 refused before it starts, and says how much it needs and how much is free. A folder on a
 drive that is not mounted now (one /etc/fstab mounts) is refused too, and names that
@@ -337,8 +367,9 @@ the nest reachable (shared with your new server's Tailscale account, step 2 abov
    **Look again** if you plugged it in just now), then type its passphrase. Or choose
    **I will type the kit** and paste the `NEST1-` line.
 4. Setup pairs with your slot on the nest, tests the connection, and lists the restore points,
-   newest first. Choose one. A nest that does not answer now (asleep, offline for the night)
-   leaves the apps to start with empty folders, and the next `sudo bash install.sh` asks again.
+   newest first, each with every folder it puts back. Choose one whose folders you know. A
+   nest that does not answer now (asleep, offline for the night) leaves the apps to start
+   with empty folders, and the next `sudo bash install.sh` asks again.
 5. The restore starts. Every folder is restored in its place. A file already there is
    kept, never overwritten, so a folder on a drive that survived only gets back what it
    is missing, not a second copy. Setup waits for the restore and says how long it has run, so
@@ -385,8 +416,30 @@ Recovery Kit**, pair, then **Restore files**.
   `my-config.json`; restic's own messages are cleaned of them before they are saved.
 - The nest's own login to each slot (to remove old backups) is a separate restic key that
   never leaves the nest (root only). Like the family's own key, it opens the slot's
-  repository: restic has one master key per repository.
-- The backup service listens on the nest's Tailscale address only, never the home network.
+  repository: restic has one master key per repository. So it can also add a restore
+  point. A restore onto a new server puts each folder of the chosen restore point back in
+  its own place, as root, except the system's own folders: setup names every folder of
+  each restore point, so choose one whose folders you know.
+- The backup service is published on Tailscale addresses only: the nest's own machine,
+  and this server's own Tailscale address, kept for slots made before the nest had a
+  machine of its own (2.0.0-rc.3) or while it was not signed in (before 2.0.0-rc.12).
+  The home network has no route to them, but a device there that is set up by hand to
+  route this server's Tailscale address through it can still reach the service's login,
+  where each slot's own login is needed.
+- The dashboard PIN decides what is backed up and to which nest: any folder outside the
+  system's own may be chosen, folders readable by root only included, and a restore writes
+  the files back as root, with the owners and permissions the backup holds, except that no
+  restored program runs as its owner (its set-user-ID and set-group-ID bits are taken off)
+  and device files are left out. Keep the PIN as private as the server's admin password.
+- The nest's Tailscale machines and the backup service follow their makers' releases
+  (`tailscale/tailscale:stable`, `restic/rest-server:latest`) on the weekly update nights,
+  after the settle days. Each update is checked before it is kept: the machines must still
+  be the same signed-in Tailscale machines, and the backup service must take a login made
+  with its own tool (one the check adds for itself and removes afterwards: the nest keeps
+  only the hashes of the family members' logins), refuse a wrong password, and run with
+  `--append-only` and `--private-repos`. Otherwise the previous image is put back. A family
+  member's backup that runs during the minute the service restarts fails that once and
+  goes on at its next time (MONTHLY-MAINTENANCE.md, "Parts beside the apps").
 
 ## Test results
 

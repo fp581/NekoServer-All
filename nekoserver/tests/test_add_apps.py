@@ -285,6 +285,13 @@ class SwitchTests(unittest.TestCase):
         photos = explanations.EXTRA_BY_ID['media_photos']
         self.assertFalse(add_apps.switched_on(config, photos))
         self.assertTrue(add_apps.switched_on(add_apps.switch_on(config, 'media_photos'), photos))
+        # A 1.x server that left Navidrome off media.services has no Music, whatever the
+        # group says: the page offers Add, and the add puts Navidrome on the list.
+        config = shipped()
+        config['media']['services'].remove('navidrome')
+        music = explanations.EXTRA_BY_ID['media_music']
+        self.assertFalse(add_apps.switched_on(config, music))
+        self.assertTrue(add_apps.switched_on(add_apps.switch_on(config, 'media_music'), music))
         # Finding and downloading switches its card on too.
         config = shipped()
         config['media_apps'] = {'music': False}
@@ -604,6 +611,32 @@ class AddRunTests(unittest.TestCase):
         # The item's own step is not kept: a later setup run that leaves it as it was does
         # not make the card look installed (the collector's last_add reads this).
         self.assertNotIn('media', self.report()['before'])
+
+    def test_a_try_again_after_a_setup_run_takes_a_fresh_before(self):
+        # The failed add's "before" is from before that add. A setup run since (the update
+        # night) left the steps as they are now: a Tailscale address that fails since then
+        # is not this Try again's doing.
+        state = self.data / 'installer/state'
+        state.mkdir(parents=True)
+        expired = {'status': 'failed', 'reason': 'Tailscale is signed out'}
+        (state / 'state.json').write_text(json.dumps({'media': {'status': 'success'}, 'gateway_tailnet': expired}))
+        report = self.data / 'reports/jobs/add.json'
+        report.parent.mkdir(parents=True)
+        old = {'status': 'success', 'reason': None}
+        report.write_text(
+            json.dumps(
+                {'item': 'media_music', 'status': 'fail', 'finished_at': 1000.0, 'before': {'gateway_tailnet': old}}
+            )
+        )
+
+        def setup(project, settings, account, log_file, profile):
+            Path(log_file).write_text('[2026-12-04T10:00:00+00:00] Finished: 1 of 2 steps done\n')
+            return 0
+
+        with mock.patch.object(add_apps, 'profile_for', return_value=('full', ['media', 'gateway_tailnet'])):
+            row = add_apps.add('media_music', None, self.settings, out=lambda _: None, setup=setup)
+        self.assertEqual(self.report()['before']['gateway_tailnet'], expired)
+        self.assertFalse(any('signed out' in line for line in row['said']))
 
     def test_the_report_names_whose_add_left_a_shared_step_failing(self):
         # The collector keeps another item's failure off the cards that share its step

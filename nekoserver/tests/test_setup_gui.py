@@ -363,12 +363,12 @@ class ProgressTests(unittest.TestCase):
             mock.patch.object(dashboard.subprocess, 'run', return_value=saved) as run,
             mock.patch('builtins.print'),
         ):
-            self.assertTrue(dashboard.choose_pin('/bin/runtime', lambda line: None, typing('123456', '123456')))
+            self.assertTrue(dashboard.choose_pin('/bin/runtime', lambda line: None, typing('583920', '583920')))
         rules = {k: pages[0][k] for k in ('what', 'least', 'most', 'digits', 'optional')}
         self.assertEqual(rules, {'what': 'Dashboard PIN', 'least': 6, 'most': 8, 'digits': True, 'optional': True})
         # The PIN goes to the control service on its input, never on its command line.
-        self.assertEqual(run.call_args.kwargs['input'], '123456\n')
-        self.assertNotIn('123456', json.dumps(run.call_args.args))
+        self.assertEqual(run.call_args.kwargs['input'], '583920\n')
+        self.assertNotIn('583920', json.dumps(run.call_args.args))
 
 
 class WindowTests(unittest.TestCase):
@@ -461,7 +461,7 @@ class WindowTests(unittest.TestCase):
         fresh = setup_gui.Window(self.settings, self.config, wizard.STEPS, self.config['profiles']['full'])
         self.addCleanup(fresh.stop)
         grab = urllib.request.Request(
-            fresh.url, data=b'{}', headers={'Content-Type': 'application/json'}, method='POST'
+            fresh.url + 'api/choose', data=b'{}', headers={'Content-Type': 'application/json'}, method='POST'
         )
         other_window = self.cookie_browser()
         with self.assertRaises(urllib.error.HTTPError) as caught:
@@ -1059,6 +1059,53 @@ class WindowTests(unittest.TestCase):
             other.open(request, timeout=5)
         self.assertEqual(caught.exception.code, 403)
         self.assertEqual(self.get('')[0], 200)  # a reload in the window's own browser
+
+    # The routes the window opens without its cookie, each with the reason. Every other
+    # route it answers (GET_ROUTES, POST_ROUTES; nothing outside them is looked at) must
+    # refuse a request without the cookie or with a wrong one.
+    OPEN = {
+        ('GET', ''): 'the page itself: the first load gets the cookie, from the account that runs setup only',
+        ('GET', setup_gui.INDEX): 'the same page by its name',
+    }
+
+    def test_every_route_needs_the_cookie_unless_it_is_listed_as_open(self):
+        import http.client
+
+        routes = [('GET', route) for route in setup_gui.GET_ROUTES] + [('POST', r) for r in setup_gui.POST_ROUTES]
+        for listed in self.OPEN:
+            self.assertIn(listed, routes)  # no reason kept for a route that is gone
+        port = self.window.server.server_address[1]
+        host = f'127.0.0.1:{port}'
+        opened = []
+        for method, route in routes:
+            if (method, route) in self.OPEN:
+                continue
+            for who, cookie in (('no cookie', None), ('a wrong cookie', f'{setup_gui.COOKIE}=' + 'x' * 43)):
+                connection = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+                headers = {'Host': host, 'Origin': 'http://' + host, 'Content-Type': 'application/json'}
+                if cookie:
+                    headers['Cookie'] = cookie
+                body = b'{}' if method == 'POST' else None
+                connection.request(method, f'/t/{self.window.token}/{route}', body=body, headers=headers)
+                answer = connection.getresponse()
+                answer.read()
+                connection.close()
+                if answer.status != 403:
+                    opened.append(f'{method} {route or "/"} ({who}): {answer.status}')
+        self.assertEqual(opened, [], 'answered without the cookie, and not listed as open')
+        # Without the token in the address, nothing is answered at all.
+        for method, route in routes:
+            connection = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+            connection.request(
+                method,
+                '/t/' + 'y' * 32 + '/' + route,
+                body=b'{}' if method == 'POST' else None,
+                headers={'Host': host, 'Origin': 'http://' + host},
+            )
+            answer = connection.getresponse()
+            answer.read()
+            connection.close()
+            self.assertEqual(answer.status, 404, (method, route))
 
     def test_a_closed_window_opens_again_from_the_same_account(self):
         """The auto-opened window was closed (its browser lost the session cookie with

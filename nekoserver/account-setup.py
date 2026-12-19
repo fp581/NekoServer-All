@@ -319,9 +319,13 @@ def pass_on_qbittorrent(settings, config, apps, before, run=subprocess.run):
         return True
     print('qBittorrent: its login changed; passing it on to the download client in ' + ', '.join(managers))
     script = Path(__file__).with_name('media-connect.py')
-    if run(
-        [sys.executable, str(script), '--config', str(settings), '--pass-on-login', '--apply'], check=False
-    ).returncode:
+    # It writes to the apps and may restart qBittorrent: never in the middle of a backup,
+    # an app update or a drive job, which hold this lock.
+    with lock(config):
+        passed = run(
+            [sys.executable, str(script), '--config', str(settings), '--pass-on-login', '--apply'], check=False
+        )
+    if passed.returncode:
         print(
             'qBittorrent: the new login is not in every app yet (see above). Enter it in each app '
             '(Settings, Download Clients, Neko-qBittorrent), or run  sudo bash install.sh  again'

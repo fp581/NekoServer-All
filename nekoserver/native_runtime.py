@@ -287,7 +287,7 @@ def open_to_services(binary):
     for path in (binary.parent.parent, binary.parent, binary):
         # Readable and runnable by everyone on purpose: a service with no rights of its own
         # must be able to start the program, and the program holds nothing private.
-        os.chmod(path, 0o755)  # NOSONAR
+        os.chmod(path, 0o755)  # nosec B103  # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions - readable and runnable by service users on purpose; the program holds nothing private  # NOSONAR
 
 
 # Where each release keeps its own copy of the runtime (modules/*.py, gateway_tools.py).

@@ -2,6 +2,7 @@
 so a fresh setup with automatic LAN settings finishes Samba on the first pass."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import contextlib
 import os
 import sys
 import tempfile
@@ -14,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import network_access  # noqa: E402
+import recovery_tools  # noqa: E402
 from modules import samba  # noqa: E402
 
 ROWS = [
@@ -592,7 +594,21 @@ class SambaHowToOpenTests(unittest.TestCase):
                 apply=True,
             )
             pdbedit = mock.Mock(returncode=0, stdout='neko:1000:\n')
+            # What setup ran, and whether it held the backups' shared lock then.
+            held, self.ran = [], []
+
+            @contextlib.contextmanager
+            def lock(config, changes_apps=True):
+                held.append(changes_apps)
+                yield
+                held.pop()
+
+            def call(argv, timeout=180):
+                self.ran.append((argv, bool(held)))
+                return 'mnt-media.mount'
+
             with (
+                mock.patch.object(recovery_tools, 'lock', lock),
                 mock.patch.object(samba.os, 'geteuid', return_value=0),
                 mock.patch.object(samba.host, 'current') as family,
                 mock.patch.object(samba.network_access, 'choose_lan', return_value=True),
@@ -608,7 +624,7 @@ class SambaHowToOpenTests(unittest.TestCase):
                 mock.patch.object(samba, 'SYSTEMD_UNITS', Path(d, 'units')),
                 mock.patch.object(samba, 'remember_service'),
                 mock.patch.object(samba, 'switch_off_unused', return_value=[]),
-                mock.patch.object(samba, 'call', return_value='mnt-media.mount'),
+                mock.patch.object(samba, 'call', call),
                 mock.patch.object(samba.subprocess, 'run', return_value=pdbedit),
             ):
                 family.return_value.service.side_effect = lambda name: name + '.service'
@@ -624,6 +640,12 @@ class SambaHowToOpenTests(unittest.TestCase):
         self.assertEqual(said.count('smb://192.168.1.20/Media'), 2)  # Mac, Linux
         self.assertIn('Sign in as neko', said)
         self.assertIn('"SMB file share"', said)  # a Chromebook
+
+    def test_samba_is_restarted_only_under_the_lock_the_settings_backup_holds(self):
+        """The nightly settings backup stops and starts Samba while it copies Samba's
+        accounts: setup never restarts Samba in the middle of it."""
+        self.run_to_the_end()
+        self.assertIn((['systemctl', 'restart', 'samba.service'], True), self.ran)
 
     def test_a_whole_run_shares_the_music_navidrome_plays(self):
         """Through the whole step: the music on the SSD (the default)."""

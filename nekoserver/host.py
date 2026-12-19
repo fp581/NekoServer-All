@@ -162,6 +162,11 @@ INTERRUPTED_UPDATE = (
 )
 
 
+def _installing(names):
+    """The start of setup's words about installing these packages: "Installing a, b"."""
+    return 'Installing ' + ', '.join(names)
+
+
 def _reason(result):
     """Why the package manager failed, for the error setup stops with: its cause (with a
     word on the clock when that is what went wrong), and for a package source that was
@@ -310,7 +315,7 @@ def _fetch(url, timeout=60):
     """A repository signing key (at most 64 KB) from its maker's https address."""
     if not url.startswith('https://'):
         raise RuntimeError('Repository keys are only downloaded over https')
-    with urllib.request.urlopen(url, timeout=timeout) as response:
+    with urllib.request.urlopen(url, timeout=timeout) as response:  # nosec B310  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected - https only (checked two lines above); a maker's signing-key address fixed in this code
         return response.read(65536)
 
 
@@ -638,8 +643,7 @@ class Family:
             self._after_interruption()
             # The time actually waited (a family may allow more than asked).
             raise RuntimeError(
-                'Installing '
-                + ', '.join(missing)
+                _installing(missing)
                 + ' did not finish within '
                 + str(int(exc.timeout or timeout) // 60)
                 + ' minutes; run setup again'
@@ -650,7 +654,7 @@ class Family:
         # Packages can be installed even when the whole command failed: tidy them first.
         self._reconcile()
         if result.returncode:
-            raise RuntimeError('Installing ' + ', '.join(missing) + ' failed: ' + _reason(result))
+            raise RuntimeError(_installing(missing) + ' failed: ' + _reason(result))
 
     def existing_units(self, units):
         """The services that are already there before installing (a Docker someone runs,
@@ -1191,6 +1195,24 @@ class Debian(PackageLock, Family):
         """apt has a version of this very package to install."""
         policy = self._call(['apt-cache', 'policy', name], 60).stdout or ''
         return 'Candidate:' in policy and 'Candidate: (none)' not in policy
+
+    def removed_by(self, names):
+        """The packages apt would remove to install these, or bring them up to their
+        candidate (apt's own dry run, which changes nothing)."""
+        result = self._call(['apt-get', '-s', 'install', *names], 120)
+        if result.returncode:
+            raise RuntimeError('apt cannot install ' + ', '.join(names) + ': ' + _reason(result))
+        return re.findall(r'^Remv (\S+)', result.stdout or '', re.MULTILINE)
+
+    def upgrade(self, names, timeout=900):
+        """Install these, or bring them up to apt's candidate when an older one is there.
+        Only they (and what they need) change; nothing else on the system is upgraded."""
+        with self.locked():
+            self._reconcile()
+            setup_progress.packages(names, names)
+            result = self.retrying(lambda: self._install(list(names), timeout))
+        if result.returncode:
+            raise RuntimeError(_installing(names) + ' failed: ' + _reason(result))
 
     def names(self, wanted):
         return [self.unfolded(name) for name in super().names(wanted)]
@@ -1991,7 +2013,7 @@ def bootstrap(family=None, log=print):
 # What building the runtime on this PC needs (runtime/build.py): Rust with cargo, and
 # the C compiler cargo links with. Cargo.toml's rust-version is the oldest Rust that
 # builds it; a family whose Rust is older offers a newer one: Ubuntu 24.04 beside the old
-# one under a versioned name (rustc-1.85, cargo-1.85), Debian 12 in place of it as
+# one under a versioned name (rustc-1.89, cargo-1.89), Debian 12 and 13 in place of it as
 # rustc-web and cargo-web (Debian's newer Rust, the same rustc and cargo commands).
 DEBIAN_NEWER_RUST = ('rustc-web', 'cargo-web')
 TOOLCHAIN_PACKAGES = ('rust', 'gcc')
@@ -2003,6 +2025,11 @@ def oldest_rust(cargo_toml=None):
     text = Path(cargo_toml or Path(__file__).resolve().parent / 'runtime/Cargo.toml').read_text()
     match = RUST_VERSION.search(text)
     return (int(match[1]), int(match[2])) if match else (0, 0)
+
+
+def rust_older_than(label):
+    """The start of setup's words when this system's Rust is too old for the runtime."""
+    return "This system's Rust is older than " + label
 
 
 def rustc_version(run=subprocess.run):
@@ -2046,7 +2073,7 @@ def toolchain(family=None, log=print, oldest=None, version=rustc_version, which=
             + '. Update it, or install a newer Rust and run setup again.'
         )
     # Ubuntu keeps the plain rustc at the release's version and newer ones beside it.
-    log('This system\'s Rust is older than ' + label + ': installing rustc-' + label + ' and cargo-' + label)
+    log(rust_older_than(label) + ': installing rustc-' + label + ' and cargo-' + label)
     family.install(['rustc-' + label, 'cargo-' + label])
 
 
@@ -2063,8 +2090,8 @@ def missing_cargo(family, which=shutil.which):
 
 def debian_needs_newer_rust(family, oldest, version=rustc_version):
     """Debian itself (not Ubuntu), whose plain rustc is older than the runtime needs (Debian
-    12 has 1.63): its newer Rust, rustc-web, is the way. Nothing to do when a new enough
-    Rust is already there."""
+    12 has 1.63, Debian 13 1.85): its newer Rust, rustc-web, is the way. Nothing to do when
+    a new enough Rust is already there."""
     if family.name != 'debian' or family.ubuntu():
         return False
     found = version()
@@ -2075,9 +2102,11 @@ def debian_needs_newer_rust(family, oldest, version=rustc_version):
 
 
 def debian_newer_rust(family, oldest, label, log, version=rustc_version):
-    """rustc-web and cargo-web in place of the older rustc and cargo. They take over the same
-    commands, so an older rustc already installed (perhaps for something else) is never
-    replaced without you: setup says how instead."""
+    """rustc-web and cargo-web in place of the older rustc and cargo, or an older rustc-web
+    brought up to date. They provide rustc and cargo themselves, under the same commands, so
+    what needs those keeps working: setup switches by itself (an update with no one at the
+    screen goes on), and stops only when apt would remove anything else with the older Rust,
+    or when the older Rust is not Debian's package at all."""
     newer = family.candidate(DEBIAN_NEWER_RUST[0])
     if newer is None or newer < oldest:
         raise RuntimeError(
@@ -2089,21 +2118,33 @@ def debian_newer_rust(family, oldest, label, log, version=rustc_version):
             'repositories are enabled in /etc/apt/sources.list, or use Debian 13 or newer.'
         )
     found = version()
-    if found is not None or family.has('rustc') or family.has('cargo'):
+    packaged = any(family.has(name) for name in ('rustc', 'cargo', *DEBIAN_NEWER_RUST))
+    if found is not None and not packaged:
         raise RuntimeError(
             'This system\'s Rust ('
-            + (f'{found[0]}.{found[1]}' if found else 'rustc')
-            + ') is older than '
+            + f'{found[0]}.{found[1]}'
+            + ', not one of Debian\'s packages) is older than '
             + label
-            + ', which building the runtime needs. Debian\'s newer Rust takes its place: run  sudo apt install '
-            'rustc-web cargo-web  (apt replaces the older rustc and cargo with them), then  sudo bash install.sh  again.'
+            + ', which building the runtime needs. Update it (rustup update) or remove it, then run  sudo bash '
+            'install.sh  again.'
+        )
+    others = [name for name in family.removed_by(DEBIAN_NEWER_RUST) if name not in ('rustc', 'cargo')]
+    if others:
+        raise RuntimeError(
+            rust_older_than(label)
+            + ', which building the runtime needs, and switching to Debian\'s newer Rust (rustc-web) would also '
+            'remove '
+            + ', '.join(others)
+            + '. If nothing needs them, run  sudo apt install rustc-web cargo-web  and then  sudo bash install.sh  '
+            'again.'
         )
     log(
-        'Debian\'s own Rust is older than '
-        + label
-        + ': installing rustc-web and cargo-web (Debian\'s newer Rust, the same commands)'
+        rust_older_than(label)
+        + ': installing rustc-web and cargo-web (Debian\'s newer Rust, the same commands'
+        + (', in place of the older rustc and cargo)' if packaged else ')')
     )
-    family.install(['gcc', *DEBIAN_NEWER_RUST])
+    family.install(['gcc'])
+    family.upgrade(DEBIAN_NEWER_RUST)
     found = version()
     if found is None or found < oldest:
         raise RuntimeError(

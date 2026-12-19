@@ -74,6 +74,7 @@ fn c_name(name: &str) -> Res<CString> {
 
 fn openat2(dirfd: RawFd, name: &CString, flags: i32, mode: u32, resolve: u64) -> Res<OwnedFd> {
     // SAFETY: open_how is plain data; zeroed is its documented starting value.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let mut how: libc::open_how = unsafe { std::mem::zeroed() };
     how.flags = (flags | libc::O_CLOEXEC | libc::O_NOFOLLOW) as u64;
     how.mode = if flags & libc::O_CREAT != 0 {
@@ -83,6 +84,7 @@ fn openat2(dirfd: RawFd, name: &CString, flags: i32, mode: u32, resolve: u64) ->
     };
     how.resolve = resolve;
     // SAFETY: a NUL-terminated name, a valid open_how and its size, as openat2 takes them.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let fd = unsafe {
         libc::syscall(
             libc::SYS_openat2,
@@ -106,6 +108,7 @@ fn openat2(dirfd: RawFd, name: &CString, flags: i32, mode: u32, resolve: u64) ->
         ));
     }
     // SAFETY: openat2 returned a new descriptor that nothing else owns.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     Ok(unsafe { OwnedFd::from_raw_fd(fd as RawFd) })
 }
 
@@ -113,8 +116,10 @@ const BENEATH: u64 = libc::RESOLVE_BENEATH | libc::RESOLVE_NO_SYMLINKS | libc::R
 
 fn fstat(fd: RawFd) -> Res<Stat> {
     // SAFETY: stat is plain data filled in by fstat.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     // SAFETY: a descriptor this process holds open and a stat to fill.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     if unsafe { libc::fstat(fd, &mut st) } != 0 {
         return Err(CardError::last("status of an open file"));
     }
@@ -125,6 +130,7 @@ fn fstat(fd: RawFd) -> Res<Stat> {
 pub fn close_checked(file: File) -> Res<()> {
     let fd = file.into_raw_fd();
     // SAFETY: the descriptor was taken from the File, so it is closed exactly once here.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     if unsafe { libc::close(fd) } != 0 {
         return Err(CardError::last("close"));
     }
@@ -173,6 +179,7 @@ impl Dir {
     pub fn ensure_dir(&self, name: &str) -> Res<Dir> {
         let c = c_name(name)?;
         // SAFETY: an open folder descriptor and a NUL-terminated single name.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
         let made = unsafe { libc::mkdirat(self.fd.as_raw_fd(), c.as_ptr(), 0o755) } == 0;
         if !made {
             let err = std::io::Error::last_os_error();
@@ -209,6 +216,7 @@ impl Dir {
         file.sync_data()
             .map_err(|e| CardError::io("write out before the readback", &e))?;
         // SAFETY: a valid open descriptor; the call only advises the kernel.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
         let rc = unsafe { libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
         if rc != 0 {
             return Err(CardError::io(
@@ -238,8 +246,10 @@ impl Dir {
     pub fn stat_at(&self, name: &str) -> Res<Option<Stat>> {
         let c = c_name(name)?;
         // SAFETY: stat is plain data filled in by fstatat.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
         let mut st: libc::stat = unsafe { std::mem::zeroed() };
         // SAFETY: an open folder, a NUL-terminated single name and a stat to fill.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
         let rc = unsafe {
             libc::fstatat(
                 self.fd.as_raw_fd(),
@@ -266,6 +276,7 @@ impl Dir {
     pub fn rename_noreplace(&self, from: &str, target: &Dir, to: &str) -> Res<()> {
         let (a, b) = (c_name(from)?, c_name(to)?);
         // SAFETY: two open folders and two NUL-terminated single names that outlive the call.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
         let rc = unsafe {
             libc::syscall(
                 libc::SYS_renameat2,
@@ -293,6 +304,7 @@ impl Dir {
     pub fn unlink(&self, name: &str) -> Res<()> {
         let c = c_name(name)?;
         // SAFETY: an open folder and a NUL-terminated single name.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
         if unsafe { libc::unlinkat(self.fd.as_raw_fd(), c.as_ptr(), 0) } != 0 {
             return Err(CardError::last(&format!("remove {name}")));
         }
@@ -311,6 +323,7 @@ impl Dir {
     /// Make this folder's entries durable.
     pub fn sync(&self) -> Res<()> {
         // SAFETY: a descriptor this Dir owns.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
         if unsafe { libc::fsync(self.fd.as_raw_fd()) } != 0 {
             return Err(CardError::last("fsync of a folder"));
         }
@@ -324,8 +337,10 @@ impl Dir {
     /// Free space and capacity of the filesystem this folder is on.
     pub fn room(&self) -> Res<Room> {
         // SAFETY: statvfs is plain data filled in by fstatvfs.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
         let mut sv: libc::statvfs = unsafe { std::mem::zeroed() };
         // SAFETY: a descriptor this Dir owns and a statvfs to fill.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
         if unsafe { libc::fstatvfs(self.fd.as_raw_fd(), &mut sv) } != 0 {
             return Err(CardError::last("free space of the card"));
         }

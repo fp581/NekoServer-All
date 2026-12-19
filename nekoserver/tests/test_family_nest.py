@@ -12,6 +12,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import questions  # noqa: E402
 from modules import family_nest  # noqa: E402
 
 INVITE = 'NEST1-abc'
@@ -64,11 +65,24 @@ class KitTests(unittest.TestCase):
         self.assertEqual(family_nest.kit_label(both), "GRAN, kit saved 2026-11-30 (nest: Grandma's house)")
 
 
+class ReadyLineTests(unittest.TestCase):
+    def test_new_slots_are_said_to_be_at_the_nest_machine_not_this_server(self):
+        line = family_nest.ready_message(True)
+        self.assertIn("nest's own Tailscale machine", line)
+        self.assertIn('signs it in once', line)
+        self.assertNotIn('Tailscale address', line)
+        self.assertNotIn('slot', family_nest.ready_message(False))
+
+
 class RestorePointTests(unittest.TestCase):
-    def test_a_restore_point_is_named_by_its_time_and_folders(self):
+    def test_a_restore_point_is_named_by_its_time_and_every_folder(self):
         point = {'time': '2026-11-30T02:00:41.1Z', 'paths': ['/a', '/b', '/c', '/d', '/e']}
-        self.assertEqual(family_nest.restore_point_label(point), '2026-11-30 02:00: /a, /b, /c and 2 more')
+        self.assertEqual(family_nest.restore_point_label(point), '2026-11-30 02:00: /a, /b, /c, /d, /e')
         self.assertEqual(family_nest.restore_point_label({'time': '', 'paths': None}), ': ')
+        # The question says what the restore does (client.rs restores in place, never overwriting).
+        hint = questions.Q['nest_restore_point']['hint']
+        self.assertIn('a file already there is kept, never overwritten', hint)
+        self.assertNotIn('beside it', hint)
 
     def test_the_restore_is_asked_into_the_folders_own_places(self):
         # The restore job itself chooses the restored folders for the backups once it
@@ -99,12 +113,12 @@ class RestorePointTests(unittest.TestCase):
         """Family Nest's setup step on a paired server whose nest folder is `folder`, with
         the nest's settings in /etc there unless `SETTINGS` names a file that is not."""
         patched.setdefault('SETTINGS', folder / 'client')
+        patched.setdefault('wanted_sides', mock.Mock(return_value=(False, True)))
         with (
             # One patch for the module's own names: Python 3.11 allows only 20 nested blocks.
             mock.patch.multiple(
                 family_nest,
                 nest_enabled=mock.Mock(return_value=True),
-                wanted_sides=mock.Mock(return_value=(False, True)),
                 definitions=mock.Mock(return_value=[]),
                 folders=mock.Mock(return_value=(folder / 'p', folder)),
                 nest_folder=mock.Mock(return_value=folder),
@@ -132,6 +146,22 @@ class RestorePointTests(unittest.TestCase):
             mock.patch.object(family_nest.guided_setup, 'save_settings'),
         ):
             family_nest.run(ctx)
+
+    def test_a_nest_with_no_tailscale_address_offers_no_slot(self):
+        """Tailscale down on a new nest: its backup service is not started, so setup's last
+        line offers no slot."""
+        with tempfile.TemporaryDirectory() as folder:
+            said = []
+            ctx = SimpleNamespace(log=said.append, config={'data_mount': folder}, apply=True)
+            self.setup_run(
+                ctx,
+                Path(folder),
+                wanted_sides=mock.Mock(return_value=(True, False)),
+                tailscale_address=mock.Mock(return_value=(None, None)),
+                address_kept=mock.Mock(return_value=None),
+            )
+            self.assertIn('ready.', said[-1])
+            self.assertNotIn('slot', said[-1])
 
     def paired_folder(self, folder):
         folder = Path(folder)

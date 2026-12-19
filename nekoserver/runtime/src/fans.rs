@@ -820,7 +820,7 @@ pub mod tests {
         /// pwm2), a processor sensor, and a drive sensor that must never be read.
         pub fn new(name: &str) -> Self {
             let root =
-                std::env::temp_dir().join(format!("neko-fans-{name}-{}", std::process::id()));
+                crate::testkit::temp_dir().join(format!("neko-fans-{name}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&root);
             let put = |rel: &str, v: &str| {
                 let p = root.join(rel);
@@ -1435,7 +1435,7 @@ mod split_tests {
     /// A fan speed below zero is no speed at all (unknown, never a slowdown).
     #[test]
     fn a_speed_below_zero_is_unknown() {
-        let dir = std::env::temp_dir().join(format!("neko-fans-rpm-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir().join(format!("neko-fans-rpm-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let fan = Channel {
             id: "nct6798@/x/fan1".into(),

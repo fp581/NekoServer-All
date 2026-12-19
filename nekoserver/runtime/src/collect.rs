@@ -608,9 +608,13 @@ fn statvfs_usage(path: &Path) -> Option<(u64, u64, bool)> {
     use std::os::unix::ffi::OsStrExt;
     let s = CString::new(path.as_os_str().as_bytes()).ok()?;
     let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: a NUL-terminated path and a buffer of the type statvfs fills on success.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     if unsafe { libc::statvfs(s.as_ptr(), stat.as_mut_ptr()) } != 0 {
         return None;
     }
+    // SAFETY: statvfs returned 0, so it filled the buffer.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let stat = unsafe { stat.assume_init() };
     let (total, used) = space(stat.f_blocks, stat.f_bfree, stat.f_bavail, stat.f_frsize)?;
     let mounts = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
@@ -1419,7 +1423,7 @@ fn startup() -> Value {
     let mut args = vec![
         "systemctl",
         "show",
-        "--property=Id,LoadState,UnitFileState,ActiveState,TriggeredBy",
+        "--property=Id,LoadState,UnitFileState,ActiveState,TriggeredBy,Job",
     ];
     args.extend(STARTUP.iter().map(|u| u.0));
     args.extend(STARTUP_SOCKETS);
@@ -1463,6 +1467,11 @@ fn parse_startup(out: &str) -> Vec<Value> {
                 && socket.split_whitespace().any(&listening)
             {
                 active = "active";
+            }
+            // A start still queued (at boot, the control service waits for Docker, slow
+            // on a slow disk) reads "inactive" with a job: it is starting, not stopped.
+            if active == "inactive" && fields.get("Job").is_some_and(|j| !j.is_empty()) {
+                active = "activating";
             }
             Some(json!({"unit": id, "name": label, "enabled": enabled, "active": active}))
         })
@@ -1558,8 +1567,9 @@ fn restore_tests(cfg: &Value, key: &str) -> Value {
     };
     json!(tests)
 }
-/// The backup's timer as the dashboard shows it, with whether systemd could be asked
-/// (`known`): a slow systemd says nothing about the schedule.
+/// A timer as the dashboard shows it, with whether systemd could be asked (`known`): a
+/// slow systemd says nothing about the schedule, and its timer file then tells whether it
+/// is set up.
 pub(crate) fn timer_of(unit: &str) -> Value {
     let (code, s) = probe(
         &[
@@ -1579,8 +1589,26 @@ pub(crate) fn timer_of(unit: &str) -> Value {
         .filter(|s| !s.is_empty())
         .map(|s| chars(s, 80));
     let at = next.as_deref().and_then(utc_seconds);
-    json!({"installed":code==0&&fields.get("LoadState")==Some(&"loaded"),"active":fields.get("ActiveState")==Some(&"active"),"next_run":next,"next_run_at":at,
-        "known":code==0&&fields.contains_key("LoadState")})
+    let known = code == 0 && fields.contains_key("LoadState");
+    let installed = if known {
+        fields.get("LoadState") == Some(&"loaded")
+    } else {
+        timer_installed_at(unit).is_some()
+    };
+    json!({"installed":installed,"active":fields.get("ActiveState")==Some(&"active"),"next_run":next,"next_run_at":at,
+        "known":known})
+}
+/// `timer`'s next run made `other`'s when that one comes sooner.
+fn sooner_run(timer: &mut Value, other: &Value) {
+    let at = |t: &Value| t["next_run_at"].as_f64();
+    if at(other).is_some_and(|o| at(timer).is_none_or(|t| o < t)) {
+        timer["next_run"] = other["next_run"].clone();
+        timer["next_run_at"] = other["next_run_at"].clone();
+    }
+}
+/// Whether a check-in's timer runs: on, or not known to be off (timer_of).
+fn timer_on(timer: &Value) -> bool {
+    timer["active"] != false || timer["known"] == false
 }
 /// The time systemd prints ("Sun 2026-11-01 03:00:00 UTC"; programs run with TZ=UTC, see
 /// common::command) as seconds since 1970, so the page can show it in the household's own
@@ -1739,7 +1767,12 @@ impl JobSeen {
         let start = num(&saved["started_at"], 0.0, now + 60.0);
         // Never succeeded: due one interval (plus a day) after its schedule was set up.
         let installed = timer_installed_at(&unit);
-        let timer = timer_of(&unit);
+        let mut timer = timer_of(&unit);
+        // A failed monthly check's next night comes before next month's run.
+        if key == "maintenance" {
+            let retry = crate::maintenance::RETRY_NIGHT_TIMER.trim_end_matches(".timer");
+            sooner_run(&mut timer, &timer_of(retry));
+        }
         let stale = if status == "running" {
             // A run with no start time can't be judged as fresh.
             start.as_f64().is_none_or(|t| now - t > max)
@@ -2016,7 +2049,7 @@ fn upgrade_unit(saved: &Value) -> String {
         "nekoserver-upgrade".to_string()
     }
 }
-/// When this backup's schedule was set up (its timer file was written), if it was.
+/// When this schedule was set up (its timer file was written), if it was.
 fn timer_installed_at(unit: &str) -> Option<f64> {
     let modified = fs::metadata(format!("/etc/systemd/system/{unit}.timer"))
         .ok()?
@@ -2125,9 +2158,10 @@ fn undone(key: &str, saved: &Value) -> bool {
 fn undone_reason(saved: &Value) -> String {
     let said = text(&saved["reason"]);
     let why = said.split(". ").next().unwrap_or("").trim_end_matches('.');
-    let mut out = "The update was undone: your apps are back on their previous version and work as before. It is tried again next week.".to_string();
+    let mut out = "The update was undone: what it changed is back on its previous version and works as before. It is tried again next week.".to_string();
     if !why.trim().is_empty() {
-        out += &format!(" Why: {}.", capitalised(&whole(why, 200)));
+        // Whole: the report keeps each of the night's failures whole within its 300.
+        out += &format!(" Why: {}.", capitalised(&whole(why, 300)));
     }
     out
 }
@@ -2277,8 +2311,13 @@ fn partial_reason(missing: &Value) -> String {
     }
     parts.join(". ")
 }
-/// `text` with its first letter in capitals ("" stays "").
+/// `text` with its first letter in capitals ("" stays ""), or led by an app's id with the
+/// app's name instead ("qbittorrent" is "qBittorrent", never "Qbittorrent").
 fn capitalised(text: &str) -> String {
+    let first = text.split([' ', ':']).next().unwrap_or_default();
+    if shown_app(first) != first {
+        return format!("{}{}", shown_app(first), &text[first.len()..]);
+    }
     let mut letters = text.chars();
     letters
         .next()
@@ -2315,22 +2354,9 @@ fn heartbeat(cfg: &Value, now: f64) -> Value {
         64000,
     );
     let attempt = heartbeat_attempt(&row, now);
-    let (code, text) = probe(
-        &[
-            "systemctl",
-            "show",
-            "nekoserver-heartbeat.timer",
-            "--property=LoadState,ActiveState,NextElapseUSecRealtime",
-        ],
-        8,
-    );
-    let fields = text
-        .lines()
-        .filter_map(|s| s.split_once('='))
-        .collect::<std::collections::BTreeMap<_, _>>();
-    let installed = code == 0 && fields.get("LoadState") == Some(&"loaded");
+    let timer = timer_of("nekoserver-heartbeat");
     // A timer switched off by choice ("wanted": false) is not a missed check-in.
-    let running = installed && fields.get("ActiveState") == Some(&"active");
+    let running = timer["installed"] == true && timer_on(&timer);
     let interval = cfg["heartbeat"]["interval_seconds"]
         .as_u64()
         .filter(|v| (60..=3600).contains(v))
@@ -2344,7 +2370,7 @@ fn heartbeat(cfg: &Value, now: f64) -> Value {
     } else {
         "unknown"
     };
-    json!({"status":state,"timer":{"installed":installed,"active":fields.get("ActiveState")==Some(&"active"),"next_run":fields.get("NextElapseUSecRealtime").filter(|s|!s.is_empty()).map(|s|chars(s,80))},"last_attempt":attempt,"last_success":common::shown_time(&row["last_success"],now),"provider_notifications_verified":false})
+    json!({"status":state,"timer":timer,"last_attempt":attempt,"last_success":common::shown_time(&row["last_success"],now),"provider_notifications_verified":false})
 }
 
 /// The latest app checks (media-health), with how current they are: "current",
@@ -2769,6 +2795,30 @@ fn updates(cfg: &Value, data_ok: bool) -> Value {
         }
     }
     json!(out)
+}
+/// A new major version of another app or part (updates.rs `major_jump`) waits until you
+/// choose it on the Updates page: shown and alerted like Immich's and Nextcloud's, so
+/// it never waits unseen. None for an app with a version chosen already.
+fn held_majors(waiting: &Value) -> Vec<Value> {
+    let apps = waiting["apps"].as_array().into_iter().flatten();
+    apps.filter_map(|app| {
+        let rows = app["waiting"].as_array()?;
+        if rows.iter().any(|w| w["approved"] == true) {
+            return None;
+        }
+        let newest = rows.iter().filter(|w| w["major"] == true).max_by(|a, b| {
+            a["first_seen"]
+                .as_f64()
+                .partial_cmp(&b["first_seen"].as_f64())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })?;
+        let id = text(&app["app"]);
+        Some(
+            json!({"app": id, "name": shown_app(id), "current": chars(text(&app["installed"]), 40),
+            "available": chars(text(&newest["version"]), 40), "chosen_on_updates_page": true}),
+        )
+    })
+    .collect()
 }
 /// Whether Immich's photos and videos live on the drive mounted at `folder` (where setup
 /// put them, "locations").
@@ -3269,13 +3319,16 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
         let last = nest["last_success"].as_u64();
         let failed = nest["state"] == "failed";
         let stale = last.is_some_and(|at| crate::nest::host::late(at, now));
-        // Paired a day ago and nothing backed up since: no folders chosen, or none worked.
-        // A first backup still uploading can take longer than a day, and is no fault.
-        let none_yet = last.is_none()
-            && !crate::nest::client::RUNNING.contains(&text(&nest["state"]))
-            && nest["paired_at"]
-                .as_f64()
-                .is_some_and(|at| now as f64 - at > 86_400.0);
+        // Nothing is backed up now: no folders are chosen, or none worked in the day after
+        // pairing. A first backup still uploading can take longer than a day, and is no fault.
+        let no_folders = nest["no_folders"] == true;
+        let nothing = !crate::nest::client::RUNNING.contains(&text(&nest["state"]))
+            && match last {
+                Some(_) => no_folders,
+                None => nest["paired_at"]
+                    .as_f64()
+                    .is_some_and(|at| now as f64 - at > 86_400.0),
+            };
         // A folder whose drive is not connected is left out of every backup, which still
         // ends "Backed up": said here, or the folder could go unbacked for months.
         let missing: Vec<&str> = nest["missing_folders"]
@@ -3298,6 +3351,7 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
                 message,
             ),
             (true, _, _) => (format!("Backups to {who} failed"), message),
+            (false, _, _) if nothing => (format!("Nothing is being backed up to {who}"), message),
             (false, true, Some(at)) => (
                 format!(
                     "No backup to {who} for {} days",
@@ -3305,7 +3359,6 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
                 ),
                 message,
             ),
-            (false, _, None) if none_yet => (format!("Nothing is backed up to {who} yet"), message),
             _ if !missing.is_empty() => (
                 format!("Backups to {who} leave folders out"),
                 format!(
@@ -3326,7 +3379,7 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
             "warning",
             title,
             &match detail.as_str() {
-                _ if none_yet && nest["no_folders"] == true => {
+                _ if nothing && no_folders => {
                     "No folders are chosen for it. Choose them on the Family Nest page.".to_string()
                 }
                 "" => "The Family Nest page says why, and has Test the connection.".to_string(),
@@ -3435,7 +3488,7 @@ fn setup_alerts(out: &mut Alerts, s: &Value) {
 fn delivery_alerts(out: &mut Alerts, s: &Value) {
     // A check-in switched off by choice keeps its last result in /run until a restart
     // (its timer stopped, _schedules.switched_off): that result raises nothing now.
-    let on = |k: &str| s[k]["timer"]["active"] != false;
+    let on = |k: &str| timer_on(&s[k]["timer"]);
     // Alerts that fail to reach anyone are still said on the page.
     // The alert server not reached at all (the internet down for a day, say) is told
     // apart: running setup then could only fail its downloads too.
@@ -3541,6 +3594,12 @@ fn startup_alerts(out: &mut Alerts, s: &Value) {
         .filter(|a| a["state"] == DOCKER_DOWN)
         .map(|a| text(&a["name"]))
         .collect();
+    // The settings backup stops Samba while it copies Samba's settings, on purpose.
+    let settings_backup = s["backups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|j| j["id"] == "host" && j["status"] == "running");
     for unit in s["startup"].as_array().into_iter().flatten() {
         // Schedules can be off on purpose (the backup cards show those); the
         // services everything else depends on must start with the computer.
@@ -3557,7 +3616,10 @@ fn startup_alerts(out: &mut Alerts, s: &Value) {
                 format!("{} has stopped with an error", text(&unit["name"])),
                 docker_apps.as_deref().unwrap_or(failed_advice(name)),
             );
-        } else if stays_running(name) && unit["active"] == "inactive" {
+        } else if stays_running(name)
+            && unit["active"] == "inactive"
+            && !(settings_backup && crate::host_snapshot::SAMBA_UNITS.contains(&name))
+        {
             // Not failed, yet not running: Docker waiting for a drive that never
             // appeared, or a service someone stopped.
             out.add(
@@ -3873,7 +3935,7 @@ fn job_alert(out: &mut Alerts, s: &Value, j: &Value) {
                 format!("{}: the USB drive was not plugged in", text(&j["name"]))
             } else if j["rolled_back"] == true {
                 format!(
-                    "{}: the update was undone, your apps work",
+                    "{}: an update was undone; everything runs as before",
                     text(&j["name"])
                 )
             } else {
@@ -3944,7 +4006,11 @@ fn update_alerts(out: &mut Alerts, s: &Value) {
                     text(&u["available"]),
                     text(&u["current"])
                 ),
-                "A major version is not installed automatically, because it can need extra steps. Read MONTHLY-MAINTENANCE.md, \"Major version updates\".",
+                if u["chosen_on_updates_page"] == true {
+                    "A new major version can change how the app works, so it is installed only when you choose it: read What changed on the Updates page, then press Install at the next update night."
+                } else {
+                    "A major version is not installed automatically, because it can need extra steps. Read MONTHLY-MAINTENANCE.md, \"Major version updates\"."
+                },
             );
         }
     }
@@ -4123,20 +4189,7 @@ fn notification_status(now: f64) -> Value {
         &common::unit_folder(Path::new("/run/nekoserver-notifications")).join("delivery.json"),
         64000,
     );
-    let (code, output) = probe(
-        &[
-            "systemctl",
-            "show",
-            "nekoserver-notifications.timer",
-            "--property=LoadState,ActiveState,NextElapseUSecRealtime",
-        ],
-        8,
-    );
-    let fields = output
-        .lines()
-        .filter_map(|line| line.split_once('='))
-        .collect::<std::collections::BTreeMap<_, _>>();
-    let timer = json!({"installed":code==0&&fields.get("LoadState")==Some(&"loaded"),"active":fields.get("ActiveState")==Some(&"active"),"next_run":fields.get("NextElapseUSecRealtime").filter(|s|!s.is_empty()).map(|s|chars(s,80))});
+    let timer = timer_of("nekoserver-notifications");
     let mut status = if saved["format"] == "neko-delivery-v1"
         && ["pass", "fail", "unknown"].contains(&text(&saved["status"]))
     {
@@ -4144,7 +4197,11 @@ fn notification_status(now: f64) -> Value {
     } else {
         "unknown"
     };
-    if delivery_late(timer["active"] == true, saved["generated_at"].as_f64(), now) {
+    if delivery_late(
+        timer["installed"] == true && timer_on(&timer),
+        saved["generated_at"].as_f64(),
+        now,
+    ) {
         status = "stale";
     }
     // Why the last alerts were not sent (notify.rs why_not_sent), when they were not.
@@ -4368,6 +4425,10 @@ pub fn run(a: &Args) -> Result<()> {
     } else {
         json!({"apps": []})
     };
+    let held = held_majors(&result["waiting_updates"]);
+    if let Some(rows) = result["updates"].as_array_mut() {
+        rows.extend(held);
+    }
     // New recommended download sources an update found Prowlarr lacking, waiting for
     // "Add them" or "No thanks" (media-connect.py writes the list).
     result["recommended_sources"] =
@@ -4568,10 +4629,11 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
         None if add_at_work(&report, active) => f64::INFINITY,
         None => ran_until,
     };
-    let failed_by = if setup_ran.is_none_or(|ran| ran <= finished) {
-        report["failed_by"].take()
-    } else {
+    let setup_since = setup_ran.is_some_and(|ran| ran > finished);
+    let failed_by = if setup_since {
         Value::Null
+    } else {
+        report["failed_by"].take()
     };
     let last = last_add(report, setup_ran, ran_until, &states, active);
     let items = cfg["add_apps"]["items"]
@@ -4602,9 +4664,16 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
         })
         .collect::<Vec<_>>();
     let mut job = add_job(data, setup_ran, ran_until, &states, active);
-    // A failed add that a setup run since has put right (last_add finds none of its steps
-    // open) has no box either: its card says Installed.
-    if last.is_none() && matches!(job["status"].as_str(), Some("fail" | "needs_you")) {
+    // The box tells how the add ended only while its card still shows that end. A setup run
+    // since then (at the server, the update night) decides the card: an add that ended well
+    // or was refused has no box after it, and a failed one none once that run put it right
+    // (last_add finds none of its steps open).
+    let ended_shown = match job["status"].as_str() {
+        Some("pass" | "refused") => !setup_since,
+        Some("fail" | "needs_you") => last.is_some(),
+        _ => true,
+    };
+    if !ended_shown {
         job = Value::Null;
     }
     json!({"items": items, "remove": cfg["add_apps"]["remove"], "last": last.map(|(id, ..)| id),
@@ -4910,7 +4979,7 @@ mod add_apps_tests {
 
     #[test]
     fn each_part_says_whether_it_is_here_and_how_it_is_added() {
-        let data = std::env::temp_dir().join(format!("neko-add-apps-{}", std::process::id()));
+        let data = crate::testkit::temp_dir().join(format!("neko-add-apps-{}", std::process::id()));
         fs::create_dir_all(data.join("compose/navidrome")).unwrap();
         fs::write(
             data.join("compose/navidrome/compose.yaml"),
@@ -5005,7 +5074,8 @@ mod add_apps_tests {
 
     #[test]
     fn an_add_that_failed_shows_not_finished_until_an_add_or_setup_ends_well() {
-        let data = std::env::temp_dir().join(format!("neko-add-failed-{}", std::process::id()));
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-add-failed-{}", std::process::id()));
         fs::create_dir_all(data.join("compose/navidrome")).unwrap();
         fs::create_dir_all(data.join("installer/state")).unwrap();
         fs::create_dir_all(data.join("reports/jobs")).unwrap();
@@ -5075,6 +5145,18 @@ mod add_apps_tests {
         fs::write(data.join("reports/jobs/add.json"), refused.to_string()).unwrap();
         assert_eq!(shown(0)["state"], "unfinished");
         assert_eq!(shown(0)["reason"], "Home addresses: it failed");
+        let job = || add_apps(&cfg, Some(&data), &|_| false)["job"].clone();
+        assert_eq!(job()["status"], "refused");
+        // A setup run since a refused add, or since one that ended well, decides the card:
+        // the box that said how the add ended is gone.
+        let mut since = refused.clone();
+        since["finished_at"] = json!(setup_ran - 60.0);
+        fs::write(data.join("reports/jobs/add.json"), since.to_string()).unwrap();
+        assert!(job().is_null());
+        report("media_music", "pass", setup_ran + 9.0);
+        assert_eq!(job()["status"], "pass");
+        report("media_music", "pass", setup_ran - 60.0);
+        assert!(job().is_null());
         // Without an add: an app whose step failed after its Compose file was written.
         fs::remove_file(data.join("reports/jobs/add.json")).unwrap();
         fs::write(
@@ -5190,7 +5272,7 @@ mod add_apps_tests {
 
     #[test]
     fn the_download_vpn_follows_the_dashboards_switch() {
-        let data = std::env::temp_dir().join(format!("neko-add-vpn-{}", std::process::id()));
+        let data = crate::testkit::temp_dir().join(format!("neko-add-vpn-{}", std::process::id()));
         fs::create_dir_all(crate::download_vpn::folder(&data)).unwrap();
         fs::create_dir_all(data.join("installer/state")).unwrap();
         fs::write(
@@ -5219,7 +5301,7 @@ mod add_apps_tests {
 
     #[test]
     fn an_add_at_work_shows_its_step_and_the_last_lines_of_its_log() {
-        let data = std::env::temp_dir().join(format!("neko-add-job-{}", std::process::id()));
+        let data = crate::testkit::temp_dir().join(format!("neko-add-job-{}", std::process::id()));
         fs::create_dir_all(data.join("reports/jobs")).unwrap();
         fs::create_dir_all(data.join("installer/adds")).unwrap();
         let report = json!({"format": "neko-add-v1", "item": "media_music", "title": "Music - Navidrome",
@@ -5327,8 +5409,8 @@ mod upgrade_progress_tests {
 
     #[test]
     fn the_stage_and_the_crates_compiled_of_this_upgrade_are_shown() {
-        let dir =
-            std::env::temp_dir().join(format!("neko-upgrade-progress-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir()
+            .join(format!("neko-upgrade-progress-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let (journal, progress) = (dir.join("upgrade.json"), dir.join("progress.json"));
         // No upgrade at work: nothing to show, whatever an earlier build left.
@@ -5592,7 +5674,7 @@ mod os_tests {
     /// setup wrote in them, so the nights move into the day: this must be said.
     #[test]
     fn a_time_zone_changed_since_setup_is_said_with_what_to_do() {
-        let dir = std::env::temp_dir().join(format!("neko-zone-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir().join(format!("neko-zone-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let (link, file) = (dir.join("localtime"), dir.join("timezone"));
@@ -5868,7 +5950,8 @@ mod os_tests {
     fn only_the_apps_the_gateway_publishes_get_a_phone_link() {
         // Only the apps the gateway publishes get an "Open" link on a phone: a link for an
         // app with a Tailscale port that the gateway does not publish leads nowhere.
-        let dir = std::env::temp_dir().join(format!("neko-remote-apps-{}", std::process::id()));
+        let dir =
+            crate::testkit::temp_dir().join(format!("neko-remote-apps-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let report = dir.join("gateway-tailnet.json");
@@ -5888,7 +5971,7 @@ mod os_tests {
     #[test]
     fn a_hung_drive_never_holds_up_the_dashboard() {
         use std::time::{Duration, Instant};
-        let key = std::env::temp_dir().join(format!("neko-hung-{}", std::process::id()));
+        let key = crate::testkit::temp_dir().join(format!("neko-hung-{}", std::process::id()));
         // A question that never comes back in time (statvfs on a hung drive).
         let start = Instant::now();
         let hung = answered_within(&key, Duration::from_millis(200), || {
@@ -6027,6 +6110,17 @@ mod os_tests {
             ),
             json!([])
         );
+        // systemd too busy to answer (timer_of): not known to be off, the warnings stay.
+        let busy = json!({"active": false, "installed": true, "known": false});
+        assert_eq!(
+            alerts(
+                &json!({"notifications":{"status":"fail","timer":busy},"heartbeat":{"status":"fail","timer":busy}})
+            )
+            .as_array()
+            .unwrap()
+            .len(),
+            2
+        );
     }
     /// An expiry already past while Tailscale still says "Running" is a server signed out,
     /// not "runs out soon"; Go's zero time is no expiry at all; a Tailscale switched off or
@@ -6148,7 +6242,8 @@ mod os_tests {
     }
     #[test]
     fn a_monthly_record_left_for_hours_is_said_on_its_row() {
-        let dir = std::env::temp_dir().join(format!("neko-stuck-night-{}", std::process::id()));
+        let dir =
+            crate::testkit::temp_dir().join(format!("neko-stuck-night-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let record = dir.join("maintenance-resume.json");
         fs::write(&record, r#"{"kind": "audit", "phase": "restoring"}"#).unwrap();
@@ -6623,6 +6718,14 @@ mod os_tests {
             .unwrap()
             .iter()
             .any(|a| a["id"] == "startup:nekoserver-dashboard.service:failed"));
+        // The control service whose start is still queued behind Docker at boot is
+        // starting, not "not running"; with no start queued, it is not running.
+        let control = |job: &str| {
+            let units = parse_startup(&format!("Id=nekoserver-control.service\nLoadState=loaded\nUnitFileState=enabled\nActiveState=inactive\nJob={job}"));
+            alerts(&json!({ "startup": units }))[0]["title"].clone()
+        };
+        assert_eq!(control("2041"), Value::Null);
+        assert_eq!(control(""), "Fan & light control is not running");
         // Enabled but failed is not healthy; a finished one-shot is.
         let units = parse_startup("Id=smb.service\nLoadState=loaded\nUnitFileState=enabled\nActiveState=failed\n\nId=nekoserver-app-resume.service\nLoadState=loaded\nUnitFileState=enabled\nActiveState=inactive");
         let shown = alerts(&json!({ "startup": units }));
@@ -6706,8 +6809,8 @@ mod os_tests {
     }
     #[test]
     fn damaged_backup_copies_reach_the_dashboard_and_raise_an_alert() {
-        let data =
-            std::env::temp_dir().join(format!("neko-collect-integrity-{}", std::process::id()));
+        let data = crate::testkit::temp_dir()
+            .join(format!("neko-collect-integrity-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         let report = crate::backup::Integrity {
             unverified: 7,
@@ -6746,7 +6849,7 @@ mod os_tests {
     }
     #[test]
     fn major_updates_found_by_the_daily_check_are_alerted() {
-        let root = std::env::temp_dir().join(format!("neko-updates-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-updates-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let notes = root.join(crate::updates::FOLDER).join("notes");
         fs::create_dir_all(&notes).unwrap();
@@ -6764,6 +6867,26 @@ mod os_tests {
         assert!(text(&shown[0]["title"]).contains("Nextcloud 32 is available"));
         assert_eq!(updates(&cfg, false), json!([]));
         let _ = fs::remove_dir_all(root);
+    }
+    /// A new major version of any other app waits for you, so it is said, as Immich's and
+    /// Nextcloud's are, until you choose a version for that app.
+    #[test]
+    fn a_new_major_version_waiting_for_you_is_alerted() {
+        let row = |version: &str, major: bool, approved: bool, seen: f64| json!({"version": version, "major": major, "approved": approved, "first_seen": seen});
+        let waiting = json!({"apps": [
+            {"app": "sonarr", "installed": "4.0.20.3014-ls9",
+                "waiting": [row("4.0.21.1-ls10", false, false, 1.0), row("5.0.1.1-ls1", true, false, 2.0)]},
+            {"app": "radarr", "installed": "7.0.3", "waiting": [row("8.0.0", true, true, 1.0)]},
+            {"app": "lidarr", "installed": "3.1.6", "waiting": [row("3.1.7", false, false, 1.0)]},
+        ]});
+        let held = held_majors(&waiting);
+        assert_eq!(held.len(), 1, "{held:?}");
+        let shown = alerts(&json!({ "updates": held }));
+        assert_eq!(
+            text(&shown[0]["title"]),
+            "Sonarr 5.0.1.1-ls1 is available (you have 4.0.20.3014-ls9)"
+        );
+        assert!(text(&shown[0]["detail"]).contains("only when you choose it"));
     }
     /// The weekly copy's missing USB drive, said whole on the dashboard: what to do if
     /// the drive was replaced is its last sentence.
@@ -6809,7 +6932,7 @@ mod os_tests {
     /// overdue: the card keeps saying what was left out.
     #[test]
     fn a_job_done_in_part_each_night_is_not_overdue() {
-        let data = std::env::temp_dir().join(format!("neko-partial-{}", std::process::id()));
+        let data = crate::testkit::temp_dir().join(format!("neko-partial-{}", std::process::id()));
         let _ = fs::remove_dir_all(&data);
         fs::create_dir_all(data.join("reports/jobs")).unwrap();
         let cfg = json!({"data_mount": data.to_string_lossy()});
@@ -6832,7 +6955,7 @@ mod os_tests {
     /// other failure of the copy stays urgent.
     #[test]
     fn a_usb_drive_left_unplugged_is_a_warning_that_says_so() {
-        let data = std::env::temp_dir().join(format!("neko-usb-away-{}", std::process::id()));
+        let data = crate::testkit::temp_dir().join(format!("neko-usb-away-{}", std::process::id()));
         let _ = fs::remove_dir_all(&data);
         fs::create_dir_all(data.join("reports/jobs")).unwrap();
         let cfg = json!({"data_mount": data.to_string_lossy(), "photos": {"external_backup_uuid": "0000dead-0000-4000-8000-00000000beef"}, "nextcloud": {"enabled": true}});
@@ -6960,7 +7083,7 @@ mod os_tests {
     /// is said.
     #[test]
     fn a_laptop_on_its_battery_is_said() {
-        let dir = std::env::temp_dir().join(format!("neko-battery-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir().join(format!("neko-battery-{}", std::process::id()));
         let supply = |name: &str, fields: &[(&str, &str)]| {
             let folder = dir.join(name);
             fs::create_dir_all(&folder).unwrap();
@@ -7130,18 +7253,14 @@ mod integrity_tests {
     fn write_old(path: &Path, bytes: &[u8]) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, bytes).unwrap();
-        let past = libc::timespec {
-            tv_sec: 1_000_000_000,
-            tv_nsec: 0,
-        };
-        let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
-        unsafe { libc::utimensat(libc::AT_FDCWD, c.as_ptr(), [past, past].as_ptr(), 0) };
+        crate::testkit::set_times(path, 1_000_000_000);
     }
     /// The monthly full check finds a damaged copy of a photo Immich no longer has; the
     /// next weekly (quick) run must not make it look repaired.
     #[test]
     fn a_quick_run_keeps_the_damage_a_full_check_found() {
-        let root = std::env::temp_dir().join(format!("neko-integrity-keep-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-integrity-keep-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let (library, hdd, data) = (root.join("library"), root.join("hdd"), root.join("data"));
         write_old(&library.join("upload/u/b.jpg"), b"photo b");
@@ -7355,8 +7474,8 @@ mod user_panel_tests {
     /// Ask Neko's page is shown only when the assistant was chosen and its model is set up.
     #[test]
     fn the_assistant_is_shown_only_when_set_up() {
-        let root =
-            std::env::temp_dir().join(format!("neko-collect-assistant-{}", std::process::id()));
+        let root = crate::testkit::temp_dir()
+            .join(format!("neko-collect-assistant-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("reports")).unwrap();
         let yes = json!({"assistant": {"wanted": true}});
@@ -7492,7 +7611,8 @@ mod user_panel_tests {
     }
     #[test]
     fn a_new_usb_drive_inherits_no_checksum_result_from_the_old_one() {
-        let data = std::env::temp_dir().join(format!("neko-usb-integrity-{}", std::process::id()));
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-usb-integrity-{}", std::process::id()));
         let _ = fs::remove_dir_all(&data);
         fs::create_dir_all(&data).unwrap();
         let clean = crate::backup::Integrity::default();
@@ -7698,6 +7818,25 @@ mod user_panel_tests {
             "{said}"
         );
     }
+    /// Samba stopped by the settings backup at work is that backup's plan, not an alert;
+    /// stopped while it is not at work, or failed, it is.
+    #[test]
+    fn samba_stopped_by_the_settings_backup_is_no_alert() {
+        let seen = |active: &str, host: &str| {
+            alerts(&json!({
+                "startup": [{"unit": "smbd.service", "name": "Shared folders (Samba)", "enabled": true, "active": active}],
+                "backups": [{"id": "host", "status": host}]}))
+        };
+        assert_eq!(seen("inactive", "running"), json!([]));
+        assert_eq!(
+            seen("inactive", "pass")[0]["id"],
+            "startup:smbd.service:failed"
+        );
+        assert_eq!(
+            seen("failed", "running")[0]["id"],
+            "startup:smbd.service:failed"
+        );
+    }
     #[test]
     fn apps_down_with_docker_are_its_one_alert_not_ten_unchecked_apps() {
         // Docker stopped: one alert from Docker naming the apps down with it, not "Not
@@ -7776,7 +7915,8 @@ mod user_panel_tests {
     /// With the HDD missing its archive's old "matches" is not shown as current.
     #[test]
     fn the_hdd_archive_check_waits_for_the_hdd() {
-        let data = std::env::temp_dir().join(format!("neko-collect-away-{}", std::process::id()));
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-collect-away-{}", std::process::id()));
         let _ = fs::remove_dir_all(&data);
         for section in ["archive", "usb_photos"] {
             crate::backup::save_integrity(
@@ -7834,9 +7974,16 @@ mod user_panel_tests {
         ));
         assert_eq!(
             undone_reason(&saved),
-            "The update was undone: your apps are back on their previous version and work as before. It is tried again next week. Why: Failed while starting the updated apps: prowlarr 3.1.0.5799-ls170: prowlarr was not ready after 5 minutes (Missing healthy services)."
+            "The update was undone: what it changed is back on its previous version and works as before. It is tried again next week. Why: Failed while starting the updated apps: prowlarr 3.1.0.5799-ls170: prowlarr was not ready after 5 minutes (Missing healthy services)."
         );
         assert_eq!(job_status(&saved, undone("updates", &saved)), "partial");
+        // A reason led by an app's id names the app as the page does.
+        let qbit = json!({"reason": "qbittorrent 5.1.4-r0-ls400: refused; undone"});
+        assert!(
+            undone_reason(&qbit).ends_with(" Why: qBittorrent 5.1.4-r0-ls400: refused; undone."),
+            "{}",
+            undone_reason(&qbit)
+        );
         let shown = alerts(
             &json!({"backups": [{"id": "updates", "name": "Weekly app updates",
             "status": "partial", "rolled_back": true, "reason": undone_reason(&saved)}]}),
@@ -7844,7 +7991,7 @@ mod user_panel_tests {
         assert_eq!(shown[0]["level"], "warning");
         assert_eq!(
             shown[0]["title"],
-            "Weekly app updates: the update was undone, your apps work"
+            "Weekly app updates: an update was undone; everything runs as before"
         );
     }
     /// A reason the report cut at 300 characters ends at a whole sentence or word, and the
@@ -7878,10 +8025,27 @@ mod user_panel_tests {
         assert_eq!(utc_seconds(""), None);
         assert_eq!(utc_seconds("n/a"), None);
     }
+    /// A failed monthly check's retry night shows as its next run, ahead of next month's;
+    /// a retry night already past (no next run) changes nothing.
+    #[test]
+    fn the_retry_night_shows_as_the_monthly_checks_next_run() {
+        let month = json!({"installed": true, "next_run": "Fri 2027-01-01 02:30:00 UTC", "next_run_at": 1_798_770_600.0});
+        let night =
+            json!({"next_run": "Wed 2026-12-16 02:30:00 UTC", "next_run_at": 1_797_388_200.0});
+        let mut timer = month.clone();
+        sooner_run(&mut timer, &night);
+        assert_eq!(timer["next_run"], night["next_run"]);
+        assert_eq!(timer["next_run_at"], night["next_run_at"]);
+        assert_eq!(timer["installed"], true);
+        let mut timer = month.clone();
+        sooner_run(&mut timer, &json!({"next_run": null, "next_run_at": null}));
+        assert_eq!(timer, month);
+    }
     /// An app setup never got to (no Compose file on the app SSD) is "not set up".
     #[test]
     fn apps_setup_never_reached_are_not_set_up() {
-        let data = std::env::temp_dir().join(format!("neko-collect-setup-{}", std::process::id()));
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-collect-setup-{}", std::process::id()));
         let _ = fs::remove_dir_all(&data);
         fs::create_dir_all(data.join("compose/jellyfin")).unwrap();
         assert!(!set_up(&data, "jellyfin"));
@@ -8083,7 +8247,8 @@ mod round_two_tests {
     /// health of a NAS drive is the NAS's to watch.
     #[test]
     fn the_network_storage_box_is_shown_and_its_troubles_alerted() {
-        let root = std::env::temp_dir().join(format!("neko-nas-sessions-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-nas-sessions-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         for (n, target, state) in [
             (1, "iqn.2026-11.lab.nas:media", "LOGGED_IN"),
@@ -8146,7 +8311,8 @@ mod round_two_tests {
     /// the drive) is said, and not "back" until the count is reset by a repair.
     #[test]
     fn a_drive_with_filesystem_errors_is_said() {
-        let root = std::env::temp_dir().join(format!("neko-ext4-errors-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-ext4-errors-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("sys/sdb1")).unwrap();
         fs::write(root.join("sys/sdb1/errors_count"), "3\n").unwrap();
@@ -8193,7 +8359,8 @@ mod round_two_tests {
     /// The Steam Big Picture card only where the TV step set it up.
     #[test]
     fn the_tv_is_set_up_only_with_its_report() {
-        let data = std::env::temp_dir().join(format!("neko-collect-tv-{}", std::process::id()));
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-collect-tv-{}", std::process::id()));
         let _ = fs::remove_dir_all(&data);
         fs::create_dir_all(data.join("reports")).unwrap();
         // As the collector's settings carry it (modules/dashboard.py collector_settings):
@@ -8303,7 +8470,8 @@ mod round_two_tests {
     /// off, so a server without them reads the same as one that never had them.
     #[test]
     fn the_backup_cards_are_listed_like_the_other_jobs_only_while_switched_on() {
-        let data = std::env::temp_dir().join(format!("neko-cards-row-{}", std::process::id()));
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-cards-row-{}", std::process::id()));
         let _ = fs::remove_dir_all(&data);
         fs::create_dir_all(data.join("reports/jobs")).unwrap();
         fs::create_dir_all(data.join("cards")).unwrap();
@@ -8470,7 +8638,7 @@ mod behaviour_pins {
 
     #[test]
     fn an_app_without_its_container_is_not_set_up_or_not_known() {
-        let root = std::env::temp_dir().join(format!("neko-apps-pin-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-apps-pin-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let cfg = json!({"nextcloud": {"enabled": true}});
@@ -8607,7 +8775,7 @@ mod behaviour_pins {
         "critical", "critical", "critical", "warning", "warning", "warning", "critical", "warning",
         "warning", "warning",
     ];
-    const PINNED_WORDS: &str = "e03d2f3a947f049ac70cb5aca04ae09acb33bba52d13013c7c2f08c9ca0426c7";
+    const PINNED_WORDS: &str = "82b2769c4be1fd9fbf01d5db9aae38f7f505f0090394db821c03bbe31e444651";
 }
 /// Tests of the short functions split out of `applications` and `backups`.
 #[cfg(test)]
@@ -8729,7 +8897,7 @@ mod job_pins {
 
     #[test]
     fn each_job_row_reads_its_own_report_unit_and_setting() {
-        let root = std::env::temp_dir().join(format!("neko-jobs-pin-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-jobs-pin-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let jobs = root.join("reports/jobs");
         fs::create_dir_all(&jobs).unwrap();
@@ -8817,8 +8985,8 @@ mod split_tests {
     use super::*;
 
     fn folder(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("neko-collect-split-{name}-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir()
+            .join(format!("neko-collect-split-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -9111,6 +9279,8 @@ mod split_tests {
                 "missing_folders": ["/srv/usb/Photos"]},
             {"id": "n8", "from": "Eve", "state": "failed", "last_success": 9 * day,
                 "message": crate::nest::client::SETUP_RESTORE_UNFINISHED},
+            {"id": "n9", "from": "Flo", "state": "completed", "last_success": 10 * day - 60,
+                "paired_at": (10 * day - 120) as f64, "no_folders": true},
         ]}});
         let mut out = Alerts::default();
         nest_backup_alerts(&mut out, &s);
@@ -9120,11 +9290,16 @@ mod split_tests {
             [
                 "Backups to Dana failed",
                 "No backup to the family nest for 5 days",
-                "Nothing is backed up to Ari yet",
+                "Nothing is being backed up to Ari",
                 "Backups to Ana leave folders out",
-                "Backups to Eve wait for setup's restore"
+                "Backups to Eve wait for setup's restore",
+                "Nothing is being backed up to Flo"
             ]
         );
+        assert!(out.0[5]["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("No folders are chosen"));
         assert_eq!(
             out.0[4]["detail"],
             crate::nest::client::SETUP_RESTORE_UNFINISHED

@@ -198,6 +198,31 @@ class AfterALostDriveTests(unittest.TestCase):
         self.assertIn('Films and shows are not backed up', new_hdd)
         self.assertIn('*Dashboard* → *Libraries* → *Scan All Libraries*', new_hdd)
 
+    def test_a_failed_mirror_drive_is_replaced_from_the_drives_page_first(self):
+        page = (ROOT / 'dashboard/app.js').read_text()
+        for button in ('Add the replacement drive', 'Use this one'):
+            self.assertIn(f"'{button}'", page)
+        # The card is on the Drives page (renderDrives), not in Server health's drives.
+        drives_page = page.split('function renderDrives()')[1].split('\nfunction ')[0]
+        self.assertIn("mirrorCard(a, look || {}, busy), 'A mirror lost a drive'", drives_page)
+        for row in ('A drive of a RAID array failed', 'A drive of a Btrfs pool failed'):
+            said = doc('RECOVERY.md').split(row)[1].split(chr(10))[0]
+            self.assertIn('**Drives** page', said)
+            self.assertLess(said.index('**Add the replacement drive**'), said.index('Without the dashboard'))
+        self.assertIn('**Drives** page: **A mirror lost a drive** → **Add the replacement drive**', doc('STORAGE.md'))
+
+    def test_a_nest_owner_is_told_what_a_slot_and_a_new_pairing_leave(self):
+        """Removing a slot takes a family's off-site copy (they hear of it only at their next
+        backup), and a new pairing leaves the old backups at the old nest and needs a new kit."""
+        nest = doc('FAMILY-NEST.md')
+        removing = nest.split('- **Remove the slot**')[1].split('\n- ')[0]
+        self.assertIn('off-site copy', removing)
+        self.assertIn('**Tell them before you remove it**', removing)
+        pairing_again = ' '.join(nest.split('The first nest has no such button')[1].split('\n\n')[0].split())
+        self.assertIn('changed by pairing with another invite', pairing_again)
+        self.assertIn('they stay there until its owner removes your slot', pairing_again)
+        self.assertIn('Save the **Recovery Kit** again', pairing_again)
+
 
 class FirstReadTests(unittest.TestCase):
     """What a first-time reader of the README is told matches what setup and install.sh do."""

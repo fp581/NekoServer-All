@@ -1897,7 +1897,7 @@ def handed_over(config, target, checked=None):
         give_to(target, uid, gid, held.fd if held is not None else None)
         if Path(target).parent == Path(config['media_mount']) / 'restored':
             os.chown(Path(target).parent, 0, gid)
-            os.chmod(Path(target).parent, 0o750)
+            os.chmod(Path(target).parent, 0o750)  # nosec B103  # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions - owner and group only; nothing for other accounts
     except OSError as exc:
         return [
             f'They belong to root ({exc.strerror}), so your account can\'t open them yet. Run:',
@@ -2438,7 +2438,7 @@ def restore_music(config, prompt, output):
             give_to(target, uid, gid)
             if Path(target).parent == restore_home(config):
                 os.chown(Path(target).parent, 0, gid)
-                os.chmod(Path(target).parent, 0o750)
+                os.chmod(Path(target).parent, 0o750)  # nosec B103  # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions - owner and group only; nothing for other accounts
             handed = [f'The folder and its files now belong to {name}, the account the music apps run as.']
         except OSError as exc:
             handed = [

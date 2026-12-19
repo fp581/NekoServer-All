@@ -161,10 +161,12 @@ impl Strikes {
     }
 }
 
-/// Wrong PINs that all other devices together may still type. Each device has its own
+/// Wrong PINs that many sources together may still type. Each device has its own
 /// lockout, so one phone typing wrong PINs never locks out another (or the server). This
-/// shared allowance stops many devices from guessing side by side: it refills slowly
-/// (one try every two hours), and when it is used up, only the server itself can unlock.
+/// shared allowance stops many sources from guessing side by side: it refills slowly
+/// (one try every two hours). All other devices share one, and the server itself (its
+/// accounts and programs, whatever the web server names them) shares another, so each
+/// side can still unlock when the other has used up its own.
 struct Allowance {
     left: f64,
     refilled: Instant,
@@ -261,6 +263,7 @@ pub struct Gate {
     tokens: BTreeMap<String, Instant>,
     strikes: BTreeMap<String, Strikes>,
     shared: Allowance,
+    on_server: Allowance,
     /// Where the unlocks are kept across a restart of this service (kept_in), and the
     /// ones read from there: each unlock's fingerprint and when it was made.
     kept: Option<PathBuf>,
@@ -289,8 +292,8 @@ fn seconds_now() -> u64 {
 fn source_of(request: &Value) -> String {
     if request["local"] == true {
         // Each account on the server itself counts on its own (the web server tells the
-        // account from the connection): another account's program typing wrong PINs never
-        // locks out the person at the server.
+        // account from the connection): another account's program typing wrong PINs does
+        // not lock out the person at the server, until the server's shared tries run out.
         return match request["source"]
             .as_str()
             .and_then(|s| s.strip_prefix("account:"))
@@ -316,11 +319,13 @@ fn is_local(source: &str) -> bool {
 }
 /// A program of another account on the server itself that sent Tailscale's headers (the
 /// web server saw that the connection was not Tailscale's). It has its own lockout and
-/// never uses up the wrong PINs that the devices share.
+/// shares the server's wrong PINs, never the devices'.
 const PROGRAM: &str = "remote:program:";
 /// The refusal when the devices together typed too many wrong PINs: not this device's
 /// own lockout, so it says so.
 const SHARED_USED_UP: &str = "Too many wrong PINs from other devices together, so phones and tablets must wait (one more try every 2 hours). On the server itself you can still unlock.";
+/// The same for the server itself: phones and tablets can still unlock.
+const SERVER_USED_UP: &str = "Too many wrong PINs on the server itself, so it must wait (one more try every 2 hours). Choosing a new PIN in setup starts it over.";
 impl Gate {
     pub fn new(pin: Option<Value>) -> Self {
         Gate {
@@ -370,8 +375,13 @@ impl Gate {
                     },
                 );
             }
-            if let Some(left) = found["shared_left"].as_f64() {
-                self.shared.left = left.clamp(0.0, SHARED_TRIES);
+            for (field, allowance) in [
+                ("shared_left", &mut self.shared),
+                ("server_left", &mut self.on_server),
+            ] {
+                if let Some(left) = found[field].as_f64() {
+                    allowance.left = left.clamp(0.0, SHARED_TRIES);
+                }
             }
         }
         self.kept = Some(file);
@@ -403,7 +413,7 @@ impl Gate {
             })
             .collect();
         let record = json!({"format": "neko-unlocks-v1", "pin": self.pin_fingerprint(), "unlocks": unlocks,
-            "strikes": strikes, "shared_left": self.shared.left});
+            "strikes": strikes, "shared_left": self.shared.left, "server_left": self.on_server.left});
         let _ = common::atomic(file, record.to_string().as_bytes(), 0o600);
     }
     /// The record for this source, making room when the list is full.
@@ -421,15 +431,23 @@ impl Gate {
         if !self.strikes.contains_key(source) && self.strikes.len() >= MAX_SOURCES {
             self.strikes.retain(|_, s| !s.quiet());
         }
-        let key = if is_local(source)
-            || self.strikes.contains_key(source)
-            || self.strikes.len() < MAX_SOURCES
-        {
-            source.to_string()
+        // The server's accounts count toward the limit too; past it they share "local".
+        let key = if self.strikes.contains_key(source) || self.strikes.len() < MAX_SOURCES {
+            source
+        } else if is_local(source) {
+            LOCAL
         } else {
-            "remote:others".to_string()
+            "remote:others"
         };
-        self.strikes.entry(key).or_default()
+        self.strikes.entry(key.to_string()).or_default()
+    }
+    /// The wrong PINs this source shares with others, and what is said when they run out.
+    fn allowance(&mut self, source: &str) -> (&mut Allowance, &'static str) {
+        if is_local(source) || source.starts_with(PROGRAM) {
+            (&mut self.on_server, SERVER_USED_UP)
+        } else {
+            (&mut self.shared, SHARED_USED_UP)
+        }
     }
     pub fn unlock(&mut self, pin: &str, request: &Value) -> Value {
         if let Some(refused) = self.check_pin(pin, request) {
@@ -448,13 +466,12 @@ impl Gate {
     /// is right, else the refusal. Wrong ones count against the same lockouts as unlock.
     pub fn check_pin(&mut self, pin: &str, request: &Value) -> Option<Value> {
         let source = source_of(request);
-        let local = is_local(&source);
-        let shares = !local && !source.starts_with(PROGRAM);
         if let Some(wait) = self.strikes_for(&source).wait() {
             return Some(locked_out(wait));
         }
-        if shares && self.shared.used_up() {
-            return Some(refuse_waiting("E45", SHARED_USED_UP, self.shared.wait()));
+        let (shared, used_up) = self.allowance(&source);
+        if shared.used_up() {
+            return Some(refuse_waiting("E45", used_up, shared.wait()));
         }
         let Some(record) = &self.pin else {
             return Some(refuse(
@@ -464,24 +481,20 @@ impl Gate {
         };
         if !valid_pin(pin) || !pin_matches(record, pin) {
             self.strikes_for(&source).failed();
-            if shares {
-                self.shared.left -= 1.0;
-            }
+            self.allowance(&source).0.left -= 1.0;
             self.keep();
             let strikes = self.strikes_for(&source);
-            let (mut left, wait) = (strikes.left(), strikes.wait());
-            if shares {
-                // The tries all devices share can run out first.
-                if wait.is_none() && self.shared.left < 1.0 {
-                    return Some(refuse_waiting(
-                        "E44",
-                        &format!("Wrong PIN. {SHARED_USED_UP}"),
-                        self.shared.wait(),
-                    ));
-                }
-                left = left.min(self.shared.left as usize);
+            let (left, wait) = (strikes.left(), strikes.wait());
+            let (shared, used_up) = self.allowance(&source);
+            // The tries shared with others can run out first.
+            if wait.is_none() && shared.left < 1.0 {
+                return Some(refuse_waiting(
+                    "E44",
+                    &format!("Wrong PIN. {used_up}"),
+                    shared.wait(),
+                ));
             }
-            return Some(wrong_pin(left, wait));
+            return Some(wrong_pin(left.min(shared.left as usize), wait));
         }
         // The right PIN starts this device over; the shared allowance only refills with time.
         self.strikes.remove(&source);
@@ -1288,6 +1301,7 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
 /// The release's restore tool, which setup puts beside this program (modules/dashboard.py)
 /// and enrolment writes onto every backup card.
 fn restore_tool() -> PathBuf {
+    // nosemgrep: rust.lang.security.current-exe.current-exe - Linux's /proc/self/exe, this root-owned program's own path; only its folder is used
     std::env::current_exe()
         .ok()
         .and_then(|p| {
@@ -1335,20 +1349,21 @@ fn apps_held(op: &str, request: &Value, operation_lock: &Path) -> Option<Value> 
         CHANGES_APPS.contains(&op) || NEST_JOBS.contains(&op) || NEST_LIBRARY.contains(&op);
     let looks = op == "app_media_change" && request["change"] == "look";
     (changes && !looks && assist::held(operation_lock)).then(|| {
-        let adding = common::probe(
+        let (code, units) = common::probe(
             &[
                 "systemctl",
                 "list-units",
                 "--no-legend",
                 "--state=active,activating",
                 "nekoserver-add@*",
+                "nekoserver-media-folders.service",
+                "nekoserver-media-overflow.service",
+                "nekoserver-upgrade@*",
+                "nekoserver-upgrade-resume.service",
             ],
             10,
         );
-        refuse(
-            "E47",
-            held_words(adding.0 == 0 && !adding.1.trim().is_empty()),
-        )
+        refuse("E47", held_words(if code == 0 { &units } else { "" }))
     })
 }
 
@@ -1366,7 +1381,7 @@ fn nest_waits(op: &str, journals: &[&Path; 7]) -> Option<Value> {
     let change = if NEST_JOBS.contains(&op) {
         apps::Change::Drives
     } else if NEST_LIBRARY.contains(&op) {
-        apps::Change::Settings(&["jellyfin", "navidrome", "seerr"])
+        apps::Change::Settings
     } else {
         return None;
     };
@@ -1379,11 +1394,16 @@ fn job_waits(change: apps::Change, journals: &[&Path; 7]) -> Option<Value> {
     Some(refuse("E47", &format!("{job}. Try again after that.")))
 }
 
-/// What a refused app change says: an app being added (the Add apps page shows how far it
-/// is), or another job, such as a drive move.
-fn held_words(adding: bool) -> &'static str {
-    if adding {
+/// What a refused app change says: the job holding the operation lock, named from the
+/// units systemd lists as running (`units`), with the page that shows how far it is; or
+/// another job, such as a drive move.
+fn held_words(units: &str) -> &'static str {
+    if units.contains("nekoserver-add@") {
         "An app is being added (the Add apps page shows how far it is); try again when it has finished. Nothing was changed."
+    } else if units.contains("nekoserver-media-") {
+        "A change on the Media folders page is at work (that page shows how far it is; a copy into the library can take hours); try again when it has finished. Nothing was changed."
+    } else if units.contains("nekoserver-upgrade") {
+        "NekoServer is upgrading (the Updates page, NekoServer tab, shows how far it is); try again when it has finished. Nothing was changed."
     } else {
         "A drives job (or another NekoServer job) is at work; try again when it has finished. Nothing was changed."
     }
@@ -1529,7 +1549,7 @@ fn media_request(service: &Arc<Service>, config: &Path, op: &str, request: &Valu
         if connected.is_err() {
             return refuse("E47", "The app SSD is not connected, so your media folders can't be changed now. Nothing was changed. Connect it (or restart the server), then try again.");
         }
-        if let Some(refused) = media_change_waits(request, &cfg, &apps::journals()) {
+        if let Some(refused) = media_change_waits(request, &apps::journals()) {
             return refused;
         }
     }
@@ -1539,14 +1559,11 @@ fn media_request(service: &Arc<Service>, config: &Path, op: &str, request: &Valu
 /// A Media folders change restarts the media apps and writes into their settings, so it
 /// waits as the TMDB key does. A look changes nothing and never waits (as in
 /// media_locations.py), or the page could not show the folders while a job is unfinished.
-fn media_change_waits(request: &Value, cfg: &Value, journals: &[&Path; 7]) -> Option<Value> {
+fn media_change_waits(request: &Value, journals: &[&Path; 7]) -> Option<Value> {
     if request["change"] == "look" {
         return None;
     }
-    job_waits(
-        apps::Change::Settings(&common::media_services(cfg)),
-        journals,
-    )
+    job_waits(apps::Change::Settings, journals)
 }
 /// A request of the Drives page (the PIN is already checked). A job needs the app SSD:
 /// the code that runs it, and the settings, are kept there.
@@ -1720,7 +1737,7 @@ fn update_now(config: &Path, app: &str, sig: &str) -> Value {
     match chosen {
         Ok(version) => {
             let next = crate::collect::timer_of("nekoserver-updates")["next_run_at"].as_f64();
-            json!({"ok": true, "message": format!("{app} {version} is installed at the next update night ({}), with a snapshot first.", update_night(&cfg, next))})
+            json!({"ok": true, "message": format!("{app} {version} is installed at the next update night ({}), checked, and undone if it fails.", update_night(&cfg, next))})
         }
         Err(e) => refuse("E42", &e.to_string()),
     }
@@ -1746,17 +1763,12 @@ fn update_night(cfg: &Value, next_run_at: Option<f64>) -> String {
     };
     format!("{day} night")
 }
-/// The apps an answer to the recommended download sources writes into: Prowlarr, the apps
-/// it hands its sources to, and Jellyfin, whose streaming finds what it plays through them
-/// (media-connect.py --indexers, p2p_stream.refresh_sources).
-const SOURCES_WRITE_INTO: [&str; 5] = ["prowlarr", "sonarr", "radarr", "lidarr", "jellyfin"];
 /// The answer to the new recommended download sources, given to setup's own step.
 fn start_recommended_sources(config: &Path, answer: &str) -> Value {
     if let Some(refused) = job_drive_missing(&common::json(config, 64000)) {
         return refused;
     }
-    let sources = &SOURCES_WRITE_INTO;
-    if let Some(refused) = job_waits(apps::Change::Settings(sources), &apps::journals()) {
+    if let Some(refused) = job_waits(apps::Change::Settings, &apps::journals()) {
         return refused;
     }
     let unit = format!("nekoserver-recommended-sources@{answer}.service");
@@ -1822,7 +1834,7 @@ fn start_streaming_key(config: &Path, key: &str) -> Value {
     if let Some(refused) = job_drive_missing(&cfg) {
         return refused;
     }
-    if let Some(refused) = job_waits(apps::Change::Settings(&["jellyfin"]), &apps::journals()) {
+    if let Some(refused) = job_waits(apps::Change::Settings, &apps::journals()) {
         return refused;
     }
     if let Err(said) = keep_streaming_key(&data, key) {
@@ -1839,8 +1851,6 @@ fn start_streaming_key(config: &Path, key: &str) -> Value {
         ),
     }
 }
-/// The apps the download VPN's switch writes into: qBittorrent, and Prowlarr's proxy.
-const VPN_WRITES_INTO: [&str; 2] = ["qbittorrent", "prowlarr"];
 /// The Downloads through a VPN card (the PIN is already checked): a new VPN file (with its
 /// login, for an OpenVPN file that asks for one) is checked and kept root-only on the app
 /// SSD, the switch is kept there too, and the background service then sets qBittorrent and
@@ -1867,7 +1877,7 @@ fn download_vpn(config: &Path, request: &Value) -> Value {
     if let Some(refused) = job_drive_missing(&cfg) {
         return refused;
     }
-    if let Some(refused) = job_waits(apps::Change::Settings(&VPN_WRITES_INTO), &apps::journals()) {
+    if let Some(refused) = job_waits(apps::Change::Settings, &apps::journals()) {
         return refused;
     }
     if let Some(text) = file {
@@ -2075,7 +2085,14 @@ fn start_update_job(config: &Path, op: &str, app: &str, sig: &str) -> Value {
         "nekoserver-update-check.service".to_string()
     } else {
         let Some(app) = apps::installed(&cfg).into_iter().find(|a| *a == app) else {
-            return refuse("E42", "That app isn't installed on this server");
+            // A part beside the apps (maintenance/parts.rs) has no Update now.
+            let part = crate::maintenance::parts::PARTS
+                .iter()
+                .any(|p| p.name == app);
+            return refuse("E42", match part {
+                true => "This part is updated only on an update night: choose Install at the next update night on the Updates page",
+                false => "That app isn't installed on this server",
+            });
         };
         let waiting = crate::updates::valid_signature(sig)
             && guarded_ssd(config, &cfg).is_ok_and(|data| {
@@ -2347,6 +2364,7 @@ fn serve_socket(service: Arc<Service>) -> Result<()> {
     let _ = fs::remove_file(path);
     let listener = UnixListener::bind(path)?;
     // SAFETY: getgrnam reads the group database; the name is a NUL-terminated constant.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let gid = unsafe {
         let g = libc::getgrnam(GROUP.as_ptr() as *const libc::c_char);
         if g.is_null() {
@@ -2361,6 +2379,12 @@ fn serve_socket(service: Arc<Service>) -> Result<()> {
     } else {
         fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     }
+    answer_on(listener, service);
+    Ok(())
+}
+
+/// The web server's requests on `listener`, each answered on a thread of its own.
+pub(crate) fn answer_on(listener: UnixListener, service: Arc<Service>) {
     thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             // One thread per request: a slow lighting answer never holds up a fan change.
@@ -2388,7 +2412,6 @@ fn serve_socket(service: Arc<Service>) -> Result<()> {
             });
         }
     });
-    Ok(())
 }
 
 /// Lighting is re-applied at start (OpenRGB may start later) and after a failed change,
@@ -2471,6 +2494,7 @@ pub fn run(a: &Args) -> Result<()> {
         return set_pin(&config);
     }
     // SAFETY: installing a handler that only stores to an atomic flag.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     unsafe {
         libc::signal(
             libc::SIGTERM,
@@ -2621,7 +2645,7 @@ mod tests {
     fn an_upgrade_is_refused_while_a_drive_is_unplugged() {
         // Without this, the page would say "Upgrading" and the service would never start.
         let by_uuid =
-            std::env::temp_dir().join(format!("neko-upgrade-drives-{}", std::process::id()));
+            crate::testkit::temp_dir().join(format!("neko-upgrade-drives-{}", std::process::id()));
         fs::create_dir_all(&by_uuid).unwrap();
         fs::write(by_uuid.join("ssd-1"), "").unwrap();
         let cfg =
@@ -2680,7 +2704,7 @@ mod tests {
                 ];
                 assert_eq!(
                     changes.contains(&button),
-                    start.find("job_waits(apps::Change::Settings(") == Some(waits),
+                    start.find("job_waits(apps::Change::Settings,") == Some(waits),
                     "{button}"
                 );
                 assert!(waits < start.find("systemctl").unwrap(), "{button}");
@@ -2747,7 +2771,8 @@ mod tests {
     fn the_tmdb_key_waits_in_its_own_folder_and_a_missing_one_is_said_plainly() {
         // The key waits in a folder of its own: the secrets folder itself is one this service
         // may not write to, and a save there fails with "Is it connected?".
-        let data = std::env::temp_dir().join(format!("neko-streaming-key-{}", std::process::id()));
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-streaming-key-{}", std::process::id()));
         let _ = fs::remove_dir_all(&data);
         fs::create_dir_all(data.join("secrets")).unwrap();
         let key = "0123456789abcdef0123456789abcdef";
@@ -2791,7 +2816,8 @@ mod tests {
     /// password typed into it must be taken out first.
     #[test]
     fn the_question_goes_back_to_the_page_with_its_secrets_removed() {
-        let data = std::env::temp_dir().join(format!("neko-ask-question-{}", std::process::id()));
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-ask-question-{}", std::process::id()));
         let _ = fs::remove_dir_all(&data);
         fs::create_dir_all(data.join("secrets/accounts")).unwrap();
         // Planted values, put together here so nothing in this file is shaped like one.
@@ -2839,7 +2865,8 @@ mod tests {
     /// their secrets taken out.
     #[test]
     fn a_follow_up_question_comes_with_the_one_before_and_its_answer() {
-        let data = std::env::temp_dir().join(format!("neko-ask-follow-{}", std::process::id()));
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-ask-follow-{}", std::process::id()));
         let spoken = ["Blue", "-Horse-", "77"].concat();
         let earlier = json!({"question": format!("Why did the backup fail? my password is {spoken}"),
             "answer": "The Host and user snapshot failed: the HDD is full."});
@@ -2892,7 +2919,7 @@ mod tests {
     /// late (run here, not read from the source): the model is told both.
     #[test]
     fn the_model_is_told_how_old_the_readings_are_and_that_a_log_is_late() {
-        let data = std::env::temp_dir().join(format!("neko-ask-old-{}", std::process::id()));
+        let data = crate::testkit::temp_dir().join(format!("neko-ask-old-{}", std::process::id()));
         let status = json!({"generated_at": common::now() - 7200.0, "alerts": [
             {"id": "backup:music", "title": "Music library backup failed", "detail": "It stopped", "level": "warning"}]});
         // No time left for the log: its command is not started, and that is said.
@@ -2960,6 +2987,22 @@ mod tests {
             went_on["message"], "That app isn't installed on this server",
             "{went_on}"
         );
+    }
+
+    #[test]
+    fn update_now_on_a_part_points_to_the_update_night() {
+        let config = Path::new("/nonexistent/settings.json");
+        let sig = "a".repeat(16);
+        let part = start_update_job(config, "app_update_run", "tailscale", &sig);
+        assert!(
+            part["message"]
+                .as_str()
+                .unwrap()
+                .contains("next update night"),
+            "{part}"
+        );
+        let app = start_update_job(config, "app_update_run", "jellyfin", &sig);
+        assert_eq!(app["message"], "That app isn't installed on this server");
     }
 
     #[test]
@@ -3122,7 +3165,7 @@ mod tests {
     #[test]
     fn no_app_is_changed_while_a_drives_job_holds_the_lock() {
         use std::os::unix::io::AsRawFd;
-        let lock = std::env::temp_dir().join(format!("neko-op-lock-{}", std::process::id()));
+        let lock = crate::testkit::temp_dir().join(format!("neko-op-lock-{}", std::process::id()));
         fs::write(&lock, "").unwrap();
         let holder = fs::File::open(&lock).unwrap();
         // SAFETY: flock on a descriptor this test owns, as the Python job takes it.
@@ -3176,7 +3219,7 @@ mod tests {
     #[test]
     fn no_nest_job_starts_while_a_drives_job_waits_to_be_finished() {
         let journal =
-            std::env::temp_dir().join(format!("neko-nest-journal-{}", std::process::id()));
+            crate::testkit::temp_dir().join(format!("neko-nest-journal-{}", std::process::id()));
         let none = Path::new("/nonexistent/neko-tests/journal.json");
         let journals = [none, none, none, none, none, none, journal.as_path()];
         assert!(nest_waits("nest_restore", &journals).is_none());
@@ -3205,26 +3248,19 @@ mod tests {
                 .starts_with("An app update"));
         }
         assert!(nest_waits("nest_library", &backup_or_update).is_none());
-        // A failed update of an app the library never writes into holds none of it back.
-        fs::write(&journal, r#"{"models": {"immich": {}}}"#).unwrap();
-        for op in NEST_LIBRARY {
-            assert!(nest_waits(op, &backup_or_update).is_none(), "{op}");
-        }
-        fs::write(&journal, r#"{"models": {"navidrome": {}}}"#).unwrap();
-        assert!(nest_waits("nest_library_add", &backup_or_update).is_some());
         fs::remove_file(&journal).unwrap();
     }
 
     #[test]
     fn the_tmdb_key_and_sources_wait_for_an_app_update_not_a_backup() {
         let journal =
-            std::env::temp_dir().join(format!("neko-change-journal-{}", std::process::id()));
+            crate::testkit::temp_dir().join(format!("neko-change-journal-{}", std::process::id()));
         fs::write(&journal, "{}").unwrap();
         let none = Path::new("/nonexistent/neko-tests/journal.json");
         let waits = |at: usize| {
             let mut journals = [none; 7];
             journals[at] = &journal;
-            job_waits(apps::Change::Settings(&["jellyfin"]), &journals)
+            job_waits(apps::Change::Settings, &journals)
         };
         assert!(waits(1).is_none(), "an app backup");
         // A failed app update waiting to be undone would wipe what the service writes.
@@ -3238,26 +3274,25 @@ mod tests {
         // look at them changes nothing, so it goes on.
         let mut journals = [none; 7];
         journals[0] = &journal;
-        let cfg = json!({"media": {"services": ["jellyfin"]}});
-        let asked =
-            |change: &str| media_change_waits(&json!({ "change": change }), &cfg, &journals);
+        let asked = |change: &str| media_change_waits(&json!({ "change": change }), &journals);
         assert!(asked("add").is_some(), "a change");
         assert!(asked("look").is_none(), "a look");
-        // An update of an app the change does not write into puts back nothing of it.
+        // An update of an app the change does not write into is waited for too: the job's
+        // shared lock waits for every app update, and the button must not promise more.
         fs::write(&journal, r#"{"models": {"immich": {}}}"#).unwrap();
-        assert!(asked("add").is_none(), "an Immich update");
-        // The recommended sources reach Jellyfin's streaming too: its update is waited for.
-        fs::write(&journal, r#"{"models": {"jellyfin": {}}}"#).unwrap();
-        assert!(job_waits(apps::Change::Settings(&SOURCES_WRITE_INTO), &journals).is_some());
-        // A failed Prowlarr update waiting to be undone would put its proxy back.
-        fs::write(&journal, r#"{"models": {"prowlarr": {}}}"#).unwrap();
-        assert!(job_waits(apps::Change::Settings(&VPN_WRITES_INTO), &journals).is_some());
+        let refused = asked("add").expect("an Immich update");
+        let said = refused["message"].as_str().unwrap();
+        assert!(said.starts_with("An app update of Immich"), "{said}");
+        assert!(
+            !said.contains("sudo") && !said.contains("monthly update"),
+            "{said}"
+        );
         fs::remove_file(&journal).unwrap();
         let source = include_str!("control.rs");
         let media = &source[source.find("fn media_request(").unwrap()..];
         assert!(
             media
-                .find("media_change_waits(request, &cfg, &apps::journals())")
+                .find("media_change_waits(request, &apps::journals())")
                 .unwrap()
                 < media.find("media_folders::answer(").unwrap()
         );
@@ -4224,7 +4259,8 @@ mod tests {
     /// upgrade, a Drives job) would give every device fresh tries and the shared 50 again.
     #[test]
     fn wrong_pins_and_a_lockout_last_over_a_restart_of_the_service() {
-        let folder = std::env::temp_dir().join(format!("neko-strikes-{}", std::process::id()));
+        let folder =
+            crate::testkit::temp_dir().join(format!("neko-strikes-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         let file = folder.join("unlocks.json");
         let phone = json!({"source": "phone@example.com"});
@@ -4238,6 +4274,12 @@ mod tests {
         // the devices used are still used.
         assert_eq!(again.unlock("4321", &phone)["ok"], false);
         assert!(again.shared.left <= left);
+        // So are the server's own.
+        assert_eq!(again.unlock("0000", &json!({"local": true}))["ok"], false);
+        let server_left = again.on_server.left;
+        assert!(server_left < SHARED_TRIES);
+        let restarted = Gate::new(Some(quick_pin("4321"))).kept_in(file.clone());
+        assert_eq!(restarted.on_server.left, server_left);
         // A lockout that ended while the service ran on is not started again by a restart.
         let mut record: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
         let row = &mut record["strikes"]["remote:phone@example.com"];
@@ -4256,7 +4298,8 @@ mod tests {
     /// not ask for the PIN a second time in the middle of adding a drive.
     #[test]
     fn an_unlock_lasts_over_a_restart_of_the_service_and_not_over_a_new_pin() {
-        let folder = std::env::temp_dir().join(format!("neko-unlocks-{}", std::process::id()));
+        let folder =
+            crate::testkit::temp_dir().join(format!("neko-unlocks-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         let file = folder.join("unlocks.json");
         let phone = json!({"source": "phone@example.com"});
@@ -4359,21 +4402,28 @@ mod tests {
         assert_eq!(gate.unlock("4321", &tablet)["error"], "E45");
         assert_eq!(gate.unlock("4321", &phone)["ok"], true);
     }
-    /// Programs on the server pretending to be devices can't use up what the devices
-    /// share; when the devices did, the refusal says so instead of blaming this device.
+    /// Programs on the server pretending to be devices use up the server's shared tries,
+    /// never the devices'; when the devices used theirs, the refusal says so instead of
+    /// blaming this device.
     #[test]
     fn local_programs_never_use_up_the_devices_allowance() {
         let mut gate = Gate::new(Some(quick_pin("4321")));
-        for n in 0..SHARED_TRIES as usize * 2 {
+        for n in 0..SHARED_TRIES as usize {
             let program = json!({"source": format!("program:{}", 1000 + n)});
             assert_eq!(gate.unlock("0000", &program)["error"], "E44");
         }
+        let refused = gate.unlock("4321", &json!({"source": "program:999"}));
+        assert_eq!(
+            (refused["error"].as_str(), refused["message"].as_str()),
+            (Some("E45"), Some(SERVER_USED_UP))
+        );
         assert_eq!(gate.shared.left, SHARED_TRIES);
         assert_eq!(
             gate.unlock("4321", &json!({"source": "ip:100.64.0.7"}))["ok"],
             true
         );
         // A program has its own lockout, with the usual message.
+        gate.on_server.left = SHARED_TRIES;
         let program = json!({"source": "program:1000"});
         for _ in 0..MAX_TRIES {
             gate.unlock("0000", &program);
@@ -4440,6 +4490,34 @@ mod tests {
     }
     fn text_of(answer: &Value) -> String {
         answer["message"].as_str().unwrap_or("").to_string()
+    }
+    /// However many accounts the server itself names, together they have the server's
+    /// one shared allowance, and the list of sources stays bounded.
+    #[test]
+    fn the_servers_accounts_share_one_allowance() {
+        let mut gate = Gate::new(Some(quick_pin("4321")));
+        let account = |n: usize| json!({"local": true, "source": format!("account:{n}")});
+        let mut tried = 0;
+        while gate.unlock("0000", &account(tried))["error"] == "E44" {
+            tried += 1;
+            assert!(tried <= 100, "never stopped");
+        }
+        assert_eq!(tried, SHARED_TRIES as usize);
+        let refused = gate.unlock("4321", &account(1000));
+        assert_eq!(
+            (refused["error"].as_str(), refused["message"].as_str()),
+            (Some("E45"), Some(SERVER_USED_UP))
+        );
+        // Phones and tablets are not held up by it.
+        assert_eq!(
+            gate.unlock("4321", &json!({"source": "ip:100.64.0.7"}))["ok"],
+            true
+        );
+        for n in 0..MAX_SOURCES + 10 {
+            gate.on_server.left = SHARED_TRIES;
+            gate.unlock("0000", &account(5000 + n));
+        }
+        assert!(gate.strikes.len() <= MAX_SOURCES + 2);
     }
     #[test]
     fn many_devices_guessing_side_by_side_are_still_stopped() {
@@ -4613,7 +4691,7 @@ mod tests {
     }
     #[test]
     fn an_unreadable_journal_is_reported_not_taken_for_absent() {
-        let root = std::env::temp_dir().join(format!("neko-journal-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-journal-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         assert!(matches!(
@@ -4637,7 +4715,8 @@ mod tests {
     }
     #[test]
     fn saved_fan_settings_are_loaded_at_start() {
-        let root = std::env::temp_dir().join(format!("neko-fan-settings-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-fan-settings-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         assert!(load_settings(&root).is_empty());
@@ -4757,9 +4836,30 @@ mod review_rgb_extra_tests {
 mod held_words_tests {
     use super::*;
     #[test]
-    fn a_running_add_is_named_and_any_other_job_too() {
-        assert!(held_words(true).starts_with("An app is being added"));
-        assert!(held_words(false).starts_with("A drives job"));
+    fn the_job_holding_the_operation_lock_is_named() {
+        for (unit, words) in [
+            ("nekoserver-add@immich.service", "An app is being added"),
+            (
+                "nekoserver-media-folders.service",
+                "A change on the Media folders page",
+            ),
+            (
+                "nekoserver-media-overflow.service",
+                "A change on the Media folders page",
+            ),
+            (
+                "nekoserver-upgrade@v2.0.0.service",
+                "NekoServer is upgrading",
+            ),
+            (
+                "nekoserver-upgrade-resume.service",
+                "NekoServer is upgrading",
+            ),
+            ("", "A drives job"),
+        ] {
+            let listed = format!("  {unit} loaded active running NekoServer\n");
+            assert!(held_words(&listed).starts_with(words), "{unit}");
+        }
     }
 }
 

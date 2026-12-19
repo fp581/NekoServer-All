@@ -4,7 +4,7 @@
 use crate::{
     backup,
     common::{self, Error, Result, MEDIA_APPS},
-    Args,
+    serve, Args,
 };
 use serde_json::{json, Value};
 use std::{
@@ -113,6 +113,9 @@ fn auth_headers(auth: Option<(&str, &str)>) -> Result<String> {
 }
 /// How long a request may take, whole answer read: the checks ask small questions.
 pub(crate) const QUICK: Duration = Duration::from_secs(5);
+/// How an error ends when the app's port is there but the app does not answer yet, as
+/// while it starts (streaming_sync.rs then waits for its next run).
+pub(crate) const STARTING: &str = "(the app may still be starting)";
 /// The whole answer, read within `wait` of `start`: (its bytes, where its headers end).
 fn read_answer(
     stream: &mut TcpStream,
@@ -127,7 +130,15 @@ fn read_answer(
             .checked_sub(start.elapsed())
             .ok_or_else(|| Error::new("API deadline"))?;
         stream.set_read_timeout(Some(left))?;
-        let count = stream.read(&mut buf)?;
+        // A read that ran out of time is said as that, not as the system's "Resource
+        // temporarily unavailable (os error 11)".
+        let count = stream.read(&mut buf).map_err(|e| match e.kind() {
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => Error::new(&format!(
+                "The app did not answer within {} seconds {STARTING}",
+                wait.as_secs()
+            )),
+            _ => e.into(),
+        })?;
         if count == 0 {
             return Ok((bytes, header_end));
         }
@@ -148,6 +159,24 @@ fn read_answer(
 }
 fn get(app: &str, endpoint: &str, auth: Option<(&str, &str)>) -> Result<Value> {
     call(app, "GET", endpoint, auth, None, QUICK)
+}
+/// Whether this local connection reaches the app: Docker's port keeper (root), or the
+/// app's container, whose end is not in this computer's tables. An app's key and a
+/// family member's login go nowhere else, not to another account's program on the port
+/// while the app is stopped. Docker's port keeper closes the connection at once while
+/// the app in its container does not listen yet (it is starting): that end is closing,
+/// so it is refused too, and said as what it nearly always is.
+fn app_end(tables: &[impl AsRef<Path>], stream: &TcpStream) -> Result<()> {
+    let own = common::euid();
+    match serve::connection_owner(tables, stream) {
+        Some(serve::UNTRUSTED) => Err(Error::new(&format!(
+            "The app's port closed the connection at once {STARTING}"
+        ))),
+        Some(uid) if uid != 0 && uid != own => {
+            Err(Error::new("Another account's program holds the app's port"))
+        }
+        _ => Ok(()),
+    }
 }
 /// One request to a media app on this server (127.0.0.1, its own port), with a JSON body
 /// when one is given, answered within `wait`; its JSON answer, or null for an answer with
@@ -170,6 +199,7 @@ pub(crate) fn call(
     let address = SocketAddr::from(([127, 0, 0, 1], port));
     let start = Instant::now();
     let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(3))?;
+    app_end(&serve::CONNECTION_TABLES, &stream)?;
     stream.set_write_timeout(Some(Duration::from_secs(3)))?;
     let mut request=format!("{method} {endpoint} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAccept: application/json\r\nUser-Agent: NekoServer\r\n");
     request.push_str(&auth_headers(auth)?);
@@ -872,7 +902,7 @@ fn inspect(app: &str, data: &Path, media: &Path, music: &Path, checking: bool) -
     let http_status = if running { reachability(app) } else { None };
     let reachable = http_status.is_some();
     Ok(
-        json!({"result":if running&&health!="unhealthy"&&network&&appdata&&media_ok&&reachable {"pass"}else{"fail"},"container":item["State"]["Status"],"docker_health":health,"network":network,"appdata_mount":appdata,"media_mount":media_ok,"http_status":http_status}),
+        json!({"result":if running&&health!="unhealthy"&&network&&appdata&&media_ok&&reachable {"pass"}else{"fail"},"container":item["State"]["Status"],"docker_health":health,"network":network,"appdata_mount":appdata,"media_mount":media_ok,"http_status":http_status,"started_at":item["State"]["StartedAt"]}),
     )
 }
 /// The container is on the apps' network (nekoserver-media), itself or, for qBittorrent
@@ -993,6 +1023,41 @@ fn integration(app: &str, data: &Path, selected: &[&str]) -> Value {
     }
     row
 }
+/// The media check's report (`check`) judged by `judge`, checked again every 5 seconds for
+/// up to `wait` seconds while the judgement fails and an app started less than `wait`
+/// seconds ago. An app started moments ago can answer its page while its accounts, keys,
+/// libraries and the links to it still fail, so only the last judgement counts. Apps up
+/// for longer are judged at once. The caller's own judgement decides, so a row a person
+/// never finished, or another app's trouble an update is not held to, is no reason to wait.
+pub(crate) fn once_started<T>(
+    wait: u64,
+    check: impl Fn() -> Result<Value>,
+    judge: impl Fn(&Value) -> Result<T>,
+) -> Result<T> {
+    let start = Instant::now();
+    let mut said = false;
+    loop {
+        let report = check()?;
+        let judged = judge(&report);
+        let waited = start.elapsed().as_secs();
+        let Err(e) = &judged else { return judged };
+        if waited >= wait || !started_within(&report, wait) {
+            return judged;
+        }
+        if !said {
+            println!("Media check: an app was started moments ago and is not ready yet ({e}); checking again every 5 seconds for up to {}", common::plural(wait.div_ceil(60), "minute", "minutes"));
+            said = true;
+        }
+        std::thread::sleep(Duration::from_secs(5));
+    }
+}
+/// Whether an app's container started (Docker's StartedAt) less than `wait` seconds ago.
+fn started_within(report: &Value, wait: u64) -> bool {
+    let now = chrono::Utc::now();
+    let rows = report["services"].as_object().into_iter().flatten();
+    rows.filter_map(|(_, row)| chrono::DateTime::parse_from_rfc3339(text(&row["started_at"])).ok())
+        .any(|at| (now - at.with_timezone(&chrono::Utc)).num_seconds() < wait as i64)
+}
 pub fn run(a: &Args) -> Result<()> {
     common::require_root()?;
     let config = a.path("config")?;
@@ -1019,31 +1084,30 @@ pub fn run(a: &Args) -> Result<()> {
         common::lock(lock)?
     };
     let selected = checked_apps(&cfg)?;
-    let mut services = json!({});
-    let mut integrations = json!({});
     let checking = a.flag("checking");
+    let mut services = json!({});
     for app in &selected {
-        services[app]=inspect(app,&data,&films,&music,checking).unwrap_or_else(|_|json!({"result":"fail","reason":"Container, mounts or local HTTP inspection failed"}));
+        services[app] = inspect(app, &data, &films, &music, checking).unwrap_or_else(|_| json!({"result":"fail","reason":"Container, mounts or local HTTP inspection failed"}));
     }
+    let mut integrations = json!({});
     for app in ["sonarr", "radarr", "lidarr", "prowlarr"]
         .iter()
         .filter(|a| selected.contains(a))
     {
         integrations[app] = integration(app, &data, &selected);
     }
-    let readiness = readiness(&cfg, &data, &selected);
+    let mut report = json!({"services":services,"integrations":integrations,"readiness":readiness(&cfg, &data, &selected)});
     let mut counts = json!({"pass":0,"warning":0,"fail":0,"needs_setup":0});
-    for group in [&services, &integrations, &readiness] {
-        for row in group.as_object().unwrap().values() {
+    for group in ["services", "integrations", "readiness"] {
+        for row in report[group].as_object().unwrap().values() {
             let key = text(&row["result"]);
             counts[key] = json!(counts[key].as_u64().unwrap_or(0) + 1);
         }
     }
     backup::guard(&config, &data, &media)?;
-    common::atomic_json(
-        &output,
-        &json!({"generated_at":chrono::Utc::now().to_rfc3339(),"services":services,"integrations":integrations,"readiness":readiness,"summary":counts}),
-    )?;
+    report["generated_at"] = json!(chrono::Utc::now().to_rfc3339());
+    report["summary"] = counts.clone();
+    common::atomic_json(&output, &report)?;
     if counts["fail"].as_u64().unwrap_or(0) > 0 {
         std::process::exit(2);
     }
@@ -1056,6 +1120,47 @@ pub fn run(a: &Args) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// An app that takes the connection but does not answer in time (while it starts) is
+    /// said so, never as the system's "Resource temporarily unavailable (os error 11)".
+    #[test]
+    fn an_app_that_takes_the_connection_but_does_not_answer_yet_is_said_so() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let _held = listener.accept().unwrap();
+        let silent = read_answer(&mut stream, Instant::now(), Duration::from_millis(50))
+            .unwrap_err()
+            .to_string();
+        assert!(silent.ends_with(STARTING), "{silent}");
+        assert!(!silent.contains("os error"), "{silent}");
+    }
+    /// A key goes to Docker's port keeper (root) or into a container, never to another
+    /// account's program that holds the app's port.
+    #[test]
+    fn an_apps_key_goes_only_to_the_apps_own_end() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let _held = listener.accept().unwrap();
+        let table = crate::testkit::temp_dir().join(format!("neko-app-end-{}", std::process::id()));
+        let owned_by = |uid: u32| {
+            let (app, here) = (stream.peer_addr().unwrap(), stream.local_addr().unwrap());
+            let line = serve::tests::table_line(app, here, uid);
+            std::fs::write(&table, format!("{}\n{line}\n", serve::tests::TABLE_HEAD)).unwrap();
+            app_end(std::slice::from_ref(&table), &stream).map_err(|e| e.to_string())
+        };
+        assert!(owned_by(0).is_ok(), "Docker's port keeper runs as root");
+        let other = owned_by(common::euid() + 1).unwrap_err();
+        assert!(other.contains("Another account's program"), "{other}");
+        // Docker's port keeper closing at once while the app starts is refused as well,
+        // and not said as another account's program.
+        let closing = owned_by(serve::UNTRUSTED).unwrap_err();
+        assert!(closing.contains("may still be starting"), "{closing}");
+        std::fs::write(&table, "").unwrap();
+        assert!(
+            app_end(std::slice::from_ref(&table), &stream).is_ok(),
+            "inside a container"
+        );
+        let _ = std::fs::remove_file(&table);
+    }
     fn fields(pairs: &[(&str, Value)]) -> Value {
         json!(pairs
             .iter()
@@ -1140,7 +1245,7 @@ mod tests {
     /// name it (tvCategory, movieCategory, musicCategory), not a field "category".
     #[test]
     fn a_download_client_with_the_apps_own_category_field_counts() {
-        let data = std::env::temp_dir();
+        let data = crate::testkit::temp_dir();
         for (app, field_name, category) in [
             ("sonarr", "tvCategory", "tv"),
             ("radarr", "movieCategory", "movies"),
@@ -1169,7 +1274,8 @@ mod tests {
     /// Prowlarr masks the stored key: a link is judged by its addresses and sync level.
     #[test]
     fn a_prowlarr_link_with_a_masked_key_counts() {
-        let root = std::env::temp_dir().join(format!("neko-prowlarr-link-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-prowlarr-link-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("appdata/sonarr")).unwrap();
         std::fs::write(
@@ -1217,7 +1323,7 @@ mod tests {
                 .unwrap();
         for case in cases.as_array().unwrap() {
             let name = text(&case["name"]);
-            let root = std::env::temp_dir().join(format!(
+            let root = crate::testkit::temp_dir().join(format!(
                 "neko-jfkey-{}-{}",
                 name.replace(' ', "-"),
                 std::process::id()
@@ -1393,6 +1499,78 @@ mod status_line_tests {
         assert_eq!(status_code(cut), 200);
         assert_eq!(status_code(b"HTTP/1.1 302 Found\r\n"), 302);
         assert_eq!(status_code(b"garbage"), 0);
+    }
+    /// An app on this port that gives each answer in `said` in turn, then the last again.
+    fn app_answering(said: &'static [&'static str]) -> u16 {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for (n, stream) in listener.incoming().enumerate() {
+                let mut stream = stream.unwrap();
+                let _ = stream.read(&mut [0u8; 1024]);
+                let status = said[n.min(said.len() - 1)];
+                let _ = stream.write_all(format!("HTTP/1.1 {status}\r\n\r\n").as_bytes());
+            }
+        });
+        port
+    }
+    /// Jellyfin's report: its page on `page`, its libraries through its API on `api` (an
+    /// answer of 401 is a key it does not take yet), its container started `up` seconds ago.
+    fn report(page: u16, api: u16, up: i64) -> Value {
+        let started = chrono::Utc::now() - chrono::Duration::seconds(up);
+        let http_status = answers(page);
+        let libraries = match answers(api) {
+            Some(200) => "pass",
+            Some(401) => "needs_setup",
+            _ => "fail",
+        };
+        json!({"services": {"jellyfin": {"container": "running", "http_status": http_status,
+            "started_at": started.to_rfc3339(),
+            "result": if http_status.is_some() { "pass" } else { "fail" }}},
+            "integrations": {}, "readiness": {"jellyfin:current_libraries": {"result": libraries}}})
+    }
+    /// Jellyfin started seconds ago answers its page at once but its API with 503, then
+    /// 401, before it answers right: after an update (nothing waited for a person before),
+    /// every row gets its waiting time and the check passes. An API that never comes right
+    /// fails, named; an app up for long is judged at once.
+    #[test]
+    fn an_app_still_starting_is_waited_for_and_one_that_never_starts_fails() {
+        let after_update = |r: &Value| crate::maintenance::media_ready(r, Some(&[]), None);
+        let page = app_answering(&["302 Found"]);
+        let api = app_answering(&["503 Service Unavailable", "401 Unauthorized", "200 OK"]);
+        let ready = once_started(60, || Ok(report(page, api, 0)), after_update);
+        assert!(ready.is_ok_and(|w| w.is_empty()));
+
+        let api = app_answering(&["503 Service Unavailable"]);
+        let said = once_started(6, || Ok(report(page, api, 0)), after_update);
+        assert!(said
+            .unwrap_err()
+            .to_string()
+            .contains("jellyfin:current_libraries: fail"));
+
+        let api = app_answering(&["503 Service Unavailable", "200 OK"]);
+        let at_once = once_started(60, || Ok(report(page, api, 3600)), after_update);
+        assert!(at_once
+            .unwrap_err()
+            .to_string()
+            .contains("jellyfin:current_libraries: fail"));
+    }
+    /// A row a person left unfinished before the update (the first check found it waiting
+    /// for them) is judged as the caller judges it, at once: it would wait in vain, the
+    /// whole waiting time, on every update and every monthly check.
+    #[test]
+    fn a_row_left_to_a_person_is_no_reason_to_wait() {
+        let page = app_answering(&["302 Found"]);
+        let api = app_answering(&["401 Unauthorized"]);
+        let waiting = ["jellyfin:current_libraries: needs_setup".to_string()];
+        let start = Instant::now();
+        let judged = once_started(
+            60,
+            || Ok(report(page, api, 0)),
+            |r| crate::maintenance::media_ready(r, Some(&waiting), None),
+        );
+        assert_eq!(judged.unwrap(), waiting);
+        assert!(start.elapsed() < Duration::from_secs(5));
     }
 }
 

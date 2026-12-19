@@ -104,6 +104,11 @@ def switched_on(config, extra):
         return download_vpn.setting(config)
     if extra['id'] == 'media_photos':
         return immich_wanted(config)
+    # Setup sets up only the media apps on the settings' own list, when they have one
+    # (media.services, as a 1.x server may have left an app off it).
+    services = config.get('media', {}).get('services')
+    if extra.get('group') and isinstance(services, list) and not set(item_apps(extra)) <= set(services):
+        return False
     return explanations.extra_state(config, extra, server=True) is True
 
 
@@ -372,12 +377,17 @@ def last_report(config):
 def failed_by(config, report):
     """The items whose adds left each step failing, from the add's report: a card that
     shares the step (Movies and Music's "Also find and download", the media step) is not
-    blamed for another item's failure (collect.rs add_state). It holds only while setup
-    has not run since that add ended: a setup run at the server, by a Drives job or on the
-    update night leaves a failure that is no one's (collect.rs add_apps reads it the same).
-    An add a restart or power cut stopped ended with the last line its setup run wrote in
-    the add's log. A power cut loses the log's last seconds (setup syncs its state file,
-    not its log), so the add's run is taken to reach a minute past that line."""
+    blamed for another item's failure (collect.rs add_state). It holds only while the add
+    stands: a setup run at the server, by a Drives job or on the update night leaves a
+    failure that is no one's (collect.rs add_apps reads it the same)."""
+    return report.get('failed_by', {}) if stands(config, report) else {}
+
+
+def stands(config, report):
+    """Whether setup has not run since the add of `report` ended. An add a restart or
+    power cut stopped ended with the last line its setup run wrote in the add's log. A
+    power cut loses the log's last seconds (setup syncs its state file, not its log), so
+    the add's run is taken to reach a minute past that line."""
     import upgrade
 
     finished = report.get('finished_at')
@@ -387,7 +397,7 @@ def failed_by(config, report):
             finished = log_path(config).stat().st_mtime + 60
     except (OSError, RuntimeError):
         setup_ran = 0
-    return report.get('failed_by', {}) if finished is None or setup_ran <= finished else {}
+    return finished is None or setup_ran <= finished
 
 
 def busy(config):
@@ -600,7 +610,8 @@ def added(item, choice, files, config, row, out, setup):
     row['steps'] = own_steps(item, plan)
     # The item's steps as they were before its add, kept in the report: a Try again after
     # this item's add did not end well compares with the first add's "before", because a
-    # problem that add left is not one that was there before it.
+    # problem that add left is not one that was there before it. Once setup has run since
+    # that add, the steps are as that run left them, and the snapshot is taken anew.
     earlier = last_report(config)
     row['failed_by'] = failed_by(config, earlier)
     earlier = earlier.get('earlier') or {} if earlier.get('status') == 'refused' else earlier
@@ -609,6 +620,7 @@ def added(item, choice, files, config, row, out, setup):
         earlier.get('item') == item
         and earlier.get('status') in ('fail', 'needs_you', 'running')
         and 'before' in earlier
+        and stands(config, earlier)
     ):
         row['before'] = earlier['before']
     else:

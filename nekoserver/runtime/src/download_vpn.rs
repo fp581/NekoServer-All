@@ -579,7 +579,7 @@ mod tests {
     #[test]
     fn the_file_is_kept_root_only_with_its_login_and_the_newer_kind_counts() {
         use std::os::unix::fs::PermissionsExt;
-        let tmp = std::env::temp_dir().join(format!("neko-vpn-keep-{}", std::process::id()));
+        let tmp = crate::testkit::temp_dir().join(format!("neko-vpn-keep-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(&tmp).unwrap();
         // An OpenVPN file that asks for a login is refused without one.
@@ -640,7 +640,7 @@ mod tests {
 
     #[test]
     fn the_card_reads_what_was_set_up_and_the_dashboards_newer_choice() {
-        let tmp = std::env::temp_dir().join(format!("neko-vpn-card-{}", std::process::id()));
+        let tmp = crate::testkit::temp_dir().join(format!("neko-vpn-card-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(tmp.join("reports")).unwrap();
         let cfg = json!({"media": {"services": ["qbittorrent"]}});

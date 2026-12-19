@@ -21,7 +21,7 @@ fn command(args: &[&str]) -> Result<String> {
     Ok(text.trim().into())
 }
 /// Samba's service: `smb.service` on Arch, `smbd.service` on Debian and Ubuntu.
-const SAMBA_UNITS: [&str; 2] = ["smb.service", "smbd.service"];
+pub(crate) const SAMBA_UNITS: [&str; 2] = ["smb.service", "smbd.service"];
 /// The installed Samba unit ("" when Samba is absent) and whether it runs.
 fn samba_state() -> Result<(&'static str, String)> {
     let text = command(&[
@@ -88,7 +88,7 @@ pub fn resume_command(a: &Args) -> Result<()> {
     let _lock = common::lock_wait(Path::new(LOCK), std::time::Duration::from_secs(4 * 60))?;
     let _recovery = backup::coordinate(&job.cfgpath, &job.data, &job.media)?;
     resume()?;
-    backup::mark_interrupted(&report)
+    backup::mark_interrupted(&report, backup::INTERRUPTED)
 }
 fn probe_absent(args: &[&str]) -> Result<()> {
     let (code, found) = common::command(args, 15)?;
@@ -203,8 +203,15 @@ fn copied_now(selected: &[Source], leave_steam: bool) -> (Vec<Source>, Vec<Strin
         .collect();
     (now, left_out)
 }
+/// Never copied: the home certificate authority's private keys, which every device that
+/// installed its certificate trusts for any website (Caddy makes a new authority when
+/// it is missing), and the dashboard PIN's hash (setup asks for a PIN when there is
+/// none). A drive taken away then holds neither.
+const NEVER_KEPT: [&str; 2] = ["caddy-state/caddy/pki", "etc/nekoserver-control/pin.json"];
 /// Sockets, FIFOs, devices and nested filesystems are skipped and listed rather than
-/// failing the backup; hard-linked files are copied as independent files.
+/// failing the backup; hard-linked files are copied as independent files. Python's
+/// __pycache__ folders are left out: Python rebuilds them, and a program's first run
+/// writes them into a release folder at any moment, also while it is being copied.
 fn walk(
     source: &Path,
     relative: &Path,
@@ -212,6 +219,11 @@ fn walk(
     out: &mut Vec<Value>,
     skipped: &mut Vec<Value>,
 ) -> Result<()> {
+    if relative.file_name() == Some("__pycache__".as_ref())
+        || NEVER_KEPT.iter().any(|tail| source.ends_with(tail))
+    {
+        return Ok(());
+    }
     common::safe(
         source
             .parent()
@@ -532,13 +544,24 @@ fn copy_files(files: &mut [Value], selected: &[Source], payload: &Path) -> Resul
 /// and the error names what changed.
 fn unchanged_while_copied(files: &[Value], missing: &[String], selected: &[Source]) -> Result<()> {
     let (after, after_missing, _) = inventory(selected)?;
-    let mut before = files.to_vec();
-    for row in &mut before {
-        row.as_object_mut().unwrap().remove("sha256");
-        if row["kind"] == "symlink" {
-            row["size"] = json!(0);
+    // The checksums and the links' sizes come from the copy, so they are left out; so are
+    // a folder's times, which change with any entry added or removed, compared on its own.
+    let plain = |rows: &[Value]| -> Vec<Value> {
+        let mut rows = rows.to_vec();
+        for row in &mut rows {
+            let kind = row["kind"].clone();
+            let fields = row.as_object_mut().unwrap();
+            fields.remove("sha256");
+            if kind == "symlink" {
+                fields.insert("size".into(), json!(0));
+            } else if kind == "directory" {
+                fields.remove("mtime");
+                fields.remove("mtime_nsec");
+            }
         }
-    }
+        rows
+    };
+    let (before, after) = (plain(files), plain(&after));
     if before == after && missing == after_missing.as_slice() {
         return Ok(());
     }
@@ -765,7 +788,8 @@ mod tests {
     /// are taken, chosen at run time.
     #[test]
     fn proton_saves_come_from_the_steam_signed_in_to_last() {
-        let root = std::env::temp_dir().join(format!("neko-host-proton-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-host-proton-{}", std::process::id()));
         let row = |id: &str, steam: &str| {
             let path = root.join(steam).join("steamapps/compatdata");
             json!({"id": id, "path": path, "optional": true, "steam": true})
@@ -822,7 +846,8 @@ mod tests {
     }
     #[test]
     fn steam_folders_too_big_for_a_snapshot_are_left_out_not_fatal() {
-        let root = std::env::temp_dir().join(format!("neko-host-steam-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-host-steam-{}", std::process::id()));
         let compatdata = root.join("compatdata");
         fs::create_dir_all(&compatdata).unwrap();
         let etc = root.join("etc");
@@ -850,7 +875,8 @@ mod tests {
     }
     #[test]
     fn the_last_snapshot_with_steam_outlives_the_ones_without() {
-        let root = std::env::temp_dir().join(format!("neko-host-keep-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-host-keep-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let snap = |name: &str, left_out: &[&str]| {
             let dir = root.join(name);
@@ -897,7 +923,8 @@ mod tests {
     /// kept as a link (its parents must still be real folders, and no path may climb).
     #[test]
     fn a_linked_source_is_kept_as_a_link() {
-        let root = std::env::temp_dir().join(format!("neko-host-link-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-host-link-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("etc/default")).unwrap();
         fs::write(
@@ -929,6 +956,38 @@ mod tests {
         let cfg = json!({"host_backup":{"sources":[{"id":"source0","path":"/etc/../etc/hosts","optional":true}]}});
         assert!(sources(&cfg, Path::new("/media")).is_err());
         let _ = fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn the_certificate_keys_and_the_pin_hash_are_never_copied() {
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-host-never-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let keys = root.join("gateway/caddy-state/caddy/pki/authorities/local");
+        fs::create_dir_all(&keys).unwrap();
+        fs::write(keys.join("root.key"), "key").unwrap();
+        fs::write(root.join("gateway/caddy-state/caddy/a.crt"), "cert").unwrap();
+        let control = root.join("etc/nekoserver-control");
+        fs::create_dir_all(&control).unwrap();
+        fs::write(control.join("pin.json"), "{}").unwrap();
+        fs::write(control.join("fans.json"), "{}").unwrap();
+        let selected: Vec<Source> = vec![
+            ("source1".into(), root.join("gateway"), false, false),
+            ("source2".into(), control, false, false),
+        ];
+        let (files, _, _) = inventory(&selected).unwrap();
+        let paths: Vec<&str> = files.iter().filter_map(|r| r["path"].as_str()).collect();
+        assert!(
+            paths.contains(&"source1/caddy-state/caddy/a.crt"),
+            "{paths:?}"
+        );
+        assert!(paths.contains(&"source2/fans.json"), "{paths:?}");
+        assert!(
+            !paths
+                .iter()
+                .any(|p| p.contains("pki") || p.contains("pin.json")),
+            "{paths:?}"
+        );
+        fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn root_refused() {
@@ -967,7 +1026,8 @@ mod split_helpers {
             open["application_consistency"],
             "Steam's files left out; managed Samba stopped; other files checked for changes"
         );
-        let root = std::env::temp_dir().join(format!("neko-host-keep2-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-host-keep2-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         // Steam copied: nothing is spared.
@@ -981,7 +1041,8 @@ mod split_helpers {
     }
     #[test]
     fn a_snapshot_needs_room_for_its_files_and_the_chosen_reserve() {
-        let root = std::env::temp_dir().join(format!("neko-host-room-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-host-room-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         let gib = 1024u64 * 1024 * 1024;
         let files = [
@@ -1017,7 +1078,8 @@ mod split_helpers {
 
     #[test]
     fn the_copy_keeps_each_file_and_link_and_notices_a_change_meanwhile() {
-        let root = std::env::temp_dir().join(format!("neko-host-copy-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-host-copy-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let source = root.join("gateway");
         fs::create_dir_all(source.join("caddy")).unwrap();
@@ -1058,6 +1120,16 @@ mod split_helpers {
             said.contains(&source.join("caddy/a.crt").display().to_string()),
             "{said}"
         );
+        // Python writing its compiled files meanwhile is no change: they are not kept.
+        fs::create_dir(source.join("__pycache__")).unwrap();
+        fs::write(source.join("__pycache__/a.cpython-315.pyc"), "pyc").unwrap();
+        fs::write(source.join("caddy/a.crt"), "cert").unwrap();
+        let (mut files, missing, _) = inventory(&selected).unwrap();
+        copy_files(&mut files, &selected, &root.join("again")).unwrap();
+        fs::create_dir(source.join("caddy/__pycache__")).unwrap();
+        fs::write(source.join("caddy/__pycache__/b.cpython-315.pyc"), "pyc").unwrap();
+        unchanged_while_copied(&files, &missing, &selected).unwrap();
+        assert!(!root.join("again/source1/__pycache__").exists());
         // An optional source that went away meanwhile is named too.
         let gone = vec![("source2".to_string(), root.join("steam"), true, false)];
         let with_gone: Vec<Source> = selected.iter().cloned().chain(gone).collect();
@@ -1091,7 +1163,7 @@ mod split_tests {
     }
     #[test]
     fn the_reserve_is_taken_from_one_gib_to_one_tib() {
-        let root = std::env::temp_dir();
+        let root = crate::testkit::temp_dir();
         let reserve = |bytes: u64| json!({"host_backup":{"minimum_free_bytes":bytes}});
         let said = |bytes: u64| {
             room_for(&reserve(bytes), &root, &[])

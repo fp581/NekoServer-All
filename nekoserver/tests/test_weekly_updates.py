@@ -76,13 +76,16 @@ class ScheduleTests(unittest.TestCase):
         # Docker's package restarts Docker while it is installed: that must not stop this job.
         self.assertIn('Wants=docker.service', unit)
         self.assertNotIn('Requires=docker.service', unit)
-        # Nor does a media drive that drops out for a moment: the updates never use it.
-        self.assertIn(f'RequiresMountsFor={config()["data_mount"]}\n', unit)
+        # Nor does a drive that drops out for a moment (a USB apps SSD, a media drive): the
+        # job checks the drives as it starts, and a drive lost later costs only the report.
+        self.assertNotIn('RequiresMountsFor', unit)
         # zypper waits for another zypper or PackageKit instead of failing at once, also in
         # the System tab's daily check.
         self.assertIn('Environment=ZYPP_LOCK_TIMEOUT=600\n', unit)
         check = maintenance.definitions(config(), BIN, GUARD)['nekoserver-system-check.service']
         self.assertIn('Environment=ZYPP_LOCK_TIMEOUT=300\n', check)
+        # The look a start catches up on waits for the network, or dnf cannot answer.
+        self.assertIn('After=network-online.target\nWants=network-online.target\n', check)
         # The System tab looks again after the restart that finished the updates, and the
         # job asks it to look when no restart follows.
         self.assertIn('OnBootSec=10min\n', maintenance.definitions(config(), BIN, GUARD)[maintenance.SYSTEM_TIMER])

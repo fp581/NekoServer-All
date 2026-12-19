@@ -128,11 +128,15 @@ def definitions(config, binary, guard):
     # This release's files on the SSD (modules/recovery.py keeps them there).
     bundle = Path(config['data_mount']) / 'installer/releases' / ('v' + VERSION)
     shared = f'RequiresMountsFor={config["data_mount"]} {config["media_mount"]}\nAfter=docker.service\nRequires=docker.service\n'
-    # The jobs that install (an upgrade, its way back, the system's updates) want Docker and
-    # require only the app SSD (where their record, report and lock are): setup and Docker's
-    # own package stop or restart docker.service, and a USB media drive can drop out for a
-    # moment. With either required, systemd would stop the job half-way through the install.
-    installing = f'RequiresMountsFor={config["data_mount"]}\nAfter=docker.service\nWants=docker.service\n'
+    # The jobs that install want Docker, never require it: setup and Docker's own package
+    # stop or restart docker.service, and with it required systemd would stop the job
+    # half-way through the install. The same goes for a USB drive that drops out for a
+    # moment: an upgrade (its way back, too) requires only the app SSD, where its files
+    # are; the system's updates require no drive at all (a USB apps SSD that resets while
+    # every app restarts must never stop apt or dnf mid-install). That job checks the
+    # drives as it starts, and a drive lost later costs only its report.
+    wants_docker = 'After=docker.service\nWants=docker.service\n'
+    installing = f'RequiresMountsFor={config["data_mount"]}\n' + wants_docker
     # A rollback is never cut off part-way (that would leave the apps stopped): it may
     # take as long as it needs. Each step inside it has its own time limit.
     return {
@@ -193,7 +197,7 @@ def definitions(config, binary, guard):
         # shorter than an update needs. The system's usual file mode (UMask 0022): the
         # stricter one of NekoServer's own jobs would leave installed files unreadable.
         'nekoserver-system-update@.service': '[Unit]\nDescription=NekoServer install the system updates (%i)\n'
-        + installing
+        + wants_docker
         + f'[Service]\nType=oneshot\nUMask=0022\nEnvironment=TZ={zone}\nEnvironment=DEBIAN_FRONTEND=noninteractive\n'
         # zypper waits up to 10 minutes for another zypper or PackageKit to finish.
         + 'Environment=ZYPP_LOCK_TIMEOUT=600\n'
@@ -247,8 +251,10 @@ def definitions(config, binary, guard):
         # readable to the package tools run by a person; its own answer is written private.
         # It needs only the SSD it writes to: it looks also when Docker cannot start after
         # the night's updates or the media drive is away, when the System tab is read most.
+        # It waits for the network, as the look a start catches up on runs at once.
         'nekoserver-system-check.service': '[Unit]\nDescription=NekoServer daily look at the system updates waiting\n'
         + f'RequiresMountsFor={config["data_mount"]}\n'
+        + 'After=network-online.target\nWants=network-online.target\n'
         + ONESHOT_HALF_HOUR.replace('UMask=0077', 'UMask=0022')
         # zypper waits up to 5 minutes for PackageKit or YaST, within the 10 minutes each of
         # its queries may take (system_check.rs QUERY_TIMEOUT).

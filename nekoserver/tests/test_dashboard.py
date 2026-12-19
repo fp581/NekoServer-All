@@ -84,7 +84,7 @@ class DashboardFilesTests(unittest.TestCase):
         control = (ROOT / 'runtime/src/control.rs').read_text()
         for prefix in ('app_', 'desktop_', 'cards_'):
             self.assertIn(f'op.starts_with("{prefix}")', control)
-        ops = re.findall(r'"([a-z-]+)" => "(?:app|desktop|cards)_[a-z_]+"', SERVE)
+        ops = re.findall(r'\("([a-z-]+)", "(?:app|desktop|cards)_[a-z_]+"\)', SERVE)
         words = {
             'app': 'apps',
             'desktop': 'apps',
@@ -714,11 +714,16 @@ class FanAndLightControlTests(unittest.TestCase):
             run.assert_not_called()
             with mock.patch.object(dashboard.sys.stdin, 'isatty', return_value=True):
                 # Too short (4 digits is no longer enough), differ, then good.
-                answers = iter(['1234', '123456', '999999', '246813', '246813'])
+                answers = iter(['1234', '583920', '999990', '246813', '246813'])
                 self.assertTrue(dashboard.choose_pin(Path('/bin/rt'), logs.append, ask=lambda _: next(answers)))
                 self.assertEqual(run.call_args.args[0], ['/bin/rt', 'control', '--set-pin'])
                 self.assertEqual(run.call_args.kwargs['input'], '246813\n')
                 self.assertNotIn('246813', ' '.join(logs))
+                run.reset_mock()
+                # A PIN anyone tries first is asked again, never sent.
+                answers = iter(['121212', '246813', '246813'])
+                self.assertTrue(dashboard.choose_pin(Path('/bin/rt'), logs.append, ask=lambda _: next(answers)))
+                self.assertEqual([c.kwargs['input'] for c in run.call_args_list], ['246813\n'])
                 run.reset_mock()
                 # Digits from another script look numeric to Python but not to the
                 # control service: asked again, never sent. A refusal by the service

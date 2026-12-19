@@ -79,18 +79,17 @@ fn refresh_commands(
 }
 
 /// The recovery services of the jobs that stop apps (the monthly update, the nightly app
-/// and host snapshots, the weekly Immich and Nextcloud pauses, a photo snapshot, an
-/// upgrade), in the order they are finished: the monthly update's journal first (it
+/// and host snapshots with Nextcloud's nightly and weekly pauses, the weekly Immich pause,
+/// a photo snapshot, an upgrade), in the order they are finished: the monthly update's journal first (it
 /// decides whether apps roll back), then the others', and a cut-off upgrade last (its
 /// way back runs setup over the apps the others put back). Each finds its own journal and does nothing without one. Starting
 /// Docker alone does not do this: containers a job stopped stay stopped under
 /// `unless-stopped`.
-const RESUMES: [&str; 7] = [
+const RESUMES: [&str; 6] = [
     "nekoserver-maintenance-resume.service",
     "nekoserver-app-resume.service",
     "nekoserver-host-resume.service",
     "nekoserver-immich-resume.service",
-    "nekoserver-nextcloud-resume.service",
     "nekoserver-immich-snapshot-resume.service",
     "nekoserver-upgrade-resume.service",
 ];
@@ -810,17 +809,17 @@ pub(crate) fn start_again(cfgpath: &Path, data: &Path, media: &Path, who: &str) 
     }
 }
 
-/// Whether a job was cut off part-way and left work for recovery service `unit`: its
-/// journal (shared.json names it beside the service) is still there. Asked before the
-/// service runs, since finishing the work removes the journal.
+/// Whether a job was cut off part-way and left work for recovery service `unit`: one of
+/// the journals shared.json names beside it is still there. Asked before the service
+/// runs, since finishing the work removes the journal.
 fn cut_off_job(unit: &str) -> bool {
     common::SHARED["recovery"]
         .as_object()
         .into_iter()
         .flat_map(|jobs| jobs.values())
-        .find(|job| job["service"] == unit)
-        .and_then(|job| job["journal"].as_str())
-        .is_some_and(|journal| Path::new(journal).exists())
+        .filter(|job| job["service"] == unit)
+        .filter_map(|job| job["journal"].as_str())
+        .any(|journal| Path::new(journal).exists())
 }
 
 /// A job a drive cut off part-way (the apps it stopped, its journal) is finished now that
@@ -864,7 +863,7 @@ mod tests {
     #[test]
     fn the_apps_wait_for_a_running_job_but_not_without_end() {
         let root =
-            std::env::temp_dir().join(format!("nk-drive-return-lock-{}", std::process::id()));
+            crate::testkit::temp_dir().join(format!("nk-drive-return-lock-{}", std::process::id()));
         let lock = root.join("installer/recovery.lock");
         let job = common::lock(&lock).unwrap(); // a job runs
         let started = Instant::now();
@@ -1115,7 +1114,6 @@ mod tests {
                 "nekoserver-app-resume.service",
                 "nekoserver-host-resume.service",
                 "nekoserver-immich-resume.service",
-                "nekoserver-nextcloud-resume.service",
                 "nekoserver-upgrade-resume.service"
             ]
         );

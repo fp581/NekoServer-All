@@ -24,7 +24,7 @@ use super::{read, write, Place};
 use crate::common::{self, Error, Result};
 use serde_json::{json, Value};
 use std::fs::{self, OpenOptions};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -177,6 +177,7 @@ fn reserve(path: &Path, bytes: u64) -> Result<()> {
     }
     let length = libc::off_t::try_from(bytes).map_err(|_| Error::new("Slot too large"))?;
     // SAFETY: an open file of ours, and a length that fits off_t.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     match unsafe { libc::posix_fallocate(file.as_raw_fd(), 0, length) } {
         0 => Ok(()),
         code => Err(std::io::Error::from_raw_os_error(code).into()),
@@ -191,26 +192,17 @@ pub fn copy_on_write(image: &Path) -> bool {
         return false;
     };
     let fd = file.as_raw_fd();
+    // SAFETY: statfs is plain data (integers only), for which all zeros is a valid value.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let mut filesystem: libc::statfs = unsafe { std::mem::zeroed() };
     let mut flags: libc::c_long = 0;
     // SAFETY: an open file of ours, and buffers of the types the calls fill.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     unsafe {
         libc::fstatfs(fd, &mut filesystem) == 0
             && filesystem.f_type as u32 == libc::BTRFS_SUPER_MAGIC as u32
             && libc::ioctl(fd, libc::FS_IOC_GETFLAGS, &mut flags) == 0
             && flags & FS_NOCOW_FL == 0
-    }
-}
-
-/// Where family members reach the backup service, for a new invite: the nest's own
-/// Tailscale machine once it is signed in (sharing it lets them reach the backup service
-/// only), else this server's own address. (address, Tailscale name, whether
-/// it is the nest's own machine.)
-fn reached_from(machine: &Value, host: &Value) -> (String, String, bool) {
-    let text = |v: &Value| v.as_str().unwrap_or("").to_string();
-    match (machine["state"].as_str(), machine["address"].as_str()) {
-        (Some("on"), Some(address)) => (address.to_string(), text(&machine["host_name"]), true),
-        _ => (text(&host["address"]), text(&host["host_name"]), false),
     }
 }
 
@@ -300,10 +292,14 @@ pub fn slot_requested(place: &Place) -> Result<()> {
         Ok(slot) => {
             json!({"state": "done", "slot": slot, "change": request["change"], "at": super::now()})
         }
-        Err(e) => json!({"state": "failed", "message": e.to_string(), "at": super::now()}),
+        Err(e) => {
+            println!("Family Nest slot: {e}");
+            json!({"state": "failed", "message": e.to_string(), "at": super::now()})
+        }
     };
-    write(&place.host_file("slot-result.json"), &result)?;
-    done.map(|_| ())
+    // A refusal is the job's answer, said in its log and recorded for the page, never a
+    // failed unit.
+    write(&place.host_file("slot-result.json"), &result)
 }
 
 /// The slot `id` from the host's list.
@@ -349,6 +345,7 @@ pub fn grow(place: &Place, id: &str, quota_gb: u64) -> Result<String> {
     let length = libc::off_t::try_from(quota_gb * 1_000_000_000)
         .map_err(|_| Error::new("Slot too large"))?;
     // SAFETY: an open file of ours, and a length that fits off_t.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     match unsafe { libc::posix_fallocate(file.as_raw_fd(), 0, length) } {
         0 => {}
         code => return Err(std::io::Error::from_raw_os_error(code).into()),
@@ -395,7 +392,7 @@ fn room_still_needed(image: &Path, quota_gb: u64) -> Result<u64> {
 /// Remove the slot `id` and every backup in it: its login first (so nothing can reach
 /// it any more; the backup service reads its logins again when they change), then its
 /// mount, disk image, maintenance key, invite and dry run. Refused while a backup is at
-/// work in it.
+/// work in it, with its login already gone, so a try a few minutes later finds it quiet.
 pub fn remove(place: &Place, id: &str) -> Result<String> {
     find_slot(place, id)?;
     let Ok(_tidying) = common::lock(&place.host_file("maintenance.lock")) else {
@@ -412,18 +409,11 @@ pub fn remove(place: &Place, id: &str) -> Result<String> {
             "The media drive that holds this slot is not connected. Connect it, then remove the slot",
         ));
     }
-    if common::mounted(&mount) && backup_at_work(&mount) {
+    remove_login(&place.settings["host"], id)?;
+    if backup_at_work(&mount) {
         return Err(Error::new(
-            "A backup is at work in this slot right now. Try again in a few minutes",
+            "A backup is at work in this slot right now. Its login is removed already, so it stops soon: try again in a few minutes",
         ));
-    }
-    if let Some(auth) = place.settings["host"]["auth_file"].as_str() {
-        let auth = Path::new(auth);
-        let text = String::from_utf8(common::bytes(auth, 1 << 20)?).unwrap_or_default();
-        let kept = without_login(&text, id);
-        if kept != text {
-            common::atomic(auth, kept.as_bytes(), 0o600)?;
-        }
     }
     common::stage("removing the slot");
     if common::mounted(&mount) {
@@ -455,8 +445,35 @@ pub fn remove(place: &Place, id: &str) -> Result<String> {
     Ok(id.to_string())
 }
 
+/// The login `id` with `password` added to the backup service's logins file, by the login
+/// tool setup named (`host`: the settings' "host"), which keeps only its hash.
+pub fn add_login(host: &Value, id: &str, password: &str) -> Result<()> {
+    let mut htpasswd = words(&host["htpasswd"]);
+    if htpasswd.is_empty() {
+        return Err(Error::new(
+            "The backup service's login tool is not set up. Run setup again",
+        ));
+    }
+    htpasswd.push(id.to_string());
+    tool(&htpasswd, &format!("{password}\n"), 120)
+}
+
+/// The login `id` taken out of the backup service's logins file (`host`: the settings'
+/// "host").
+pub fn remove_login(host: &Value, id: &str) -> Result<()> {
+    if let Some(auth) = host["auth_file"].as_str() {
+        let auth = Path::new(auth);
+        let text = String::from_utf8(common::bytes(auth, 1 << 20)?).unwrap_or_default();
+        let kept = without_login(&text, id);
+        if kept != text {
+            common::atomic(auth, kept.as_bytes(), 0o600)?;
+        }
+    }
+    Ok(())
+}
+
 /// The logins file (htpasswd: one `login:hash` a line) without the login `id`.
-pub fn without_login(text: &str, id: &str) -> String {
+fn without_login(text: &str, id: &str) -> String {
     let prefix = format!("{id}:");
     text.lines()
         .filter(|line| !line.starts_with(&prefix))
@@ -477,16 +494,18 @@ pub fn create(place: &Place, request: &SlotRequest, machine: &Value) -> Result<S
             "This server does not keep family backups: switch Family Nest on in setup",
         ));
     }
+    // Every invite names the nest's own Tailscale machine, which runs only the backup
+    // service: sharing it gives the family member that and nothing else of this server.
+    let address = machine["address"].as_str().unwrap_or("");
+    if machine["state"] != "on" || !invite::tailscale_ipv4(address) {
+        return Err(Error::new("The nest is not signed in to Tailscale and running yet. Sign it in under The nest on Tailscale on this page (or wait a minute while it restarts), then make the slot. Nothing was made"));
+    }
     if images_drive_away(place) {
         return Err(Error::new(
             "The media drive is not connected. Connect it (or restart the server), then make the slot",
         ));
     }
     restic::new_enough(&place.restic)?;
-    let address = place.settings["host"]["address"].as_str().unwrap_or("");
-    if !invite::tailscale_ipv4(address) {
-        return Err(Error::new("This server has no Tailscale address yet. Connect Tailscale (run setup again), then make the slot"));
-    }
     common::directory(&place.images, 0o700)?;
     let bytes = request.quota_gb * 1_000_000_000;
     let (_, free) = common::room(&place.images)?;
@@ -496,11 +515,6 @@ pub fn create(place: &Place, request: &SlotRequest, machine: &Value) -> Result<S
             super::size_words(free),
             request.quota_gb
         )));
-    }
-    // A machine that did not answer, or is still starting, is asked again later rather than
-    // the invite quietly naming this whole server instead of it.
-    if matches!(machine["state"].as_str(), Some("off" | "starting")) {
-        return Err(Error::new("The nest's Tailscale machine did not answer just now: Docker may be busy, or it is restarting. Nothing was made. Make the slot again in a minute"));
     }
     let slot = format!("nest-{}", invite::secret(8)?.to_lowercase());
     // Kept while the slot is being made: a restart part-way leaves it, and the next start
@@ -580,19 +594,12 @@ fn make(
             common::atomic(auth, b"", 0o600)?;
         }
     }
-    let mut htpasswd = words(&host["htpasswd"]);
-    if htpasswd.is_empty() {
-        return Err(Error::new(
-            "The backup service's login tool is not set up. Run setup again",
-        ));
-    }
-    htpasswd.push(slot.to_string());
-    tool(&htpasswd, &format!("{password}\n"), 120)?;
+    add_login(host, slot, &password)?;
     start_service(place)?;
-    let (address, host_name, own_machine) = reached_from(machine, host);
+    let text = |v: &Value| v.as_str().unwrap_or("").to_string();
     let invite = Invite {
-        address,
-        host_name,
+        address: text(&machine["address"]),
+        host_name: text(&machine["host_name"]),
         port: u16::try_from(host["port"].as_u64().unwrap_or(super::port() as u64))
             .unwrap_or(super::port()),
         user: slot.to_string(),
@@ -611,7 +618,7 @@ fn make(
             "id": slot, "name": request.name, "quota_gb": request.quota_gb, "login": request.login,
             "created": super::now(),
             // Invited at the nest's own Tailscale machine: sharing that machine is enough.
-            "own_machine": own_machine,
+            "own_machine": true,
             "retention": {"daily": DEFAULT_RETENTION.0, "weekly": DEFAULT_RETENTION.1, "monthly": DEFAULT_RETENTION.2},
         });
         match all["slots"].as_array_mut() {
@@ -628,16 +635,7 @@ fn make(
 /// What a slot that could not be made left behind is taken away again.
 fn undo(place: &Place, slot: &str) {
     // Its login too: it is added before steps that can fail, so it must be removed here.
-    if let Some(auth) = place.settings["host"]["auth_file"].as_str() {
-        let auth = Path::new(auth);
-        if let Ok(bytes) = common::bytes(auth, 1 << 20) {
-            let text = String::from_utf8(bytes).unwrap_or_default();
-            let kept = without_login(&text, slot);
-            if kept != text {
-                let _ = common::atomic(auth, kept.as_bytes(), 0o600);
-            }
-        }
-    }
+    let _ = remove_login(&place.settings["host"], slot);
     let mount = mount_of(place, slot);
     if common::mounted(&mount) {
         let _ = tool(
@@ -681,7 +679,13 @@ fn mount_one(place: &Place, slot: &str) -> Result<()> {
     if common::mount_table_entry(&mount).is_some() || common::mounted(&mount) {
         return Ok(());
     }
+    // Read-only while nothing is mounted on it: the backup service, which runs without
+    // the power to override permissions, can then write nothing onto the system disk
+    // while a slot's image is not mounted (its media drive late or away). Only root, the
+    // folder's owner, may look in: the nest's jobs and the backup service's container,
+    // which runs as root; no one else needs the folder.
     fs::create_dir_all(&mount)?;
+    fs::set_permissions(&mount, fs::Permissions::from_mode(0o500))?;
     tool(
         &restic::args(&[
             "mount",
@@ -842,6 +846,13 @@ pub fn preview_from(listed: &Value, policy: (u64, u64, u64)) -> Value {
             keep.push(s);
         } else {
             gone.push(s);
+        }
+    }
+    // The folders served only the rule above: the page, which the person keeping the nest
+    // sees, gets each backup's time and ID, not the names of the family's folders.
+    for s in keep.iter_mut().chain(gone.iter_mut()) {
+        if let Some(fields) = s.as_object_mut() {
+            fields.remove("paths");
         }
     }
     json!({"at": super::now(), "policy": {"daily": policy.0, "weekly": policy.1, "monthly": policy.2}, "keep": keep, "remove": gone})
@@ -1057,13 +1068,13 @@ pub fn maintain_now(place: &Place) -> Result<()> {
 fn note_address(place: &Place) {
     let file = place.host_file("address.json");
     let expected = place.settings["host"]["address"].as_str().unwrap_or("");
-    let tool = place.settings["tailscale"].as_str().unwrap_or("tailscale");
-    let (code, said) = common::probe(&[tool, "ip", "-4"], 20);
-    let now = said.lines().next().unwrap_or("").trim().to_string();
-    if code != 0 || now.is_empty() || expected.is_empty() || now == expected {
-        let _ = fs::remove_file(&file);
-        return;
-    }
+    let now = match super::own_address(place) {
+        Some(now) if !expected.is_empty() && now != expected => now,
+        _ => {
+            let _ = fs::remove_file(&file);
+            return;
+        }
+    };
     let _ = write(
         &file,
         &json!({"expected": expected, "now": now, "at": super::now()}),
@@ -1078,7 +1089,13 @@ pub fn tick(place: &Place) -> Result<()> {
     if slots(place).is_empty() {
         return Ok(());
     }
-    let _ = mount_all(place, true);
+    // While a part's update is at work or was cut off, the backup service is started only
+    // by the job that checks it or puts its previous image back.
+    let updating = place
+        .folder
+        .parent()
+        .is_some_and(|data| crate::maintenance::parts::changing(data).exists());
+    let _ = mount_all(place, !updating);
     note_address(place);
     let settings = host_settings(place);
     let state = read(&place.host_file("maintenance.json"));
@@ -1106,7 +1123,8 @@ mod tests {
     fn a_slot_image_on_btrfs_is_not_copy_on_write() {
         // Shown where the temporary folder is on Btrfs (as on CachyOS); elsewhere the image
         // is only made, as before.
-        let image = std::env::temp_dir().join(format!("neko-nocow-{}.img", std::process::id()));
+        let image =
+            crate::testkit::temp_dir().join(format!("neko-nocow-{}.img", std::process::id()));
         reserve(&image, 1_000_000).unwrap();
         let btrfs = common::findmnt("FSTYPE", "--target", &image, 30).unwrap();
         let (_, flags) = common::probe(&["lsattr", &image.display().to_string()], 30);
@@ -1125,8 +1143,29 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_slot_change_is_recorded_for_the_page_and_the_job_ends_well() {
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-slot-refused-{}", std::process::id()));
+        let place = Place::from_settings(&json!({"data_mount": root.display().to_string(),
+            "mounts": root.join("mounts").display().to_string(), "host": {"enabled": true}}))
+        .unwrap();
+        fs::create_dir_all(place.host_file("")).unwrap();
+        write(
+            &place.host_file("slot-request.json"),
+            &json!({"change": "shrink", "slot": "nest-a"}),
+        )
+        .unwrap();
+        assert!(slot_requested(&place).is_ok());
+        let result = read(&place.host_file("slot-result.json"));
+        assert_eq!(result["state"], "failed");
+        assert_eq!(result["message"], "Unknown change to a slot");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_grow_cut_off_after_the_image_grew_asks_only_for_the_room_still_needed() {
-        let image = std::env::temp_dir().join(format!("neko-grow-{}.img", std::process::id()));
+        let image =
+            crate::testkit::temp_dir().join(format!("neko-grow-{}.img", std::process::id()));
         fs::File::create(&image)
             .unwrap()
             .set_len(1_100_000_000)
@@ -1195,9 +1234,8 @@ mod tests {
             "media_mount": media.display().to_string(), "host": {"enabled": true}}))
         .unwrap();
         let request = SlotRequest::from_value(&json!({"name": "Grandma", "quota_gb": 5})).unwrap();
-        let refused = create(&place, &request, &json!({"state": "on"}))
-            .unwrap_err()
-            .to_string();
+        let machine = json!({"state": "on", "address": "100.110.79.102"});
+        let refused = create(&place, &request, &machine).unwrap_err().to_string();
         assert!(
             refused.starts_with("The media drive is not connected"),
             "{refused}"
@@ -1285,6 +1323,13 @@ mod tests {
         };
         assert_eq!(ids("keep"), ["k", "k0", "usb2"]);
         assert_eq!(ids("remove"), ["usb1", "old"]);
+        for list in ["keep", "remove"] {
+            assert!(p[list]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|s| s.get("paths").is_none()));
+        }
         // Grouped by home only, so backups of folders taken off the list age out.
         let source = include_str!("host.rs");
         let dry_run = &source[source.find("pub fn preview(").unwrap()..];
@@ -1303,7 +1348,7 @@ mod tests {
 
     #[test]
     fn fresh_locks_mean_a_backup_is_at_work() {
-        let dir = std::env::temp_dir().join(format!("nest-locks-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir().join(format!("nest-locks-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         assert!(!backup_at_work(&dir));
         fs::create_dir_all(dir.join("locks")).unwrap();
@@ -1315,7 +1360,7 @@ mod tests {
 
     #[test]
     fn the_last_backup_is_the_newest_snapshot_file_and_three_days_make_it_late() {
-        let dir = std::env::temp_dir().join(format!("neko-nest-last-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir().join(format!("neko-nest-last-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         assert_eq!(last_backup(&dir), None); // no repository yet
         fs::create_dir_all(dir.join("snapshots")).unwrap();
@@ -1329,34 +1374,72 @@ mod tests {
     }
 
     #[test]
-    fn a_new_invite_names_the_nest_machine_once_it_is_signed_in() {
-        let host = json!({"address": "100.122.164.7", "host_name": "nekotest.tail4772a4.ts.net"});
-        let on = json!({"state": "on", "address": "100.110.79.102", "host_name": "nekotest-nest-1.tail4772a4.ts.net"});
-        assert_eq!(
-            reached_from(&on, &host),
-            (
-                "100.110.79.102".into(),
-                "nekotest-nest-1.tail4772a4.ts.net".into(),
-                true
-            )
-        );
-        // A machine that did not answer or is starting stops the slot before anything is made.
-        let source = include_str!("host.rs");
-        let create = &source[source.find("pub fn create(").unwrap()..];
-        assert!(
-            create.find("Some(\"off\" | \"starting\")").unwrap()
-                < create.find("let slot = ").unwrap()
-        );
-        // Not signed in yet (or no container): this server's own address.
-        for machine in [json!({"state": "sign_in"}), json!({"state": "off"})] {
-            assert_eq!(
-                reached_from(&machine, &host),
-                (
-                    "100.122.164.7".into(),
-                    "nekotest.tail4772a4.ts.net".into(),
-                    false
-                )
+    fn a_slot_removal_that_waits_for_a_backup_takes_its_login_away_first() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/nest-remove-{}", std::process::id()));
+        let auth = root.join("auth");
+        let place = Place::from_settings(&json!({"data_mount": root.display().to_string(),
+            "mounts": root.join("mounts").display().to_string(),
+            "host": {"enabled": true, "auth_file": auth.display().to_string()}}))
+        .unwrap();
+        fs::create_dir_all(place.host()).unwrap();
+        fs::create_dir_all(&place.images).unwrap();
+        fs::write(image_of(&place, "nest-ab12"), "").unwrap();
+        write(
+            &place.host_file("slots.json"),
+            &json!({"slots": [{"id": "nest-ab12"}]}),
+        )
+        .unwrap();
+        fs::write(&auth, "nest-ab12:$2y$hash1\nnest-cd34:$2y$hash2\n").unwrap();
+        fs::create_dir_all(mount_of(&place, "nest-ab12").join("locks")).unwrap();
+        fs::write(mount_of(&place, "nest-ab12").join("locks/new"), "lock").unwrap();
+        let refused = remove(&place, "nest-ab12").unwrap_err().to_string();
+        assert!(refused.starts_with("A backup is at work"), "{refused}");
+        assert_eq!(fs::read_to_string(&auth).unwrap(), "nest-cd34:$2y$hash2\n");
+        assert_eq!(slots(&place).len(), 1);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_slot_folder_is_read_only_while_nothing_is_mounted_on_it() {
+        // Also a folder an older NekoServer left open: it is made read-only at the next mount.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/nest-unmounted-{}", std::process::id()));
+        let place = Place::from_settings(&json!({"data_mount": root.display().to_string(),
+            "mounts": root.join("mounts").display().to_string()}))
+        .unwrap();
+        let mount = mount_of(&place, "nest-ab12");
+        fs::create_dir_all(&mount).unwrap();
+        fs::set_permissions(&mount, fs::Permissions::from_mode(0o755)).unwrap();
+        // No image here, so the mount itself fails.
+        assert!(mount_one(&place, "nest-ab12").is_err());
+        let mode = fs::metadata(&mount).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o500);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn no_slot_is_made_before_the_nest_machine_is_signed_in() {
+        // Until then an invite could only name this whole server.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/nest-unsigned-{}", std::process::id()));
+        let place = Place::from_settings(&json!({"data_mount": root.display().to_string(),
+            "host": {"enabled": true, "address": "100.122.164.7"}}))
+        .unwrap();
+        let request = SlotRequest::from_value(&json!({"name": "Grandma", "quota_gb": 5})).unwrap();
+        for machine in [
+            json!({"state": "sign_in"}),
+            json!({"state": "starting"}),
+            json!({"state": "off"}),
+            json!({"state": "on"}),
+        ] {
+            let refused = create(&place, &request, &machine).unwrap_err().to_string();
+            assert!(
+                refused.starts_with("The nest is not signed in"),
+                "{refused}"
             );
         }
+        assert!(!place.images.exists());
+        let _ = fs::remove_dir_all(&root);
     }
 }

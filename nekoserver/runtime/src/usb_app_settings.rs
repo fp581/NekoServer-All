@@ -480,7 +480,7 @@ mod tests {
 
     fn scratch(name: &str) -> std::path::PathBuf {
         let root =
-            std::env::temp_dir().join(format!("neko-usb-apps-{name}-{}", std::process::id()));
+            crate::testkit::temp_dir().join(format!("neko-usb-apps-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         root

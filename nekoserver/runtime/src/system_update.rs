@@ -508,6 +508,13 @@ pub fn run(a: &Args) -> Result<()> {
         // A package tool that stops part-way (apt's exit 100) leaves what it installed
         // before: the restart it needs and the apps are still looked at below.
         let (tool_asks_restart, printed, stopped) = install_all(&commands);
+        let installed: Vec<&str> = crate::system_check::upgraded(&printed).collect();
+        if !installed.is_empty() {
+            println!(
+                "System updates: set up or upgraded {}",
+                installed.join(", ")
+            );
+        }
         // As the System tab checks it: Fedora, RHEL and openSUSE keep the old kernels and
         // write no flag file, so a new kernel there is found by comparing kernels or by
         // asking dnf or zypper.
@@ -515,8 +522,23 @@ pub fn run(a: &Args) -> Result<()> {
         let restart = tool_asks_restart
             || crate::system_check::restart_required(family)
             || crate::system_check::restart_package(&printed).is_some();
+        // The System tab looks again when no restart follows, so it no longer lists the
+        // updates just installed, and says when the restart is needed today. After a
+        // restart its timer looks once the computer is up.
+        let look_again = || {
+            let _ = common::probe(
+                &[
+                    "systemctl",
+                    "start",
+                    "--no-block",
+                    "nekoserver-system-check.service",
+                ],
+                30,
+            );
+        };
         let failed_step = step_failed(&printed);
         if let Some(line) = failed_step.as_ref().filter(|_| restart) {
+            look_again();
             return Err(Error::new(&format!("The updates were installed, but a step after them failed ({line}), so the computer was not restarted: a new kernel's boot files may not have been written, and it might not start again. Look at what the package tool said (a full /boot is the usual cause), put it right, then restart")));
         }
         common::stage("checking every app runs again");
@@ -529,10 +551,7 @@ pub fn run(a: &Args) -> Result<()> {
         // is put right first.
         let restart_now = restart && stopped.is_none();
         if restart_now && backup_elsewhere(&nest) {
-            wait_for_backups(&nest, &mut lock);
-            if lock.is_none() {
-                lock = crate::maintenance::job_lock_within(&data, std::time::Duration::ZERO).ok();
-            }
+            wait_for_backups(&nest, &mut lock, &data);
         }
         // The night is looked at again now: waiting for the lock and installing can take
         // hours, and a restart is never started once people may be using the server.
@@ -571,18 +590,7 @@ pub fn run(a: &Args) -> Result<()> {
             }
         };
         if after != After::Restart {
-            // The System tab looks again now, so it no longer lists the updates just
-            // installed, and says when the restart is needed today. After a restart its
-            // timer looks once the computer is up.
-            let _ = common::probe(
-                &[
-                    "systemctl",
-                    "start",
-                    "--no-block",
-                    "nekoserver-system-check.service",
-                ],
-                30,
-            );
+            look_again();
         }
         stopped_part_way(stopped, restart, &missing)?;
         let mut left = left_over(&after, &scheduled, &missing);
@@ -636,7 +644,11 @@ fn say_restart(scheduled: &std::result::Result<(), String>) {
 /// phased ones, a held or locked package, another vendor's) and what autoremove took
 /// away are only noted in the log.
 fn left_by_package_tools(printed: &str) -> Vec<String> {
-    let kept = listed_after(printed, "The following packages have been kept back:");
+    let kept = apt_listed(
+        printed,
+        "The following packages have been kept back:",
+        "Not upgrading:",
+    );
     let full_upgrade = if kept.is_empty() {
         String::new()
     } else {
@@ -649,7 +661,11 @@ fn left_by_package_tools(printed: &str) -> Vec<String> {
     if !noted.is_empty() {
         println!("System updates: kept back as set (phased, held, locked or another vendor's), nothing to do: {}", noted.join(", "));
     }
-    let removed = listed_after(printed, "The following packages will be REMOVED:");
+    let removed = apt_listed(
+        printed,
+        "The following packages will be REMOVED:",
+        "REMOVING:",
+    );
     if !removed.is_empty() {
         println!(
             "System updates: removed, as no package needs them any more: {}",
@@ -658,7 +674,7 @@ fn left_by_package_tools(printed: &str) -> Vec<String> {
     }
     let mut left = vec![];
     left.extend((!choose.is_empty()).then(|| format!("Held back by apt, as installing them takes another package away: {}. Install them yourself when you are there (sudo apt full-upgrade shows what it takes away first)", choose.join(", "))));
-    left.extend((!skipped.is_empty()).then(|| format!("Not installed by dnf, as they conflict with another package or one they need is missing: {}. Install them yourself when you are there (sudo dnf upgrade --allowerasing shows what it takes away first)", skipped.join(", "))));
+    left.extend((!skipped.is_empty()).then(|| format!("Not installed by dnf, as a version lock holds them, they conflict with another package or one they need is missing: {}. If you did not lock them, install them yourself when you are there (sudo dnf upgrade --allowerasing shows what it takes away first)", skipped.join(", "))));
     left
 }
 
@@ -815,10 +831,10 @@ fn stopped_part_way(
 /// Waits up to NEST_WAIT for a Family Nest backup or restore, or a weekly USB copy, at
 /// work to finish. The weekly USB copy needs the jobs' `lock` for its Nextcloud and
 /// settings steps: it is let go as soon as the copy is seen at work, also when the copy
-/// starts during the wait, and the caller takes it again (at once, or no restart). A
-/// Family Nest job never takes it: kept then, so the backups waiting behind these updates
-/// do not take it meanwhile.
-fn wait_for_backups(nest: &Value, lock: &mut Option<std::fs::File>) {
+/// starts during the wait, and taken again after it (at once, on the apps drive `data`,
+/// or no restart). A Family Nest job never takes it: kept then, so the backups waiting
+/// behind these updates do not take it meanwhile.
+fn wait_for_backups(nest: &Value, lock: &mut Option<std::fs::File>, data: &Path) {
     let waited = std::time::Instant::now();
     while backup_elsewhere(nest) && waited.elapsed() < NEST_WAIT {
         if common::operation_elsewhere(Path::new(crate::backup::USB_LOCK)) {
@@ -828,6 +844,9 @@ fn wait_for_backups(nest: &Value, lock: &mut Option<std::fs::File>) {
             "waiting for a Family Nest job or the weekly USB copy to finish before the restart",
         );
         std::thread::sleep(std::time::Duration::from_secs(60));
+    }
+    if lock.is_none() {
+        *lock = crate::maintenance::job_lock_within(data, std::time::Duration::ZERO).ok();
     }
 }
 
@@ -1088,6 +1107,14 @@ fn listed_after(said: &str, heading: &str) -> Vec<String> {
         .flat_map(str::split_whitespace)
         .map(str::to_string)
         .collect()
+}
+
+/// What apt listed under a heading, in apt 2's words or in apt 3's (Debian 13, Ubuntu
+/// 25.04 and newer).
+fn apt_listed(said: &str, apt2: &str, apt3: &str) -> Vec<String> {
+    let mut listed = listed_after(said, apt2);
+    listed.extend(listed_after(said, apt3));
+    listed
 }
 
 /// Those of `kept` that apt's dry run of a full upgrade (`dry_run`) installs ("Inst <name>").
@@ -1490,13 +1517,15 @@ mod tests {
         // The weekly USB copy waited for needs the lock itself: let go during that wait, and
         // with it not taken again at once, no restart.
         // A Family Nest job does not need it: kept then.
-        let wait = body.find("wait_for_backups(&nest, &mut lock);").unwrap();
+        let wait = body
+            .find("wait_for_backups(&nest, &mut lock, &data);")
+            .unwrap();
         let waits = &source[source.find("fn wait_for_backups(").unwrap()..];
         let pass = &waits[waits.find("while backup_elsewhere(nest)").unwrap()..];
         assert!(
             pass.find("drop(lock.take());").unwrap() < pass.find("std::thread::sleep").unwrap()
         );
-        assert!(body[wait..].contains("if lock.is_none() {\n                lock = crate::maintenance::job_lock_within(&data, std::time::Duration::ZERO).ok();"));
+        assert!(pass.contains("if lock.is_none() {\n        *lock = crate::maintenance::job_lock_within(data, std::time::Duration::ZERO).ok();"));
         assert!(body[wait..].contains("&& lock.is_some()"));
         assert!(body.trim_end().ends_with("result"));
     }
@@ -1598,7 +1627,7 @@ mod tests {
     }
     #[test]
     fn a_refresh_of_the_lists_at_work_is_waited_for() {
-        let lock = std::env::temp_dir().join(format!("nk-lists-lock-{}", std::process::id()));
+        let lock = crate::testkit::temp_dir().join(format!("nk-lists-lock-{}", std::process::id()));
         std::fs::write(&lock, "").unwrap();
         let free = std::time::Instant::now();
         wait_for_lock(&lock, std::time::Duration::from_secs(5));
@@ -1680,7 +1709,7 @@ mod tests {
                 && DPKG_REPAIR.ends_with(&["--configure", "-a"])
         );
         // A dpkg that was cut off is found by the files it left behind.
-        let dir = std::env::temp_dir().join(format!("nk-pacman-lock-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir().join(format!("nk-pacman-lock-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let absent = dir.join("absent");
         assert!(!dpkg_interrupted(&dir, &absent));
@@ -1731,6 +1760,8 @@ mod tests {
             .unwrap();
         assert!(check < run.find("\"shutdown\",").unwrap());
         assert!(run.contains("left.extend(failed_step.map("));
+        // The System tab looks again then too, so it stops listing the updates installed.
+        assert!(run[check..].starts_with("failed_step.as_ref().filter(|_| restart) {\n            look_again();\n            return Err("));
     }
     #[test]
     fn apps_not_running_again_are_named() {
@@ -1799,6 +1830,18 @@ mod tests {
         let dry_run = "Inst libnvidia-gl-535 [535.1] (535.2 Ubuntu:22.04/jammy-updates [amd64])\nRemv nvidia-dkms-525 [525.1]\nConf libnvidia-gl-535 (535.2)\n";
         assert_eq!(installed_by(dry_run, &kept), ["libnvidia-gl-535"]);
         assert!(installed_by("", &kept).is_empty());
+        // apt 3 lists them under its own headings, phased ones apart.
+        let apt3 = "Calculating upgrade...\nUpgrading:\n  curl\n\nNot upgrading yet due to phasing:\n  systemd\n\nNot upgrading:\n  nvidia-driver-535 docker-ce\n\nREMOVING:\n  linux-image-6.8.0-31-generic\n\nSummary:\n  Upgrading: 1, Installing: 0, Removing: 1, Not Upgrading: 3\n";
+        let kept = "The following packages have been kept back:";
+        assert_eq!(
+            apt_listed(apt3, kept, "Not upgrading:"),
+            ["nvidia-driver-535", "docker-ce"]
+        );
+        assert_eq!(apt_listed(said, kept, "Not upgrading:").len(), 3);
+        assert_eq!(
+            apt_listed(apt3, "The following packages will be REMOVED:", "REMOVING:"),
+            ["linux-image-6.8.0-31-generic"]
+        );
         // zypper's list of updates it leaves out (locks, another vendor's).
         let zypper = "The following 2 package updates will NOT be installed:\n  ffmpeg-6 vlc\n\n";
         assert_eq!(
@@ -1808,6 +1851,13 @@ mod tests {
         // dnf's skipped packages, below its hint line.
         let dnf = "Upgrading:\n kernel x86_64 6.11 updates 1 M\nSkipping packages with conflicts:\n(add '--best --allowerasing' to command line to force their upgrade):\n ffmpeg-libs  x86_64  7.0-1  rpmfusion-free  9 M\nSkipping packages with broken dependencies:\n akmod-nvidia x86_64 565-1 rpmfusion-nonfree 40 k\n\nTransaction Summary\n";
         assert_eq!(dnf_skipped(dnf), ["ffmpeg-libs", "akmod-nvidia"]);
+        // A package the owner locked is skipped too: the advice is for one not locked.
+        let left = left_by_package_tools(dnf);
+        assert!(left[0].contains("a version lock holds them"), "{left:?}");
+        assert!(
+            left[0].contains("If you did not lock them, install them"),
+            "{left:?}"
+        );
         assert!(dnf_skipped("Upgrading:\n kernel x86_64 6.11 updates 1 M\n").is_empty());
     }
 
@@ -1950,7 +2000,8 @@ mod tests {
     #[test]
     fn the_restart_waits_for_a_family_nest_restore() {
         // The home's own restore holds only its own lock and may run for many hours.
-        let root = std::env::temp_dir().join(format!("nk-nest-restore-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("nk-nest-restore-{}", std::process::id()));
         let settings = json!({"data_mount": root.display().to_string()});
         let place = crate::nest::Place::from_settings(&settings).unwrap();
         std::fs::create_dir_all(place.client()).unwrap();

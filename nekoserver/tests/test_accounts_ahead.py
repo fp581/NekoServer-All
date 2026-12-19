@@ -100,6 +100,18 @@ class AheadTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '12-128'):
             account_store.validate_other('shared_folders', 'short')
 
+    def test_a_pin_anyone_tries_first_is_refused_when_chosen(self):
+        for easy in ('123456', '98765432', '000000', '121212', '12341234', '1212121'):
+            self.assertTrue(account_store.easy_pin(easy), easy)
+        for fine in ('583920', '246813', '12345670', '135790'):
+            self.assertFalse(account_store.easy_pin(fine), fine)
+        typed = iter(['123456', '123456', '583920', '583920'])
+        got = account_store.asked_other('dashboard_pin', 'custom', lambda q='': next(typed), self.said.append)
+        self.assertEqual(got, '583920')
+        self.assertIn(account_store.EASY_PIN, self.said)
+        # One already saved still reads as a valid store entry.
+        account_store.validate_other('dashboard_pin', '123456')
+
     def test_three_wrong_tries_are_said_and_left_for_later(self):
         typed = iter(['1234', '1234'] * 3)
         got = account_store.asked_other('dashboard_pin', 'custom', lambda q='': next(typed), self.said.append)

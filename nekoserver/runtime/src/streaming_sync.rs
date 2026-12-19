@@ -377,12 +377,55 @@ pub fn run(a: &Args) -> Result<()> {
         &mut |line| println!("{line}"),
     );
     common::atomic_json(Path::new(STATE), &state)?;
-    result
+    unless_job_at_work(result, &data.join("installer/recovery.lock"))
+}
+/// A run that failed while a NekoServer job holds the jobs' lock (`lock`): that job (a
+/// backup, the monthly check, an app's restart) may have Jellyfin stopped. A run that
+/// failed because Jellyfin does not answer yet (it starts for a few minutes after a
+/// restart). Either is skipped quietly, and the next run catches up.
+fn unless_job_at_work(result: Result<()>, lock: &Path) -> Result<()> {
+    match result {
+        Err(e) if crate::assist::held(lock) => {
+            println!("Streaming in Jellyfin: skipped while a NekoServer job is at work ({e}); the next run catches up");
+            Ok(())
+        }
+        Err(e) if e.to_string().ends_with(media::STARTING) => {
+            println!("Streaming in Jellyfin: Jellyfin is not answering yet ({e}); trying again at the next run");
+            Ok(())
+        }
+        other => other,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Jellyfin refused while a job holds the jobs' lock: skipped. With no job at work,
+    /// the failure stands.
+    #[test]
+    fn a_run_while_a_job_is_at_work_is_skipped_not_failed() {
+        let lock =
+            crate::testkit::temp_dir().join(format!("neko-sync-lock-{}", std::process::id()));
+        let refused = || Err(Error::new("Connection refused (os error 111)"));
+        assert!(unless_job_at_work(refused(), &lock).is_err());
+        let held = common::lock(&lock).unwrap();
+        assert!(unless_job_at_work(refused(), &lock).is_ok());
+        drop(held);
+        assert!(unless_job_at_work(refused(), &lock).is_err());
+        let _ = fs::remove_file(lock);
+    }
+    /// Jellyfin that is still starting after a restart (it takes the connection but does
+    /// not answer in time): skipped, not a failed unit.
+    #[test]
+    fn a_jellyfin_still_starting_is_tried_again_at_the_next_run() {
+        let lock =
+            crate::testkit::temp_dir().join(format!("neko-sync-starting-{}", std::process::id()));
+        let silent = Error::new(&format!(
+            "The app did not answer within 5 seconds {}",
+            media::STARTING
+        ));
+        assert!(unless_job_at_work(Err(silent), &lock).is_ok());
+    }
     use std::cell::{Cell, RefCell};
     use std::time::Duration;
 
@@ -390,7 +433,7 @@ mod tests {
     struct Folder(PathBuf);
     impl Folder {
         fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir()
+            let dir = crate::testkit::temp_dir()
                 .join(format!("neko-streaming-sync-{name}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             for (folder, _) in LIBRARIES {

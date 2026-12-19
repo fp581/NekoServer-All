@@ -16,6 +16,7 @@ use std::{
 pub(crate) static JOURNAL: std::sync::LazyLock<&str> =
     std::sync::LazyLock::new(|| crate::common::journal("maintenance"));
 use crate::common::MEDIA_APPS as MEDIA;
+pub(crate) mod parts;
 fn checked(args: &[&str], seconds: u64) -> Result<String> {
     let (code, output) = common::command(args, seconds)?;
     if code != 0 {
@@ -55,7 +56,7 @@ fn state_owner() -> u32 {
 }
 #[cfg(test)]
 fn state_owner() -> u32 {
-    unsafe { libc::geteuid() }
+    common::euid()
 }
 fn private(path: &Path) -> Result<()> {
     let safe = common::safe(path)?;
@@ -245,11 +246,18 @@ pub(crate) fn night(cfg: &Value) -> bool {
 }
 /// Whether it is still night `ahead` seconds from now.
 pub(crate) fn night_in(cfg: &Value, ahead: libc::time_t) -> bool {
+    // SAFETY: with a null pointer, time only returns the clock and writes nothing.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let stamp = unsafe { libc::time(std::ptr::null_mut()) } + ahead;
     let mut value = std::mem::MaybeUninit::<libc::tm>::uninit();
+    // SAFETY: `stamp` and `value` live through the call and localtime_r writes only `value`; it
+    // reads TZ, which this program never changes.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     if unsafe { libc::localtime_r(&stamp, value.as_mut_ptr()) }.is_null() {
         return false;
     }
+    // SAFETY: localtime_r did not fail (checked just above), so it filled `value`.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let hour = unsafe { value.assume_init() }.tm_hour;
     (0..cfg["maintenance"]["night_end_hour"].as_i64().unwrap_or(6)).contains(&(hour as i64))
 }
@@ -1605,21 +1613,24 @@ fn keep_waiting(
         && elapsed < MIGRATION_WAIT.max(wait)
         && working()
 }
+/// The app's main container (its id) and Docker's state of it, when it has one.
+fn container_state(file: &Path, project: &str, service: &str) -> Option<(String, Value)> {
+    let id = compose(file, project, &["ps", "-q", service])
+        .ok()?
+        .split_whitespace()
+        .next()?
+        .to_string();
+    let state = docker(&["inspect", &id])
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())?[0]["State"]
+        .clone();
+    Some((id, state))
+}
 /// The app's main container is running, has not restarted since the health check began
 /// (`seen`: its first start time and restart count), and shows work: something written
 /// to its log, or processor use, in the last two minutes.
 fn still_working(file: &Path, project: &str, service: &str, seen: &mut Option<Value>) -> bool {
-    let Some(id) = compose(file, project, &["ps", "-q", service])
-        .ok()
-        .and_then(|ids| ids.split_whitespace().next().map(str::to_string))
-    else {
-        return false;
-    };
-    let Some(state) = docker(&["inspect", &id])
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .map(|v| v[0]["State"].clone())
-    else {
+    let Some((id, state)) = container_state(file, project, service) else {
         return false;
     };
     let run = json!([state["StartedAt"], state["RestartCount"]]);
@@ -1786,6 +1797,12 @@ impl Probe<'_> {
     }
 }
 
+/// Seconds an app gets to answer after a maintenance run starts it ("health_wait_seconds").
+fn health_wait(cfg: &Value) -> u64 {
+    cfg["maintenance"]["health_wait_seconds"]
+        .as_u64()
+        .unwrap_or(300)
+}
 fn health(
     file: &Path,
     project: &str,
@@ -1821,7 +1838,11 @@ fn health(
                 still_working(file, project, service, &mut seen)
             });
             if !working {
-                return Err(not_ready(name, elapsed, &e));
+                // More time helps only a container that runs and never restarted.
+                let steady = container_state(file, project, service).is_some_and(|(_, s)| {
+                    s["Running"] == true && s["Restarting"] != true && s["RestartCount"] == 0
+                });
+                return Err(not_ready(name, elapsed, &e, steady));
             }
             if !said {
                 println!("Monthly update: {name} is still starting after {} and keeps working (a new release may be updating its database); waiting for it up to {} in all", common::plural(wait / 60, "minute", "minutes"), common::plural(MIGRATION_WAIT.max(wait) / 60, "minute", "minutes"));
@@ -1848,12 +1869,15 @@ fn app_service(name: &str) -> &str {
         name
     }
 }
-/// An app that was not ready in time, with how to give it longer.
-fn not_ready(name: &str, elapsed: u64, e: &Error) -> Error {
-    Error::new(&format!(
-        "{name} was not ready after {} ({e}). If it was still updating its database, raise \"health_wait_seconds\" under \"maintenance\" (up to 1800) and run  sudo bash install.sh  again; the next monthly update then waits longer",
-        common::plural(elapsed / 60, "minute", "minutes")
-    ))
+/// An app that was not ready in time: with how to give it longer when its container ran
+/// all along (`steady`), else that it stopped or kept restarting.
+fn not_ready(name: &str, elapsed: u64, e: &Error, steady: bool) -> Error {
+    let after = common::plural(elapsed / 60, "minute", "minutes");
+    Error::new(&if steady {
+        format!("{name} was not ready after {after} ({e}). If it was still updating its database, raise \"health_wait_seconds\" under \"maintenance\" (up to 1800) and run  sudo bash install.sh  again; the next monthly update then waits longer")
+    } else {
+        format!("{name} was not ready after {after} ({e}): its container stopped or kept restarting, so this version does not start on this server")
+    })
 }
 fn restored_model(original: &Value, stage: &Path, data: &Path, media: &Path) -> Result<Value> {
     let mut model = original.clone();
@@ -1872,6 +1896,9 @@ fn restored_model(original: &Value, stage: &Path, data: &Path, media: &Path) -> 
     model["networks"] = json!({"restore":{"internal":true,"driver_opts":{"com.docker.network.bridge.inhibit_ipv4":"true"}}});
     model.as_object_mut().unwrap().remove("volumes");
     without_vpn(&mut model);
+    // Byparr keeps nothing, and its own health check opens a page on the internet, which
+    // the test's network never reaches: it would stay unhealthy and fail Prowlarr's test.
+    model["services"].as_object_mut().unwrap().remove("byparr");
     for (service, v) in model["services"].as_object_mut().unwrap() {
         let map = v.as_object_mut().unwrap();
         for key in [
@@ -1904,6 +1931,7 @@ fn restored_model(original: &Value, stage: &Path, data: &Path, media: &Path) -> 
                 volume["source"] = json!(name);
             }
         }
+        nested_mount_points(v, stage)?;
     }
     let mut volumes = serde_json::Map::new();
     for v in model["services"].as_object().unwrap().values() {
@@ -1970,6 +1998,29 @@ fn restored_bind(volume: &mut Value, stage: &Path, data: &Path, media: &Path) ->
         volume["read_only"] = json!(true);
     }
     volume["source"] = json!(target);
+    Ok(())
+}
+/// The folder of each bind mounted inside another (qBittorrent's music downloads inside
+/// its downloads) made in the outer one's folder in the test copy: Docker cannot make it
+/// there itself when the outer one is an empty stand-in mounted read-only.
+fn nested_mount_points(service: &Value, stage: &Path) -> Result<()> {
+    let binds: Vec<(&str, &str)> = service["volumes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|v| v["type"] == "bind")
+        .filter_map(|v| Some((v["source"].as_str()?, v["target"].as_str()?)))
+        .collect();
+    for (source, target) in &binds {
+        for (_, inner) in &binds {
+            let Ok(within) = Path::new(inner).strip_prefix(target) else {
+                continue;
+            };
+            if Path::new(source).starts_with(stage) && !within.as_os_str().is_empty() {
+                common::directory(&Path::new(source).join(within), 0o755)?;
+            }
+        }
+    }
     Ok(())
 }
 /// The Nextcloud test files of this run so far (in the snapshot folder), with `token`
@@ -2093,26 +2144,49 @@ fn rehearse(
             .unwrap()
             .push(json!({"file":file,"project":project}));
         common::atomic_json(Path::new(*JOURNAL), &journal)?;
-        let wait = cfg["maintenance"]["health_wait_seconds"]
-            .as_u64()
-            .unwrap_or(300);
-        let result = if let Some(table) = database_only_table(name) {
-            // The snapshot holds this app's database but not its photos/files, so the
-            // full app cannot start from it. Prove the restored database instead.
-            compose(
-                &file,
-                &project,
-                &["up", "-d", "--pull", "never", "database"],
-            )
-            .and_then(|_| database_probe(&file, &project, name, table, wait, report))
-        } else {
-            compose(&file, &project, &["up", "-d", "--pull", "never"])
-                .and_then(|_| health(&file, &project, name, wait, true, report))
-        };
+        let wait = health_wait(cfg);
+        // The snapshot holds the database of Immich and Nextcloud but not their photos or
+        // files, so the full app cannot start from it: the restored database is proved.
+        let table = database_only_table(name);
+        let only: &[&str] = if table.is_some() { &["database"] } else { &[] };
+        let result = compose(
+            &file,
+            &project,
+            &[&["up", "-d", "--pull", "never"], only].concat(),
+        )
+        .map_err(docker_refused)
+        .and_then(|_| match table {
+            Some(table) => database_probe(&file, &project, name, table, wait, report),
+            None => health(&file, &project, name, wait, true, report),
+        });
         let down = compose(&file, &project, &["down", "--volumes", "--remove-orphans"]);
-        result.and(down)?;
+        result
+            .and(down)
+            .map_err(|e| Error::new(&format!("{name}'s restore test failed: {e}")))?;
     }
     Ok(())
+}
+/// Why Docker could not start a restore test's containers: the end of its last line, which
+/// names what failed (its start is the same for every failure, "Error response from daemon:
+/// failed to create task for container..."), so it is the end that is kept. Docker cut off
+/// at its time limit wrote nothing of this run, so its own error stands then.
+fn docker_refused(e: Error) -> Error {
+    if !e.to_string().contains(" exited with ") {
+        return e;
+    }
+    let said = common::last_errors();
+    let line = said
+        .lines()
+        .map(str::trim)
+        .rfind(|l| !l.is_empty())
+        .unwrap_or("");
+    let cut = line.chars().count().saturating_sub(160);
+    let end: String = line.chars().skip(cut).collect();
+    let mark = if cut > 0 { "…" } else { "" };
+    Error::new(&format!(
+        "Docker could not start it ({mark}{})",
+        common::sanitize(&end)
+    ))
 }
 /// What a restore test cut off part-way left behind (a power cut, a restart): its test
 /// containers and its unpacked copy of the app data under the snapshot, which would
@@ -2246,9 +2320,7 @@ fn resume_committed(cfg: &Value, journal: &Value, snapshot: &Path) -> Result<()>
         .keys()
         .cloned()
         .collect();
-    let wait = cfg["maintenance"]["health_wait_seconds"]
-        .as_u64()
-        .unwrap_or(300);
+    let wait = health_wait(cfg);
     open_up(
         &names,
         snapshot,
@@ -2374,6 +2446,7 @@ fn resume(cfgpath: &Path, cfg: &Value) -> Result<()> {
 /// `resume`, saying which app a cut-off or failed monthly check left not healthy: its
 /// record is closed all the same (nothing was installed), but the run is no success.
 fn resume_unwell(cfgpath: &Path, cfg: &Value) -> Result<Option<String>> {
+    parts::put_back(cfg, &common::mount_path(string(cfg, "data_mount")?)?);
     if !Path::new(*JOURNAL).exists() {
         return Ok(None);
     }
@@ -2465,9 +2538,7 @@ fn start_old_apps(cfg: &Value, journal: &Value, snapshot: &Path) -> Result<()> {
             &file,
             &format!("neko-{name}"),
             name,
-            cfg["maintenance"]["health_wait_seconds"]
-                .as_u64()
-                .unwrap_or(300),
+            health_wait(cfg),
             false,
             snapshot,
         ) {
@@ -2918,30 +2989,18 @@ enum ImmichNext {
 /// it after the new major), which must not be noted as a "manual major upgrade
 /// required" to that older release.
 fn immich_next(current: &str, release: &Value, wanted: &str) -> Result<ImmichNext> {
-    let version = regex::Regex::new(r"^v([0-9]+)\.([0-9]+)\.([0-9]+)$").unwrap();
-    let parts = |c: &regex::Captures<'_>| -> Result<Vec<u64>> {
-        (1..=3)
-            .map(|i| {
-                c[i].parse()
-                    .map_err(|_| Error::new("Invalid version number"))
-            })
-            .collect()
-    };
-    let before = version
-        .captures(current)
-        .ok_or_else(|| Error::new("Invalid installed Immich version"))?;
+    let before =
+        immich_version(current).ok_or_else(|| Error::new("Invalid installed Immich version"))?;
     let tag = string(release, "tag_name")?;
-    let next = version
-        .captures(tag)
-        .ok_or_else(|| Error::new("Invalid stable Immich release"))?;
+    let next = immich_version(tag).ok_or_else(|| Error::new("Invalid stable Immich release"))?;
     if release["prerelease"] == true || release["draft"] == true {
         return Err(Error::new("Unstable Immich release refused"));
     }
-    if parts(&next)? <= parts(&before)? {
+    if next <= before {
         return Ok(ImmichNext::Nothing);
     }
     // A different major is installed only when you approved exactly this release.
-    if before[1] != next[1] && !immich_major_approved(wanted, tag, &next[1]) {
+    if before[0] != next[0] && !immich_major_approved(wanted, tag, &next[0].to_string()) {
         return Ok(ImmichNext::MajorWaits(tag.to_string()));
     }
     Ok(ImmichNext::Install(tag.to_string()))
@@ -2954,13 +3013,15 @@ fn immich_candidate(cfg: &Value, snapshot: &Path, work: &Path) -> Result<Option<
         .lines()
         .find_map(|line| line.strip_prefix("IMMICH_VERSION="))
         .ok_or_else(|| Error::new("Pinned Immich release missing"))?;
-    let release: Value = serde_json::from_str(&release_fetch(
-        "https://api.github.com/repos/immich-app/immich/releases/latest",
-    )?)?;
+    let release = immich_target(&release_fetch)?;
     let wanted = cfg["maintenance"]["immich_major_update"]
         .as_str()
         .unwrap_or("")
         .trim();
+    let supported = immich_supported();
+    if let Some(major) = immich_major(wanted).filter(|m| *m > supported) {
+        println!("Immich {major} (\"immich_major_update\": \"{wanted}\"): NekoServer does not support Immich {major} yet, so Immich stays on its {supported} releases; a NekoServer release that supports it installs it then");
+    }
     let tag = match immich_next(current, &release, wanted)? {
         ImmichNext::Nothing => return Ok(None),
         ImmichNext::MajorWaits(tag) => {
@@ -3023,30 +3084,65 @@ fn immich_candidate(cfg: &Value, snapshot: &Path, work: &Path) -> Result<Option<
     Ok(Some(folder))
 }
 
+/// The newest Immich major NekoServer is made for (shared.json "immich_major").
+fn immich_supported() -> u64 {
+    common::SHARED["immich_major"]["supported"]
+        .as_u64()
+        .unwrap_or(0)
+}
+/// The numbers of a stable Immich release ("v3.4.3" is [3, 4, 3]); None for anything else.
+fn immich_version(tag: &str) -> Option<Vec<u64>> {
+    let parts = regex::Regex::new(r"^v([0-9]+)\.([0-9]+)\.([0-9]+)$")
+        .unwrap()
+        .captures(tag)?;
+    (1..=3).map(|i| parts[i].parse().ok()).collect()
+}
+/// The major of an Immich release ("v3.4.3") or of an approval ("v3").
+fn immich_major(tag: &str) -> Option<u64> {
+    tag.strip_prefix('v')?.split('.').next()?.parse().ok()
+}
+/// The newest Immich release NekoServer supports, as GitHub's API answers it (`ask`
+/// fetches an address): the latest, or when that is a newer major than NekoServer
+/// supports, the newest release of the supported one, from its tags. Setup's new install
+/// finds it the same way (photos.py resolve_immich_version).
+fn immich_target(ask: &dyn Fn(&str) -> Result<String>) -> Result<Value> {
+    const API: &str = "https://api.github.com/repos/immich-app/immich/";
+    let supported = immich_supported();
+    let latest: Value = serde_json::from_str(&ask(&format!("{API}releases/latest"))?)?;
+    let major = latest["tag_name"].as_str().and_then(immich_major);
+    if major.is_none_or(|m| m <= supported) {
+        return Ok(latest);
+    }
+    let refs = ask(&format!("{API}git/matching-refs/tags/v{supported}."))?;
+    serde_json::from_str::<Value>(&refs)?
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| r["ref"].as_str()?.strip_prefix("refs/tags/"))
+        .filter_map(|tag| Some((immich_version(tag)?, tag)))
+        .filter(|(version, _)| version[0] == supported)
+        .max()
+        .map(|(_, tag)| json!({"tag_name": tag}))
+        .ok_or_else(|| Error::new(&format!("GitHub named no Immich {supported} release")))
+}
 /// Whether the Immich release `tag` may be installed over the one the .env text names:
 /// the same major always; another major only while `immich_major_update` approves it.
 fn immich_release_allowed(cfg: &Value, env: &str, tag: &str) -> bool {
-    let major = |t: &str| {
-        t.strip_prefix('v')
-            .and_then(|r| r.split('.').next())
-            .filter(|m| !m.is_empty() && m.bytes().all(|b| b.is_ascii_digit()))
-            .map(str::to_string)
-    };
     let installed = env
         .lines()
         .find_map(|line| line.strip_prefix("IMMICH_VERSION="))
-        .and_then(major);
-    let Some(next) = major(tag) else {
+        .and_then(immich_major);
+    let Some(next) = immich_major(tag) else {
         return false;
     };
-    if installed.as_deref() == Some(next.as_str()) {
+    if installed == Some(next) {
         return true;
     }
     let wanted = cfg["maintenance"]["immich_major_update"]
         .as_str()
         .unwrap_or("")
         .trim();
-    immich_major_approved(wanted, tag, &next)
+    immich_major_approved(wanted, tag, &next.to_string())
 }
 /// You approve a new Immich major by naming it ("v3") or its exact release ("v3.0.1").
 /// Naming the major keeps working when a fix release comes out before the night it runs.
@@ -3200,7 +3296,7 @@ fn nextcloud_reached(snapshot: &Path, to: u64) -> Result<()> {
 /// to stop, and those rows are returned; after the update, only those same rows may wait.
 /// An app's update (`only`) is held only to that app's rows and the links to it, never to
 /// another media app's hiccup (Seerr's libraries come from Jellyfin).
-fn media_ready(
+pub(crate) fn media_ready(
     report: &Value,
     waiting: Option<&[String]>,
     only: Option<&str>,
@@ -3235,11 +3331,15 @@ fn media_ready(
             if only.is_some_and(|app| !counts_for_update(report, key, app, &mut person)) {
                 continue;
             }
+            // An app's own row and its readiness row share its name: said once.
             let said = format!("{key}: {result}");
-            match waiting {
-                None if group != "services" && result == "needs_setup" => person.push(said),
-                Some(before) if before.contains(&said) => person.push(said),
-                _ => blocking.push(said),
+            let list = match waiting {
+                None if group != "services" && result == "needs_setup" => &mut person,
+                Some(before) if before.contains(&said) => &mut person,
+                _ => &mut blocking,
+            };
+            if !list.contains(&said) {
+                list.push(said);
             }
         }
     }
@@ -3276,6 +3376,7 @@ fn integrations(
     if common::media_services(cfg).is_empty() {
         return Ok(vec![]);
     }
+    // nosemgrep: rust.lang.security.current-exe.current-exe - Linux's /proc/self/exe, this root-owned program itself, run again
     let exe = std::env::current_exe()?;
     let report = Path::new(string(cfg, "data_mount")?).join("reports/media/latest.json");
     let exe = exe.to_string_lossy();
@@ -3291,12 +3392,18 @@ fn integrations(
         &*output,
         "--checking",
     ];
-    let (code, _) = common::command(&args, 900)?;
-    // 2: a row failed, 3: a row needs setup; the report names them either way.
-    if ![0, 2, 3].contains(&code) {
-        return Err(Error::new(&format!("Live automated media connections are not ready (the media check stopped with code {code})")));
-    }
-    media_ready(&load(&report)?, waiting, only)
+    let check = || {
+        let (code, _) = common::command(&args, 900)?;
+        // 2: a row failed, 3: a row needs setup; the report names them either way.
+        if ![0, 2, 3].contains(&code) {
+            return Err(Error::new(&format!("Live automated media connections are not ready (the media check stopped with code {code})")));
+        }
+        load(&report)
+    };
+    // The apps this run started moments ago get time to finish starting.
+    crate::media::once_started(health_wait(cfg), check, |report| {
+        media_ready(report, waiting, only)
+    })
 }
 
 fn keep_snapshots(cfg: &Value) -> u64 {
@@ -3602,7 +3709,8 @@ fn reclaim_ssd_copies(
     Ok(())
 }
 /// For the Updates page: when the newest snapshot holding `app` was made (its own update
-/// snapshot, or a monthly one: every app is in those), and how its last update ended
+/// snapshot, or a complete monthly one that holds it: an app that was down on a monthly
+/// night is left out of that night's snapshot), and how its last update ended
 /// ("installed", "undone" for one rolled back or cut off, or "unfinished" for the one its
 /// journal still names: at work, or waiting to be put back). Times and words only.
 pub(crate) fn app_history(media: &Path, app: &str) -> Value {
@@ -3616,16 +3724,15 @@ pub(crate) fn app_history(media: &Path, app: &str) -> Value {
         .filter(|r| run_of(r, app))
         .collect();
     let monthly = media.join(MONTHLY_FOLDER);
+    let monthly: Vec<PathBuf> = monthly_runs(media)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| monthly.join(r))
+        .filter(|r| r.join("restore-tests.json").is_file() && run_of(r, app))
+        .collect();
     let snapshot = own
         .iter()
-        .chain(
-            monthly_runs(media)
-                .unwrap_or_default()
-                .iter()
-                .map(|r| monthly.join(r))
-                .collect::<Vec<_>>()
-                .iter(),
-        )
+        .chain(&monthly)
         .filter_map(|r| made(r))
         .fold(None, |best: Option<f64>, t| {
             Some(best.map_or(t, |b| b.max(t)))
@@ -4406,9 +4513,7 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
         "starting the updated apps"
     });
     // Originals have remained stopped since the consistent backup; no writes are lost.
-    let wait = cfg["maintenance"]["health_wait_seconds"]
-        .as_u64()
-        .unwrap_or(300);
+    let wait = health_wait(cfg);
     let start = |file: &Path, name: &str| live(file, name);
     let check = |file: &Path, name: &str| {
         health(file, &format!("neko-{name}"), name, wait, false, &snapshot)
@@ -4490,6 +4595,12 @@ fn pruned_after(
     run: &str,
     audit: bool,
 ) -> Value {
+    // Each snapshot kept is read back from the drive first, which takes minutes on a big
+    // one: said, so the log does not go quiet until the run ends.
+    println!(
+        "{}: checking the snapshots kept against their checksums, then removing older ones (each is read back from the drive, which can take several minutes)",
+        if audit { "Monthly retention" } else { "App update snapshots" }
+    );
     let pruned = mounts(cfgpath, cfg, false).and_then(|_| {
         if audit {
             prune_monthly(
@@ -4884,16 +4995,10 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
     // A failed run comes back the next night (a few nights), not next month: a month
     // without a verified snapshot and the updates is too long for a passing trouble.
     let retried = |failure: Error| -> Error {
-        if tried < RETRY_NIGHTS {
-            Error::new(&format!(
-                "{failure}; {}",
-                retry_next_night(&cfg, &cfgpath, &data, tried)
-            ))
-        } else {
-            Error::new(&format!(
-                "{failure}; it failed {RETRY_NIGHTS} nights running, so it runs again next month"
-            ))
-        }
+        Error::new(&format!(
+            "{failure}; {}",
+            retry_next_night(&cfg, &cfgpath, &data, tried)
+        ))
     };
     // A night that fails before its report opens is still reported and still gets its
     // next night; otherwise the dashboard would keep saying "tries again on <the night
@@ -5020,9 +5125,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
             if cut_in.is_none() && std::env::var("SERVICE_RESULT").is_ok_and(|r| r == "timeout") {
                 mark_night_ran_out(&data);
             }
-            if tried < RETRY_NIGHTS {
-                retry_next_night(&cfg, &cfgpath, &data, tried);
-            }
+            retry_next_night(&cfg, &cfgpath, &data, tried);
         }
         return Ok(());
     }
@@ -5101,7 +5204,10 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
             });
         }
         // The monthly check installs nothing, so a failure never undid an update.
-        Err(failed_run(failure, None, unwell).0)
+        Err(with_notes(
+            &failed_run(failure, None, unwell).0,
+            &journal["notes"],
+        ))
     });
     // The system's own updates, all within this Linux version (system_update.rs):
     // after the month's snapshot and restore test went well, while the night lasts,
@@ -5306,8 +5412,19 @@ fn version_of(app: &str, model: &Value, release: Option<&str>, step: Option<(u64
     let image = model["services"][main_service(app)]["image"]
         .as_str()
         .unwrap_or("");
+    image_version(image, true)
+}
+/// How the image `image` (a tag or an ID) is shown: its version label when that is the
+/// maker's own version (`labelled`), else the day it was built.
+fn image_version(image: &str, labelled: bool) -> String {
     let inspect = |format: &str| docker(&["image", "inspect", "--format", format, image]).ok();
-    let label = inspect("{{index .Config.Labels \"org.opencontainers.image.version\"}}")
+    shown_version(&inspect, labelled)
+}
+/// `image_version` from the image's fields as `inspect` reads them.
+fn shown_version(inspect: &dyn Fn(&str) -> Option<String>, labelled: bool) -> String {
+    let label = labelled
+        .then(|| inspect("{{index .Config.Labels \"org.opencontainers.image.version\"}}"))
+        .flatten()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty() && s != "<no value>");
     label.unwrap_or_else(|| {
@@ -5459,18 +5576,11 @@ fn look_for_updates(cfg: &Value, data: &Path, media: &Path) -> Result<Vec<String
             release.as_deref(),
             step,
         )?;
-        if crate::updates::record(
-            data,
-            &mut pending,
-            name,
-            (&sig, &version),
-            common::now(),
-            settle,
-        )? {
-            println!("{name}: {version} found; it is installed on an update night once it has waited {}, or at the next one if you choose \"Install at the next update night\" on the dashboard", common::plural(settle, "day", "days"));
-        }
+        note_found(data, &mut pending, name, (&sig, &version), settle)?;
     }
-    crate::updates::forget_all_but(data, &mut pending, &names)?;
+    let mut shown = names.clone();
+    shown.extend(parts::look(cfg, data, &mut pending, settle, &mut said)?);
+    crate::updates::forget_all_but(data, &mut pending, &shown)?;
     crate::updates::save_pending(data, &pending)?;
     let _ = fs::remove_dir_all(common::safe(&work)?);
     // The images of versions no longer waiting (a newer one replaced them, the app runs
@@ -5483,6 +5593,30 @@ fn look_for_updates(cfg: &Value, data: &Path, media: &Path) -> Result<Vec<String
         );
     }
     Ok(said)
+}
+/// The version `found` of `app` noted in `pending` (updates::record), and said in the
+/// check's log when it is new: when it installs by itself, or that a new major waits for
+/// the owner.
+fn note_found(
+    data: &Path,
+    pending: &mut Value,
+    app: &str,
+    found: (&str, &str),
+    settle: u64,
+) -> Result<()> {
+    let version = found.1;
+    if crate::updates::record(data, pending, app, found, common::now(), settle)? {
+        let when = if crate::updates::major_jump(pending, app, version) {
+            "a new major version, it is installed only".to_string()
+        } else {
+            format!(
+                "it is installed on an update night once it has waited {}, or at the next one",
+                common::plural(settle, "day", "days")
+            )
+        };
+        println!("{app}: {version} found; {when} if you choose \"Install at the next update night\" on the dashboard");
+    }
+    Ok(())
 }
 /// NekoServer's own releases: the newest one on the server's channel, noted for the
 /// NekoServer tab. Looked up before the apps, so an app that fails its check, or the
@@ -5499,7 +5633,7 @@ fn look_for_release(cfg: &Value, data: &Path) -> Result<Option<String>> {
                 Some(tag) => println!("NekoServer: {tag} is available (this server runs {VERSION}); upgrade from the dashboard's Updates page when you are ready"),
                 None => println!("NekoServer: {VERSION} is the newest release on the {channel} channel"),
             }
-            crate::updates::save_release(data, VERSION, channel, found, common::now())?;
+            crate::updates::save_release(data, channel, found, common::now())?;
             Ok(None)
         }
         Err(e) => Ok(Some(format!(
@@ -5842,9 +5976,14 @@ pub fn update_apps(a: &Args) -> Result<()> {
             only.as_ref().map(|(app, sig)| (app.as_str(), sig.as_str())),
         )
     });
-    if result.is_err() && undone.get() {
-        let _ = backup::note_failed_report(&cfgpath, &data, "updates", "rolled_back", json!(true));
-    }
+    // An update undone as designed ends well for systemd: its report says it was undone
+    // and the apps work, and its service (Update now's too) is not left as failed.
+    let result = match result {
+        Err(_) if undone.get() => {
+            backup::note_failed_report(&cfgpath, &data, "updates", "rolled_back", json!(true))
+        }
+        other => other,
+    };
     // NekoServer's own new release, once it has waited the settle days: started after
     // the apps' night, also when an app's update failed (that app is tried again next
     // week, and the release does not depend on it), and before this run lets go of its
@@ -6034,6 +6173,9 @@ fn install_due(
             }
         }
     }
+    if only.is_none() {
+        parts::update(cfg, data, undone, &mut done, &mut failed)?;
+    }
     night_outcome(&done, &failed)
 }
 /// The update of `app` to `found`, ready to install. None, with why added to `failed`,
@@ -6163,8 +6305,39 @@ fn night_outcome(done: &[String], failed: &[String]) -> Result<backup::Outcome> 
         (false, false) => Ok(backup::Outcome {
             partial: Some(json!(failed)),
         }),
-        (true, false) => Err(Error::new(&failed.join("; "))),
+        (true, false) => Err(Error::new(&whole_failures(failed))),
     }
+}
+/// The night's failures as its report keeps them (common::sanitize keeps 300
+/// characters): as many as fit whole, then how many more this run's log has, so none
+/// is cut part-way.
+fn whole_failures(failed: &[String]) -> String {
+    let said = |k: usize| match failed.len() - k {
+        0 => failed.join("; "),
+        more => format!(
+            "{}; and {more} more in this run's log",
+            failed[..k].join("; ")
+        ),
+    };
+    (1..=failed.len())
+        .rev()
+        .map(said)
+        .find(|s| s.chars().count() <= 300)
+        .unwrap_or_else(|| said(1))
+}
+/// A failed monthly check's reason, followed by what its journal's `notes` say it left out
+/// (an app that was down, a USB drive not checked): a failed run's report keeps only its
+/// reason, so these would otherwise never reach the dashboard. They come last, after what
+/// an app that did not come back said ("; then: "): a reason is cut at 300 characters.
+fn with_notes(failure: &Error, notes: &Value) -> Error {
+    Error::new(
+        &notes
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .fold(failure.to_string(), |said, note| format!("{said}; {note}")),
+    )
 }
 /// A run's report that still says "running" after it was cut off (a power cut, say),
 /// once the resume service has finished it: a success when the update had been
@@ -6221,7 +6394,7 @@ fn finish_report(
             cut_in,
             unwell.map(str::to_string),
         );
-        value["reason"] = json!(reason.to_string());
+        value["reason"] = json!(with_notes(&reason, notes).to_string());
         if undone && undoes {
             value["rolled_back"] = json!(true);
         }
@@ -6229,8 +6402,13 @@ fn finish_report(
     common::atomic_json(report, &value).map(|_| !installed)
 }
 /// Arrange the failed monthly run's next night (after `tried` nights) and note it in its
-/// report: what is said about it.
+/// report, or after RETRY_NIGHTS nights leave it to next month and remove the next-night
+/// timer an earlier try set: what is said about it.
 fn retry_next_night(cfg: &Value, cfgpath: &Path, data: &Path, tried: u64) -> String {
+    if tried >= RETRY_NIGHTS {
+        retry_timer(Path::new("/etc/systemd/system"), None, &systemctl);
+        return format!("it failed {RETRY_NIGHTS} nights running, so it runs again next month");
+    }
     let again = again_next_night(cfg);
     let said = format!("{again} (night {} of {RETRY_NIGHTS})", tried + 1);
     // On a line of its own too: a long failure text leaves no room for it in the
@@ -6476,12 +6654,7 @@ fn again_next_night(cfg: &Value) -> String {
     // The service runs with TZ set to the server's time zone, like the monthly timer.
     let zone = std::env::var("TZ").unwrap_or_default();
     let when = format!("{day} {time}:00 {zone}").trim().to_string();
-    let systemctl = |args: &[&str]| {
-        let mut all = vec!["systemctl"];
-        all.extend_from_slice(args);
-        common::probe(&all, 60).0 == 0
-    };
-    if retry_timer(Path::new("/etc/systemd/system"), &when, &systemctl) {
+    if retry_timer(Path::new("/etc/systemd/system"), Some(&when), &systemctl) {
         format!("{TRIES_AGAIN_ON}{when}")
     } else {
         "it could not be set to try again tomorrow night, so it runs next month (or start it in a night yourself: sudo systemctl start nekoserver-maintenance.service)".to_string()
@@ -6489,11 +6662,25 @@ fn again_next_night(cfg: &Value) -> String {
 }
 const TRIES_AGAIN_ON: &str = "the monthly update tries again on ";
 pub(crate) const RETRY_NIGHT_TIMER: &str = "nekoserver-maintenance-next-night.timer";
+/// Runs systemctl with the given arguments: whether it succeeded.
+fn systemctl(args: &[&str]) -> bool {
+    let mut all = vec!["systemctl"];
+    all.extend_from_slice(args);
+    common::probe(&all, 60).0 == 0
+}
 /// Write the next night's timer (`when`, a systemd calendar time) into `units` and switch
-/// it on; `systemctl` runs systemctl with the given arguments.
-fn retry_timer(units: &Path, when: &str, systemctl: &dyn Fn(&[&str]) -> bool) -> bool {
+/// it on, or with no `when` switch it off and remove it; `systemctl` runs systemctl with
+/// the given arguments. A night the server was off for is caught up at its next start
+/// (Persistent=true): the run then waits for the night when it starts in the day ("Not
+/// started", tried again the next night).
+fn retry_timer(units: &Path, when: Option<&str>, systemctl: &dyn Fn(&[&str]) -> bool) -> bool {
+    let Some(when) = when else {
+        systemctl(&["disable", "--now", RETRY_NIGHT_TIMER]);
+        let _ = fs::remove_file(units.join(RETRY_NIGHT_TIMER));
+        return systemctl(&["daemon-reload"]);
+    };
     let text = format!(
-        "[Unit]\nDescription=NekoServer monthly update, tried again the next night\n[Timer]\nOnCalendar={when}\nAccuracySec=1min\nPersistent=false\nUnit=nekoserver-maintenance.service\n[Install]\nWantedBy=timers.target\n"
+        "[Unit]\nDescription=NekoServer monthly update, tried again the next night\n[Timer]\nOnCalendar={when}\nAccuracySec=1min\nPersistent=true\nUnit=nekoserver-maintenance.service\n[Install]\nWantedBy=timers.target\n"
     );
     common::atomic(&units.join(RETRY_NIGHT_TIMER), text.as_bytes(), 0o644).is_ok()
         && systemctl(&["daemon-reload"])
@@ -6512,6 +6699,8 @@ fn past_update_night(day: &str, update_day: &str) -> String {
 }
 /// Tomorrow's date (local time, "YYYY-MM-DD") for a valid "HH:MM", else None.
 fn next_night(time: &str) -> Option<String> {
+    // SAFETY: with a null pointer, time only returns the clock and writes nothing.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let now = unsafe { libc::time(std::ptr::null_mut()) };
     next_night_at(time, now, &local_date)
 }
@@ -6519,17 +6708,22 @@ fn next_night(time: &str) -> Option<String> {
 /// runs with, like the monthly timer).
 fn local_date(stamp: libc::time_t) -> Option<chrono::NaiveDate> {
     let mut value = std::mem::MaybeUninit::<libc::tm>::uninit();
+    // SAFETY: `stamp` and `value` live through the call and localtime_r writes only `value`; it
+    // reads TZ, which this program never changes.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     if unsafe { libc::localtime_r(&stamp, value.as_mut_ptr()) }.is_null() {
         return None;
     }
+    // SAFETY: localtime_r did not fail (checked just above), so it filled `value`.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let tm = unsafe { value.assume_init() };
     chrono::NaiveDate::from_ymd_opt(tm.tm_year + 1900, (tm.tm_mon + 1) as u32, tm.tm_mday as u32)
 }
 /// Tomorrow: the calendar day after the one `now` falls on (`local` gives it), never now
 /// plus 24 hours. On the night the clocks go back the day has 25 hours, so from any
 /// moment before the repeated hour now plus 24 hours is still today: the retry timer
-/// would be set for a time already passed (Persistent=false, so it would never fire)
-/// while the report promised the update would try again.
+/// would be set for a time already passed and fire at once, by day, while the report
+/// promised the next night.
 fn next_night_at(
     time: &str,
     now: libc::time_t,
@@ -6544,10 +6738,12 @@ fn next_night_at(
 fn hourly_retry() -> bool {
     std::env::var_os(RETRY_ENV).is_some_and(|v| v == "1")
 }
-/// No unfinished monthly run: no journal, and the last run's report doesn't still say
-/// "running" (a run cut off before it wrote its journal is marked failed by recovery).
+/// No unfinished monthly run: no journal, no part's update left part-way, and the last
+/// run's report doesn't still say "running" (a run cut off before it wrote its journal is
+/// marked failed by recovery).
 fn nothing_to_finish(data: &Path) -> bool {
     !Path::new(*JOURNAL).exists()
+        && !parts::changing(data).exists()
         && ["maintenance", "updates"].iter().all(|job| {
             load(&data.join(format!("reports/jobs/{job}.json")))
                 .map_or(true, |r| r["status"] != "running")
@@ -6564,7 +6760,9 @@ fn cut_off_reason(phase: Option<&str>, update: bool) -> String {
         (Some("updating"), false) => "while it was starting the apps again",
         (Some("updating"), true) => "while it was installing the updates",
         (Some(_), _) => "part-way",
-        (None, _) => "before it took the snapshot",
+        (None, false) => "before it took the snapshot",
+        // Between two apps, or at a part beside them, which takes no snapshot.
+        (None, true) => "between its updates",
     };
     let kept = if update {
         " (apps it had already updated keep their new versions)"
@@ -6582,6 +6780,18 @@ fn committed() -> bool {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    /// A part's update cut off part-way brings the resume service to work at boot, which
+    /// puts its previous image back before the nest's tick starts anything.
+    #[test]
+    fn a_part_update_cut_off_part_way_is_finished_at_boot() {
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-part-boot-{}", std::process::id()));
+        let marker = parts::changing(&data);
+        fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        fs::write(&marker, r#"{"part": "rest-server"}"#).unwrap();
+        assert!(!nothing_to_finish(&data));
+        let _ = fs::remove_dir_all(&data);
+    }
     /// The update's check reads the folders setup wrote down, never works them out again
     /// (from the drive, then a fixed name).
     #[test]
@@ -6723,7 +6933,8 @@ pub(crate) mod tests {
     }
     #[test]
     fn each_app_keeps_its_own_two_newest_update_snapshots() {
-        let root = std::env::temp_dir().join(format!("neko-update-runs-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-update-runs-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let media = root.join("hdd");
         update_run(&media, "100-1", "jellyfin", 100.0, true, None);
@@ -6759,6 +6970,27 @@ pub(crate) mod tests {
         assert_eq!(
             app_history(&media, "sonarr"),
             json!({"last_snapshot": null, "last_update": null})
+        );
+        // A monthly snapshot counts only when it holds the app and passed its restore test.
+        let monthly = |run: &str, apps: Value, at: f64, tested: bool| {
+            let dir = media.join(MONTHLY_FOLDER).join(run);
+            fs::create_dir_all(&dir).unwrap();
+            common::atomic_json(
+                &dir.join("manifest.json"),
+                &json!({"apps":apps,"created_at":at}),
+            )
+            .unwrap();
+            if tested {
+                fs::write(dir.join("restore-tests.json"), b"{}").unwrap();
+            }
+        };
+        monthly("500-1", json!(["sonarr"]), 500.0, true);
+        monthly("600-1", json!(["jellyfin", "sonarr"]), 600.0, false);
+        monthly("700-1", json!(["immich"]), 700.0, true);
+        assert_eq!(app_history(&media, "sonarr")["last_snapshot"], json!(500.0));
+        assert_eq!(
+            app_history(&media, "jellyfin")["last_snapshot"],
+            json!(400.0)
         );
         let _ = fs::remove_dir_all(root);
     }
@@ -7044,7 +7276,7 @@ pub(crate) mod tests {
     /// A new Immich release keeps the graphics device and the rights setup gave Immich.
     #[test]
     fn a_new_release_keeps_the_additions_setup_wrote() {
-        let top = std::env::temp_dir().join(format!("neko-additions-{}", std::process::id()));
+        let top = crate::testkit::temp_dir().join(format!("neko-additions-{}", std::process::id()));
         let (from, to) = (top.join("current"), top.join("new"));
         fs::create_dir_all(&from).unwrap();
         fs::create_dir_all(&to).unwrap();
@@ -7160,7 +7392,8 @@ pub(crate) mod tests {
     }
     #[test]
     fn a_run_cut_off_after_its_commit_is_recorded_and_noted_installed() {
-        let root = std::env::temp_dir().join(format!("neko-committed-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-committed-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let (data, snapshot) = (root.join("ssd"), root.join("hdd/run"));
         fs::create_dir_all(&snapshot).unwrap();
@@ -7225,7 +7458,7 @@ pub(crate) mod tests {
     }
     #[test]
     fn apps_are_pinned_by_image_id_never_by_tag() {
-        let root = std::env::temp_dir().join(format!("neko-pins-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-pins-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("compose/jellyfin")).unwrap();
         fs::create_dir_all(root.join("compose/immich")).unwrap();
@@ -7278,7 +7511,7 @@ pub(crate) mod tests {
     /// too before any new version is looked for, so it is never compared by its tag.
     #[test]
     fn a_service_added_since_the_pin_is_pinned_too() {
-        let root = std::env::temp_dir().join(format!("neko-pins-vpn-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-pins-vpn-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("compose/qbittorrent")).unwrap();
         let id = |c: char| format!("sha256:{}", c.to_string().repeat(64));
@@ -7306,6 +7539,26 @@ pub(crate) mod tests {
         );
         assert_eq!(pins["services"]["gluetun"]["image"], json!(id('b')));
         let _ = fs::remove_dir_all(root);
+    }
+    #[test]
+    fn a_night_s_failures_are_kept_whole_in_its_report() {
+        let tailscale = "Tailscale (Family Nest's machines) new build of 2026-11-12: Docker could not start nekoserver-nest on it (what Docker said is in this run's log); undone, it runs its previous image again".to_string();
+        let backup = "Family Nest's backup service 0.15.0: it runs without --private-repos; undone, it runs its previous image again".to_string();
+        let both = format!("{tailscale}; {backup}");
+        let report = |failed: &[String]| {
+            common::sanitize(&night_outcome(&[], failed).unwrap_err().to_string())
+        };
+        assert_eq!(report(&[tailscale.clone(), backup.clone()]), both);
+        let three = [backup.clone(), backup.clone(), tailscale.clone()];
+        assert_eq!(
+            report(&three),
+            format!("{backup}; {backup}; and 1 more in this run's log")
+        );
+        let long = [tailscale.clone(), tailscale.clone(), backup];
+        assert_eq!(
+            report(&long),
+            format!("{tailscale}; and 2 more in this run's log")
+        );
     }
     #[test]
     fn a_monthly_check_that_runs_past_the_night_is_finished_not_repeated() {
@@ -7601,7 +7854,8 @@ pub(crate) mod tests {
     }
     #[test]
     fn failed_updates_do_not_pile_up_and_a_damaged_snapshot_keeps_the_older_ones() {
-        let root = std::env::temp_dir().join(format!("neko-update-fails-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-update-fails-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let (ssd, media) = (root.join("ssd"), root.join("hdd"));
         let failed = |run: &str| ssd.join(format!("appdata/jellyfin.neko-failed-{run}"));
@@ -7643,7 +7897,8 @@ pub(crate) mod tests {
     }
     #[test]
     fn an_update_clears_only_its_own_apps_old_images() {
-        let root = std::env::temp_dir().join(format!("neko-update-images-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-update-images-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let media = root.join("hdd");
         let id = |c: char| format!("sha256:{}", c.to_string().repeat(64));
@@ -7720,7 +7975,7 @@ pub(crate) mod tests {
     fn the_next_night_retry_is_kept_across_a_restart() {
         // A timer file of its own, switched on (enabled): a restart before the next night
         // keeps it.
-        let units = std::env::temp_dir().join(format!("neko-retry-{}", std::process::id()));
+        let units = crate::testkit::temp_dir().join(format!("neko-retry-{}", std::process::id()));
         fs::create_dir_all(&units).unwrap();
         let ran = std::cell::RefCell::new(vec![]);
         let systemctl = |args: &[&str]| {
@@ -7729,7 +7984,7 @@ pub(crate) mod tests {
         };
         assert!(retry_timer(
             &units,
-            "2026-11-03 02:30:00 Europe/Lisbon",
+            Some("2026-11-03 02:30:00 Europe/Lisbon"),
             &systemctl
         ));
         let text = fs::read_to_string(units.join(RETRY_NIGHT_TIMER)).unwrap();
@@ -7739,6 +7994,8 @@ pub(crate) mod tests {
         );
         assert!(text.contains("Unit=nekoserver-maintenance.service\n"));
         assert!(text.contains("WantedBy=timers.target\n"));
+        // A retry night the server was off for is caught up when it starts again.
+        assert!(text.contains("Persistent=true\n"));
         assert_eq!(
             *ran.borrow(),
             [
@@ -7748,7 +8005,18 @@ pub(crate) mod tests {
             ]
         );
         // systemd refusing it is said (the report then promises no retry).
-        assert!(!retry_timer(&units, "x", &|_: &[&str]| false));
+        assert!(!retry_timer(&units, Some("x"), &|_: &[&str]| false));
+        // Left to next month, the timer is switched off and removed: it would run again.
+        ran.borrow_mut().clear();
+        assert!(retry_timer(&units, None, &systemctl));
+        assert!(!units.join(RETRY_NIGHT_TIMER).exists());
+        assert_eq!(
+            *ran.borrow(),
+            [
+                format!("disable --now {RETRY_NIGHT_TIMER}"),
+                "daemon-reload".to_string()
+            ]
+        );
         let source = include_str!("maintenance.rs");
         let body = &source[source.find("fn again_next_night(").unwrap()..];
         assert!(!body[..body.find("\n}\n").unwrap()].contains("systemd-run"));
@@ -7815,7 +8083,8 @@ pub(crate) mod tests {
     }
     use std::os::unix::fs::DirBuilderExt;
     fn scratch(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("neko-prune-{name}-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-prune-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         for drive in ["ssd", "hdd", "usb"] {
             fs::DirBuilder::new()
@@ -9088,6 +9357,10 @@ pub(crate) mod tests {
         let service =
             json!({"services":{"seerr":{"result":"needs_setup"}},"integrations":{},"readiness":{}});
         assert!(media_ready(&service, None, None).is_err());
+        // An app's service row and readiness row share its name: it is said once.
+        let both = json!({"services":{"lidarr":{"result":"fail"}},"integrations":{},"readiness":{"lidarr":{"result":"fail"}}});
+        let said = media_ready(&both, None, None).unwrap_err().to_string();
+        assert_eq!(said.matches("lidarr: fail").count(), 1, "{said}");
         assert!(media_ready(
             &json!({"services":{},"integrations":{},"readiness":{}}),
             None,
@@ -9241,7 +9514,7 @@ pub(crate) mod tests {
     #[test]
     fn update_now_that_installs_nothing_is_not_a_success() {
         let root =
-            std::env::temp_dir().join(format!("neko-update-now-none-{}", std::process::id()));
+            crate::testkit::temp_dir().join(format!("neko-update-now-none-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let data = root.join("ssd");
         fs::create_dir_all(data.join("compose/immich")).unwrap();
@@ -9274,7 +9547,8 @@ pub(crate) mod tests {
     }
     #[test]
     fn a_cached_immich_major_needs_its_approval_still_when_installed() {
-        let root = std::env::temp_dir().join(format!("neko-immich-revoke-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-immich-revoke-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let data = root.join("ssd");
         fs::create_dir_all(data.join("compose/immich")).unwrap();
@@ -9320,6 +9594,57 @@ pub(crate) mod tests {
     #[test]
     fn nextcloud_major_notice_waits_for_early_fixes() {
         assert!(immich_major_approved("v3", "v3.0.2", "3"));
+    }
+    /// Immich 4.0.0 came out with a folder NekoServer does not give Immich: the check
+    /// looks no further than the newest release of the major NekoServer supports.
+    #[test]
+    fn a_newer_immich_major_than_supported_is_never_looked_at() {
+        assert_eq!(immich_supported(), 3);
+        let asked = &std::cell::RefCell::new(vec![]);
+        let github = |latest: &'static str| {
+            move |url: &str| -> Result<String> {
+                asked
+                    .borrow_mut()
+                    .push(url.rsplit("immich/").next().unwrap().to_string());
+                Ok(if url.ends_with("releases/latest") {
+                    json!({"tag_name": latest, "draft": false, "prerelease": false}).to_string()
+                } else {
+                    let tags = [
+                        "v3.3.6",
+                        "v3.4.3",
+                        "v3.4.0-rc.3",
+                        "v3.10.0_1-dev",
+                        "v3.4.10",
+                    ];
+                    json!(tags.map(|t| json!({"ref": format!("refs/tags/{t}")}))).to_string()
+                })
+            }
+        };
+        let target = immich_target(&github("v4.0.0")).unwrap();
+        assert_eq!(target["tag_name"], "v3.4.10");
+        assert_eq!(
+            *asked.borrow(),
+            ["releases/latest", "git/matching-refs/tags/v3."]
+        );
+        // An owner who approved Immich 4 is installed the newest 3 still.
+        assert_eq!(
+            immich_next("v3.4.3", &target, "v4").unwrap(),
+            ImmichNext::Install("v3.4.10".into())
+        );
+        asked.borrow_mut().clear();
+        assert_eq!(
+            immich_target(&github("v3.4.3")).unwrap()["tag_name"],
+            "v3.4.3"
+        );
+        assert_eq!(asked.borrow().len(), 1);
+        assert_eq!(
+            (
+                immich_major("v4"),
+                immich_major("v3.4.3"),
+                immich_major("4")
+            ),
+            (Some(4), Some(3), None)
+        );
     }
     /// GitHub's "latest" as the API answers it: an older major's fix published after the
     /// new major. It must not be noted as a "manual major upgrade required" to that older
@@ -9407,7 +9732,7 @@ pub(crate) mod tests {
         ));
         assert!(!reached_major("{\"versionstring\":\"33.0.10\"}", 34));
         assert!(!reached_major("not json", 34));
-        let root = std::env::temp_dir().join(format!("neko-ncstep-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-ncstep-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         fs::write(
             root.join("compose.yaml"),
@@ -9441,7 +9766,8 @@ pub(crate) mod tests {
         assert!(cut_off_reason(Some("snapshot"), true)
             .contains("taking the snapshot, with the apps stopped"));
         assert!(cut_off_reason(Some("backed_up"), false).contains("testing the snapshot"));
-        assert!(cut_off_reason(None, true).contains("before it took the snapshot"));
+        assert!(cut_off_reason(None, false).contains("before it took the snapshot"));
+        assert!(!cut_off_reason(None, true).contains("snapshot"));
         assert!(cut_off_reason(Some("odd"), true).contains("time limit) part-way"));
         assert!(
             cut_off_reason(Some("updating"), true).contains("it is tried again at its next time")
@@ -9489,9 +9815,11 @@ pub(crate) mod tests {
         let source = include_str!("maintenance.rs");
         let run = &source[source.find("pub fn run(a: &Args, recover: bool)").unwrap()..];
         let run = &run[..run.find("\n}\n").unwrap()];
-        assert!(
-            run.contains("if tried < RETRY_NIGHTS {") && run.contains("again_next_night(&cfg)")
-        );
+        assert!(run.contains("retry_next_night(&cfg, &cfgpath, &data, tried)"));
+        let retry = &source[source.find("fn retry_next_night(").unwrap()..];
+        assert!(retry.contains(
+            "if tried >= RETRY_NIGHTS {\n        retry_timer(Path::new(\"/etc/systemd/system\"), None, &systemctl);"
+        ));
         assert!(
             run.contains("Err(failure) if !common::postponed(&failure) => Err(retried(failure)),"),
             "a postponed run already has its night"
@@ -10370,7 +10698,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_rollback_puts_back_earlier_images_docker_no_longer_has() {
-        let dir = std::env::temp_dir().join(format!("neko-images-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir().join(format!("neko-images-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let id = |c: char| format!("sha256:{}", c.to_string().repeat(64));
@@ -10441,6 +10769,8 @@ pub(crate) mod tests {
         }
         let source = include_str!("maintenance.rs");
         assert!(source.contains("note_failed_report(&cfgpath, &data, \"updates\", \"rolled_back\""));
+        // Its service ends well, so it is not left among systemd's failed ones.
+        assert!(source.contains("Err(_) if undone.get() => {"));
     }
     #[test]
     fn a_chosen_version_refused_before_any_change_stays_chosen() {
@@ -10469,7 +10799,8 @@ pub(crate) mod tests {
     /// notes): done in part, not a clean pass.
     #[test]
     fn a_monthly_check_cut_off_after_its_commit_keeps_its_notes() {
-        let report = std::env::temp_dir().join(format!("neko-notes-{}.json", std::process::id()));
+        let report =
+            crate::testkit::temp_dir().join(format!("neko-notes-{}.json", std::process::id()));
         let notes = json!(["USB copy not checked: the drive would not mount"]);
         fs::write(&report, r#"{"status":"running"}"#).unwrap();
         assert!(!finish_report(&report, true, Some("committed"), None, false, &notes).unwrap());
@@ -10482,6 +10813,30 @@ pub(crate) mod tests {
         fs::write(&report, r#"{"status":"running"}"#).unwrap();
         finish_report(&report, true, Some("committed"), None, false, &json!([])).unwrap();
         assert_eq!(load(&report).unwrap()["status"], "pass");
+        // Cut off before it passed: a failure, whose reason still says what it left out.
+        fs::write(&report, r#"{"status":"running"}"#).unwrap();
+        assert!(finish_report(&report, false, Some("snapshot"), None, false, &notes).unwrap());
+        let reason = load(&report).unwrap()["reason"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(
+            reason.ends_with("; USB copy not checked: the drive would not mount"),
+            "{reason}"
+        );
+        // The notes come last, after what an app that did not come back said: a reason is
+        // cut at 300 characters, and they matter least.
+        fs::write(&report, r#"{"status":"running"}"#).unwrap();
+        let unwell = Some("Immich did not become healthy");
+        finish_report(&report, false, Some("snapshot"), unwell, false, &notes).unwrap();
+        let reason = load(&report).unwrap()["reason"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(
+            reason.ends_with("; then: Immich did not become healthy; USB copy not checked: the drive would not mount"),
+            "{reason}"
+        );
         fs::remove_file(&report).unwrap();
         let source = include_str!("maintenance.rs");
         let resume = &source[source.find("    if recover {\n        let report").unwrap()..];
@@ -10490,7 +10845,7 @@ pub(crate) mod tests {
     }
     /// The monthly check fails while its apps are started again, and one of them does
     /// not come back healthy: the report must not say "rolled_back" (the page would read
-    /// "the update was undone, your apps work").
+    /// "an update was undone; everything runs as before").
     #[test]
     fn a_monthly_check_that_leaves_an_app_unwell_is_not_undone() {
         let (said, undone) = failed_run(
@@ -10507,7 +10862,8 @@ pub(crate) mod tests {
         assert!(undone);
         assert_eq!(said.to_string(), "refused");
         // The same check cut off, finished at the next start.
-        let report = std::env::temp_dir().join(format!("neko-unwell-{}.json", std::process::id()));
+        let report =
+            crate::testkit::temp_dir().join(format!("neko-unwell-{}.json", std::process::id()));
         for (unwell, undone) in [(Some("jellyfin was not ready"), false), (None, true)] {
             fs::write(&report, r#"{"status":"running"}"#).unwrap();
             // Closed as a failure once; a report no longer running is left as it is.
@@ -10576,7 +10932,7 @@ pub(crate) mod tests {
     }
     /// On an update night app A's update is undone, then app B's fails and
     /// putting B back fails too. The night's report must not say "rolled_back" (the page
-    /// would read "undone, your apps work" while B is broken).
+    /// would read "everything runs as before" while B is broken).
     #[test]
     fn an_app_left_broken_after_an_undone_one_makes_the_night_a_failure() {
         let undone = std::cell::Cell::new(true); // A's update was undone earlier
@@ -11005,7 +11361,7 @@ pub(crate) mod tests {
         assert_eq!(past_update_night("2026-11-04", "Wed"), "2026-11-05");
         assert_eq!(past_update_night("2026-11-04", "Sat"), "2026-11-04");
         // The real clock: the day after today's local date, in the same form.
-        let today = local_date(unsafe { libc::time(std::ptr::null_mut()) }).unwrap();
+        let today = local_date(common::now() as libc::time_t).unwrap();
         assert_eq!(
             next_night("02:30").as_deref(),
             Some(
@@ -11054,14 +11410,19 @@ mod split_helpers {
     fn an_app_not_ready_in_time_is_told_how_to_wait_longer() {
         assert_eq!(app_service("immich"), "immich-server");
         assert_eq!(app_service("jellyfin"), "jellyfin");
-        let said = not_ready("jellyfin", 125, &Error::new("refused")).to_string();
+        let said = not_ready("jellyfin", 125, &Error::new("refused"), true).to_string();
         assert_eq!(
             said,
             "jellyfin was not ready after 2 minutes (refused). If it was still updating its database, raise \"health_wait_seconds\" under \"maintenance\" (up to 1800) and run  sudo bash install.sh  again; the next monthly update then waits longer"
         );
-        assert!(not_ready("navidrome", 60, &Error::new("x"))
+        assert!(not_ready("navidrome", 60, &Error::new("x"), true)
             .to_string()
             .starts_with("navidrome was not ready after 1 minute (x)."));
+        // A container that stopped or kept restarting gets no advice to wait longer.
+        assert_eq!(
+            not_ready("qbittorrent", 300, &Error::new("refused"), false).to_string(),
+            "qbittorrent was not ready after 5 minutes (refused): its container stopped or kept restarting, so this version does not start on this server"
+        );
     }
 }
 #[cfg(test)]
@@ -11256,10 +11617,78 @@ mod vpn_compose {
         assert!(checked(&m, "qbittorrent").is_err());
     }
 
+    /// qBittorrent's music downloads are bound inside its downloads, which the snapshot
+    /// does not hold: the empty read-only stand-in must already have the inner folder, or
+    /// Docker fails to make it ("read-only file system") and qBittorrent never starts.
+    #[test]
+    fn a_bind_inside_an_empty_stand_in_has_its_folder_made() {
+        let stage =
+            crate::testkit::temp_dir().join(format!("neko-nested-stage-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&stage);
+        let model = json!({"services": {"qbittorrent": {"image": "q", "volumes": [
+            {"type": "bind", "source": "/mnt/m/library/downloads", "target": "/data/downloads"},
+            {"type": "bind", "source": "/srv/n/library/downloads/music", "target": "/data/downloads/music"}]}}});
+        let clone =
+            restored_model(&model, &stage, Path::new("/srv/n"), Path::new("/mnt/m")).unwrap();
+        let outer = &clone["services"]["qbittorrent"]["volumes"][0];
+        assert_eq!(outer["read_only"], json!(true));
+        assert!(stage.join("media/library/downloads/music").is_dir());
+        let _ = fs::remove_dir_all(&stage);
+    }
+
+    /// A restore test Docker cannot start says what failed, from the end of Docker's
+    /// long line, and a failed run keeps what it left out of the snapshot: seen on the
+    /// test VM as a reason cut off before it named the app or the folder.
+    #[test]
+    fn a_failed_restore_test_says_what_failed_and_what_was_left_out() {
+        let docker = "Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: error mounting \"/mnt/m/backups/monthly/1-2/restore-test/data/library/downloads/music\" to rootfs at \"/data/downloads/music\": mkdirat /var/lib/docker/overlay2/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/merged/data/downloads/music: read-only file system: unknown";
+        let script = format!("echo '{}' >&2; exit 1", docker.replace('\'', ""));
+        let refused = docker_refused(super::checked(&["sh", "-c", &script], 10).unwrap_err());
+        let said = format!("qbittorrent's restore test failed: {refused}");
+        assert!(
+            said.ends_with("/data/downloads/music: read-only file system: unknown)"),
+            "{said}"
+        );
+        assert_eq!(
+            common::sanitize(&said),
+            said,
+            "{} characters",
+            said.chars().count()
+        );
+        let notes =
+            json!(["left out of the monthly snapshot: The app prowlarr is not running as set up"]);
+        let reason = with_notes(&Error::new(&said), &notes).to_string();
+        assert!(
+            reason.starts_with("qbittorrent's restore test failed: Docker could not start it (…")
+        );
+        assert!(reason.ends_with(
+            "; left out of the monthly snapshot: The app prowlarr is not running as set up"
+        ));
+        assert_eq!(with_notes(&Error::new("x"), &Value::Null).to_string(), "x");
+        // Docker stopped at its time limit leaves an earlier command's error output.
+        let timeout = docker_refused(Error::new("Command timeout or oversized output"));
+        assert_eq!(timeout.to_string(), "Command timeout or oversized output");
+    }
+
+    #[test]
+    fn the_restore_test_runs_prowlarr_without_byparr() {
+        let model = json!({"services": {
+            "prowlarr": {"image": "p", "networks": ["neko-media", "byparr"]},
+            "byparr": {"image": "b", "networks": ["byparr", "byparr-internet"]}}});
+        let stage =
+            crate::testkit::temp_dir().join(format!("neko-byparr-stage-{}", std::process::id()));
+        let clone =
+            restored_model(&model, &stage, Path::new("/srv/n"), Path::new("/mnt/m")).unwrap();
+        let services = clone["services"].as_object().unwrap();
+        assert_eq!(services.keys().collect::<Vec<_>>(), ["prowlarr"]);
+        assert_eq!(services["prowlarr"]["networks"], json!(["restore"]));
+    }
+
     #[test]
     fn the_restore_test_runs_qbittorrent_without_the_vpn() {
         let model = behind_vpn_model();
-        let stage = std::env::temp_dir().join(format!("neko-vpn-stage-{}", std::process::id()));
+        let stage =
+            crate::testkit::temp_dir().join(format!("neko-vpn-stage-{}", std::process::id()));
         let _ = fs::remove_dir_all(&stage);
         let clone =
             restored_model(&model, &stage, Path::new("/srv/n"), Path::new("/mnt/m")).unwrap();

@@ -757,7 +757,8 @@ const APP_STOPPING_JOBS = new Map([
 ]);
 function alertIssues(s, add) {
   /* A drive move, an add (its setup restarts apps) and a Media folders change pause every
-   * app too. While a job pauses an app, that app's alert says this may be expected. */
+   * app too. While a job pauses an app, that app's alert says this may be expected, in
+   * place of the collector's advice to restart it, which waits until the job ends. */
   const paused = new Set(s.backups.filter(j => j.status === 'running').map(j => APP_STOPPING_JOBS.get(j.id)));
   const allPaused =
     paused.has('') ||
@@ -768,14 +769,14 @@ function alertIssues(s, add) {
     const raw = text(alert.id),
       id = raw.startsWith('backup:') ? 'job:' + raw.slice(7) : raw;
     const unit = unitFor(id);
-    const note =
-      id.startsWith('app:') && (allPaused || paused.has(id.slice(4)))
-        ? ' A backup, an update, an add or a drive or media folder change is running, so this may be expected.'
-        : '';
+    const byJob = id.startsWith('app:') && (allPaused || paused.has(id.slice(4)));
     add(
       id || 'alert-' + s.alerts.indexOf(alert),
       text(alert.title, 'Server needs attention'),
-      text(alert.detail, 'Open the guide to review it.') + note,
+      byJob
+        ? 'A backup, an update, an add or a drive or media folder change is running, so this may be expected: ' +
+            'it stops the apps for a while, and they start again by themselves when it ends.'
+        : text(alert.detail, 'Open the guide to review it.'),
       guideFor(id),
       severity(alert.level === 'critical'),
       unit
@@ -2616,7 +2617,7 @@ function backupCard(job, fresh) {
   if (job.blocked) {
     card.append(el('p', 'reason', text(job.blocked)));
   }
-  if (timer.installed && !timer.active && job.status !== 'disabled') {
+  if (timer.installed && timer.known !== false && !timer.active && job.status !== 'disabled') {
     card.append(el('p', 'reason', 'The schedule is turned off.'));
   }
   if (job.reason) {
@@ -3110,7 +3111,7 @@ const NEST = {
 };
 const NEST_STATES = {
   idle: ['unknown', 'Not backed up yet'],
-  scanning: ['running', 'Looking at files'],
+  scanning: ['running', 'Preparing'],
   uploading: ['running', 'Uploading'],
   waiting_retry: ['warning', 'Waiting to retry'],
   completed: ['pass', 'Backed up'],
@@ -3427,9 +3428,10 @@ function nestBackupCard(c) {
   return card;
 }
 /* What the person keeping the nest can see of this home's backups, said as plainly as the
-   guide says it (FAMILY-NEST.md, "Encrypted before it leaves"): their dashboard shows sizes
-   and dates, never files; their server keeps a key only to remove old backups. The idea
-   is Backup Buddies' "what your buddy sees" (docs/family-sharing-design.md). */
+   guide says it (FAMILY-NEST.md, "Encrypted before it leaves"): their slot card shows sizes
+   and dates, never files, and two keys open the backups: the one in the invite they send,
+   and their server's own. The idea is Backup Buddies' "what your buddy sees"
+   (docs/family-sharing-design.md). */
 function nestVisibleHelp(nest) {
   const who = text(nest.from, 'the nest\u2019s owner');
   const box = el('details');
@@ -3440,19 +3442,15 @@ function nestVisibleHelp(nest) {
       '',
       'On their dashboard: how big your slot is' +
         (numeric(nest.quota_gb) ? ' (' + slotSize(nest.quota_gb) + ' GB)' : '') +
-        ', how much of it is used, and when your last backup came in. If your backups stop for 3 days, it tells them, so they can ask you.'
+        ', how much of it is used, when your last backup came in, and the time of each restore point. If your backups stop for 3 days, it tells them, so they can ask you.'
     ),
+    el('p', '', 'Not your files: they are encrypted on this server before they are sent.'),
     el(
       'p',
       '',
-      'Not your files. They are encrypted on this server before they are sent, so ' +
+      'The key that opens them is in the invite, which ' +
         who +
-        ' can\u2019t browse or open them from their dashboard or their file folders.'
-    ),
-    el(
-      'p',
-      '',
-      'Their server keeps a key only to remove your old backups; using it would take their server\u2019s admin password and working by hand in a terminal. Choose a nest you trust.'
+        ' sees once, when they send it to you, and their server keeps a key of its own to remove your old backups. Either key opens your backups: choose a nest you trust.'
     )
   );
   return box;
@@ -3526,11 +3524,15 @@ function nestSettingsCard(c) {
   );
   return card;
 }
-function restoreTarget(point) {
+/* A new folder for the restored files. The last restore's folder is not empty any more,
+   so when it had this name the next number is offered. */
+function restoreTarget(point, last) {
   const first = text(words(point?.paths)[0], '/srv/nekoserver');
   const parent = first.replace(/\/[^/]*\/?$/, '') || '/srv';
   const day = text(point?.time).slice(0, 10) || 'restore';
-  return parent + '/Restored from Family Nest ' + day;
+  const name = parent + '/Restored from Family Nest ' + day;
+  const used = text(last).startsWith(name) ? Number(text(last).slice(name.length).trim() || 1) : 0;
+  return used ? name + ' ' + (used + 1) : name;
 }
 /* The list of restore points asked for and not there yet (a quarter of an hour at most). */
 function nestAskingForPoints(listed) {
@@ -3578,7 +3580,7 @@ function nestRestoreCard(c) {
   // One chosen before stays chosen while that nest still lists it.
   pick.value = (points.find(p => p.id === NEST.restorePick[text(c.id)]) || points[0]).id;
   const chosen = () => points.find(p => p.id === pick.value) || points[0];
-  const target = inputOf('text', restoreTarget(chosen()));
+  const target = inputOf('text', restoreTarget(chosen(), restore.target));
   const only = el('div', 'checks');
   const drawFolders = () => {
     only.replaceChildren(
@@ -3594,7 +3596,7 @@ function nestRestoreCard(c) {
   drawFolders();
   pick.addEventListener('change', () => {
     NEST.restorePick[text(c.id)] = pick.value;
-    target.value = restoreTarget(chosen());
+    target.value = restoreTarget(chosen(), restore.target);
     drawFolders();
   });
   const go = button(
@@ -4159,9 +4161,11 @@ function outsideLink(label, address) {
   a.rel = 'noopener noreferrer';
   return a;
 }
-/* How the family member reaches this server over Tailscale, in this slot's own names: the
-   share (their Tailscale login, and that they must accept it) and the access rule (with
-   its Copy button). Open until backups have come in, then folded away. */
+/* How the family member reaches this server over Tailscale, in this slot's own names. A
+   slot made before the nest had a machine of its own names this whole server: the share
+   (their Tailscale login, and that they must accept it), the access rule (with its Copy
+   button), and what the share opens under Tailscale's default policy. Open until backups
+   have come in, then folded away. */
 function nestReachHelp(h, slot) {
   const machine = object(h.machine);
   // A slot invited at the nest machine keeps its one step while that machine is not on for
@@ -4196,12 +4200,19 @@ function nestReachHelp(h, slot) {
     el(
       'p',
       '',
-      '2. Let only ' +
-        who +
-        ' reach the backup service. In Access controls, add this rule to the policy file (inside its "grants" list, or as that list if there is none), then save:'
+      '2. In Access controls, add this rule to the policy file (inside its "grants" list, or as that list if there is none), then save:'
     ),
     commandBox(text(slot.policy)),
-    outsideLink('Open Access controls', TAILSCALE_ACCESS)
+    outsideLink('Open Access controls', TAILSCALE_ACCESS),
+    el(
+      'p',
+      'reason',
+      'The rule keeps ' +
+        who +
+        ' to the backup service only if your Tailscale policy is strict. A new Tailscale account lets everyone this server is shared with reach all of it: the dashboard and every app’s sign-in page too. To share the backup service alone, make a new slot for ' +
+        who +
+        ' (it names the nest’s own machine), send them its invite, and remove this slot once their backups reach the new one.'
+    )
   );
   if (!login) {
     box.append(
@@ -7313,14 +7324,14 @@ function monitorMessage(v) {
   return firstOf(
     [
       [!timer.installed, 'Not set up. This is optional.'],
-      [!timer.active, 'Its schedule is off.']
+      [!timer.active && timer.known !== false, 'Its schedule is off.']
     ],
     MONITOR_RESULTS[v.status] || 'Set up; waiting for its first result.'
   );
 }
 /* The badge of a check-in service: its last result, but "Not set up" or "Off" once its
  * timer is gone or stopped (switched off in setup: a result left from before says
- * nothing now). */
+ * nothing now). A timer systemd was too busy to tell about is not known to be off. */
 function monitorBadge(v, old) {
   const timer = object(v.timer);
   if (old) {
@@ -7329,7 +7340,7 @@ function monitorBadge(v, old) {
   if (!timer.installed) {
     return ['neutral', 'Not set up'];
   }
-  return timer.active ? [v.status] : ['neutral', 'Off'];
+  return timer.active || timer.known === false ? [v.status] : ['neutral', 'Off'];
 }
 function monitorCard(title, value, guide, old) {
   const card = el('article', 'card'),
@@ -7380,6 +7391,14 @@ const APP_NAMES = {
   seerr: 'Seerr',
   qbittorrent: 'qBittorrent'
 };
+/* The parts beside the apps (maintenance/parts.rs): updated on the same nights, checked
+ * and put back to their previous image when the check fails, with no snapshot (they keep
+ * no data an update changes) and no Update now. */
+const PART_NAMES = {
+  tailscale: 'Tailscale (Family Nest’s machines)',
+  'rest-server': 'Family Nest’s backup service',
+  ollama: 'Ollama (Ask Neko)'
+};
 /* Where each app publishes what changed in a release (its own page, never ours). */
 function releaseNotes(app, version) {
   const tag = /^v\d+\.\d+\.\d+$/.test(version) ? version : '';
@@ -7393,7 +7412,10 @@ function releaseNotes(app, version) {
     lidarr: 'https://github.com/Lidarr/Lidarr/releases',
     prowlarr: 'https://github.com/Prowlarr/Prowlarr/releases',
     seerr: 'https://github.com/seerr-team/seerr/releases',
-    qbittorrent: 'https://www.qbittorrent.org/news'
+    qbittorrent: 'https://www.qbittorrent.org/news',
+    tailscale: 'https://tailscale.com/changelog',
+    'rest-server': 'https://github.com/restic/rest-server/releases',
+    ollama: 'https://github.com/ollama/ollama/releases'
   };
   return pages[app] || '';
 }
@@ -7416,7 +7438,8 @@ function confirmUpdateNow(app, name, version, sig) {
   );
 }
 /* When a version waiting installs by itself, as the update night chooses (updates.rs
- * `due`): the one you chose; else the newest that has waited long enough. */
+ * `due`): the one you chose; else the newest that has waited long enough and is no new
+ * major version. */
 function waitingWhen(w, waiting, now = nowSeconds()) {
   if (w.approved) {
     return 'installs at the next update night (you chose it)';
@@ -7424,10 +7447,13 @@ function waitingWhen(w, waiting, now = nowSeconds()) {
   if (waiting.some(o => o.approved)) {
     return 'not installed by itself (you chose another version for the next update night)';
   }
+  if (w.major) {
+    return 'a new major version: installed only when you choose it (read What changed first)';
+  }
   if (!(numeric(w.installs_from) && w.installs_from <= now)) {
     return 'installs from ' + day(w.installs_from);
   }
-  const settled = waiting.filter(o => numeric(o.installs_from) && o.installs_from <= now);
+  const settled = waiting.filter(o => !o.major && numeric(o.installs_from) && o.installs_from <= now);
   const newest = settled.reduce((a, o) => (numeric(o.first_seen) && o.first_seen > a.first_seen ? o : a), settled[0]);
   return newest === w
     ? 'has waited long enough: installs at the next update night'
@@ -7438,9 +7464,11 @@ function waitingRow(app, name, w, waiting = [w]) {
   const when = waitingWhen(w, waiting);
   row.append(el('span', '', text(w.version, 'new version') + ' · found ' + day(w.first_seen) + ' · ' + when));
   const actions = el('div', 'update-actions');
-  actions.append(
-    button('Update now', () => confirmUpdateNow(app, name, text(w.version, 'the new version'), text(w.sig)))
-  );
+  if (!(app in PART_NAMES)) {
+    actions.append(
+      button('Update now', () => confirmUpdateNow(app, name, text(w.version, 'the new version'), text(w.sig)))
+    );
+  }
   if (!w.approved) {
     actions.append(
       button('Install at the next update night', () =>
@@ -7484,22 +7512,24 @@ function jobLine(label, job) {
 }
 function updateCard(u) {
   const app = text(u.app),
-    name = APP_NAMES[app] || app;
+    name = APP_NAMES[app] || PART_NAMES[app] || app;
   const card = el('div', 'card');
   card.append(el('strong', '', name));
   card.append(el('p', '', 'Installed: ' + text(u.installed, 'not checked yet')));
   const history = object(u.history),
     last = object(history.last_update);
-  card.append(
-    el(
-      'p',
-      'section-note',
-      joined([
-        'Last snapshot: ' + (numeric(history.last_snapshot) ? ago(history.last_snapshot) : 'none yet'),
-        lastUpdate(last)
-      ])
-    )
-  );
+  if (!(app in PART_NAMES)) {
+    card.append(
+      el(
+        'p',
+        'section-note',
+        joined([
+          'Last snapshot: ' + (numeric(history.last_snapshot) ? ago(history.last_snapshot) : 'none yet'),
+          lastUpdate(last)
+        ])
+      )
+    );
+  }
   const waiting = list(u.waiting);
   card.append(
     ...(waiting.length ? waiting.map(w => waitingRow(app, name, w, waiting)) : [el('p', '', 'No update listed.')])
@@ -7515,7 +7545,7 @@ function appsTab(s) {
     'section-note',
     'NekoServer looks for new versions every day. Each one waits ' +
       (numeric(found.settle_days) ? found.settle_days : 7) +
-      ' days (most bad releases are fixed or pulled by then), and is then installed on the weekly update night: one app at a time, a snapshot first, the app checked afterwards, and undone if it fails. Bigger version jumps wait for you.'
+      ' days (time for a bad release to be reported; to skip one, choose a newer version below), and is then installed on the weekly update night: one app at a time, a snapshot first, the app checked afterwards, and undone if it fails. Bigger version jumps wait for you.'
   );
   const actions = el('div', 'update-actions');
   actions.append(
@@ -7716,6 +7746,16 @@ function nekoserverTab(s) {
         'The upgrade did not go in, and putting the previous release back did not pass either. Nothing finishes it by itself: on the server, run  sudo bash install.sh  in ' +
           text(upgrade.previous, 'the previous release’s folder') +
           '. App updates and the monthly check wait until then.'
+      )
+    );
+  } else if (text(upgrade.phase) === 'back_waits') {
+    // Putting the previous release back waits for a restart or for a person: nothing is at work.
+    nodes.push(
+      el(
+        'p',
+        'callout',
+        'The upgrade did not go in, and putting the previous release back waits for you: ' +
+          text(job?.reason, 'the last upgrade above says what to do.')
       )
     );
   } else if (upgradeAtWork(r, s, state.upgradeAsked)) {
@@ -10756,6 +10796,10 @@ const ADD_BADGES = {
 };
 const TAILSCALE_SIGN_IN =
   'This server is not signed in to Tailscale. On the server, run  sudo tailscale up  and open the link it prints.';
+/* Said on a part's Add while the reading has the "Available RAM is low" alert (collect.rs
+ * memory-pressure): an add on a server already short of memory can stall it for long. */
+const SHORT_OF_MEMORY =
+  'This server is short of memory now (the "Available RAM is low" alert): adding an app now can stall the server for a long time and the add fail. Free some memory first (Processes shows what uses it), or restart the PC.';
 /* What one part's card says and offers: its badge, the lines under it and its button (Add,
  * Try again, or the card on Your apps that adds it), or none. `s`: the reading (the
  * download VPN's own switch, and Tailscale's sign-in); `busy`: an add is at work. */
@@ -10769,25 +10813,40 @@ function addCard(item, s = {}, busy = false) {
   if (text(item.small)) lines.push(text(item.small));
   if (text(item.requires) && state !== 'installed') lines.push('Needs: ' + text(item.requires));
   const links = [];
+  const offer = addOffer(item, state, busy);
+  const action = offer.action;
+  lines.push(...offer.lines);
+  if (action?.kind === 'add' && list(s.alerts).some(a => text(a?.id) === 'memory-pressure')) {
+    lines.push(SHORT_OF_MEMORY);
+  }
+  if (item.id === 'family_nest' && state !== 'installed' && s.tailscale && text(s.tailscale.state) !== 'Running') {
+    lines.push(TAILSCALE_SIGN_IN);
+    links.push({ label: 'Tailscale machines', url: TAILSCALE_MACHINES });
+  }
+  const choice = addChoice(item, action, s.add_apps?.job);
+  return { state, badge: badgeState, label, lines: lines.filter(Boolean), action, choice, links };
+}
+/* What a part in this state says about itself and which button it offers, if any. */
+function addOffer(item, state, busy) {
+  const lines = [];
   let action = null;
   // Only the parts the control service adds come with way "add" (shared.json
   // add_apps.items; the collector gives every other part its own way): only they get an
   // Add or Try again button.
   const added = text(item.way) === 'add';
-  const add = (words, again = false) =>
-    added ? { kind: 'add', label: again ? 'Try again' : 'Add', disabled: busy, words } : null;
+  const add = again => (added ? { kind: 'add', label: again ? 'Try again' : 'Add', disabled: busy, words: '' } : null);
   const yourApps = { kind: 'open', label: 'Open Your apps', href: '#apps', disabled: false };
   if (state === 'needs_you') {
     lines.push('Still to do: ' + text(item.reason, 'something only you can do') + '.');
     // Once that is done, Try again finishes it from here.
-    action = add('', true);
+    action = add(true);
   } else if (state === 'unfinished') {
     lines.push(
       'It is switched on, but its setup did not finish' + (text(item.reason) ? ': ' + text(item.reason) : '.')
     );
     // Its own way when this page does not add it.
     if (added) {
-      action = add('', true);
+      action = add(true);
     } else if (text(item.way) === 'card') {
       lines.push('Use the ' + text(item.title, 'its') + ' card on Your apps.');
       action = yourApps;
@@ -10805,21 +10864,17 @@ function addCard(item, s = {}, busy = false) {
   } else if (state === 'needs_first') {
     lines.push('Comes once this is on: ' + text(item.reason) + '.');
   } else if (state === 'addable') {
-    action = add('');
+    action = add(false);
   }
-  if (item.id === 'family_nest' && state !== 'installed' && s.tailscale && text(s.tailscale.state) !== 'Running') {
-    lines.push(TAILSCALE_SIGN_IN);
-    links.push({ label: 'Tailscale machines', url: TAILSCALE_MACHINES });
-  }
-  let choice = action?.kind === 'add' && item.choice && typeof item.choice === 'object' ? item.choice : null;
-  if (choice) {
-    // A Try again starts with the tick the last add of it was started with (the server's
-    // record), so a reload never puts back a tick the person took off.
-    const job = s.add_apps?.job;
-    const again = action.label === 'Try again' && text(job?.item) === text(item.id) && typeof job?.choice === 'boolean';
-    choice = { ...choice, start: again ? job.choice : choice.default !== false };
-  }
-  return { state, badge: badgeState, label, lines: lines.filter(Boolean), action, choice, links };
+  return { lines, action };
+}
+/* The tick an Add or Try again comes with, for a part that has one; null otherwise. A Try
+ * again starts with the tick the last add of it was started with (the server's record,
+ * `job`), so a reload never puts back a tick the person took off. */
+function addChoice(item, action, job) {
+  if (action?.kind !== 'add' || !item.choice || typeof item.choice !== 'object') return null;
+  const again = action.label === 'Try again' && text(job?.item) === text(item.id) && typeof job?.choice === 'boolean';
+  return { ...item.choice, start: again ? job.choice : item.choice.default !== false };
 }
 /* What the add at work, or the last one, shows: a heading, the step setup is on with a
  * share for the bar while it runs, what it said at the end, and the last lines of its log.

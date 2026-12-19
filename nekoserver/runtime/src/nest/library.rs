@@ -441,10 +441,14 @@ pub fn keep(place: &Place) {
     }
 }
 /// An app's error in words for the page; "not there" is kept as it is, since removing a
-/// login that is gone already is no error.
+/// login that is gone already is no error. An app that refuses the connection is stopped,
+/// most often by a job that stops the apps for a while (a backup, the monthly check).
 fn plain(app: &str, e: Error) -> Error {
     match e.to_string() {
         said if said == NOT_THERE => e,
+        said if said.contains("Connection refused") => Error::new(&format!(
+            "{app} is not running right now. If a backup or an update is at work, it starts again by itself when that ends; otherwise choose Restart app on it on the Your apps page"
+        )),
         said => Error::new(&format!("{app} did not do it ({said})")),
     }
 }
@@ -1495,6 +1499,21 @@ impl Filter {
 mod tests {
     use super::*;
 
+    /// Seen on the test VM during the monthly check: "Navidrome did not do it (Filesystem
+    /// or process operation failed: Connection refused (os error 111))".
+    #[test]
+    fn a_stopped_app_is_said_in_plain_words() {
+        let refused = Error::from(std::io::Error::from_raw_os_error(libc::ECONNREFUSED));
+        let said = plain("Navidrome", refused).to_string();
+        assert!(
+            said.starts_with("Navidrome is not running right now."),
+            "{said}"
+        );
+        assert!(!said.contains("os error"), "{said}");
+        let other = plain("Navidrome", Error::new("HTTP 500")).to_string();
+        assert_eq!(other, "Navidrome did not do it (HTTP 500)");
+    }
+
     #[test]
     fn a_login_is_made_from_the_name() {
         assert_eq!(login_name("Amy Levi").as_deref(), Some("amy-levi"));
@@ -1795,7 +1814,8 @@ mod tests {
     #[test]
     fn a_member_with_requests_is_removed_and_changed_once_seerr_is_not_set_up_any_more() {
         // Seerr's settings stay on the SSD after it is taken out of the media apps.
-        let data = std::env::temp_dir().join(format!("neko-library-seerr-{}", std::process::id()));
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-library-seerr-{}", std::process::id()));
         std::fs::create_dir_all(data.join("appdata/seerr")).unwrap();
         std::fs::write(
             data.join("appdata/seerr/settings.json"),

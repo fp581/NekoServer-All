@@ -19,6 +19,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Folders and settings as setup makes them
         run: |
@@ -83,6 +85,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Folders and settings as setup makes them
         run: |
@@ -155,6 +159,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: The checks of this release, kept aside
@@ -258,12 +263,20 @@ jobs:
         working-directory: nekoserver
         run: sudo python3 lab/real_setup.py check
 
+      - name: The monthly check, as its timer starts it
+        # Its snapshot of every app, and each one started from it on a network with no
+        # way out (the restore test), as on the first night of a month (lab/real_setup.py).
+        working-directory: nekoserver
+        timeout-minutes: 45
+        run: sudo python3 lab/real_setup.py monthly
+
       - name: Setup's log and the apps, when something failed
         if: failure()
         run: |
           sudo tail -n 300 /srv/nekoserver/installer/state/install.log || true
           sudo sh -c 'tail -n 200 /srv/nekoserver/installer/upgrades/*.log' || true
           sudo journalctl -u nekoserver-hdd-policy.service -n 40 --no-pager || true
+          sudo journalctl -u nekoserver-maintenance.service -n 80 --no-pager || true
           systemctl --failed --no-pager || true
           systemctl status --no-pager srv-nekoserver.mount 'mnt-nekoserver\x2dmedia.mount' mnt.mount || true
           sudo journalctl -u docker.service -n 40 --no-pager || true
@@ -279,12 +292,14 @@ jobs:
     # shows (nekoserver/lab/real_home.py says what it checks): Immich, Nextcloud and
     # Navidrome on a PC with one disk, each running, answering and taking setup's login;
     # then the nightly app backup, run by its own unit, restored into new folders and
-    # compared. A fresh install only.
+    # compared; then the monthly check. A fresh install only.
     name: Setup for real (photos, files and music)
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: The settings of a person with one disk who chose photos, files and music
         # The job's token only for the Immich and Nextcloud releases, when the runner's
@@ -326,12 +341,19 @@ jobs:
         working-directory: nekoserver
         run: sudo python3 lab/real_home.py backup
 
+      - name: The monthly check, as its timer starts it
+        # As in real-setup, with Immich's and Nextcloud's databases restored and checked.
+        working-directory: nekoserver
+        timeout-minutes: 45
+        run: sudo python3 lab/real_setup.py monthly
+
       - name: Setup's log and the apps, when something failed
         if: failure()
         run: |
           sudo tail -n 300 /srv/nekoserver/installer/state/install.log || true
           systemctl --failed --no-pager || true
           sudo journalctl -u nekoserver-app-backup.service -n 60 --no-pager || true
+          sudo journalctl -u nekoserver-maintenance.service -n 80 --no-pager || true
           df -h / || true
           docker ps -a --format '{{.Names}} {{.Image}} {{.Status}}' || true
           for name in $(docker ps -a --format '{{.Names}}' | grep -E 'immich|nextcloud|navidrome'); do

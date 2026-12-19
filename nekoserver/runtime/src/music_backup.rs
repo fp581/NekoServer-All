@@ -244,7 +244,7 @@ mod tests {
     use super::*;
     #[test]
     fn the_persons_own_music_folder_is_listed_apart_and_copied_from_where_it_is() {
-        let top = std::env::temp_dir().join(format!("neko-music-own-{}", std::process::id()));
+        let top = crate::testkit::temp_dir().join(format!("neko-music-own-{}", std::process::id()));
         let _ = fs::remove_dir_all(&top);
         let library = top.join("library/music");
         let own = top.join("library/existing/music");
@@ -320,7 +320,7 @@ mod tests {
     }
     #[test]
     fn a_file_still_being_added_waits_instead_of_failing_the_backup() {
-        let root = std::env::temp_dir().join(format!("neko-music-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-music-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("Album")).unwrap();
         let day = std::time::Duration::from_secs(86400);
@@ -381,7 +381,8 @@ mod tests {
         // original's date (over Samba the data, then the dates, arrive: mtime in 2019 and
         // ctime now). An album copied into the Music share while the nightly backup runs
         // must wait for the next run, not fail the night with "Music library changed".
-        let root = std::env::temp_dir().join(format!("neko-music-copied-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-music-copied-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("Album")).unwrap();
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(5 * 365 * 86400);

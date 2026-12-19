@@ -1,10 +1,11 @@
 //! The weekly protected app updates' bookkeeping (MONTHLY-MAINTENANCE.md, "Weekly app
 //! updates"). The daily check writes down each new version it finds for an app and when it
 //! first saw it; the weekly update installs the newest one that has settled (waited
-//! `maintenance.settle_days`, 7 by default, so a release with a bad bug is usually fixed
-//! or pulled first), or the one you chose "Install at the next update night" for on the
-//! dashboard. Kept on the SSD, root's only: the found version's settings hold the app's
-//! passwords, like its compose files.
+//! `maintenance.settle_days`, 7 by default, so a bad release has time to be reported), or
+//! the one you chose "Install at the next update night" for on the dashboard. A waiting
+//! version is dropped only when the image goes back to what the app runs; one that a newer
+//! build followed is still installed once it has settled. Kept on the SSD, root's only:
+//! the found version's settings hold the app's passwords, like its compose files.
 use crate::common::{self, Error, Result};
 use serde_json::{json, Value};
 use std::{
@@ -195,14 +196,17 @@ pub(crate) fn forget_all_but(data: &Path, pending: &mut Value, names: &[String])
     }
     Ok(())
 }
-/// After `sig` was installed: it and every version found before it are done with.
+/// After `sig` was installed: the app runs its version, and it and every version found
+/// before it are done with.
 pub(crate) fn installed(data: &Path, app: &str, sig: &str) -> Result<()> {
     let _held = hold(data)?;
     let mut found = pending(data);
     let list: Vec<Value> = found["apps"][app].as_array().cloned().unwrap_or_default();
-    let at = list
-        .iter()
-        .find(|c| c["sig"] == sig)
+    let this = list.iter().find(|c| c["sig"] == sig);
+    if let Some(version) = this.and_then(|c| c["version"].as_str()) {
+        note_installed(&mut found, app, version, common::now());
+    }
+    let at = this
         .and_then(|c| c["first_seen"].as_f64())
         .unwrap_or(f64::MAX);
     let (done, left): (Vec<Value>, Vec<Value>) = list
@@ -239,9 +243,27 @@ fn remove_candidate(data: &Path, app: &str, sig: &str) -> Result<()> {
     }
     Ok(())
 }
+/// Whether `version` of `app` is a new major version, as the images label their versions
+/// ("4.0.15.2941-ls290", "v2.1.0": the leading number). Breaking changes come with a new
+/// major, so it is installed only when you choose it on the dashboard, never by itself.
+/// Immich and Nextcloud have a major rule of their own (their settings), and a version
+/// with no number (an image without a version label) is not held.
+pub(crate) fn major_jump(pending: &Value, app: &str, version: &str) -> bool {
+    let major = |v: &str| {
+        v.trim_start_matches('v')
+            .split(|c: char| !c.is_ascii_digit())
+            .next()?
+            .parse::<u64>()
+            .ok()
+    };
+    let now = pending["installed"][app]["version"].as_str().unwrap_or("");
+    !["immich", "nextcloud"].contains(&app)
+        && matches!((major(now), major(version)), (Some(a), Some(b)) if a != b)
+}
 /// The version of `app` the weekly update installs now, or None: the one you chose to
-/// install, else the newest one that has waited `settle_days`. A version whose settings
-/// or images are not here any more (`ready`) is passed over.
+/// install, else the newest one that has waited `settle_days` and is no new major
+/// version. A version whose settings or images are not here any more (`ready`) is
+/// passed over.
 pub(crate) fn due(
     pending: &Value,
     approved: &Value,
@@ -262,6 +284,7 @@ pub(crate) fn due(
     found
         .iter()
         .filter(|c| now - c["first_seen"].as_f64().unwrap_or(now) >= settle_days as f64 * DAY)
+        .filter(|c| !major_jump(pending, app, c["version"].as_str().unwrap_or("")))
         .find(|c| ready(c["sig"].as_str().unwrap_or("")))
         .cloned()
 }
@@ -331,6 +354,7 @@ pub(crate) fn for_dashboard(data: &Path, settle_days: u64, now: f64) -> Value {
                     "first_seen": first,
                     "installs_from": first + settle_days as f64 * DAY,
                     "approved": chosen["apps"][app.as_str()] == c["sig"],
+                    "major": major_jump(&found, app, c["version"].as_str().unwrap_or("")),
                 }));
             }
         }
@@ -425,7 +449,7 @@ fn pre_release(tag: &str) -> bool {
 /// draft, never a tag outside the channels, and on the stable channel never a beta (nor
 /// a release GitHub marks as a pre-release). Only a newer rank is offered (release_rank):
 /// from 2.0.0 each beta and release candidate is numbered and keeps its own folder
-/// (`installer/releases/v2.0.0-rc.11`, the way back), so a server on 2.0.0-beta.1 is
+/// (`installer/releases/v2.0.0-rc.12`, the way back), so a server on 2.0.0-beta.1 is
 /// offered 2.0.0-beta.2, then 2.0.0-rc.1, then 2.0.0. The betas before 2.0.0 were not
 /// numbered and shared their release's folder: of an old beta and the release of the
 /// same numbers, the release is chosen, and neither is offered to a server on them.
@@ -453,10 +477,9 @@ pub(crate) fn newest_release(releases: &Value, channel: &str, current: &str) -> 
             })
         })
 }
-/// Note what the check found: this release, and the newest one offered (or none).
+/// Note what the check found: the newest release offered (or none).
 pub(crate) fn save_release(
     data: &Path,
-    installed: &str,
     channel: &str,
     available: Option<Value>,
     now: f64,
@@ -474,7 +497,7 @@ pub(crate) fn save_release(
     });
     common::atomic_json(
         &folder(data).join(RELEASE_FILE),
-        &json!({"format": "neko-release-check-v1", "installed": installed, "channel": channel, "available": available, "checked_at": now}),
+        &json!({"format": "neko-release-check-v1", "channel": channel, "available": available, "checked_at": now}),
     )
 }
 /// Whether the update night installs NekoServer's new releases by itself
@@ -552,7 +575,6 @@ fn release_shown(data: &Path, current: &str) -> Value {
     let channel = chosen(data).map_or_else(|| saved["channel"].clone(), |c| json!(c));
     let allowed = |tag: &&str| newer(tag, current) && (channel == "beta" || !pre_release(tag));
     json!({
-        "installed": saved["installed"],
         "channel": channel,
         "checked_at": saved["checked_at"],
         "available": saved["available"]["tag"].as_str().filter(allowed).map(|tag| json!({
@@ -584,7 +606,8 @@ fn newer(tag: &str, current: &str) -> bool {
 mod tests {
     use super::*;
     fn scratch(name: &str) -> PathBuf {
-        let p = std::env::temp_dir().join(format!("neko-updates-{name}-{}", std::process::id()));
+        let p =
+            crate::testkit::temp_dir().join(format!("neko-updates-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(&p).unwrap();
         p
@@ -595,10 +618,10 @@ mod tests {
         let data = scratch("release-due");
         let found = || Some(json!({"tag": "v1.3.0", "name": "", "published_at": "", "notes": ""}));
         let cfg = json!({"maintenance": {}});
-        save_release(&data, "1.2.1", "stable", found(), NOW).unwrap();
+        save_release(&data, "stable", found(), NOW).unwrap();
         assert_eq!(release_due_for(&cfg, &data, NOW + 6.0 * DAY, "1.2.1"), None);
         // A later check keeps when the release was first found.
-        save_release(&data, "1.2.1", "stable", found(), NOW + 3.0 * DAY).unwrap();
+        save_release(&data, "stable", found(), NOW + 3.0 * DAY).unwrap();
         assert_eq!(
             release_due_for(&cfg, &data, NOW + 7.0 * DAY, "1.2.1").as_deref(),
             Some("v1.3.0")
@@ -651,7 +674,7 @@ mod tests {
         );
         // A newer release found waits again from when it was found.
         let newer = Some(json!({"tag": "v1.4.0", "name": "", "published_at": "", "notes": ""}));
-        save_release(&data, "1.2.1", "stable", newer, NOW + 8.0 * DAY).unwrap();
+        save_release(&data, "stable", newer, NOW + 8.0 * DAY).unwrap();
         assert_eq!(release_due_for(&cfg, &data, NOW + 9.0 * DAY, "1.2.1"), None);
         let _ = fs::remove_dir_all(&data);
     }
@@ -758,6 +781,37 @@ mod tests {
         assert!(due(&found, &none, "jellyfin", NOW, 7, &|s: &str| s != "aaaa").is_none());
         // Nothing waits for an app with nothing found.
         assert!(due(&found, &none, "immich", NOW, 7, &ready).is_none());
+        // A new major version waits for you, however long it has settled; a version of
+        // the major it runs still goes in by itself, and so does the major you chose.
+        let mut found = pending(&data);
+        note_installed(&mut found, "radarr", "5.2.6.9671-ls250", NOW);
+        let (major, minor) = (("ffff", "6.0.0.1-ls1"), ("abab", "5.2.7.1-ls251"));
+        record(&data, &mut found, "radarr", major, NOW - 9.0 * DAY, 7).unwrap();
+        save_pending(&data, &found).unwrap();
+        assert!(due(&found, &none, "radarr", NOW, 7, &ready).is_none());
+        let page = for_dashboard(&data, 7, NOW);
+        let radarr = page["apps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["app"] == "radarr");
+        assert_eq!(radarr.unwrap()["waiting"][0]["major"], true);
+        record(&data, &mut found, "radarr", minor, NOW - 8.0 * DAY, 7).unwrap();
+        save_pending(&data, &found).unwrap();
+        let first = due(&found, &none, "radarr", NOW, 7, &ready).unwrap();
+        assert_eq!(first["sig"], "abab");
+        approve(&data, "radarr", "ffff").unwrap();
+        let chosen = due(&found, &approved(&data), "radarr", NOW, 7, &ready).unwrap();
+        assert_eq!(chosen["sig"], "ffff");
+        // Immich and Nextcloud keep their own major rule; an image with no version label is
+        // not held.
+        note_installed(&mut found, "nextcloud", "31.0.6", NOW);
+        assert!(!major_jump(
+            &found,
+            "nextcloud",
+            "32 (a new major version you approved)"
+        ));
+        assert!(!major_jump(&found, "sonarr", "new build of 2026-12-01"));
         let _ = fs::remove_dir_all(data);
     }
     #[test]
@@ -782,6 +836,8 @@ mod tests {
         assert!(!candidate_folder(&data, "immich", "aaaa").exists());
         assert!(candidate_folder(&data, "immich", "cccc").exists());
         assert!(approved(&data)["apps"]["immich"].is_null());
+        // The Updates page shows the version installed at once, not at the next check.
+        assert_eq!(for_dashboard(&data, 7, NOW)["apps"][0]["installed"], "bbbb");
         // A new build every day (most images): the one waiting longest is kept until it
         // has settled, so an update night always finds one (keeping only the newest few,
         // all younger than the settling days, would never install anything).
@@ -978,16 +1034,12 @@ mod tests {
         );
         // What the dashboard sees, and the only tag it may start an upgrade to.
         let data = scratch("release");
-        save_release(
-            &data,
-            "0.42.1",
-            "beta",
-            newest_release(&list, "beta", "0.42.1"),
-            NOW,
-        )
-        .unwrap();
+        save_release(&data, "beta", newest_release(&list, "beta", "0.42.1"), NOW).unwrap();
         let shown = release_shown(&data, "0.42.1");
         assert_eq!(shown["available"]["tag"], "v0.43.1Beta");
+        // The version running is the reading's own "version"; the check's note names none,
+        // which would stay the old one after an upgrade until the next check.
+        assert!(shown.get("installed").is_none());
         assert!(shown["available"]["notes"]
             .as_str()
             .unwrap()
@@ -1041,13 +1093,13 @@ mod tests {
 
     #[test]
     fn the_channel_chosen_on_the_dashboard_wins_and_a_beta_found_goes_when_it_is_left() {
-        let data = std::env::temp_dir().join(format!("neko-channel-{}", std::process::id()));
+        let data = crate::testkit::temp_dir().join(format!("neko-channel-{}", std::process::id()));
         let stable = json!({"maintenance": {"nekoserver_channel": "stable"}});
         assert_eq!(server_channel(&stable, &data), "stable");
         choose_channel(&data, "beta", 1.0).unwrap();
         assert_eq!(server_channel(&stable, &data), "beta");
         let found = json!({"tag": "v2.0.0-beta.2", "name": "", "notes": ""});
-        save_release(&data, "1.2.4", "beta", Some(found), 2.0).unwrap();
+        save_release(&data, "beta", Some(found), 2.0).unwrap();
         assert_eq!(
             release_shown(&data, "1.2.4")["available"]["tag"],
             "v2.0.0-beta.2"

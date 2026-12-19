@@ -4,6 +4,144 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+## v2.0.0-rc.12
+
+The last round of bug hunting by reading the code (round 18), what running the release on real test machines found, and a security review of the whole project (round 19). The monthly check now passes on servers with Prowlarr and qBittorrent, and it is run for real on every change. Two things change how updates behave: the parts beside the apps (the Tailscale machines of Family Nest and the family library, the backup service, the assistant's engine and the download VPN) now follow their makers' releases, checked and undone like an app's update, and a new major version of any app waits until you choose it. Immich stays on version 3 for now. No other new features.
+
+### Bug hunt fixes, round 18
+
+#### One rule for what waits for an unfinished job
+- **rc.11's rule "a settings change waits only for an update of an app it writes into" is taken back**: a settings change (the VPN switch, the TMDB key, a family library, a Media folders change, the extra-room switch) waits for any unfinished app update again, and is refused at the button in plain words that name the apps and point to the Updates page.
+- A change refused while another job holds the jobs' lock names that job (a Media folders copy, a drive return or an upgrade) instead of "A drives job".
+
+#### Add apps, control service and dashboard
+- The Add apps box goes away once a later setup run decides the card, and Try again after a setup run takes a fresh "before" for its report.
+- **A media app left off the settings' media.services list shows as "Not added" with Add**, instead of "Not finished" with no reason.
+- A slow systemd no longer makes the outside monitor and phone alert cards say "Not set up" or "Off".
+
+#### Setup, logins, media and the download VPN
+- **The finishing page's "Try this step again" button works again after a refused try**, and a refused retry no longer counts as a try.
+- No Finish step opens for an app that did not answer; the music listener gets its libraries until its login is verified; a changed qBittorrent login is passed on under the jobs' lock.
+
+#### Upgrades
+- **The way back after a failed upgrade no longer stops on a missing Python module** when the older setup has removed the new release's folder.
+- A way back that waits for a restart shows as waiting on the NekoServer tab, not "An upgrade is at work"; setup from your own folder asks before it offers a release that was put back here.
+
+#### Backups
+- **A Nextcloud left stopped by its nightly backup is started again by itself**, and the weekly USB copy goes on when Nextcloud will not start again.
+- The weekly USB copy waits for a drive still spinning up at the start; a paused Nextcloud pass that hangs on the backup drive is ended and Nextcloud started again; the weekly Immich job records why it could not start Immich again.
+
+#### Monthly check and system updates
+- An app's "Last snapshot" counts only monthly snapshots that hold the app and passed their restore test.
+- **The system updates go on when the apps SSD drops out**; apt 3's kept-back and removed lists are read too; apt is never asked to stop while its dpkg is at work.
+- A newer kernel's restart is judged by when it was installed, so a DKMS rebuild no longer asks for a restart; the System tab looks again when a failed boot-files step stops the restart.
+
+#### Family Nest and the Btrfs mirror
+- **A backup runs at once only after setup's own restore**, not after a later restore from another nest.
+- A mirror's finish after a power cut waits for the pool to open before it gives up, and counts its tries, not its starts.
+
+#### Found by running rc.11 on a test machine
+- **The monthly check's restore test passes with Byparr and qBittorrent's music downloads folder**: Byparr is left out of it, and nested mount points are made in its stand-in folders.
+- A failed restore test names the app and Docker's own reason on the Backups page, and a check cut off by a power cut keeps its notes.
+- While a job has stopped the apps, their alerts say they start again by themselves instead of advising Restart, and the family library says Navidrome is not running right now.
+- The Real apps tests now run the monthly check for real.
+
+#### Found by the review of round 18's own changes
+- A failed monthly check's reason says what it left out of its snapshot last, after the apps that did not come back: the reason is cut at 300 characters, and those apps matter more.
+
+### Round 19: found on test machines, updates, and a security review
+
+#### Monthly check
+- **The monthly check waits for every part of a media app that was just started** (its page, its libraries and the links to it) before it judges the connections between the apps, so a slow server no longer fails it on a Jellyfin that answers "busy", or answers its page before its libraries, for a while.
+- A retry night the server was off for is caught up at the next start, and the Backups page shows the retry night as the monthly check's next run.
+- A refused restart during a monthly check names the monthly check and says NekoServer finishes it on its own; each app that failed is named once in the check's note.
+- **After the last retry night the retry timer is removed,** as the report already said ("runs again next month").
+- **A service still waiting for Docker at start-up is shown as starting,** not as the critical alert "is not running".
+
+#### Upgrades and the settings backup
+- **The first settings backup after an upgrade no longer fails with "Host inventory changed"**: Python's compiled files are left out of it.
+- **A server short of memory builds the runtime the lighter way**, and a build Linux stopped for lack of memory says so as its last line.
+- The lab upgrade script runs from a fresh checkout without my-config.json.
+- While a job has stopped them, the streaming sync is skipped instead of failing, and Samba stopped by the settings backup raises no alert.
+
+#### Updates page, system check and their words
+- **The Updates page shows the new version as installed as soon as an app update goes in.**
+- **Tailscale, rest-server and Ollama now follow their makers' releases** (Tailscale's `stable`, rest-server's and Ollama's `latest`) instead of waiting for a NekoServer release: the daily check finds a new image, it waits the settle days, and the update night installs it, checks that each Tailscale machine is still the same signed-in machine, that the family backup service still takes logins and keeps append-only and private repositories, and that Ask Neko's model still answers, and otherwise puts the previous image back. They are listed on the Updates page (MONTHLY-MAINTENANCE.md, "Parts beside the apps").
+- **A new major version of any app waits until you choose it** (its leading number differs from the one the app runs, as the image labels its version): the Updates page says "a new major version: installed only when you choose it". Immich and Nextcloud keep their own major setting.
+- **The download VPN follows gluetun's stable v3 tag** instead of one fixed version, so its fixes come with qBittorrent's weekly update, with its snapshot, checks and undo.
+- The start-up system check waits for the network, and hints at dnf's plugins only when they are really missing.
+- An app update that was undone as designed no longer leaves its service failed; the reason names qBittorrent as the page does, and advises a longer wait only for an app whose container kept running.
+- The system updates' log lists the packages set up (apt and pacman); dnf's skipped packages and a broken package source are worded plainly, with how to switch the source off; the upgrade log is readable by root only.
+
+#### Add apps and documents
+- **Torrentio is added even when it does not answer at the moment setup adds the download sources**, as the other sources are, and Prowlarr tries it again by itself.
+- The real-apps tests say "NOT JUDGED" for the checks that need Torrentio itself when Torrentio does not answer from the test machine, and judge everything as before when it does.
+- When a new app's login could not be verified, Add apps says no app address is added and the ones made before stay as they were.
+- RECOVERY.md and STORAGE.md send a failed mirror drive to the Drives page's button first; FAMILY-NEST.md says what removing a slot or pairing again leaves of a family's backups.
+
+#### Family Nest, run between two servers in two Tailscale accounts
+- **Test the connection names the right missing step**: a server shared one way only now gets "Step 1 is missing" (the share), and a nest that left Tailscale gets "The nest is offline", where both used to be told to add an access rule.
+- A backup that cannot reach the nest says "Connecting to the nest." instead of "Looking at the files to back up.", and FAMILY-NEST.md gives the real time before the warning (about four hours, up to about seven when the nest does not answer at all).
+- A folder brought back from Family Nest can be opened by the people on the server; the files inside keep their own owners.
+- An old error is cleared when a backup passes, the alert for no chosen folders says "Nothing is being backed up to …", and FAMILY-NEST.md says how the first nest is changed and that daily keeps one restore point per day.
+- A home that backed up to its nest before and now has no folders chosen gets the "Nothing is being backed up to …" alert at once, not three days later.
+- A second whole-folder restore from the same nest on one day offers a new folder ("… <date> 2") instead of one that is not empty.
+
+#### Found by the review of round 19's own changes
+- **The media check after an update waits only for what the update is held to**: a row that was already waiting for you (Seerr never set up, say), or another app's trouble an app's update is not judged on, no longer makes every update and every monthly check wait the full `health_wait_seconds` (5 minutes by default) for nothing. While it does wait, the log says so.
+- RECOVERY.md and STORAGE.md send a failed mirror drive to the **Drives** page, where the **Add the replacement drive** button is, not to Server health's drive list, which has no such button.
+- After a monthly check or an app update is committed, the log says that the snapshots kept are being checked and older ones removed: on the test machine this read every kept snapshot back from the drive for 8 minutes with no line in the log.
+- **Add apps says when the server is already short of memory**: while the "Available RAM is low" alert is up, each Add and Try again says that adding an app now can stall the server and the add fail. On a test machine three apps were added with no warning, and the server stalled for half an hour. (The memory warning of release 2.1 goes further.)
+
+#### Security review
+- **A threat-model page, THREAT-MODEL.md**, says who can do what on a NekoServer, how it is reached, where passwords and keys live, which backups are encrypted and which are not, what updates trust, and the known limits.
+- **The dashboard answers only the routes in its lists, and a test asks every one of them without the PIN.** It calls each route with no unlock and with a wrong one, from the server itself and through Tailscale, against the real control service, and fails unless the route is refused or is on a short list of open routes, each with its reason. A route added later fails the test until someone decides.
+- The setup window's server answers only the routes in its lists too, and a test asks each one without its cookie and with a wrong one: only the page itself opens without it.
+- **The server's own wrong PINs have a shared limit too.** All of the server's accounts and programs together may type 50 wrong PINs, then one more every two hours, as phones and tablets together already had; the list of sources the control service keeps stays bounded. Phones and tablets are not held up by it, and choosing a new PIN starts it over.
+- DASHBOARD.md says that a device on the tailnet that keeps typing wrong PINs can keep phones and tablets waiting for as long as it goes on, and that removing it from the tailnet ends it.
+- **Setup refuses a dashboard PIN that is easy to guess** when one is typed (a digit or group repeated, such as 000000 or 121212, or a straight run such as 123456): on the accounts page and in the terminal. A PIN already saved keeps working, and one setup makes for you is 8 random digits as before.
+- DASHBOARD.md says where the dashboard PIN is kept: the control service keeps only its hash, and a PIN from setup's passwords page is also kept in plain text with the app logins (readable by root only), as *Forgot it?* already used.
+- SECURITY.md and FAMILY-NEST.md say what the dashboard PIN gives: its root-run jobs, among them Family Nest backups and restores of any folder outside the system's own, with the owners and permissions the backup holds; and that on the server itself fans and lights change without it.
+- **The browser sign-in sends the saved logins only to the Firefox it started**: before anything is sent, the kernel's table of connections must show that Firefox's remote-control port is held by the desktop person's own account.
+- **An app's key is sent only to the app itself**: before NekoServer's own requests to an app on this server carry its key or a login, the kernel's table of connections must show that the port is held by Docker or the app's container, not by a program of another account while the app is stopped.
+- **The nightly settings backup no longer copies the home certificate authority's private keys or the dashboard PIN's hash** to the media drive, so a drive that leaves the house carries neither. After a lost SSD the server makes a new authority and devices install its certificate again; after Linux is installed again setup asks for a PIN.
+- GATEWAY.md says what installing the server's certificate means: a device that trusts it accepts any website certificate the server's key signs, so the certificate should be removed from each device when the server or its SSD leaves the house.
+- **SECURITY.md says which backups are encrypted** (the password list and the apps' password files, and the app settings on the USB drive) and that the rest, on the HDD, the USB drive and the cards, can be read by anyone holding the drive; STORAGE.md says the USB drive is not encrypted.
+- SECURITY.md says which passwords and keys are readable by root only (those NekoServer saves itself), that each media app's own settings belong to the account the apps run as, and that backups keep the passwords unencrypted until a backup key exists.
+- STORAGE.md says that a NAS folder shared over NFS is only as safe as the home network.
+- SECURITY.md says that nothing on the server can be reached from the internet but the optional torrent peer port, and that the apps reach out to the internet.
+- SECURITY.md names the containers that keep Docker's usual rights and the one that gets one more (the download VPN's).
+- FAMILY-NEST.md says what reaches the nest's backup service: it is published on Tailscale addresses only, but a home-network device routed to this server's Tailscale address by hand reaches its login, where each slot's own login is needed.
+- **A Family Nest slot is made only once the nest is signed in to Tailscale,** so every invite names the nest's own machine, which runs only the backup service. FAMILY-NEST.md and the dashboard say what sharing the whole server opens for a slot made before that, and that its access rule limits only under a strict Tailscale policy.
+- FAMILY-NEST.md and the backup card's **What … can see** say plainly that the key in the invite opens the backups, and that the person keeping the nest sees the invite once, when they send it.
+- **A family's slot folder is read-only while its disk image is not mounted** (its media drive late or away), and only root may look into it then, so the backup service can write nothing onto the nest's system disk there, and a slot keeps to its size.
+- The nest's daily tidy-up opens a family's repository on its own disk without restic's cache, so it copies nothing of the slot onto the app SSD, outside the slot's size.
+- Setup's restore from a Family Nest lists every folder of each restore point, none left as "and 2 more", and FAMILY-NEST.md says to choose one whose folders you know: the nest's own key can add a restore point too. The question now says what the restore does: each folder goes back in its place and a file already there is kept (it said a folder with files got its copy beside it).
+- **Removing a family's slot takes its login away first**, also when the removal must wait for a backup at work in the slot, so that backup stops and a try a few minutes later goes through.
+- The nest's dry run of its tidy-up keeps the names of a family's folders to itself: the page gets each restore point's time and ID only, and the family's **What … can see** now names those times too.
+- MONTHLY-MAINTENANCE.md says what settling really does: it gives a bad release time to be reported, but a version that a newer build followed is still installed once it has settled; choosing the newer version on the Updates page passes over it.
+- SECURITY.md has a new section, **What updates trust**: the apps' images come from their publishers, and the Jellyfin plugins setup installs are updated by Jellyfin itself from their developers' repositories, without the settle days or a snapshot.
+- The same section says that NekoServer's own releases and the runtime program are not signed yet, so updates trust whoever can publish on the project's GitHub, and how to keep upgrades to yourself.
+- The SQLite inside the runtime is updated (rusqlite 0.41, with SQLite's fix for RUSTSEC-2026-0459), and the oldest Rust that builds the runtime is now 1.89. Setup installs Debian's newer Rust (`rustc-web`) on Debian 13 too, as it already did on Debian 12, and `rustc-1.89` beside the older one on Ubuntu 24.04. Where Debian's older `rustc` (or an older `rustc-web`) is already installed, setup now switches to the newer one by itself instead of stopping, so an update with no one at the screen goes on; it still stops and says what to run when apt would also remove something else.
+- The Rust libraries with published advisories are updated (serde_json, serde, pin-project-lite), and GitHub's checks now run security scans of the code and its libraries on every change.
+- **The Family Nest kit's passphrase no longer touches a disk** when setup restores from a USB key: the runtime hands it to OpenSSL through a pipe instead of a file in the shared temporary folder, where another account could make the restore fail and a crash could leave it behind. A passphrase with a line break in it is refused instead of being cut short.
+- The CI job that tests the restore tool on Python 3.8 uses uv 0.13.12: older uv trusted a certificate authority whose keys leaked (PYSEC-2026-4321). This never reached a server.
+- The security scans' own tools (bandit, semgrep and zizmor) are installed from pinned lists checked against their hashes, each with every library it needs, and from ready-built packages only, so no package's setup script runs and a new release cannot slip in.
+- Every flag of the security scanners was judged by reading the code, and the owner approved the list. The flags that are not a risk carry a one-line reason on the exact line (bandit, semgrep, zizmor), and `.gitleaksignore` lists the 29 old gitleaks findings that are checksums or made-up test values, one fingerprint each, so a new key is still found. No rule is switched off. The Rust tests' scratch folders and test helpers moved into one test-only file, and every `unsafe` block in the runtime says why it is sound. A fifth scan checks the GitHub workflows themselves (zizmor and actionlint).
+- **A Family Nest invite that names this server's own address is refused**, when it is pasted and again before each backup: a nest is always another machine, so whatever answers at this server's own address is not one.
+- **A Family Nest restore no longer brings back a program that runs as its owner, nor a device file**: the set-user-ID and set-group-ID bits come off every file it wrote, and device files are removed, also when the restore stopped part-way.
+- **Setup's restore from a Family Nest puts back only the folders the restore point names**: a restore point that named none restored the whole backup into the system's own places. Restores also refuse a folder path that climbs with `..`, and the folder of the system's scheduled jobs (`/var/spool`) is now one of the system's own folders, never restored into or backed up.
+
+#### Found by the review of the security fixes
+- The project's GitHub workflows no longer leave their access token in the checked-out folder while they build and test.
+- **Ollama is shown on the Updates page by the day its image was built**: its image's version label names only the Ubuntu it is built on (24.04), so every Ollama looked the same, and a new Ubuntu under it would have been taken for a new major version and waited for you forever.
+- **A new major version that waits for you is said on the dashboard**, as Immich's and Nextcloud's are: until you choose a version for that app, an alert names it, with the version it runs. It waited on the Updates page only, so an app could stay on its old version for good without anyone knowing.
+- While an app is still starting, NekoServer's own requests to it no longer fail with "Another account's program holds the app's port": Docker closes such a connection at once, and that is now said as what it is, "the app may still be starting". The request is still refused, as before.
+
+#### Found when outside releases changed under the tests
+- **A new install takes the newest Immich 3, the newest major NekoServer supports, and says when Immich has published a newer one.** Immich 4.0.0 came out on 18 December with a new folder in its Compose file (and PostgreSQL 19 for new databases); setup took Immich's latest release, its check refused the file, and photos failed on every new install. The supported major is written once (shared.json) and read by setup and by the update check, which never looks past it either: Immich 4 is not offered on the dashboard, a release pinned by hand is refused in plain words, and an approval of Immich 4 changes nothing and is said as "NekoServer does not support Immich 4 yet". Immich 4 comes with a NekoServer release that supports it (MONTHLY-MAINTENANCE.md, "Major version updates").
+- **A recommended download source that does not answer while setup adds it is really added now**, and setup goes on without asking about it. Prowlarr tests every source it creates switched on and refuses one that fails the test, even when asked to save it anyway, so The Pirate Bay behind Cloudflare (and Torrentio when it was down) was refused and setup asked whether it was saved in Prowlarr. Such a source is now created switched off, which Prowlarr does not test, and then switched on; Prowlarr tries it again at every search.
+
 ## v2.0.0-rc.11
 
 Three more rounds of bug hunting through the code (rounds 15 to 17): about 100 more real problems fixed, each with a test and checked again by a second review, and each round's own changes reviewed for side effects. The rules for what waits while another job is at work or was left unfinished are now one table. Immich, Nextcloud and Navidrome are installed for real on every change, with a backup restored to prove it. No new features.

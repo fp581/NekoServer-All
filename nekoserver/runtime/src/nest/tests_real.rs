@@ -151,9 +151,10 @@ impl Nest {
             &json!({"name": "Amy", "quota_gb": quota_gb, "household": "Gran"}),
         )
         .unwrap();
-        // No nest machine runs here: it reads as one not signed in yet, so the invite names
-        // this server's own Tailscale address, as for a slot paired before the nest machine.
-        let slot = host::create(&host, &request, &json!({"state": "sign_in"})).unwrap();
+        // No nest machine runs here: its state is given as signed in, and the family's
+        // server reaches the backup service on loopback below.
+        let machine = json!({"state": "on", "address": "100.64.0.2", "host_name": "gran-nest.example.ts.net"});
+        let slot = host::create(&host, &request, &machine).unwrap();
         let text = host::take_invite(&host, &slot).expect("an invite for the new slot");
         assert!(
             host::take_invite(&host, &slot).is_none(),
@@ -606,7 +607,7 @@ fn the_kit_is_saved_on_fat_and_exfat_usb_keys() {
             eprintln!("skipped {kind}: this kernel can't mount it");
             continue;
         }
-        let saved = super::kit::save(&invite, "", "a long passphrase", &mount, &base);
+        let saved = super::kit::save(&invite, "", "a long passphrase", &mount);
         let _ = Command::new("umount").arg(&mount).status();
         let path = saved.unwrap_or_else(|e| panic!("{kind}: {e}"));
         assert!(path.ends_with(super::kit::file_name("")), "{kind}");

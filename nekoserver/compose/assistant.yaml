@@ -9,7 +9,11 @@
 # defaults after ":-" are only for `docker compose config` in CI.
 services:
   ollama:
-    image: ollama/ollama:0.40.16
+    # Ollama publishes only full versions (and test builds, -rc, -rocm) and latest, which
+    # names the newest release: latest, held by the update night's check that the model
+    # still answers. Its image labels only the Ubuntu it is built on, so no new major
+    # version of Ollama can be told apart and none is held for you.
+    image: ollama/ollama:latest
     ports:
       - "127.0.0.1:11434:11434"
     environment:

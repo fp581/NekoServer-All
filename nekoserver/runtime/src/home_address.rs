@@ -411,7 +411,8 @@ mod tests {
     }
     impl Pc {
         fn new(name: &str) -> (Pc, PathBuf) {
-            let dir = std::env::temp_dir().join(format!("neko-home-{name}-{}", std::process::id()));
+            let dir =
+                crate::testkit::temp_dir().join(format!("neko-home-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             let pc = Pc {

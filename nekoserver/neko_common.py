@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = '2.0.0-rc.11'
+VERSION = '2.0.0-rc.12'
 
 # "Europe/London", and the one-word zones zoneinfo also ships ("Japan", "CET", "UTC").
 TIMEZONE_PATTERN = re.compile(r'[A-Za-z_][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)*')
@@ -2109,7 +2109,7 @@ def busy_ports(base, services, what):
     docker = tuple(base[: base.index('compose')]) if 'compose' in base else ('docker',)
     taken = []
     for name, p in wanted:
-        ip, port, protocol = p.get('host_ip') or '0.0.0.0', int(p['published']), p.get('protocol') or 'tcp'
+        ip, port, protocol = p.get('host_ip') or '0.0.0.0', int(p['published']), p.get('protocol') or 'tcp'  # nosec B104  # the default address for testing whether a port is free (bound and closed at once), not a server
         if name not in running and port not in own and port_taken(ip, port, protocol):
             taken.append((port, ip, port_holder(port, protocol, docker)))
     return taken

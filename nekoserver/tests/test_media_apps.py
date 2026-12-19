@@ -26,6 +26,7 @@ import explanations  # noqa: E402
 import gateway_tools  # noqa: E402
 import guided_setup  # noqa: E402
 import neko_common  # noqa: E402
+import recovery_tools  # noqa: E402
 import recovery_wizard  # noqa: E402
 from modules import (  # noqa: E402
     app_backup,
@@ -445,6 +446,7 @@ class StepTests(unittest.TestCase):
                 mock.patch.object(samba.host, 'current'),
                 # This computer's own share file is not the test's: none was written here.
                 mock.patch.object(samba, 'SHARE_FILE', str(Path(hdd, 'nekoserver.conf'))),
+                mock.patch.object(recovery_tools, 'lock', return_value=mock.MagicMock()),
             ):
                 self.assertIsNone(samba.run(ctx))
         self.assertTrue(any(line.startswith('Shared folders: nothing to share') for line in ctx.logs))
@@ -464,6 +466,7 @@ class StepTests(unittest.TestCase):
                 mock.patch.object(samba.host, 'current') as family,
                 mock.patch.object(samba, 'SHARE_FILE', str(share_file)),
                 mock.patch.object(samba, 'call', side_effect=lambda argv, timeout=180: ran.append(argv)),
+                mock.patch.object(recovery_tools, 'lock', return_value=mock.MagicMock()),
             ):
                 family.return_value.service.return_value = 'smb.service'
                 self.assertIsNone(samba.run(ctx))

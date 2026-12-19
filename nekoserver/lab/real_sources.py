@@ -28,8 +28,9 @@ definitions in it (custom_indexers.install, as the media step puts them there). 
      and every recommended source that needs no login must be there.
 
 Each part prints PASS or FAIL with what it saw; how every recommended source answered
-a test is printed too (a site may refuse GitHub's computers: that is said, and only
-Torrentio is required to answer). Exit 1 when a part failed."""
+a test is printed too (a site may refuse GitHub's computers: that is said). The parts
+that need Torrentio itself to answer ask it directly first: when it does not answer from
+this machine they say NOT JUDGED and do not count. Exit 1 when a part failed."""
 
 import importlib.util
 import json
@@ -48,6 +49,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import media_libraries  # noqa: E402
 import p2p_stream  # noqa: E402
 from real_apps import Failed, check, jellyfin_first_run, section, wait_for  # noqa: E402
+from real_setup import torrentio_silent  # noqa: E402
 
 HERE = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('media_connect', HERE / 'media-connect.py')
@@ -131,17 +133,40 @@ def torznab(key, indexer_id, **query):
     return found
 
 
+def torrentio_asked(key, torrentio, **query):
+    """Torrentio's answer through Prowlarr, or None when Torrentio keeps saying "too many
+    requests" (GitHub's machines share an address that Torrentio limits): asked again
+    after a wait, a few times; that is the outside service's answer, not NekoServer's."""
+    for wait in (60, 120, 240, 0):
+        try:
+            return torznab(key, torrentio['id'], **query)
+        except urllib.error.HTTPError as error:
+            if error.code != 429:
+                raise
+        if wait:
+            print(f'   Torrentio said too many requests; asking again in {wait} seconds', flush=True)
+            time.sleep(wait)
+    print('NOT JUDGED: Torrentio keeps saying too many requests to this machine', flush=True)
+    return None
+
+
 def torrentio_test(key, have):
     section('Torrentio through Prowlarr, asked as P2P Stream asks')
     torrentio = have.get('torrentio')
     check(torrentio is not None, 'Torrentio was added by the sources step')
-    films = torznab(key, torrentio['id'], t='movie', imdbid=FILM[2:])
+    if torrentio_silent():
+        return
+    films = torrentio_asked(key, torrentio, t='movie', imdbid=FILM[2:])
+    if films is None:
+        return
     print('   e.g.', [f['title'] for f in films[:3]])
     check(
         any(f['magnet'] or f['hash'] for f in films), f'a film by IMDb ID ({FILM}): releases with magnets', len(films)
     )
     show, season, episode = EPISODE
-    episodes = torznab(key, torrentio['id'], t='tvsearch', imdbid=show[2:], season=season, ep=episode)
+    episodes = torrentio_asked(key, torrentio, t='tvsearch', imdbid=show[2:], season=season, ep=episode)
+    if episodes is None:
+        return
     print('   e.g.', [f['title'] for f in episodes[:3]])
     check(any(f['magnet'] or f['hash'] for f in episodes), 'an episode by IMDb ID, season and number, no category')
 
@@ -159,6 +184,8 @@ def streaming_test(root):
     check({'Streaming films', 'Streaming shows'} <= set(libraries), 'its two libraries are made', libraries)
     token = settings.get('StreamToken')
     check(bool(token), 'it has a stream token')
+    if torrentio_silent():
+        return  # the film's stream comes from Torrentio
     url = f'{JELLYFIN}/P2PStream/play/{token}/imdb/{FILM}'
     request = urllib.request.Request(url, headers={'Range': 'bytes=0-1048575'})
     started = time.monotonic()
