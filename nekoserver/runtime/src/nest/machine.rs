@@ -108,30 +108,27 @@ impl Machine {
     }
 
     /// Ask the container for a sign-in link: `tailscale up` with the wanted name, cut
-    /// short after 5 seconds, since it would wait for the owner. The link is then in its
-    /// status.
+    /// short after 5 seconds, since it would wait for the owner. Its exit code and words
+    /// say nothing then, so what counts is its status afterwards: a link, or signed in.
     pub fn ask_sign_in(&self, server: &str) -> common::Result<()> {
         let name = format!("--hostname={}", self.wanted_name(server));
-        let (code, said) = common::probe(
-            &[
-                "docker",
-                "exec",
-                self.container,
-                "tailscale",
-                "up",
-                &name,
-                "--timeout=5s",
-            ],
-            30,
-        );
-        // Cut short while it waits for the owner: that is the point.
-        if code == 0 || said.contains("timeout") || said.contains("deadline") {
-            return Ok(());
+        self.tailscale(&["up", &name, "--timeout=5s"], 30);
+        let said = common::last_stderr();
+        for _ in 0..5 {
+            let now = self.status();
+            if now["state"] == "on" || now["link"].is_string() {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
         }
+        let why = if said.is_empty() {
+            "no reason given"
+        } else {
+            &said
+        };
         Err(common::Error::new(&format!(
-            "{}'s Tailscale did not answer ({})",
-            self.what,
-            said.trim().lines().last().unwrap_or("no reason given")
+            "{}'s Tailscale did not answer ({why})",
+            self.what
         )))
     }
 
@@ -258,6 +255,70 @@ mod tests {
             state_of(&json!({"BackendState": "Starting"}))["state"],
             "starting"
         );
+    }
+
+    /// A fake `docker` that does what the real `tailscale up` does when cut after 5
+    /// seconds: the link and the timeout on its error output, nothing on its standard
+    /// output, exit code 1; its status then holds `$STATUS`.
+    const FAKE_DOCKER: &str = r#"#!/bin/sh
+case "$4" in
+  up) echo "To authenticate, visit: https://login.tailscale.com/a/abc" >&2
+      echo "${UP_ERROR:-timeout waiting for Tailscale service to enter a Running state}" >&2
+      exit 1 ;;
+  status) echo "$STATUS" ;;
+esac
+"#;
+
+    #[test]
+    #[ignore = "started by sign_in_is_judged_by_the_status_afterwards with a fake docker"]
+    fn sign_in_with_the_fake_docker() {
+        match std::env::var("WANT").unwrap().as_str() {
+            "ok" => NEST.ask_sign_in("home-pc").unwrap(),
+            why => assert_eq!(
+                NEST.ask_sign_in("home-pc").unwrap_err().to_string(),
+                format!("The nest's Tailscale did not answer ({why})")
+            ),
+        }
+    }
+
+    #[test]
+    fn sign_in_is_judged_by_the_status_afterwards() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("neko-fake-docker-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("docker"), FAKE_DOCKER).unwrap();
+        std::fs::set_permissions(dir.join("docker"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+        let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap());
+        let link = r#"{"BackendState":"NeedsLogin","AuthURL":"https://login.tailscale.com/a/abc"}"#;
+        for (status, up_error, want) in [
+            (link, "", "ok"),
+            (r#"{"BackendState":"Running"}"#, "", "ok"),
+            (
+                r#"{"BackendState":"NeedsLogin"}"#,
+                "backend error: no network",
+                "backend error: no network",
+            ),
+        ] {
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "nest::machine::tests::sign_in_with_the_fake_docker",
+                ])
+                .args(["--ignored", "--nocapture"])
+                .env("PATH", &path)
+                .env("STATUS", status)
+                .env("UP_ERROR", up_error)
+                .env("WANT", want)
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&run.stdout);
+            assert!(
+                run.status.success() && said.contains("1 passed"),
+                "{want}: {said}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
