@@ -457,7 +457,7 @@ mod tests {
     /// and mounted there, that look waits for it), but nothing is mounted on a link.
     #[test]
     fn the_library_folder_is_judged_by_its_words_and_checked_before_a_mount() {
-        let top = std::env::temp_dir().join(format!("neko-sf-point-{}", std::process::id()));
+        let top = crate::testkit::temp_dir().join(format!("neko-sf-point-{}", std::process::id()));
         let _ = fs::remove_dir_all(&top);
         let existing = top.join("library/existing");
         fs::create_dir_all(&existing).unwrap();
@@ -561,7 +561,7 @@ mod tests {
     /// shows: a folder chosen before, still mounted there, is not it.
     #[test]
     fn only_the_chosen_folder_at_the_library_slot_is_ready() {
-        let top = std::env::temp_dir().join(format!("neko-sf-shows-{}", std::process::id()));
+        let top = crate::testkit::temp_dir().join(format!("neko-sf-shows-{}", std::process::id()));
         let _ = fs::remove_dir_all(&top);
         let (chosen, old) = (top.join("chosen"), top.join("old"));
         fs::create_dir_all(&chosen).unwrap();

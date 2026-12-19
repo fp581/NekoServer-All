@@ -38,6 +38,8 @@ mod storage;
 mod streaming_sync;
 mod system_check;
 mod system_update;
+#[cfg(test)]
+mod testkit;
 mod updates;
 mod usb_app_settings;
 use common::{Error, Result};
@@ -105,6 +107,7 @@ fn main() {
 /// never copied as this one. `--build-mark` shows it.
 const BUILD_MARK: Option<&str> = option_env!("NEKOSERVER_BUILD_MARK");
 fn entry() -> Result<()> {
+    // nosemgrep: rust.lang.security.args.args - set by setup or systemd (root); not set-user-ID, so a caller gains no rights
     let mut argv = env::args().skip(1);
     let mode = argv.next().unwrap_or_default();
     if mode == "--build-mark" {

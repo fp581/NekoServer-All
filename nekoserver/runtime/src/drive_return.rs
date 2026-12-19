@@ -863,7 +863,7 @@ mod tests {
     #[test]
     fn the_apps_wait_for_a_running_job_but_not_without_end() {
         let root =
-            std::env::temp_dir().join(format!("nk-drive-return-lock-{}", std::process::id()));
+            crate::testkit::temp_dir().join(format!("nk-drive-return-lock-{}", std::process::id()));
         let lock = root.join("installer/recovery.lock");
         let job = common::lock(&lock).unwrap(); // a job runs
         let started = Instant::now();

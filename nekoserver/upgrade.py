@@ -502,7 +502,7 @@ def dashboard_version(config, version, timeout=10):
 
     port = dashboard_port_of(config, version)
     try:
-        with urllib.request.urlopen(f'http://127.0.0.1:{port}/api/status', timeout=timeout) as answer:  # nosec B310  # NekoServer's own dashboard at a fixed http://127.0.0.1 address
+        with urllib.request.urlopen(f'http://127.0.0.1:{port}/api/status', timeout=timeout) as answer:  # nosec B310  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected - NekoServer's own dashboard at a fixed http://127.0.0.1 address
             return json.loads(answer.read(4_000_000)).get('version')
     except (OSError, ValueError):
         return None

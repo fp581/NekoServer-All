@@ -13,7 +13,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml - only for the media app's own config.xml on this server; Python's expat loads no external entities and limits entity expansion
 from pathlib import Path
 from neko_common import (
     atomic_write,
@@ -67,7 +67,7 @@ def app_key(app, root):
     if not config.is_file() or config.is_symlink():
         raise RuntimeError(f'{app}: missing configuration at {config}; start its container first')
     try:
-        key = ET.parse(config).findtext('ApiKey')  # nosec B314  # the media app's own config.xml on this server; Python's expat loads no external entities and limits entity expansion
+        key = ET.parse(config).findtext('ApiKey')  # nosec B314  # nosemgrep: python.lang.security.use-defused-xml-parse.use-defused-xml-parse - the media app's own config.xml on this server; Python's expat loads no external entities and limits entity expansion
     except (ET.ParseError, OSError):
         raise RuntimeError(f'{app}: configuration XML unreadable') from None
     if not key:

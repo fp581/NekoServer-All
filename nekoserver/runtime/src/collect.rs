@@ -609,10 +609,12 @@ fn statvfs_usage(path: &Path) -> Option<(u64, u64, bool)> {
     let s = CString::new(path.as_os_str().as_bytes()).ok()?;
     let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
     // SAFETY: a NUL-terminated path and a buffer of the type statvfs fills on success.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     if unsafe { libc::statvfs(s.as_ptr(), stat.as_mut_ptr()) } != 0 {
         return None;
     }
     // SAFETY: statvfs returned 0, so it filled the buffer.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let stat = unsafe { stat.assume_init() };
     let (total, used) = space(stat.f_blocks, stat.f_bfree, stat.f_bavail, stat.f_frsize)?;
     let mounts = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
@@ -4976,7 +4978,7 @@ mod add_apps_tests {
 
     #[test]
     fn each_part_says_whether_it_is_here_and_how_it_is_added() {
-        let data = std::env::temp_dir().join(format!("neko-add-apps-{}", std::process::id()));
+        let data = crate::testkit::temp_dir().join(format!("neko-add-apps-{}", std::process::id()));
         fs::create_dir_all(data.join("compose/navidrome")).unwrap();
         fs::write(
             data.join("compose/navidrome/compose.yaml"),
@@ -5071,7 +5073,8 @@ mod add_apps_tests {
 
     #[test]
     fn an_add_that_failed_shows_not_finished_until_an_add_or_setup_ends_well() {
-        let data = std::env::temp_dir().join(format!("neko-add-failed-{}", std::process::id()));
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-add-failed-{}", std::process::id()));
         fs::create_dir_all(data.join("compose/navidrome")).unwrap();
         fs::create_dir_all(data.join("installer/state")).unwrap();
         fs::create_dir_all(data.join("reports/jobs")).unwrap();
@@ -5268,7 +5271,7 @@ mod add_apps_tests {
 
     #[test]
     fn the_download_vpn_follows_the_dashboards_switch() {
-        let data = std::env::temp_dir().join(format!("neko-add-vpn-{}", std::process::id()));
+        let data = crate::testkit::temp_dir().join(format!("neko-add-vpn-{}", std::process::id()));
         fs::create_dir_all(crate::download_vpn::folder(&data)).unwrap();
         fs::create_dir_all(data.join("installer/state")).unwrap();
         fs::write(
@@ -5297,7 +5300,7 @@ mod add_apps_tests {
 
     #[test]
     fn an_add_at_work_shows_its_step_and_the_last_lines_of_its_log() {
-        let data = std::env::temp_dir().join(format!("neko-add-job-{}", std::process::id()));
+        let data = crate::testkit::temp_dir().join(format!("neko-add-job-{}", std::process::id()));
         fs::create_dir_all(data.join("reports/jobs")).unwrap();
         fs::create_dir_all(data.join("installer/adds")).unwrap();
         let report = json!({"format": "neko-add-v1", "item": "media_music", "title": "Music - Navidrome",
@@ -5405,8 +5408,8 @@ mod upgrade_progress_tests {
 
     #[test]
     fn the_stage_and_the_crates_compiled_of_this_upgrade_are_shown() {
-        let dir =
-            std::env::temp_dir().join(format!("neko-upgrade-progress-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir()
+            .join(format!("neko-upgrade-progress-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let (journal, progress) = (dir.join("upgrade.json"), dir.join("progress.json"));
         // No upgrade at work: nothing to show, whatever an earlier build left.
@@ -5670,7 +5673,7 @@ mod os_tests {
     /// setup wrote in them, so the nights move into the day: this must be said.
     #[test]
     fn a_time_zone_changed_since_setup_is_said_with_what_to_do() {
-        let dir = std::env::temp_dir().join(format!("neko-zone-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir().join(format!("neko-zone-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let (link, file) = (dir.join("localtime"), dir.join("timezone"));
@@ -5946,7 +5949,8 @@ mod os_tests {
     fn only_the_apps_the_gateway_publishes_get_a_phone_link() {
         // Only the apps the gateway publishes get an "Open" link on a phone: a link for an
         // app with a Tailscale port that the gateway does not publish leads nowhere.
-        let dir = std::env::temp_dir().join(format!("neko-remote-apps-{}", std::process::id()));
+        let dir =
+            crate::testkit::temp_dir().join(format!("neko-remote-apps-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let report = dir.join("gateway-tailnet.json");
@@ -5966,7 +5970,7 @@ mod os_tests {
     #[test]
     fn a_hung_drive_never_holds_up_the_dashboard() {
         use std::time::{Duration, Instant};
-        let key = std::env::temp_dir().join(format!("neko-hung-{}", std::process::id()));
+        let key = crate::testkit::temp_dir().join(format!("neko-hung-{}", std::process::id()));
         // A question that never comes back in time (statvfs on a hung drive).
         let start = Instant::now();
         let hung = answered_within(&key, Duration::from_millis(200), || {
@@ -6237,7 +6241,8 @@ mod os_tests {
     }
     #[test]
     fn a_monthly_record_left_for_hours_is_said_on_its_row() {
-        let dir = std::env::temp_dir().join(format!("neko-stuck-night-{}", std::process::id()));
+        let dir =
+            crate::testkit::temp_dir().join(format!("neko-stuck-night-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let record = dir.join("maintenance-resume.json");
         fs::write(&record, r#"{"kind": "audit", "phase": "restoring"}"#).unwrap();
@@ -6803,8 +6808,8 @@ mod os_tests {
     }
     #[test]
     fn damaged_backup_copies_reach_the_dashboard_and_raise_an_alert() {
-        let data =
-            std::env::temp_dir().join(format!("neko-collect-integrity-{}", std::process::id()));
+        let data = crate::testkit::temp_dir()
+            .join(format!("neko-collect-integrity-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         let report = crate::backup::Integrity {
             unverified: 7,
@@ -6843,7 +6848,7 @@ mod os_tests {
     }
     #[test]
     fn major_updates_found_by_the_daily_check_are_alerted() {
-        let root = std::env::temp_dir().join(format!("neko-updates-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-updates-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let notes = root.join(crate::updates::FOLDER).join("notes");
         fs::create_dir_all(&notes).unwrap();
@@ -6926,7 +6931,7 @@ mod os_tests {
     /// overdue: the card keeps saying what was left out.
     #[test]
     fn a_job_done_in_part_each_night_is_not_overdue() {
-        let data = std::env::temp_dir().join(format!("neko-partial-{}", std::process::id()));
+        let data = crate::testkit::temp_dir().join(format!("neko-partial-{}", std::process::id()));
         let _ = fs::remove_dir_all(&data);
         fs::create_dir_all(data.join("reports/jobs")).unwrap();
         let cfg = json!({"data_mount": data.to_string_lossy()});
@@ -6949,7 +6954,7 @@ mod os_tests {
     /// other failure of the copy stays urgent.
     #[test]
     fn a_usb_drive_left_unplugged_is_a_warning_that_says_so() {
-        let data = std::env::temp_dir().join(format!("neko-usb-away-{}", std::process::id()));
+        let data = crate::testkit::temp_dir().join(format!("neko-usb-away-{}", std::process::id()));
         let _ = fs::remove_dir_all(&data);
         fs::create_dir_all(data.join("reports/jobs")).unwrap();
         let cfg = json!({"data_mount": data.to_string_lossy(), "photos": {"external_backup_uuid": "0000dead-0000-4000-8000-00000000beef"}, "nextcloud": {"enabled": true}});
@@ -7077,7 +7082,7 @@ mod os_tests {
     /// is said.
     #[test]
     fn a_laptop_on_its_battery_is_said() {
-        let dir = std::env::temp_dir().join(format!("neko-battery-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir().join(format!("neko-battery-{}", std::process::id()));
         let supply = |name: &str, fields: &[(&str, &str)]| {
             let folder = dir.join(name);
             fs::create_dir_all(&folder).unwrap();
@@ -7247,18 +7252,14 @@ mod integrity_tests {
     fn write_old(path: &Path, bytes: &[u8]) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, bytes).unwrap();
-        let past = libc::timespec {
-            tv_sec: 1_000_000_000,
-            tv_nsec: 0,
-        };
-        let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
-        unsafe { libc::utimensat(libc::AT_FDCWD, c.as_ptr(), [past, past].as_ptr(), 0) };
+        crate::testkit::set_times(path, 1_000_000_000);
     }
     /// The monthly full check finds a damaged copy of a photo Immich no longer has; the
     /// next weekly (quick) run must not make it look repaired.
     #[test]
     fn a_quick_run_keeps_the_damage_a_full_check_found() {
-        let root = std::env::temp_dir().join(format!("neko-integrity-keep-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-integrity-keep-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let (library, hdd, data) = (root.join("library"), root.join("hdd"), root.join("data"));
         write_old(&library.join("upload/u/b.jpg"), b"photo b");
@@ -7472,8 +7473,8 @@ mod user_panel_tests {
     /// Ask Neko's page is shown only when the assistant was chosen and its model is set up.
     #[test]
     fn the_assistant_is_shown_only_when_set_up() {
-        let root =
-            std::env::temp_dir().join(format!("neko-collect-assistant-{}", std::process::id()));
+        let root = crate::testkit::temp_dir()
+            .join(format!("neko-collect-assistant-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("reports")).unwrap();
         let yes = json!({"assistant": {"wanted": true}});
@@ -7609,7 +7610,8 @@ mod user_panel_tests {
     }
     #[test]
     fn a_new_usb_drive_inherits_no_checksum_result_from_the_old_one() {
-        let data = std::env::temp_dir().join(format!("neko-usb-integrity-{}", std::process::id()));
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-usb-integrity-{}", std::process::id()));
         let _ = fs::remove_dir_all(&data);
         fs::create_dir_all(&data).unwrap();
         let clean = crate::backup::Integrity::default();
@@ -7912,7 +7914,8 @@ mod user_panel_tests {
     /// With the HDD missing its archive's old "matches" is not shown as current.
     #[test]
     fn the_hdd_archive_check_waits_for_the_hdd() {
-        let data = std::env::temp_dir().join(format!("neko-collect-away-{}", std::process::id()));
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-collect-away-{}", std::process::id()));
         let _ = fs::remove_dir_all(&data);
         for section in ["archive", "usb_photos"] {
             crate::backup::save_integrity(
@@ -8040,7 +8043,8 @@ mod user_panel_tests {
     /// An app setup never got to (no Compose file on the app SSD) is "not set up".
     #[test]
     fn apps_setup_never_reached_are_not_set_up() {
-        let data = std::env::temp_dir().join(format!("neko-collect-setup-{}", std::process::id()));
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-collect-setup-{}", std::process::id()));
         let _ = fs::remove_dir_all(&data);
         fs::create_dir_all(data.join("compose/jellyfin")).unwrap();
         assert!(!set_up(&data, "jellyfin"));
@@ -8242,7 +8246,8 @@ mod round_two_tests {
     /// health of a NAS drive is the NAS's to watch.
     #[test]
     fn the_network_storage_box_is_shown_and_its_troubles_alerted() {
-        let root = std::env::temp_dir().join(format!("neko-nas-sessions-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-nas-sessions-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         for (n, target, state) in [
             (1, "iqn.2026-11.lab.nas:media", "LOGGED_IN"),
@@ -8305,7 +8310,8 @@ mod round_two_tests {
     /// the drive) is said, and not "back" until the count is reset by a repair.
     #[test]
     fn a_drive_with_filesystem_errors_is_said() {
-        let root = std::env::temp_dir().join(format!("neko-ext4-errors-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-ext4-errors-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("sys/sdb1")).unwrap();
         fs::write(root.join("sys/sdb1/errors_count"), "3\n").unwrap();
@@ -8352,7 +8358,8 @@ mod round_two_tests {
     /// The Steam Big Picture card only where the TV step set it up.
     #[test]
     fn the_tv_is_set_up_only_with_its_report() {
-        let data = std::env::temp_dir().join(format!("neko-collect-tv-{}", std::process::id()));
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-collect-tv-{}", std::process::id()));
         let _ = fs::remove_dir_all(&data);
         fs::create_dir_all(data.join("reports")).unwrap();
         // As the collector's settings carry it (modules/dashboard.py collector_settings):
@@ -8462,7 +8469,8 @@ mod round_two_tests {
     /// off, so a server without them reads the same as one that never had them.
     #[test]
     fn the_backup_cards_are_listed_like_the_other_jobs_only_while_switched_on() {
-        let data = std::env::temp_dir().join(format!("neko-cards-row-{}", std::process::id()));
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-cards-row-{}", std::process::id()));
         let _ = fs::remove_dir_all(&data);
         fs::create_dir_all(data.join("reports/jobs")).unwrap();
         fs::create_dir_all(data.join("cards")).unwrap();
@@ -8629,7 +8637,7 @@ mod behaviour_pins {
 
     #[test]
     fn an_app_without_its_container_is_not_set_up_or_not_known() {
-        let root = std::env::temp_dir().join(format!("neko-apps-pin-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-apps-pin-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let cfg = json!({"nextcloud": {"enabled": true}});
@@ -8888,7 +8896,7 @@ mod job_pins {
 
     #[test]
     fn each_job_row_reads_its_own_report_unit_and_setting() {
-        let root = std::env::temp_dir().join(format!("neko-jobs-pin-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-jobs-pin-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let jobs = root.join("reports/jobs");
         fs::create_dir_all(&jobs).unwrap();
@@ -8976,8 +8984,8 @@ mod split_tests {
     use super::*;
 
     fn folder(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("neko-collect-split-{name}-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir()
+            .join(format!("neko-collect-split-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir

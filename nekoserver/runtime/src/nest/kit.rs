@@ -317,14 +317,14 @@ mod tests {
     #[test]
     fn the_passphrase_goes_to_openssl_through_a_pipe() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("nest-kit-pipe-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir().join(format!("nest-kit-pipe-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         // A stand-in OpenSSL that keeps what it was given and answers "opened".
         let fake = dir.join("openssl");
         let script = format!(
             "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{0}/args'\ncat > '{0}/stdin'\nls -A '{1}' > '{0}/temp-listing'\nprintf opened\n",
             dir.display(),
-            std::env::temp_dir().display()
+            crate::testkit::temp_dir().display()
         );
         std::fs::write(&fake, script).unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -353,7 +353,7 @@ mod tests {
         if !openssl_here() {
             return;
         }
-        let stick = std::env::temp_dir().join(format!("nest-kit-{}", std::process::id()));
+        let stick = crate::testkit::temp_dir().join(format!("nest-kit-{}", std::process::id()));
         std::fs::create_dir_all(&stick).unwrap();
         let path = save(&sample(), "", "correct horse battery", &stick).unwrap();
         assert_eq!(path, stick.join("nekoserver-recovery.kit"));

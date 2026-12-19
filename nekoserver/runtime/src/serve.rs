@@ -1267,6 +1267,7 @@ fn listener(port: u16) -> Result<TcpListener> {
         return Ok(TcpListener::bind(("127.0.0.1", port))?);
     }
     // SAFETY: systemd hands the listening socket over as fd 3 (SD_LISTEN_FDS_START).
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let handed = unsafe { TcpListener::from_raw_fd(3) };
     let address = handed.local_addr()?;
     if address.port() != port || !address.ip().is_loopback() {
@@ -1441,6 +1442,7 @@ fn serve_on(listener: TcpListener, server: Arc<Server>) -> Result<()> {
             })
             .collect();
         // SAFETY: `watched` is a live array of pollfd of the length given.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
         unsafe { libc::poll(watched.as_mut_ptr(), watched.len() as libc::nfds_t, 100) };
         // What came in on each (pending has not changed since `watched` was made).
         let still: VecDeque<Pending> = pending
@@ -1732,7 +1734,7 @@ pub(crate) mod tests {
         let port = listener.local_addr().unwrap().port();
         let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
         let (accepted, _) = listener.accept().unwrap();
-        let root = std::env::temp_dir().join(format!("neko-queue-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-queue-{}", std::process::id()));
         let server = Server {
             assets: root.join("assets"),
             status: root.join("status.json"),
@@ -1762,7 +1764,7 @@ pub(crate) mod tests {
         // read off the workers, so the page is answered.
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
-        let root = std::env::temp_dir().join(format!("neko-unread-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-unread-{}", std::process::id()));
         let server = Arc::new(Server {
             assets: root.join("assets"),
             status: root.join("status.json"),
@@ -1809,7 +1811,7 @@ pub(crate) mod tests {
     fn slow_connections_do_not_keep_a_request_waiting() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
-        let root = std::env::temp_dir().join(format!("neko-slow-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-slow-{}", std::process::id()));
         let server = Arc::new(Server {
             assets: root.join("assets"),
             status: root.join("status.json"),
@@ -1873,7 +1875,7 @@ pub(crate) mod tests {
     /// Requests against a real server on a free port, with a temporary snapshot.
     #[test]
     fn the_server_answers_with_pages_readings_and_coded_errors() {
-        let root = std::env::temp_dir().join(format!("neko-serve-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-serve-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("assets")).unwrap();
         for file in asset_files() {
@@ -2049,7 +2051,8 @@ pub(crate) mod tests {
     /// the server's own browser; Tailscale's header from any other program names nobody.
     #[test]
     fn a_theme_is_kept_for_the_person_tailscale_names_and_for_the_server_itself() {
-        let root = std::env::temp_dir().join(format!("neko-prefs-http-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-prefs-http-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("prefs")).unwrap();
         let table = root.join("tcp");
@@ -2117,7 +2120,7 @@ pub(crate) mod tests {
     /// itself, never as a device on the tailnet; Tailscale (root) is a device.
     #[test]
     fn a_local_program_posing_as_tailscale_is_counted_as_itself() {
-        let root = std::env::temp_dir().join(format!("neko-program-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-program-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let socket = root.join("control.sock");
@@ -2312,7 +2315,7 @@ pub(crate) mod tests {
 
     #[test]
     fn control_requests_are_checked_and_forwarded() {
-        let root = std::env::temp_dir().join(format!("neko-control-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-control-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let socket = root.join("control.sock");
@@ -2504,7 +2507,8 @@ Sec-Fetch-Dest: document
     /// reset connection that the page would show as "Can't reach the server".
     #[test]
     fn an_oversized_body_sent_whole_still_gets_its_refusal() {
-        let root = std::env::temp_dir().join(format!("neko-oversized-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-oversized-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let port = test_server(root.clone(), &root, root.join("control.sock"), None);
@@ -2533,17 +2537,7 @@ Sec-Fetch-Dest: document
             // The client acknowledges what it gets a little later, as one over Wi-Fi or
             // Tailscale does: the answer's body then waits in the server to be sent (its
             // head is not acknowledged yet), and a reset at the close would throw it away.
-            let off: libc::c_int = 0;
-            // SAFETY: a live socket, and an int option of the size given.
-            unsafe {
-                libc::setsockopt(
-                    s.as_raw_fd(),
-                    libc::IPPROTO_TCP,
-                    libc::TCP_QUICKACK,
-                    (&off as *const libc::c_int).cast(),
-                    std::mem::size_of::<libc::c_int>() as libc::socklen_t,
-                );
-            }
+            crate::testkit::slow_acks(&s);
             let _ = write!(
                 s,
                 "POST /api/control/ask HTTP/1.1\r\nHost: {local}\r\nOrigin: http://{local}\r\nSec-Fetch-Site: same-origin\r\nContent-Type: application/json\r\n{length}\r\n\r\n{body}"
@@ -2562,7 +2556,7 @@ Sec-Fetch-Dest: document
     }
     #[test]
     fn the_snapshot_is_checked_to_be_the_collectors() {
-        let root = std::env::temp_dir().join(format!("neko-snapshot-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-snapshot-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let server = Server {

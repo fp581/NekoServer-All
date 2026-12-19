@@ -473,7 +473,7 @@ mod tests {
     /// file that unpacks to gigabytes cannot take all of it.
     #[test]
     fn an_inventory_that_unpacks_too_far_is_not_read() {
-        let dir = std::env::temp_dir().join(format!("neko-inv-bomb-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir().join(format!("neko-inv-bomb-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let file = dir.join("list.json.gz");
@@ -501,7 +501,8 @@ mod tests {
     fn a_note_linked_elsewhere_is_never_followed() {
         // A USB drive someone else prepared could link a note to /dev/zero (root reads
         // without end) or to a file outside the drive.
-        let root = std::env::temp_dir().join(format!("neko-note-link-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-note-link-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let target = root.join("photo.jpg");
@@ -524,7 +525,8 @@ mod tests {
     }
     #[test]
     fn a_name_with_spaces_at_its_ends_keeps_its_current_copy() {
-        let root = std::env::temp_dir().join(format!("neko-note-space-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-note-space-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         for name in [" song.mp3", "song.mp3 "] {
@@ -563,7 +565,7 @@ mod tests {
     #[test]
     fn a_new_inventory_sorts_last_even_after_the_clock_was_set_back() {
         let folder =
-            std::env::temp_dir().join(format!("neko-inventory-names-{}", std::process::id()));
+            crate::testkit::temp_dir().join(format!("neko-inventory-names-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder).unwrap();
         let name = |now: &str| {
@@ -590,7 +592,8 @@ mod tests {
     /// archive's 345 MB (about 3 GB at a million photos).
     #[test]
     fn a_big_list_of_files_is_written_and_compared_without_trees_of_it() {
-        let root = std::env::temp_dir().join(format!("neko-inventory-big-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-inventory-big-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("upload")).unwrap();
         let mut ledger = Ledger::open(&root).unwrap();
@@ -634,8 +637,8 @@ mod tests {
     }
     #[test]
     fn a_run_whose_list_could_not_be_written_is_noted_as_having_none() {
-        let root =
-            std::env::temp_dir().join(format!("neko-inventory-last-run-{}", std::process::id()));
+        let root = crate::testkit::temp_dir()
+            .join(format!("neko-inventory-last-run-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("a")).unwrap();
         fs::write(root.join("a/old.txt"), b"old").unwrap();

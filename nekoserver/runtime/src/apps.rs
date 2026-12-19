@@ -698,17 +698,20 @@ impl Host {
         let mut sent = 0;
         for pid in self.members(path) {
             // SAFETY: pidfd_open takes a pid and flags and returns a new descriptor or -1.
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
             let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) };
             if fd < 0 {
                 continue;
             }
             // SAFETY: the descriptor was just returned to us and is owned from here on.
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
             let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
             if self.own_desktop(pid).map(|d| d.path).as_deref() != Some(path) {
                 continue;
             }
             use std::os::fd::AsRawFd;
             // SAFETY: a valid pidfd, a signal number, no siginfo, no flags.
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
             let ok = unsafe {
                 libc::syscall(
                     libc::SYS_pidfd_send_signal,
@@ -806,7 +809,7 @@ mod tests {
     /// "Permission denied (os error 13)".
     #[test]
     fn docker_that_cant_be_run_is_said_in_plain_words() {
-        let dir = std::env::temp_dir().join(format!("neko-no-docker-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir().join(format!("neko-no-docker-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let unusable = dir.join("docker");
         std::fs::write(&unusable, "").unwrap(); // there, but not a program
@@ -839,7 +842,8 @@ mod tests {
     }
     #[test]
     fn a_cut_off_restart_waits_for_backups_and_updates() {
-        let dir = std::env::temp_dir().join(format!("neko-restarts-wait-{}", std::process::id()));
+        let dir =
+            crate::testkit::temp_dir().join(format!("neko-restarts-wait-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let started = std::sync::Mutex::new(0);
@@ -868,7 +872,7 @@ mod tests {
     }
     #[test]
     fn a_restart_cut_off_part_way_is_finished_at_the_next_start() {
-        let dir = std::env::temp_dir().join(format!("neko-restarts-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir().join(format!("neko-restarts-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let record = restart_record(&dir, "immich");
@@ -918,7 +922,7 @@ mod tests {
         let cfg = json!({"media": {"services": ["jellyfin", "sonarr"]}, "photos": {"deploy_immich": true}, "nextcloud": {"enabled": false}});
         assert_eq!(installed(&cfg), ["jellyfin", "immich", "sonarr"]);
         let actions = Arc::new(Actions::default());
-        let root = std::env::temp_dir().join(format!("neko-apps-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-apps-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         let config = root.join("config.json");
         fs::write(&config, cfg.to_string()).unwrap();
@@ -946,7 +950,8 @@ mod tests {
 
     #[test]
     fn an_unfinished_job_blocks_restarts_and_says_which() {
-        let root = std::env::temp_dir().join(format!("neko-apps-journal-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-apps-journal-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         let files = [
             "m.json", "a.json", "h.json", "i.json", "u.json", "g.json", "d.json",
@@ -993,7 +998,7 @@ mod tests {
     /// The table of `waits_for`, walked: each kind of change against each job's journal.
     #[test]
     fn each_change_waits_for_the_jobs_its_row_names() {
-        let journal = std::env::temp_dir().join(format!("neko-table-{}", std::process::id()));
+        let journal = crate::testkit::temp_dir().join(format!("neko-table-{}", std::process::id()));
         let none = Path::new("/nonexistent/neko-tests/journal.json");
         let media = Change::Settings;
         let mirror = |committed: bool| json!({"job": "mirror_add", "committed": committed});
@@ -1080,7 +1085,8 @@ mod tests {
 
     #[test]
     fn an_app_backup_that_left_apps_stopped_is_resumed_by_a_button() {
-        let journal = std::env::temp_dir().join(format!("neko-app-left-{}", std::process::id()));
+        let journal =
+            crate::testkit::temp_dir().join(format!("neko-app-left-{}", std::process::id()));
         fs::write(&journal, r#"{"containers": [{"service": "jellyfin"}]}"#).unwrap();
         let none = Path::new("/nonexistent/neko-tests/journal.json");
         let mut journals = [none; 7];
@@ -1211,7 +1217,7 @@ mod tests {
     impl Desk {
         fn new(name: &str, unit: &str) -> Self {
             let root =
-                std::env::temp_dir().join(format!("neko-desk-{name}-{}", std::process::id()));
+                crate::testkit::temp_dir().join(format!("neko-desk-{name}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&root);
             let path = format!("/user.slice/user-1000.slice/user@1000.service/app.slice/{unit}");
             fs::create_dir_all(root.join("cgroup").join(path.trim_start_matches('/'))).unwrap();

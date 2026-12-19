@@ -484,7 +484,7 @@ mod tests {
     /// only inside the timed test write (a link there fails it).
     #[test]
     fn listing_the_drives_never_looks_at_a_drive_folder() {
-        let root = std::env::temp_dir().join(format!("neko-nas-list-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-nas-list-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("real")).unwrap();
         // A link stands for a folder that can't be looked at: a look at it is refused.
@@ -547,7 +547,7 @@ mod tests {
     }
     #[test]
     fn a_hold_is_read_from_the_checks_record() {
-        let dir = std::env::temp_dir().join(format!("neko-held-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir().join(format!("neko-held-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let state = dir.join("state.json");
         assert!(!held_in(&state)); // never ran
@@ -589,7 +589,8 @@ mod tests {
     }
     #[test]
     fn a_test_write_leaves_nothing_and_refuses_a_link() {
-        let root = std::env::temp_dir().join(format!("neko-nas-probe-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-nas-probe-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         write_test(&root).unwrap();

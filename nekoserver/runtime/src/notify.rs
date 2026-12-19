@@ -999,8 +999,8 @@ mod tests {
     /// tell the person to run setup again.
     #[test]
     fn an_alert_server_not_reached_is_told_from_one_that_refuses() {
-        let runtime =
-            std::env::temp_dir().join(format!("neko-notify-unreached-{}", std::process::id()));
+        let runtime = crate::testkit::temp_dir()
+            .join(format!("neko-notify-unreached-{}", std::process::id()));
         common::directory(&runtime, 0o700).unwrap();
         let cfg = json!({"endpoint": "https://127.0.0.1:48001/neko-test", "token": ""});
         let sent = send(&cfg, &runtime, "test", 3);
@@ -1015,7 +1015,7 @@ mod tests {
     #[test]
     fn a_test_message_keeps_the_number_of_alerts_still_waiting() {
         let runtime =
-            std::env::temp_dir().join(format!("neko-notify-waiting-{}", std::process::id()));
+            crate::testkit::temp_dir().join(format!("neko-notify-waiting-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&runtime);
         std::fs::create_dir_all(&runtime).unwrap();
         assert_eq!(still_waiting(&runtime), 0, "no record yet");
@@ -1078,7 +1078,8 @@ mod tests {
     /// run failing with "Invalid JSON".
     #[test]
     fn a_damaged_alert_state_is_set_aside_with_its_date_and_alerts_start_fresh() {
-        let dir = std::env::temp_dir().join(format!("neko-notify-state-{}", std::process::id()));
+        let dir =
+            crate::testkit::temp_dir().join(format!("neko-notify-state-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("state.json");

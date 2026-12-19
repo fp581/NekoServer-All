@@ -526,7 +526,8 @@ mod tests {
         asked: Mutex<Vec<String>>,
     }
     fn storage(name: &str) -> (Storage, Arc<Systemd>, PathBuf) {
-        let root = std::env::temp_dir().join(format!("neko-storage-{name}-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-storage-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("state")).unwrap();
         let systemd = Arc::new(Systemd {
@@ -739,7 +740,7 @@ mod tests {
     /// away and why (nothing mounted there, another filesystem there, or there).
     #[test]
     fn a_stuck_job_names_the_drives_it_needs_and_the_one_that_is_away() {
-        let root = std::env::temp_dir().join(format!("neko-stuck-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-stuck-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let by_uuid = root.join("by-uuid");
         fs::create_dir_all(&by_uuid).unwrap();

@@ -290,6 +290,7 @@ def library_folder(target, uid, gid, log=print, root=0):
     elif not target.is_symlink() and docker_made(target, root):
         os.chown(target, uid, gid, follow_symlinks=False)
         # Group write and setgid added (as setup makes these folders); the rest kept as Docker made it.
+        # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions - group write and setgid on a library folder handed to the apps' group, as setup makes them
         os.chmod(target, S_IMODE(target.lstat().st_mode) | S_IRWXG | S_ISGID)
         log(f'{target} was made by Docker, closed to the apps: it is the apps\' now')
 

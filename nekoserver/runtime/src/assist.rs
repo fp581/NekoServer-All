@@ -1789,7 +1789,8 @@ mod tests {
 
     #[test]
     fn an_apps_env_gives_up_its_secrets_and_keeps_the_rest() {
-        let root = std::env::temp_dir().join(format!("neko-assist-env-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-assist-env-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("compose/immich")).unwrap();
         std::fs::write(
@@ -1882,7 +1883,8 @@ mod tests {
     /// away from the model; a file not there adds nothing.
     #[test]
     fn the_alert_and_heartbeat_addresses_are_read_from_their_own_files() {
-        let root = std::env::temp_dir().join(format!("neko-assist-private-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-assist-private-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let alerts = root.join("notifications.json");
@@ -1927,7 +1929,8 @@ mod tests {
 
     #[test]
     fn known_secrets_come_from_the_logins_the_env_files_and_the_settings() {
-        let root = std::env::temp_dir().join(format!("neko-assist-known-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-assist-known-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("secrets/accounts")).unwrap();
         std::fs::create_dir_all(root.join("compose/immich")).unwrap();
@@ -2348,7 +2351,8 @@ mod tests {
     #[test]
     fn approve_installs_only_the_version_the_card_showed() {
         let (cfg, status) = installed();
-        let data = std::env::temp_dir().join(format!("neko-assist-update-{}", std::process::id()));
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-assist-update-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         let waiting = |versions: &[(&str, &str)]| {
             let list: Vec<Value> = versions
@@ -2388,7 +2392,8 @@ mod tests {
 
     #[test]
     fn a_backup_is_refused_while_another_job_runs_or_a_lock_is_held() {
-        let lock = std::env::temp_dir().join(format!("neko-assist-lock-{}", std::process::id()));
+        let lock =
+            crate::testkit::temp_dir().join(format!("neko-assist-lock-{}", std::process::id()));
         std::fs::write(&lock, "").unwrap();
         assert_eq!(job_blocked(&lock, &|_| false), None);
         let busy = job_blocked(&lock, &|unit| unit == "nekoserver-photo-backup.service");
@@ -2871,7 +2876,8 @@ mod tests {
 
     #[test]
     fn the_threads_are_its_processor_share() {
-        let data = std::env::temp_dir().join(format!("neko-assist-threads-{}", std::process::id()));
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-assist-threads-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         std::fs::create_dir_all(data.join("reports")).unwrap();
         assert_eq!(threads(&data), 1); // no report: one, never all of them
@@ -3195,7 +3201,8 @@ mod tests {
 
     #[test]
     fn a_model_not_downloaded_says_so_and_never_downloading_for_ever() {
-        let data = std::env::temp_dir().join(format!("neko-assist-models-{}", std::process::id()));
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-assist-models-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         let store = data.join(STORE);
         std::fs::create_dir_all(store.join("blobs")).unwrap();

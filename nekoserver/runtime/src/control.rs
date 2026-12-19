@@ -1301,6 +1301,7 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
 /// The release's restore tool, which setup puts beside this program (modules/dashboard.py)
 /// and enrolment writes onto every backup card.
 fn restore_tool() -> PathBuf {
+    // nosemgrep: rust.lang.security.current-exe.current-exe - Linux's /proc/self/exe, this root-owned program's own path; only its folder is used
     std::env::current_exe()
         .ok()
         .and_then(|p| {
@@ -2356,6 +2357,7 @@ fn serve_socket(service: Arc<Service>) -> Result<()> {
     let _ = fs::remove_file(path);
     let listener = UnixListener::bind(path)?;
     // SAFETY: getgrnam reads the group database; the name is a NUL-terminated constant.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let gid = unsafe {
         let g = libc::getgrnam(GROUP.as_ptr() as *const libc::c_char);
         if g.is_null() {
@@ -2480,6 +2482,7 @@ pub fn run(a: &Args) -> Result<()> {
         return set_pin(&config);
     }
     // SAFETY: installing a handler that only stores to an atomic flag.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     unsafe {
         libc::signal(
             libc::SIGTERM,
@@ -2630,7 +2633,7 @@ mod tests {
     fn an_upgrade_is_refused_while_a_drive_is_unplugged() {
         // Without this, the page would say "Upgrading" and the service would never start.
         let by_uuid =
-            std::env::temp_dir().join(format!("neko-upgrade-drives-{}", std::process::id()));
+            crate::testkit::temp_dir().join(format!("neko-upgrade-drives-{}", std::process::id()));
         fs::create_dir_all(&by_uuid).unwrap();
         fs::write(by_uuid.join("ssd-1"), "").unwrap();
         let cfg =
@@ -2756,7 +2759,8 @@ mod tests {
     fn the_tmdb_key_waits_in_its_own_folder_and_a_missing_one_is_said_plainly() {
         // The key waits in a folder of its own: the secrets folder itself is one this service
         // may not write to, and a save there fails with "Is it connected?".
-        let data = std::env::temp_dir().join(format!("neko-streaming-key-{}", std::process::id()));
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-streaming-key-{}", std::process::id()));
         let _ = fs::remove_dir_all(&data);
         fs::create_dir_all(data.join("secrets")).unwrap();
         let key = "0123456789abcdef0123456789abcdef";
@@ -2800,7 +2804,8 @@ mod tests {
     /// password typed into it must be taken out first.
     #[test]
     fn the_question_goes_back_to_the_page_with_its_secrets_removed() {
-        let data = std::env::temp_dir().join(format!("neko-ask-question-{}", std::process::id()));
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-ask-question-{}", std::process::id()));
         let _ = fs::remove_dir_all(&data);
         fs::create_dir_all(data.join("secrets/accounts")).unwrap();
         // Planted values, put together here so nothing in this file is shaped like one.
@@ -2848,7 +2853,8 @@ mod tests {
     /// their secrets taken out.
     #[test]
     fn a_follow_up_question_comes_with_the_one_before_and_its_answer() {
-        let data = std::env::temp_dir().join(format!("neko-ask-follow-{}", std::process::id()));
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-ask-follow-{}", std::process::id()));
         let spoken = ["Blue", "-Horse-", "77"].concat();
         let earlier = json!({"question": format!("Why did the backup fail? my password is {spoken}"),
             "answer": "The Host and user snapshot failed: the HDD is full."});
@@ -2901,7 +2907,7 @@ mod tests {
     /// late (run here, not read from the source): the model is told both.
     #[test]
     fn the_model_is_told_how_old_the_readings_are_and_that_a_log_is_late() {
-        let data = std::env::temp_dir().join(format!("neko-ask-old-{}", std::process::id()));
+        let data = crate::testkit::temp_dir().join(format!("neko-ask-old-{}", std::process::id()));
         let status = json!({"generated_at": common::now() - 7200.0, "alerts": [
             {"id": "backup:music", "title": "Music library backup failed", "detail": "It stopped", "level": "warning"}]});
         // No time left for the log: its command is not started, and that is said.
@@ -3131,7 +3137,7 @@ mod tests {
     #[test]
     fn no_app_is_changed_while_a_drives_job_holds_the_lock() {
         use std::os::unix::io::AsRawFd;
-        let lock = std::env::temp_dir().join(format!("neko-op-lock-{}", std::process::id()));
+        let lock = crate::testkit::temp_dir().join(format!("neko-op-lock-{}", std::process::id()));
         fs::write(&lock, "").unwrap();
         let holder = fs::File::open(&lock).unwrap();
         // SAFETY: flock on a descriptor this test owns, as the Python job takes it.
@@ -3185,7 +3191,7 @@ mod tests {
     #[test]
     fn no_nest_job_starts_while_a_drives_job_waits_to_be_finished() {
         let journal =
-            std::env::temp_dir().join(format!("neko-nest-journal-{}", std::process::id()));
+            crate::testkit::temp_dir().join(format!("neko-nest-journal-{}", std::process::id()));
         let none = Path::new("/nonexistent/neko-tests/journal.json");
         let journals = [none, none, none, none, none, none, journal.as_path()];
         assert!(nest_waits("nest_restore", &journals).is_none());
@@ -3220,7 +3226,7 @@ mod tests {
     #[test]
     fn the_tmdb_key_and_sources_wait_for_an_app_update_not_a_backup() {
         let journal =
-            std::env::temp_dir().join(format!("neko-change-journal-{}", std::process::id()));
+            crate::testkit::temp_dir().join(format!("neko-change-journal-{}", std::process::id()));
         fs::write(&journal, "{}").unwrap();
         let none = Path::new("/nonexistent/neko-tests/journal.json");
         let waits = |at: usize| {
@@ -4225,7 +4231,8 @@ mod tests {
     /// upgrade, a Drives job) would give every device fresh tries and the shared 50 again.
     #[test]
     fn wrong_pins_and_a_lockout_last_over_a_restart_of_the_service() {
-        let folder = std::env::temp_dir().join(format!("neko-strikes-{}", std::process::id()));
+        let folder =
+            crate::testkit::temp_dir().join(format!("neko-strikes-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         let file = folder.join("unlocks.json");
         let phone = json!({"source": "phone@example.com"});
@@ -4263,7 +4270,8 @@ mod tests {
     /// not ask for the PIN a second time in the middle of adding a drive.
     #[test]
     fn an_unlock_lasts_over_a_restart_of_the_service_and_not_over_a_new_pin() {
-        let folder = std::env::temp_dir().join(format!("neko-unlocks-{}", std::process::id()));
+        let folder =
+            crate::testkit::temp_dir().join(format!("neko-unlocks-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         let file = folder.join("unlocks.json");
         let phone = json!({"source": "phone@example.com"});
@@ -4655,7 +4663,7 @@ mod tests {
     }
     #[test]
     fn an_unreadable_journal_is_reported_not_taken_for_absent() {
-        let root = std::env::temp_dir().join(format!("neko-journal-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-journal-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         assert!(matches!(
@@ -4679,7 +4687,8 @@ mod tests {
     }
     #[test]
     fn saved_fan_settings_are_loaded_at_start() {
-        let root = std::env::temp_dir().join(format!("neko-fan-settings-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-fan-settings-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         assert!(load_settings(&root).is_empty());

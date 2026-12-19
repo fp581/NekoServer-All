@@ -33,7 +33,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml - only for the media app's own config.xml on this server; Python's expat loads no external entities and limits entity expansion
 from pathlib import Path
 
 import jellyfin_requests
@@ -89,7 +89,7 @@ def prowlarr_key(root):
     """Prowlarr's API key, from its own settings file; None when there is none yet."""
     path = safe_path(Path(root) / 'appdata' / 'prowlarr' / 'config.xml')
     try:
-        return ET.parse(path).findtext('ApiKey') or None  # nosec B314  # the media app's own config.xml on this server; Python's expat loads no external entities and limits entity expansion
+        return ET.parse(path).findtext('ApiKey') or None  # nosec B314  # nosemgrep: python.lang.security.use-defused-xml-parse.use-defused-xml-parse - the media app's own config.xml on this server; Python's expat loads no external entities and limits entity expansion
     except (OSError, ET.ParseError):
         return None
 

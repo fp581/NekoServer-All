@@ -3978,6 +3978,7 @@ pub fn make_room(root: &Path, needed: u128, short: &dyn Fn(u128) -> String) -> R
             // Btrfs gives freed space back only once its transaction is written.
             if let Ok(dir) = fs::File::open(root) {
                 // SAFETY: syncfs only takes a descriptor, and `dir` stays open for the whole call.
+                // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
                 unsafe { libc::syncfs(std::os::fd::AsRawFd::as_raw_fd(&dir)) };
             }
             common::free_bytes(root)
@@ -4690,6 +4691,7 @@ pub(crate) fn database_of(
         .stderr(Stdio::piped());
         // SAFETY: the closure runs in the child between fork and exec and only calls setsid and
         // reads errno, both async-signal-safe; it takes no lock and allocates nothing.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
         unsafe {
             cmd.pre_exec(|| {
                 if libc::setsid() < 0 {
@@ -4710,6 +4712,7 @@ pub(crate) fn database_of(
                 // SAFETY: kill takes no pointers. -pid is the process group this child made with
                 // setsid; a child's pid is above 1, so it is never 0 or -1 (which would reach other
                 // processes).
+                // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
                 unsafe {
                     libc::kill(-pid, libc::SIGKILL);
                 }
@@ -4720,6 +4723,7 @@ pub(crate) fn database_of(
         };
         // SAFETY: kill takes no pointers. -pid is the process group this child made with setsid; a
         // child's pid is above 1, so it is never 0 or -1 (which would reach other processes).
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
         unsafe {
             libc::kill(-pid, libc::SIGKILL);
         }
@@ -6327,7 +6331,8 @@ mod tests {
         // When findmnt times out, the kernel's table gives the source without its subvolume:
         // a drive on /@data must still be accepted, and one on another subvolume, where the
         // settings name none, refused.
-        let root = std::env::temp_dir().join(format!("neko-subvolume-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-subvolume-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let device = root.join("sdb1");
         let by_uuid = root.join("by-uuid");
@@ -6695,7 +6700,7 @@ mod tests {
     }
     #[test]
     fn a_nextcloud_only_run_never_needs_the_immich_database() {
-        let data = std::env::temp_dir().join(format!("neko-wants-db-{}", std::process::id()));
+        let data = crate::testkit::temp_dir().join(format!("neko-wants-db-{}", std::process::id()));
         fs::create_dir_all(data.join("compose/immich")).unwrap();
         // Immich switched off keeps its Compose file: no photos selected, no database.
         fs::write(data.join("compose/immich/compose.yaml"), "services: {}\n").unwrap();
@@ -6786,7 +6791,8 @@ mod tests {
     }
     #[test]
     fn a_cut_off_backup_says_why() {
-        let dir = std::env::temp_dir().join(format!("neko-interrupted-{}", std::process::id()));
+        let dir =
+            crate::testkit::temp_dir().join(format!("neko-interrupted-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let report = dir.join("applications.json");
         fs::write(
@@ -6899,7 +6905,8 @@ mod tests {
         assert_eq!(right.unwrap(), "one-1");
     }
     fn scratch(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("neko-backup-{name}-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-backup-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         root
@@ -7722,12 +7729,7 @@ mod tests {
         let root = scratch("archive-formats");
         let (library, hdd) = (root.join("library"), root.join("hdd"));
         let old = |path: &Path| {
-            let past = libc::timespec {
-                tv_sec: 1_000_000_000,
-                tv_nsec: 0,
-            };
-            let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
-            unsafe { libc::utimensat(libc::AT_FDCWD, c.as_ptr(), [past, past].as_ptr(), 0) };
+            crate::testkit::set_times(path, 1_000_000_000);
         };
         let names = [
             "normal.jpg",
@@ -7772,12 +7774,7 @@ mod tests {
         let root = scratch("archive-ledger");
         let (library, hdd) = (root.join("library"), root.join("hdd"));
         let old = |path: &Path| {
-            let past = libc::timespec {
-                tv_sec: 1_000_000_000,
-                tv_nsec: 0,
-            };
-            let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
-            unsafe { libc::utimensat(libc::AT_FDCWD, c.as_ptr(), [past, past].as_ptr(), 0) };
+            crate::testkit::set_times(path, 1_000_000_000);
         };
         write(&library.join("upload/u/a.jpg"), b"photo a");
         write(&library.join("upload/u/b.jpg"), b"photo b");
@@ -7818,15 +7815,10 @@ mod tests {
         );
         // Written in the past, so the archive takes the files at once (it waits for files
         // changed in the last minute); each edit a little later than the one before.
-        let written = |name: &str, body: &[u8], when: i64| {
+        let written = |name: &str, body: &[u8], when: u64| {
             let path = library.join("upload/u").join(name);
             write(&path, body);
-            let past = libc::timespec {
-                tv_sec: when,
-                tv_nsec: 0,
-            };
-            let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
-            unsafe { libc::utimensat(libc::AT_FDCWD, c.as_ptr(), [past, past].as_ptr(), 0) };
+            crate::testkit::set_times(&path, when);
         };
         written("a.jpg", b"photo a", 1_000_000_000);
         written("note.txt", b"A", 1_000_000_000);
@@ -7885,12 +7877,7 @@ mod tests {
         write(&library.join("upload/u/a.jpg"), b"photo a");
         write(&library.join("upload/u/b.jpg"), b"photo b");
         for f in ["upload/u/a.jpg", "upload/u/b.jpg"] {
-            let past = libc::timespec {
-                tv_sec: 1_000_000_000,
-                tv_nsec: 0,
-            };
-            let c = std::ffi::CString::new(library.join(f).as_os_str().as_encoded_bytes()).unwrap();
-            unsafe { libc::utimensat(libc::AT_FDCWD, c.as_ptr(), [past, past].as_ptr(), 0) };
+            crate::testkit::set_times(&library.join(f), 1_000_000_000);
         }
         archive(&library, &hdd, true, 60, Check::Quick).unwrap();
         copy_tree(&hdd, &usb, true, Check::Quick).unwrap();
@@ -11534,7 +11521,10 @@ mod tests {
         let ro = no_writes_said("d3", Path::new("/mnt/nekoserver-drives/d3"), false, true).unwrap();
         assert!(ro.starts_with("The drive d3 (/mnt/nekoserver-drives/d3) takes no new files"));
         assert_eq!(no_writes_said("media_hdd", hdd, false, false), None);
-        assert_eq!(no_writes("media_hdd", &std::env::temp_dir(), false), None);
+        assert_eq!(
+            no_writes("media_hdd", &crate::testkit::temp_dir(), false),
+            None
+        );
         // The SSD before a job writes its report; the HDD after, so its reason is in the
         // report; and in the drive check every job, setup and Docker's start guard make
         // (that one only for a drive shut down: the recovery menu must still reach a
@@ -11607,7 +11597,8 @@ mod split_tests {
     /// it aside (kept), a dry run leaves it exactly where it is.
     #[test]
     fn an_unreadable_usb_list_is_moved_aside_only_by_a_real_run() {
-        let dest = std::env::temp_dir().join(format!("neko-usb-ledger-{}", std::process::id()));
+        let dest =
+            crate::testkit::temp_dir().join(format!("neko-usb-ledger-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dest);
         fs::create_dir_all(&dest).unwrap();
         fs::write(dest.join(LEDGER), b"not a checksum list").unwrap();

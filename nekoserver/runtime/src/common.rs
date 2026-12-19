@@ -118,7 +118,8 @@ mod unit_folder_tests {
     use super::*;
     #[test]
     fn systemds_link_to_a_private_folder_is_followed_and_no_other() {
-        let top = std::env::temp_dir().join(format!("neko-unit-folder-{}", std::process::id()));
+        let top =
+            crate::testkit::temp_dir().join(format!("neko-unit-folder-{}", std::process::id()));
         fs::create_dir_all(top.join("private/alerts")).unwrap();
         fs::create_dir_all(top.join("plain")).unwrap();
         std::os::unix::fs::symlink("private/alerts", top.join("alerts")).unwrap();
@@ -169,7 +170,8 @@ mod private_settings_tests {
     use std::os::unix::fs::PermissionsExt;
     #[test]
     fn a_service_reads_systemds_copy_and_others_may_not_read_it() {
-        let dir = std::env::temp_dir().join(format!("neko-credential-{}", std::process::id()));
+        let dir =
+            crate::testkit::temp_dir().join(format!("neko-credential-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let copy = dir.join("config");
         fs::write(&copy, b"{}").unwrap();
@@ -325,6 +327,7 @@ pub fn root() -> bool {
 pub fn euid() -> u32 {
     // SAFETY: geteuid takes no arguments, cannot fail and only reads this process's own
     // credentials (POSIX: "always successful").
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     unsafe { libc::geteuid() }
 }
 pub fn require_root() -> Result<()> {
@@ -926,10 +929,12 @@ pub fn room(path: &Path) -> Result<(u64, u64)> {
     let c = CString::new(path.as_os_str().as_bytes()).map_err(|_| Error::new("Invalid path"))?;
     let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
     // SAFETY: a NUL-terminated path and a buffer statvfs fills on success.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     if unsafe { libc::statvfs(c.as_ptr(), stat.as_mut_ptr()) } != 0 {
         return Err(std::io::Error::last_os_error().into());
     }
     // SAFETY: statvfs returned 0, so it filled the buffer.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let stat = unsafe { stat.assume_init() };
     let unit = stat.f_frsize.max(1);
     Ok((
@@ -969,10 +974,12 @@ fn open_read_no_links(path: &Path) -> Result<File> {
     let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
         .map_err(|_| Error::new("Invalid path"))?;
     // SAFETY: open_how is plain data; zeroed is its documented starting value.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let mut how: libc::open_how = unsafe { std::mem::zeroed() };
     how.flags = flags as u64;
     how.resolve = libc::RESOLVE_NO_SYMLINKS;
     // SAFETY: a NUL-terminated path, a valid open_how and its size, as openat2 takes them.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let fd = unsafe {
         libc::syscall(
             libc::SYS_openat2,
@@ -984,6 +991,7 @@ fn open_read_no_links(path: &Path) -> Result<File> {
     };
     if fd >= 0 {
         // SAFETY: openat2 returned a new descriptor that nothing else owns.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
         return Ok(unsafe { File::from_raw_fd(fd as i32) });
     }
     let err = std::io::Error::last_os_error();
@@ -1061,6 +1069,7 @@ pub fn digest_landed(path: &Path) -> Result<String> {
     let f = file(path)?;
     f.sync_data()?;
     // SAFETY: a valid open descriptor; the call only advises the kernel.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let rc = unsafe { libc::posix_fadvise(f.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
     if rc != 0 {
         return Err(std::io::Error::from_raw_os_error(rc).into());
@@ -1090,6 +1099,7 @@ pub fn rename_noreplace(from: &Path, to: &Path) -> Result<()> {
     let a = CString::new(from.as_os_str().as_bytes()).map_err(|_| Error::new("Invalid path"))?;
     let b = CString::new(to.as_os_str().as_bytes()).map_err(|_| Error::new("Invalid path"))?;
     // SAFETY: both paths are NUL-terminated C strings that outlive the call.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let moved = unsafe {
         libc::syscall(
             libc::SYS_renameat2,
@@ -1693,6 +1703,7 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
         .env("TZ", "UTC");
     // SAFETY: the closure runs in the child between fork and exec and only calls setsid and reads
     // errno, both async-signal-safe; it takes no lock and allocates nothing.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     unsafe {
         cmd.pre_exec(|| {
             if libc::setsid() < 0 {
@@ -1755,6 +1766,7 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
             // SAFETY: kill takes no pointers. -pid is the process group this child made with
             // setsid; a child's pid is above 1, so it is never 0 or -1 (which would reach other
             // processes).
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
             unsafe {
                 libc::kill(-pid, libc::SIGKILL);
             }
@@ -1773,6 +1785,7 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
     };
     // SAFETY: kill takes no pointers. -pid is the process group this child made with setsid; a
     // child's pid is above 1, so it is never 0 or -1 (which would reach other processes).
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     unsafe {
         libc::kill(-pid, libc::SIGKILL);
     }
@@ -1799,6 +1812,7 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
 fn stop_patiently(child: &mut std::process::Child, pid: i32) {
     // SAFETY: kill takes no pointers, and `pid` is this child, not yet waited for, so the number
     // still names it.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     unsafe {
         libc::kill(pid, libc::SIGINT);
     }
@@ -1808,6 +1822,7 @@ fn stop_patiently(child: &mut std::process::Child, pid: i32) {
         if !terminated && asked.elapsed() >= Duration::from_secs(STOP_GRACE) && !runs(pid, "dpkg") {
             // SAFETY: kill takes no pointers, and `pid` is this child, not yet waited for, so the
             // number still names it.
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
             unsafe {
                 libc::kill(pid, libc::SIGTERM);
             }
@@ -2080,7 +2095,7 @@ mod room_tests {
     /// folder gives its drive's figures, a missing or impossible path an error.
     #[test]
     fn room_reads_the_drive_and_refuses_a_bad_path() {
-        let here = std::env::temp_dir();
+        let here = crate::testkit::temp_dir();
         let (total, free) = room(&here).unwrap();
         assert!(total > 0 && free <= total, "{total} {free}");
         // Other programs write meanwhile: the second look need not match to the byte.
@@ -2199,7 +2214,7 @@ mod media_answer_tests {
             None
         );
         assert!(super::installed_base(&placed_cfg, "seerr").is_err());
-        let here = std::env::temp_dir();
+        let here = crate::testkit::temp_dir();
         assert!(super::same_folder(&here, &here.join(".")));
         assert!(!super::same_folder(&here, std::path::Path::new("/proc")));
         assert!(!super::same_folder(
@@ -2270,7 +2285,7 @@ mod media_answer_tests {
     #[test]
     fn one_filesystem_is_told_by_its_device() {
         use std::{fs, path::Path};
-        let root = std::env::temp_dir().join(format!("neko-same-fs-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-same-fs-{}", std::process::id()));
         fs::create_dir_all(root.join("apps")).unwrap();
         fs::create_dir_all(root.join("media")).unwrap();
         assert!(super::same_filesystem(
@@ -2434,7 +2449,7 @@ mod lock_tests {
     #[test]
     fn a_link_anywhere_in_the_path_is_never_followed_when_reading() {
         use std::io::Read;
-        let root = std::env::temp_dir().join(format!("neko-no-links-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-no-links-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("real/inner")).unwrap();
         fs::write(root.join("real/inner/secret"), b"outside").unwrap();
@@ -2621,7 +2636,8 @@ mod lock_tests {
         fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
     }
     fn scratch(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("neko-common-{name}-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-common-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         private(&root);
         root
@@ -3078,7 +3094,7 @@ sys.stdin.read()",
     }
     #[test]
     fn scheduled_jobs_wait_for_the_lock_then_proceed() {
-        let path = std::env::temp_dir().join(format!("neko-lock-{}", std::process::id()));
+        let path = crate::testkit::temp_dir().join(format!("neko-lock-{}", std::process::id()));
         let held = lock(&path).unwrap();
         // Busy: the plain lock fails at once; the waiting lock gives up after its budget.
         assert!(lock(&path).is_err());
@@ -3311,7 +3327,8 @@ sys.stdin.read()",
     /// waited for.
     #[test]
     fn a_lock_that_cannot_be_made_is_not_waited_for() {
-        let root = std::env::temp_dir().join(format!("neko-lock-made-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-lock-made-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("file"), b"").unwrap();

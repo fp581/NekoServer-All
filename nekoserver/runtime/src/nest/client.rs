@@ -1318,7 +1318,8 @@ mod tests {
 
     #[test]
     fn the_restored_folders_are_backed_up_from_then_on() {
-        let root = std::env::temp_dir().join(format!("neko-nest-restored-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-nest-restored-{}", std::process::id()));
         let place =
             Place::from_settings(&json!({"data_mount": root.display().to_string()})).unwrap();
         std::fs::create_dir_all(place.client()).unwrap();
@@ -1339,7 +1340,8 @@ mod tests {
     /// A place under a new folder of the temporary folder, paired with a nest, with no
     /// restic to run.
     fn paired_place(name: &str) -> (PathBuf, Place, Invite) {
-        let root = std::env::temp_dir().join(format!("neko-nest-{name}-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-nest-{name}-{}", std::process::id()));
         let place = Place::from_settings(&json!({"data_mount": root.display().to_string(),
             "restic": root.join("no-restic").display().to_string()}))
         .unwrap();
@@ -1910,7 +1912,8 @@ mod tests {
 
     #[test]
     fn a_restore_cut_off_never_holds_the_backups_up() {
-        let root = std::env::temp_dir().join(format!("neko-nest-restore-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-nest-restore-{}", std::process::id()));
         let place =
             Place::from_settings(&json!({"data_mount": root.display().to_string()})).unwrap();
         std::fs::create_dir_all(place.client()).unwrap();
@@ -1962,7 +1965,8 @@ mod tests {
 
     #[test]
     fn a_restore_from_one_nest_holds_the_backups_to_every_nest() {
-        let root = std::env::temp_dir().join(format!("neko-nest-restores-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-nest-restores-{}", std::process::id()));
         let place =
             Place::from_settings(&json!({"data_mount": root.display().to_string()})).unwrap();
         let second = place.for_nest("n2");
@@ -2093,7 +2097,8 @@ mod tests {
 
     #[test]
     fn a_backup_out_of_tries_is_said_as_failed_at_once() {
-        let root = std::env::temp_dir().join(format!("neko-nest-gave-up-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-nest-gave-up-{}", std::process::id()));
         let place =
             Place::from_settings(&json!({"data_mount": root.display().to_string()})).unwrap();
         std::fs::create_dir_all(place.client()).unwrap();
@@ -2191,7 +2196,7 @@ mod tests {
 
     #[test]
     fn restores_never_go_over_files() {
-        let dir = std::env::temp_dir().join(format!("nest-restore-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir().join(format!("nest-restore-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         assert!(restore_target("relative/folder").is_err());
         assert!(restore_target("/etc/restored").is_err());

@@ -331,7 +331,8 @@ mod tests {
         }
     }
     fn scratch(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("neko-ncn-{name}-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-ncn-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::DirBuilder::new()
             .recursive(true)

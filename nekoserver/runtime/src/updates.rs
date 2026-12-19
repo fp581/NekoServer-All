@@ -606,7 +606,8 @@ fn newer(tag: &str, current: &str) -> bool {
 mod tests {
     use super::*;
     fn scratch(name: &str) -> PathBuf {
-        let p = std::env::temp_dir().join(format!("neko-updates-{name}-{}", std::process::id()));
+        let p =
+            crate::testkit::temp_dir().join(format!("neko-updates-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(&p).unwrap();
         p
@@ -1092,7 +1093,7 @@ mod tests {
 
     #[test]
     fn the_channel_chosen_on_the_dashboard_wins_and_a_beta_found_goes_when_it_is_left() {
-        let data = std::env::temp_dir().join(format!("neko-channel-{}", std::process::id()));
+        let data = crate::testkit::temp_dir().join(format!("neko-channel-{}", std::process::id()));
         let stable = json!({"maintenance": {"nekoserver_channel": "stable"}});
         assert_eq!(server_channel(&stable, &data), "stable");
         choose_channel(&data, "beta", 1.0).unwrap();

@@ -1627,7 +1627,7 @@ mod tests {
     }
     #[test]
     fn a_refresh_of_the_lists_at_work_is_waited_for() {
-        let lock = std::env::temp_dir().join(format!("nk-lists-lock-{}", std::process::id()));
+        let lock = crate::testkit::temp_dir().join(format!("nk-lists-lock-{}", std::process::id()));
         std::fs::write(&lock, "").unwrap();
         let free = std::time::Instant::now();
         wait_for_lock(&lock, std::time::Duration::from_secs(5));
@@ -1709,7 +1709,7 @@ mod tests {
                 && DPKG_REPAIR.ends_with(&["--configure", "-a"])
         );
         // A dpkg that was cut off is found by the files it left behind.
-        let dir = std::env::temp_dir().join(format!("nk-pacman-lock-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir().join(format!("nk-pacman-lock-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let absent = dir.join("absent");
         assert!(!dpkg_interrupted(&dir, &absent));
@@ -2000,7 +2000,8 @@ mod tests {
     #[test]
     fn the_restart_waits_for_a_family_nest_restore() {
         // The home's own restore holds only its own lock and may run for many hours.
-        let root = std::env::temp_dir().join(format!("nk-nest-restore-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("nk-nest-restore-{}", std::process::id()));
         let settings = json!({"data_mount": root.display().to_string()});
         let place = crate::nest::Place::from_settings(&settings).unwrap();
         std::fs::create_dir_all(place.client()).unwrap();

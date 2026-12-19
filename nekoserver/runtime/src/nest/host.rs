@@ -177,6 +177,7 @@ fn reserve(path: &Path, bytes: u64) -> Result<()> {
     }
     let length = libc::off_t::try_from(bytes).map_err(|_| Error::new("Slot too large"))?;
     // SAFETY: an open file of ours, and a length that fits off_t.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     match unsafe { libc::posix_fallocate(file.as_raw_fd(), 0, length) } {
         0 => Ok(()),
         code => Err(std::io::Error::from_raw_os_error(code).into()),
@@ -192,9 +193,11 @@ pub fn copy_on_write(image: &Path) -> bool {
     };
     let fd = file.as_raw_fd();
     // SAFETY: statfs is plain data (integers only), for which all zeros is a valid value.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let mut filesystem: libc::statfs = unsafe { std::mem::zeroed() };
     let mut flags: libc::c_long = 0;
     // SAFETY: an open file of ours, and buffers of the types the calls fill.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     unsafe {
         libc::fstatfs(fd, &mut filesystem) == 0
             && filesystem.f_type as u32 == libc::BTRFS_SUPER_MAGIC as u32
@@ -338,6 +341,7 @@ pub fn grow(place: &Place, id: &str, quota_gb: u64) -> Result<String> {
     let length = libc::off_t::try_from(quota_gb * 1_000_000_000)
         .map_err(|_| Error::new("Slot too large"))?;
     // SAFETY: an open file of ours, and a length that fits off_t.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     match unsafe { libc::posix_fallocate(file.as_raw_fd(), 0, length) } {
         0 => {}
         code => return Err(std::io::Error::from_raw_os_error(code).into()),
@@ -1107,7 +1111,8 @@ mod tests {
     fn a_slot_image_on_btrfs_is_not_copy_on_write() {
         // Shown where the temporary folder is on Btrfs (as on CachyOS); elsewhere the image
         // is only made, as before.
-        let image = std::env::temp_dir().join(format!("neko-nocow-{}.img", std::process::id()));
+        let image =
+            crate::testkit::temp_dir().join(format!("neko-nocow-{}.img", std::process::id()));
         reserve(&image, 1_000_000).unwrap();
         let btrfs = common::findmnt("FSTYPE", "--target", &image, 30).unwrap();
         let (_, flags) = common::probe(&["lsattr", &image.display().to_string()], 30);
@@ -1127,7 +1132,8 @@ mod tests {
 
     #[test]
     fn a_grow_cut_off_after_the_image_grew_asks_only_for_the_room_still_needed() {
-        let image = std::env::temp_dir().join(format!("neko-grow-{}.img", std::process::id()));
+        let image =
+            crate::testkit::temp_dir().join(format!("neko-grow-{}.img", std::process::id()));
         fs::File::create(&image)
             .unwrap()
             .set_len(1_100_000_000)
@@ -1310,7 +1316,7 @@ mod tests {
 
     #[test]
     fn fresh_locks_mean_a_backup_is_at_work() {
-        let dir = std::env::temp_dir().join(format!("nest-locks-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir().join(format!("nest-locks-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         assert!(!backup_at_work(&dir));
         fs::create_dir_all(dir.join("locks")).unwrap();
@@ -1322,7 +1328,7 @@ mod tests {
 
     #[test]
     fn the_last_backup_is_the_newest_snapshot_file_and_three_days_make_it_late() {
-        let dir = std::env::temp_dir().join(format!("neko-nest-last-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir().join(format!("neko-nest-last-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         assert_eq!(last_backup(&dir), None); // no repository yet
         fs::create_dir_all(dir.join("snapshots")).unwrap();

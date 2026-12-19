@@ -25,6 +25,7 @@ def credential(user, password):
         raise RuntimeError('A listener password is required')
     salt = secrets.token_hex(16)
     # Token+salt MD5 is required by the Subsonic protocol, not a password-storage scheme.
+    # nosemgrep: python.lang.security.audit.md5-used-as-password.md5-used-as-password - the Subsonic protocol requires this token; it is not password storage
     token = hashlib.md5((password + salt).encode(), usedforsecurity=False).hexdigest()
     return {'format': FORMAT, 'user': user, 'salt': salt, 'token': token}
 

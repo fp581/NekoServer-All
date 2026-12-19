@@ -625,6 +625,7 @@ impl Live {
             .map(|(at, _, _)| now.duration_since(*at).as_secs_f64())
             .filter(|s| *s > 0.0);
         // SAFETY: sysconf only reads system constants.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
         let (hz, page) = unsafe {
             (
                 libc::sysconf(libc::_SC_CLK_TCK).max(1) as f64,
@@ -923,7 +924,7 @@ mod tests {
     use super::*;
     #[test]
     fn a_file_that_is_not_utf8_is_still_read() {
-        let dir = std::env::temp_dir().join(format!("neko-live-utf8-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir().join(format!("neko-live-utf8-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("comm"), b"\xffhidden\n").unwrap();
         assert_eq!(read(&dir.join("comm")), "\u{fffd}hidden");
@@ -934,7 +935,7 @@ mod tests {
     impl Tree {
         fn new(name: &str) -> Self {
             let root =
-                std::env::temp_dir().join(format!("neko-live-{name}-{}", std::process::id()));
+                crate::testkit::temp_dir().join(format!("neko-live-{name}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&root);
             fs::create_dir_all(&root).unwrap();
             Tree(root)
@@ -1392,8 +1393,8 @@ mod split_tests {
     use super::*;
 
     fn folder(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("neko-live-split-{name}-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir()
+            .join(format!("neko-live-split-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir

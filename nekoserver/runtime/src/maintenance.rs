@@ -247,14 +247,17 @@ pub(crate) fn night(cfg: &Value) -> bool {
 /// Whether it is still night `ahead` seconds from now.
 pub(crate) fn night_in(cfg: &Value, ahead: libc::time_t) -> bool {
     // SAFETY: with a null pointer, time only returns the clock and writes nothing.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let stamp = unsafe { libc::time(std::ptr::null_mut()) } + ahead;
     let mut value = std::mem::MaybeUninit::<libc::tm>::uninit();
     // SAFETY: `stamp` and `value` live through the call and localtime_r writes only `value`; it
     // reads TZ, which this program never changes.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     if unsafe { libc::localtime_r(&stamp, value.as_mut_ptr()) }.is_null() {
         return false;
     }
     // SAFETY: localtime_r did not fail (checked just above), so it filled `value`.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let hour = unsafe { value.assume_init() }.tm_hour;
     (0..cfg["maintenance"]["night_end_hour"].as_i64().unwrap_or(6)).contains(&(hour as i64))
 }
@@ -3347,6 +3350,7 @@ fn integrations(
     if common::media_services(cfg).is_empty() {
         return Ok(vec![]);
     }
+    // nosemgrep: rust.lang.security.current-exe.current-exe - Linux's /proc/self/exe, this root-owned program itself, run again
     let exe = std::env::current_exe()?;
     let report = Path::new(string(cfg, "data_mount")?).join("reports/media/latest.json");
     let exe = exe.to_string_lossy();
@@ -6653,6 +6657,7 @@ fn past_update_night(day: &str, update_day: &str) -> String {
 /// Tomorrow's date (local time, "YYYY-MM-DD") for a valid "HH:MM", else None.
 fn next_night(time: &str) -> Option<String> {
     // SAFETY: with a null pointer, time only returns the clock and writes nothing.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let now = unsafe { libc::time(std::ptr::null_mut()) };
     next_night_at(time, now, &local_date)
 }
@@ -6662,10 +6667,12 @@ fn local_date(stamp: libc::time_t) -> Option<chrono::NaiveDate> {
     let mut value = std::mem::MaybeUninit::<libc::tm>::uninit();
     // SAFETY: `stamp` and `value` live through the call and localtime_r writes only `value`; it
     // reads TZ, which this program never changes.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     if unsafe { libc::localtime_r(&stamp, value.as_mut_ptr()) }.is_null() {
         return None;
     }
     // SAFETY: localtime_r did not fail (checked just above), so it filled `value`.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let tm = unsafe { value.assume_init() };
     chrono::NaiveDate::from_ymd_opt(tm.tm_year + 1900, (tm.tm_mon + 1) as u32, tm.tm_mday as u32)
 }
@@ -6867,7 +6874,8 @@ pub(crate) mod tests {
     }
     #[test]
     fn each_app_keeps_its_own_two_newest_update_snapshots() {
-        let root = std::env::temp_dir().join(format!("neko-update-runs-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-update-runs-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let media = root.join("hdd");
         update_run(&media, "100-1", "jellyfin", 100.0, true, None);
@@ -7209,7 +7217,7 @@ pub(crate) mod tests {
     /// A new Immich release keeps the graphics device and the rights setup gave Immich.
     #[test]
     fn a_new_release_keeps_the_additions_setup_wrote() {
-        let top = std::env::temp_dir().join(format!("neko-additions-{}", std::process::id()));
+        let top = crate::testkit::temp_dir().join(format!("neko-additions-{}", std::process::id()));
         let (from, to) = (top.join("current"), top.join("new"));
         fs::create_dir_all(&from).unwrap();
         fs::create_dir_all(&to).unwrap();
@@ -7325,7 +7333,8 @@ pub(crate) mod tests {
     }
     #[test]
     fn a_run_cut_off_after_its_commit_is_recorded_and_noted_installed() {
-        let root = std::env::temp_dir().join(format!("neko-committed-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-committed-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let (data, snapshot) = (root.join("ssd"), root.join("hdd/run"));
         fs::create_dir_all(&snapshot).unwrap();
@@ -7390,7 +7399,7 @@ pub(crate) mod tests {
     }
     #[test]
     fn apps_are_pinned_by_image_id_never_by_tag() {
-        let root = std::env::temp_dir().join(format!("neko-pins-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-pins-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("compose/jellyfin")).unwrap();
         fs::create_dir_all(root.join("compose/immich")).unwrap();
@@ -7443,7 +7452,7 @@ pub(crate) mod tests {
     /// too before any new version is looked for, so it is never compared by its tag.
     #[test]
     fn a_service_added_since_the_pin_is_pinned_too() {
-        let root = std::env::temp_dir().join(format!("neko-pins-vpn-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-pins-vpn-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("compose/qbittorrent")).unwrap();
         let id = |c: char| format!("sha256:{}", c.to_string().repeat(64));
@@ -7766,7 +7775,8 @@ pub(crate) mod tests {
     }
     #[test]
     fn failed_updates_do_not_pile_up_and_a_damaged_snapshot_keeps_the_older_ones() {
-        let root = std::env::temp_dir().join(format!("neko-update-fails-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-update-fails-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let (ssd, media) = (root.join("ssd"), root.join("hdd"));
         let failed = |run: &str| ssd.join(format!("appdata/jellyfin.neko-failed-{run}"));
@@ -7808,7 +7818,8 @@ pub(crate) mod tests {
     }
     #[test]
     fn an_update_clears_only_its_own_apps_old_images() {
-        let root = std::env::temp_dir().join(format!("neko-update-images-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-update-images-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let media = root.join("hdd");
         let id = |c: char| format!("sha256:{}", c.to_string().repeat(64));
@@ -7885,7 +7896,7 @@ pub(crate) mod tests {
     fn the_next_night_retry_is_kept_across_a_restart() {
         // A timer file of its own, switched on (enabled): a restart before the next night
         // keeps it.
-        let units = std::env::temp_dir().join(format!("neko-retry-{}", std::process::id()));
+        let units = crate::testkit::temp_dir().join(format!("neko-retry-{}", std::process::id()));
         fs::create_dir_all(&units).unwrap();
         let ran = std::cell::RefCell::new(vec![]);
         let systemctl = |args: &[&str]| {
@@ -7993,7 +8004,8 @@ pub(crate) mod tests {
     }
     use std::os::unix::fs::DirBuilderExt;
     fn scratch(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("neko-prune-{name}-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-prune-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         for drive in ["ssd", "hdd", "usb"] {
             fs::DirBuilder::new()
@@ -9423,7 +9435,7 @@ pub(crate) mod tests {
     #[test]
     fn update_now_that_installs_nothing_is_not_a_success() {
         let root =
-            std::env::temp_dir().join(format!("neko-update-now-none-{}", std::process::id()));
+            crate::testkit::temp_dir().join(format!("neko-update-now-none-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let data = root.join("ssd");
         fs::create_dir_all(data.join("compose/immich")).unwrap();
@@ -9456,7 +9468,8 @@ pub(crate) mod tests {
     }
     #[test]
     fn a_cached_immich_major_needs_its_approval_still_when_installed() {
-        let root = std::env::temp_dir().join(format!("neko-immich-revoke-{}", std::process::id()));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-immich-revoke-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let data = root.join("ssd");
         fs::create_dir_all(data.join("compose/immich")).unwrap();
@@ -9589,7 +9602,7 @@ pub(crate) mod tests {
         ));
         assert!(!reached_major("{\"versionstring\":\"33.0.10\"}", 34));
         assert!(!reached_major("not json", 34));
-        let root = std::env::temp_dir().join(format!("neko-ncstep-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-ncstep-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         fs::write(
             root.join("compose.yaml"),
@@ -10554,7 +10567,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_rollback_puts_back_earlier_images_docker_no_longer_has() {
-        let dir = std::env::temp_dir().join(format!("neko-images-{}", std::process::id()));
+        let dir = crate::testkit::temp_dir().join(format!("neko-images-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let id = |c: char| format!("sha256:{}", c.to_string().repeat(64));
@@ -10655,7 +10668,8 @@ pub(crate) mod tests {
     /// notes): done in part, not a clean pass.
     #[test]
     fn a_monthly_check_cut_off_after_its_commit_keeps_its_notes() {
-        let report = std::env::temp_dir().join(format!("neko-notes-{}.json", std::process::id()));
+        let report =
+            crate::testkit::temp_dir().join(format!("neko-notes-{}.json", std::process::id()));
         let notes = json!(["USB copy not checked: the drive would not mount"]);
         fs::write(&report, r#"{"status":"running"}"#).unwrap();
         assert!(!finish_report(&report, true, Some("committed"), None, false, &notes).unwrap());
@@ -10717,7 +10731,8 @@ pub(crate) mod tests {
         assert!(undone);
         assert_eq!(said.to_string(), "refused");
         // The same check cut off, finished at the next start.
-        let report = std::env::temp_dir().join(format!("neko-unwell-{}.json", std::process::id()));
+        let report =
+            crate::testkit::temp_dir().join(format!("neko-unwell-{}.json", std::process::id()));
         for (unwell, undone) in [(Some("jellyfin was not ready"), false), (None, true)] {
             fs::write(&report, r#"{"status":"running"}"#).unwrap();
             // Closed as a failure once; a report no longer running is left as it is.
@@ -11476,7 +11491,8 @@ mod vpn_compose {
     /// Docker fails to make it ("read-only file system") and qBittorrent never starts.
     #[test]
     fn a_bind_inside_an_empty_stand_in_has_its_folder_made() {
-        let stage = std::env::temp_dir().join(format!("neko-nested-stage-{}", std::process::id()));
+        let stage =
+            crate::testkit::temp_dir().join(format!("neko-nested-stage-{}", std::process::id()));
         let _ = fs::remove_dir_all(&stage);
         let model = json!({"services": {"qbittorrent": {"image": "q", "volumes": [
             {"type": "bind", "source": "/mnt/m/library/downloads", "target": "/data/downloads"},
@@ -11528,7 +11544,8 @@ mod vpn_compose {
         let model = json!({"services": {
             "prowlarr": {"image": "p", "networks": ["neko-media", "byparr"]},
             "byparr": {"image": "b", "networks": ["byparr", "byparr-internet"]}}});
-        let stage = std::env::temp_dir().join(format!("neko-byparr-stage-{}", std::process::id()));
+        let stage =
+            crate::testkit::temp_dir().join(format!("neko-byparr-stage-{}", std::process::id()));
         let clone =
             restored_model(&model, &stage, Path::new("/srv/n"), Path::new("/mnt/m")).unwrap();
         let services = clone["services"].as_object().unwrap();
@@ -11539,7 +11556,8 @@ mod vpn_compose {
     #[test]
     fn the_restore_test_runs_qbittorrent_without_the_vpn() {
         let model = behind_vpn_model();
-        let stage = std::env::temp_dir().join(format!("neko-vpn-stage-{}", std::process::id()));
+        let stage =
+            crate::testkit::temp_dir().join(format!("neko-vpn-stage-{}", std::process::id()));
         let _ = fs::remove_dir_all(&stage);
         let clone =
             restored_model(&model, &stage, Path::new("/srv/n"), Path::new("/mnt/m")).unwrap();
