@@ -13,7 +13,6 @@ use std::{
 pub(crate) static JOURNAL: std::sync::LazyLock<&str> =
     std::sync::LazyLock::new(|| crate::common::journal("host"));
 const LOCK: &str = "/run/nekoserver-host-snapshot.lock";
-const SETUP_AT_WORK: &str = "Postponed: setup is running (sudo bash install.sh, which sets Samba up); this run did not fail and runs again at its next time";
 fn command(args: &[&str]) -> Result<String> {
     let (code, text) = common::command(args, 90)?;
     if code != 0 {
@@ -446,14 +445,7 @@ pub fn run(a: &Args) -> Result<()> {
     let job = backup::recorded(a, "host", backup::open_job(a, 128000))?;
     let selected = sources(&job.cfg, &job.media)?;
     let _lock = common::lock(Path::new(LOCK))?;
-    // Setup lets go of the backups' lock between its steps, and its Samba step restarts
-    // the Samba this snapshot stops and starts again: the snapshot gives way to setup.
-    let coordinated = backup::coordinate(&job.cfgpath, &job.data, &job.media).and_then(|held| {
-        match common::setup_running() {
-            true => Err(Error::new(SETUP_AT_WORK)),
-            false => Ok(held),
-        }
-    });
+    let coordinated = backup::coordinate(&job.cfgpath, &job.data, &job.media);
     let _recovery = backup::recorded(a, "host", coordinated)?;
     // Not held back by an unfinished monthly update: it never rolls these settings
     // back, so they are saved as they are. A Samba that a cut-off run left stopped and
@@ -698,18 +690,6 @@ fn snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// A snapshot never runs beside setup, which may restart Samba between the steps it
-    /// holds the backups' lock for; it is postponed, not failed.
-    #[test]
-    fn the_snapshot_gives_way_to_setup_after_taking_the_lock() {
-        let source = include_str!("host_snapshot.rs");
-        let run = &source[source.find("pub fn run(a: &Args)").unwrap()..];
-        let run = &run[..run.find("\n}\n").unwrap()];
-        let at = |what: &str| run.find(what).unwrap();
-        assert!(at("backup::coordinate(") < at("common::setup_running()"));
-        assert!(at("common::setup_running()") < at("snapshot(&job.cfgpath"));
-        assert!(common::postponed(&Error::new(SETUP_AT_WORK)));
-    }
     #[test]
     fn a_written_snapshot_says_so_in_the_journal() {
         let files = vec![
