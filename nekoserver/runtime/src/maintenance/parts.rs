@@ -143,13 +143,20 @@ pub(super) fn install(server: &dyn Server, part: &Part, old: &str, new: &str) ->
                 .try_for_each(|((p, s), b)| server.check(p, s, b))
         })
     };
+    // A check names the service that failed; the part's own is named by what is said of
+    // the part, so its name is said once.
+    let own = format!("{}: ", part.what);
+    let why = |e: Error| e.to_string().replacen(&own, "", 1);
     let outcome = match now {
-        Err(e) => Outcome::NotTried(format!("its check does not pass as it runs now ({e})")),
+        Err(e) => Outcome::NotTried(format!(
+            "its check does not pass as it runs now ({})",
+            why(e)
+        )),
         Ok(()) => match tried(new) {
             Ok(()) => Outcome::Kept,
             Err(e) => match tried(old) {
-                Ok(()) => Outcome::Undone(e.to_string()),
-                Err(then) => Outcome::Broken(e.to_string(), then.to_string()),
+                Ok(()) => Outcome::Undone(why(e)),
+                Err(then) => Outcome::Broken(why(e), why(then)),
             },
         },
     };
@@ -679,7 +686,7 @@ mod tests {
         fn before(&self, _: &Project, service: &str) -> Result<Value> {
             Ok((self.reading)(service, &self.image.borrow()))
         }
-        fn check(&self, _: &Project, service: &str, before: &Value) -> Result<()> {
+        fn check(&self, project: &Project, service: &str, before: &Value) -> Result<()> {
             let now = (self.reading)(service, &self.image.borrow());
             let verdict = match service {
                 "tailscale" => same_machine(before, &now),
@@ -695,7 +702,7 @@ mod tests {
                         .ok_or_else(|| "the AI assistant stopped answering".to_string())
                 }),
             };
-            verdict.map_err(|e| Error::new(&format!("{service}: {e}")))
+            verdict.map_err(|e| Error::new(&format!("{}: {e}", what(project, service))))
         }
         fn tidy(&self, service: &str) {
             self.log.borrow_mut().push(format!("tidy {service}"));
@@ -778,6 +785,25 @@ mod tests {
             );
             assert_eq!(*fake.image.borrow(), "old");
         }
+    }
+
+    #[test]
+    fn a_failed_check_names_the_service_only_when_it_is_not_the_part() {
+        let fake = Fake::new(&["nekoserver-nest"], reading);
+        assert_eq!(
+            install(&fake, part("rest-server"), "old", "new-flags"),
+            Outcome::Undone("it runs without --append-only".into())
+        );
+        // The nest's backup service fails after Tailscale's update: it is named.
+        let fake = Fake::new(&["nekoserver-nest"], |service, image| match service {
+            "rest-server" => reading(service, image.replace("new", "new-open").as_str()),
+            _ => reading(service, image),
+        });
+        let outcome = install(&fake, part("tailscale"), "old", "new");
+        assert!(
+            matches!(&outcome, Outcome::Undone(why) if why.starts_with("Family Nest's backup service: it answered 404")),
+            "{outcome:?}"
+        );
     }
 
     #[test]

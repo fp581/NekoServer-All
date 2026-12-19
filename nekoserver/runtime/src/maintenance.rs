@@ -6305,8 +6305,25 @@ fn night_outcome(done: &[String], failed: &[String]) -> Result<backup::Outcome> 
         (false, false) => Ok(backup::Outcome {
             partial: Some(json!(failed)),
         }),
-        (true, false) => Err(Error::new(&failed.join("; "))),
+        (true, false) => Err(Error::new(&whole_failures(failed))),
     }
+}
+/// The night's failures as its report keeps them (common::sanitize keeps 300
+/// characters): as many as fit whole, then how many more this run's log has, so none
+/// is cut part-way.
+fn whole_failures(failed: &[String]) -> String {
+    let said = |k: usize| match failed.len() - k {
+        0 => failed.join("; "),
+        more => format!(
+            "{}; and {more} more in this run's log",
+            failed[..k].join("; ")
+        ),
+    };
+    (1..=failed.len())
+        .rev()
+        .map(said)
+        .find(|s| s.chars().count() <= 300)
+        .unwrap_or_else(|| said(1))
 }
 /// A failed monthly check's reason, followed by what its journal's `notes` say it left out
 /// (an app that was down, a USB drive not checked): a failed run's report keeps only its
@@ -7522,6 +7539,26 @@ pub(crate) mod tests {
         );
         assert_eq!(pins["services"]["gluetun"]["image"], json!(id('b')));
         let _ = fs::remove_dir_all(root);
+    }
+    #[test]
+    fn a_night_s_failures_are_kept_whole_in_its_report() {
+        let tailscale = "Tailscale (Family Nest's machines) new build of 2026-11-12: Docker could not start nekoserver-nest on it (what Docker said is in this run's log); undone, it runs its previous image again".to_string();
+        let backup = "Family Nest's backup service 0.15.0: it runs without --private-repos; undone, it runs its previous image again".to_string();
+        let both = format!("{tailscale}; {backup}");
+        let report = |failed: &[String]| {
+            common::sanitize(&night_outcome(&[], failed).unwrap_err().to_string())
+        };
+        assert_eq!(report(&[tailscale.clone(), backup.clone()]), both);
+        let three = [backup.clone(), backup.clone(), tailscale.clone()];
+        assert_eq!(
+            report(&three),
+            format!("{backup}; {backup}; and 1 more in this run's log")
+        );
+        let long = [tailscale.clone(), tailscale.clone(), backup];
+        assert_eq!(
+            report(&long),
+            format!("{tailscale}; and 2 more in this run's log")
+        );
     }
     #[test]
     fn a_monthly_check_that_runs_past_the_night_is_finished_not_repeated() {
@@ -10808,7 +10845,7 @@ pub(crate) mod tests {
     }
     /// The monthly check fails while its apps are started again, and one of them does
     /// not come back healthy: the report must not say "rolled_back" (the page would read
-    /// "the update was undone, your apps work").
+    /// "an update was undone; everything runs as before").
     #[test]
     fn a_monthly_check_that_leaves_an_app_unwell_is_not_undone() {
         let (said, undone) = failed_run(
@@ -10895,7 +10932,7 @@ pub(crate) mod tests {
     }
     /// On an update night app A's update is undone, then app B's fails and
     /// putting B back fails too. The night's report must not say "rolled_back" (the page
-    /// would read "undone, your apps work" while B is broken).
+    /// would read "everything runs as before" while B is broken).
     #[test]
     fn an_app_left_broken_after_an_undone_one_makes_the_night_a_failure() {
         let undone = std::cell::Cell::new(true); // A's update was undone earlier
