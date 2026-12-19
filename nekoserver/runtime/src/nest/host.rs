@@ -1083,7 +1083,13 @@ pub fn tick(place: &Place) -> Result<()> {
     if slots(place).is_empty() {
         return Ok(());
     }
-    let _ = mount_all(place, true);
+    // While a part's update is at work or was cut off, the backup service is started only
+    // by the job that checks it or puts its previous image back.
+    let updating = place
+        .folder
+        .parent()
+        .is_some_and(|data| crate::maintenance::parts::changing(data).exists());
+    let _ = mount_all(place, !updating);
     note_address(place);
     let settings = host_settings(place);
     let state = read(&place.host_file("maintenance.json"));

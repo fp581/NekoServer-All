@@ -156,9 +156,10 @@ pub(super) fn install(server: &dyn Server, part: &Part, old: &str, new: &str) ->
 
 /// While a part's tag may name an image not checked yet (a download, an update), the
 /// image it ran before: a run cut off there (a power cut) is put back to it by the next
-/// check or update night. An update whose way back failed leaves it too, so the next one
-/// tries the way back again.
-fn changing(data: &Path) -> PathBuf {
+/// job that holds the backups' lock (the resume service at boot, a check, an update or
+/// monthly night), and the nest's tick starts nothing meanwhile. An update whose way back
+/// failed leaves it too, so the next one tries the way back again.
+pub(crate) fn changing(data: &Path) -> PathBuf {
     data.join(crate::updates::FOLDER).join("part-update.json")
 }
 fn mark(data: &Path, part: &Part, old: &str) -> Result<()> {
@@ -195,6 +196,11 @@ fn put_back_cut_off(server: &dyn Server, data: &Path) {
         Ok(()) => {}
         Err(e) => println!("An update of a part cut off part-way could not be put back yet ({e}); the next check tries again"),
     }
+}
+
+/// `put_back_cut_off` on this server, for the runs that finish what a cut-off one left.
+pub(super) fn put_back(cfg: &Value, data: &Path) {
+    put_back_cut_off(&Docker { cfg, data }, data);
 }
 
 /// The image ID `image` (a tag) names on this PC.
@@ -252,8 +258,8 @@ pub(super) fn look(
     settle: u64,
     said: &mut Vec<String>,
 ) -> Result<Vec<String>> {
+    put_back(cfg, data);
     let server = Docker { cfg, data };
-    put_back_cut_off(&server, data);
     let mut here = vec![];
     for part in &PARTS {
         if running(&server, part).is_empty() {
@@ -294,7 +300,8 @@ pub(super) fn look(
 }
 
 /// The update night of the parts: each one with a version due (settled, or chosen on the
-/// dashboard) is installed by `install`, after the apps.
+/// dashboard) is installed by `install`, after the apps (and after `resume` put back what
+/// a cut-off run left).
 pub(super) fn update(
     cfg: &Value,
     data: &Path,
@@ -303,7 +310,6 @@ pub(super) fn update(
     failed: &mut Vec<String>,
 ) -> Result<()> {
     let server = Docker { cfg, data };
-    put_back_cut_off(&server, data);
     let (pending, approved) = (
         crate::updates::pending(data),
         crate::updates::approved(data),
