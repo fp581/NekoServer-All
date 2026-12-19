@@ -275,6 +275,10 @@
     "immich-server": ["/data", "/usr/src/app/upload"],
     "database": ["/var/lib/postgresql/data"]
   },
+  "immich_major": {
+    "_about": "The newest Immich major NekoServer is made for. A new install takes the newest release up to it (photos.py resolve_immich_version), and the update check never looks past it (maintenance.rs immich_target). It goes up only with a NekoServer release that supports the next major.",
+    "supported": 3
+  },
   "recovery": {
     "maintenance": {
       "journal": "/etc/nekoserver-backups/maintenance-resume.json",

@@ -905,10 +905,11 @@ class SetupDownloadTests(unittest.TestCase):
             self.assertEqual(request.get_method(), 'HEAD')
             project = request.full_url.split('github.com/')[1].split('/releases')[0]
             landed = mock.MagicMock()
-            landed.__enter__.return_value.geturl.return_value = f'https://github.com/{project}/releases/tag/v32.0.3'
+            tag = 'v3.0.3' if project == 'immich-app/immich' else 'v32.0.3'
+            landed.__enter__.return_value.geturl.return_value = f'https://github.com/{project}/releases/tag/{tag}'
             return landed
 
-        self.assertEqual(photos.resolve_immich_version('auto', opener), 'v32.0.3')
+        self.assertEqual(photos.resolve_immich_version('auto', opener), 'v3.0.3')
         with mock.patch('urllib.request.urlopen', opener):
             self.assertEqual(nextcloud.resolve_image('auto'), 'nextcloud:32-apache')
 

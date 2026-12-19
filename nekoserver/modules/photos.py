@@ -1,6 +1,6 @@
 """Immich upstream Compose deployment and additive photo archive configuration."""
 
-from neko_common import checked_run, compose_image_override, compose_up, fetch, findmnt
+from neko_common import SHARED, checked_run, compose_image_override, compose_up, fetch, findmnt
 import os, re, secrets, stat, subprocess, urllib.request, json, shutil
 from pathlib import Path
 from neko_common import (
@@ -18,6 +18,7 @@ from neko_common import (
 DEPENDENCIES = ['docker', 'account_credentials']  # Immich's login is chosen before it first starts
 DESCRIPTION = 'Configure Immich with upstream Compose and separate append-only photo archive'
 IMMICH_COMPOSE = 'https://github.com/immich-app/immich/releases/download/{version}/docker-compose.yml'
+IMMICH_MAJOR = SHARED['immich_major']['supported']
 ROOT_UID = 0  # setup files must belong to root (tests run as a normal user)
 
 
@@ -34,14 +35,15 @@ def version_ok(value):
     return bool(re.fullmatch(r'v\d+\.\d+\.\d+', value, re.ASCII))
 
 
-def resolve_immich_version(value, opener=urllib.request.urlopen):
-    """Find a release tag once; installed compose/.env remains pinned on reruns."""
-    if value and value != 'auto':
-        if not version_ok(value):
-            raise RuntimeError('Invalid Immich release version')
-        return value
+def major(tag):
+    return int(tag[1:].split('.')[0])
+
+
+def immich_api(path, opener):
+    """GitHub's JSON answer about Immich's releases, or None when the answer is no JSON
+    (a proxy's web page, say, or one cut off)."""
     answer = fetch(
-        'https://api.github.com/repos/immich-app/immich/releases/latest',
+        'https://api.github.com/repos/immich-app/immich/' + path,
         'Finding the current Immich release',
         100000,
         20,
@@ -49,15 +51,45 @@ def resolve_immich_version(value, opener=urllib.request.urlopen):
         {'Accept': 'application/vnd.github+json'},
     )
     try:
-        data = json.loads(answer)
+        return json.loads(answer)
     except ValueError:
-        data = None  # a web page in its place (a proxy's, say), or a cut-off answer
+        return None
+
+
+def resolve_immich_version(value, opener=urllib.request.urlopen, log=print):
+    """The release a new install sets up, found once (the installed compose/.env stays
+    pinned on reruns): the newest one of the newest Immich major NekoServer supports
+    (shared.json "immich_major"), as the update check finds it (maintenance.rs immich_target)."""
+    if value and value != 'auto':
+        if not version_ok(value):
+            raise RuntimeError('Invalid Immich release version')
+        if major(value) > IMMICH_MAJOR:
+            raise RuntimeError(f'NekoServer does not support Immich {major(value)} yet ("immich_version": "{value}")')
+        return value
+    data = immich_api('releases/latest', opener)
     # Never a draft or a pre-release, as the monthly update refuses them (immich_next).
     stable = isinstance(data, dict) and data.get('draft') is not True and data.get('prerelease') is not True
     tag = data.get('tag_name') if stable else None
     if not isinstance(tag, str) or not version_ok(tag):
         raise RuntimeError('GitHub did not answer with a stable Immich release; run setup again later')
-    return tag
+    if major(tag) <= IMMICH_MAJOR:
+        return tag
+    # A newer major is out: the newest release of the supported one, from its tags.
+    refs = immich_api(f'git/matching-refs/tags/v{IMMICH_MAJOR}.', opener)
+    tags = (
+        [r.get('ref', '').removeprefix('refs/tags/') for r in refs if isinstance(r, dict)]
+        if isinstance(refs, list)
+        else []
+    )
+    found = [t for t in tags if version_ok(t) and major(t) == IMMICH_MAJOR]
+    if not found:
+        raise RuntimeError(f'GitHub did not answer with a stable Immich {IMMICH_MAJOR} release; run setup again later')
+    newest = max(found, key=lambda t: tuple(map(int, t[1:].split('.'))))
+    log(
+        f'Immich {tag} is out, but NekoServer supports Immich {IMMICH_MAJOR} so far: this installs {newest}, '
+        f'the newest Immich {IMMICH_MAJOR}. Immich {major(tag)} comes with a NekoServer release that supports it'
+    )
+    return newest
 
 
 def has_files(folder):
@@ -340,7 +372,7 @@ def immich_release(ctx, env, wanted, places):
     (.env is written first and compose.yaml last: its version and database password are
     kept), else the one `wanted` names. `places`: (the upload folder, the database's)."""
     if not env.exists():
-        ver = resolve_immich_version(wanted)
+        ver = resolve_immich_version(wanted, log=ctx.log)
         ctx.log(f'Pinned Immich release: {ver}')
         return ver
     upload, db = places
