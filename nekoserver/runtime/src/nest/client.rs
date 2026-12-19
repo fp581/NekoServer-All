@@ -1051,6 +1051,41 @@ fn restore_into(
     Ok(last)
 }
 
+/// Takes the set-user-ID and set-group-ID bits off each file under `path` and removes its
+/// device files. restic, running as root, gives each file the owner and mode its snapshot
+/// names, and the snapshot comes from the nest, so a program in it must never run as its
+/// owner, nor a device file open a disk. Each folder is opened without following links,
+/// so a link put in place meanwhile never leads the walk anywhere else.
+fn plain_files_only(path: &Path) -> Result<()> {
+    use std::fs::{OpenOptions, Permissions};
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return Ok(());
+    };
+    let kind = meta.file_type();
+    let open = |flags| {
+        OpenOptions::new()
+            .read(true)
+            .custom_flags(flags | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+            .open(path)
+    };
+    if kind.is_block_device() || kind.is_char_device() {
+        std::fs::remove_file(path)?;
+    } else if kind.is_dir() {
+        let folder = open(libc::O_DIRECTORY)?;
+        let inside = PathBuf::from(format!("/proc/self/fd/{}", folder.as_raw_fd()));
+        for entry in std::fs::read_dir(&inside)? {
+            plain_files_only(&inside.join(entry?.file_name()))?;
+        }
+    } else if kind.is_file() && meta.mode() & 0o6000 != 0 {
+        let file = open(0)?;
+        let mode = file.metadata()?.mode();
+        file.set_permissions(Permissions::from_mode(mode & 0o1777))?;
+    }
+    Ok(())
+}
+
 /// restic's --include pattern that matches exactly `path`: restic reads [ ] * ? as a
 /// pattern, so a folder named "Holiday [2024]" would match nothing and the restore would
 /// end well having restored nothing. Each of them, and the backslash, is escaped.
@@ -1153,13 +1188,34 @@ pub fn restore(place: &Place) -> Result<()> {
             paths.into_iter().partition(cut_off);
         let rewrites = !written_again.is_empty();
         let mut bytes = 0;
+        let mut ended = Ok(());
         for (group, overwrite) in [(kept, "never"), (written_again, "if-changed")] {
             if group.is_empty() && !(everything && overwrite == "never") {
                 continue;
             }
-            let last = restore_into(&restic, &invite, &snapshot, &target, &group, overwrite)?;
-            bytes += last["bytes_restored"].as_u64().unwrap_or(0);
+            match restore_into(&restic, &invite, &snapshot, &target, &group, overwrite) {
+                Ok(last) => bytes += last["bytes_restored"].as_u64().unwrap_or(0),
+                Err(e) => {
+                    ended = Err(e);
+                    break;
+                }
+            }
         }
+        // Also after a restore that stopped: the files it wrote stay.
+        let written: Vec<PathBuf> = match request["original"] == true {
+            true => restored
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(PathBuf::from)
+                .collect(),
+            false => vec![target.clone()],
+        };
+        for folder in written {
+            plain_files_only(&folder)?;
+        }
+        ended?;
         Ok(
             json!({"bytes": bytes, "target": place_words, "rewrites": rewrites, "not_here": not_here, "restored": restored, "left_out": left_out}),
         )
@@ -1552,19 +1608,29 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let (root, place, invite) = paired_place("backup-self");
         let restic = format!("echo restic 0.18.0\necho \"$@\" >> {}/args", root.display());
-        for (tool, script) in [("no-restic", restic), ("no-tailscale", format!("echo {}", invite.address))] {
+        for (tool, script) in [
+            ("no-restic", restic),
+            ("no-tailscale", format!("echo {}", invite.address)),
+        ] {
             std::fs::write(root.join(tool), format!("#!/bin/sh\n{script}\n")).unwrap();
-            std::fs::set_permissions(root.join(tool), std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::set_permissions(root.join(tool), std::fs::Permissions::from_mode(0o755))
+                .unwrap();
         }
         let folder = root.join("photos");
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("a.jpg"), "a photo").unwrap();
-        write(&place.client_file("settings.json"), &json!({"time": "02:00", "folders": [folder]})).unwrap();
+        write(
+            &place.client_file("settings.json"),
+            &json!({"time": "02:00", "folders": [folder]}),
+        )
+        .unwrap();
         backup_now(&place).unwrap();
         let status = read(&place.client_file("status.json"));
         assert_eq!(status["state"], "failed");
         assert_eq!(status["message"], AT_THIS_SERVER);
-        assert!(!std::fs::read_to_string(root.join("args")).unwrap().contains("backup"));
+        assert!(!std::fs::read_to_string(root.join("args"))
+            .unwrap()
+            .contains("backup"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1750,6 +1816,37 @@ mod tests {
         assert!(!std::fs::read_to_string(root.join("args"))
             .unwrap()
             .contains("restore ab12"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_restore_never_leaves_a_program_that_runs_as_its_owner() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, place, _) = paired_place("restore-setuid");
+        let into = root.join("restored");
+        // A program outside, reached through a link the backup holds, keeps its mode.
+        let outside = root.join("outside");
+        std::fs::write(&outside, "").unwrap();
+        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o4755)).unwrap();
+        let restic = root.join("no-restic");
+        std::fs::write(
+            &restic,
+            format!(
+                "#!/bin/sh\ncase \"$*\" in *restore*) mkdir -p {into}/home/bin && touch {into}/home/bin/run && chmod 6750 {into}/home/bin/run && ln -s {outside} {into}/home/link; exit 1;; esac\n",
+                into = into.display(),
+                outside = outside.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let request = json!({"snapshot": "ab12", "target": into, "paths": ["/home"]});
+        write(&place.client_file("restore-request.json"), &request).unwrap();
+        // restic stops part-way: the files it wrote are still made plain.
+        restore(&place).unwrap();
+        assert_eq!(read(&place.client_file("restore.json"))["state"], "failed");
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode(&into.join("home/bin/run")), 0o750);
+        assert_eq!(mode(&outside), 0o4755);
         let _ = std::fs::remove_dir_all(&root);
     }
 
