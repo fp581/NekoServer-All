@@ -421,10 +421,11 @@ Recovery Kit**, pair, then **Restore files**.
   its own place, as root, except the system's own folders: setup names every folder of
   each restore point, so choose one whose folders you know.
 - The backup service is published on Tailscale addresses only: the nest's own machine,
-  and this server's own Tailscale address for slots paired before 2.1. The home network
-  has no route to them, but a device there that is set up by hand to route this server's
-  Tailscale address through it can still reach the service's login, where each slot's own
-  login is needed.
+  and this server's own Tailscale address, kept for slots made before the nest had a
+  machine of its own (2.0.0-rc.3) or while it was not signed in (before 2.0.0-rc.12).
+  The home network has no route to them, but a device there that is set up by hand to
+  route this server's Tailscale address through it can still reach the service's login,
+  where each slot's own login is needed.
 - The dashboard PIN decides what is backed up and to which nest: any folder outside the
   system's own may be chosen, folders readable by root only included, and a restore writes
   the files back as root, with the owners and permissions the backup holds. Keep the PIN as

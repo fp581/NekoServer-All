@@ -7,13 +7,14 @@
 # Private repositories: each login reaches its own slot only. The logins (hashes only)
 # are in the auth folder on the app SSD.
 #
-# The nest is its own Tailscale machine (2.1, docs/family-sharing-design.md idea 1): rest-server lives
-# in the network of the `tailscale` container, which joins the owner's Tailscale as
-# "<server>-nest" once the owner signs it in from the dashboard. Sharing that machine with
-# a family member lets them reach the backup service and nothing else of this server, with
-# no access rule. It runs tailscaled itself: the image's start-up script waits only 60
-# seconds for a sign-in, then starts over with a new sign-in link (seen on the VMs). Its
-# state (who it is) stays on the app SSD, so it is the same machine after a restart.
+# The nest is its own Tailscale machine (since 2.0.0-rc.3, docs/family-sharing-design.md
+# idea 1): rest-server lives in the network of the `tailscale` container, which joins the
+# owner's Tailscale as "<server>-nest" once the owner signs it in from the dashboard.
+# Sharing that machine with a family member lets them reach the backup service and
+# nothing else of this server, with no access rule. It runs tailscaled itself: the
+# image's start-up script waits only 60 seconds for a sign-in, then starts over with a new
+# sign-in link (seen on the VMs). Its state (who it is) stays on the app SSD, so it is
+# the same machine after a restart.
 #
 # The port stays on this server's own Tailscale address too, for slots paired before.
 # Docker forwards to it whichever network card a packet arrives on, so a home-network
