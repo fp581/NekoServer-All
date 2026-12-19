@@ -6,18 +6,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 
 ## v2.0.0-rc.12
 
-The last round of bug hunting by reading the code (round 18), and what running the release on real test machines found. The monthly check now passes on servers with Prowlarr and qBittorrent, and it is run for real on every change. No new features.
-
-### Bug hunt fixes, round 19
-
-#### Security review
-- **The server's own wrong PINs have a shared limit too.** All of the server's accounts and programs together may type 50 wrong PINs, then one more every two hours, as phones and tablets together already had; the list of sources the control service keeps stays bounded. Phones and tablets are not held up by it, and choosing a new PIN starts it over.
-- DASHBOARD.md says that a device on the tailnet that keeps typing wrong PINs can keep phones and tablets waiting for as long as it goes on, and that removing it from the tailnet ends it.
-- **Setup refuses a dashboard PIN that is easy to guess** when one is typed (a digit or group repeated, such as 000000 or 121212, or a straight run such as 123456): on the accounts page and in the terminal. A PIN already saved keeps working, and one setup makes for you is 8 random digits as before.
-- DASHBOARD.md says where the dashboard PIN is kept: the control service keeps only its hash, and a PIN from setup's passwords page is also kept in plain text with the app logins (readable by root only), as *Forgot it?* already used.
-- SECURITY.md says that monthly snapshots encrypt the password files once a backup password is chosen, and keep them unencrypted (root only) without one, as MONTHLY-MAINTENANCE.md says.
-- SECURITY.md and FAMILY-NEST.md say what the dashboard PIN gives: its root-run jobs, among them Family Nest backups and restores of any folder outside the system's own, with the owners and permissions the backup holds; and that on the server itself fans and lights change without it.
-- FAMILY-NEST.md says what reaches the nest's backup service: it is published on Tailscale addresses only, but a home-network device routed to this server's Tailscale address by hand reaches its login, where each slot's own login is needed.
+The last round of bug hunting by reading the code (round 18), what running the release on real test machines found, and a security review of the whole project (round 19). The monthly check now passes on servers with Prowlarr and qBittorrent, and it is run for real on every change. No new features.
 
 ### Bug hunt fixes, round 18
 
@@ -60,7 +49,7 @@ The last round of bug hunting by reading the code (round 18), and what running t
 #### Found by the review of round 18's own changes
 - A failed monthly check's reason says what it left out of its snapshot last, after the apps that did not come back: the reason is cut at 300 characters, and those apps matter more.
 
-### Found by running the release on test machines (round 19)
+### Round 19: found on test machines, updates, and a security review
 
 #### Monthly check
 - **The monthly check waits for every part of a media app that was just started** (its page, its libraries and the links to it) before it judges the connections between the apps, so a slow server no longer fails it on a Jellyfin that answers "busy", or answers its page before its libraries, for a while.
@@ -78,11 +67,15 @@ The last round of bug hunting by reading the code (round 18), and what running t
 #### Updates page, system check and their words
 - **The Updates page shows the new version as installed as soon as an app update goes in.**
 - **Tailscale, rest-server and Ollama now follow their makers' releases** (Tailscale's `stable`, rest-server's and Ollama's `latest`) instead of waiting for a NekoServer release: the daily check finds a new image, it waits the settle days, and the update night installs it, checks that each Tailscale machine is still the same signed-in machine, that the family backup service still takes logins and keeps append-only and private repositories, and that Ask Neko's model still answers, and otherwise puts the previous image back. They are listed on the Updates page (MONTHLY-MAINTENANCE.md, "Parts beside the apps").
+- **A new major version of any app waits until you choose it** (its leading number differs from the one the app runs, as the image labels its version): the Updates page says "a new major version: installed only when you choose it". Immich and Nextcloud keep their own major setting.
+- **The download VPN follows gluetun's stable v3 tag** instead of one fixed version, so its fixes come with qBittorrent's weekly update, with its snapshot, checks and undo.
 - The start-up system check waits for the network, and hints at dnf's plugins only when they are really missing.
 - An app update that was undone as designed no longer leaves its service failed; the reason names qBittorrent as the page does, and advises a longer wait only for an app whose container kept running.
 - The system updates' log lists the packages set up (apt and pacman); dnf's skipped packages and a broken package source are worded plainly, with how to switch the source off; the upgrade log is readable by root only.
 
 #### Add apps and documents
+- **Torrentio is added even when it does not answer at the moment setup adds the download sources**, as the other sources are, and Prowlarr tries it again by itself.
+- The real-apps tests say "NOT JUDGED" for the checks that need Torrentio itself when Torrentio does not answer from the test machine, and judge everything as before when it does.
 - When a new app's login could not be verified, Add apps says no app address is added and the ones made before stay as they were.
 - RECOVERY.md and STORAGE.md send a failed mirror drive to the Drives page's button first; FAMILY-NEST.md says what removing a slot or pairing again leaves of a family's backups.
 
@@ -91,14 +84,8 @@ The last round of bug hunting by reading the code (round 18), and what running t
 - A backup that cannot reach the nest says "Connecting to the nest." instead of "Looking at the files to back up.", and FAMILY-NEST.md gives the real time before the warning (about four hours, up to about seven when the nest does not answer at all).
 - A folder brought back from Family Nest can be opened by the people on the server; the files inside keep their own owners.
 - An old error is cleared when a backup passes, the alert for no chosen folders says "Nothing is being backed up to …", and FAMILY-NEST.md says how the first nest is changed and that daily keeps one restore point per day.
-
-#### Security review
-- **The nightly settings backup no longer copies the home certificate authority's private keys or the dashboard PIN's hash** to the media drive, so a drive that leaves the house carries neither. After a lost SSD the server makes a new authority and devices install its certificate again; after Linux is installed again setup asks for a PIN.
-- GATEWAY.md says what installing the server's certificate means: a device that trusts it accepts any website certificate the server's key signs, so the certificate should be removed from each device when the server or its SSD leaves the house.
-- **SECURITY.md says which backups are encrypted** (the password list and the apps' password files, and the app settings on the USB drive) and that the rest, on the HDD, the USB drive and the cards, can be read by anyone holding the drive; STORAGE.md says the USB drive is not encrypted.
-- SECURITY.md says that nothing on the server can be reached from the internet but the optional torrent peer port, and that the apps reach out to the internet.
-- SECURITY.md names the containers that keep Docker's usual rights and the one that gets one more (the download VPN's).
-- STORAGE.md says that a NAS folder shared over NFS is only as safe as the home network.
+- A home that backed up to its nest before and now has no folders chosen gets the "Nothing is being backed up to …" alert at once, not three days later.
+- A second whole-folder restore from the same nest on one day offers a new folder ("… <date> 2") instead of one that is not empty.
 
 #### Found by the review of round 19's own changes
 - **The media check after an update waits only for what the update is held to**: a row that was already waiting for you (Seerr never set up, say), or another app's trouble an app's update is not judged on, no longer makes every update and every monthly check wait the full `health_wait_seconds` (5 minutes by default) for nothing. While it does wait, the log says so.
@@ -107,9 +94,21 @@ The last round of bug hunting by reading the code (round 18), and what running t
 - **Add apps says when the server is already short of memory**: while the "Available RAM is low" alert is up, each Add and Try again says that adding an app now can stall the server and the add fail. On a test machine three apps were added with no warning, and the server stalled for half an hour. (The memory warning of release 2.1 goes further.)
 
 #### Security review
+- **The server's own wrong PINs have a shared limit too.** All of the server's accounts and programs together may type 50 wrong PINs, then one more every two hours, as phones and tablets together already had; the list of sources the control service keeps stays bounded. Phones and tablets are not held up by it, and choosing a new PIN starts it over.
+- DASHBOARD.md says that a device on the tailnet that keeps typing wrong PINs can keep phones and tablets waiting for as long as it goes on, and that removing it from the tailnet ends it.
+- **Setup refuses a dashboard PIN that is easy to guess** when one is typed (a digit or group repeated, such as 000000 or 121212, or a straight run such as 123456): on the accounts page and in the terminal. A PIN already saved keeps working, and one setup makes for you is 8 random digits as before.
+- DASHBOARD.md says where the dashboard PIN is kept: the control service keeps only its hash, and a PIN from setup's passwords page is also kept in plain text with the app logins (readable by root only), as *Forgot it?* already used.
+- SECURITY.md and FAMILY-NEST.md say what the dashboard PIN gives: its root-run jobs, among them Family Nest backups and restores of any folder outside the system's own, with the owners and permissions the backup holds; and that on the server itself fans and lights change without it.
 - **The browser sign-in sends the saved logins only to the Firefox it started**: before anything is sent, the kernel's table of connections must show that Firefox's remote-control port is held by the desktop person's own account.
 - **An app's key is sent only to the app itself**: before NekoServer's own requests to an app on this server carry its key or a login, the kernel's table of connections must show that the port is held by Docker or the app's container, not by a program of another account while the app is stopped.
+- **The nightly settings backup no longer copies the home certificate authority's private keys or the dashboard PIN's hash** to the media drive, so a drive that leaves the house carries neither. After a lost SSD the server makes a new authority and devices install its certificate again; after Linux is installed again setup asks for a PIN.
+- GATEWAY.md says what installing the server's certificate means: a device that trusts it accepts any website certificate the server's key signs, so the certificate should be removed from each device when the server or its SSD leaves the house.
+- **SECURITY.md says which backups are encrypted** (the password list and the apps' password files, and the app settings on the USB drive) and that the rest, on the HDD, the USB drive and the cards, can be read by anyone holding the drive; STORAGE.md says the USB drive is not encrypted.
 - SECURITY.md says which passwords and keys are readable by root only (those NekoServer saves itself), that each media app's own settings belong to the account the apps run as, and that backups keep the passwords unencrypted until a backup key exists.
+- STORAGE.md says that a NAS folder shared over NFS is only as safe as the home network.
+- SECURITY.md says that nothing on the server can be reached from the internet but the optional torrent peer port, and that the apps reach out to the internet.
+- SECURITY.md names the containers that keep Docker's usual rights and the one that gets one more (the download VPN's).
+- FAMILY-NEST.md says what reaches the nest's backup service: it is published on Tailscale addresses only, but a home-network device routed to this server's Tailscale address by hand reaches its login, where each slot's own login is needed.
 - **A Family Nest slot is made only once the nest is signed in to Tailscale,** so every invite names the nest's own machine, which runs only the backup service. FAMILY-NEST.md and the dashboard say what sharing the whole server opens for a slot made before that, and that its access rule limits only under a strict Tailscale policy.
 - FAMILY-NEST.md and the backup card's **What … can see** say plainly that the key in the invite opens the backups, and that the person keeping the nest sees the invite once, when they send it.
 - **A family's slot folder is read-only while its disk image is not mounted** (its media drive late or away), so the backup service can write nothing onto the nest's system disk there, and a slot keeps to its size.
@@ -121,6 +120,7 @@ The last round of bug hunting by reading the code (round 18), and what running t
 - SECURITY.md has a new section, **What updates trust**: the apps' images come from their publishers, and the Jellyfin plugins setup installs are updated by Jellyfin itself from their developers' repositories, without the settle days or a snapshot.
 - The same section says that NekoServer's own releases and the runtime program are not signed yet, so updates trust whoever can publish on the project's GitHub, and how to keep upgrades to yourself.
 - The SQLite inside the runtime is updated (rusqlite 0.41, with SQLite's fix for RUSTSEC-2026-0459), and the oldest Rust that builds the runtime is now 1.89. Setup installs Debian's newer Rust (`rustc-web`) on Debian 13 too, as it already did on Debian 12, and `rustc-1.89` beside the older one on Ubuntu 24.04. Where Debian's older `rustc` (or an older `rustc-web`) is already installed, setup now switches to the newer one by itself instead of stopping, so an update with no one at the screen goes on; it still stops and says what to run when apt would also remove something else.
+- The Rust libraries with published advisories are updated (serde_json, serde, pin-project-lite), and GitHub's checks now run security scans of the code and its libraries on every change.
 
 ## v2.0.0-rc.11
 
