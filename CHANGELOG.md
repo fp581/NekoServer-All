@@ -130,6 +130,9 @@ The last round of bug hunting by reading the code (round 18), what running the r
 - **A new major version that waits for you is said on the dashboard**, as Immich's and Nextcloud's are: until you choose a version for that app, an alert names it, with the version it runs. It waited on the Updates page only, so an app could stay on its old version for good without anyone knowing.
 - While an app is still starting, NekoServer's own requests to it no longer fail with "Another account's program holds the app's port": Docker closes such a connection at once, and that is now said as what it is, "the app may still be starting". The request is still refused, as before.
 
+#### Found when outside releases changed under the tests
+- **A recommended download source that does not answer while setup adds it is really added now**, and setup goes on without asking about it. Prowlarr tests every source it creates switched on and refuses one that fails the test, even when asked to save it anyway, so The Pirate Bay behind Cloudflare (and Torrentio when it was down) was refused and setup asked whether it was saved in Prowlarr. Such a source is now created switched off, which Prowlarr does not test, and then switched on; Prowlarr tries it again at every search.
+
 ## v2.0.0-rc.11
 
 Three more rounds of bug hunting through the code (rounds 15 to 17): about 100 more real problems fixed, each with a test and checked again by a second review, and each round's own changes reviewed for side effects. The rules for what waits while another job is at work or was left unfinished are now one table. Immich, Nextcloud and Navidrome are installed for real on every change, with a backup restored to prove it. No new features.
