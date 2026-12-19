@@ -517,9 +517,20 @@ def created_indexer(entry, name, key):
     made = next((row for row in listed('prowlarr', key, INDEXERS) if already_there([row], entry)), None)
     if made is not None:
         return made  # Prowlarr finished saving it after all
+    # Prowlarr tests a source it creates switched on, and refuses one that fails even
+    # with forceSave; one created switched off is not tested, nor is switching it on
+    # with forceSave (Prowlarr's ProviderControllerBase).
+    made = request('prowlarr', key, INDEXERS, 'POST', {**entry, 'enable': False}, REQUEST_TIME_LIMIT)
+    made = request(
+        'prowlarr',
+        key,
+        f'{INDEXERS}/{made.get("id")}' + FORCE_SAVE,
+        'PUT',
+        {**entry, 'id': made.get('id'), 'enable': True},
+    )
     how = ' through Byparr' if tag is not None else ''
     print(f'{name}: not reached{how} yet ({reason}); added anyway, and Prowlarr tries it again by itself')
-    return request('prowlarr', key, INDEXERS + FORCE_SAVE, 'POST', entry, REQUEST_TIME_LIMIT)
+    return made
 
 
 # ---- Sites behind Cloudflare --------------------------------------------------------------

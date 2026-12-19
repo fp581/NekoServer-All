@@ -2988,30 +2988,18 @@ enum ImmichNext {
 /// it after the new major), which must not be noted as a "manual major upgrade
 /// required" to that older release.
 fn immich_next(current: &str, release: &Value, wanted: &str) -> Result<ImmichNext> {
-    let version = regex::Regex::new(r"^v([0-9]+)\.([0-9]+)\.([0-9]+)$").unwrap();
-    let parts = |c: &regex::Captures<'_>| -> Result<Vec<u64>> {
-        (1..=3)
-            .map(|i| {
-                c[i].parse()
-                    .map_err(|_| Error::new("Invalid version number"))
-            })
-            .collect()
-    };
-    let before = version
-        .captures(current)
-        .ok_or_else(|| Error::new("Invalid installed Immich version"))?;
+    let before =
+        immich_version(current).ok_or_else(|| Error::new("Invalid installed Immich version"))?;
     let tag = string(release, "tag_name")?;
-    let next = version
-        .captures(tag)
-        .ok_or_else(|| Error::new("Invalid stable Immich release"))?;
+    let next = immich_version(tag).ok_or_else(|| Error::new("Invalid stable Immich release"))?;
     if release["prerelease"] == true || release["draft"] == true {
         return Err(Error::new("Unstable Immich release refused"));
     }
-    if parts(&next)? <= parts(&before)? {
+    if next <= before {
         return Ok(ImmichNext::Nothing);
     }
     // A different major is installed only when you approved exactly this release.
-    if before[1] != next[1] && !immich_major_approved(wanted, tag, &next[1]) {
+    if before[0] != next[0] && !immich_major_approved(wanted, tag, &next[0].to_string()) {
         return Ok(ImmichNext::MajorWaits(tag.to_string()));
     }
     Ok(ImmichNext::Install(tag.to_string()))
@@ -3024,13 +3012,15 @@ fn immich_candidate(cfg: &Value, snapshot: &Path, work: &Path) -> Result<Option<
         .lines()
         .find_map(|line| line.strip_prefix("IMMICH_VERSION="))
         .ok_or_else(|| Error::new("Pinned Immich release missing"))?;
-    let release: Value = serde_json::from_str(&release_fetch(
-        "https://api.github.com/repos/immich-app/immich/releases/latest",
-    )?)?;
+    let release = immich_target(&release_fetch)?;
     let wanted = cfg["maintenance"]["immich_major_update"]
         .as_str()
         .unwrap_or("")
         .trim();
+    let supported = immich_supported();
+    if let Some(major) = immich_major(wanted).filter(|m| *m > supported) {
+        println!("Immich {major} (\"immich_major_update\": \"{wanted}\"): NekoServer does not support Immich {major} yet, so Immich stays on its {supported} releases; a NekoServer release that supports it installs it then");
+    }
     let tag = match immich_next(current, &release, wanted)? {
         ImmichNext::Nothing => return Ok(None),
         ImmichNext::MajorWaits(tag) => {
@@ -3093,30 +3083,65 @@ fn immich_candidate(cfg: &Value, snapshot: &Path, work: &Path) -> Result<Option<
     Ok(Some(folder))
 }
 
+/// The newest Immich major NekoServer is made for (shared.json "immich_major").
+fn immich_supported() -> u64 {
+    common::SHARED["immich_major"]["supported"]
+        .as_u64()
+        .unwrap_or(0)
+}
+/// The numbers of a stable Immich release ("v3.4.3" is [3, 4, 3]); None for anything else.
+fn immich_version(tag: &str) -> Option<Vec<u64>> {
+    let parts = regex::Regex::new(r"^v([0-9]+)\.([0-9]+)\.([0-9]+)$")
+        .unwrap()
+        .captures(tag)?;
+    (1..=3).map(|i| parts[i].parse().ok()).collect()
+}
+/// The major of an Immich release ("v3.4.3") or of an approval ("v3").
+fn immich_major(tag: &str) -> Option<u64> {
+    tag.strip_prefix('v')?.split('.').next()?.parse().ok()
+}
+/// The newest Immich release NekoServer supports, as GitHub's API answers it (`ask`
+/// fetches an address): the latest, or when that is a newer major than NekoServer
+/// supports, the newest release of the supported one, from its tags. Setup's new install
+/// finds it the same way (photos.py resolve_immich_version).
+fn immich_target(ask: &dyn Fn(&str) -> Result<String>) -> Result<Value> {
+    const API: &str = "https://api.github.com/repos/immich-app/immich/";
+    let supported = immich_supported();
+    let latest: Value = serde_json::from_str(&ask(&format!("{API}releases/latest"))?)?;
+    let major = latest["tag_name"].as_str().and_then(immich_major);
+    if major.is_none_or(|m| m <= supported) {
+        return Ok(latest);
+    }
+    let refs = ask(&format!("{API}git/matching-refs/tags/v{supported}."))?;
+    serde_json::from_str::<Value>(&refs)?
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| r["ref"].as_str()?.strip_prefix("refs/tags/"))
+        .filter_map(|tag| Some((immich_version(tag)?, tag)))
+        .filter(|(version, _)| version[0] == supported)
+        .max()
+        .map(|(_, tag)| json!({"tag_name": tag}))
+        .ok_or_else(|| Error::new(&format!("GitHub named no Immich {supported} release")))
+}
 /// Whether the Immich release `tag` may be installed over the one the .env text names:
 /// the same major always; another major only while `immich_major_update` approves it.
 fn immich_release_allowed(cfg: &Value, env: &str, tag: &str) -> bool {
-    let major = |t: &str| {
-        t.strip_prefix('v')
-            .and_then(|r| r.split('.').next())
-            .filter(|m| !m.is_empty() && m.bytes().all(|b| b.is_ascii_digit()))
-            .map(str::to_string)
-    };
     let installed = env
         .lines()
         .find_map(|line| line.strip_prefix("IMMICH_VERSION="))
-        .and_then(major);
-    let Some(next) = major(tag) else {
+        .and_then(immich_major);
+    let Some(next) = immich_major(tag) else {
         return false;
     };
-    if installed.as_deref() == Some(next.as_str()) {
+    if installed == Some(next) {
         return true;
     }
     let wanted = cfg["maintenance"]["immich_major_update"]
         .as_str()
         .unwrap_or("")
         .trim();
-    immich_major_approved(wanted, tag, &next)
+    immich_major_approved(wanted, tag, &next.to_string())
 }
 /// You approve a new Immich major by naming it ("v3") or its exact release ("v3.0.1").
 /// Naming the major keeps working when a fix release comes out before the night it runs.
@@ -9515,6 +9540,57 @@ pub(crate) mod tests {
     #[test]
     fn nextcloud_major_notice_waits_for_early_fixes() {
         assert!(immich_major_approved("v3", "v3.0.2", "3"));
+    }
+    /// Immich 4.0.0 came out with a folder NekoServer does not give Immich: the check
+    /// looks no further than the newest release of the major NekoServer supports.
+    #[test]
+    fn a_newer_immich_major_than_supported_is_never_looked_at() {
+        assert_eq!(immich_supported(), 3);
+        let asked = &std::cell::RefCell::new(vec![]);
+        let github = |latest: &'static str| {
+            move |url: &str| -> Result<String> {
+                asked
+                    .borrow_mut()
+                    .push(url.rsplit("immich/").next().unwrap().to_string());
+                Ok(if url.ends_with("releases/latest") {
+                    json!({"tag_name": latest, "draft": false, "prerelease": false}).to_string()
+                } else {
+                    let tags = [
+                        "v3.3.6",
+                        "v3.4.3",
+                        "v3.4.0-rc.3",
+                        "v3.10.0_1-dev",
+                        "v3.4.10",
+                    ];
+                    json!(tags.map(|t| json!({"ref": format!("refs/tags/{t}")}))).to_string()
+                })
+            }
+        };
+        let target = immich_target(&github("v4.0.0")).unwrap();
+        assert_eq!(target["tag_name"], "v3.4.10");
+        assert_eq!(
+            *asked.borrow(),
+            ["releases/latest", "git/matching-refs/tags/v3."]
+        );
+        // An owner who approved Immich 4 is installed the newest 3 still.
+        assert_eq!(
+            immich_next("v3.4.3", &target, "v4").unwrap(),
+            ImmichNext::Install("v3.4.10".into())
+        );
+        asked.borrow_mut().clear();
+        assert_eq!(
+            immich_target(&github("v3.4.3")).unwrap()["tag_name"],
+            "v3.4.3"
+        );
+        assert_eq!(asked.borrow().len(), 1);
+        assert_eq!(
+            (
+                immich_major("v4"),
+                immich_major("v3.4.3"),
+                immich_major("4")
+            ),
+            (Some(4), Some(3), None)
+        );
     }
     /// GitHub's "latest" as the API answers it: an older major's fix published after the
     /// new major. It must not be noted as a "manual major upgrade required" to that older

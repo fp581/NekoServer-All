@@ -65,16 +65,21 @@ class Prowlarr:
             return self.tags[-1]
         if (method, endpoint) == ('GET', '/indexerstatus'):
             return [{'indexerId': i} for i in self.failing]
-        if endpoint in ('/indexer', '/indexer/test') and method == 'POST':
-            if payload['name'] in self.guarded and not self.through_byparr(payload) and not forced:
+        # As Prowlarr does: a source switched on is tested before it is created, forceSave
+        # or not; one created switched off is not, nor one switched on by a forced PUT.
+        tested = payload is not None and payload.get('enable') is not False and not (method == 'PUT' and forced)
+        if tested and endpoint.split('/')[1] == 'indexer' and method in ('POST', 'PUT'):
+            if payload['name'] in self.guarded and not self.through_byparr(payload):
                 raise RuntimeError(BLOCKED)
-            if payload['name'] in self.stubborn and not forced:
+            if payload['name'] in self.stubborn:
                 raise RuntimeError(self.stubborn_reason)
+        if endpoint in ('/indexer', '/indexer/test') and method == 'POST':
             if endpoint == '/indexer':
+                payload = {**payload, 'id': len(self.sources) + 1}
                 self.sources.append(payload)
             return payload
         if method == 'PUT' and endpoint.startswith('/indexer/'):
-            self.sources = [payload if s['id'] == payload['id'] else s for s in self.sources]
+            self.sources = [payload if s.get('id') == payload['id'] else s for s in self.sources]
             return payload
         raise AssertionError((method, endpoint))
 
@@ -101,8 +106,8 @@ class NewSourceTests(unittest.TestCase):
         with mock.patch.object(connect, 'request', prowlarr), quiet():
             made = connect.created_indexer({'name': 'EZTV', 'tags': []}, 'EZTV', 'k')
         self.assertEqual(made['tags'], [7])  # through Byparr, which Prowlarr tries at each search
-        self.assertEqual([s['name'] for s in prowlarr.sources], ['EZTV'])
-        self.assertIn(('POST', '/indexer?forceSave=true'), prowlarr.calls)
+        self.assertEqual([(s['name'], s['enable']) for s in prowlarr.sources], [('EZTV', True)])
+        self.assertIn(('PUT', '/indexer/1?forceSave=true'), prowlarr.calls)
         # The proxy itself is saved without Prowlarr's test (Byparr may still be starting).
         self.assertIn(('POST', '/indexerproxy?forceSave=true'), prowlarr.calls)
 
@@ -112,8 +117,8 @@ class NewSourceTests(unittest.TestCase):
         prowlarr = Prowlarr(stubborn={'The Pirate Bay'})
         with mock.patch.object(connect, 'request', prowlarr), quiet():
             made = connect.created_indexer({'name': 'The Pirate Bay', 'tags': []}, 'The Pirate Bay', 'k')
-        self.assertEqual(made['tags'], [7])
-        self.assertIn(('POST', '/indexer?forceSave=true'), prowlarr.calls)
+        self.assertEqual((made['tags'], made['enable']), ([7], True))
+        self.assertIn(('PUT', '/indexer/1?forceSave=true'), prowlarr.calls)
 
     def test_a_site_already_sent_through_byparr_is_added_without_a_second_try(self):
         prowlarr = Prowlarr(stubborn={'EZTV'})
@@ -121,7 +126,8 @@ class NewSourceTests(unittest.TestCase):
             connect.cloudflare_tag('k')
             made = connect.created_indexer({'name': 'EZTV', 'tags': [7]}, 'EZTV', 'k')
         self.assertEqual(made['tags'], [7])
-        self.assertEqual(len([c for c in prowlarr.calls if c == ('POST', '/indexer')]), 1)
+        # Its one try, then it is created switched off and switched on: no second try.
+        self.assertEqual(len([c for c in prowlarr.calls if c == ('POST', '/indexer')]), 2)
 
     def test_a_site_that_does_not_answer_now_is_added_all_the_same(self):
         # Torrentio down or limiting requests: added, as the sites behind Cloudflare are.
