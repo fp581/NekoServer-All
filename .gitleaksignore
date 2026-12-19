@@ -1,0 +1,62 @@
+# gitleaks findings that were each checked by hand and are not secrets (reviewed 2026-12-19).
+# Each line is one old finding's fingerprint, commit:file:rule:line, and holds no secret.
+# A new key anywhere, or the same text in another commit or line, is still reported.
+
+# made-up value in a test
+b5f2761aedc16c073b2d9de998043f34af3afdac:nekoserver/tests/test_p2p_stream.py:generic-api-key:380
+# made-up value planted in a Rust test module
+306489a9f0811d602ea7e1aeb3222867b687c742:nekoserver/runtime/src/control.rs:generic-api-key:2460
+# made-up value planted in a Rust test module
+358e7512b577bcae719802511157afa01f75c1a3:nekoserver/runtime/src/control.rs:generic-api-key:2386
+# made-up value planted in a Rust test module
+e0fb4db997c6f9f8fe6a01d8dfd7f5a0452a8eff:nekoserver/runtime/src/download_vpn.rs:generic-api-key:485
+# made-up value in a test
+f9441c1f2af16fa6f1e2bcef1c46118ca62b7bde:nekoserver/tests/test_family_library_page.py:generic-api-key:104
+# made-up value in a test
+f9441c1f2af16fa6f1e2bcef1c46118ca62b7bde:nekoserver/tests/test_family_library_page.py:generic-api-key:129
+# matched code text (a PASSWORD variable name), no value
+9b042067708332f96b30b1860e4850b912b1bd99:nekoserver/tests/test_usb_app_settings.py:generic-api-key:145
+# matched code text (a PASSWORD variable name), no value
+9b042067708332f96b30b1860e4850b912b1bd99:nekoserver/tests/test_usb_app_settings.py:generic-api-key:166
+# made-up value planted in a Rust test module
+5d5092e374957cfde88211103e2c798a9e1726ff:nekoserver/runtime/src/control.rs:generic-api-key:1647
+# made-up value planted in a Rust test module
+f4f7467d99f4081c7b814f7979c8208932ca2e5f:nekoserver/runtime/src/assist.rs:generic-api-key:1017
+# made-up value planted in a Rust test module
+f7fe10b2428d6e5afebc0283e973614d0405569b:nekoserver/runtime/src/assist.rs:generic-api-key:1004
+# made-up value in a test
+b636638ea8606f587249b2794a2a2bd3c63b63b7:nekoserver/tests/test_assistant.py:generic-api-key:261
+# made-up value in a test
+b636638ea8606f587249b2794a2a2bd3c63b63b7:nekoserver/tests/test_assistant.py:generic-api-key:268
+# made-up value in a test
+b636638ea8606f587249b2794a2a2bd3c63b63b7:nekoserver/tests/test_assistant.py:generic-api-key:376
+# made-up value planted in a Rust test module
+665846ee08717738b30c4e97a71460abf7b43004:nekoserver/runtime/src/assist.rs:jwt:732
+# made-up value planted in a Rust test module
+665846ee08717738b30c4e97a71460abf7b43004:nekoserver/runtime/src/assist.rs:jwt:745
+# made-up value in a test
+5b7aeb417e6a8d2c32c36869cf93ffc3882a6dc7:nekoserver/tests/test_show_login.py:generic-api-key:20
+# a SHA-256 checksum in an old audit manifest, not a key
+601d43c2bdb6c568cb43e6e6b16a5d691961583f:nekoserver-v0.21.0/audit-evidence/historical-v0.20.0/account-api-provenance.json:generic-api-key:16
+# a SHA-256 checksum in an old audit manifest, not a key
+601d43c2bdb6c568cb43e6e6b16a5d691961583f:nekoserver-v0.21.0/audit-evidence/historical-v0.20.0/account-api-provenance.json:generic-api-key:17
+# a SHA-256 checksum in an old audit manifest, not a key
+601d43c2bdb6c568cb43e6e6b16a5d691961583f:nekoserver-v0.21.0/audit-evidence/historical-v0.20.0/account-api-provenance.json:generic-api-key:21
+# a SHA-256 checksum in an old audit manifest, not a key
+601d43c2bdb6c568cb43e6e6b16a5d691961583f:nekoserver-v0.21.0/audit-evidence/historical-v0.20.0/account-api-provenance.json:generic-api-key:22
+# a SHA-256 checksum in an old audit manifest, not a key
+601d43c2bdb6c568cb43e6e6b16a5d691961583f:nekoserver-v0.21.0/audit-evidence/historical-v0.20.0/account-api-provenance.json:generic-api-key:26
+# a SHA-256 checksum in an old audit manifest, not a key
+601d43c2bdb6c568cb43e6e6b16a5d691961583f:nekoserver-v0.21.0/audit-evidence/historical-v0.20.0/account-api-provenance.json:generic-api-key:27
+# a SHA-256 checksum in an old audit manifest, not a key
+601d43c2bdb6c568cb43e6e6b16a5d691961583f:nekoserver-v0.21.0/audit-evidence/historical-v0.20.0/account-api-provenance.json:generic-api-key:31
+# a SHA-256 checksum in an old audit manifest, not a key
+601d43c2bdb6c568cb43e6e6b16a5d691961583f:nekoserver-v0.21.0/audit-evidence/sha256-manifest.json:generic-api-key:56
+# a SHA-256 checksum in an old audit manifest, not a key
+601d43c2bdb6c568cb43e6e6b16a5d691961583f:nekoserver-v0.21.0/audit-evidence/sha256-manifest.json:generic-api-key:142
+# a SHA-256 checksum in an old audit manifest, not a key
+ecf6974312de10f9265ddac4895000d71ebbc8fb:nekoserver-v0.18.0/audit-evidence/sha256-manifest.json:generic-api-key:150
+# made-up value in a test
+ecf6974312de10f9265ddac4895000d71ebbc8fb:nekoserver-v0.18.0/tests/https_proxy_fixture.py:generic-api-key:59
+# made-up value in a test
+ecf6974312de10f9265ddac4895000d71ebbc8fb:nekoserver-v0.18.0/tests/test_media_monitor.py:generic-api-key:20
