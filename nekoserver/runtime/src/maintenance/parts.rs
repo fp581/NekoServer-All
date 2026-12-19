@@ -21,24 +21,31 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// A part: its service's name in its projects (also its row on the Updates page) and the
-/// maker's tag it follows (the image line of its Compose file).
+/// A part: its service's name in its projects (also its row on the Updates page), the
+/// maker's tag it follows (the image line of its Compose file), and whether its image's
+/// version label is the maker's version. Ollama's names only the Ubuntu it is built on
+/// (24.04), so it is shown by the day it was built, and a new Ubuntu under it is not
+/// taken for a new major version of Ollama that would wait for you.
 pub(super) struct Part {
     pub(super) name: &'static str,
     pub(super) image: &'static str,
+    labelled: bool,
 }
 pub(super) static PARTS: [Part; 3] = [
     Part {
         name: "tailscale",
         image: "tailscale/tailscale:stable",
+        labelled: true,
     },
     Part {
         name: "rest-server",
         image: "restic/rest-server:latest",
+        labelled: true,
     },
     Part {
         name: "ollama",
         image: "ollama/ollama:latest",
+        labelled: false,
     },
 ];
 /// A Compose project setup writes for parts (compose/<folder>/compose.yaml on the SSD),
@@ -270,7 +277,7 @@ pub(super) fn look(
                 continue;
             }
         };
-        let now = super::version_of(part.name, &model(part, &old), None, None);
+        let now = super::image_version(&old, part.labelled);
         crate::updates::note_installed(pending, part.name, &now, common::now());
         if new == old {
             crate::updates::forget(data, pending, part.name)?;
@@ -280,7 +287,7 @@ pub(super) fn look(
         let candidate = model(part, &new);
         let sig = crate::updates::signature(&candidate);
         super::save_candidate(data, part.name, &sig, &candidate, None, None, None)?;
-        let version = super::version_of(part.name, &candidate, None, None);
+        let version = super::image_version(&new, part.labelled);
         super::note_found(data, pending, part.name, (&sig, &version), settle)?;
     }
     Ok(here)
@@ -862,6 +869,35 @@ mod tests {
         assert!(ollama_verdict(false, None, &never).is_err());
         let blank = |_: &str| Ok(" ".to_string());
         assert!(ollama_verdict(true, Some("m"), &blank).is_err());
+    }
+
+    /// Ollama's image is labelled with its Ubuntu's version: it is shown by the day it was
+    /// built, so a new Ubuntu under it is no new major version waiting for you.
+    #[test]
+    fn ollama_is_shown_by_its_build_day_not_its_ubuntus_version() {
+        let image = |ubuntu: &'static str| {
+            move |field: &str| {
+                Some(match field.contains("Labels") {
+                    true => ubuntu.to_string(),
+                    false => "2026-12-10T08:00:00Z".to_string(),
+                })
+            }
+        };
+        let ollama = part("ollama").labelled;
+        let (now, new) = (
+            super::super::shown_version(&image("24.04"), ollama),
+            super::super::shown_version(&image("26.04"), ollama),
+        );
+        assert_eq!(new, "new build of 2026-12-10");
+        let mut pending = json!({});
+        crate::updates::note_installed(&mut pending, "ollama", &now, 0.0);
+        assert!(!crate::updates::major_jump(&pending, "ollama", &new));
+        // rest-server's label is its own version.
+        let labelled = part("rest-server").labelled;
+        assert_eq!(
+            super::super::shown_version(&image("0.15.0"), labelled),
+            "0.15.0"
+        );
     }
 
     /// The tags here are the ones the Compose files start, and the projects the ones setup

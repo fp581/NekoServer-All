@@ -5378,8 +5378,19 @@ fn version_of(app: &str, model: &Value, release: Option<&str>, step: Option<(u64
     let image = model["services"][main_service(app)]["image"]
         .as_str()
         .unwrap_or("");
+    image_version(image, true)
+}
+/// How the image `image` (a tag or an ID) is shown: its version label when that is the
+/// maker's own version (`labelled`), else the day it was built.
+fn image_version(image: &str, labelled: bool) -> String {
     let inspect = |format: &str| docker(&["image", "inspect", "--format", format, image]).ok();
-    let label = inspect("{{index .Config.Labels \"org.opencontainers.image.version\"}}")
+    shown_version(&inspect, labelled)
+}
+/// `image_version` from the image's fields as `inspect` reads them.
+fn shown_version(inspect: &dyn Fn(&str) -> Option<String>, labelled: bool) -> String {
+    let label = labelled
+        .then(|| inspect("{{index .Config.Labels \"org.opencontainers.image.version\"}}"))
+        .flatten()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty() && s != "<no value>");
     label.unwrap_or_else(|| {

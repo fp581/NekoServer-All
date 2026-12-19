@@ -122,6 +122,9 @@ The last round of bug hunting by reading the code (round 18), what running the r
 - The SQLite inside the runtime is updated (rusqlite 0.41, with SQLite's fix for RUSTSEC-2026-0459), and the oldest Rust that builds the runtime is now 1.89. Setup installs Debian's newer Rust (`rustc-web`) on Debian 13 too, as it already did on Debian 12, and `rustc-1.89` beside the older one on Ubuntu 24.04. Where Debian's older `rustc` (or an older `rustc-web`) is already installed, setup now switches to the newer one by itself instead of stopping, so an update with no one at the screen goes on; it still stops and says what to run when apt would also remove something else.
 - The Rust libraries with published advisories are updated (serde_json, serde, pin-project-lite), and GitHub's checks now run security scans of the code and its libraries on every change.
 
+#### Found by the review of the security fixes
+- **Ollama is shown on the Updates page by the day its image was built**: its image's version label names only the Ubuntu it is built on (24.04), so every Ollama looked the same, and a new Ubuntu under it would have been taken for a new major version and waited for you forever.
+
 ## v2.0.0-rc.11
 
 Three more rounds of bug hunting through the code (rounds 15 to 17): about 100 more real problems fixed, each with a test and checked again by a second review, and each round's own changes reviewed for side effects. The rules for what waits while another job is at work or was left unfinished are now one table. Immich, Nextcloud and Navidrome are installed for real on every change, with a backup restored to prove it. No new features.
