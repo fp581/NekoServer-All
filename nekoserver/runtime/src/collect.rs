@@ -608,9 +608,11 @@ fn statvfs_usage(path: &Path) -> Option<(u64, u64, bool)> {
     use std::os::unix::ffi::OsStrExt;
     let s = CString::new(path.as_os_str().as_bytes()).ok()?;
     let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: a NUL-terminated path and a buffer of the type statvfs fills on success.
     if unsafe { libc::statvfs(s.as_ptr(), stat.as_mut_ptr()) } != 0 {
         return None;
     }
+    // SAFETY: statvfs returned 0, so it filled the buffer.
     let stat = unsafe { stat.assume_init() };
     let (total, used) = space(stat.f_blocks, stat.f_bfree, stat.f_bavail, stat.f_frsize)?;
     let mounts = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();

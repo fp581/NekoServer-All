@@ -56,7 +56,7 @@ fn state_owner() -> u32 {
 }
 #[cfg(test)]
 fn state_owner() -> u32 {
-    unsafe { libc::geteuid() }
+    common::euid()
 }
 fn private(path: &Path) -> Result<()> {
     let safe = common::safe(path)?;
@@ -246,11 +246,15 @@ pub(crate) fn night(cfg: &Value) -> bool {
 }
 /// Whether it is still night `ahead` seconds from now.
 pub(crate) fn night_in(cfg: &Value, ahead: libc::time_t) -> bool {
+    // SAFETY: with a null pointer, time only returns the clock and writes nothing.
     let stamp = unsafe { libc::time(std::ptr::null_mut()) } + ahead;
     let mut value = std::mem::MaybeUninit::<libc::tm>::uninit();
+    // SAFETY: `stamp` and `value` live through the call and localtime_r writes only `value`; it
+    // reads TZ, which this program never changes.
     if unsafe { libc::localtime_r(&stamp, value.as_mut_ptr()) }.is_null() {
         return false;
     }
+    // SAFETY: localtime_r did not fail (checked just above), so it filled `value`.
     let hour = unsafe { value.assume_init() }.tm_hour;
     (0..cfg["maintenance"]["night_end_hour"].as_i64().unwrap_or(6)).contains(&(hour as i64))
 }
@@ -6648,6 +6652,7 @@ fn past_update_night(day: &str, update_day: &str) -> String {
 }
 /// Tomorrow's date (local time, "YYYY-MM-DD") for a valid "HH:MM", else None.
 fn next_night(time: &str) -> Option<String> {
+    // SAFETY: with a null pointer, time only returns the clock and writes nothing.
     let now = unsafe { libc::time(std::ptr::null_mut()) };
     next_night_at(time, now, &local_date)
 }
@@ -6655,9 +6660,12 @@ fn next_night(time: &str) -> Option<String> {
 /// runs with, like the monthly timer).
 fn local_date(stamp: libc::time_t) -> Option<chrono::NaiveDate> {
     let mut value = std::mem::MaybeUninit::<libc::tm>::uninit();
+    // SAFETY: `stamp` and `value` live through the call and localtime_r writes only `value`; it
+    // reads TZ, which this program never changes.
     if unsafe { libc::localtime_r(&stamp, value.as_mut_ptr()) }.is_null() {
         return None;
     }
+    // SAFETY: localtime_r did not fail (checked just above), so it filled `value`.
     let tm = unsafe { value.assume_init() };
     chrono::NaiveDate::from_ymd_opt(tm.tm_year + 1900, (tm.tm_mon + 1) as u32, tm.tm_mday as u32)
 }
@@ -11207,7 +11215,7 @@ pub(crate) mod tests {
         assert_eq!(past_update_night("2026-11-04", "Wed"), "2026-11-05");
         assert_eq!(past_update_night("2026-11-04", "Sat"), "2026-11-04");
         // The real clock: the day after today's local date, in the same form.
-        let today = local_date(unsafe { libc::time(std::ptr::null_mut()) }).unwrap();
+        let today = local_date(common::now() as libc::time_t).unwrap();
         assert_eq!(
             next_night("02:30").as_deref(),
             Some(

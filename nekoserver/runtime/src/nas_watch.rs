@@ -390,14 +390,13 @@ fn mount_shared_folder_again(cfg: &Value) {
 /// The lock on this check's record (shared.json nas_watch.lock), waited for.
 fn state_lock() -> Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
-    use std::os::unix::io::AsRawFd;
     let file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(common::shared("nas_watch", "lock"))?;
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
+    if file.lock().is_err() {
         return Err(Error::new("The NAS check's lock could not be taken"));
     }
     Ok(file)

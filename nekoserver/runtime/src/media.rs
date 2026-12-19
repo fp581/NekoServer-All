@@ -156,7 +156,7 @@ fn get(app: &str, endpoint: &str, auth: Option<(&str, &str)>) -> Result<Value> {
 /// the app in its container does not listen yet (it is starting): that end is closing,
 /// so it is refused too, and said as what it nearly always is.
 fn app_end(tables: &[impl AsRef<Path>], stream: &TcpStream) -> Result<()> {
-    let own = unsafe { libc::geteuid() };
+    let own = common::euid();
     match serve::connection_owner(tables, stream) {
         Some(serve::UNTRUSTED) => Err(Error::new(
             "The app's port closed the connection at once (the app may still be starting)",
@@ -1124,7 +1124,7 @@ mod tests {
             app_end(std::slice::from_ref(&table), &stream).map_err(|e| e.to_string())
         };
         assert!(owned_by(0).is_ok(), "Docker's port keeper runs as root");
-        let other = owned_by(unsafe { libc::geteuid() } + 1).unwrap_err();
+        let other = owned_by(common::euid() + 1).unwrap_err();
         assert!(other.contains("Another account's program"), "{other}");
         // Docker's port keeper closing at once while the app starts is refused as well,
         // and not said as another account's program.

@@ -191,6 +191,7 @@ pub fn copy_on_write(image: &Path) -> bool {
         return false;
     };
     let fd = file.as_raw_fd();
+    // SAFETY: statfs is plain data (integers only), for which all zeros is a valid value.
     let mut filesystem: libc::statfs = unsafe { std::mem::zeroed() };
     let mut flags: libc::c_long = 0;
     // SAFETY: an open file of ours, and buffers of the types the calls fill.

@@ -148,7 +148,7 @@ fn private_settings_from(
     if let Some(given) = credential {
         let given = safe(&given)?;
         let m = settings_there(&given, whose)?;
-        let euid = unsafe { libc::geteuid() };
+        let euid = euid();
         // systemd hands it to the service's user (or keeps it root's), never to others.
         if !(m.uid() == euid || m.uid() == 0) || m.mode() & 0o007 != 0 {
             return Err(Error::new(refused));
@@ -319,7 +319,13 @@ pub fn now() -> f64 {
         .as_secs_f64()
 }
 pub fn root() -> bool {
-    unsafe { libc::geteuid() == 0 }
+    euid() == 0
+}
+/// The user this process acts as (its effective user ID).
+pub fn euid() -> u32 {
+    // SAFETY: geteuid takes no arguments, cannot fail and only reads this process's own
+    // credentials (POSIX: "always successful").
+    unsafe { libc::geteuid() }
 }
 pub fn require_root() -> Result<()> {
     if !root() {
@@ -760,7 +766,7 @@ pub fn age_key(micros: u128, pid: u128) -> AgeKey {
 pub fn complete_snapshots(root: &Path) -> Result<Vec<(AgeKey, String)>> {
     use std::os::unix::fs::MetadataExt;
     let pattern = regex::Regex::new(r"^snapshot-([0-9]+)-([0-9]+)$").unwrap();
-    let owner = unsafe { libc::geteuid() };
+    let owner = euid();
     let mut found = vec![];
     if !root.is_dir() {
         return Ok(found);
@@ -842,7 +848,7 @@ pub fn remove_snapshot(root: &Path, name: &str) -> Result<()> {
 pub fn clear_leftovers(root: &Path, partial: bool) -> Result<Vec<String>> {
     use std::os::unix::fs::MetadataExt;
     let pattern = regex::Regex::new(r"^\.snapshot-[0-9]+-[0-9]+\.(partial|deleting)$").unwrap();
-    let owner = unsafe { libc::geteuid() };
+    let owner = euid();
     let mut removed = vec![];
     if !root.is_dir() {
         return Ok(removed);
@@ -1196,7 +1202,7 @@ pub fn lock(path: &Path) -> Result<File> {
             path.display()
         )));
     }
-    if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+    if f.try_lock().is_err() {
         return Err(Error::new(&format!(
             "{LOCK_BUSY}: {} is at work, and only one of these jobs runs at a time. This one did not start; it runs at its next time, or start it again once the other has finished",
             holder(path)
@@ -1685,6 +1691,8 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
         .stderr(Stdio::piped())
         .env("LC_ALL", "C")
         .env("TZ", "UTC");
+    // SAFETY: the closure runs in the child between fork and exec and only calls setsid and reads
+    // errno, both async-signal-safe; it takes no lock and allocates nothing.
     unsafe {
         cmd.pre_exec(|| {
             if libc::setsid() < 0 {
@@ -1744,6 +1752,9 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
             )));
         }
         if !patient && (overflow.load(Ordering::Relaxed) || late) {
+            // SAFETY: kill takes no pointers. -pid is the process group this child made with
+            // setsid; a child's pid is above 1, so it is never 0 or -1 (which would reach other
+            // processes).
             unsafe {
                 libc::kill(-pid, libc::SIGKILL);
             }
@@ -1760,6 +1771,8 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
         }
         thread::sleep(Duration::from_millis(10));
     };
+    // SAFETY: kill takes no pointers. -pid is the process group this child made with setsid; a
+    // child's pid is above 1, so it is never 0 or -1 (which would reach other processes).
     unsafe {
         libc::kill(-pid, libc::SIGKILL);
     }
@@ -1784,6 +1797,8 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
 /// work (apt stops once it ends; without apt waiting for it, systemd would kill it
 /// part-way when the job ends).
 fn stop_patiently(child: &mut std::process::Child, pid: i32) {
+    // SAFETY: kill takes no pointers, and `pid` is this child, not yet waited for, so the number
+    // still names it.
     unsafe {
         libc::kill(pid, libc::SIGINT);
     }
@@ -1791,6 +1806,8 @@ fn stop_patiently(child: &mut std::process::Child, pid: i32) {
     let mut terminated = false;
     while matches!(child.try_wait(), Ok(None)) {
         if !terminated && asked.elapsed() >= Duration::from_secs(STOP_GRACE) && !runs(pid, "dpkg") {
+            // SAFETY: kill takes no pointers, and `pid` is this child, not yet waited for, so the
+            // number still names it.
             unsafe {
                 libc::kill(pid, libc::SIGTERM);
             }

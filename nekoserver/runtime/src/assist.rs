@@ -1030,15 +1030,13 @@ pub fn job_blocked(operation_lock: &Path, active: &dyn Fn(&str) -> bool) -> Opti
 
 /// Another program holds this lock file now (tried without waiting, let go at once).
 pub(crate) fn held(path: &Path) -> bool {
-    use std::os::unix::io::AsRawFd;
     let Ok(file) = std::fs::File::open(path) else {
         return false;
     };
-    let fd = file.as_raw_fd();
-    // SAFETY: flock on a descriptor this function owns; released before it returns.
-    let got = unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) } == 0;
+    // The standard library's lock is flock(2) on Linux, as the other programs take it.
+    let got = file.try_lock().is_ok();
     if got {
-        unsafe { libc::flock(fd, libc::LOCK_UN) };
+        let _ = file.unlock();
     }
     !got
 }

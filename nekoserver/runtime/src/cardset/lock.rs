@@ -4,7 +4,6 @@
 use super::error::{CardError, Kind, Res};
 use super::format::is_uuid;
 use std::fs::{File, OpenOptions};
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
@@ -27,8 +26,8 @@ impl SetLock {
             .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
             .open(folder.join(format!("set-{set_id}.lock")))
             .map_err(|e| CardError::io("open the set's lock", &e))?;
-        // SAFETY: flock on a descriptor this function owns; released when it is closed.
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        // Released when the file is closed.
+        if file.try_lock().is_err() {
             return Err(CardError::new(
                 Kind::Busy,
                 "another backup to this set is running",

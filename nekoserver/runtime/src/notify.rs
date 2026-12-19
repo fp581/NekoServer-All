@@ -915,7 +915,7 @@ pub fn run(a: &Args) -> Result<()> {
 fn private_folder(p: &Path) -> Result<()> {
     common::directory(p, 0o700)?;
     use std::os::unix::fs::MetadataExt;
-    let euid = unsafe { libc::geteuid() };
+    let euid = common::euid();
     if fs::metadata(p)?.mode() & 0o077 != 0 || fs::metadata(p)?.uid() != euid {
         return Err(Error::new("Private notification directory required"));
     }

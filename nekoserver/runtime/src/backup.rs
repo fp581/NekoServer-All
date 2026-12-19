@@ -3977,6 +3977,7 @@ pub fn make_room(root: &Path, needed: u128, short: &dyn Fn(u128) -> String) -> R
         &|| {
             // Btrfs gives freed space back only once its transaction is written.
             if let Ok(dir) = fs::File::open(root) {
+                // SAFETY: syncfs only takes a descriptor, and `dir` stays open for the whole call.
                 unsafe { libc::syncfs(std::os::fd::AsRawFd::as_raw_fd(&dir)) };
             }
             common::free_bytes(root)
@@ -4687,6 +4688,8 @@ pub(crate) fn database_of(
         .stdin(Stdio::null())
         .stdout(Stdio::from(output.try_clone()?))
         .stderr(Stdio::piped());
+        // SAFETY: the closure runs in the child between fork and exec and only calls setsid and
+        // reads errno, both async-signal-safe; it takes no lock and allocates nothing.
         unsafe {
             cmd.pre_exec(|| {
                 if libc::setsid() < 0 {
@@ -4704,6 +4707,9 @@ pub(crate) fn database_of(
                 break status;
             }
             if start.elapsed() > Duration::from_secs(1800) {
+                // SAFETY: kill takes no pointers. -pid is the process group this child made with
+                // setsid; a child's pid is above 1, so it is never 0 or -1 (which would reach other
+                // processes).
                 unsafe {
                     libc::kill(-pid, libc::SIGKILL);
                 }
@@ -4712,6 +4718,8 @@ pub(crate) fn database_of(
             }
             thread::sleep(Duration::from_millis(20));
         };
+        // SAFETY: kill takes no pointers. -pid is the process group this child made with setsid; a
+        // child's pid is above 1, so it is never 0 or -1 (which would reach other processes).
         unsafe {
             libc::kill(-pid, libc::SIGKILL);
         }
