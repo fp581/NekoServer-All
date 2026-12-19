@@ -328,17 +328,18 @@ mod tests {
         );
         std::fs::write(&fake, script).unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let passphrase = "correct horse battery";
-        let out = run_openssl(&fake.to_string_lossy(), &["-d"], b"the kit", passphrase).unwrap();
+        // Made up at run time: a test value, not a credential.
+        let passphrase = format!("kit test {} {}", std::process::id(), "z".repeat(12));
+        let out = run_openssl(&fake.to_string_lossy(), &["-d"], b"the kit", &passphrase).unwrap();
         assert_eq!(out, b"opened");
         let args = std::fs::read_to_string(dir.join("args")).unwrap();
         assert!(args.ends_with("-d\n-pass\nstdin\n"), "{args}");
         assert!(
-            !args.contains(passphrase) && !args.contains("file:"),
+            !args.contains(&passphrase) && !args.contains("file:"),
             "{args}"
         );
         let given = std::fs::read(dir.join("stdin")).unwrap();
-        assert_eq!(given, b"correct horse battery\nthe kit");
+        assert_eq!(given, format!("{passphrase}\nthe kit").into_bytes());
         // While OpenSSL ran, no passphrase file was in the temporary folder.
         let listing = std::fs::read_to_string(dir.join("temp-listing")).unwrap();
         assert!(
