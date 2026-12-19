@@ -292,9 +292,13 @@ pub fn slot_requested(place: &Place) -> Result<()> {
         Ok(slot) => {
             json!({"state": "done", "slot": slot, "change": request["change"], "at": super::now()})
         }
-        Err(e) => json!({"state": "failed", "message": e.to_string(), "at": super::now()}),
+        Err(e) => {
+            println!("Family Nest slot: {e}");
+            json!({"state": "failed", "message": e.to_string(), "at": super::now()})
+        }
     };
-    // A refusal is the job's answer, recorded for the page, never a failed unit.
+    // A refusal is the job's answer, said in its log and recorded for the page, never a
+    // failed unit.
     write(&place.host_file("slot-result.json"), &result)
 }
 
