@@ -18,6 +18,7 @@ The last round of bug hunting by reading the code (round 18), and what running t
 - SECURITY.md says that monthly snapshots encrypt the password files once a backup password is chosen, and keep them unencrypted (root only) without one, as MONTHLY-MAINTENANCE.md says.
 - SECURITY.md and FAMILY-NEST.md say what the dashboard PIN gives: its root-run jobs, among them Family Nest backups and restores of any folder outside the system's own, with the owners and permissions the backup holds; and that on the server itself fans and lights change without it.
 - FAMILY-NEST.md says what reaches the nest's backup service: it is published on Tailscale addresses only, but a home-network device routed to this server's Tailscale address by hand reaches its login, where each slot's own login is needed.
+- **The dashboard answers only the routes in its lists, and a test asks every one of them without the PIN.** It calls each route with no unlock and with a wrong one, from the server itself and through Tailscale, against the real control service, and fails unless the route is refused or is on a short list of open routes, each with its reason. A route added later fails the test until someone decides.
 
 ### Bug hunt fixes, round 18
 

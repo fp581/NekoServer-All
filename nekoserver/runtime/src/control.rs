@@ -2370,6 +2370,12 @@ fn serve_socket(service: Arc<Service>) -> Result<()> {
     } else {
         fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     }
+    answer_on(listener, service);
+    Ok(())
+}
+
+/// The web server's requests on `listener`, each answered on a thread of its own.
+pub(crate) fn answer_on(listener: UnixListener, service: Arc<Service>) {
     thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             // One thread per request: a slow lighting answer never holds up a fan change.
@@ -2397,7 +2403,6 @@ fn serve_socket(service: Arc<Service>) -> Result<()> {
             });
         }
     });
-    Ok(())
 }
 
 /// Lighting is re-applied at start (OpenRGB may start later) and after a failed change,
