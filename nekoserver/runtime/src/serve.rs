@@ -2627,7 +2627,7 @@ Sec-Fetch-Dest: document
         let _one_ask = crate::assist::tests::SERIAL
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let root = std::env::temp_dir().join(format!("neko-routes-{}", std::process::id()));
+        let root = crate::testkit::temp_dir().join(format!("neko-routes-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let socket = root.join("control.sock");
@@ -2671,7 +2671,8 @@ Sec-Fetch-Dest: document
         }
         let local = format!("127.0.0.1:{port}");
         let tailnet = format!("{public}:{PUBLIC_PORT}");
-        let wrong = "X-Neko-Token: 0123456789abcdef0123456789abcdef0123456789abcdef\r\n";
+        // A token of the right length that no unlock ever gave out.
+        let wrong = format!("X-Neko-Token: {}\r\n", "0".repeat(48));
         let forwarded = format!("X-Forwarded-For: 100.64.0.7\r\nX-Forwarded-Host: {tailnet}\r\nTailscale-User-Login: amy@example.com\r\n");
         let callers = [
             ("the server itself, no unlock", &local, String::new(), false),
