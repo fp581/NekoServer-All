@@ -121,6 +121,7 @@ The last round of bug hunting by reading the code (round 18), what running the r
 - The same section says that NekoServer's own releases and the runtime program are not signed yet, so updates trust whoever can publish on the project's GitHub, and how to keep upgrades to yourself.
 - The SQLite inside the runtime is updated (rusqlite 0.41, with SQLite's fix for RUSTSEC-2026-0459), and the oldest Rust that builds the runtime is now 1.89. Setup installs Debian's newer Rust (`rustc-web`) on Debian 13 too, as it already did on Debian 12, and `rustc-1.89` beside the older one on Ubuntu 24.04. Where Debian's older `rustc` (or an older `rustc-web`) is already installed, setup now switches to the newer one by itself instead of stopping, so an update with no one at the screen goes on; it still stops and says what to run when apt would also remove something else.
 - The Rust libraries with published advisories are updated (serde_json, serde, pin-project-lite), and GitHub's checks now run security scans of the code and its libraries on every change.
+- **A Family Nest invite that names this server's own address is refused**, when it is pasted and again before each backup: a nest is always another machine, so whatever answers at this server's own address is not one.
 
 #### Found by the review of the security fixes
 - The project's GitHub workflows no longer leave their access token in the checked-out folder while they build and test.

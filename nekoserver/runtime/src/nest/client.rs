@@ -8,7 +8,7 @@
 //!   a restore is at work, and `before_hold` keeps what was said before),
 //!   `completed`, `completed_unreadable` (a backup was saved but some files could not be
 //!   read: `unreadable` names them) or `failed` (`error_kind` says why: `credentials`,
-//!   `storage_full`, `no_repository`, `folders`, `gave_up`);
+//!   `storage_full`, `no_repository`, `folders`, `gave_up`, `this_server`);
 //! - `last_success`: the last backup restic saved, files it could not read left out, and
 //!   only after the nest was asked again and listed it. A backup that was cut off is
 //!   never one;
@@ -25,6 +25,10 @@ use serde_json::{json, Value};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+/// Said of a nest at this server's own address: a nest is always another machine, so a
+/// program on this server answering there would receive this home's files.
+pub const AT_THIS_SERVER: &str = "The nest's address is this server's own, and a nest is always another machine. Pair again with the invite from the family member's nest";
 
 /// The waits before each new try, in minutes: about four hours in all, and up to about
 /// seven when the nest does not answer at all (restic waits up to 15 minutes for it on
@@ -444,6 +448,10 @@ impl<'a> Backup<'a> {
             self.status["progress"] = Value::Null;
             // restic first waits for the nest (up to 15 minutes when it does not answer);
             // its first progress line says it is looking at the files.
+            if super::own_address(self.place).as_deref() == Some(self.invite.address.as_str()) {
+                self.status["error_kind"] = json!("this_server");
+                return self.say("failed", AT_THIS_SERVER);
+            }
             self.say("scanning", "Connecting to the nest.")?;
             let ended = self.attempt(&present)?;
             match ended.kind {
@@ -1341,7 +1349,8 @@ mod tests {
     fn paired_place(name: &str) -> (PathBuf, Place, Invite) {
         let root = std::env::temp_dir().join(format!("neko-nest-{name}-{}", std::process::id()));
         let place = Place::from_settings(&json!({"data_mount": root.display().to_string(),
-            "restic": root.join("no-restic").display().to_string()}))
+            "restic": root.join("no-restic").display().to_string(),
+            "tailscale": root.join("no-tailscale").display().to_string()}))
         .unwrap();
         std::fs::create_dir_all(place.client()).unwrap();
         let invite = Invite {
@@ -1535,6 +1544,27 @@ mod tests {
             tick_when_free(&place.for_nest(""));
             assert_eq!(read(&place.client_file("status.json")), full);
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn no_backup_goes_to_a_nest_at_this_server_s_own_address() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, place, invite) = paired_place("backup-self");
+        let restic = format!("echo restic 0.18.0\necho \"$@\" >> {}/args", root.display());
+        for (tool, script) in [("no-restic", restic), ("no-tailscale", format!("echo {}", invite.address))] {
+            std::fs::write(root.join(tool), format!("#!/bin/sh\n{script}\n")).unwrap();
+            std::fs::set_permissions(root.join(tool), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let folder = root.join("photos");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("a.jpg"), "a photo").unwrap();
+        write(&place.client_file("settings.json"), &json!({"time": "02:00", "folders": [folder]})).unwrap();
+        backup_now(&place).unwrap();
+        let status = read(&place.client_file("status.json"));
+        assert_eq!(status["state"], "failed");
+        assert_eq!(status["message"], AT_THIS_SERVER);
+        assert!(!std::fs::read_to_string(root.join("args")).unwrap().contains("backup"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

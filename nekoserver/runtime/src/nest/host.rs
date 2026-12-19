@@ -1057,13 +1057,13 @@ pub fn maintain_now(place: &Place) -> Result<()> {
 fn note_address(place: &Place) {
     let file = place.host_file("address.json");
     let expected = place.settings["host"]["address"].as_str().unwrap_or("");
-    let tool = place.settings["tailscale"].as_str().unwrap_or("tailscale");
-    let (code, said) = common::probe(&[tool, "ip", "-4"], 20);
-    let now = said.lines().next().unwrap_or("").trim().to_string();
-    if code != 0 || now.is_empty() || expected.is_empty() || now == expected {
-        let _ = fs::remove_file(&file);
-        return;
-    }
+    let now = match super::own_address(place) {
+        Some(now) if !expected.is_empty() && now != expected => now,
+        _ => {
+            let _ = fs::remove_file(&file);
+            return;
+        }
+    };
     let _ = write(
         &file,
         &json!({"expected": expected, "now": now, "at": super::now()}),
