@@ -1120,8 +1120,8 @@ pub fn run(a: &Args) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// A key goes to Docker's port keeper (root) or into a container, never to another
-    /// account's program that holds the app's port.
+    /// An app that takes the connection but does not answer in time (while it starts) is
+    /// said so, never as the system's "Resource temporarily unavailable (os error 11)".
     #[test]
     fn an_app_that_takes_the_connection_but_does_not_answer_yet_is_said_so() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1133,6 +1133,8 @@ mod tests {
         assert!(silent.ends_with(STARTING), "{silent}");
         assert!(!silent.contains("os error"), "{silent}");
     }
+    /// A key goes to Docker's port keeper (root) or into a container, never to another
+    /// account's program that holds the app's port.
     #[test]
     fn an_apps_key_goes_only_to_the_apps_own_end() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
