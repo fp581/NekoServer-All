@@ -6,7 +6,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 
 ## v2.0.0-rc.12
 
-The last round of bug hunting by reading the code (round 18), what running the release on real test machines found, and a security review of the whole project (round 19). The monthly check now passes on servers with Prowlarr and qBittorrent, and it is run for real on every change. No new features.
+The last round of bug hunting by reading the code (round 18), what running the release on real test machines found, and a security review of the whole project (round 19). The monthly check now passes on servers with Prowlarr and qBittorrent, and it is run for real on every change. Two things change how updates behave: the parts beside the apps (the Tailscale machines of Family Nest and the family library, the backup service, the assistant's engine and the download VPN) now follow their makers' releases, checked and undone like an app's update, and a new major version of any app waits until you choose it. Immich stays on version 3 for now. No other new features.
 
 ### Bug hunt fixes, round 18
 
