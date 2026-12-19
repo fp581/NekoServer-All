@@ -10,7 +10,7 @@ name: Security scans
 # It runs every Monday and by hand (Actions -> Security scans -> Run workflow, or:
 # gh workflow run security.yml --ref <branch>). Each scan prints what it found and keeps
 # its full report as a file on the run; a finding fails its job. It also runs when this
-# file itself changes, so a change to the scans is tried at once.
+# file itself or a scan tool's pinned list changes, so a change to the scans is tried at once.
 on:
   schedule:
     - cron: "17 5 * * 1"
@@ -18,6 +18,9 @@ on:
   push:
     paths:
       - .github/workflows/security.yml
+      - .github/bandit-requirements.txt
+      - .github/semgrep-requirements.txt
+      - .github/zizmor-requirements.txt
 
 permissions:
   contents: read
@@ -56,8 +59,8 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
           python-version: "3.13"
-      - name: Install bandit
-        run: python -m pip install --quiet bandit
+      - name: Install bandit (pinned with its libraries, checked against their hashes)
+        run: "python -m pip install --quiet --only-binary :all: --require-hashes -r .github/bandit-requirements.txt"
       # Tests and the lab tools run only on a developer's or a test machine.
       - name: Scan setup and its modules
         working-directory: ${{ env.RELEASE_DIR }}
@@ -83,8 +86,8 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
           python-version: "3.13"
-      - name: Install semgrep
-        run: python -m pip install --quiet semgrep
+      - name: Install semgrep (pinned with its libraries, checked against their hashes)
+        run: "python -m pip install --quiet --only-binary :all: --require-hashes -r .github/semgrep-requirements.txt"
       # Left out: the Python tests, the lab tools, the build folder, and runtime/src/testkit.rs,
       # which only `cargo test` builds (the Rust tests' scratch folders and test helpers).
       # A flag on a line that was judged safe carries "nosemgrep: <rule> - <why>" on that line.
@@ -143,9 +146,9 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
           python-version: "3.13"
-      - name: Install zizmor and actionlint (pinned; actionlint checked against its release checksum)
+      - name: Install zizmor and actionlint (pinned; zizmor checked against its hashes, actionlint against its release checksum)
         run: |
-          python -m pip install --quiet zizmor==1.33.1
+          python -m pip install --quiet --only-binary :all: --require-hashes -r .github/zizmor-requirements.txt
           curl -sSf --retry 5 --retry-all-errors --retry-delay 10 --proto '=https' --proto-redir '=https' -L -o "$RUNNER_TEMP/actionlint.tar.gz" \
             https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
           echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum -c -
