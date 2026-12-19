@@ -512,14 +512,11 @@ impl Server for Docker<'_> {
         }
     }
     fn start_nest(&self) -> Result<()> {
-        // No settings: Family Nest is not set up here.
         let settings = nest_settings();
-        match settings == json!({}) {
-            true => Ok(()),
-            false => {
-                crate::nest::host::mount_all(&crate::nest::Place::from_settings(&settings)?, true)
-            }
+        if settings == json!({}) {
+            return Ok(()); // Family Nest is not set up here.
         }
+        crate::nest::host::mount_all(&crate::nest::Place::from_settings(&settings)?, true)
     }
 }
 
