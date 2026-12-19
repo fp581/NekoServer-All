@@ -833,21 +833,29 @@ class Window:
                     return self.reply(ANOTHER_PAGE)
                 if not self.admitted(route):
                     return self.reply(self.refusal)
-                try:
-                    length = int(self.headers.get('Content-Length') or 0)
-                except ValueError:
-                    return self.reply((400, b'Bad length', PLAIN))
-                if length < 0:
-                    return self.reply((400, b'Bad length', PLAIN))
-                if length > LARGEST_BODY:
-                    return self.reply((413, b'Too large', PLAIN))
-                try:
-                    body = json.loads(self.rfile.read(length) or b'{}')
-                except ValueError:
-                    return self.reply((400, b'Bad JSON', PLAIN))
+                body, refusal = json_body(self.headers, self.rfile)
+                if refusal is not None:
+                    return self.reply(refusal)
                 self.reply(window.post(route, body))
 
         return Handler
+
+
+def json_body(headers, rfile):
+    """(body, None) for a POST's JSON body, or (None, answer) for one too large, of a bad
+    length or not JSON (an empty body is {})."""
+    try:
+        length = int(headers.get('Content-Length') or 0)
+    except ValueError:
+        return None, (400, b'Bad length', PLAIN)
+    if length < 0:
+        return None, (400, b'Bad length', PLAIN)
+    if length > LARGEST_BODY:
+        return None, (413, b'Too large', PLAIN)
+    try:
+        return json.loads(rfile.read(length) or b'{}'), None
+    except ValueError:
+        return None, (400, b'Bad JSON', PLAIN)
 
 
 SCREEN = re.compile(r'current (\d+) x (\d+)')  # xrandr's line for the whole screen
