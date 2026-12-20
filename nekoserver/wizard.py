@@ -482,9 +482,9 @@ def first_page_question(path, window):
     # On a server that is set up already (an update) its apps are installed:
     # what this page holds is that nothing changes before the approval.
     if neko_common.server_exists(read_json(path) or {}):
-        first = 'Nothing changes until you approve.'
+        first = 'Nothing changes until you say yes.'
     else:
-        first = 'Prerequisite packages are installed. Your selected apps will be set up after you approve.'
+        first = 'The programs setup needs are installed. Setup installs the apps you chose after you approve.'
     # Only where the window is really open: a PC without a desktop was told to use one.
     window_too = ' (or use the setup window)' if window is not None and setup_progress.has_window() else ''
     return (
@@ -1328,7 +1328,7 @@ def what_found(found):
             'has your settings. Nothing is installed from this copy yet.'
         ]
     return [
-        'Your answers from an earlier start of setup are saved here. Prerequisite packages are installed. Your selected apps will be set up after you approve.'
+        'Your answers from an earlier start of setup are saved here. The programs setup needs are installed. Setup installs the apps you chose after you approve.'
     ]
 
 
@@ -1483,7 +1483,7 @@ def retry_unfinished(execute, args, code, default_state, asked=None, output=prin
         names = still_to_retry(states, plan, tried, most)
         if not names:
             break
-        output('\nThese steps are not finished. Each can be tried now:')
+        output('\nThese steps did not finish. You can try each one again now:')
         rows = [retry_row(number, name, states, ran, plan) for number, name in enumerate(names, 1)]
         with setup_progress.waiting_at_most_an_hour(output):
             answer = (asked or guided_setup.retry_question)(rows)

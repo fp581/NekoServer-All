@@ -36,7 +36,7 @@ class UpdateWordsTests(unittest.TestCase):
         self.assertIn('Apps on this server', update)
         self.assertNotIn('Apps to install', update)
         self.assertIn('The dashboard, with the PIN it has', update['Always set up'])
-        self.assertIn('Your accounts, settings and files are kept.', update['What happens next'][0])
+        self.assertIn('Your accounts, settings and files stay as they are.', update['What happens next'][0])
 
     def test_the_update_welcome_is_short_and_says_nothing_changes_before_the_approval(self):
         import wizard
@@ -106,9 +106,9 @@ class SecondRunWindowWordsTests(unittest.TestCase):
         first = self.review(False)
         self.assertEqual(
             first['intro'],
-            'Prerequisite packages are installed. Your selected apps will be set up after you approve. Review your choices before continuing.',
+            'The programs setup needs are installed. Setup installs the apps you chose after you approve. Check your choices first.',
         )
         self.assertEqual(
             first['note'],
-            'Prerequisite packages are installed. Your selected apps will be set up after you approve. Next, choose where to keep your apps and files.',
+            'The programs setup needs are installed. Setup installs the apps you chose after you approve. Next, you choose where to store your apps and files.',
         )

@@ -28,7 +28,7 @@ from modules import capacity, notifications, storage  # noqa: E402
 
 GIB = 1024**3
 
-PREREQUISITES = 'Prerequisite packages are installed. Your selected apps will be set up after you approve.'
+PREREQUISITES = 'The programs setup needs are installed. Setup installs the apps you chose after you approve.'
 WINDOW = (ROOT / 'setup-gui' / 'index.html').read_text(encoding='utf-8')
 
 
@@ -164,8 +164,8 @@ class CardAndAccessWordsTests(unittest.TestCase):
         self.assertEqual(cards['media_music'], 'Stream your music collection.')
 
     def test_tailscale_is_access_over_the_internet_through_the_private_network(self):
-        line = 'access your server over the internet through your private Tailscale network'
-        self.assertIn(f'Tailscale: {line}. The server is not opened to the public internet', explanations.ALWAYS)
+        line = 'reach your server over the internet through your private Tailscale network'
+        self.assertIn(f'Tailscale: {line}. Your server stays closed to the public internet', explanations.ALWAYS)
         self.assertIn('access through your private Tailscale network are always set up', explanations.PAGE_HINT)
         self.assertIn('access through your private Tailscale network are always set up', ' '.join(WINDOW.split()))
 

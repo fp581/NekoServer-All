@@ -389,7 +389,7 @@ class RetryAtTheEndTests(unittest.TestCase):
         self.assertEqual([row['answer'] for row in rows], ['1', '2'])
         self.assertEqual(rows[0]['fix']['id'], 'docker_down')
         self.assertIsNone(rows[1]['fix'])
-        self.assertEqual(said[0], '\nThese steps are not finished. Each can be tried now:')
+        self.assertEqual(said[0], '\nThese steps did not finish. You can try each one again now:')
 
     def test_a_refused_retry_is_said_and_the_list_comes_again(self):
         busy = RuntimeError('An app update is running right now')
