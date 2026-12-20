@@ -727,7 +727,7 @@ def target_problem(config, kind, to, size):
     return None
 
 
-def targets(config, kind, size):
+def targets(config, kind, size, weak=None):
     found = []
     for to in places(config):
         if to == place_of(config, kind):
@@ -739,10 +739,69 @@ def targets(config, kind, size):
                 'words': place_words(to),
                 'ok': why is None,
                 'why_not': why,
+                # Said before the move (no tick: moving files off a failing mirror is
+                # a sensible rescue, and the cost is a slower rebuild, not lost files).
+                'mirror_words': weak_words(weak or {}, to, place_of(config, kind)),
                 **(beside_of(config, kind, to) if why is None else {'beside': [], 'beside_words': None}),
             }
         )
     return found
+
+
+def mirror_arrays():
+    """Every mirror on this server now (mirror_add.arrays_now)."""
+    import mirror_add
+
+    return mirror_add.arrays_now(ran, mirror_add.SYS_BLOCK)
+
+
+def weak_mirrors(config, arrays):
+    """{place: how} for each drive of the settings on a mirror of `arrays` that lost a
+    drive ("has lost a drive") or is being rebuilt ("is being rebuilt")."""
+    import types
+
+    import mirror_add
+    from neko_common import place_holding
+
+    found = {}
+    for array in arrays:
+        if not array.get('degraded'):
+            continue
+        folder = mirror_add.mirror_folder(array, types.SimpleNamespace(run=ran))
+        place = folder and place_holding(config, folder)
+        if place:
+            found[place] = 'is being rebuilt' if array.get('rebuilding') else 'has lost a drive'
+    return found
+
+
+def weak_words(weak, *places_, done=False):
+    """What a move onto or off a mirror that lost a drive (or is being rebuilt) says before it
+    (or, `done`, after it), or None."""
+    place = next((p for p in places_ if p in weak), None)
+    if place is None:
+        return None
+    if done:
+        return (
+            f'{place_words(place)} is a mirror that {weak[place]}, so this made its rebuild slower: keep the server '
+            'on until the Drives page shows the mirror healthy.'
+        )
+    return (
+        f'{place_words(place)} is a mirror that {weak[place]}. Moving files onto it or off it now makes the '
+        'rebuild slower, so your files are on one drive for longer. Unless you need to move them now, wait until '
+        'the Drives page shows the mirror healthy.'
+    )
+
+
+def mirror_needing(row):
+    """The mirror that lost a drive and could take the disk `row` as its replacement, or None."""
+    return next(
+        (
+            a
+            for a in mirror_arrays()
+            if a['degraded'] and not a['rebuilding'] and a['min_bytes'] and refusal(row, a['min_bytes']) is None
+        ),
+        None,
+    )
 
 
 def beside_of(config, kind, to):
@@ -1088,22 +1147,25 @@ def look(config, world=None, measure=du, arrays=None, state=None):
     world = dict(world or world_now(config), named=settings_uuids(config))
     disks = describe(world)
     copies = old_copies(config, measure) + (remembered_copies(config, read_state(LOOK, state)) if state else [])
+    import mirror_add
+
+    if arrays is None:
+        arrays = mirror_arrays()
+    weak = weak_mirrors(config, arrays)
     sizes, kinds_targets = {}, {}
     for kind in KINDS:
         root = root_of(config, place_of(config, kind))
         size = measure([root / folder for folder in kind_folders(kind)])
         sizes[kind] = {'bytes': size, 'at': time.time()}
-        kinds_targets[kind] = targets(config, kind, size)
-    import mirror_add
-
-    if arrays is None:
-        arrays = mirror_add.degraded(ran, mirror_add.SYS_BLOCK)
+        kinds_targets[kind] = targets(config, kind, size, weak)
     minimum = FACTS['min_bytes']
     return {
         'at': time.time(),
         'disks': [disk_entry(config, d, minimum, copies) for d in disks],
         'away': drives_away(config, disks, copies, state),
-        'mirror_offers': mirror_add.offers(disks, arrays, refusal),
+        'mirror_offers': mirror_add.offers(
+            disks, [a for a in arrays if a['degraded'] and not a['rebuilding']], refusal
+        ),
         'sizes': sizes,
         'targets': kinds_targets,
         # Whether each may be deleted now (the page offers no "Delete" the job would refuse),
@@ -1392,6 +1454,14 @@ def use(job):
     """Job A "use": a disk not in use becomes the next extra drive, taken over as it is or
     erased first; mounted at /mnt/nekoserver-drives/<name> by setup run again."""
     row = chosen_disk(job, FACTS['min_bytes'])
+    if mirror_needing(row) and job.request.get('extra_ok') is not True:
+        # The page offers this disk on the mirror's card too: made an Extra drive, it leaves
+        # the mirror on one drive.
+        raise Stop(
+            'A mirror on this server has lost a drive, and this disk could replace it. To rebuild the mirror, press '
+            'Use this one beside this disk under Add the replacement drive on the mirror\'s card. To make it an Extra '
+            'drive instead, tick that you want an Extra drive and press the button again. Nothing was changed.'
+        )
     name = next_drive(job.config, record=job.record)
     if job.request['how'] == 'take_over':
         fs = taken_over(row)
@@ -1704,11 +1774,12 @@ def move(job):
     for folder, skip in zip(paths(job.config, kind, to), kind_skips(kind)):
         if folder.exists() and not os.path.ismount(folder) and own_entries(folder, skip):
             raise Stop(f'{folder} holds files already. Nothing was changed.')
+    weak = weak_words(weak_mirrors(job.config, mirror_arrays()), to, here, done=True)
     job.journal('copy', False, staging=str(staging), here=here, to=to, before=steps_working(job.config))
     switch_data(job, kind, here, to, paths(job.config, kind, here), new, size)
     return (
         f'Your {KIND_WORDS[kind]} {verb(kind, "are")} on {place_words(to)} now. The old copy stays on '
-        f'{place_words(here)} until you delete it.'
+        f'{place_words(here)} until you delete it.' + (f' {weak}' if weak else '')
     )
 
 

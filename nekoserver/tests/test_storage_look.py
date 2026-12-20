@@ -169,7 +169,9 @@ class LookTests(unittest.TestCase):
     def test_an_array_that_lost_a_drive_is_offered_the_disks_big_enough(self):
         small = disk('sdc', serial='S-AAAA', size=GB * 100)
         big = disk('sdd', serial='S-BBBB', size=TB4)
-        offers = self.look(small, big, arrays=[{'id': 'md-md0', 'min_bytes': 2 * 10**12}])['mirror_offers']['md-md0']
+        offers = self.look(
+            small, big, arrays=[{'id': 'md-md0', 'min_bytes': 2 * 10**12, 'degraded': True, 'rebuilding': False}]
+        )['mirror_offers']['md-md0']
         self.assertEqual([o['ok'] for o in offers], [False, True])
         self.assertEqual(offers[0]['words'], 'It is too small: at least 2 TB is needed.')
 

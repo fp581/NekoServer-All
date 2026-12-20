@@ -220,8 +220,13 @@ def find(array_id, run, sys_block):
 
 
 def degraded(run, sys_block):
-    """The mirrors that lost a drive and are not being rebuilt: mdadm's from /sys, Btrfs
-    pools from `btrfs filesystem show`."""
+    """The mirrors that lost a drive and are not being rebuilt."""
+    return [a for a in arrays_now(run, sys_block) if a['degraded'] and not a['rebuilding']]
+
+
+def arrays_now(run, sys_block):
+    """Every mirror: mdadm's from /sys, Btrfs pools from `btrfs filesystem show`. One being
+    rebuilt still counts as degraded until its new drive holds everything."""
     out = []
     for md in sorted(Path(sys_block).glob('md*')):
         array = md_array(sys_block, md.name)
@@ -233,7 +238,7 @@ def degraded(run, sys_block):
             pool = btrfs_pool(run, uuid)
             if pool:
                 out.append(pool)
-    return [a for a in out if a['degraded'] and not a['rebuilding']]
+    return out
 
 
 def offers(disks, arrays, refusal):

@@ -64,6 +64,7 @@ class Jobs(unittest.TestCase):
         self.settings = [self.root / 'config.json', self.root / 'my-config.json']
         self.started, self.setups = [], []
         self.differ = []
+        self.arrays = []
         # Each drive is there while its folder is; a test unplugs one, or puts
         # another disk in its place, here.
         self.unplugged = {}
@@ -92,6 +93,8 @@ class Jobs(unittest.TestCase):
             mock.patch.object(storage_jobs, 'DRIVE_WAIT_SECONDS', 0),
             # The look written after a job reads the computer's disks: never in these tests.
             mock.patch.object(storage_jobs, 'look', lambda config, state=None: {'disks': []}),
+            # The mirrors of this server: none unless a test puts one here (never the computer's).
+            mock.patch.object(storage_jobs, 'mirror_arrays', lambda: self.arrays),
         ):
             patch.start()
             self.addCleanup(patch.stop)
