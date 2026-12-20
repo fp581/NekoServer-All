@@ -1901,7 +1901,14 @@ def put_in_place(job, kind, here, to, staged):
     point). The old folders stay where they are until setup has run again. What it puts in
     place is recorded before anything is moved (placed_record): an undo takes away that and
     nothing else found there (take_back)."""
-    write_state(OWNED.format(id=job.id), {'id': job.id, 'placed': placed_now(kind, staged)}, job.state)
+    # The old place as it was copied, too (the apps are stopped, and the copy was compared):
+    # what is found there later with these prints is known to be at the new place as well.
+    olds = [] if job.undo().get('here_away') else paths(job.config, kind, here)
+    write_state(
+        OWNED.format(id=job.id),
+        {'id': job.id, 'placed': placed_now(kind, staged), 'copied_from': placed_now(kind, olds) if olds else None},
+        job.state,
+    )
     job.journal('switch', False, placed=True)
     job.progress('switch')
     need(job, *job_places(job))
@@ -3487,10 +3494,7 @@ def finish_cut_move(job, saved):
     try:
         stopped = list(dict.fromkeys([*earlier, *migrate.stop_writers(out=job.out, note=note, own=left_alone())]))
         if not away(job.config, here) and not job.undo().get('retiring'):
-            news = paths(job.config, kind, saved['undo']['to'])
-            for old, new, skip in zip(paths(job.config, kind, here), news, kind_skips(kind)):
-                if old.exists() and not os.path.ismount(old) and new.exists():
-                    migrate.copy(old, new, final=True, out=job.out, **copy_skip(skip))
+            carry_over(job, kind, here, saved['undo']['to'])
     except Stop:
         raise
     except (RuntimeError, OSError) as error:
@@ -3498,6 +3502,59 @@ def finish_cut_move(job, saved):
         # be deleted by the copy "Try again" makes from the old place.
         raise RuntimeError(f'{error}. The apps it stopped stay stopped until it is finished') from error
     finish_move(job, kind, here, stopped)
+
+
+def carry_over(job, kind, here, to):
+    """A move finished after a cut past its commit point: what was written at the old place
+    after its last copy (by an app started at the start of the computer before setup had run
+    for the new place, say) added at the new place. The new place is the truth from the
+    commit point on (the apps may have written there since), so nothing there is deleted or
+    replaced by an older file (migrate.copy's `keep`). What the old place still has exactly
+    as it was copied (the switch's record, copied_from) is at the new place already and is
+    not copied again, so a file deleted at the new place since never comes back."""
+    import migrate
+
+    record = read_state(OWNED.format(id=job.id), job.state) or {}
+    known = (record.get('copied_from') if record.get('id') == job.id else None) or []
+    news = paths(job.config, kind, to)
+    added = []
+    for n, (old, new, skip) in enumerate(zip(paths(job.config, kind, here), news, kind_skips(kind))):
+        if not old.is_dir() or os.path.ismount(old) or not new.is_dir():
+            continue
+        same = unchanged(old, skip, known[n] if n < len(known) else None)
+        later = [e.name for e in own_entries(old, skip) if e.name not in same]
+        if later:
+            migrate.copy(old, new, out=job.out, skip=(*skip, *same), keep=KEPT.format(id=job.id))
+            added += [str(old / name) for name in later]
+    if added:
+        job.journal('start', True, carried=added[:SHOWN], carried_count=len(added))
+
+
+# The name ending of a file at a target that a copy replaced: kept beside the new one.
+KEPT = '.nekoserver-kept-{id}'
+
+
+def unchanged(folder, skip, known):
+    """The names in `folder` whose print is still the one `known` ({name: print}) has: what
+    is there exactly as a job recorded it."""
+    same = []
+    for entry in own_entries(folder, skip):
+        with contextlib.suppress(OSError):
+            if (known or {}).get(entry.name) == entry_print(entry):
+                same.append(entry.name)
+    return same
+
+
+def carried_words(job):
+    """What a finish after a cut copied from the old place (carry_over), or ''."""
+    undo = job.undo()
+    if not undo.get('carried'):
+        return ''
+    return (
+        ' What was written at the old place after the last copy was added at the new place too, without deleting '
+        f'or replacing anything newer there: {listed(undo["carried"], undo.get("carried_count"))}. Where a file '
+        f'differed, the one it replaced is kept beside it, its name ending in {KEPT.format(id=job.id)}.'
+    )
 
 
 # How often the finish after Docker tries for the operation lock, 10 s apart (a job a
@@ -3544,13 +3601,15 @@ def finish_held(job, saved):
     except Stop as stop:
         state = stopped_state(read_state(JOURNAL, job.state) or saved)
         looked_again(job)
-        job.result(state, undone_words(job, str(stop)), stop.advice, power_cut=not saved.get('stopped'))
+        words = undone_words(job, str(stop)) + carried_words(job)
+        job.result(state, words, stop.advice, power_cut=not saved.get('stopped'))
         job.done()
         return 1
     except Exception as error:  # noqa: BLE001
         job.result('failed', f'Finishing the job at the start stopped: {error}', STUCK_ADVICE)
         return 1
     words, power_cut = finished_words(saved)
+    words += carried_words(job)
     if job.action == 'use' and name and not os.path.ismount(extra_mount_root() / name):
         words = f'{words} {NOT_CONNECTED.format(drive=place_words(name))}'
     looked_again(job)

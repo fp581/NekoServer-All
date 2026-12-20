@@ -29,7 +29,7 @@ class Marked(Jobs):
 
     def setUp(self):
         super().setUp()
-        self.marks, self.copies, self.checks = [], [], []
+        self.marks, self.copies, self.checks, self.kept = [], [], [], []
         job = storage_jobs.Job
         journal, progress, result = job.journal, job.progress, job.result
 
@@ -45,9 +45,10 @@ class Marked(Jobs):
             self.marks.append(('result', state))
             return result(job, state, message, advice, power_cut)
 
-        def copied(source, target, final=False, out=print, again=False, skip=()):
+        def copied(source, target, final=False, out=print, again=False, skip=(), keep=None):
             self.copies.append((str(Path(source).relative_to(self.root)), final, again))
-            copy(source, target, final, out, again, skip)
+            self.kept.append(keep)
+            copy(source, target, final, out, again, skip, keep)
 
         def checked(config, before):
             self.checks.append(before)
@@ -573,7 +574,9 @@ class FinishedAtTheStartTests(Marked):
         self.assertIn('the old folder could not be renamed', message)
         self.assertNotIn('stay stopped', message)
 
-    def test_the_finish_copies_with_the_last_copys_care(self):
+    def test_the_finish_adds_what_is_at_the_old_place_without_deleting_at_the_new(self):
+        # The new place is the truth after the commit point: what the old place has (here no
+        # record says it was copied) is added there, never with a delete.
         self.files(self.root / 'ssd/photos/immich-library', **{'late.jpg': 'meanwhile'})
         self.files(self.root / 'media/photos/immich-library', **{'x.jpg': 'one'})
         self.committed('move', kind='photos', to='media')
@@ -581,7 +584,10 @@ class FinishedAtTheStartTests(Marked):
         saved['undo'].update(here='ssd', to='media')
         storage_jobs.write_state('journal.json', saved, self.root / 'state')
         self.assertEqual(self.finish(), 0)
-        self.assertEqual(self.copies, [('ssd/photos/immich-library', True, False)])
+        self.assertEqual(self.copies, [('ssd/photos/immich-library', False, False)])
+        self.assertEqual(self.kept, [storage_jobs.KEPT.format(id=ID)])
+        self.assertTrue((self.root / 'media/photos/immich-library/x.jpg').exists())
+        self.assertIn('late.jpg', last_result(self.root)['message'])
 
     def test_a_finish_that_fails_is_tried_again_at_the_next_start(self):
         self.committed('use', phase='mount', drive='d4', change=[['storage', 'd4', {'uuid': 'u'}]])

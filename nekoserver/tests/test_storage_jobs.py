@@ -38,8 +38,11 @@ def saved_journal(root):
     return storage_jobs.read_state('journal.json', Path(root) / 'state')
 
 
-def copy(source, target, final=False, out=print, again=False, skip=()):
+def copy(source, target, final=False, out=print, again=False, skip=(), keep=None):
     top = Path(source)
+    if keep:
+        assert not final, 'a copy that keeps what is at its target never deletes there'
+        return copy_keeping(top, Path(target), skip, keep)
     shutil.copytree(
         source,
         target,
@@ -48,11 +51,30 @@ def copy(source, target, final=False, out=print, again=False, skip=()):
     )
 
 
-def copy_deleting(source, target, final=False, out=print, again=False, skip=()):
+def copy_keeping(source, target, skip, keep):
+    """migrate.copy(keep=...) as rsync --update --backup does it: nothing at the target is
+    deleted, a newer file there stays, and one that is replaced is kept beside, renamed."""
+    for path in sorted(source.rglob('*')):
+        rel = path.relative_to(source)
+        if rel.parts[0] in skip:
+            continue
+        there = target / rel
+        if path.is_dir() and not path.is_symlink():
+            there.mkdir(parents=True, exist_ok=True)
+            continue
+        if os.path.lexists(there):
+            if there.read_bytes() == path.read_bytes() or os.lstat(there).st_mtime > os.lstat(path).st_mtime:
+                continue
+            os.rename(there, there.with_name(there.name + keep))
+        there.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, there, follow_symlinks=False)
+
+
+def copy_deleting(source, target, final=False, out=print, again=False, skip=(), keep=None):
     """migrate.copy as it really is (rsync -a, with --delete on the last pass): the last pass
     also removes from `target` what `source` does not have, `skip` at its top left alone."""
     source, target = Path(source), Path(target)
-    copy(source, target, skip=skip)
+    copy(source, target, skip=skip, keep=keep)
     if not final:
         return
     for path in sorted(target.rglob('*'), key=lambda p: -len(p.parts)):
