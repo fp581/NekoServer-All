@@ -31,6 +31,7 @@ Fixes for what an outside review of rc.12 found, and one found in the soak test.
 - **Setup no longer says "Ready" when its last checks of the apps could not run at all.** It then judged by the setup steps alone. Now it says "not finished yet", in the terminal and the window, and to run setup again in a few minutes.
 - An upgrade that puts the older release back no longer removes a service file that something other than NekoServer wrote under a nekoserver- name while the upgrade ran; it keeps it and says so.
 - Setup's check that a shared folder on a NAS can be written to no longer removes a folder that was already there under its check folder's name; it says so and leaves it.
+- When setup removes an older release's copy from the apps drive to save room, the settings that copy kept (the oldest of them from before Linux was reinstalled) are first copied into the copy of the release in use.
 
 ### Found in the soak test
 - The Updates page now uses the settle days you chose for its "installs from" dates, and shows when NekoServer upgrades by itself are switched off: setup now gives the dashboard both settings.

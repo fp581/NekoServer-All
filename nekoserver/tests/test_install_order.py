@@ -2128,6 +2128,25 @@ class KeptCopyTests(unittest.TestCase):
         self.assertNotIn(lonely, removed)
         self.assertTrue((lonely / 'config.json').exists())
 
+    def test_an_old_release_retired_leaves_its_settings_with_the_release_kept(self):
+        import native_runtime
+
+        dest = self.preserve()
+        releases = self.data / 'installer/releases'
+        for version in ('v0.0.1', 'v0.0.2'):
+            (releases / version).mkdir()
+            (releases / version / 'config.json').write_text('{"storage": "the same"}\n')
+        # The oldest settings, from before Linux was reinstalled: only that release has them.
+        (releases / 'v0.0.1/config.previous-20250101-000000.json').write_text('{"storage": "from before"}\n')
+        lib, units = Path(self.tmp.name) / 'lib', Path(self.tmp.name) / 'units'
+        lib.mkdir()
+        units.mkdir()
+        removed = native_runtime.retire_old(self.data, self.logged.append, lib=lib, units=units)
+        self.assertIn(releases / 'v0.0.1', removed)
+        kept = [p.read_text() for p in dest.glob('config*.json')]
+        self.assertIn('{"storage": "from before"}\n', kept)
+        self.assertIn('{"storage": "the same"}\n', kept)
+
     def test_a_release_bundle_a_service_still_runs_from_is_not_retired(self):
         import native_runtime
 
