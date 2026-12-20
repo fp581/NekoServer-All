@@ -309,7 +309,7 @@ EXTRAS = (
         'over NFS. The apps drive stays on this PC. Setup asks for the NAS\'s address, sees which of '
         'the two it offers, and asks which disks or folders to use. It never formats one, and it tests a shared '
         'folder before using it. '
-        'This is new: it works in a test lab, but few real NAS boxes have tried it yet (SUPPORT.md).',
+        'This is new: it was tested in a lab, not yet on many real NAS boxes (SUPPORT.md).',
         'requires': 'A NAS on your home network that offers iSCSI disks or NFS shared folders.',
         'dashboard': 'terminal',
         'dashboard_why': "Setup asks for the NAS's address and which of its disks or folders to use, so a NAS is "
