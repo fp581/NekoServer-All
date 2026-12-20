@@ -27,11 +27,11 @@ Run setup (`sudo bash install.sh`) and, on its first page, under **Storage**, sw
    (`lsblk -f` shows its name).
 3. On the dashboard, open **Backup cards** (it asks for your PIN, on the server too) and
    press **Look for cards**. Each card or stick plugged in is listed with what it is:
-   - *Empty: it can be card N of the set.* Press **Use this as card N of the set**, tick
-     that you understand the copies are not encrypted, and confirm. NekoServer adds a
+   - *Empty. It can become backup card N.* Press **Use as backup card N**, tick
+     that you understand the files are not encrypted, and press **Use as backup card N** again. NekoServer adds a
      `NekoBackup` folder to it, with a README and its own restore tool. Write the number
      on the card.
-   - *Card N of your set*: it is in use already.
+   - *Your backup card N*: it is in use already.
    - Otherwise it says why it can't be one: a card of another set (this server's own
      cards from before it was set up again are one too: see below), a card that already
      holds files, a full card, a filesystem other than ext4 or exFAT, a drive built into
@@ -96,9 +96,9 @@ Without the server, the card's own tool does the same check: `verify`
   `cards/task.json` how far it got and how it ended.
 - **The SSD replaced, or NekoServer set up again.** The new catalogue doesn't know the old
   cards: the Backup cards page shows each as *card N of a backup set made on* that date.
-  Plug in the cards of your set (all of them, or as many as you can). The page says *These
-  cards were made by this server before it was set up again*; press **Use these cards
-  again** (PIN), check the card numbers in the window and press **Use these cards**: the
+  Plug in the cards of your set (all of them, or as many as you can). The page says *Your
+  server made these cards before it was set up again*; press **Use these cards
+  again** (PIN), check the card numbers in the window and press **Use these cards again**: the
   server reads them and makes its catalogue again from what is on them and from the
   inventory each card holds. It reads only the set and the cards that window named: when
   other cards were plugged in or taken out meanwhile, it says so and the page looks again.

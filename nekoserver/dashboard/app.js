@@ -2963,10 +2963,10 @@ function cardSet(s = state.status, looked = state.cardsLook) {
 /* Which cards of the set are plugged in ("Cards 1 and 2 are in."), or that none is. */
 function cardsInside(inside, total) {
   if (!inside.length) {
-    return 'No card of the set is in. ' + plural(total, 'card') + ' in the set.';
+    return 'None of your backup cards is plugged in. You have ' + plural(total, 'card') + '.';
   }
   const one = inside.length === 1;
-  return (one ? 'Card ' : 'Cards ') + inside.join(' and ') + (one ? ' is' : ' are') + ' in.';
+  return (one ? 'Card ' : 'Cards ') + inside.join(' and ') + (one ? ' is' : ' are') + ' plugged in.';
 }
 /* What the set is, in a few lines: which card is in, how many files are on the cards and
  * how many wait for one, when a card was last written. The Backups page says the same. */
@@ -2985,27 +2985,29 @@ function cardsSummary(set) {
         ' waiting for a card.'
     );
   }
-  lines.push(numeric(set.last_write_at) ? 'Last written ' + ago(set.last_write_at) + '.' : 'Not written to yet.');
+  lines.push(numeric(set.last_write_at) ? 'Last written to ' + ago(set.last_write_at) + '.' : 'Not written to yet.');
   if (numeric(set.full_card)) {
-    lines.push('Card ' + set.full_card + ' is full: put in a new card (it becomes card ' + (set.full_card + 1) + ').');
+    lines.push(
+      'Card ' + set.full_card + ' is full. Plug in a new card, and it becomes card ' + (set.full_card + 1) + '.'
+    );
   }
   return lines;
 }
 /* A card's state other than in use (archive format 1, cardset/store.rs VolumeState), in
  * words a family can read. */
 const CARD_STATES = {
-  unavailable: 'cannot be read now',
+  unavailable: 'can’t be read right now',
   lost: 'marked as lost',
   retired: 'no longer written to',
   damaged: 'damaged',
-  identity_conflict: 'another card has the same name: keep only one of them plugged in'
+  identity_conflict: 'another card has the same name, so keep only one of them plugged in'
 };
 /* One card of the set, in a line. */
 function cardLine(c) {
   const st = text(c.state);
   return joined([
     'Card ' + c.number,
-    c.plugged ? 'in now' : 'not in',
+    c.plugged ? 'plugged in' : 'not plugged in',
     plural(count(c.files), 'file'),
     c.full ? 'full' : '',
     st && st !== 'in_use' ? text(CARD_STATES[st], st.replaceAll('_', ' ')) : ''
@@ -3016,7 +3018,7 @@ function cardLine(c) {
 function driveOffer(d, next) {
   const name = joined([text(d.label, 'A drive'), d.size ? bytes(d.size) : '', text(d.fstype)]);
   if (numeric(d.card)) {
-    return { name, said: 'Card ' + d.card + ' of your set.', action: null, check: d.card };
+    return { name, said: 'Your backup card ' + d.card + '.', action: null, check: d.card };
   }
   const older = object(d.older_set);
   if (numeric(older.number)) {
@@ -3027,9 +3029,9 @@ function driveOffer(d, next) {
         d.why,
         'Card ' +
           older.number +
-          ' of an earlier backup set' +
-          (numeric(older.made) ? ' (made on ' + madeOn(older.made) + ')' : '') +
-          '. This server can use it again.'
+          ' of your earlier backup cards' +
+          (numeric(older.made) ? ', made on ' + madeOn(older.made) : '') +
+          '. Your server can use it again.'
       ),
       action: null,
       older: older.number,
@@ -3039,13 +3041,13 @@ function driveOffer(d, next) {
   if (d.usable === true) {
     return {
       name,
-      said: 'Empty: it can be card ' + next + ' of the set.',
-      action: 'Use this as card ' + next + ' of the set'
+      said: 'Empty. It can become backup card ' + next + '.',
+      action: 'Use as backup card ' + next
     };
   }
-  return { name, said: text(d.why, 'It cannot be a backup card.'), action: null };
+  return { name, said: text(d.why, 'This can’t be used as a backup card.'), action: null };
 }
-const CARDS_PIN = 'Choosing, writing and checking backup cards needs your PIN on every device, the server too.';
+const CARDS_PIN = 'Choosing, writing and checking backup cards needs your PIN on every device, including the server.';
 /* The day a set was made, with its year ("3 Mar 2025"). */
 function madeOn(at) {
   return new Date(at * 1000).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
@@ -3059,7 +3061,7 @@ function cardsTaskLine(task) {
   }
   const check = task.kind === 'check';
   if (task.running === true) {
-    let doing = 'Reading the cards so this server can use them again';
+    let doing = 'Reading the cards so your server can use them again';
     if (check) {
       doing = numeric(task.card) ? 'Checking card ' + task.card : 'Checking card';
     }
@@ -3067,7 +3069,7 @@ function cardsTaskLine(task) {
       numeric(task.total) && task.total > 0 ? ': ' + count(task.done) + ' of ' + plural(task.total, 'file') : '';
     return { line: doing + far + '…', running: true, failed: false };
   }
-  const done = check ? 'The check has finished.' : 'This server uses the cards again.';
+  const done = check ? 'The check has finished.' : 'Your server uses these cards again.';
   return {
     line: text(task.message, task.ok === false ? 'It stopped before the end.' : done),
     running: false,
@@ -3149,10 +3151,10 @@ function checkDialog(d, number) {
   cardsConfirm(
     'Check card ' + number + '?',
     [
-      'NekoServer reads every copy on card ' +
+      'NekoServer reads every file on card ' +
         number +
-        ' and compares it with what it wrote. Nothing on the card is changed or erased.',
-      'A damaged copy is written again by the next run, onto the newest card. A full card can take a while; you can close this page meanwhile. Leave the card in until it has finished.'
+        ' and compares it with what it saved there. Nothing on the card is changed or erased.',
+      'If a file is damaged, the next backup to the cards saves it again on your newest card. A full card can take a while to check. You can close this page meanwhile, but leave the card plugged in until it has finished.'
     ],
     'Check card ' + number,
     () => startCardsTask('cards-check', { mount: d.mount, number })
@@ -3171,10 +3173,10 @@ function takeBackDialog(set, numbers) {
     [
       'NekoServer reads what is on ' +
         which +
-        ', so it knows those files are already on a card, and then writes on to them as before. Nothing on the cards is erased.',
-      'Only do this with your own cards: a card from someone else’s server would become part of yours.'
+        ', so it knows which files are already on a card. Then it keeps adding to them as before. Nothing on the cards is erased.',
+      'Only do this with your own cards. A card from someone else’s server would get mixed into your backups.'
     ],
-    'Use these cards',
+    'Use these cards again',
     () => startCardsTask('cards-take-back', { set, numbers })
   );
 }
@@ -3185,11 +3187,11 @@ function enrolDialog(d, next) {
   const label = el(
     'label',
     'field check',
-    'I understand the copies on the cards are not encrypted: anyone holding a card can read them.'
+    'I understand the files on the cards are not encrypted. Anyone who has a card can read them.'
   );
   label.prepend(tick);
   const go = button(
-    'Use this as card ' + next,
+    'Use as backup card ' + next,
     () => {
       go.disabled = true; // once: a second press would ask for the card twice
       void startCardsTask('cards-enrol', { mount: d.mount, number: next, acknowledged: tick.checked });
@@ -3199,11 +3201,11 @@ function enrolDialog(d, next) {
   const cancel = button('Cancel', () => $('dialog').close(), 'button secondary');
   const row = el('div', 'dialog-actions');
   row.append(go, cancel);
-  openDialog('BACKUP CARDS', 'Use this card as card ' + next + '?', [
+  openDialog('BACKUP CARDS', 'Use this as backup card ' + next + '?', [
     el(
       'p',
       '',
-      'NekoServer adds a NekoBackup folder to it and copies your photos and documents into it, a little more each night it is plugged in. Nothing on it is erased; the card is never formatted.'
+      'NekoServer adds a NekoBackup folder to it and copies your photos and documents into it, a little more each night it is plugged in. Nothing on it is erased, and the card is never formatted.'
     ),
     label,
     row
@@ -3232,7 +3234,7 @@ function useAgain(older, busy) {
   if (sets.size > 1) {
     return [
       hint(
-        'Cards of two different backup sets are plugged in. Leave in only the cards of one set, then press Look again.'
+        'Cards from two different groups of backup cards are plugged in. Leave in only the cards that belong together, then press Look again.'
       )
     ];
   }
@@ -3242,7 +3244,7 @@ function useAgain(older, busy) {
     'cards-take-back'
   );
   go.disabled = busy;
-  return [el('p', '', 'These cards were made by this server before it was set up again.'), go];
+  return [el('p', '', 'Your server made these cards before it was set up again.'), go];
 }
 function renderCards() {
   const s = state.status;
@@ -3252,7 +3254,7 @@ function renderCards() {
   if (!cardsOn(s)) {
     put('cards-set', [
       empty(
-        "Backup cards are off. Switch them on on setup's first page, under Storage (run setup again on the server)."
+        'Backup cards are switched off. To switch them on, run setup again on your server and choose them on its first page, under Storage.'
       )
     ]);
     put('cards-drives', []);
@@ -3297,7 +3299,7 @@ function renderCards() {
       offers.map(([, offer]) => offer).filter(offer => offer.older),
       busy
     ),
-    ...(look && !found.length ? [empty('No card or USB stick is plugged in and mounted.')] : found),
+    ...(look && !found.length ? [empty('No card or USB stick is plugged in and ready.')] : found),
     keyed(
       button(look ? 'Look again' : 'Look for cards', () => lookForCards(), 'button small secondary'),
       'cards-look'
@@ -3313,7 +3315,7 @@ function renderCards() {
  * does it (runtime nest/page.rs); the page looks again every 3 seconds while one runs.
  * It is drawn again only when an answer changed, so a form being typed into stays. */
 const NEST_PIN =
-  'Family Nest shows invites and Recovery Kits, which open your backups: it needs your PIN on every device.';
+  'Family Nest shows invites and Recovery Kits, which can open your backups. So it needs your PIN on every device.';
 const NEST = {
   answer: null, // the last nest-state answer
   asked: false,
@@ -3348,7 +3350,7 @@ const NEST_STATES = {
   idle: ['unknown', 'Not backed up yet'],
   scanning: ['running', 'Preparing'],
   uploading: ['running', 'Uploading'],
-  waiting_retry: ['warning', 'Waiting to retry'],
+  waiting_retry: ['warning', 'Waiting to try again'],
   completed: ['pass', 'Backed up'],
   completed_unreadable: ['warning', 'Backed up, some files skipped'],
   failed: ['fail', 'Failed']

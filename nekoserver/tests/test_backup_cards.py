@@ -209,13 +209,13 @@ class PageTests(unittest.TestCase):
             ('cardsOn', {'cards': {'enabled': True}}),
             ('cardsOn', {}),
         )
-        self.assertEqual(said[0][0], 'Card 2 is in.')
+        self.assertEqual(said[0][0], 'Card 2 is plugged in.')
         self.assertEqual(said[0][1], '1234 files on the cards, 1 file waiting for a card.')
         self.assertTrue(said[0][2].startswith('Last written '))
-        self.assertEqual(said[1][0], 'No card of the set is in. 1 card in the set.')
-        self.assertEqual(said[1][-1], 'Card 2 is full: put in a new card (it becomes card 3).')
+        self.assertEqual(said[1][0], 'None of your backup cards is plugged in. You have 1 card.')
+        self.assertEqual(said[1][-1], 'Card 2 is full. Plug in a new card, and it becomes card 3.')
         self.assertTrue(said[2][0].startswith('No card is set up yet.'))
-        self.assertEqual(said[3], 'Card 1 · not in · 1200 files · full')
+        self.assertEqual(said[3], 'Card 1 · not plugged in · 1200 files · full')
         self.assertEqual(said[4:], [True, False])
 
     def test_a_task_is_said_in_a_line_while_it_runs_and_after(self):
@@ -230,7 +230,7 @@ class PageTests(unittest.TestCase):
         )
         self.assertEqual(said[0], {'line': 'Checking card 2: 1 of 4 files…', 'running': True, 'failed': False})
         self.assertEqual(said[1]['line'], 'Checking card 2…')
-        self.assertEqual(said[2]['line'], 'Reading the cards so this server can use them again: 10 of 52 files…')
+        self.assertEqual(said[2]['line'], 'Reading the cards so your server can use them again: 10 of 52 files…')
         self.assertEqual(said[3], {'line': 'Card 2 checked: 4 copies fine.', 'running': False, 'failed': False})
         self.assertEqual(said[4], {'line': 'It stopped before the end.', 'running': False, 'failed': True})
         self.assertEqual(said[5:], [None, None])
@@ -243,7 +243,7 @@ class PageTests(unittest.TestCase):
         self.assertEqual(said[1]['older'], 2)
         self.assertIsNone(said[1]['action'])
         self.assertEqual(said[1]['said'], 'This card belongs to another backup set.')  # the server's words
-        self.assertTrue(said[2]['said'].startswith('Card 2 of an earlier backup set (made on '), said[2])
+        self.assertTrue(said[2]['said'].startswith('Card 2 of your earlier backup cards, made on '), said[2])
         self.assertIn('2023', said[2]['said'])  # the set's year: 1700000000 is November 2023
 
     def test_each_drive_is_offered_only_as_the_server_judged_it(self):
@@ -252,11 +252,11 @@ class PageTests(unittest.TestCase):
         ours = {'label': 'C1', 'fstype': 'ext4', 'card': 1}
         said = page(('driveOffer', empty), ('driveOffer', theirs), ('driveOffer', ours))
         # driveOffer(d, next) with next missing: the harness passes one argument.
-        self.assertIn('Use this as card', said[0]['action'])
+        self.assertIn('Use as backup card', said[0]['action'])
         self.assertEqual(
             said[1], {'name': 'OLD · ext4', 'said': 'This card belongs to another backup set.', 'action': None}
         )
-        self.assertEqual(said[2]['said'], 'Card 1 of your set.')
+        self.assertEqual(said[2]['said'], 'Your backup card 1.')
 
     def test_a_card_s_state_is_said_in_plain_words(self):
         def line(state):
@@ -265,7 +265,7 @@ class PageTests(unittest.TestCase):
         said = page(*[('cardLine', line(s)) for s in ('identity_conflict', 'unavailable', 'retired', 'lost')])
         self.assertNotIn('identity conflict', said[0])
         self.assertIn('another card has the same name', said[0])
-        self.assertIn('cannot be read now', said[1])
+        self.assertIn('can’t be read right now', said[1])
         self.assertIn('no longer written to', said[2])
         self.assertIn('marked as lost', said[3])
 
@@ -273,7 +273,7 @@ class PageTests(unittest.TestCase):
         # The server takes back only the set and the cards the page showed (cards/tasks.rs
         # not_as_shown): the request names them.
         [answer] = page(('cardsTakeBack', {'drives': OLDER_CARDS, 'answer': {'ok': True, 'message': 'Started.'}}))
-        self.assertIn('These cards were made by this server before it was set up again.', answer['before'])
+        self.assertIn('Your server made these cards before it was set up again.', answer['before'])
         self.assertEqual(answer['title'], 'Use these cards again?')
         self.assertIn('cards 1 and 2', answer['dialog'])
         self.assertEqual(answer['sent'], [{'set': 'set-from-before', 'numbers': [1, 2]}])
@@ -303,7 +303,7 @@ class PageTests(unittest.TestCase):
         other = {**OLDER_CARDS[1], 'older_set': {**OLDER_CARDS[1]['older_set'], 'set': 'another-set'}}
         [answer] = page(('cardsTakeBack', {'drives': [OLDER_CARDS[0], other], 'answer': {'ok': True}}))
         self.assertFalse(answer['offered'])
-        self.assertIn('two different backup sets', answer['before'])
+        self.assertIn('two different groups of backup cards', answer['before'])
 
     def test_an_unlock_that_ran_out_while_a_dialog_was_open_asks_the_pin_and_sends_again(self):
         # Use this as card N, and a fan dialog: E43 opens Unlock changes, never a bare code.
@@ -492,7 +492,7 @@ class PageInBrowserTests(unittest.TestCase):
         )
         shown = json.loads(done.stdout)[0]
         self.assertIn('Backup cards', shown)
-        self.assertIn('Card 2 is in.', shown)
+        self.assertIn('Card 2 is plugged in.', shown)
         self.assertIn('1234 files on the cards, 1 file waiting for a card.', shown)
         self.assertIn('Write to the card now', shown)
 
@@ -509,11 +509,11 @@ class PageInBrowserTests(unittest.TestCase):
             seen = json.loads(done.stdout)[0]
             with self.subTest(width=width):
                 self.assertTrue(seen['nav'])
-                self.assertIn('Card 2 is in.', seen['set'])
+                self.assertIn('Card 2 is plugged in.', seen['set'])
                 self.assertIn('Write to the card now', seen['set'])
-                self.assertIn('Empty: it can be card 2 of the set.', seen['drives'][0])
+                self.assertIn('Empty. It can become backup card 2.', seen['drives'][0])
                 self.assertIn('formatted ntfs', seen['drives'][1])
-                self.assertEqual(seen['dialog'], 'Use this card as card 2?')
+                self.assertEqual(seen['dialog'], 'Use this as backup card 2?')
                 self.assertEqual(seen['toast'], 'Card 2 is ready. Write “2” on it.')
                 enrol = [r for r in StandInControl.asked if r['op'] == 'cards_enrol']
                 self.assertEqual(enrol[0]['mount'], '/run/media/amy/CARD')
@@ -586,7 +586,7 @@ class CardTasksInBrowserTests(unittest.TestCase):
                     a_task('take_back', True, 10, 52),
                     a_task('take_back', False, 52, 52, True, taken),
                 ]
-                seen = self.run_task(look=look, width=390, start='Use these cards again', go='Use these cards')
+                seen = self.run_task(look=look, width=390, start='Use these cards again', go='Use these cards again')
                 self.assertIn(['Use these cards again', True], seen['offered'])
                 self.assertNotIn('Check this card', [b[0] for b in seen['offered']])
                 self.assertEqual(seen['dialog'][:2], ['BACKUP CARDS', 'Use these cards again?'])
@@ -595,7 +595,7 @@ class CardTasksInBrowserTests(unittest.TestCase):
                 self.assertEqual(seen['toast'], 'Using these cards again: reading them…')
                 self.assertEqual(
                     seen['lines'][0],
-                    ['Reading the cards so this server can use them again: 10 of 52 files…', False, True],
+                    ['Reading the cards so your server can use them again: 10 of 52 files…', False, True],
                 )
                 self.assertEqual(seen['lines'][-1], [taken, False, False])
                 self.assertEqual([r['op'] for r in StandInControl.asked].count('cards_take_back'), 1)
@@ -639,7 +639,7 @@ class CardTasksInBrowserTests(unittest.TestCase):
     def test_the_pin_is_asked_for_when_this_device_is_not_signed_in(self):
         StandInControl.drives = OLDER_CARDS
         StandInControl.start = {'ok': False, 'error': 'E43', 'message': 'Enter your PIN to change this'}
-        seen = self.run_task(look='neko', width=1280, start='Use these cards again', go='Use these cards')
+        seen = self.run_task(look='neko', width=1280, start='Use these cards again', go='Use these cards again')
         self.assertEqual(seen['asked'], ['BACKUP CARDS', 'Unlock changes'])
         self.assertEqual(seen['lines'], [])
 
