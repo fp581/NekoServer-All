@@ -3577,11 +3577,26 @@ fn nest_alerts(out: &mut Alerts, s: &Value) {
         } else {
             format!("No backup from {name} for {days} days")
         };
+        let when = |key: &str| {
+            slot["nest_off"][key]
+                .as_i64()
+                .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
+                .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
+                .unwrap_or_default()
+        };
+        // The cause the nest knows itself comes first (nest::host::late_slots).
+        let detail = if let Some(percent) = slot["full"].as_f64() {
+            format!("Their slot here is {percent}% full, so their backups may no longer fit. Make the slot bigger (Change size on the Family Nest page), or ask {name} to back up fewer folders. The backups kept here are safe.")
+        } else if slot["nest_off"].is_object() {
+            format!("This server was off (or its Family Nest timer stopped) from {} to {}, after their last backup came in, so their backups could not reach it. Their next backup should come by itself; if none comes within a day, ask {name}: the Family Nest page on their dashboard says why. The backups kept here are safe.", when("from"), when("until"))
+        } else {
+            format!("Their server may be switched off, or its backups stopped. Ask {name}: the Family Nest page on their dashboard says why. The backups kept here are safe.")
+        };
         out.add(
             format!("nest:late:{}", text(&slot["id"])),
             "warning",
             title,
-            &format!("Their server may be switched off, or its backups stopped. Ask {name}: the Family Nest page on their dashboard says why. The backups kept here are safe."),
+            &detail,
         );
     }
     for machine in s["nest"]["machines"].as_array().into_iter().flatten() {
@@ -9430,6 +9445,25 @@ mod split_tests {
             crate::notify::label_of("nest:late:ab12").unwrap(),
             "Family Nest: a family member's backups have stopped"
         );
+    }
+
+    /// The nest says the real cause of a late backup when it knows it: the slot full, or
+    /// this server off since the last backup came; else it asks the family member.
+    #[test]
+    fn a_late_backup_says_the_cause_the_nest_knows() {
+        let day = 86_400;
+        let s = json!({"generated_at": (10 * day) as f64, "nest": {"late": [
+            {"id": "a", "name": "Amy", "since": 6 * day, "full": 97.5},
+            {"id": "b", "name": "Ben", "since": 6 * day, "nest_off": {"from": 6 * day + 3600, "until": 9 * day}},
+            {"id": "c", "name": "Cy", "since": 6 * day},
+        ]}});
+        let mut out = Alerts::default();
+        nest_alerts(&mut out, &s);
+        let detail = |i: usize| text(&out.0[i]["detail"]).to_string();
+        assert!(detail(0).contains("97.5% full"), "{}", detail(0));
+        assert!(!detail(0).contains("switched off"), "{}", detail(0));
+        assert!(detail(1).contains("This server was off"), "{}", detail(1));
+        assert!(detail(2).contains("Their server may be switched off"), "{}", detail(2));
     }
 
     #[test]

@@ -795,6 +795,7 @@ pub fn last_backup(mount: &Path) -> Option<u64> {
 /// the media drive away, the drive's own alert says it.
 pub fn late_slots(place: &Place, now: u64) -> Vec<Value> {
     let drive_away = images_drive_away(place);
+    let awake = read(&place.host_file("awake.json"));
     slots(place)
         .into_iter()
         .filter_map(|slot| {
@@ -806,9 +807,20 @@ pub fn late_slots(place: &Place, now: u64) -> Vec<Value> {
             }
             let last = last_backup(&mount);
             let since = last.or_else(|| slot["created"].as_u64())?;
-            late(since, now).then(
-                || json!({"id": id, "name": slot["name"], "since": since, "never": last.is_none()}),
-            )
+            if !late(since, now) {
+                return None;
+            }
+            let mut found = json!({"id": id, "name": slot["name"], "since": since, "never": last.is_none()});
+            // The causes the nest knows itself, so its owner is not sent to ask the family
+            // about a full slot, or about days this server was off.
+            let used = usage(place, &id);
+            if used["nearly_full"] == true {
+                found["full"] = used["percent"].clone();
+            }
+            if awake["off_until"].as_u64().is_some_and(|until| until > since) {
+                found["nest_off"] = json!({"from": awake["off_from"], "until": awake["off_until"]});
+            }
+            Some(found)
         })
         .collect()
 }
@@ -827,6 +839,25 @@ pub fn slot_readings(place: &Place) -> Vec<Value> {
                 "check": checks["slots"][&id]})
         })
         .collect()
+}
+
+/// The nest's note of when it was last awake (host/awake.json), written by its tick at most
+/// once an hour. A gap of more than six hours means this server was off, or its ticks
+/// stopped, from then until now: kept as the last such span, so a late backup can be said
+/// as this server's absence, not the family's.
+fn note_awake(place: &Place, now: u64) -> Result<()> {
+    let file = place.host_file("awake.json");
+    let mut awake = read(&file);
+    match awake["at"].as_u64() {
+        Some(at) if now.saturating_sub(at) < 3600 => return Ok(()),
+        Some(at) if now.saturating_sub(at) > 6 * 3600 => {
+            awake["off_from"] = json!(at);
+            awake["off_until"] = json!(now);
+        }
+        _ => {}
+    }
+    awake["at"] = json!(now);
+    write(&file, &awake)
 }
 
 /// Whether a slot last heard of at `since` is late at `now`.
@@ -1168,6 +1199,7 @@ pub fn tick(place: &Place) -> Result<()> {
         .is_some_and(|data| crate::maintenance::parts::changing(data).exists());
     let _ = mount_all(place, !updating);
     note_address(place);
+    let _ = note_awake(place, super::now());
     let settings = host_settings(place);
     let state = read(&place.host_file("maintenance.json"));
     let time = settings["maintenance_time"]
@@ -1452,6 +1484,24 @@ mod tests {
         let p = preview_from(&listed, (7, 4, 6));
         assert_eq!(p["remove"].as_array().unwrap().len(), 1);
         assert!(p["future"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_long_gap_between_ticks_is_noted_as_the_nest_being_off() {
+        let root = crate::testkit::temp_dir().join(format!("neko-awake-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let place = Place::from_settings(&json!({"data_mount": root.display().to_string()})).unwrap();
+        fs::create_dir_all(place.host()).unwrap();
+        let hour = 3600;
+        note_awake(&place, 100 * hour).unwrap();
+        note_awake(&place, 100 * hour + 600).unwrap(); // within the hour: not written
+        assert_eq!(read(&place.host_file("awake.json"))["at"], 100 * hour);
+        note_awake(&place, 102 * hour).unwrap();
+        assert!(read(&place.host_file("awake.json"))["off_until"].is_null());
+        note_awake(&place, 150 * hour).unwrap();
+        let awake = read(&place.host_file("awake.json"));
+        assert_eq!((awake["off_from"].as_u64(), awake["off_until"].as_u64()), (Some(102 * hour), Some(150 * hour)));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
