@@ -32,21 +32,21 @@ const CSP:&str="default-src 'none'; script-src 'self'; style-src 'self'; img-src
 /// Every error the dashboard server answers with. Short, stable codes: the page and
 /// DASHBOARD.md explain each one (E01/E02/E12 are detected by the page itself).
 pub const ERRORS: &[(&str, u16, &str)] = &[
-    ("E10", 503, "Readings not ready yet"),
-    ("E11", 503, "Readings could not be read"),
-    ("E20", 503, "Live readings unavailable"),
+    ("E10", 503, "No readings yet"),
+    ("E11", 503, "Can’t read the latest readings"),
+    ("E20", 503, "No live readings right now"),
     // Not "fan and light control" (its first job): the control service also unlocks the
     // PIN for app restarts, updates and Ask Neko, where that title made no sense.
     ("E21", 503, "The control service is not running"),
     ("E40", 404, "Page not found"),
     ("E41", 403, "Open the dashboard from its own address"),
-    ("E42", 400, "Request not supported"),
+    ("E42", 400, "This request is not supported"),
     ("E43", 403, "Enter your PIN to change this"),
     ("E44", 403, "Wrong PIN"),
-    ("E45", 429, "Too many tries; wait a while"),
-    ("E46", 503, "The change could not be saved"),
-    ("E47", 409, "Not now: something else is using it"),
-    ("E48", 403, "Protected: can't be stopped from here"),
+    ("E45", 429, "Too many wrong PINs"),
+    ("E46", 503, "Your change could not be saved"),
+    ("E47", 409, "Not now, your server is busy"),
+    ("E48", 403, "This can’t be stopped from here"),
 ];
 /// The HTTP status for a coded answer from the control service.
 fn status_of(code: &str) -> u16 {
@@ -765,7 +765,8 @@ fn merge_nvidia(value: &mut Value, status: &Value, now: f64) {
                 gpu["sampled_at"] = json!(at);
                 gpu["source"] = json!("NVIDIA driver (every minute)");
             } else {
-                gpu["source"] = json!("NVIDIA readings are out of date (the collector stopped)");
+                gpu["source"] =
+                    json!("NVIDIA readings are out of date: the program that reads them stopped");
             }
         }
     }

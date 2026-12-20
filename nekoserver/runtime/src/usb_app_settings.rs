@@ -84,7 +84,7 @@ fn stale(nightly: &Path, guard: &Path, report: &Path, now: f64) -> Result<Option
     let tried = modified(report) > modified(guard);
     Ok((days > crate::backup::DUMP_STALE_DAYS && tried).then(|| {
         format!(
-            "the newest nightly app backup ({}) is {} days old, so the USB drive holds app settings that old; the nightly app backup has not succeeded since",
+            "the newest nightly app backup is from {} ({} days ago), so the app settings on the USB drive are that old too. The nightly app backup has not worked since then",
             day(&name),
             days as u64
         )
@@ -138,7 +138,7 @@ fn copy_newest_with(
     }
     if free < size + SPARE {
         return Ok(Some(format!(
-            "the app settings did not fit on the USB drive ({} needed, {} free): the photos and the other backups were copied first; make room on the drive or use a bigger one, and the next weekly copy takes them",
+            "the app settings did not fit on the USB drive. They need {}, and {} is free. Your photos and other backups were copied first. Make room on the drive or use a bigger one, and the next weekly copy takes the app settings too",
             size_said(size + SPARE),
             size_said(free)
         )));
@@ -155,7 +155,7 @@ fn copy_newest_with(
     if let Err(e) = made {
         let _ = fs::remove_dir_all(&partial);
         if removed_first {
-            let said = format!("{e}; the copy before was removed to make room, so the USB drive holds no app settings now");
+            let said = format!("{e}. The earlier copy was deleted to make room, so the USB drive holds no app settings now");
             return Err(Error::new(&said));
         }
         return Err(e);
@@ -189,7 +189,7 @@ fn set_aside(nightly: &Path, name: &str) -> Result<std::path::PathBuf> {
         return Err(common::failed(
             &args,
             code,
-            "could not set the newest nightly app backup aside for the copy (did the nightly app backup remove it meanwhile? the next weekly copy takes the newer one)",
+            "your server could not set the newest nightly app backup aside to copy it. The nightly app backup may have deleted it in the meantime. The next weekly copy takes the newer one",
         ));
     }
     Ok(aside)
@@ -283,7 +283,7 @@ fn remove(copies: &[std::path::PathBuf]) -> Result<()> {
     Ok(())
 }
 
-pub(crate) const NO_KEY: &str = "the app settings were not copied to the USB drive: there is no backup password yet to protect them (they hold the apps' keys); run  sudo bash install.sh  to choose one";
+pub(crate) const NO_KEY: &str = "the app settings were not copied to the USB drive, because there is no backup password yet to protect them. They hold the apps' keys. Run setup again to choose a password: sudo bash install.sh";
 
 /// A size in plain words.
 pub(crate) fn size_said(bytes: u128) -> String {
@@ -381,7 +381,7 @@ fn seal(snapshot: &Path, name: &str, into: &Path, key_dir: &Path, scratch: &Path
         // Read back from the drive and decrypted: the bytes that were archived.
         if decrypted_digest(&into.join(ARCHIVE), &pass_file)? != archived {
             return Err(Error::new(
-                "the app settings' copy on the USB drive did not read back as written (a failing drive or cable?); it was not kept",
+                "the copy of the app settings on the USB drive did not read back the same as it was written, so it was deleted. The drive or its cable may be failing",
             ));
         }
         let nightly = common::json(&snapshot.join("manifest.json"), 128_000_000);
@@ -418,7 +418,7 @@ fn sealed_for(password: &str, cert: &Path, output: &Path) -> Result<()> {
         .write_all(password.as_bytes())?;
     if !child.wait()?.success() {
         return Err(Error::new(
-            "Could not seal the app settings' copy for the backup key",
+            "Your server could not encrypt the copy of the app settings with the backup password",
         ));
     }
     Ok(())
@@ -474,7 +474,7 @@ fn encrypt(snapshot: &Path, output: &Path, pass_file: &Path) -> Result<String> {
     streamed?;
     if !archived.success() || !encrypted.success() {
         return Err(Error::new(
-            "Could not write the app settings' copy to the USB drive",
+            "Your server could not write the copy of the app settings to the USB drive",
         ));
     }
     fs::File::open(output)?.sync_all()?;
@@ -866,12 +866,12 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(
-            said.starts_with("the app settings did not fit on the USB drive ("),
+            said.starts_with("the app settings did not fit on the USB drive. They need "),
             "{said}"
         );
-        assert!(said.contains("3 MB free"), "{said}");
+        assert!(said.contains("3 MB is free"), "{said}");
         assert!(
-            said.contains("the photos and the other backups were copied first"),
+            said.contains("Your photos and other backups were copied first"),
             "{said}"
         );
         assert_eq!(names(&usb.join(FOLDER)), Vec::<String>::new());
@@ -946,7 +946,7 @@ mod tests {
         let at = |days: f64| stale(&media.join(NIGHTLY), &guard, &report, made + days * 86400.0);
         assert_eq!(at(1.0).unwrap(), None);
         let said = at(9.5).unwrap().unwrap();
-        assert!(said.contains("(2023-11-14) is 9 days old"), "{said}");
+        assert!(said.contains("from 2023-11-14 (9 days ago)"), "{said}");
         let empty = stale(&root.join("empty"), &guard, &report, made).unwrap();
         assert_eq!(empty, None);
         // Settings changed after the nightly backup's last run (the apps added back after a

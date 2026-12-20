@@ -40,10 +40,10 @@ it is checked):
 - The earlier image is back and the app's container runs on it; the app's page answers with
   its settings as before.
 - The report says `fail` with `rolled_back` true and the reason in plain words:
-  `<app> <version>: <what failed>; undone, <app> runs its previous version and the update is
-  tried again next week`; the update stays pending.
-- The dashboard shows a warning, `Weekly app updates: an update was undone; everything runs
-  as before`, with `The update was undone: what it changed is back on its previous version and
+  `<app> <version>: <what failed>. The update was undone, <app> runs its previous version
+  again, and the update is tried again next week`; the update stays pending.
+- The dashboard shows a warning, `Weekly app updates: an update was undone, and everything runs
+  as before`, with `The update was undone. What it changed is back on its previous version and
   works as before. It is tried again next week. Why: ...`, never `Urgent`
   (`a_rolled_back_weekly_update_says_the_apps_are_back_and_working`, runtime/src/collect.rs).
   An app left broken after another app's update was undone that night makes the night a

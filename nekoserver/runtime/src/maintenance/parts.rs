@@ -160,7 +160,7 @@ pub(super) fn install(server: &dyn Server, part: &Part, old: &str, new: &str) ->
     let why = |e: Error| e.to_string().replacen(&own, "", 1);
     let outcome = match now {
         Err(e) => Outcome::NotTried(format!(
-            "its check does not pass as it runs now ({})",
+            "it does not pass its check as it runs now ({})",
             why(e)
         )),
         Ok(()) => match tried(new) {
@@ -306,7 +306,9 @@ fn id_of(image: &str) -> Result<String> {
     let id = id.trim();
     match image_id(id) {
         true => Ok(id.to_string()),
-        false => Err(Error::new(&format!("{image} has no valid image ID here"))),
+        false => Err(Error::new(&format!(
+            "{image} could not be found on your server by its ID"
+        ))),
     }
 }
 /// The image `part`'s tag names now, and the one the maker's tag names (downloaded). The
@@ -316,7 +318,7 @@ fn download(server: &dyn Server, data: &Path, part: &Part) -> Result<(String, St
     // a download would write over it and then remove it.
     if record(data, part.name).exists() {
         return Err(Error::new(
-            "its earlier update must first be put back to the version it ran before, which each check tries again",
+            "its earlier update must first be undone, back to the version it ran before. Each check tries this again",
         ));
     }
     let old = server.image(part)?;
@@ -344,7 +346,7 @@ fn image_bytes(names: &[String]) -> Result<u64> {
             let size = docker(&["image", "inspect", "--format", "{{.Size}}", p.image])?;
             size.trim()
                 .parse::<u64>()
-                .map_err(|_| Error::new("Invalid image size"))
+                .map_err(|_| Error::new("the size of its new version could not be read"))
         })
         .sum()
 }
@@ -442,7 +444,7 @@ fn update_on(
         let name = format!("{} {}", part.what, found["version"].as_str().unwrap_or(""));
         if !night() {
             failed.push(format!(
-                "{}: the night ended first; it is updated on the next update night",
+                "{}: the night ended first, so it is updated on the next update night",
                 part.what
             ));
             continue;
@@ -451,7 +453,7 @@ fn update_on(
         // record must stay until that is done, and the next check tries it again.
         if record(data, part.name).exists() {
             failed.push(format!(
-                "{name}: its earlier update could not be put back to the image it ran before yet; the next update check tries again, and this update waits until then"
+                "{name}: its earlier update could not be undone yet. The next update check tries again, and this update waits until then"
             ));
             continue;
         }
@@ -487,18 +489,18 @@ fn update_on(
             }
             Outcome::NotTried(why) => {
                 failed.push(format!(
-                    "{name}: {why}; nothing was changed, and the update is tried again next week"
+                    "{name}: {why}. Nothing was changed, and the update is tried again next week"
                 ));
             }
             Outcome::Undone(why) => {
                 crate::updates::unchoose(data, part.name, sig)?;
                 undone += 1;
                 failed.push(format!(
-                    "{name}: {why}; undone, it runs its previous image again"
+                    "{name}: {why}. It went back to its previous version"
                 ));
             }
             Outcome::Broken(why, then) => {
-                failed.push(format!("{name}: {why}; then its previous image failed its check too ({then}); the next update check puts it back again"));
+                failed.push(format!("{name}: {why}. Then its previous version failed its check too ({then}). The next update check puts it back again"));
             }
         }
     }
@@ -666,7 +668,7 @@ fn same_machine(before: &Value, now: &Value) -> std::result::Result<(), String> 
         }
     }
     if now["serve"] != before["serve"] {
-        return Err("it no longer passes through the same ports".into());
+        return Err("it no longer uses the same ports".into());
     }
     Ok(())
 }
@@ -683,7 +685,7 @@ fn backup_service(before: &Value, made: &mut bool) -> std::result::Result<(), St
     let password = before["password"].as_str().unwrap_or("");
     if !*made {
         crate::nest::host::add_login(host, CHECK_LOGIN, password)
-            .map_err(|e| format!("its login tool did not make a login ({e})"))?;
+            .map_err(|e| format!("its own login tool could not create a login ({e})"))?;
         *made = true;
     }
     let asked = |password: &str| {
@@ -716,7 +718,7 @@ fn backup_service_verdict(
     };
     if wrong != 401 {
         return Err(format!(
-            "it answered {wrong} to a wrong password, so the slots' logins are not in force"
+            "it answered {wrong} to a wrong password, so the logins of the family spaces are not being checked"
         ));
     }
     if matches!(right, 401 | 403) || right >= 500 {
@@ -1135,7 +1137,7 @@ mod tests {
         update_on(&fake, &cfg, &data, &|| true, &mut done, &mut failed).unwrap();
         assert_eq!(done, ["Ollama (Ask Neko) 1.1"]);
         assert!(
-            failed[0].contains("the next update check puts it back"),
+            failed[0].contains("The next update check puts it back"),
             "{failed:?}"
         );
         assert!(record(&data, "tailscale").exists());

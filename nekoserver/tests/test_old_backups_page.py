@@ -13,8 +13,9 @@ from test_dashboard_page import page
 A = 'a' * 32
 B = 'b' * 32
 WORDS = (
-    '4 backups from before the apps drive was replaced (3.0 GB) are kept, beside the new ones, until you '
-    'restore from them or say they may go. They take room on the backup drives; nothing removes them before then.'
+    '4 backups from before the apps drive was replaced (3.0 GB) are still stored next to the new ones. They stay '
+    'until you restore from them or choose to delete them. They take room on the backup drives, and nothing '
+    'deletes them before then.'
 )
 REFUSED = 'Which old backups? Reload the page and try again. Nothing was changed.'
 
@@ -79,11 +80,11 @@ class OldBackupsTests(unittest.TestCase):
         opened = backups(steps=GO[:1])
         self.assertEqual(opened['title'], 'Delete the old backups?')
         self.assertIn(['Delete old backups', True], opened['windowButtons'])
-        done = backups(steps=GO, reply={'ok': True, 'message': 'The backups from before the drive change may go now.'})
+        done = backups(steps=GO, reply={'ok': True, 'message': 'The backups from before the drive change can now be deleted.'})
         self.assertEqual(
             done['sent'], [['old-backups-go', {'pin': '123456', 'origins': {'apps': [A], 'nextcloud': [A, B]}}]]
         )
-        self.assertEqual(done['said'], 'The backups from before the drive change may go now.')
+        self.assertEqual(done['said'], 'The backups from before the drive change can now be deleted.')
         self.assertIsNone(done['window'])
         # Until the server has read them again, the button is not offered a second time.
         self.assertNotIn(['Delete old backups', False], done['buttons'])
@@ -110,7 +111,7 @@ class OldBackupsTests(unittest.TestCase):
         source = shutil.os.path.dirname(__file__) + '/../runtime/src/collect.rs'
         with open(source, encoding='utf-8') as f:
             collect = f.read()
-        self.assertIn('press \\"Old backups may go\\" on the Backups page', collect)
+        self.assertIn('press Delete old backups on the Backups page', collect)
         self.assertIn('Delete old backups', backups()['page'] + str(backups()['buttons']))
 
 

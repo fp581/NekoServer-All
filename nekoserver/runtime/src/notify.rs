@@ -16,38 +16,45 @@ pub(crate) fn label_of(id: &str) -> Option<String> {
 }
 fn label(id: &str) -> Option<String> {
     match id {
-        "monitoring-stale" => return Some("Monitoring data unavailable".into()),
-        "nas:hold" => return Some("The apps are held: a NAS drive stopped taking writes".into()),
-        "memory-pressure" => return Some("Available RAM is low".into()),
-        "temperature" => return Some("CPU temperature is high".into()),
-        "media-stale" => return Some("Media connection checks are stale".into()),
-        "media-failure" => return Some("Media connection checks failed".into()),
-        "backup-key" => return Some("Monthly backups keep the app passwords unencrypted".into()),
+        "monitoring-stale" => return Some("Your server's health readings are out of date".into()),
+        "nas:hold" => {
+            return Some(
+                "Your apps are paused: a drive on the network storage box stopped saving files"
+                    .into(),
+            )
+        }
+        "memory-pressure" => return Some("Your server is low on memory".into()),
+        "temperature" => return Some("Your server's processor is too hot".into()),
+        "media-stale" => {
+            return Some("The checks of your media apps' connections stopped running".into())
+        }
+        "media-failure" => return Some("The check of your media apps' connections failed".into()),
+        "backup-key" => return Some("Your monthly backups store app passwords unencrypted".into()),
         // One id for a sign-in that ran out and one never made (collect.rs, alerts), so
         // the label must not say "signed out" to a server that was never signed in.
         "tailscale:login" => return Some("Phone access needs a Tailscale sign-in".into()),
         "tailscale:off" => return Some("Phone access is off: Tailscale needs you".into()),
         "tailscale:expiry" => {
-            return Some("Phone access stops soon: Tailscale sign-in runs out".into())
+            return Some("Phone access stops soon: your Tailscale sign-in runs out".into())
         }
         "heartbeat:delivery" => {
-            return Some("Outage alerts: the outside monitor is not reached".into())
+            return Some("Outage alerts: your server cannot reach the outside monitor".into())
         }
         "nest:machine:nest" | "nest:machine:library" => {
             return Some("Family Nest: a Tailscale machine needs signing in".into())
         }
-        "battery" => return Some("The server is running on its battery".into()),
+        "battery" => return Some("Your server is running on its battery".into()),
         crate::collect::VPN_DOWN => {
             return Some("Downloads stopped: the download VPN is not connected".into())
         }
         crate::collect::VPN_NOT_APPLIED => {
-            return Some("The download VPN switch did not take effect".into())
+            return Some("Switching the download VPN on or off did not work".into())
         }
         crate::collect::STORAGE_CHANGE => {
             return Some("A change on the Drives page needs you".into())
         }
         crate::collect::MEDIA_CHANGE => {
-            return Some("A change on the Media folders page did not end well".into())
+            return Some("A change on the Media folders page did not go as planned".into())
         }
         crate::collect::ADD_CHANGE => {
             return Some("An app added from the dashboard needs you".into())
@@ -55,15 +62,18 @@ fn label(id: &str) -> Option<String> {
         crate::collect::STREAMING_KEY_NEEDED => {
             return Some("Streaming in Jellyfin needs a free TMDB key".into())
         }
-        "home-network" => {
-            return Some("Home addresses stopped: this server's address at home changed".into())
-        }
+        "home-network" => return Some(
+            "Home addresses stopped working: your server's address on your home network changed"
+                .into(),
+        ),
         "notifications:delivery" => {
             return Some("Phone alerts could not be delivered for a while".into())
         }
         "cards:quiet" => {
             let days = crate::collect::cards_reminder_days();
-            return Some(format!("Backup cards: no card written for {days:.0} days"));
+            return Some(format!(
+                "Backup cards: nothing saved to a card for {days:.0} days"
+            ));
         }
         _ => {}
     }
@@ -76,15 +86,17 @@ fn label(id: &str) -> Option<String> {
             && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
         let said = match what {
             // nest:<what>:<nest> (collect.rs nest_backup_alerts): this home's own backups.
-            "backup" if nest => "Family Nest: this home's backups to a nest need you",
-            "dated" if nest => "Family Nest: restore points of this home dated in the future",
-            "kit" if nest => "Family Nest: no up-to-date Recovery Kit is kept",
+            "backup" if nest => "Family Nest: your backups to a nest need you",
+            "dated" if nest => "Family Nest: some of your backups are dated in the future",
+            "kit" if nest => "Family Nest: no up-to-date Recovery Kit is saved",
             // nest:<what>:<slot id> (collect.rs nest_alerts): a slot kept here, said
             // without the person's name.
             "late" if slot => "Family Nest: a family member's backups have stopped",
-            "check" if slot => "Family Nest: the check of a family member's backups found damage",
+            "check" if slot => {
+                "Family Nest: the weekly check found damage in a family member's backups"
+            }
             "future" if slot => {
-                "Family Nest: a family member's slot holds restore points dated in the future"
+                "Family Nest: a family member's space has backups dated in the future"
             }
             _ => return None,
         };
@@ -97,7 +109,7 @@ fn label(id: &str) -> Option<String> {
             && key
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b".:-_".contains(&b));
-        return plain.then(|| "Network storage box: connection lost".to_string());
+        return plain.then(|| "Your network storage box is not connected".to_string());
     }
     if kind == "share" {
         // share:<what it holds> (collect.rs share_alerts): a folder of the person's own
@@ -109,7 +121,7 @@ fn label(id: &str) -> Option<String> {
             && key
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b));
-        return plain.then(|| "Your shared folder on the network does not answer".to_string());
+        return plain.then(|| "A shared folder on your network does not answer".to_string());
     }
     if kind == "startup" {
         // startup:<unit> (won't start after a restart), startup:<unit>:failed, or
@@ -120,14 +132,14 @@ fn label(id: &str) -> Option<String> {
         ]
         .iter()
         .find_map(|(end, said)| Some((key.strip_suffix(end)?, *said)))
-        .unwrap_or((key, "won't start after a restart"));
+        .unwrap_or((key, "does not start after a restart"));
         let name = crate::collect::STARTUP.iter().find(|u| u.0 == unit)?.1;
         return Some(format!("{name}: {said}"));
     }
     let phrase = match kind {
         "array-lost" => Some("has lost a drive"),
         "array-rebuild" => Some("is rebuilding"),
-        "array-errors" => Some("counts drive errors"),
+        "array-errors" => Some("reports drive errors"),
         _ => None,
     };
     if let Some(phrase) = phrase {
@@ -145,7 +157,8 @@ fn label(id: &str) -> Option<String> {
     match id {
         "timezone:changed" => {
             return Some(
-                "This PC's time zone changed: backups may now stop the apps in your day".into(),
+                "Your server's time zone changed: backups may now pause your apps during the day"
+                    .into(),
             )
         }
         "backup:same-drive" => {
@@ -162,17 +175,17 @@ fn label(id: &str) -> Option<String> {
     }
     let name = match kind {
         "mount" | "space" | "smart" => match key {
-            "data_ssd" => "Application SSD",
-            "media_hdd" => "Media HDD",
-            "os" => "OS disk",
+            "data_ssd" => "Apps drive",
+            "media_hdd" => "Media drive",
+            "os" => "System drive",
             _ => return None,
         },
         "backup" => match key {
-            "archive" => "Photo archive",
+            "archive" => "Photo archive backup",
             "database" => "Immich database backup",
             "external" => "External photo backup",
-            "applications" => "Media application backup",
-            "host" => "Host and user backup",
+            "applications" => "Media apps backup",
+            "host" => "Server settings and home folders backup",
             "music" => "Music library backup",
             "maintenance" => "Monthly check and snapshot",
             "updates" => "Weekly app updates",
@@ -212,8 +225,8 @@ fn label(id: &str) -> Option<String> {
         match kind {
             "mount" | "space" | "smart" => drive_words(kind),
             "backup" => "backup needs attention",
-            "major-update" => "new major version available",
-            "integrity" => "damaged backup copies found",
+            "major-update" => "a new major version is available",
+            "integrity" => "some backup copies are damaged",
             _ => "app needs attention",
         }
     ))
@@ -221,9 +234,9 @@ fn label(id: &str) -> Option<String> {
 /// What a drive alert says, by its kind.
 fn drive_words(kind: &str) -> &'static str {
     match kind {
-        "mount" => "drive unavailable",
-        "space" => "low disk space",
-        _ => "disk health warning",
+        "mount" => "the drive is not connected",
+        "space" => "the drive is almost full",
+        _ => "the drive's health check gives a warning",
     }
 }
 fn endpoint(s: &str) -> bool {
@@ -310,7 +323,7 @@ fn active_alerts(s: &Value) -> BTreeMap<String, String> {
 fn observations(s: &Value, now: f64) -> (BTreeMap<String, String>, BTreeSet<String>, bool) {
     // Everything that can alert starts as unknown and is cleared only by explicit
     // evidence below (a running, not unhealthy app; a passed job; a mounted, checked
-    // drive), so "RECOVERED" is never sent for a job that is merely running again or an
+    // drive), so "Fixed" is never sent for a job that is merely running again or an
     // app whose state cannot be read.
     let mut unknown = watched_ids();
     if !fresh_snapshot(s, now) {
@@ -318,7 +331,7 @@ fn observations(s: &Value, now: f64) -> (BTreeMap<String, String>, BTreeSet<Stri
         return (active, unknown, false);
     }
     let active = active_alerts(s);
-    // An extra drive's alerts are watched while the drive is on the list: "RECOVERED"
+    // An extra drive's alerts are watched while the drive is on the list: "Fixed"
     // only once its row says it is back.
     for row in s["storage"].as_array().into_iter().flatten() {
         let id = row["id"].as_str().unwrap_or("");
@@ -514,7 +527,7 @@ fn send(cfg: &Value, runtime: &Path, message: &str, priority: u8) -> Result<()> 
     )
 }
 /// What is no longer looked after, so an alert sent about it is dropped without a
-/// "RECOVERED" (nothing recovered): a backup switched off with its app, an app taken out
+/// "Fixed" (nothing recovered): a backup switched off with its app, an app taken out
 /// of the selection (the dashboard lists every app set up, running or not).
 fn retired(s: &Value) -> BTreeSet<String> {
     let listed: BTreeSet<String> = s["applications"]
@@ -584,7 +597,7 @@ impl Listed {
     }
     /// An array gone from the list was stopped or taken out on purpose, and a NAS
     /// connection no longer kept (its drive moved off the NAS, the setting switched off)
-    /// has nothing to recover: their alerts are dropped without a "RECOVERED".
+    /// has nothing to recover: their alerts are dropped without a "Fixed".
     fn vanished(&self, id: &str) -> bool {
         id.split_once(':').is_some_and(|(kind, key)| {
             (kind.starts_with("array-") && !self.arrays.contains(key))
@@ -806,8 +819,8 @@ fn alert_state(path: &Path, now: f64) -> Result<Value> {
 /// What `notify --test` says in the terminal: whether the alert server took the test, and
 /// that a test the server took is not yet one that arrived (an alert server takes a topic
 /// name with a typo in it just the same), so the person knows what to check.
-const TEST_TAKEN: &str = "The alert server accepted the test message. Look at your phone: a message from NekoServer saying \"NekoServer test\" should be there. If it is not, check that the ntfy app follows exactly the same address, and that the phone lets ntfy show notifications (NOTIFICATIONS.md says how to change the address).";
-const TEST_NOT_TAKEN: &str = "The test message was not sent: the alert server turned it down or could not be reached. Check that this server is connected to the internet, and the alert address and access token (NOTIFICATIONS.md says how to change them)";
+const TEST_TAKEN: &str = "The alert server accepted the test message. Look at your phone now: a message from NekoServer saying \"NekoServer test\" should be there. If it is not, check that the ntfy app follows exactly the same address. Check too that your phone lets ntfy show notifications. NOTIFICATIONS.md says how to change the address.";
+const TEST_NOT_TAKEN: &str = "The test message was not sent. The alert server turned it down, or your server could not reach it. Check that your server is connected to the internet. Then check the alert address and access token too. NOTIFICATIONS.md says how to change them.";
 /// The test's outcome as the words to print, or the error that says what to check.
 fn test_said(sent: Result<()>) -> Result<&'static str> {
     sent.map(|()| TEST_TAKEN)
@@ -838,22 +851,20 @@ const WHOSE: &str = "The notifications'";
 fn health_message(events: &[(String, bool, String)], entries: &Value) -> String {
     let mut message = String::from("NekoServer health update\n");
     for (id, recovered, level) in events {
-        let still = if !*recovered && reminder(&entries[id.as_str()], level) {
-            "still "
-        } else {
-            ""
-        };
-        let state = if *recovered {
-            "RECOVERED"
-        } else {
-            level.as_str()
+        let still = !*recovered && reminder(&entries[id.as_str()], level);
+        let state = match (*recovered, level.as_str(), still) {
+            (true, ..) => "Fixed",
+            (_, "critical", true) => "Still urgent",
+            (_, "critical", false) => "Urgent",
+            (_, _, true) => "Still needs attention",
+            _ => "Needs attention",
         };
         message.push_str(&format!(
-            "{still}{state}: {}\n",
+            "{state}: {}\n",
             label(id).unwrap_or_else(|| id.clone())
         ));
     }
-    message.push_str("Review the local dashboard and service logs for details.");
+    message.push_str("Open the dashboard to see what to do.");
     message
 }
 pub fn run(a: &Args) -> Result<()> {
@@ -935,12 +946,7 @@ fn send_test(
     (path, destination): (&Path, &str),
 ) -> Result<()> {
     let now = common::now();
-    let result = send(
-        cfg,
-        runtime,
-        "NekoServer test: notification delivery is configured.",
-        3,
-    );
+    let result = send(cfg, runtime, "NekoServer test: your phone alerts work.", 3);
     let mut state = after_test(old, result.is_ok(), now);
     state["delivery_reason"] = why_not_sent(&result);
     state["destination"] = json!(destination);
@@ -1137,7 +1143,7 @@ mod tests {
         );
         assert_eq!(
             label("array-errors:btrfs-aabbccdd").unwrap(),
-            "The Btrfs pool (aabbccdd) counts drive errors"
+            "The Btrfs pool (aabbccdd) reports drive errors"
         );
         assert!(label("array-lost:nonsense").is_none());
         // Every drive and setup alert the dashboard raises reaches the phone too.
@@ -1153,7 +1159,7 @@ mod tests {
         }
         assert_eq!(
             label("mount:d3").unwrap(),
-            "Extra drive d3: drive unavailable"
+            "Extra drive d3: the drive is not connected"
         );
         assert!(label("mount:d1").is_none() && label("setup:a b").is_none());
     }
@@ -1209,7 +1215,7 @@ mod tests {
         json!({"format":"neko-dashboard-v1","generated_at":now,"alerts":alerts,"applications":[{"id":"sonarr","state":"running","health":"healthy","responding":true}],"storage":[],"backups":[],"media":{"status":"current"},"metrics":{"temperature":40}})
     }
     /// A Tailscale or outside-monitor state that could not be read does not clear their
-    /// alerts: "RECOVERED" is never sent for a problem nobody has looked at.
+    /// alerts: "Fixed" is never sent for a problem nobody has looked at.
     #[test]
     fn an_unreadable_sign_in_or_check_in_is_not_recovered() {
         let opened = |id: &str| {
@@ -1271,7 +1277,7 @@ mod tests {
         let id = "nas:iqn.2026-11.lab.nas:media";
         assert_eq!(
             label(id).as_deref(),
-            Some("Network storage box: connection lost")
+            Some("Your network storage box is not connected")
         );
         assert!(label("nas:x;rm").is_none());
         let opened = json!({"format":"neko-notifications-v1","attempts":0,
@@ -1536,7 +1542,7 @@ mod tests {
         assert_eq!(e.len(), 1);
         assert!(label("integrity:usb_photos")
             .unwrap()
-            .contains("damaged backup copies"));
+            .contains("backup copies are damaged"));
     }
     #[test]
     fn untrusted_titles_and_ids_are_not_sent() {
@@ -1717,7 +1723,7 @@ mod review_tests {
         );
         assert_eq!(
             label("cards:quiet").as_deref(),
-            Some("Backup cards: no card written for 30 days")
+            Some("Backup cards: nothing saved to a card for 30 days")
         );
         let entries = json!({});
         let quiet = vec![("cards:quiet".to_string(), false, "warning".to_string())];
@@ -1914,10 +1920,10 @@ mod split_tests {
         assert_eq!(
             health_message(&events, &entries),
             "NekoServer health update\n\
-             still warning: Available RAM is low\n\
-             RECOVERED: CPU temperature is high\n\
-             critical: Media connection checks are stale\n\
-             Review the local dashboard and service logs for details."
+             Still needs attention: Your server is low on memory\n\
+             Fixed: Your server's processor is too hot\n\
+             Urgent: The checks of your media apps' connections stopped running\n\
+             Open the dashboard to see what to do."
         );
     }
 }

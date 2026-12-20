@@ -308,11 +308,11 @@ class BringBackOneFileTests(unittest.TestCase):
             'path': '/srv/photos',
             'running': False,
             'state': 'failed',
-            'message': 'This stopped before it finished (the server may have restarted). Try again.',
+            'message': 'This stopped half way, perhaps because your server restarted. Try again.',
         }
         [answer] = page(('nestBrowse', {'browse': cut, 'point': self.POINT, 'target': '/srv/r', 'click': 'Look again'}))
         self.assertNotIn('Nothing in this folder', answer['words'])
-        self.assertIn('This stopped before it finished', answer['words'])
+        self.assertIn('This stopped half way', answer['words'])
         self.assertEqual(self.sent(answer)[0][1]['path'], '/srv/photos')
 
     def test_up_goes_to_the_folder_above_but_never_above_the_backed_up_one(self):
@@ -487,7 +487,7 @@ class RestoreChoiceTests(unittest.TestCase):
         self.assertEqual([b['snapshot'] for b in answer['sent']], ['a2'])
 
     def test_a_restore_point_gone_at_the_nest_is_said_in_the_nest_s_words(self):
-        gone = 'That restore point is no longer at the nest: the nest’s tidy-up removed it. Look again and choose another restore point'
+        gone = 'That backup is no longer at the nest: the nest’s clean-up deleted it. Look again and choose another backup'
         nest = restore_nest('a1')
         answer = self.flow([nest], [['restore']], answer={'ok': False, 'error': 'E21', 'message': gone})
         self.assertIn(gone, answer['said'])

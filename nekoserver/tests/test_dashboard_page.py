@@ -642,7 +642,7 @@ class DashboardPageTests(unittest.TestCase):
         self.assertEqual((rows[1]['own'], rows[1]['board']), ('Rear exhaust', 'Fan 2'))
 
 
-HDD_AWAY = 'The Media HDD is missing, so this backup can’t run until it is back.'
+HDD_AWAY = 'The Media HDD is not connected, so this backup can’t run until it is back.'
 
 
 def hdd_missing():
@@ -658,8 +658,8 @@ def hdd_missing():
             {
                 'id': 'mount:media_hdd',
                 'level': 'critical',
-                'title': 'Media HDD unavailable',
-                'detail': 'Reconnect it. Stopped until it is back: Jellyfin, Immich, Nextcloud.',
+                'title': 'Media HDD is not connected',
+                'detail': 'Connect it again. Stopped until it is back: Jellyfin, Immich, Nextcloud.',
             }
         ],
         applications=[{'id': app, 'name': name, 'state': 'exited', 'held': True} for app, name in names.items()],
@@ -688,7 +688,7 @@ class UserPanelFindingsTests(unittest.TestCase):
     def test_a_job_you_start_yourself_is_not_said_to_run_again_by_itself(self):
         # With a drive missing, the upgrade's card does not use the backups' words ("so this
         # backup can't run", "Runs again once the drive is back"): an upgrade is started by you.
-        away = 'The Media HDD is missing, so NekoServer can’t be upgraded until it is back.'
+        away = 'The Media HDD is not connected, so NekoServer can’t be upgraded until it is back.'
         upgrade, nightly = page(
             ('blockedNext', {'id': 'upgrade', 'scheduled': False, 'blocked': away}),
             ('blockedNext', {'id': 'archive', 'blocked': HDD_AWAY}),
@@ -784,7 +784,7 @@ class UserPanelFindingsTests(unittest.TestCase):
         tries, locked, old = page(
             (
                 'pinRefusal',
-                {'answer': {'error': 'E44', 'message': 'Wrong PIN. 3 tries left on this device', 'tries_left': 3}},
+                {'answer': {'error': 'E44', 'message': 'Wrong PIN. You have 3 tries left on this device', 'tries_left': 3}},
             ),
             (
                 'pinRefusal',
@@ -792,7 +792,7 @@ class UserPanelFindingsTests(unittest.TestCase):
                     'answer': {
                         'error': 'E45',
                         'wait_seconds': 300,
-                        'message': 'Too many wrong PINs: this device can try again in 5 minutes',
+                        'message': 'Too many wrong PINs. You can try again on this device in 5 minutes',
                     },
                     'now': noon,
                 },
@@ -800,11 +800,11 @@ class UserPanelFindingsTests(unittest.TestCase):
             ('pinRefusal', {'answer': {'error': 'E44'}}),
             zone='Asia/Jerusalem',
         )
-        self.assertEqual(tries, 'E44 · Wrong PIN. 3 tries left on this device.')
+        self.assertEqual(tries, 'E44 · Wrong PIN. You have 3 tries left on this device.')
         # 12:05 UTC is 14:05 in Israel (written as the browser's language writes times).
         self.assertRegex(
             locked,
-            r'^E45 · Too many wrong PINs: this device can try again in 5 minutes '
+            r'^E45 · Too many wrong PINs. You can try again on this device in 5 minutes '
             r'\(at (14:05|0?2:05\s?PM)\)\.$',
         )
         self.assertEqual(old, 'E44 · Wrong PIN.')
@@ -1087,7 +1087,7 @@ class CatCompanionTests(unittest.TestCase):
             {'id': 'seerr', 'name': 'Seerr', 'state': 'exited', 'held': False},
         ]
         held['alerts'] = [
-            {'id': 'nas:hold', 'level': 'critical', 'title': 'The apps are held', 'detail': 'Stopped: Jellyfin.'}
+            {'id': 'nas:hold', 'level': 'critical', 'title': 'Your apps are paused', 'detail': 'Paused apps: Jellyfin.'}
         ]
         issues = page(('collectIssues', held))[0]
         self.assertEqual([i['id'] for i in issues], ['nas:hold', 'app:seerr'])
@@ -1628,7 +1628,7 @@ class AskNekoPageTests(unittest.TestCase):
         self.assertEqual((first['state'], first['sig']), ('offered', newer))
         self.assertIn('Updates Jellyfin to 10.9.2 now.', first['card'])
         self.assertNotIn('10.9.1', first['card'])
-        self.assertIn('A newer version arrived meanwhile', first['card'])
+        self.assertIn('A newer version arrived in the meantime', first['card'])
         # Approve on that card sends the new version's signature, and it runs.
         second = flow['second']
         self.assertEqual(second['sent'], [['/api/control/assist-run', {'action': 'update_app:jellyfin', 'sig': newer}]])
@@ -1642,7 +1642,7 @@ class AskNekoPageTests(unittest.TestCase):
     def test_an_answer_that_failed_part_way_is_marked_and_offers_nothing(self):
         """An answer cut off part-way is shown as cut off, not as complete."""
         text = 'Restart it.\nACTION: restart_app:jellyfin\nBUG REPORT: the retention st'
-        failed = "Neko's answer was cut off: it stopped before it ended; ask again"
+        failed = "Neko's answer was cut off: it stopped before the end. Ask again"
         # Even if a repair came with it, a failed answer never offers one.
         cut = page(('cutOffEntry', {'text': text, 'done': False, 'failed': failed, 'repair': 'restart_app:jellyfin'}))[
             0
@@ -1903,7 +1903,7 @@ class MediaFoldersPageTests(unittest.TestCase):
         ssd = {
             'ok': False,
             'error': 'E47',
-            'message': "The app SSD is not connected, so your media folders can't be changed now.",
+            'message': 'Your apps drive is not connected, so your media folders cannot change now.',
         }
         (first, later, busy) = page(
             ('mediaFlow', {'result': None, 'look': ssd}),
@@ -1911,10 +1911,10 @@ class MediaFoldersPageTests(unittest.TestCase):
             # Refused only because a change is at work: the page follows that change.
             ('mediaFlow', {'result': media_result(state='working'), 'look': ssd, 'working': True}),
         )
-        self.assertIn('app SSD is not connected', first['page'])
+        self.assertIn('apps drive is not connected', first['page'])
         self.assertIn('Not looked at', first['page'])
         self.assertNotIn('plays no films', first['page'])
-        self.assertIn('app SSD is not connected', later['page'])
+        self.assertIn('apps drive is not connected', later['page'])
         self.assertIn('from the last look', later['page'])
         self.assertNotIn('Not looked at', busy['page'])
         self.assertIn('Working', busy['page'])

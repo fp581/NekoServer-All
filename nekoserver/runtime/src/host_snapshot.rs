@@ -16,7 +16,7 @@ const LOCK: &str = "/run/nekoserver-host-snapshot.lock";
 fn command(args: &[&str]) -> Result<String> {
     let (code, text) = common::command(args, 90)?;
     if code != 0 {
-        return Err(Error::new("Host service operation failed"));
+        return Err(Error::new("A system command of the settings backup failed"));
     }
     Ok(text.trim().into())
 }
@@ -48,7 +48,7 @@ fn parse_samba(text: &str) -> Result<(&'static str, String)> {
         return match fields.get("ActiveState").copied() {
             Some("active") => Ok((unit, "active".into())),
             Some("inactive" | "failed") => Ok((unit, "inactive".into())),
-            _ => Err(Error::new("Samba transitioning or unknown")),
+            _ => Err(Error::new("Samba, which runs the shared folders, was starting or stopping, so NekoServer could not tell whether it runs")),
         };
     }
     Ok(("", "absent".into()))
@@ -60,16 +60,18 @@ fn resume() -> Result<()> {
     }
     let row = common::json(path, 64000);
     if row["format"] != "neko-host-resume-v1" || !row["smb_was_active"].is_boolean() {
-        return Err(Error::new("Invalid host resume journal"));
+        return Err(Error::new(
+            "NekoServer's note of what to start again after the settings backup is damaged",
+        ));
     }
     if row["smb_was_active"] == true {
         let (unit, _) = samba_state()?;
         if unit.is_empty() {
-            return Err(Error::new("Samba restart not verified"));
+            return Err(Error::new("Samba, which runs the shared folders, did not start again after the settings backup"));
         }
         command(&["systemctl", "start", unit])?;
         if samba_state()?.1 != "active" {
-            return Err(Error::new("Samba restart not verified"));
+            return Err(Error::new("Samba, which runs the shared folders, did not start again after the settings backup"));
         }
     }
     backup::finish_journal(path)
@@ -101,7 +103,7 @@ fn probe_absent(args: &[&str]) -> Result<()> {
             .collect::<Vec<_>>()
             .join(" ");
         return Err(Error::new(&format!(
-            "A Samba program this setup does not manage is running ({}): the settings backup only works beside NekoServer's own standalone Samba. Stop and disable it (sudo systemctl disable --now winbind nmbd), then run setup again",
+            "A Samba program that NekoServer does not manage is running ({}). The settings backup only works next to NekoServer's own Samba. Stop that program and switch it off, then run setup again. The command to stop it: sudo systemctl disable --now winbind nmbd",
             if names.is_empty() { args.last().copied().unwrap_or("?") } else { &names }
         )));
     }
@@ -135,7 +137,9 @@ fn steam_open(cfg: &Value) -> Result<bool> {
 /// Steam's files are in this snapshot: Steam must still be closed.
 fn steam_still_closed(cfg: &Value, steam_included: bool) -> Result<()> {
     if steam_included && steam_open(cfg)? {
-        return Err(Error::new("Steam was started during the snapshot"));
+        return Err(Error::new(
+            "Steam was started while the settings backup was running",
+        ));
     }
     Ok(())
 }
@@ -157,16 +161,16 @@ fn newest_complete(root: &Path) -> Option<String> {
         })
 }
 /// What the dashboard and the job report say when Steam's files were left out.
-const STEAM_LEFT_OUT: &str = "Steam was open, so its settings and saves were not backed up this time; everything else was. They are backed up on a night Steam is closed (it is never closed for you)";
+const STEAM_LEFT_OUT: &str = "Steam was open, so its settings and saves were not backed up this time. Everything else was. They are backed up on a night when Steam is closed. NekoServer never closes Steam for you";
 /// What they say when Steam's folders and the other settings together hold more than one
 /// snapshot holds, and Steam's are the bigger part.
-const STEAM_TOO_BIG: &str = "Steam's game folders (a Windows folder for each Proton game) hold so many files that the settings backup cannot hold them as well, so Steam's settings and saves were not backed up; everything else was. Uninstall the games you no longer play, or add the save folders you care about under \"extra_paths\" in \"host_backup\" in my-config.json";
+const STEAM_TOO_BIG: &str = "Steam's game folders hold too many files for the settings backup (Steam keeps a Windows folder for each Proton game). So Steam's settings and saves were not backed up. Everything else was. Uninstall the games you no longer play. Or add the save folders you care about under \"extra_paths\" in \"host_backup\" in my-config.json";
 /// What they say when the other folders (mostly "extra_paths") are the bigger part.
-const EXTRAS_TOO_BIG: &str = "The folders under \"extra_paths\" in \"host_backup\" in my-config.json hold so many files that the settings backup cannot hold Steam's as well, so Steam's settings and saves were not backed up; everything else was. Take very big folders out of \"extra_paths\"";
+const EXTRAS_TOO_BIG: &str = "The extra folders in the settings backup hold so many files that Steam's no longer fit. So Steam's settings and saves were not backed up. Everything else was. Take very big folders out of \"extra_paths\" in \"host_backup\" in my-config.json";
 /// Most files, folders and links one snapshot holds (snapshot_restore.py refuses more);
 /// small in tests, so a test can pass it.
 const MOST_ENTRIES: usize = if cfg!(test) { 100 } else { 200000 };
-const TOO_MANY: &str = "The folders the settings backup copies hold more files than one backup holds; take very big folders out of \"extra_paths\" in \"host_backup\" in my-config.json";
+const TOO_MANY: &str = "The folders the settings backup copies hold more files than one backup can hold. Take very big folders out of \"extra_paths\" in \"host_backup\" in my-config.json";
 /// Why Steam's sources are left out tonight, if they are. Too many files comes first,
 /// because it holds on the nights Steam is closed as well; it blames whichever part,
 /// Steam's or the rest, holds more files.
@@ -414,7 +418,7 @@ fn short_of_space(drive: &str, have: u128, needed: u128, reserve: u64) -> String
         }
     };
     format!(
-        "Not enough space on the {drive} for the nightly settings backup: {} GB free, about {} GB needed (the settings files plus the {} GB reserve from host_backup.minimum_free_gb). Free up space there",
+        "The {drive} is too full for the nightly settings backup. It has {} GB free and needs about {} GB for the settings files, plus the {} GB that always stays free (host_backup.minimum_free_gb). Free up space there",
         gb(have),
         gb(needed),
         reserve >> 30
@@ -472,17 +476,21 @@ fn managed_samba() -> Result<(bool, &'static str)> {
         return Ok((false, unit));
     }
     if common::bytes(main, 64000)? != b"[global]\n   include = /etc/samba/nekoserver.conf\n" {
-        return Err(Error::new("Unmanaged Samba refused"));
+        return Err(Error::new("Samba's settings file (/etc/samba/smb.conf) was changed outside NekoServer, so the settings backup leaves Samba alone"));
     }
     for parameter in ["state directory", "private dir"] {
         let value = command(&["testparm", "-s", &format!("--parameter-name={parameter}")])?;
         let path = common::safe(Path::new(&value))?;
         if !path.starts_with("/etc/samba") && !path.starts_with("/var/lib/samba") {
-            return Err(Error::new("Unsupported Samba database location"));
+            return Err(Error::new(
+                "Samba keeps its accounts in a folder the settings backup does not cover",
+            ));
         }
     }
     if command(&["testparm", "-s", "--parameter-name=passdb backend"])? != "tdbsam" {
-        return Err(Error::new("Unsupported Samba authentication backend"));
+        return Err(Error::new(
+            "Samba stores its passwords in a way the settings backup does not cover",
+        ));
     }
     Ok((state == "active", unit))
 }
@@ -574,7 +582,7 @@ fn unchanged_while_copied(files: &[Value], missing: &[String], selected: &[Sourc
             .cloned(),
     );
     Err(Error::new(&format!(
-        "Host inventory changed during snapshot: {} changed while it was copied, so this run is not kept; the next one tries again",
+        "Files changed while the settings backup copied them ({}), so this backup was not kept. The next one tries again",
         common::first_few(&changed, 3)
     )))
 }
@@ -585,7 +593,9 @@ fn host_root(media: &Path) -> Result<PathBuf> {
     common::directory(&root, 0o700)?;
     let m = fs::metadata(&root)?;
     if m.uid() != 0 || m.mode() & 0o077 != 0 {
-        return Err(Error::new("Private host backup root required"));
+        return Err(Error::new(
+            "The settings backup folder is open to other accounts, so NekoServer does not use it",
+        ));
     }
     common::clear_leftovers(&root, true)?;
     Ok(root)
@@ -721,10 +731,16 @@ mod tests {
             (2 << 30) + (10 << 20),
             2 << 30,
         );
-        assert!(said.contains("HDD (/mnt/nekoserver-media)"), "{said}");
-        assert!(said.contains("0.1 GB free, about 2.0 GB needed"), "{said}");
         assert!(
-            said.contains("2 GB reserve from host_backup.minimum_free_gb"),
+            said.contains("(/mnt/nekoserver-media) is too full"),
+            "{said}"
+        );
+        assert!(
+            said.contains("0.1 GB free and needs about 2.0 GB"),
+            "{said}"
+        );
+        assert!(
+            said.contains("2 GB that always stays free (host_backup.minimum_free_gb)"),
             "{said}"
         );
     }
@@ -1126,7 +1142,7 @@ mod split_helpers {
             .unwrap_err()
             .to_string();
         assert!(
-            said.starts_with("Host inventory changed during snapshot: "),
+            said.starts_with("Files changed while the settings backup copied them ("),
             "{said}"
         );
         assert!(

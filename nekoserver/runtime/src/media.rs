@@ -56,7 +56,7 @@ fn decoded_chunks(mut bytes: &[u8]) -> Result<Vec<u8>> {
     }
 }
 /// A key the app does not (or no longer) accept: setup renews it, checks only report it.
-const REJECTED: &str = "API rejected the key";
+const REJECTED: &str = "The app did not accept NekoServer's key";
 /// What was asked for is not there (404): a family member's login removed by hand in the
 /// app is gone already, which is what removing it wanted.
 pub(crate) const NOT_THERE: &str = "API: not there";
@@ -66,7 +66,7 @@ fn success(code: Option<u16>) -> Result<()> {
         Some(200 | 201 | 204) => Ok(()),
         Some(401 | 403) => Err(Error::new(REJECTED)),
         Some(404) => Err(Error::new(NOT_THERE)),
-        _ => Err(Error::new("API returned non-success status")),
+        _ => Err(Error::new("The app answered with an error")),
     }
 }
 /// Not a real header: Jellyfin's sign-in with a password (/Users/AuthenticateByName)
@@ -115,7 +115,7 @@ fn auth_headers(auth: Option<(&str, &str)>) -> Result<String> {
 pub(crate) const QUICK: Duration = Duration::from_secs(5);
 /// How an error ends when the app's port is there but the app does not answer yet, as
 /// while it starts (streaming_sync.rs then waits for its next run).
-pub(crate) const STARTING: &str = "(the app may still be starting)";
+pub(crate) const STARTING: &str = "It may still be starting.";
 /// The whole answer, read within `wait` of `start`: (its bytes, where its headers end).
 fn read_answer(
     stream: &mut TcpStream,
@@ -128,13 +128,13 @@ fn read_answer(
     loop {
         let left = wait
             .checked_sub(start.elapsed())
-            .ok_or_else(|| Error::new("API deadline"))?;
+            .ok_or_else(|| Error::new("The app did not answer in time"))?;
         stream.set_read_timeout(Some(left))?;
         // A read that ran out of time is said as that, not as the system's "Resource
         // temporarily unavailable (os error 11)".
         let count = stream.read(&mut buf).map_err(|e| match e.kind() {
             std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => Error::new(&format!(
-                "The app did not answer within {} seconds {STARTING}",
+                "The app did not answer within {} seconds. {STARTING}",
                 wait.as_secs()
             )),
             _ => e.into(),
@@ -170,11 +170,11 @@ fn app_end(tables: &[impl AsRef<Path>], stream: &TcpStream) -> Result<()> {
     let own = common::euid();
     match serve::connection_owner(tables, stream) {
         Some(serve::UNTRUSTED) => Err(Error::new(&format!(
-            "The app's port closed the connection at once {STARTING}"
+            "The app closed the connection at once. {STARTING}"
         ))),
-        Some(uid) if uid != 0 && uid != own => {
-            Err(Error::new("Another account's program holds the app's port"))
-        }
+        Some(uid) if uid != 0 && uid != own => Err(Error::new(
+            "A program of another account on your server is using the app's port",
+        )),
         _ => Ok(()),
     }
 }
@@ -1149,7 +1149,7 @@ mod tests {
         };
         assert!(owned_by(0).is_ok(), "Docker's port keeper runs as root");
         let other = owned_by(common::euid() + 1).unwrap_err();
-        assert!(other.contains("Another account's program"), "{other}");
+        assert!(other.contains("another account"), "{other}");
         // Docker's port keeper closing at once while the app starts is refused as well,
         // and not said as another account's program.
         let closing = owned_by(serve::UNTRUSTED).unwrap_err();

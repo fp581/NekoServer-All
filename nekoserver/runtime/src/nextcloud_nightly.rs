@@ -53,7 +53,7 @@ pub(crate) struct Made {
 /// The words a night without a Nextcloud backup is reported with (the other apps'
 /// backup goes on, and the job is "done in part").
 pub(crate) fn not_saved(e: &Error) -> String {
-    format!("Nextcloud was not backed up tonight: {e}. The other apps' backup is not affected; the next night tries again")
+    format!("Nextcloud was not backed up tonight: {e}. The backup of your other apps is not affected. Nextcloud is tried again next night")
 }
 
 /// The nightly run's Nextcloud part, with the real drives and Docker. Ok(Some(words))
@@ -93,7 +93,7 @@ pub(crate) fn run(cfgpath: &Path, data: &Path, media: &Path) -> Result<Option<St
     let env = data.join("compose/nextcloud/.env");
     let dump = |dest: &Path| {
         backup::database_of("nextcloud", &compose, &env, dest, true)?
-            .ok_or_else(|| Error::new("Database dump was not made"))
+            .ok_or_else(|| Error::new("The copy of Nextcloud's database was not made"))
     };
     let docker = backup::AppDocker(&backup::NEXTCLOUD);
     let made = make(
@@ -128,7 +128,9 @@ fn private_root(root: &Path) -> Result<()> {
     common::directory(root, 0o700)?;
     let meta = fs::metadata(root)?;
     if meta.mode() & 0o077 != 0 || meta.uid() != common::euid() {
-        return Err(Error::new("Private Nextcloud backup directory required"));
+        return Err(Error::new(
+            "The Nextcloud backup folder is open to other accounts, so NekoServer does not use it",
+        ));
     }
     Ok(())
 }
@@ -158,7 +160,7 @@ fn needed(data: &Path, root: &Path) -> u128 {
 fn short_of_space(drive: &str, have: u128, needed: u128) -> String {
     let gb = |b: u128| format!("{:.1}", b as f64 / (1u64 << 30) as f64);
     format!(
-        "Not enough space on the {drive} for the nightly Nextcloud backup: {} GB free, about {} GB needed (its database copy and settings plus 2 GB kept free)",
+        "The {drive} is too full for the nightly Nextcloud backup. It has {} GB free and needs about {} GB for the database copy and settings, plus 2 GB that always stays free",
         gb(have),
         gb(needed)
     )
@@ -190,7 +192,7 @@ pub(crate) fn make(
 ) -> Result<Made> {
     private_root(root)?;
     let version = backup::nextcloud_version(data).ok_or_else(|| {
-        Error::new("its version could not be read from html/version.php, so a bring-back could not check it; run  sudo bash install.sh  to set Nextcloud up again")
+        Error::new("NekoServer could not read Nextcloud's version, so a restore could not check it. Run setup again to set Nextcloud up again: sudo bash install.sh (the version is in html/version.php)")
     })?;
     // Decided once, as the monthly snapshot does (maintenance::seal_as_decided): data.tar
     // leaves the password files out only when they are sealed beside it.
@@ -296,7 +298,7 @@ fn seal(
     }
     match maintenance::encrypt_members_with(data, folder, key_dir, members)? {
         "unencrypted_in_data_tar" => Err(Error::new(
-            "the backup key was there when this backup began and is gone now, so its .env and config.php would be in no part of it. Make the key again with  sudo python3 backup_secrets.py --setup",
+            "The backup key disappeared while this backup ran, so Nextcloud's .env and config.php would be missing from it. Make the key again: sudo python3 backup_secrets.py --setup",
         )),
         kept => Ok(kept),
     }
@@ -603,7 +605,7 @@ mod tests {
         let removed = names[..2].to_vec();
         let note = short_note(&hdd, &removed, 3).unwrap().unwrap();
         assert!(
-            note.starts_with("Nextcloud backups: the drive the backups are on was short of space")
+            note.starts_with("Nextcloud backups: the drive your backups are on was short of space")
         );
         assert_eq!(short_note(&hdd, &removed, 2).unwrap(), None);
         let _ = fs::remove_dir_all(&root);
@@ -627,7 +629,8 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            e.to_string().starts_with("its version could not be read"),
+            e.to_string()
+                .starts_with("NekoServer could not read Nextcloud's version"),
             "{e}"
         );
         assert!(ctl.done.borrow().is_empty());

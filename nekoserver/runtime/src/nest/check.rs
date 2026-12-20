@@ -75,7 +75,7 @@ pub fn result(code: i32, said: &str, n: u64, parts: u64, now: u64) -> Value {
         (
             "ok",
             following,
-            "The backups read back as they were saved.".to_string(),
+            "The check found no damage: everything it read matches what was saved.".to_string(),
         )
     } else if said.contains("repository contains errors") || said.contains("Pack ID does not match")
     {
@@ -83,7 +83,7 @@ pub fn result(code: i32, said: &str, n: u64, parts: u64, now: u64) -> Value {
             "damaged",
             n,
             format!(
-                "Part of the backups could not be read back as it was saved: {}",
+                "Some of these backups do not read back as they were saved. What the check found: {}",
                 restic::reason(said, &[])
             ),
         )
@@ -91,14 +91,14 @@ pub fn result(code: i32, said: &str, n: u64, parts: u64, now: u64) -> Value {
         (
             "unfinished",
             n,
-            "The check stopped at its time limit; this part is read again tomorrow.".to_string(),
+            "The check ran out of time. It reads the same backups again tomorrow.".to_string(),
         )
     } else {
         (
             "could_not",
             n,
             format!(
-                "The check could not run: {}. It tries again tomorrow.",
+                "The check could not run. It tries again tomorrow. The reason: {}.",
                 restic::reason(said, &[])
             ),
         )
@@ -149,7 +149,7 @@ pub fn run(place: &Place) -> Result<()> {
             note(
                 place,
                 &id,
-                json!({"at": super::now(), "result": "could_not", "message": "The slot is not mounted, so it could not be checked. It tries again tomorrow."}),
+                json!({"at": super::now(), "result": "could_not", "message": "This space's drive is not connected, so it could not be checked. The check tries again tomorrow."}),
             )?;
             continue;
         }
@@ -161,7 +161,7 @@ pub fn run(place: &Place) -> Result<()> {
         let parts = parts(used);
         let found = host::maintenance_restic(place, &id)
             .and_then(|restic| check(&restic, part(&record, parts), parts, super::now()))
-            .unwrap_or_else(|e| json!({"at": super::now(), "result": "could_not", "message": format!("The check could not run: {e}. It tries again tomorrow.")}));
+            .unwrap_or_else(|e| json!({"at": super::now(), "result": "could_not", "message": format!("The check could not run. It tries again tomorrow. The reason: {e}.")}));
         println!(
             "Family Nest: the check of slot {id}: {}",
             found["message"].as_str().unwrap_or("")

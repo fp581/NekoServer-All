@@ -425,7 +425,7 @@ pub fn new_enough(program: &Path) -> Result<()> {
     match found {
         Some(v) if v >= wanted => Ok(()),
         Some((a, b, c)) => Err(Error::new(&format!(
-            "restic {a}.{b}.{c} is too old for Family Nest; it needs {} or newer",
+            "Your server's restic {a}.{b}.{c} is too old for Family Nest. It needs version {} or newer",
             super::fact("minimum_restic")
         ))),
         None => Err(Error::new("restic did not say its version")),

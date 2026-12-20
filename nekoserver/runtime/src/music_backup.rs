@@ -124,7 +124,7 @@ fn own_folders_there(sources: &[(String, PathBuf)], there: &dyn Fn(&Path) -> boo
     for (_, path) in sources.iter().filter(|(prefix, _)| !prefix.is_empty()) {
         if !there(path) {
             return Err(Error::new(&format!(
-                "Your own music folder (shown at {}) did not answer: its network share is off or not connected. The music backup waits for it; the last backup stays the newest one",
+                "Your own music folder ({}) did not answer. Its network share is off or not connected. The music backup waits for it, and your last music backup stays the newest one",
                 path.display()
             )));
         }
@@ -152,7 +152,7 @@ fn listing(sources: &[(String, PathBuf)]) -> Result<(Vec<serde_json::Value>, Vec
             let name = row["path"].as_str().unwrap_or("").to_string();
             if prefix.is_empty() && name.starts_with(&format!("{OWN}/")) {
                 return Err(Error::new(
-                    "A music folder named your-own is in the library",
+                    "Your music library has a folder named your-own, a name NekoServer keeps for your own music folders. Rename that folder",
                 ));
             }
             row["path"] = json!(format!("{prefix}{name}"));
@@ -298,7 +298,7 @@ mod tests {
             .to_string();
         assert!(said.contains("Your own music folder"), "{said}");
         assert!(
-            said.contains("the last backup stays the newest one"),
+            said.contains("your last music backup stays the newest one"),
             "{said}"
         );
         // A link in place of the folder is refused once it answers; ".." never passes.

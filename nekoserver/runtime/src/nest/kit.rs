@@ -71,7 +71,7 @@ pub fn check_passphrase(passphrase: &str) -> Result<()> {
     }
     if passphrase.chars().all(|c| c.is_ascii_digit()) {
         return Err(Error::new(
-            "A passphrase of digits only is too easy to guess. Use words",
+            "A passphrase of only digits is too easy to guess. Use a few words instead",
         ));
     }
     Ok(())
@@ -99,7 +99,7 @@ fn run_openssl(program: &str, extra: &[&str], input: &[u8], passphrase: &str) ->
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|_| Error::new("OpenSSL is not installed on this server"))?;
+        .map_err(|_| Error::new("OpenSSL is not installed on your server"))?;
     let mut to = child
         .stdin
         .take()
@@ -172,11 +172,12 @@ pub fn save(invite: &Invite, nest: &str, passphrase: &str, mount: &Path) -> Resu
         }
         return Err(e);
     }
-    let back = String::from_utf8(common::bytes(&path, 65536)?)
-        .map_err(|_| Error::new("The kit could not be read back from the USB key"))?;
+    let back = String::from_utf8(common::bytes(&path, 65536)?).map_err(|_| {
+        Error::new("The kit was written, but it could not be read back from the USB key")
+    })?;
     if open(&back, passphrase)? != *invite {
         return Err(Error::new(
-            "The kit read back from the USB key is not the one written. Try another USB key",
+            "The kit on the USB key does not match what was written. Try another USB key",
         ));
     }
     Ok(Saved { path, kept })
@@ -208,10 +209,12 @@ fn keep_other_kit(path: &Path, invite: &Invite, passphrase: &str) -> Result<Opti
             n => path.with_file_name(format!("{stem}-kept-{day}-{n}.kit")),
         })
         .find(|aside| std::fs::symlink_metadata(aside).is_err())
-        .ok_or_else(|| Error::new("The USB key holds too many kept kits. Use another USB key"))?;
+        .ok_or_else(|| {
+            Error::new("The USB key already holds too many older kits. Use another USB key")
+        })?;
     moved_aside(path, &aside).map_err(|e| {
         Error::new(&format!(
-            "A different Recovery Kit is on the USB key already, and it could not be kept aside ({e}), so nothing was written. Use another USB key"
+            "Nothing was written: the USB key already holds a different Recovery Kit, and it could not be moved aside. Use another USB key. The reason: {e}"
         ))
     })?;
     Ok(Some(aside))
@@ -262,7 +265,7 @@ fn write_on_stick(path: &Path, data: &[u8]) -> Result<()> {
     }
     written.map_err(|e| {
         Error::new(&format!(
-            "The kit could not be written on the USB key ({e}). Is it full, or read-only?"
+            "The kit could not be saved on the USB key. It may be full or read-only. The reason: {e}"
         ))
     })
 }

@@ -223,7 +223,7 @@ class PageTests(unittest.TestCase):
             ('cardsTaskLine', a_task('check', True, 1, 4)),
             ('cardsTaskLine', a_task('check', True)),
             ('cardsTaskLine', a_task('take_back', True, 10, 52)),
-            ('cardsTaskLine', a_task('check', False, 4, 4, True, 'Card 2 checked: 4 copies fine.')),
+            ('cardsTaskLine', a_task('check', False, 4, 4, True, 'Card 2 is checked. All 4 copies are fine.')),
             ('cardsTaskLine', a_task('take_back', False, 3, 52, False, '')),
             ('cardsTaskLine', None),
             ('cardsTaskLine', {'kind': 'format', 'running': True}),
@@ -231,7 +231,7 @@ class PageTests(unittest.TestCase):
         self.assertEqual(said[0], {'line': 'Checking card 2: 1 of 4 files…', 'running': True, 'failed': False})
         self.assertEqual(said[1]['line'], 'Checking card 2…')
         self.assertEqual(said[2]['line'], 'Reading the cards so your server can use them again: 10 of 52 files…')
-        self.assertEqual(said[3], {'line': 'Card 2 checked: 4 copies fine.', 'running': False, 'failed': False})
+        self.assertEqual(said[3], {'line': 'Card 2 is checked. All 4 copies are fine.', 'running': False, 'failed': False})
         self.assertEqual(said[4], {'line': 'It stopped before the end.', 'running': False, 'failed': True})
         self.assertEqual(said[5:], [None, None])
 
@@ -286,7 +286,7 @@ class PageTests(unittest.TestCase):
 
     def test_other_cards_plugged_in_since_are_refused_in_the_servers_words_and_looked_at_again(self):
         refused = (
-            'The cards plugged in are not the ones this page showed: look again, check the list, '
+            'The cards plugged in now are not the ones this page showed. Look at the list again, '
             'then press Use these cards again.'
         )
         only_one = OLDER_CARDS[:1]
@@ -368,7 +368,7 @@ class StandInControl(socketserver.StreamRequestHandler):
 
     STARTED = {
         'cards_check': 'Checking card 2. Leave it in until the check has finished.',
-        'cards_take_back': 'Using these cards again: reading them…',
+        'cards_take_back': 'Reading the cards so you can use them again…',
     }
     PLUGGED = [
         {'mount': '/run/media/amy/CARD', 'label': 'CARD', 'size': 64e9, 'fstype': 'exfat', 'usable': True},
@@ -378,7 +378,7 @@ class StandInControl(socketserver.StreamRequestHandler):
             'size': 32e9,
             'fstype': 'ntfs',
             'usable': False,
-            'why': 'This card is formatted ntfs, which backup cards are not: they are ext4 or exFAT.',
+            'why': 'This card is formatted as ntfs. Backup cards must be ext4 or exFAT.',
         },
     ]
 
@@ -530,7 +530,7 @@ class CardTasksInBrowserTests(unittest.TestCase):
     tearDownClass = classmethod(PageInBrowserTests.tearDownClass.__func__)
 
     RUNNING_CHECK = [a_task('check', True, 1, 4), a_task('check', True, 3, 4)]
-    CHECKED = 'Card 2 checked: 3 copies fine, 1 damaged (u1/2024/IMG_1.jpg); the next run copies that file again.'
+    CHECKED = 'Card 2 is checked. 3 copies fine, 1 damaged (u1/2024/IMG_1.jpg).'
 
     def setUp(self):
         StandInControl.asked.clear()
@@ -581,7 +581,7 @@ class CardTasksInBrowserTests(unittest.TestCase):
             with self.subTest(look=look):
                 self.setUp()
                 StandInControl.drives = OLDER_CARDS
-                taken = 'Cards 1 and 2 are in use again: 52 files on them are known again. The next run writes on.'
+                taken = 'Cards 1 and 2 are in use again. Your server knows the 52 files on them again.'
                 StandInControl.after_start = [
                     a_task('take_back', True, 10, 52),
                     a_task('take_back', False, 52, 52, True, taken),
@@ -592,7 +592,7 @@ class CardTasksInBrowserTests(unittest.TestCase):
                 self.assertEqual(seen['dialog'][:2], ['BACKUP CARDS', 'Use these cards again?'])
                 self.assertIn('cards 1 and 2', seen['dialog'][2])
                 self.assertIn('Only do this with your own cards', seen['dialog'][3])
-                self.assertEqual(seen['toast'], 'Using these cards again: reading them…')
+                self.assertEqual(seen['toast'], 'Reading the cards so you can use them again…')
                 self.assertEqual(
                     seen['lines'][0],
                     ['Reading the cards so your server can use them again: 10 of 52 files…', False, True],
@@ -604,7 +604,7 @@ class CardTasksInBrowserTests(unittest.TestCase):
 
     def test_a_check_that_ends_badly_says_so_as_a_failure(self):
         StandInControl.drives = [OUR_CARD]
-        out = 'Card 2 was taken out during the check: plug it in again and press Check this card again.'
+        out = 'Card 2 was unplugged or stopped answering during the check. Nothing was changed. Plug it in again and press the button again.'
         StandInControl.after_start = [self.RUNNING_CHECK[0], a_task('check', False, 1, 4, False, out)]
         seen = self.run_task(look='neko', width=1280, start='Check this card', go='Check card 2')
         self.assertEqual(seen['lines'][-1], [out, True, False])
@@ -629,7 +629,7 @@ class CardTasksInBrowserTests(unittest.TestCase):
         # The refusal says "look for cards again", so the page no longer offers the card that
         # was taken out.
         StandInControl.drives, StandInControl.gone = [OUR_CARD], True
-        why = "This is not a card of this server's set, or it was taken out: look for cards again."
+        why = "This is not one of your server's backup cards, or it was unplugged. Look for cards again."
         StandInControl.start = {'ok': False, 'error': 'E42', 'message': why}
         seen = self.run_task(look='neko', width=390, start='Check this card', go='Check card 2')
         self.assertEqual(seen['toast'], 'E42 · ' + why)

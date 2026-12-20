@@ -151,7 +151,7 @@ impl Invite {
     /// words for the page.
     pub fn from_text(text: &str) -> Result<Invite> {
         let wrong = || {
-            Error::new("That is not a Family Nest invite. Copy the whole line the host's dashboard showed, starting with NEST1-")
+            Error::new("This is not a Family Nest invite. Copy the whole line the nest's owner was shown on their dashboard. It starts with NEST1-")
         };
         let text = text.trim();
         let body = text
@@ -161,7 +161,7 @@ impl Invite {
         let v: Value = serde_json::from_slice(&bytes).map_err(|_| wrong())?;
         if v["v"] != 1 {
             return Err(Error::new(
-                "This invite was made by a newer NekoServer. Update this server first",
+                "This invite comes from a newer NekoServer. Update your server first",
             ));
         }
         let field = |key: &str| v[key].as_str().unwrap_or("").to_string();
@@ -188,7 +188,7 @@ impl Invite {
             Ok(invite)
         } else {
             Err(Error::new(
-                "This invite is damaged or incomplete. Ask the host to make a new one",
+                "This invite is damaged or incomplete. Ask the nest's owner to make a new one",
             ))
         }
     }

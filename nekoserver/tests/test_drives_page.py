@@ -678,7 +678,7 @@ class DrivesNewWordsTests(unittest.TestCase):
         self.assertIn("'Erase and use as the replacement'", page_source)
 
     def test_a_result_that_cannot_be_read_is_said_as_a_warning_with_its_words(self):
-        said = 'How the last change to your drives ended could not be read: /run/x/result.json is damaged or too big.'
+        said = 'Your server cannot tell how the last change to your drives ended, because its note is damaged or too big.'
         [outcome] = page(
             ('driveOutcome', {'working': False, 'result': {'state': 'unreadable', 'path': '/run/x', 'message': said}})
         )
