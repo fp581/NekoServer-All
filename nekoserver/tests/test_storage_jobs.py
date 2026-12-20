@@ -9,6 +9,7 @@ setup are migrate.py's, faked here; the folders are real (a temporary folder per
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -26,6 +27,8 @@ from tests.test_storage_refusals import TB4, disk, part, world  # noqa: E402
 
 ID = '0123456789abcdef'
 GB = 10**9
+# What a result may say only of drives left exactly as they were (Jobs.promise_checked).
+PROMISES = re.compile(r'Nothing was changed|Everything is as it was before', re.IGNORECASE)
 
 
 def last_result(root):
@@ -151,6 +154,73 @@ class Jobs(unittest.TestCase):
         ):
             patch.start()
             self.addCleanup(patch.stop)
+        self.promise_checked()
+
+    def promise_checked(self):
+        """Every job of every test that uses this harness: a result that says nothing was changed
+        (PROMISES) comes only with drives whose whole tree is as it was when the job's request was
+        sent (also when it is finished or undone after a cut; a journal a test wrote by hand has no
+        such moment and is not checked). A drive whose folder is gone (unplugged) is not compared.
+        Checked when the test ends, so an error handler in the job can not swallow it."""
+        from tests.foreign_files import tree_listing
+
+        drives = [self.root / name for name in ('ssd', 'media', 'drives')]
+        # A test that writes as the owner or an app would in the middle of a job, other than with
+        # files(), notes it here (self.began[job id] = tree_listing(*self.drives)).
+        began, broken = {}, []
+        self.began, self.drives, self.not_the_jobs = began, drives, set()
+        real_result = storage_jobs.Job.result
+        real_run = storage_jobs.run_request
+
+        def unplugged(path):
+            """Whether `path` is on a drive whose folder is gone now (taken away to unplug it)."""
+            rel = Path(path).relative_to(self.root).parts
+            drive = self.root.joinpath(*rel[: 2 if rel[0] == 'drives' else 1])
+            return len(rel) > (rel[0] == 'drives') and not drive.exists()
+
+        def run_request(request, *given, **named):
+            # A new request begins here, even one a test sends again with an id used before; Try
+            # again and Cancel this change go on with the change that stopped (often its id here).
+            if request.get('job') not in ('retry', 'give_up') or request['id'] not in began:
+                began[request['id']] = tree_listing(*drives)
+            return real_run(request, *given, **named)
+
+        def result(job, state, message, *given, **named):
+            real_result(job, state, message, *given, **named)
+            if state != 'working' and PROMISES.search(message or '') and job.id in began:
+                before, now = began[job.id], tree_listing(*drives)
+                before = {item for item in before if not unplugged(item[0])}
+                # What the test wrote as the owner or an app (files, Sentinel.plant) is not the job's.
+                now = {item for item in now if item not in self.not_the_jobs or item in before}
+                if before != now:
+                    broken.append((message, sorted(before - now)[:5], sorted(now - before)[:5]))
+
+        real_waiting = storage_jobs.waiting_work
+
+        def waiting_work(*given, **named):
+            # Tidying that waited for a drive (storage_jobs.waiting_work) is not the job's change.
+            ahead = tree_listing(*drives)
+            done = real_waiting(*given, **named)
+            after = tree_listing(*drives)
+            self.not_the_jobs.update(after - ahead)
+            for key in began:
+                began[key] = (began[key] - (ahead - after)) | (after - ahead)
+            return done
+
+        for owner, name, replacement in (
+            (storage_jobs, 'waiting_work', waiting_work),
+            (storage_jobs.Job, 'result', result),
+            (storage_jobs, 'run_request', run_request),
+        ):
+            patch = mock.patch.object(owner, name, replacement)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+        def none_broken():
+            for message, went, came in broken:
+                self.fail(f'said {message!r}, but the drives changed: gone {went}, new {came}')
+
+        self.addCleanup(none_broken)
 
     def compared(self, source, target, skip=()):
         """migrate.differences as it really is (every file compared), or what a test says differs
@@ -193,9 +263,22 @@ class Jobs(unittest.TestCase):
         return ['nekoserver-immich.service']
 
     def files(self, folder, **named):
+        from tests.foreign_files import owner_wrote
+
         for rel, text in named.items():
             (Path(folder) / rel).parent.mkdir(parents=True, exist_ok=True)
             (Path(folder) / rel).write_text(text)
+            owner_wrote(self, Path(folder) / rel)
+
+    def copy_id(self, kind, copy=ID):
+        """The id the Drives page names the old copy of `kind` left by the move `copy` by now (it
+        changes with what the old copy holds: storage_jobs.copy_id)."""
+        found = [
+            c
+            for c in storage_jobs.old_copies(self.config, measure=lambda _p: 0)
+            if (c['kind'], c['copy']) == (kind, copy)
+        ]
+        return found[0]['id'] if found else 'f' * 16
 
     def prove_old_copy(self, place, kind, copy):
         """The record a move writes of the old copy it leaves (storage_jobs.record_old_copy): every
@@ -316,9 +399,17 @@ class BackAndDeleteTests(Jobs):
     def test_an_old_copy_is_deleted_only_with_its_words(self):
         self.moved()
         old = self.root / f'ssd/nekoserver-old-photos-{ID}'
-        self.assertEqual(self.run_job('delete_old', kind='photos', copy=ID, confirm='delete it'), 1)
+        self.assertEqual(
+            self.run_job('delete_old', kind='photos', copy=self.copy_id('photos'), saved_ok=True, confirm='delete it'),
+            1,
+        )
         self.assertTrue(old.exists())
-        self.assertEqual(self.run_job('delete_old', kind='photos', copy=ID, confirm='Delete  Photos'), 0)
+        self.assertEqual(
+            self.run_job(
+                'delete_old', kind='photos', copy=self.copy_id('photos'), saved_ok=True, confirm='Delete  Photos'
+            ),
+            0,
+        )
         self.assertFalse(old.exists())
         self.assertEqual([p.name for p in (self.root / 'ssd').iterdir() if p.name.startswith('nekoserver-')], [])
 

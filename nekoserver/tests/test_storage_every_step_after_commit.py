@@ -197,7 +197,12 @@ class PartialDeletes(Jobs):
         self.files(self.root / 'media', **{'beside.txt': 'the owner\'s'})
         cut = self.cut_after_one_file()
         with cut, self.assertRaises(foreign_files.PowerCut):
-            self.run_job('delete_old', kind='movies', copy=self.request('x')['id'], confirm='delete films and shows')
+            self.run_job(
+                'delete_old',
+                kind='movies',
+                copy=self.copy_id('movies', self.request('x')['id']),
+                confirm='delete films and shows',
+            )
         self.resume()
         self.assertFalse([p for p in (self.root / 'media').iterdir() if p.name.startswith('nekoserver-')])
         self.assertEqual((self.root / 'media/beside.txt').read_text(), "the owner's")

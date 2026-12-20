@@ -154,11 +154,17 @@ class MoveStepsTests(Marked):
         self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})
         self.run_job('move', kind='photos', to='media')
         self.marks.clear()
-        self.assertEqual(self.run_job('delete_old', kind='photos', copy=ID), 1)
+        self.assertEqual(self.run_job('delete_old', kind='photos', copy=self.copy_id('photos'), saved_ok=True), 1)
         self.assertEqual(last_result(self.root)['advice'], 'Type exactly: delete photos')
-        self.assertEqual(self.run_job('delete_old', kind='photos', copy=ID, confirm='delete photos'), 0)
+        self.assertEqual(
+            self.run_job(
+                'delete_old', kind='photos', copy=self.copy_id('photos'), saved_ok=True, confirm='delete photos'
+            ),
+            0,
+        )
+        # Marked before it is touched; the commit point comes once the rename (which can fail) is done.
+        self.assertLess(self.marks.index(('journal', 'rename', False)), self.marks.index(('progress', 'delete', None)))
         self.assertIn(('journal', 'delete', True), self.marks)
-        self.assertLess(self.marks.index(('journal', 'delete', True)), self.marks.index(('progress', 'delete', None)))
 
 
 class InTheWayTests(Marked):
@@ -534,7 +540,7 @@ class FinishedAtTheStartTests(Marked):
         self.assertEqual(self.started, [[UNIT]])
         self.assertIsNone(saved_journal(self.root))
         message = last_result(self.root)['message']
-        self.assertIn('could not all be added at the new place (The copy stopped (rsync exit code 23))', message)
+        self.assertIn('could not copy them all to the new place (The copy stopped (rsync exit code 23))', message)
         old = self.root / f'ssd/nekoserver-old-photos-{ID}/photos/immich-library/late.jpg'
         self.assertEqual(old.read_text(), 'meanwhile')
         self.assertIn(str(old.parents[2]), message)
@@ -601,7 +607,8 @@ class FinishedAtTheStartTests(Marked):
         saved['undo'].update(here='ssd', to='media')
         storage_jobs.write_state('journal.json', saved, self.root / 'state')
         self.assertEqual(self.finish(), 0)
-        self.assertEqual(self.copies, [('ssd/photos/immich-library', False, False)])
+        # Compared by contents (again: --checksum), never by size and time alone.
+        self.assertEqual(self.copies, [('ssd/photos/immich-library', False, True)])
         # What it replaces goes into a kept folder of its own at the top of the new drive.
         self.assertEqual(self.kept, [Path(f'media/nekoserver-kept-photos-{ID}-1/photos/immich-library')])
         self.assertTrue((self.root / 'media/photos/immich-library/x.jpg').exists())
@@ -614,7 +621,7 @@ class FinishedAtTheStartTests(Marked):
         self.assertEqual(last_result(self.root)['state'], 'failed')
         self.assertEqual(last_result(self.root)['message'], 'Finishing the job at the start stopped: setup failed.')
         self.assertIn('Try again', last_result(self.root)['advice'])
-        self.assertIn('Finish without that drive', last_result(self.root)['advice'])
+        self.assertIn('Cancel this change', last_result(self.root)['advice'], 'a change that needs no drive')
         self.assertIsNotNone(saved_journal(self.root))
 
     def test_a_finish_whose_setup_fails_on_a_step_without_the_drive_ends_the_job(self):
@@ -650,7 +657,16 @@ class OldCopiesTests(Marked):
         copies = storage_jobs.old_copies(self.config, measure=lambda paths: 5)
         self.assertEqual([(c['kind'], c['place'], c['bytes']) for c in copies], [('photos', 'ssd', 5)])
         self.assertEqual(copies[0]['at'], (ssd / f'nekoserver-old-photos-{ID}').stat().st_mtime)
-        self.assertEqual(self.run_job('delete_old', kind='movies', copy=ID, confirm='delete films and shows'), 1)
+        self.assertEqual(
+            self.run_job(
+                'delete_old',
+                kind='movies',
+                copy=self.copy_id('movies'),
+                saved_ok=True,
+                confirm='delete films and shows',
+            ),
+            1,
+        )
         self.assertIn('not there any more', last_result(self.root)['message'])
         self.assertTrue((self.root / 'elsewhere').is_dir())
 

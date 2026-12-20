@@ -104,6 +104,7 @@ class Sentinel:
 
     def _noted(self, path):
         self.items[Path(path)] = _seen(path)
+        owner_wrote(self.test, path)
         return Path(path)
 
     def assert_untouched(self):
@@ -118,14 +119,32 @@ class Sentinel:
 def tree_hash(*roots):
     """One hash of everything under `roots`: each entry's path, kind, mode, and its bytes or
     its link's target (links never followed)."""
-    digest = hashlib.sha256()
+    return hashlib.sha256(repr(sorted(tree_listing(*roots))).encode()).hexdigest()
+
+
+def owner_wrote(test, path):
+    """What the owner (or an app) put at `path`, and each folder above it, noted for a test harness
+    that checks a job's promises (test_storage_jobs.Jobs.promise_checked: `not_the_jobs`), so a file
+    the test writes in the middle of a job is not taken for the job's change."""
+    noted = getattr(test, 'not_the_jobs', None)
+    if noted is None:
+        return
+    path = Path(path)
+    for item in (path, *path.parents):
+        if os.path.lexists(item):
+            noted.add((str(item), *_seen(item)[1:]))
+
+
+def tree_listing(*roots):
+    """Everything under `roots` as a set of (path, mode, bytes' hash or link target), so two
+    listings show what was added and what went (links never followed)."""
+    found = set()
     for root in map(Path, roots):
         for top, folders, files in os.walk(root):
-            folders.sort()
-            for name in sorted(folders + files):
+            for name in folders + files:
                 path = Path(top) / name
-                digest.update(repr((str(path.relative_to(root)), _seen(path)[1:])).encode())
-    return digest.hexdigest()
+                found.add((str(path), *_seen(path)[1:]))
+    return found
 
 
 # Words that promise the places were left as they were.

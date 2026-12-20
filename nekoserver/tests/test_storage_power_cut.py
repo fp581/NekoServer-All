@@ -125,7 +125,10 @@ class DurabilityTests(Jobs):
         copy = 'nekoserver-old-photos-' + ID
         found = storage_jobs.old_copies(self.config, measure=lambda _paths: 0)
         words = next(c['delete_words'] for c in found if c['path'].endswith(copy))
-        request = dict(self.request('delete_old', kind='photos', copy=ID, confirm=words), id='1' * 16)
+        request = dict(
+            self.request('delete_old', kind='photos', copy=self.copy_id('photos'), confirm=words, saved_ok=True),
+            id='1' * 16,
+        )
         storage_jobs.run_request(request, self.config, self.settings, self.root / 'state', self.root / 'run', out=print)
         self.assertEqual(last_result(self.root)['state'], 'done')
         self.assertFalse((self.root / f'ssd/{copy}').exists())

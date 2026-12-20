@@ -260,7 +260,7 @@ class FinishAfterACut(RealRsync):
         )
         for text in ('in a folder', 'a file', 'x is a file now', 'y is a folder now'):
             self.assertIn(text, texts)
-        self.assertIn('could not all be added', last_result(self.root)['message'])
+        self.assertIn('could not copy them all', last_result(self.root)['message'])
 
     def test_a_link_written_at_the_old_place_is_carried_as_a_link(self):
         self.files(self.root / 'media', **{'library/downloads/a/f': 'x'})
@@ -327,7 +327,9 @@ class UndoAfterTheSwitch(RealRsync):
             r for r in storage_jobs.kept_rows(self.config, self.root / 'state', lambda _p: 1) if r['path'] == str(kept)
         ]
         self.assertIn('the only copy', row['delete_why_not'])
-        self.assertEqual(self.job('delete_old', ID2, kind='movies', copy=row['id'], confirm=row['delete_words']), 1)
+        self.assertEqual(
+            self.job('delete_old', ID2, kind='movies', copy=row['id'], confirm=row['delete_words'], saved_ok=True), 1
+        )
         self.assertIn('Nothing was deleted', last_result(self.root)['message'])
         self.assertTrue(kept.is_dir())
 
@@ -340,7 +342,9 @@ class UndoAfterTheSwitch(RealRsync):
         self.assertEqual((movies / ODD_NAMES[3] / 'extra [en].srt').read_text(), 'subtitles written on d3')
         self.assertEqual(storage_jobs.waiting(self.root / 'state'), [])
         [found] = [c for c in storage_jobs.old_copies(self.config, measure=lambda _p: 0) if c['place'] == 'd3']
-        self.assertIn('copied back', storage_jobs.newer_words(self.root / 'state', found['path']))
+        self.assertIn(
+            'copied back', storage_jobs.newer_words(storage_jobs.newer_why(self.root / 'state').get(found['path']))
+        )
 
 
 class OldCopiesThatMayHoldMore(RealRsync):
@@ -397,9 +401,11 @@ class DeletingWhatWasKept(RealRsync):
 
     def test_a_kept_folder_is_deleted_only_with_its_words(self):
         row = self.kept_after_a_finish()
-        self.assertEqual(self.job('delete_old', ID2, kind='movies', copy=row['id'], confirm='delete'), 1)
+        self.assertEqual(self.job('delete_old', ID2, kind='movies', copy=row['id'], confirm='delete', saved_ok=True), 1)
         self.assertTrue(Path(row['path']).exists())
-        self.assertEqual(self.job('delete_old', ID3, kind='movies', copy=row['id'], confirm=row['delete_words']), 0)
+        self.assertEqual(
+            self.job('delete_old', ID3, kind='movies', copy=row['id'], confirm=row['delete_words'], saved_ok=True), 0
+        )
         self.assertFalse(Path(row['path']).exists())
         self.assertEqual(storage_jobs.kept_rows(self.config, self.root / 'state', measure=lambda _p: 1), [])
         self.assertTrue((self.d3 / 'library/downloads/a [1]/f.part').exists(), 'the films are not touched')
@@ -407,21 +413,37 @@ class DeletingWhatWasKept(RealRsync):
     def test_a_kept_folder_something_was_put_into_is_never_deleted_from_the_page(self):
         row = self.kept_after_a_finish()
         (Path(row['path']) / 'library/downloads/a [1]/added by the owner').write_text('x')
-        self.assertEqual(self.job('delete_old', ID3, kind='movies', copy=row['id'], confirm=row['delete_words']), 1)
+        self.assertEqual(
+            self.job('delete_old', ID3, kind='movies', copy=row['id'], confirm=row['delete_words'], saved_ok=True), 1
+        )
         self.assertTrue((Path(row['path']) / 'library/downloads/a [1]/added by the owner').exists())
         [changed] = storage_jobs.kept_rows(self.config, self.root / 'state', measure=lambda _p: 1)
         self.assertIn('changed since NekoServer kept it', changed['delete_why_not'])
-        self.assertEqual(self.job('delete_old', ID4, kind='movies', copy=changed['id'], confirm=row['delete_words']), 1)
+        self.assertEqual(
+            self.job('delete_old', ID4, kind='movies', copy=changed['id'], confirm=row['delete_words'], saved_ok=True),
+            1,
+        )
         self.assertTrue(Path(row['path']).exists())
 
-    def test_a_power_cut_in_the_delete_is_finished_at_the_start(self):
+    def test_a_power_cut_in_the_delete_is_undone_before_its_commit_point_and_finished_after(self):
         row = self.kept_after_a_finish()
+        real = storage_jobs.moved_into
 
-        def cut(path, *args, **named):
+        def cut(gone, moving):
+            real(gone, moving[:1])
             raise PowerCut
 
         with mock.patch.object(storage_jobs, 'moved_into', cut), self.assertRaises(PowerCut):
-            self.job('delete_old', ID2, kind='movies', copy=row['id'], confirm=row['delete_words'])
+            self.job('delete_old', ID2, kind='movies', copy=row['id'], confirm=row['delete_words'], saved_ok=True)
+        self.assertEqual(self.resume(), 0)
+        self.assertTrue(Path(row['path']).exists(), 'put back: the delete had not passed its commit point')
+        self.assertFalse(list(self.d3.glob('nekoserver-deleting-*')))
+
+        def rmtree(path, *args, **named):
+            raise PowerCut
+
+        with mock.patch('shutil.rmtree', rmtree), self.assertRaises(PowerCut):
+            self.job('delete_old', ID3, kind='movies', copy=row['id'], confirm=row['delete_words'], saved_ok=True)
         self.assertEqual(self.resume(), 0)
         self.assertFalse(Path(row['path']).exists())
         self.assertFalse(list(self.d3.glob('nekoserver-deleting-*')))

@@ -154,7 +154,12 @@ class BeforeTheStartTests(Jobs):
         self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})
         self.run_job('move', kind='photos', to='media')
         self.unplug('ssd')
-        self.assertEqual(self.run_job('delete_old', kind='photos', copy=ID, confirm='Delete Photos'), 1)
+        self.assertEqual(
+            self.run_job(
+                'delete_old', kind='photos', copy=self.copy_id('photos'), saved_ok=True, confirm='Delete Photos'
+            ),
+            1,
+        )
         self.assertIn('not connected', last_result(self.root)['message'])
         self.assertTrue((self.root / f'ssd/nekoserver-old-photos-{ID}').exists())
 
@@ -167,7 +172,12 @@ class BeforeTheStartTests(Jobs):
         self.run_job('move', kind='photos', to='media')
         self.config = self.saved()
         self.unplug('media')
-        self.assertEqual(self.run_job('delete_old', kind='photos', copy=ID, confirm='Delete Photos'), 1)
+        self.assertEqual(
+            self.run_job(
+                'delete_old', kind='photos', copy=self.copy_id('photos'), saved_ok=True, confirm='Delete Photos'
+            ),
+            1,
+        )
         result = last_result(self.root)
         self.assertEqual(result['state'], 'failed')
         self.assertIn('Media and backups drive is not connected', result['message'])
@@ -196,7 +206,12 @@ class BeforeTheStartTests(Jobs):
             return real(path)
 
         with mock.patch.object(storage_jobs.os, 'listdir', unreadable):
-            self.assertEqual(self.run_job('delete_old', kind='photos', copy=ID, confirm='Delete Photos'), 1)
+            self.assertEqual(
+                self.run_job(
+                    'delete_old', kind='photos', copy=self.copy_id('photos'), saved_ok=True, confirm='Delete Photos'
+                ),
+                1,
+            )
         self.assertIn('cannot be read now', last_result(self.root)['message'])
         self.assertIn('Check that drive', last_result(self.root)['advice'])
         self.assertTrue((self.root / f'ssd/nekoserver-old-photos-{ID}').exists())
@@ -215,7 +230,7 @@ class MidJobTests(Jobs):
         result = last_result(self.root)
         self.assertEqual(result['state'], 'failed')
         self.assertIn('Extra drive d3 is not connected', result['message'])
-        self.assertIn('Nothing was changed', result['message'])
+        self.assertIn('stays on Extra drive d3', result['message'])
         self.assertFalse(self.settings[0].exists())
         self.assertEqual((self.root / 'ssd/photos/immich-library/x.jpg').read_text(), 'one')
         self.assertIsNone(saved_journal(self.root))
@@ -429,10 +444,10 @@ class AtTheStartTests(Jobs):
         self.started.clear()
         self.run_job('give_up')
         self.assertIsNone(saved_journal(self.root))
-        self.assertIn('given up', last_result(self.root)['message'])
+        self.assertIn('stopped trying to finish the change', last_result(self.root)['message'])
         # The apps the stuck finish kept stopped are started again.
         self.assertIn(['docker.service'], self.started)
-        self.assertIn('the apps it stopped are started again', last_result(self.root)['message'])
+        self.assertIn('The apps it had stopped are running again', last_result(self.root)['message'])
 
     def test_a_job_given_up_says_the_apps_that_did_not_start_again(self):
         self.config['locations'] = {'photos': 'd3'}
@@ -454,7 +469,7 @@ class AtTheStartTests(Jobs):
         with mock.patch.object(migrate, 'start_again', return_value=['docker.service']):
             self.run_job('give_up')
         said = last_result(self.root)['message']
-        self.assertIn('docker.service did not start again, so the apps stay stopped', said)
+        self.assertIn('docker.service did not start again, so your apps stay stopped', said)
         self.assertNotIn('started again.', said)
         self.assertEqual(
             storage_jobs.waiting(self.root / 'state'),
@@ -500,7 +515,7 @@ class AtTheStartTests(Jobs):
             change=[['locations', 'photos', 'media']],
             was=None,
         )
-        seen, real = [], storage_jobs.resume
+        seen, real = [], storage_jobs.resumed
 
         def resume(*args, **kwargs):
             held = neko_common.hold_operation(self.root / 'operation.lock')
@@ -517,7 +532,7 @@ class AtTheStartTests(Jobs):
             return writers(**kwargs)
 
         with (
-            mock.patch.object(storage_jobs, 'resume', resume),
+            mock.patch.object(storage_jobs, 'resumed', resume),
             mock.patch.object(migrate, 'stop_writers', stop_writers),
         ):
             self.assertEqual(self.run_job('retry'), 0)
@@ -540,7 +555,7 @@ class AtTheStartTests(Jobs):
             was='media',
         )
         self.assertEqual(self.run_job('give_up'), 1)
-        self.assertIn('use "Try again"', last_result(self.root)['message'])
+        self.assertIn('press Try again first', last_result(self.root)['message'])
         self.assertIsNotNone(saved_journal(self.root))
         self.assertEqual(self.saved()['locations']['photos'], 'd3')
 

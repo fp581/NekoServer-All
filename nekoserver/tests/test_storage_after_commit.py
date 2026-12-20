@@ -80,9 +80,7 @@ class FinishAfterACut(AfterCommit):
         self.assertEqual((self.d3 / 'library/tv/late.mkv').read_text(), 'late')
         self.assertEqual((self.d3 / 'library/tv/both.mkv').read_text(), 'newer, at the new place')
         message = last_result(self.root)['message']
-        self.assertIn(
-            'added at the new place too, without deleting anything there or replacing anything newer', message
-        )
+        self.assertIn('NekoServer copied them to the new place without deleting anything there', message)
         self.assertIn('late.mkv', message)
         # The old place's own files are kept in the old copy, as after any move.
         old = self.root / f'media/nekoserver-old-movies-{self.request("move")["id"]}/library/tv/late.mkv'
@@ -187,7 +185,7 @@ class MoveBackToACopyThatMayBeNewer(AfterCommit):
         found = self.returned_copy()
         self.assertEqual(found['copy'], self.B)
         self.assertIn(found['path'], storage_jobs.newer_copies(self.root / 'state'))
-        words = storage_jobs.newer_words(self.root / 'state', found['path'])
+        words = storage_jobs.newer_words(storage_jobs.newer_why(self.root / 'state').get(found['path']))
         self.assertIn('may be in no other place', words)
         self.assertIn('while it was away', words)
 
@@ -271,12 +269,11 @@ class OldCopyWithoutARecord(AfterCommit):
 
 
 class RetireNeverReplaces(AfterCommit):
-    def test_retiring_named_entries_never_renames_over_what_the_old_copy_holds(self):
+    def test_moving_folders_aside_never_renames_over_what_the_old_copy_holds(self):
         old = self.root / f'media/nekoserver-old-movies-{ID}/library/tv'
         self.files(old, **{'show.mkv': 'already in the old copy, only here'})
-        names = [None if rel != 'library/tv' else ['show.mkv'] for rel in storage_jobs.kind_folders('movies')]
-        with self.assertRaises(RuntimeError):
-            storage_jobs.retire_folders(self.config, 'movies', 'media', ID, names)
+        with self.assertRaises(OSError):
+            storage_jobs.retire_folders(self.config, 'movies', 'media', ID)
         self.assertEqual((old / 'show.mkv').read_text(), 'already in the old copy, only here')
         self.assertEqual((self.root / 'media/library/tv/show.mkv').read_text(), 'show')
 
@@ -323,7 +320,10 @@ class ChangedEntriesAreListed(AfterCommit):
             (row['path'], row['names'], row['delete_why_not']), (str(self.d3 / 'library/tv'), ['show.mkv'], None)
         )
         self.assertEqual(
-            self.run_job('delete_old', kind='movies', copy=row['id'], confirm=row['delete_words'], id='e' * 16), 0
+            self.run_job(
+                'delete_old', kind='movies', copy=row['id'], confirm=row['delete_words'], id='e' * 16, saved_ok=True
+            ),
+            0,
         )
         self.assertFalse((self.d3 / 'library/tv/show.mkv').exists())
         self.assertEqual((self.root / 'media/library/tv/show.mkv').read_text(), 'show')
@@ -366,7 +366,9 @@ class UndoWithTheNewDriveAway(AfterCommit):
         # The rest of what the move put on d3 is an old copy the page offers to delete.
         found = [c for c in storage_jobs.old_copies(self.config, measure=lambda _p: 0) if c['place'] == 'd3']
         self.assertEqual(len(found), 1)
-        self.assertIn('copied back', storage_jobs.newer_words(self.root / 'state', found[0]['path']))
+        self.assertIn(
+            'copied back', storage_jobs.newer_words(storage_jobs.newer_why(self.root / 'state').get(found[0]['path']))
+        )
         self.assertEqual(storage_jobs.waiting(self.root / 'state'), [])
         # A later move to d3 is not refused for what the first one left.
         self.assertEqual(self.run_job('move', kind='movies', to='d3', id='f' * 16), 0, last_result(self.root))
@@ -439,7 +441,8 @@ class UndoAfterTheSwitch(AfterCommit):
         message = self.refused({'library/tv/uploaded-during-setup.mkv': 'family video'})
         self.assertEqual((self.root / 'media/library/tv/uploaded-during-setup.mkv').read_text(), 'family video')
         self.assertFalse(list(self.d3.glob('nekoserver-new-*')))
-        self.assertIn('Nothing was changed', message)
+        self.assertIn('was copied back to Media and backups drive', message)
+        self.assertNotIn('Nothing was changed', message)
 
     def test_a_save_between_the_copy_back_and_the_delete_is_kept_and_named(self):
         def samba_save():
@@ -536,6 +539,9 @@ class TrueWordsAndWaysOut(AfterCommit):
         old = self.root / f'media/nekoserver-old-movies-{copy}'
         self.assertTrue(old.is_dir())
         self.assertIn('so Move back is not offered for it any more', message)
-        # With the drive it came from away nothing there is provably the job's: never offered for delete.
+        # With the drive it came from away nothing there is provably the job's: listed (the fourth
+        # review, 895), and not offered for delete while the drive with the films is away.
         self.assertIn('Look at them on the server', message)
-        self.assertEqual(storage_jobs.kept_rows(self.config, self.root / 'state', lambda _p: 0), [])
+        rows = storage_jobs.kept_rows(self.config, self.root / 'state', lambda _p: 0)
+        self.assertTrue(rows)
+        self.assertTrue(all(r['delete_why_not'] and 'not connected' in r['delete_why_not'] for r in rows), rows)

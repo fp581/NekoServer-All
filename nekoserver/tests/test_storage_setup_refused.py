@@ -88,7 +88,7 @@ class UnswitchTests(Jobs):
         self.assertEqual(result['state'], 'failed')
         self.assertIn('stay on Apps drive', result['message'])
         self.assertIn(REFUSED, result['message'])
-        self.assertIn('Nothing was changed', result['message'])
+        self.assertIn("was copied back to Apps drive", result["message"])
         self.assertIsNone(saved_journal(self.root))
         self.assertEqual(self.started[-1], ['nekoserver-immich.service'])
 

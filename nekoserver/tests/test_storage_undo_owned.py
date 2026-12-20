@@ -293,8 +293,7 @@ class UndoOwnedTests(Owned):
         self.assertEqual(
             last_result(self.root)['message'], 'The job stopped: Read-only file system. Nothing was changed.'
         )
-        self.assertEqual(sorted(p.name for p in self.d3.iterdir()), ['library'])
-        self.assertEqual([p for p in (self.d3 / 'library').rglob('*') if not p.is_dir()], [])
+        self.assertEqual(sorted(p.name for p in self.d3.iterdir()), [], 'the library folder it made goes too')
         self.assert_films_still_on_media()
 
     def test_the_switch_writes_what_it_puts_in_place_before_it_moves_any(self):
@@ -415,7 +414,13 @@ class MoreUndoWordsTests(Owned):
         (self.d3 / 'library').mkdir(parents=True)
         self.write_settings()
         link = self.d3 / 'library/movies'
-        with self.copy_then(lambda: os.path.lexists(link) or os.symlink(self.root / 'elsewhere', link)):
+
+        def owner_links():
+            if not os.path.lexists(link):
+                os.symlink(self.root / 'elsewhere', link)
+                foreign_files.owner_wrote(self, link)
+
+        with self.copy_then(owner_links):
             self.assertEqual(self.run_job('move', kind='movies', to='d3'), 1)
         self.assertIn('library/movies is in the way: it is a link to another place.', last_result(self.root)['message'])
         self.assertTrue((self.d3 / 'library/movies').is_symlink())
@@ -438,7 +443,9 @@ class MoreUndoWordsTests(Owned):
         self.assertNotIn('Nothing was changed', message)
         self.assert_films_still_on_media()
 
-    def test_old_folders_retired_when_their_drive_is_back_are_only_what_was_moved(self):
+    def test_old_folders_moved_aside_when_their_drive_is_back_go_whole_and_flag_the_old_copy(self):
+        """Moved aside whole (the fourth review, 895): what was put in them while the drive was away
+        goes into the old copy too, which is then flagged as maybe holding the only copy of a file."""
         self.write_settings()
 
         def setup_then_unplugged(job):
@@ -453,9 +460,11 @@ class MoreUndoWordsTests(Owned):
         old = self.root / f'media/nekoserver-old-movies-{ID}/library'
         self.assertEqual((old / 'tv/show.mkv').read_text(), 'show')
         self.assertEqual((old / 'downloads/a.part').read_text(), 'dl')
-        self.assertEqual((self.root / 'media/library/tv/put-there-since.mkv').read_text(), 'theirs')
+        self.assertEqual((old / 'tv/put-there-since.mkv').read_text(), 'theirs')
         self.assertEqual((self.root / 'media/library/downloads/music/s.flac').read_text(), 'song')
         self.assertEqual(storage_jobs.waiting(self.root / 'state'), [])
+        [copy] = storage_jobs.old_copies(self.config, measure=lambda _p: 0)
+        self.assertTrue(storage_jobs.old_copy_row(self.config, self.root / 'state', copy)['newer_words'])
 
 
 class CutWhileUndoingTests(Owned):
@@ -691,6 +700,7 @@ class EveryUndoStepTests(Jobs):
             held = os.lstat(staged)
             os.chmod(mine, held.st_mode & 0o7777)
             os.utime(mine, ns=(held.st_atime_ns, held.st_mtime_ns))
+            foreign_files.owner_wrote(self, mine)
 
         self.job('move', twin, 'rename')
         found = [p.read_text() for p in self.root.rglob('b.part')]
