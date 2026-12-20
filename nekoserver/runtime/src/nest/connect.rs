@@ -5,7 +5,8 @@
 //!    this account at all.) Is the connection direct or relayed? (`tailscale ping`.)
 //! 2. Does the nest's backup service answer on its port? (a TCP connection.)
 //! 3. Does it take this slot's login? (an HTTP request for the repository's config:
-//!    401 is a wrong login, 404 a slot that is gone.)
+//!    401 is a wrong login, 404 a slot that is not there now: removed, or its drive not
+//!    connected at the nest.)
 //! 4. Does the repository key open the repository? (`restic cat config`.)
 use super::invite::Invite;
 use super::restic::{self, Restic};
@@ -150,6 +151,17 @@ impl Test<'_> {
     }
 }
 
+/// What this home is told when the nest has no repository for its slot right now: the
+/// connection test, a backup and setup's restore say the same.
+pub fn not_found(who: &str) -> String {
+    let who = if who.is_empty() {
+        "the nest's owner"
+    } else {
+        who
+    };
+    format!("The nest does not have this home's slot right now: it was removed, or the drive it is kept on is not connected at {who}'s server. Ask {who} whether their Family Nest page says Not mounted for your slot: then their drive needs connecting, or the server a restart, and your backups are still there. Do not ask {who} to remove the slot and make it again: that deletes the backups kept in it.")
+}
+
 /// The page's words for what the steps found. `who` is who keeps the nest.
 pub fn verdict(
     who: &str,
@@ -176,7 +188,10 @@ pub fn verdict(
         (_, true, Some(200), Some(restic::Kind::Credentials)) => ("invalid_credentials", "The nest took the login, but the repository key in the invite is wrong. Paste the invite again exactly as it was given.".to_string()),
         (_, true, Some(200), _) => ("service_unreachable", "The nest answered, but its backups could not be opened. Try again in a few minutes.".to_string()),
         (_, true, Some(401 | 403), _) => ("invalid_credentials", format!("The nest refused this home's login. Ask {who} whether the slot was removed, or for a new invite.")),
-        (_, true, Some(404), _) => ("invalid_credentials", format!("The nest has no slot for this home any more. Ask {who} for a new invite.")),
+        // rest-server answers 404 alike for a slot removed and for one whose drive is not
+        // connected at the nest (its image is not mounted): making the slot again would
+        // delete the only copy, so the words ask about the drive first.
+        (_, true, Some(404), _) => ("slot_not_found", not_found(who)),
         (_, true, _, _) => ("service_unreachable", format!("Something answered on the nest's port, but not its backup service. Ask {who} to restart their server.")),
         (Peer::NoTailscale, false, _, _) => ("offline", "Tailscale is not running on this server. Connect it again (run setup), then test again.".to_string()),
         // Which of the two Tailscale steps is missing, said plainly (FAMILY-NEST.md): the
@@ -257,6 +272,23 @@ mod tests {
         let text = unnamed["message"].as_str().unwrap();
         assert!(text.contains("the nest's owner"), "{text}");
         assert!(!text.contains("Gran") && !text.contains("host"));
+    }
+
+    /// The nest answers "no such repository" both for a slot that was removed and for one
+    /// whose drive is not connected there: the words never send anyone to make the slot
+    /// again, which would delete the only copy.
+    #[test]
+    fn a_slot_not_found_may_only_be_not_mounted() {
+        let said = verdict("Gran", Peer::Online, None, true, Some(404), None);
+        let message = said["message"].as_str().unwrap();
+        assert!(message.contains("not connected"), "{message}");
+        assert!(message.contains("Not mounted"), "{message}");
+        assert!(
+            message.contains("Do not ask Gran to remove the slot"),
+            "{message}"
+        );
+        assert!(!message.contains("new invite"), "{message}");
+        assert_eq!(said["result"], "slot_not_found");
     }
 
     #[test]

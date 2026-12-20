@@ -63,6 +63,26 @@ pub struct Older {
     pub expect: Expect,
 }
 
+/// Why the older cards plugged in now are not the ones the page showed when "Take these
+/// cards back" was pressed: the set (`set`) and the card numbers (`numbers`) it sends. A
+/// card of the same set put in meanwhile, or another set, is never taken in unseen. None
+/// when they are the same.
+pub fn not_as_shown(olders: &[Older], request: &Value) -> Option<&'static str> {
+    let mut numbers: Vec<u64> = olders.iter().map(|o| o.identity.sequence_number).collect();
+    numbers.sort_unstable();
+    let mut shown: Vec<u64> = request["numbers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_u64)
+        .collect();
+    shown.sort_unstable();
+    let set = olders.first().map(|o| o.identity.backup_set_id.as_str());
+    (set.is_none() || request["set"].as_str() != set || shown != numbers).then_some(
+        "The cards plugged in are not the ones this page showed: look again, check the list, then press Take these cards back.",
+    )
+}
+
 /// The server's own set has a card (or its catalogue can't be read: then nothing is taken).
 fn own_set_has_cards(place: &Place) -> bool {
     match place.existing() {
@@ -242,7 +262,7 @@ pub fn from_page(
             };
             let words = lock
                 .map_err(|e| e.to_string())
-                .and_then(|_lock| take_back(place, cfg, &task));
+                .and_then(|_lock| take_back(place, cfg, &request, &task));
             let ok = words.is_ok();
             task.end(words)?;
             Ok(!ok)
@@ -279,7 +299,12 @@ fn read_failed(n: u64, e: &CardError, what: &str) -> String {
 
 /// Take the older set's cards plugged in back: the catalogue rebuilt from them, in place
 /// of the empty one, and given their set.
-fn take_back(place: &Place, cfg: &Value, task: &Task) -> std::result::Result<String, String> {
+fn take_back(
+    place: &Place,
+    cfg: &Value,
+    request: &Value,
+    task: &Task,
+) -> std::result::Result<String, String> {
     let plugged = drives::plugged_in().map_err(|e| e.to_string())?;
     if own_set_has_cards(place) {
         return Err("This server already has cards of its own set: other cards are never taken in with them.".into());
@@ -291,6 +316,10 @@ fn take_back(place: &Place, cfg: &Value, task: &Task) -> std::result::Result<Str
     let set_id = first.identity.backup_set_id.clone();
     if olders.iter().any(|o| o.identity.backup_set_id != set_id) {
         return Err("Cards of two different sets are plugged in: leave in only the cards of one set, then press Take these cards back again.".into());
+    }
+    // Checked again here: cards may have been put in or taken out since the page asked.
+    if let Some(why) = not_as_shown(&olders, request) {
+        return Err(why.into());
     }
     let numbers: Vec<u64> = olders.iter().map(|o| o.identity.sequence_number).collect();
     let _set = SetLock::take(&place.folder, &set_id).map_err(|e| e.what)?;
@@ -340,8 +369,22 @@ fn take_back(place: &Place, cfg: &Value, task: &Task) -> std::result::Result<Str
     Ok(words)
 }
 
-/// The rebuilt catalogue in place of the empty one (and its journal files).
+/// The rebuilt catalogue in place of the empty one (and its journal files). Under the lock
+/// of the catalogue's own set, which a card set up on the page holds while it is enrolled
+/// (made now when the catalogue has none, so the page waits for the same lock), the
+/// catalogue is looked at again just before it is replaced: the cards took long to read,
+/// and one enrolled meanwhile must never be forgotten.
 fn put_in_place(place: &Place, store: &Store) -> Result<()> {
+    let (own, _) = place
+        .open()?
+        .start_set(super::fact("set_name"))
+        .map_err(super::card_error)?;
+    let _own = SetLock::take(&place.folder, &own).map_err(super::card_error)?;
+    if own_set_has_cards(place) {
+        return Err(common::Error::new(
+            "A card of this server's own set was set up meanwhile on the page, so nothing was taken back. The cards of the earlier set are as they were",
+        ));
+    }
     let target = place.catalogue();
     let fresh = place.folder.join("catalogue-taken-back.tmp");
     let _ = std::fs::remove_file(&fresh);
@@ -469,6 +512,62 @@ mod tests {
             ..CardError::new(Kind::Io, "read")
         };
         assert!(read_failed(1, &io, "reading").contains("taken out"));
+    }
+
+    /// A card set up on the page while the older cards were read: the catalogue that
+    /// knows it is never replaced by the rebuilt one.
+    #[test]
+    fn a_card_enrolled_meanwhile_keeps_the_catalogue() {
+        let s = crate::cardset::testkit::Scratch::new("tasks-enrolled-meanwhile");
+        let place = Place {
+            folder: s.dir("cards"),
+        };
+        let rebuilt = Store::in_memory().unwrap();
+        let (card, _) = crate::cardset::testkit::card(&s, 1);
+        let identity = drives::identity_at(&card).unwrap().unwrap();
+        let mut own = place.open().unwrap();
+        own.start_set("Our set").unwrap();
+        own.saw_volume(&identity, 1 << 30, "2026-12-20T10:00:00Z")
+            .unwrap();
+        drop(own);
+        let refused = put_in_place(&place, &rebuilt).unwrap_err().to_string();
+        assert!(refused.contains("set up meanwhile"), "{refused}");
+        assert_eq!(place.open().unwrap().volumes().unwrap().len(), 1);
+        // With no card of its own, the rebuilt catalogue takes its place.
+        let empty = Place {
+            folder: s.dir("empty"),
+        };
+        empty.open().unwrap();
+        put_in_place(&empty, &rebuilt).unwrap();
+    }
+
+    /// Only the set and the cards the page showed are taken back.
+    #[test]
+    fn only_the_cards_the_page_showed_are_taken_back() {
+        let s = crate::cardset::testkit::Scratch::new("tasks-as-shown");
+        let older = |seq| {
+            let (card, _) = crate::cardset::testkit::card(&s, seq);
+            Older {
+                identity: drives::identity_at(&card).unwrap().unwrap(),
+                expect: crate::cardset::testkit::expect(&card, seq),
+                mount: card,
+            }
+        };
+        let olders = [older(1), older(2)];
+        let set = crate::cardset::testkit::SET;
+        assert_eq!(
+            not_as_shown(&olders, &json!({"set": set, "numbers": [2, 1]})),
+            None
+        );
+        for request in [
+            json!({}),
+            json!({"set": set, "numbers": [1]}),
+            json!({"set": set, "numbers": [1, 2, 3]}),
+            json!({"set": crate::cardset::testkit::OTHER_SET, "numbers": [1, 2]}),
+        ] {
+            assert!(not_as_shown(&olders, &request).is_some(), "{request}");
+        }
+        assert!(not_as_shown(&[], &json!({"set": set, "numbers": []})).is_some());
     }
 
     #[test]

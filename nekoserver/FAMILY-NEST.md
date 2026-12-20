@@ -16,7 +16,12 @@ burglary that takes your server leaves a copy across town.
   3 days, their dashboard (and their phone alerts) tell them, so they can ask you.
 - **Backups can't be erased from your side.** Your server can only add backups. Old ones
   are removed by the server that keeps them, on its own schedule, so a virus on your
-  computers can't delete them.
+  computers can't delete them. A slot holding a restore point dated more than a day in
+  the future is not tidied up at all until someone has looked (see
+  [Old backups](#old-backups-on-the-nest)), so such restore points cannot push the real
+  ones out either.
+- **What the apps need comes along.** Besides the folders you choose, every backup takes
+  what the apps need to come back on a new server (see [What a backup does](#what-a-backup-does)).
 - **A fixed amount of room.** Each family gets a *slot* with a size in GB that it can't
   grow past on its own, so one family can't fill the other's drive. The nest's owner can
   make a slot bigger later.
@@ -132,6 +137,11 @@ Machines** link to check.
      Backups wait and try again by themselves.
    - **The nest refused this home's login** (or the repository key is wrong): the invite
      was mistyped, or the slot was removed.
+   - **The nest does not have this home's slot right now**: the slot was removed, or the
+     drive it is kept on is not connected at the nest. Ask the nest's owner whether their
+     Family Nest page says **Not mounted** for your slot: then the drive needs connecting
+     (or the server a restart), and your backups are still there. The slot must **not**
+     be removed and made again: that deletes the backups in it.
 3. Under **What is backed up, and when**, put one folder per line, choose **Every day at**
    a time (or **Only when I press Back up now**), and optionally an **Upload speed limit
    (Mbps)** so the backup leaves room on your internet. Save.
@@ -148,7 +158,17 @@ Each nest has its own cards under **Also backing up to <their name>**: its folde
 time, its restore points, and its own **Recovery Kit** (save each one: a kit opens the
 backups at its own nest only). The backups to each nest run on their own, so a slow or
 offline nest never holds up the others. **Needs attention** and your phone say when the
-backups to any nest failed, or have not worked for 3 days.
+backups to any nest failed, or have not worked for 3 days (not when its time is set to
+**Off**: then only **Back up now** backs up, and the card shows the last one), and when
+no up-to-date Recovery Kit is kept for it.
+
+**Never pair two servers with one slot.** A second server paired with the same invite or
+kit (a rehearsal of a disaster on a spare PC, say) adds its restore points to the same
+slot, where the nest's tidy-up counts them with the real ones and can push the real ones
+out. A server paired anew with a slot that already holds restore points from before waits
+before it backs up there (see [On a new server](#on-a-new-server-after-the-old-one-is-lost)),
+but once **Start new backups** is chosen, both servers' backups mix. Rehearse with a slot
+of its own, made for the rehearsal, and remove it afterwards.
 
 **Stop backing up to <their name>** ends the backups to a nest added later; your backups
 there stay until its owner removes your slot. The first nest has no such button: it is
@@ -156,6 +176,8 @@ changed by pairing with another invite. The backups at the old nest are not dele
 stay there until its owner removes your slot, and your old Recovery Kit opens only them.
 Save the **Recovery Kit** again after the new pairing: it is the only one that opens the
 backups at the new nest.
+Neither is done while a restore from that nest is running: the page says to try again
+once the restore has finished.
 
 ## Share your library
 
@@ -234,12 +256,24 @@ devices are not affected. Until that is in place, their card says "(not in force
 If your server is ever lost, a new server needs the kit to get the backups back.
 Without it no new server can open them. Keep it **away from your server**.
 
+**Needs attention** and your phone say it a day after pairing when no Recovery Kit is kept
+for a nest, and when the kit kept is from before this server paired again with another slot
+(that kit opens only the old slot). A kit saved on a USB key counts by itself, and so does the kit setup was given to rebuild
+this server. A kit kept on
+paper or in a password manager counts once you say so: press **I keep it on paper** or **I
+keep it in a password manager** under **Recovery Kit** (it asks for the PIN, and the page
+shows the day). Pairing with another slot makes any kit kept before outdated.
+
 - **On a USB key** (recommended). Under **Recovery Kit**, plug in a USB key, press
   **Look for USB keys**, choose it, and type a **passphrase** twice: 12 characters or more,
   a few words you'll remember, **not** the dashboard PIN. The kit is saved as
   `nekoserver-recovery.kit` on the key (a nest added later gets its own file beside it,
   such as `nekoserver-recovery-n2.kit`), encrypted with that passphrase, and read back to
   check it. Keep the key in a drawer away from the server, or with the nest's owner.
+  A different kit already on the key under that name (another home's, or one saved
+  earlier or with another passphrase) is never written over: it is kept beside the new
+  one as `nekoserver-recovery-kept-<date>.kit`, the page says so, and a restore lists it
+  too, with the nest and the day it was saved.
 - **On paper or in a password manager.** Press **Show the Recovery Kit** and keep a copy.
   It is the same line as the invite, not encrypted: anyone with it can read the backups.
 
@@ -265,7 +299,22 @@ Every 10 minutes the server looks whether a backup is due. A backup:
   nest). **Last successful backup** changes only then;
 - shows **Backed up, some files skipped** when files could not be read (open in another
   program, no permission). The restore point holds everything else, and the page lists
-  the files skipped.
+  the files skipped. When a thousand files or more, or a tenth of them, could not be read
+  (a drive gone half-way, changed permissions), the backup still reaches the nest but is
+  **not** counted as a backup: the page says it failed, names what was skipped, and
+  **Last successful backup** stays as it was, so Needs attention says it at once.
+
+**Always included.** Besides your folders, every backup takes what the apps need to come
+back on a new server, from the media drive, those of them this server has: the list of app
+passwords (`backups/password-lists`, sealed with your backup password), the nightly backup
+of the apps' settings (`backups/media-applications`), Immich's weekly database copies
+(`backups/immich-database`: albums, people, faces) and Nextcloud's nightly backup
+(`backups/nextcloud-nightly`: its settings, program and database). They go also when no
+folder is chosen, and count toward the slot; the page lists them with their size. When the
+slot is too small for everything, they go first: after a backup that did not fit, they are
+saved on their own, so the nest holds a restore point a new server can bring the apps back
+from. They do not hold your photos or Nextcloud's files: choose those folders (Immich's
+library, Nextcloud's files folder) for them to come back.
 
 **When it fails**, it waits and tries again by itself: after 2, 5, 10, 20, 40, 60, 60 and
 60 minutes, 9 tries in all, also across a restart of the server. That is about four hours,
@@ -281,11 +330,14 @@ Some failures are not tried again, because waiting changes nothing. They are sho
 
 | The page says | What to do |
 | --- | --- |
-| **The nest is full: this backup did not fit in the slot … Your earlier backups are safe.** | Ask the nest's owner for a bigger slot (see [Making a slot bigger, or removing it](#making-a-slot-bigger-or-removing-it)), or back up fewer folders. Nothing already on the nest is touched. |
+| **The nest is full: this backup did not fit in the slot … Your earlier backups are safe.** | Ask the nest's owner for a bigger slot (see [Making a slot bigger, or removing it](#making-a-slot-bigger-or-removing-it)), or back up fewer folders. Nothing already on the nest is touched. When it says what the apps need was saved on its own, a new server can still bring the apps back. |
 | **The nest refused this home's login or key.** | The slot was removed or the invite changed. Ask the nest's owner for a new invite. |
-| **The nest has no backups for this home any more.** | The slot was removed. Ask the nest's owner for a new one. |
+| **The nest does not have this home's slot right now** | The slot was removed, or its drive is not connected at the nest. Ask the nest's owner whether their page says **Not mounted** for your slot before anything else: a slot made again is empty. |
 
-At **95%** of the slot the page says **Nearly full**, on both servers.
+The nest measures its slot's whole disk, and says **Nearly full** at 95%. Your server can
+measure only what its restore points use, a little less than the nest's disk shows, so it
+says the slot is **at least** that full, and **Nearly full** from 90%. After a backup that did
+not fit it measures again, so the page never shows an old figure beside **The nest is full**.
 
 ## Making a slot bigger, or removing it
 
@@ -303,6 +355,17 @@ On the nest, under the slot, open **Change size or remove**:
   The slot is that family's **off-site copy**, the one that survives a fire or theft at
   their home. **Tell them before you remove it**: NekoServer tells them only when their
   next backup fails, and until they pair with another nest they have no copy away from home.
+  Removing a slot is never the way to fix a slot that is **Not mounted** (its drive away),
+  nor the way to a new invite while the family has lost theirs: it deletes their backups,
+  which may be the only copy they have left. A new invite for an existing slot is planned
+  for a later release; until then, see "No Recovery Kit" in RECOVERY.md.
+- **Switching Family Nest off** on setup's first page (or only its keeping of family
+  backups) stops the backup service, so the families whose slots are kept here can no
+  longer back up or restore from here, until it is switched on again; their backups stay on
+  the media drive. Setup names those slots and asks you to type `switch off` (in the setup
+  window or the terminal); anything else keeps Family Nest on. An unattended run (an
+  upgrade from the dashboard) never stops it while it keeps someone's backups, and says so.
+  **Tell them first.**
 - A slot on a Btrfs media drive made by an older NekoServer says so on its card: its room
   is copy-on-write, so its backups can fail once other files fill the drive. Make a new
   slot for that family member, send them its invite, and remove the old slot once their
@@ -329,6 +392,32 @@ The nest, not the family member's server, removes old restore points: the family
 - Before freeing the room, it checks the slot has room to do it. If not, it removes the
   restore points and leaves the freeing of room to a later tidy-up, so the slot never
   ends up half done.
+- **Restore points dated in the future.** The keep rules count the newest days, weeks and
+  months by each restore point's own date, so restore points dated ahead (made by a server
+  whose clock is wrong, or added by someone with the family's key) would take every place
+  the rules keep. When a slot holds one dated more than a day ahead, the tidy-up removes
+  nothing from it, and Needs attention says so on both servers in the same words; the dry
+  run lists them under **Dated in the future**. Once both households know which they are
+  (their dates and IDs are on the slot's card), the nest's owner removes them by hand, in
+  a terminal on the nest, with the slot's ID and the restore points' IDs:
+
+  ```bash
+  sudo restic --no-cache -r /srv/nekoserver-nest/<slot> --password-file /srv/nekoserver/nest/private/host/<slot>.key forget <ID> <ID>
+  ```
+
+  (`/srv/nekoserver` is the app SSD; restic is `/usr/local/lib/nekoserver-nest/restic` where
+  setup installed its own.) The next tidy-up then works as before. Until then the slot only
+  grows.
+- **The weekly check.** Once a week, after the day's tidy-up, the nest checks each slot it
+  keeps on its own disk with its own key (`restic check`), and reads one part of the
+  slot's data back, comparing it with what was saved: the whole slot is read every 12 weeks
+  (a slot holding more than 600 GB: about 50 GB a week, so every 40 weeks for 2 TB, at most a
+  year). It runs at the lowest priority, never beside the tidy-up or while a backup or
+  restore is at work in the slot, and stops after six hours (that part is read again the
+  next day). The slot's card shows the last check. When it finds damage, Needs attention
+  (critical) asks the nest's owner to tell the family to make a fresh backup to another
+  place, and to check the media drive; the same part is read again the next week. The
+  family's server cannot see this check: it reaches only its own backups at the nest.
 
 ## Getting files back
 
@@ -373,12 +462,28 @@ the nest reachable (shared with your new server's Tailscale account, step 2 abov
    **Look again** if you plugged it in just now), then type its passphrase. Or choose
    **I will type the kit** and paste the `NEST1-` line.
 4. Setup pairs with your slot on the nest, tests the connection, and lists the restore points,
-   newest first, each with every folder it puts back. Choose one whose folders you know. A
-   nest that does not answer now (asleep, offline for the night) leaves the apps to start
-   with empty folders, and the next `sudo bash install.sh` asks again.
+   newest first, each with every folder it puts back and how many files and GB it holds.
+   Choose one whose folders you know. The newest restore point from before this pairing is
+   always in the list, even after nights of new backups. A nest that does not answer now
+   (asleep, offline for the night) leaves the apps to start with empty folders, and the
+   next `sudo bash install.sh` asks again. Meanwhile no backup goes to that nest while it
+   holds restore points from before this server was paired with it: once it is reached,
+   the page and Needs attention say **Backups to <name> wait: it holds backups from before**.
+   They wait until setup's restore into the folders' own places has completed (with no
+   folder left out), or until you choose **Start new backups** on the Family Nest page,
+   which you do only when you do not need them (or have restored what you need into new
+   folders from the page): new backups then push them out at the nest's tidy-up over the
+   coming weeks and months.
 5. The restore starts. Every folder is restored in its place. A file already there is
    kept, never overwritten, so a folder on a drive that survived only gets back what it
-   is missing, not a second copy. Setup waits for the restore and says how long it has run, so
+   is missing, not a second copy. Before restic starts, each folder's size is set against
+   the room on its drive, with 2 GB to spare (less what is in the folder already, so a try
+   after a cut-off one asks only for the rest): a folder that does not fit is left out and
+   named, and the others are restored. What the apps need to come back (see **Always
+   included**) goes back in its place on the media drive, before the apps are set up: setup
+   then finds Nextcloud's backup there (and offers to bring Nextcloud back, when Nextcloud's
+   files folder came back too), and the recovery menu finds the app settings and the list of
+   app passwords. Immich's database copy is loaded by hand: RECOVERY.md says how. Setup waits for the restore and says how long it has run, so
    the apps start with their files in place. Ctrl+C stops setup there and lets the restore
    go on in the background: the dashboard's Family Nest page says when it has finished,
    and running `sudo bash install.sh` again then starts the apps (run before that, it
@@ -387,12 +492,19 @@ the nest reachable (shared with your new server's Tailscale account, step 2 abov
    start; run `sudo bash install.sh` again and it asks again, to restore into the same
    places. What was restored so far is kept. In a folder that was missing or held no files
    (only empty folders or lost+found) before the first try, a file it cut off part-way is written again; a folder that held files keeps them.
+   A file you put into such a folder after the cut-off try is never written over: that
+   folder is then restored like one that held files, and setup says a file there may be
+   half written, so you can restore it into a new folder too and compare.
 6. Backups go on to the same slot, with the same folders, once the restore has completed.
    Until then they wait, and **Back up now** too: the Family Nest page and the alerts say
-   so. Run `sudo bash install.sh` to finish the restore, or answer No to it there.
+   so. Run `sudo bash install.sh` to finish the restore, or answer No to it there. A
+   folder left out (no room, or its drive not here) keeps the backups waiting too, so they
+   cannot push out its only copy: restore it from the Family Nest page into a folder on a
+   drive with room, then choose **Start new backups**.
 
 A folder whose place is not on the new server (the home folder of an old Linux user name,
-or a drive that is not connected) is left out, and the others are restored. Setup names the
+or a drive that is not connected), or that does not fit on its drive, is left out, and the
+others are restored. Setup names the
 folders left out and goes on; restore those from the dashboard into a folder you choose.
 A folder left out that a try cut off part-way was writing into may keep a half-written
 file: once its drive is back, restore it into a new folder and keep that copy.
@@ -402,8 +514,11 @@ the same question when a folder chosen for the backups is missing on it. It asks
 new Linux only, until it is answered: a folder renamed or a USB disk unplugged later, on a
 server that kept its Linux, does not bring the question back.
 
-Missed the question? The dashboard does the same: paste the kit under **Invite or
-Recovery Kit**, pair, then **Restore files**.
+When the nest did not answer, or the restore did not finish, the next `sudo bash
+install.sh` asks again. Answered No, or skipped the restore point, setup does not ask
+again. The dashboard can pair with the kit (**Invite or Recovery Kit**) and restore too, but
+only **into a new folder** of your choice, never into the folders' own places: copy the
+files back yourself afterwards, then choose **Start new backups**.
 
 **What to keep, so a new server can get everything back:**
 
@@ -423,7 +538,9 @@ Recovery Kit**, pair, then **Restore files**.
 - The nest's own login to each slot (to remove old backups) is a separate restic key that
   never leaves the nest (root only). Like the family's own key, it opens the slot's
   repository: restic has one master key per repository. So it can also add a restore
-  point. A restore onto a new server puts each folder of the chosen restore point back in
+  point, and read what the family sent: their chosen folders and what is always included
+  (the apps' settings and Immich's and Nextcloud's database copies; the list of app
+  passwords stays sealed with their backup password). A restore onto a new server puts each folder of the chosen restore point back in
   its own place, as root, except the system's own folders: setup names every folder of
   each restore point, so choose one whose folders you know.
 - The backup service is published on Tailscale addresses only: the nest's own machine,
@@ -436,7 +553,8 @@ Recovery Kit**, pair, then **Restore files**.
   system's own may be chosen, folders readable by root only included, and a restore writes
   the files back as root, with the owners and permissions the backup holds, except that no
   restored program runs as its owner (its set-user-ID and set-group-ID bits are taken off)
-  and device files are left out. Keep the PIN as private as the server's admin password.
+  and device files are left out. Files that were in a folder before the restore wrote
+  there are left exactly as they were. Keep the PIN as private as the server's admin password.
 - The nest's Tailscale machines and the backup service follow their makers' releases
   (`tailscale/tailscale:stable`, `restic/rest-server:latest`) on the weekly update nights,
   after the settle days. Each update is checked before it is kept: the machines must still

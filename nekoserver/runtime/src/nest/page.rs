@@ -79,12 +79,14 @@ pub fn answer(cfg: &Value, op: &str, request: &Value) -> Value {
         "nest_pair" => pair(&place, request),
         "nest_settings" => client_settings(&place, request),
         "nest_backup" => backup_now(&place),
+        "nest_start_new_backups" => start_new_backups(&place, request),
         "nest_check" => start_check(&place),
         "nest_snapshots" => asking_for_snapshots(&place),
         "nest_restore" => restore(&place, request),
         "nest_kit_drives" => kit_drives(cfg),
         "nest_kit_save" => kit_save(&place, cfg, request),
         "nest_kit_text" => kit_text(&place),
+        "nest_kit_kept" => kit_kept(&place, request),
         "nest_machine_sign_in" => machine_sign_in(&place),
         "nest_browse" => browse(&place, request),
         "nest_forget" => forget(&place),
@@ -241,6 +243,7 @@ pub fn state(place: &Place) -> Value {
         let address = place.settings["host"]["address"].as_str().unwrap_or("");
         let port = super::port();
         let maintenance = read(&place.host_file("maintenance.json"));
+        let checks = super::check::records(place);
         // Asked once: it is a `docker exec`.
         let machine = super::machine::NEST.status();
         let slots: Vec<Value> = host::slots(place)
@@ -255,6 +258,8 @@ pub fn state(place: &Place) -> Value {
                     "last_backup": host::last_backup(&host::mount_of(place, &id)),
                     "preview": read(&place.host_file(&format!("preview-{id}.json"))),
                     "maintenance": maintenance["slots"][&id],
+                    // The weekly check that its backups can still be read (check.rs).
+                    "check": checks["slots"][&id],
                     "invite_waiting": host::invite_file(place, &id).exists(),
                     "own_machine": slot["own_machine"] == true,
                     "policy": host::policy(slot["login"].as_str().unwrap_or(""), &slot_address(&slot, address, &machine), port),
@@ -316,6 +321,9 @@ fn client_state(place: &Place) -> Value {
             "restore": read(&place.client_file("restore.json")),
             "kit": read(&place.client_file("kit.json")),
             "kit_result": read(&place.client_file("kit-result.json")),
+            // Whether the slot held restore points from before this pairing, and the hold
+            // of the backups that follows (client::pairing).
+            "pairing": client::pairing(place),
         }),
     }
 }
@@ -400,7 +408,7 @@ fn invite_once(place: &Place, request: &Value) -> Result<Value> {
     }
     match host::take_invite(place, slot) {
         Some(text) => Ok(json!({"ok": true, "invite": text})),
-        None => Err(Error::new("This slot's invite was shown already, and is not kept. Remove the slot and make a new one to give a new invite")),
+        None => Err(Error::new("This slot's invite was shown already, and is not kept. A new invite needs a new slot, and removing this slot deletes every backup kept in it for that family: first ask whether they still have the invite or their Recovery Kit")),
     }
 }
 
@@ -474,6 +482,7 @@ fn forget(place: &Place) -> Result<Value> {
             "This is the first nest: pair with another invite to change it",
         ));
     }
+    refuse_while_restoring(place)?;
     // A backup waiting to try again holds the lock through its wait, often because this
     // nest is gone for good: it ends at the end of the wait (client.rs try_again).
     let lock = common::lock(&place.client_file("backup.lock"));
@@ -485,6 +494,20 @@ fn forget(place: &Place) -> Result<Value> {
     let _ = std::fs::remove_file(place.pairing_file());
     let _ = std::fs::remove_dir_all(place.client());
     Ok(ok("This server no longer backs up to that nest. Its backups there stay until its owner removes the slot."))
+}
+
+/// Refused while a restore from this nest is at work: it writes its progress and result in
+/// this nest's folder, and the backups to the other nests wait for it only while that mark
+/// is there. Forgotten or paired anew meanwhile, the restore would go on writing files that
+/// nothing shows, and a backup could save the half-restored folder as the newest restore
+/// point.
+fn refuse_while_restoring(place: &Place) -> Result<()> {
+    match client::restore_at_work(place) {
+        true => Err(Error::new(
+            "A restore from this nest is running. Try again once it has finished: the Family Nest page shows when it has",
+        )),
+        false => Ok(()),
+    }
 }
 
 fn pair(place: &Place, request: &Value) -> Result<Value> {
@@ -499,7 +522,14 @@ pub fn pair_requested(place: &Place) -> Result<()> {
     let path = place.private().join("pair-request.txt");
     let text = String::from_utf8(common::bytes(&path, 8192)?).unwrap_or_default();
     let _ = std::fs::remove_file(&path);
-    paired_with(place, &text)
+    paired_with(place, &text)?;
+    // The kit setup was given opens this very slot: it is kept, wherever it came from.
+    let mut kit = read(&place.client_file("kit.json"));
+    if !kit["saved_at"].is_u64() && !kit["kept_elsewhere_at"].is_u64() {
+        kit = json!({"kept_elsewhere_at": super::now(), "how": "used_to_restore"});
+        write(&place.client_file("kit.json"), &kit)?;
+    }
+    Ok(())
 }
 
 /// Pair this server with the nest of `text` (an invite, or a Recovery Kit's line).
@@ -535,6 +565,7 @@ fn paired_with(place: &Place, text: &str) -> Result<()> {
             "A backup to this nest is at work; pair again when it has finished",
         ));
     }
+    refuse_while_restoring(place)?;
     common::atomic_json(&place.pairing_file(), &invite.to_value())?;
     let mut settings = read(&place.client_file("settings.json"));
     if settings["time"].is_null() {
@@ -547,16 +578,30 @@ fn paired_with(place: &Place, text: &str) -> Result<()> {
     // from the old nest that did not finish, belong to another slot. The same slot's invite
     // or Recovery Kit pasted again keeps them.
     if !same_slot {
+        // A kit kept for the old slot opens only that one: noted, so Needs attention says
+        // the kit is from before the new pairing, not that none was ever kept.
+        let kit = read(&place.client_file("kit.json"));
+        let kept_at = kit["saved_at"]
+            .as_u64()
+            .or(kit["kept_elsewhere_at"].as_u64())
+            .or(kit["outdated_at"].as_u64());
         for old in [
             "status.json",
             "check.json",
             "snapshots.json",
             "restore.json",
             "restore-original.json",
+            "restore-tested.json",
             "kit.json",
         ] {
             let _ = std::fs::remove_file(place.client_file(old));
         }
+        if let Some(at) = kept_at {
+            write(&place.client_file("kit.json"), &json!({"outdated_at": at}))?;
+        }
+        // Whether this slot holds restore points from before is asked once the nest is
+        // reached: until then no backup goes to it (client::pairing).
+        client::new_pairing(place)?;
     }
     Ok(())
 }
@@ -694,6 +739,19 @@ fn backup_now(place: &Place) -> Result<Value> {
     )
 }
 
+/// "Start new backups": the nest holds restore points from before this server was paired
+/// with it, and the owner does not need them (client::start_new_backups). The page asks
+/// first, in words that say the nest's tidy-up then removes them over the coming months.
+fn start_new_backups(place: &Place, request: &Value) -> Result<Value> {
+    if request["confirm"] != true {
+        return Err(Error::new(
+            "Confirm first: new backups push the restore points from before out at the nest's tidy-up",
+        ));
+    }
+    client::start_new_backups(place)?;
+    Ok(ok("New backups start now. The restore points from before stay at the nest until its tidy-up removes them, over the coming weeks and months, as it does with old backups."))
+}
+
 fn restore(place: &Place, request: &Value) -> Result<Value> {
     let snapshot = request["snapshot"].as_str().unwrap_or("");
     if snapshot.is_empty()
@@ -702,15 +760,35 @@ fn restore(place: &Place, request: &Value) -> Result<Value> {
     {
         return Err(Error::new("Choose a restore point"));
     }
+    // A restore point the nest's tidy-up removed since the page listed it: said, never
+    // swapped for another one.
+    let listed = read(&place.client_file("snapshots.json"));
+    if let Some(points) = listed["snapshots"].as_array() {
+        if !points
+            .iter()
+            .any(|p| p["id"] == snapshot || p["short_id"] == snapshot)
+        {
+            return Err(Error::new(client::POINT_GONE));
+        }
+    }
     let target = client::restore_target(request["target"].as_str().unwrap_or(""))?;
-    let paths: Vec<String> = request["paths"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    // The whole restore point only when the page says so ("everything"), with no folder
+    // named; otherwise the folders ticked, each a full path. A list that came out empty (a
+    // redraw that lost the ticks, or names that are not full paths) is refused, never read
+    // as "everything": that could be hundreds of GB onto a drive.
+    let named = request["paths"].as_array().cloned().unwrap_or_default();
+    let paths: Vec<String> = named
+        .iter()
         .filter_map(Value::as_str)
         .filter(|p| p.starts_with('/') && p.len() < 4096)
         .map(str::to_string)
         .collect();
+    let everything = request["everything"] == true;
+    if paths.len() != named.len() || paths.is_empty() != everything {
+        return Err(Error::new(
+            "Tick the folders to restore, or Everything, then press Restore again",
+        ));
+    }
     if read(&place.client_file("restore.json"))["state"] == "running" {
         return Err(Error::new("A restore is running already"));
     }
@@ -795,19 +873,32 @@ pub fn kit_requested(place: &Place) -> Result<()> {
     let asked: Value = serde_json::from_slice(&common::bytes(&path, 8192)?).unwrap_or(json!({}));
     let _ = std::fs::remove_file(&path);
     let result = match kit_saved(place, &asked) {
-        Ok((file, label)) => {
-            write(
-                &place.client_file("kit.json"),
-                &json!({"saved_at": super::now(), "label": label}),
-            )?;
-            json!({"state": "completed", "at": super::now(), "message": format!("The Recovery Kit is saved on the USB key, as {file}. You can take the key out now. Keep it away from this server, and remember the passphrase: without it the kit can't be opened.")})
+        Ok((saved, label)) => {
+            let mut kit = read(&place.client_file("kit.json"));
+            if let Some(fields) = kit.as_object_mut() {
+                fields.remove("outdated_at");
+            }
+            kit["saved_at"] = json!(super::now());
+            kit["label"] = json!(label);
+            write(&place.client_file("kit.json"), &kit)?;
+            let name = |path: &Path| {
+                path.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string()
+            };
+            let kept = match &saved.kept {
+                Some(kept) => format!(" A different Recovery Kit was on the key under that name already (another home's, or one saved earlier or with another passphrase): it is kept as {}, and a restore still finds it.", name(kept)),
+                None => String::new(),
+            };
+            json!({"state": "completed", "at": super::now(), "message": format!("The Recovery Kit is saved on the USB key, as {}.{kept} You can take the key out now. Keep it away from this server, and remember the passphrase: without it the kit can't be opened.", name(&saved.path))})
         }
         Err(e) => json!({"state": "failed", "at": super::now(), "message": e.to_string()}),
     };
     write(&place.client_file("kit-result.json"), &result)
 }
 
-fn kit_saved(place: &Place, asked: &Value) -> Result<(String, String)> {
+fn kit_saved(place: &Place, asked: &Value) -> Result<(kit::Saved, String)> {
     let invite = client::paired(place)
         .ok_or_else(|| Error::new("Pair this server with a family nest first"))?;
     let wanted = asked["drive"].as_str().unwrap_or("");
@@ -832,14 +923,7 @@ fn kit_saved(place: &Place, asked: &Value) -> Result<(String, String)> {
         let _ = common::command(&["umount", &mount.to_string_lossy()], 60);
         let _ = std::fs::remove_dir(&mount);
     }
-    let file = saved?;
-    Ok((
-        file.file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string(),
-        drive.label,
-    ))
+    Ok((saved?, drive.label))
 }
 
 /// A key that is not mounted, mounted for writing under KIT_MOUNTS (named by its device).
@@ -866,6 +950,31 @@ fn mounted_for_kit(drive: &crate::cards::drives::Drive) -> Result<PathBuf> {
             Err(Error::new("The USB key could not be opened. Is it formatted (FAT, exFAT or ext4)? Try another USB key"))
         }
     }
+}
+
+/// "I keep the kit on paper" (or in a password manager): recorded with the day, so Needs
+/// attention no longer says no kit is kept. A USB save beside it is kept; a new pairing
+/// with another slot makes it outdated (paired_with).
+fn kit_kept(place: &Place, request: &Value) -> Result<Value> {
+    client::paired(place).ok_or_else(|| Error::new("Pair this server with a family nest first"))?;
+    let how = match request["how"].as_str() {
+        Some(how @ ("paper" | "password_manager")) => how,
+        _ => {
+            return Err(Error::new(
+                "Say where you keep the kit: on paper, or in a password manager",
+            ))
+        }
+    };
+    let mut kit = read(&place.client_file("kit.json"));
+    if let Some(fields) = kit.as_object_mut() {
+        fields.remove("outdated_at");
+    }
+    kit["kept_elsewhere_at"] = json!(super::now());
+    kit["how"] = json!(how);
+    write(&place.client_file("kit.json"), &kit)?;
+    Ok(ok(
+        "Noted. Keep it away from this server, where only you can find it.",
+    ))
 }
 
 /// The Recovery Kit as text, for a password manager or paper.
@@ -1042,11 +1151,7 @@ mod tests {
             .join(format!("target/nest-pair-kit-{}", std::process::id()));
         let p = place(&root);
         std::fs::create_dir_all(p.client()).unwrap();
-        write(
-            &p.client_file("kit.json"),
-            &json!({"saved_at": "2026-12-01"}),
-        )
-        .unwrap();
+        write(&p.client_file("kit.json"), &json!({"saved_at": 1})).unwrap();
         let invite = crate::nest::invite::tests::sample().to_text();
         // Not while a backup to the old nest is at work, except while it waits to try again.
         let held = common::lock(&p.client_file("backup.lock")).unwrap();
@@ -1064,7 +1169,8 @@ mod tests {
         write(&p.client_file("restore-original.json"), &json!({})).unwrap();
         paired_with(&p, &invite).unwrap();
         drop(held);
-        assert!(!p.client_file("kit.json").exists());
+        // The kit of the old slot is noted as from before this pairing.
+        assert_eq!(read(&p.client_file("kit.json")), json!({"outdated_at": 1}));
         assert!(!p.client_file("restore-original.json").exists());
         // The same invite or Recovery Kit pasted again keeps the history and the kit.
         write(
@@ -1080,6 +1186,25 @@ mod tests {
         paired_with(&p, &invite).unwrap();
         assert!(p.client_file("kit.json").exists());
         assert_eq!(read(&p.client_file("status.json"))["last_success"]["at"], 5);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// "I keep it on paper" is recorded with its day and ends the note of a kit from before
+    /// the pairing; anything but paper or a password manager is refused.
+    #[test]
+    fn a_kit_kept_on_paper_is_recorded() {
+        let root = crate::testkit::temp_dir().join(format!("neko-kit-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let p = place(&root);
+        std::fs::create_dir_all(p.client()).unwrap();
+        assert!(kit_kept(&p, &json!({"how": "paper"})).is_err()); // not paired
+        paired_with(&p, &crate::nest::invite::tests::sample().to_text()).unwrap();
+        write(&p.client_file("kit.json"), &json!({"outdated_at": 5})).unwrap();
+        assert!(kit_kept(&p, &json!({"how": "drawer"})).is_err());
+        kit_kept(&p, &json!({"how": "password_manager"})).unwrap();
+        let kit = read(&p.client_file("kit.json"));
+        assert!(kit["kept_elsewhere_at"].is_u64() && kit.get("outdated_at").is_none());
+        assert_eq!(kit["how"], "password_manager");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -1122,6 +1247,77 @@ mod tests {
         forget(&p).unwrap();
         assert!(!p.client().exists());
         drop(held);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A restore from a nest at work: its folder and marks are what the restore writes to,
+    /// so neither "Stop backing up to" that nest nor pairing it with another nest goes on.
+    #[test]
+    fn a_nest_is_neither_forgotten_nor_paired_again_while_a_restore_from_it_runs() {
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-forget-restore-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let first = place(&root);
+        std::fs::create_dir_all(first.client()).unwrap();
+        let p = first.for_nest("n2");
+        std::fs::create_dir_all(p.client()).unwrap();
+        let mark = json!({"state": "running", "started_at": super::super::now() - 600});
+        write(&p.client_file("restore.json"), &mark).unwrap();
+        let held = common::lock(&p.client_file("restore.lock")).unwrap();
+        let refused = forget(&p).unwrap_err().to_string();
+        assert!(
+            refused.contains("A restore from this nest is running"),
+            "{refused}"
+        );
+        assert!(p.client_file("restore.json").exists());
+        let invite = crate::nest::invite::tests::sample().to_text();
+        let refused = paired_with(&p, &invite).unwrap_err().to_string();
+        assert!(
+            refused.contains("A restore from this nest is running"),
+            "{refused}"
+        );
+        assert_eq!(read(&p.client_file("restore.json")), mark);
+        assert!(!p.pairing_file().exists());
+        // Once it has finished, both go on.
+        drop(held);
+        write(
+            &p.client_file("restore.json"),
+            &json!({"state": "completed"}),
+        )
+        .unwrap();
+        paired_with(&p, &invite).unwrap();
+        forget(&p).unwrap();
+        assert!(!p.client().exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The whole restore point is restored only when the page says "everything": no folder
+    /// named (a redraw that ticked every box, or folders the check dropped) is refused, as
+    /// is a restore point the nest no longer has.
+    #[test]
+    fn a_restore_names_its_folders_or_everything_and_a_point_the_nest_has() {
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-restore-asked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let p = place(&root);
+        std::fs::create_dir_all(p.client()).unwrap();
+        let listed = json!({"at": 1, "snapshots": [{"id": "aa11", "short_id": "aa"}]});
+        write(&p.client_file("snapshots.json"), &listed).unwrap();
+        let into = root.join("restored").display().to_string();
+        let asked = |request: Value| restore(&p, &request).map_err(|e| e.to_string());
+        let refused = asked(json!({"snapshot": "aa11", "target": into, "paths": []})).unwrap_err();
+        assert!(refused.contains("Tick the folders"), "{refused}");
+        let refused =
+            asked(json!({"snapshot": "aa11", "target": into, "paths": ["photos"]})).unwrap_err();
+        assert!(refused.contains("Tick the folders"), "{refused}");
+        let refused =
+            asked(json!({"snapshot": "aa11", "target": into, "paths": ["/x"], "everything": true}))
+                .unwrap_err();
+        assert!(refused.contains("Tick the folders"), "{refused}");
+        let refused =
+            asked(json!({"snapshot": "bb22", "target": into, "paths": ["/x"]})).unwrap_err();
+        assert!(refused.contains("no longer at the nest"), "{refused}");
+        assert!(!p.client_file("restore-request.json").exists());
         std::fs::remove_dir_all(&root).unwrap();
     }
 

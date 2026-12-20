@@ -68,22 +68,27 @@ fn label(id: &str) -> Option<String> {
         _ => {}
     }
     let (kind, key) = id.split_once(':')?;
-    if kind == "nest"
-        && key
-            .strip_prefix("backup:")
-            .is_some_and(|id| matches!(id, "first" | "n2" | "n3" | "n4"))
-    {
-        // nest:backup:<nest> (collect.rs nest_backup_alerts): this home's own backups.
-        return Some("Family Nest: this home's backups to a nest need you".to_string());
-    }
     if kind == "nest" {
-        // nest:late:<slot id> (collect.rs nest_alerts): said without the person's name.
-        let plain = key.strip_prefix("late:").is_some_and(|id| {
-            !id.is_empty()
-                && id.len() <= 64
-                && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        });
-        return plain.then(|| "Family Nest: a family member's backups have stopped".to_string());
+        let (what, id) = key.split_once(':')?;
+        let nest = matches!(id, "first" | "n2" | "n3" | "n4");
+        let slot = !id.is_empty()
+            && id.len() <= 64
+            && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+        let said = match what {
+            // nest:<what>:<nest> (collect.rs nest_backup_alerts): this home's own backups.
+            "backup" if nest => "Family Nest: this home's backups to a nest need you",
+            "dated" if nest => "Family Nest: restore points of this home dated in the future",
+            "kit" if nest => "Family Nest: no up-to-date Recovery Kit is kept",
+            // nest:<what>:<slot id> (collect.rs nest_alerts): a slot kept here, said
+            // without the person's name.
+            "late" if slot => "Family Nest: a family member's backups have stopped",
+            "check" if slot => "Family Nest: the check of a family member's backups found damage",
+            "future" if slot => {
+                "Family Nest: a family member's slot holds restore points dated in the future"
+            }
+            _ => return None,
+        };
+        return Some(said.to_string());
     }
     if kind == "nas" {
         // nas:<target's iSCSI name>: only a plain name is said.

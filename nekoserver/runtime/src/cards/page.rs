@@ -39,7 +39,9 @@ pub fn answer(config: Option<&Path>, tool: &Path, op: &str, request: &Value) -> 
         "cards_list" => drives::plugged_in().and_then(|d| list(&place, &cfg, &d)),
         "cards_enrol" => drives::plugged_in().and_then(|d| enrol(&place, &cfg, &d, tool, request)),
         "cards_write" => write_now(&place, &cfg),
-        "cards_take_back" => drives::plugged_in().and_then(|d| take_back(&place, &cfg, &d)),
+        "cards_take_back" => {
+            drives::plugged_in().and_then(|d| take_back(&place, &cfg, &d, request))
+        }
         "cards_check" => check(&place, &cfg, request),
         _ => return refuse("Request not supported"),
     };
@@ -187,7 +189,7 @@ pub fn list(place: &Place, cfg: &Value, plugged: &[Drive]) -> Result<Value> {
             Verdict::Refused(why) => (Value::Null, false, json!(why)),
         };
         let older_set = older.iter().find(|o| &o.mount == mount).map(
-            |o| json!({"made": tasks::made_at(&o.identity), "number": o.identity.sequence_number}),
+            |o| json!({"made": tasks::made_at(&o.identity), "number": o.identity.sequence_number, "set": o.identity.backup_set_id}),
         );
         rows.push(
             json!({"mount": mount, "label": d.label, "size": d.size, "fstype": d.fstype,
@@ -200,8 +202,9 @@ pub fn list(place: &Place, cfg: &Value, plugged: &[Drive]) -> Result<Value> {
 }
 
 /// "Take these cards back": the cards of an earlier set plugged in, taken back by the
-/// card job (cards::tasks), which the page then follows.
-pub fn take_back(place: &Place, cfg: &Value, plugged: &[Drive]) -> Result<Value> {
+/// card job (cards::tasks), which the page then follows. Only the set and the cards the
+/// page showed (`request`'s "set" and "numbers"): checked here, and again by the job.
+pub fn take_back(place: &Place, cfg: &Value, plugged: &[Drive], request: &Value) -> Result<Value> {
     let older = tasks::older_cards(place, plugged, cfg);
     let Some(first) = older.first() else {
         return Ok(refuse("No card of an earlier set is plugged in (and mounted), or this server already has cards of its own set."));
@@ -210,9 +213,12 @@ pub fn take_back(place: &Place, cfg: &Value, plugged: &[Drive]) -> Result<Value>
     if older.iter().any(|o| &o.identity.backup_set_id != set) {
         return Ok(refuse("Cards of two different sets are plugged in: leave in only the cards of one set, then press Take these cards back again."));
     }
+    if let Some(why) = tasks::not_as_shown(&older, request) {
+        return Ok(refuse(why));
+    }
     tasks::start(
         place,
-        json!({"kind": tasks::TAKE_BACK}),
+        json!({"kind": tasks::TAKE_BACK, "set": request["set"], "numbers": request["numbers"]}),
         "Taking the cards back: reading them…",
     )
 }
@@ -282,6 +288,20 @@ pub fn enrol(
         .start_set(super::fact("set_name"))
         .map_err(super::card_error)?;
     let _set = SetLock::take(&place.folder, &set_id).map_err(super::card_error)?;
+    // Read again under the set's lock: "Take these cards back" may have put a rebuilt
+    // catalogue in place of the one opened above, and a card written into that one would
+    // be known nowhere.
+    let mut store = place.open()?;
+    if store
+        .backup_set()
+        .map_err(super::card_error)?
+        .map(|(id, _)| id)
+        != Some(set_id.clone())
+    {
+        return Ok(refuse(
+            "The cards of an earlier set were taken back meanwhile: look again.",
+        ));
+    }
     let next = store
         .volumes()
         .map_err(super::card_error)?

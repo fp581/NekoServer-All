@@ -1567,6 +1567,61 @@ fn restore_tests(cfg: &Value, key: &str) -> Value {
     };
     json!(tests)
 }
+/// The restore tests a person can try (finish_states.RESTORES).
+const RESTORE_TESTS: [&str; 5] = [
+    "app_restore",
+    "host_restore",
+    "music_restore",
+    "independent_restore",
+    "cloud_restore",
+];
+/// Each restore test's answer as setup's finishing page judges it (finish_states.said, with
+/// the checklist's test of the same name): "seen", "not_working", "later", or null. The
+/// answer given on that page (`person`, reports/setup/person-tests.json) and the one
+/// recorded in the acceptance checklist (`checklist`, reports/acceptance/latest.json) are
+/// both looked at: the newer of the two counts, and a failure when it is not known which
+/// came first, so a restore that worked once and failed since never shows as tried. Pinned
+/// to the Python rule by tests/fixtures/restore_said_cases.json, which both suites read.
+fn restore_said(checklist: &Value, person: &Value) -> Value {
+    let rows: Vec<&Value> = checklist["manual"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| {
+            r["id"].is_string()
+                && matches!(r["status"].as_str(), Some("pass" | "fail"))
+                && r["evidence"] == "user_reported"
+        })
+        .collect();
+    let mut said = json!({});
+    for test in RESTORE_TESTS {
+        let entry = &person["tests"][test];
+        let own = entry["said"]
+            .as_str()
+            .filter(|word| ["seen", "not_working", "later"].contains(word));
+        // The checklist's last row of the test, and the last of its rows with a time.
+        let of_test = || rows.iter().rev().filter(|r| r["id"] == test);
+        let recorded = of_test().next().map(|r| match r["status"] == "pass" {
+            true => "seen",
+            false => "not_working",
+        });
+        let recorded_at = of_test().find_map(|r| r["confirmed_at"].as_f64());
+        let word = match (own, recorded) {
+            (Some(own @ ("seen" | "not_working")), Some(recorded)) if own != recorded => {
+                match (entry["at"].as_f64(), recorded_at) {
+                    (Some(own_at), Some(at)) if own_at > at => Some(own),
+                    (Some(own_at), Some(at)) if own_at < at => Some(recorded),
+                    _ => Some("not_working"),
+                }
+            }
+            (Some(own @ ("seen" | "not_working")), _) => Some(own),
+            (_, Some(recorded)) => Some(recorded),
+            (own, None) => own,
+        };
+        said[test] = json!(word);
+    }
+    said
+}
 /// A timer as the dashboard shows it, with whether systemd could be asked (`known`): a
 /// slow systemd says nothing about the schedule, and its timer file then tells whether it
 /// is set up.
@@ -3373,6 +3428,75 @@ pub(crate) fn alerts(s: &Value) -> Value {
     nest_backup_alerts(&mut out, s);
     json!(out.0)
 }
+/// The Family Nest's answer for "Restore tried" (restore_said "nest_restore"), from each
+/// nest's last restore that reached restic (restore-tested.json, nest::client::restore):
+/// the newest says "seen" when it completed, "not_working" when it stopped; null with none.
+fn nest_restore_said(records: &[Value]) -> Value {
+    let newest = records
+        .iter()
+        .filter(|r| r["at"].is_u64())
+        .max_by_key(|r| r["at"].as_u64());
+    match newest.map(|r| r["state"].as_str()) {
+        Some(Some("completed")) => json!("seen"),
+        Some(Some("failed")) => json!("not_working"),
+        _ => Value::Null,
+    }
+}
+/// The restore points of this home's last listing (snapshots.json) dated in the future
+/// (nest::client::restore_points): how many and the newest one's date, or null.
+fn future_points(listed: &Value) -> Value {
+    let future: Vec<&str> = listed["snapshots"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| p["future"] == true)
+        .filter_map(|p| p["time"].as_str())
+        .collect();
+    match future.iter().max() {
+        Some(newest) => {
+            json!({"count": future.len(), "newest": newest.chars().take(10).collect::<String>()})
+        }
+        None => Value::Null,
+    }
+}
+/// The id part of a nest's alerts: "first" for the first nest, else its own ("n2").
+fn nest_alert_id(nest: &Value) -> &str {
+    match text(&nest["id"]) {
+        "" => "first",
+        id => id,
+    }
+}
+/// A nest with no Recovery Kit kept for it (kit.json, nest/page.rs): none saved on a USB
+/// key nor said to be kept on paper or in a password manager, or only one from before
+/// this server paired again with another slot, which opens only that old slot. Said a
+/// day after pairing, so pairing and saving the kit at one sitting raises nothing.
+fn kit_alert(out: &mut Alerts, nest: &Value, who: &str, now: u64) {
+    let kit = &nest["kit"];
+    if kit["saved_at"].is_u64() || kit["kept_elsewhere_at"].is_u64() {
+        return;
+    }
+    let paired = nest["paired_at"].as_f64().unwrap_or(now as f64);
+    if (now as f64) - paired < 86_400.0 {
+        return;
+    }
+    let (title, detail) = if kit["outdated_at"].is_u64() {
+        (
+            format!("The Recovery Kit saved for {who} is from before you paired again"),
+            format!("It opens only the slot this server backed up to before, not the one its backups go to now. If this server is lost, a new server needs the new kit to get your backups back from {who}. Save it again on the Family Nest page: on a USB key, or on paper or in a password manager (then say so there)."),
+        )
+    } else {
+        (
+            format!("No Recovery Kit is saved for {who}"),
+            format!("If this server is lost, a new server needs the Recovery Kit to get your backups back from {who}; without it nobody can. Save it on a USB key on the Family Nest page, or keep it on paper or in a password manager and say so there."),
+        )
+    };
+    out.add(
+        format!("nest:kit:{}", nest_alert_id(nest)),
+        "warning",
+        title,
+        &detail,
+    );
+}
 /// This home's backups to a nest that failed, or have not worked for the nest's limit
 /// (3 days): said on Needs attention and to the phone, not only on the Family Nest page.
 fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
@@ -3382,9 +3506,43 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
             "" => "the family nest",
             named => named,
         };
+        // Said to the nest's owner too (nest_alerts), in the same words: the nest's tidy-up
+        // stops for them (nest::host::preview_from).
+        if let Some(count) = nest["future"]["count"].as_u64() {
+            out.add(
+                format!("nest:dated:{}", nest_alert_id(nest)),
+                "warning",
+                format!("Restore points dated in the future at {who}"),
+                &format!(
+                    "{} dated after today (the newest says {}). The nest removes no old backups of this home until they are gone, so that no real one is removed in their place. If this server's clock is right, someone may have used this server's key to add them: check this server, and tell {who}. FAMILY-NEST.md says how the nest's owner removes them.",
+                    common::plural(count, "restore point is", "restore points are"),
+                    text(&nest["future"]["newest"])
+                ),
+            );
+        }
+        kit_alert(out, nest, who, now);
+        // The nest holds restore points from before this server was paired with it, and the
+        // backups wait (nest::client::pairing): said alone, never as "no folders chosen",
+        // which would lead the owner to start the backups that push them out.
+        if nest["old_points"]["old_points"] == "held" {
+            let newest = text(&nest["old_points"]["found"]["newest"]);
+            out.add(
+                format!("nest:backup:{}", nest_alert_id(nest)),
+                "warning",
+                format!("Backups to {who} wait: it holds backups from before"),
+                &format!(
+                    "{who} keeps restore points of this home from before this server was paired with it (the newest from {}). New backups would push them out at the nest's tidy-up, so none are made. Restore them first: run  sudo bash install.sh  on this server and choose Restore from a Family Nest, or restore folders on the Family Nest page. If you do not need them, choose Start new backups on the Family Nest page.",
+                    newest.chars().take(10).collect::<String>()
+                ),
+            );
+            continue;
+        }
         let last = nest["last_success"].as_u64();
         let failed = nest["state"] == "failed";
-        let stale = last.is_some_and(|at| crate::nest::host::late(at, now));
+        // Set to "Off" (only when Back up now is pressed): no backup is ever late, and the
+        // page shows when the last one was.
+        let stale =
+            nest["schedule_off"] != true && last.is_some_and(|at| crate::nest::host::late(at, now));
         // Nothing is backed up now: no folders are chosen, or none worked in the day after
         // pairing. A first backup still uploading can take longer than a day, and is no fault.
         let no_folders = nest["no_folders"] == true;
@@ -3417,6 +3575,11 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
                 message,
             ),
             (true, _, _) => (format!("Backups to {who} failed"), message),
+            // Backups run, but with no folder chosen they carry only what the apps need to
+            // come back (nest::client::ALWAYS), never the photos and files.
+            (false, _, Some(_)) if nothing => {
+                (format!("No folders are backed up to {who}"), message)
+            }
             (false, _, _) if nothing => (format!("Nothing is being backed up to {who}"), message),
             (false, true, Some(at)) => (
                 format!(
@@ -3435,18 +3598,12 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
             _ => continue,
         };
         out.add(
-            format!(
-                "nest:backup:{}",
-                match text(&nest["id"]) {
-                    "" => "first",
-                    id => id,
-                }
-            ),
+            format!("nest:backup:{}", nest_alert_id(nest)),
             "warning",
             title,
             &match detail.as_str() {
                 _ if nothing && no_folders => {
-                    "No folders are chosen for it. Choose them on the Family Nest page.".to_string()
+                    "No folders are chosen for it: only what the apps need to come back (when this server has it) goes there, not your photos and files. Choose them on the Family Nest page.".to_string()
                 }
                 "" => "The Family Nest page says why, and has Test the connection.".to_string(),
                 said if held => said.to_string(),
@@ -3459,6 +3616,35 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
 /// the person keeping them hears it too, not only the person backing up.
 fn nest_alerts(out: &mut Alerts, s: &Value) {
     let now = s["generated_at"].as_f64().unwrap_or(0.0) as u64;
+    for slot in s["nest"]["slots"].as_array().into_iter().flatten() {
+        let name = match text(&slot["name"]) {
+            "" => "a family member",
+            named => named,
+        };
+        // The family's server cannot read the nest's check (nest::check), so the words ask
+        // the nest's owner to tell them.
+        if slot["check"]["result"] == "damaged" {
+            out.add(
+                format!("nest:check:{}", text(&slot["id"])),
+                "critical",
+                format!("The weekly check of {name}'s backups found damage"),
+                &format!("Part of the backups kept here for {name} could not be read back as it was saved, so a restore from their slot may fail. Tell {name} today: their server should make a fresh backup of its important folders to another place (a USB drive, or another nest). Then check this server's media drive: the Drives page shows its health. The same part is checked again next week."),
+            );
+        }
+        // Said to the family too (nest_backup_alerts), in the same words.
+        if let Some(count) = slot["future"]["count"].as_u64() {
+            out.add(
+                format!("nest:future:{}", text(&slot["id"])),
+                "warning",
+                format!("The slot of {name} holds restore points dated in the future"),
+                &format!(
+                    "{} dated after today (the newest says {}). The tidy-up removes nothing from this slot until they are gone, so that none of {name}'s real backups is removed in their place. Tell {name}: their server's clock may be wrong, or someone may have used their server's key to add them. FAMILY-NEST.md says how to remove those restore points once you both know which they are.",
+                    common::plural(count, "restore point is", "restore points are"),
+                    text(&slot["future"]["newest"])
+                ),
+            );
+        }
+    }
     for slot in s["nest"]["late"].as_array().into_iter().flatten() {
         let name = match text(&slot["name"]) {
             "" => "a family member",
@@ -3479,11 +3665,30 @@ fn nest_alerts(out: &mut Alerts, s: &Value) {
         } else {
             format!("No backup from {name} for {days} days")
         };
+        let when = |key: &str| {
+            slot["nest_off"][key]
+                .as_i64()
+                .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
+                .map(|t| {
+                    t.with_timezone(&chrono::Local)
+                        .format("%Y-%m-%d %H:%M")
+                        .to_string()
+                })
+                .unwrap_or_default()
+        };
+        // The cause the nest knows itself comes first (nest::host::late_slots).
+        let detail = if let Some(percent) = slot["full"].as_f64() {
+            format!("Their slot here is {percent}% full, so their backups may no longer fit. Make the slot bigger (Change size on the Family Nest page), or ask {name} to back up fewer folders. The backups kept here are safe.")
+        } else if slot["nest_off"].is_object() {
+            format!("This server was off (or its Family Nest timer stopped) from {} to {}, after their last backup came in, so their backups could not reach it. Their next backup should come by itself; if none comes within a day, ask {name}: the Family Nest page on their dashboard says why. The backups kept here are safe.", when("from"), when("until"))
+        } else {
+            format!("Their server may be switched off, or its backups stopped. Ask {name}: the Family Nest page on their dashboard says why. The backups kept here are safe.")
+        };
         out.add(
             format!("nest:late:{}", text(&slot["id"])),
             "warning",
             title,
-            &format!("Their server may be switched off, or its backups stopped. Ask {name}: the Family Nest page on their dashboard says why. The backups kept here are safe."),
+            &detail,
         );
     }
     for machine in s["nest"]["machines"].as_array().into_iter().flatten() {
@@ -4444,7 +4649,12 @@ pub fn run(a: &Args) -> Result<()> {
         .flatten()
         .any(|a| a["state"] == "unknown");
     let silent_since = docker_silent_since(silent, &previous, &cpu, now);
-    let mut result = json!({"format":"neko-dashboard-v1","version":VERSION,"generated_at":now,"metrics":host,"history":history,"storage":disks,"applications":apps,"backups":backups(&cfg,now,ok,away),"old_backups":old_backups(&cfg,ok),"media":media(report.as_ref()),"recovery":recovery(&cfg,ok,media_ok),"heartbeat":heartbeat(&cfg,now),"acceptance":acceptance(&ssd_report("reports/acceptance/latest.json",2_000_000),&cfg,now)});
+    let checklist = ssd_report("reports/acceptance/latest.json", 2_000_000);
+    let mut result = json!({"format":"neko-dashboard-v1","version":VERSION,"generated_at":now,"metrics":host,"history":history,"storage":disks,"applications":apps,"backups":backups(&cfg,now,ok,away),"old_backups":old_backups(&cfg,ok),"media":media(report.as_ref()),"recovery":recovery(&cfg,ok,media_ok),"heartbeat":heartbeat(&cfg,now),"acceptance":acceptance(&checklist,&cfg,now)});
+    result["restore_said"] = restore_said(
+        &checklist,
+        &ssd_report("reports/setup/person-tests.json", 200_000),
+    );
     result["docker_silent_since"] = json!(silent_since);
     result["notifications"] = notification_status(now);
     result["setup"] = setup_unfinished(&ssd_report("reports/setup-unfinished.json", 200_000));
@@ -4546,6 +4756,7 @@ pub fn run(a: &Args) -> Result<()> {
         if let Ok(place) = crate::nest::Place::from_settings(&settings) {
             if place.host_enabled() {
                 result["nest"]["late"] = json!(crate::nest::host::late_slots(&place, now as u64));
+                result["nest"]["slots"] = json!(crate::nest::host::slot_readings(&place));
                 // The nest's and the library's own Tailscale machines: their sign-in runs
                 // out like the server's, and family members then reach neither.
                 result["nest"]["machines"] =
@@ -4572,13 +4783,28 @@ pub fn run(a: &Args) -> Result<()> {
                         let invite = crate::nest::client::paired(&one)?;
                         let status = crate::nest::read(&one.client_file("status.json"));
                         let settings = crate::nest::read(&one.client_file("settings.json"));
+                        let points = crate::nest::read(&one.client_file("snapshots.json"));
                         Some(json!({"id": id, "from": invite.from, "state": status["state"],
                             "message": status["message"], "last_success": status["last_success"]["at"],
                             "paired_at": modified_at(&one.pairing_file()),
                             "no_folders": crate::nest::client::folders(&settings).is_empty(),
-                            "missing_folders": status["missing_folders"]}))
+                            "missing_folders": status["missing_folders"],
+                            "future": future_points(&points),
+                            "old_points": crate::nest::client::pairing(&one),
+                            "kit": crate::nest::read(&one.client_file("kit.json")),
+                            "schedule_off": settings["time"] == "off"}))
                     })
                     .collect::<Vec<_>>());
+                // "Restore tried" counts a restore from a nest as a test of its own, so it
+                // never says yes while Family Nest was never restored from.
+                let tested: Vec<Value> = place
+                    .nests()
+                    .iter()
+                    .map(|id| {
+                        crate::nest::read(&place.for_nest(id).client_file("restore-tested.json"))
+                    })
+                    .collect();
+                result["restore_said"]["nest_restore"] = nest_restore_said(&tested);
             }
         }
     }
@@ -6335,6 +6561,26 @@ mod os_tests {
         }
         assert_eq!(alerts(&json!({"tailscale": null})), json!([]));
     }
+    #[test]
+    fn the_restore_answers_follow_setups_rule() {
+        let cases: Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/restore_said_cases.json"))
+                .unwrap();
+        for case in cases.as_array().unwrap() {
+            let checklist = match &case["checklist"] {
+                Value::Null => json!({}),
+                rows => json!({"manual": rows}),
+            };
+            let person = match &case["person"] {
+                Value::Null => json!({}),
+                tests => json!({"tests": tests}),
+            };
+            let said = restore_said(&checklist, &person);
+            let test = case["test"].as_str().unwrap();
+            assert_eq!(said[test], case["expected"], "{}", case["name"]);
+        }
+    }
+
     #[test]
     fn each_backup_names_the_restore_tests_of_what_it_holds() {
         let cloud_only = json!({"photos":{"deploy_immich":false},"nextcloud":{"enabled":true}});
@@ -9366,6 +9612,60 @@ mod split_tests {
         );
     }
 
+    /// The nest says the real cause of a late backup when it knows it: the slot full, or
+    /// this server off since the last backup came; else it asks the family member.
+    #[test]
+    fn a_late_backup_says_the_cause_the_nest_knows() {
+        let day = 86_400;
+        let s = json!({"generated_at": (10 * day) as f64, "nest": {"late": [
+            {"id": "a", "name": "Amy", "since": 6 * day, "full": 97.5},
+            {"id": "b", "name": "Ben", "since": 6 * day, "nest_off": {"from": 6 * day + 3600, "until": 9 * day}},
+            {"id": "c", "name": "Cy", "since": 6 * day},
+        ]}});
+        let mut out = Alerts::default();
+        nest_alerts(&mut out, &s);
+        let detail = |i: usize| text(&out.0[i]["detail"]).to_string();
+        assert!(detail(0).contains("97.5% full"), "{}", detail(0));
+        assert!(!detail(0).contains("switched off"), "{}", detail(0));
+        assert!(detail(1).contains("This server was off"), "{}", detail(1));
+        assert!(
+            detail(2).contains("Their server may be switched off"),
+            "{}",
+            detail(2)
+        );
+    }
+
+    /// "Restore tried" learns of Family Nest restores from what they did: the newest
+    /// restore from any nest that wrote files, or that stopped while restic was at work.
+    #[test]
+    fn a_family_nest_restore_is_a_restore_test_of_its_own() {
+        assert_eq!(nest_restore_said(&[]), Value::Null);
+        let seen = json!({"state": "completed", "at": 5});
+        let failed = json!({"state": "failed", "at": 9});
+        assert_eq!(nest_restore_said(std::slice::from_ref(&seen)), "seen");
+        assert_eq!(
+            nest_restore_said(&[seen.clone(), failed.clone()]),
+            "not_working"
+        );
+        assert_eq!(
+            nest_restore_said(&[failed, json!({"state": "completed", "at": 12})]),
+            "seen"
+        );
+        assert_eq!(nest_restore_said(&[json!({})]), Value::Null);
+    }
+
+    /// Backups to a nest set to "Off" (only when Back up now is pressed) are never late:
+    /// no alert says "No backup for N days" for ever.
+    #[test]
+    fn a_nest_set_to_off_is_never_said_to_be_late() {
+        let day = 86_400;
+        let s = json!({"generated_at": (10 * day) as f64, "nest": {"backups": [
+            {"id": "", "from": "Gran", "state": "completed", "last_success": 2 * day, "schedule_off": true, "kit": {"saved_at": 1}}]}});
+        let mut out = Alerts::default();
+        nest_backup_alerts(&mut out, &s);
+        assert!(out.0.is_empty(), "{:?}", out.0);
+    }
+
     #[test]
     fn the_nest_s_own_tailscale_machines_are_said_when_their_sign_in_runs_out() {
         let machine = |suffix: &str, what: &str, status: Value| json!({"suffix": suffix, "what": what, "login": login_state(&status, 0.0)});
@@ -9400,9 +9700,9 @@ mod split_tests {
             {"id": "n2", "from": "Dana", "state": "failed", "message": "The nest refused this home's login.", "last_success": 9 * day},
             {"id": "n3", "from": "", "state": "waiting_retry", "last_success": 5 * day,
                 "message": crate::nest::client::RESTORE_AT_WORK},
-            {"id": "n4", "from": "Ari", "state": "idle", "paired_at": (8 * day) as f64, "no_folders": true},
+            {"id": "n4", "from": "Ari", "state": "idle", "paired_at": (8 * day) as f64, "no_folders": true, "kit": {"saved_at": 1}},
             {"id": "n5", "from": "Bo", "state": "idle", "paired_at": (10 * day - 60) as f64},
-            {"id": "n6", "from": "Cy", "state": "uploading", "paired_at": (8 * day) as f64},
+            {"id": "n6", "from": "Cy", "state": "uploading", "paired_at": (8 * day) as f64, "kit": {"kept_elsewhere_at": 1}},
             {"id": "n7", "from": "Ana", "state": "completed", "last_success": 9 * day,
                 "missing_folders": ["/srv/usb/Photos"]},
             {"id": "n8", "from": "Eve", "state": "failed", "last_success": 9 * day,
@@ -9421,7 +9721,7 @@ mod split_tests {
                 "Nothing is being backed up to Ari",
                 "Backups to Ana leave folders out",
                 "Backups to Eve wait for setup's restore",
-                "Nothing is being backed up to Flo"
+                "No folders are backed up to Flo"
             ]
         );
         assert!(out.0[5]["detail"]
@@ -9450,5 +9750,106 @@ mod split_tests {
             crate::notify::label_of("nest:backup:first").unwrap(),
             "Family Nest: this home's backups to a nest need you"
         );
+    }
+
+    /// A nest with no Recovery Kit saved for it, or only one from before a new pairing, is
+    /// said a day after pairing; a kit on a USB key, or one the owner says they keep on
+    /// paper or in a password manager, is not.
+    #[test]
+    fn a_nest_without_a_recovery_kit_is_said() {
+        let day = 86_400;
+        let nest = |id: &str, kit: Value, paired: u64| {
+            json!({"id": id, "from": "Gran", "state": "completed",
+            "last_success": 10 * day, "paired_at": paired as f64, "kit": kit})
+        };
+        let s = json!({"generated_at": (10 * day) as f64, "nest": {"backups": [
+            nest("", json!({}), 8 * day),
+            nest("n2", json!({"outdated_at": 3 * day}), 8 * day),
+            nest("n3", json!({"saved_at": 9 * day}), 8 * day),
+            nest("n4", json!({"kept_elsewhere_at": 9 * day, "how": "paper"}), 8 * day),
+            nest("n5", json!({}), 10 * day - 60)]}});
+        let mut out = Alerts::default();
+        nest_backup_alerts(&mut out, &s);
+        let said: Vec<_> = out
+            .0
+            .iter()
+            .map(|a| (text(&a["id"]), text(&a["title"])))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("nest:kit:first", "No Recovery Kit is saved for Gran"),
+                (
+                    "nest:kit:n2",
+                    "The Recovery Kit saved for Gran is from before you paired again"
+                ),
+            ]
+        );
+        assert!(text(&out.0[0]["detail"]).contains("paper or in a password manager"));
+        assert!(crate::notify::label_of("nest:kit:first").is_some());
+    }
+
+    /// A rebuilt server whose nest holds restore points from before its pairing: one alert
+    /// that says to restore or to choose Start new backups, never "choose your folders".
+    #[test]
+    fn a_nest_holding_older_restore_points_is_said_without_no_folders_chosen() {
+        let day = 86_400;
+        let s = json!({"generated_at": (10 * day) as f64, "nest": {"backups": [
+            {"id": "", "from": "Grandma", "state": "failed", "message": crate::nest::client::OLD_POINTS_HELD,
+                "paired_at": (8 * day) as f64, "no_folders": true, "kit": {"saved_at": 1},
+                "old_points": {"old_points": "held", "found": {"count": 14, "newest": "2026-11-30T02:00:00Z"}}}]}});
+        let mut out = Alerts::default();
+        nest_backup_alerts(&mut out, &s);
+        assert_eq!(out.0.len(), 1);
+        assert_eq!(
+            out.0[0]["title"],
+            "Backups to Grandma wait: it holds backups from before"
+        );
+        let detail = text(&out.0[0]["detail"]);
+        assert!(detail.contains("(the newest from 2026-11-30)"), "{detail}");
+        assert!(detail.contains("Start new backups"), "{detail}");
+        assert!(!detail.contains("No folders"), "{detail}");
+    }
+
+    /// Restore points dated in the future: the nest's owner is told by its tidy-up, the
+    /// family by its own list of restore points, and both hear that the nest removes
+    /// nothing until they are gone.
+    #[test]
+    fn restore_points_dated_in_the_future_are_said_on_both_servers() {
+        let listed = json!({"snapshots": [{"time": "2026-12-01T02:00:00Z"},
+            {"time": "2027-08-01T02:00:00Z", "future": true}, {"time": "2027-09-01T02:00:00Z", "future": true}]});
+        let future = future_points(&listed);
+        assert_eq!(future, json!({"count": 2, "newest": "2027-09-01"}));
+        assert_eq!(
+            future_points(&json!({"snapshots": [{"time": "x"}]})),
+            Value::Null
+        );
+        let s = json!({"generated_at": 1.0, "nest": {"backups": [{"id": "n2", "from": "Gran", "state": "completed", "last_success": 1, "future": future}],
+            "slots": [{"id": "nest-ab12", "name": "Amy", "future": {"count": 2, "newest": "2027-09-01"}}, {"id": "nest-cd34", "name": "Ben", "future": null}]}});
+        let mut out = Alerts::default();
+        nest_backup_alerts(&mut out, &s);
+        nest_alerts(&mut out, &s);
+        let ids: Vec<_> = out.0.iter().map(|a| text(&a["id"])).collect();
+        assert_eq!(ids, ["nest:dated:n2", "nest:future:nest-ab12"]);
+        // A check that found damage asks the nest's owner to tell the family.
+        let damaged = json!({"nest": {"slots": [{"id": "nest-ab12", "name": "Amy", "check": {"result": "damaged"}}]}});
+        let mut checked = Alerts::default();
+        nest_alerts(&mut checked, &damaged);
+        assert_eq!(checked.0[0]["id"], "nest:check:nest-ab12");
+        assert!(text(&checked.0[0]["detail"]).contains("Tell Amy today"));
+        assert!(crate::notify::label_of("nest:check:nest-ab12").is_some());
+        for alert in &out.0 {
+            let detail = text(&alert["detail"]);
+            assert!(
+                detail.starts_with(
+                    "2 restore points are dated after today (the newest says 2027-09-01)."
+                ),
+                "{detail}"
+            );
+            assert!(detail.contains("until they are gone, so that"), "{detail}");
+        }
+        for id in ids {
+            assert!(crate::notify::label_of(id).is_some(), "{id}");
+        }
     }
 }

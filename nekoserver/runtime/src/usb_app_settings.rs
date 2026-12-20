@@ -125,7 +125,7 @@ fn copy_newest_with(
     let mut free = free(&folder)?;
     // The copy before is removed once the new one is checked; when only removing it first
     // makes room, it goes first, and the drive holds no app settings for the copy's time.
-    let before = may_go(&folder, previous(&folder, &name)?);
+    let before = may_go(&folder, previous(&folder, &name, key_dir)?);
     let old: u128 = before
         .iter()
         .map(|copy| crate::backup::tree_bytes(copy))
@@ -162,7 +162,7 @@ fn copy_newest_with(
     }
     fs::File::open(&folder)?.sync_all()?;
     // Only now that the new copy is in place and checked: the one before it goes.
-    remove(&may_go(&folder, previous(&folder, &name)?))?;
+    remove(&may_go(&folder, previous(&folder, &name, key_dir)?))?;
     println!(
         "USB: app settings of {} (encrypted; the recovery menu's \"App settings, from a nightly backup\" opens them with the backup password)",
         day(&name)
@@ -211,14 +211,42 @@ pub(crate) fn clear_aside(nightly: &Path, lock: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The copies in `folder` other than the one of snapshot `name`.
-fn previous(folder: &Path, name: &str) -> Result<Vec<std::path::PathBuf>> {
-    let mut copies = vec![];
+/// This server's earlier copies in `folder`, other than the one of snapshot `name`: only
+/// these are ever removed. A copy is this server's when its folder is named as a nightly
+/// snapshot, its manifest is of this copy's format and names that snapshot, and it is
+/// sealed for this server's own backup certificate (`key_dir`). Anything else there (a
+/// folder the owner keeps, a copy another NekoServer made on this drive or share) stays,
+/// and is said once each run.
+fn previous(folder: &Path, name: &str, key_dir: &Path) -> Result<Vec<std::path::PathBuf>> {
+    let pattern = regex::Regex::new(r"^snapshot-[0-9]+-[0-9]+$").unwrap();
+    let own_cert = common::digest(&key_dir.join(crate::maintenance::SECRETS_CERT)).ok();
+    let (mut copies, mut others) = (vec![], vec![]);
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
-        if entry.file_name() != name && entry.file_type()?.is_dir() {
-            copies.push(entry.path());
+        let found = entry.file_name().to_string_lossy().to_string();
+        // Half-made copies are clear_partials' to judge; the new copy is kept.
+        if found == name || (found.starts_with('.') && found.ends_with(".partial")) {
+            continue;
         }
+        let manifest = common::json(&entry.path().join("manifest.json"), 64000);
+        let ours = entry.file_type()?.is_dir()
+            && pattern.is_match(&found)
+            && manifest["format"] == FORMAT
+            && manifest["snapshot"] == found.as_str()
+            && own_cert.is_some()
+            && manifest["sha256"]["secrets_cert"].as_str() == own_cert.as_deref();
+        match ours {
+            true => copies.push(entry.path()),
+            false => others.push(found),
+        }
+    }
+    if !others.is_empty() {
+        others.sort();
+        println!(
+            "USB: left in {} as they are not this server's own app settings copies: {}",
+            folder.display(),
+            others.join(", ")
+        );
     }
     Ok(copies)
 }
@@ -311,12 +339,14 @@ fn files() -> [(&'static str, &'static str); 4] {
     ]
 }
 
-/// Half-made copies of runs that were cut off.
+/// Half-made copies of runs that were cut off: `.<snapshot>.partial`, as a copy names
+/// the folder it makes, and nothing else.
 fn clear_partials(folder: &Path) -> Result<()> {
+    let pattern = regex::Regex::new(r"^\.snapshot-[0-9]+-[0-9]+\.partial$").unwrap();
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') && name.ends_with(".partial") {
+        if pattern.is_match(&name) && entry.file_type()?.is_dir() {
             fs::remove_dir_all(common::safe(&entry.path())?)?;
         }
     }
@@ -739,6 +769,49 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
+    /// Only this server's own earlier copies are removed: a folder the owner keeps in
+    /// app-settings, one named like a copy but without a copy's manifest, and a copy that
+    /// another server sealed for its own backup key all stay.
+    #[test]
+    fn only_this_servers_own_earlier_copies_are_removed() {
+        let root = scratch("foreign");
+        let (media, usb, work) = (root.join("hdd"), root.join("usb"), root.join("work"));
+        let keys = keys(&root);
+        let folder = usb.join(FOLDER);
+        write(&folder.join("my-old-settings/notes.txt"), b"mine");
+        write(
+            &folder.join("snapshot-1600000000000000-9/notes.txt"),
+            b"no manifest",
+        );
+        // Another server's copy: the right format, sealed for another backup key.
+        nightly(&media, "snapshot-1650000000000000-4", "theirs");
+        let other_keys = root.join("other-keys");
+        private(&other_keys);
+        crate::maintenance::tests::backup_key(&other_keys, "another password");
+        copy_newest_with(&media, &usb, &other_keys, &work, &plenty).unwrap();
+        fs::remove_dir_all(media.join(NIGHTLY).join("snapshot-1650000000000000-4")).unwrap();
+        // This server's copies: the first one goes once the second is in place.
+        nightly(&media, "snapshot-1700000000000000-1", "first");
+        copy_newest_with(&media, &usb, &keys, &work, &plenty).unwrap();
+        nightly(&media, "snapshot-1700086400000000-2", "second");
+        copy_newest_with(&media, &usb, &keys, &work, &plenty).unwrap();
+        assert_eq!(
+            names(&folder),
+            [
+                "my-old-settings",
+                "snapshot-1600000000000000-9",
+                "snapshot-1650000000000000-4",
+                "snapshot-1700086400000000-2"
+            ]
+        );
+        // A half-made copy of another name than the copy's own is not taken for one.
+        write(&folder.join(".keep-me.partial/x"), b"mine too");
+        nightly(&media, "snapshot-1700172800000000-3", "third");
+        copy_newest_with(&media, &usb, &keys, &work, &plenty).unwrap();
+        assert!(folder.join(".keep-me.partial/x").exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
     /// A drive with room for one copy only: the copy before is removed first, and the new
     /// one takes its place. Without the old one's room too, it is not removed.
     #[test]
@@ -760,11 +833,11 @@ mod tests {
         );
         assert_eq!(names(&usb.join(FOLDER)), ["snapshot-1700086400000000-2"]);
         nightly(&media, "snapshot-1700172800000000-3", "third");
-        // The old copy goes first; when the new one then fails, the drive holds none,
-        // and the words say so.
-        let cert = keys.join(crate::maintenance::SECRETS_CERT);
-        fs::write(&cert, b"not a certificate").unwrap();
-        let said = copy_newest_with(&media, &usb, &keys, &work, &spare).unwrap_err();
+        // The old copy goes first; when the new one then fails (no scratch folder for the
+        // archive's password), the drive holds none, and the words say so.
+        let blocked = root.join("blocked");
+        fs::write(&blocked, b"a file where the scratch folder goes").unwrap();
+        let said = copy_newest_with(&media, &usb, &keys, &blocked, &spare).unwrap_err();
         assert!(
             said.to_string().contains("holds no app settings now"),
             "{said}"
