@@ -1628,6 +1628,10 @@ def move(job):
         raise Stop(problem + ' Nothing was changed.')
     beside_ticked(job, kind, to, 'move window', 'move {them}')
     staging = root_of(job.config, to) / NEW_COPY.format(kind=kind, id=job.id)
+    if os.path.lexists(staging):
+        # The copy's last pass deletes in it what the old place does not have, and its undo
+        # deletes it whole: it must be a folder this job made.
+        raise Stop(f'{staging} is in the way: something has the name of the new copy already. Nothing was changed.')
     new = paths(job.config, kind, to, staging)
     for folder, skip in zip(paths(job.config, kind, to), kind_skips(kind)):
         if folder.exists() and not os.path.ismount(folder) and own_entries(folder, skip):

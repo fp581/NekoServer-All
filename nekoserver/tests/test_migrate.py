@@ -1108,14 +1108,20 @@ class MoveTests(unittest.TestCase):
         with mock.patch.object(migrate, 'differences', return_value=[]):
             self.assertEqual(self.move(), 1)
         self.assertIn('is not empty', self.said[-1])
-        migrate.copy_note(self.journal).write_text(
-            json.dumps({'drive': 'media_hdd', 'old': 'hdd-0001', 'new': 'newbig-0001'})
-        )
+        # A note naming both drives is not enough: it must hold the drive's fingerprint as the
+        # first move left it.
+        note = {'drive': 'media_hdd', 'old': 'hdd-0001', 'new': 'newbig-0001'}
+        migrate.copy_note(self.journal, 'media_hdd').write_text(json.dumps(note))
         self.mounted[str(self.staging)] = ('newbig-0001', 'ext4', '')  # mounted again
+        self.assertEqual(self.move(), 1)
+        self.assertIn('is not empty: it holds from-the-first-move', self.said[-1])
+        note['contents'] = migrate.contents(self.staging)
+        migrate.copy_note(self.journal, 'media_hdd').write_text(json.dumps(note))
+        self.mounted[str(self.staging)] = ('newbig-0001', 'ext4', '')
         with mock.patch.object(migrate, 'differences', return_value=[]):
             self.assertEqual(self.move(), 0, self.said)
         self.assertIn('UUID=newbig-0001', self.fstab.read_text())
-        self.assertFalse(migrate.copy_note(self.journal).exists())  # done: the note goes
+        self.assertFalse(migrate.copy_note(self.journal, 'media_hdd').exists())  # done: the note goes
         # Its first pass checks the earlier copy by checksum (see CopyTests).
         self.assertEqual(self.again, [True, False])
 
@@ -1125,8 +1131,10 @@ class MoveTests(unittest.TestCase):
 
         with mock.patch.object(migrate, 'copy', fails):
             self.assertEqual(self.move(), 1)
-        self.assertTrue(migrate.our_copy(self.journal, 'media_hdd', 'hdd-0001', 'newbig-0001'))
-        self.assertFalse(migrate.our_copy(self.journal, 'media_hdd', 'hdd-0001', 'other-0001'))
+        self.assertTrue(migrate.our_copy(self.journal, 'media_hdd', 'hdd-0001', 'newbig-0001', self.staging))
+        self.assertFalse(migrate.our_copy(self.journal, 'media_hdd', 'hdd-0001', 'other-0001', self.staging))
+        (self.staging / 'added-since').write_text('the owner\'s')
+        self.assertFalse(migrate.our_copy(self.journal, 'media_hdd', 'hdd-0001', 'newbig-0001', self.staging))
 
     def test_back_takes_back_the_drive_asked_for(self):
         storage = json.loads(self.settings.read_text())

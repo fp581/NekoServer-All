@@ -20,6 +20,9 @@ Fixes for what an outside review of rc.12 found, and one found in the soak test.
 - **A server without a USB backup drive yet is ready**: the optional drive was listed twice on the finishing page, once as an optional extra and once as a backup still needed, which made setup look unfinished. It is now listed once, as optional. A backup step that failed is likewise listed once.
 - **Setup no longer offers a Nextcloud restore test on a server without Nextcloud**: the finishing page offered it whenever the USB backup was set up.
 
+### Found by two audits of rc.12
+- **A drive move started again never deletes files you put on the new drive.** A move that stopped (a backup was at work, say) could take a new drive you had since emptied and filled with your own files for its own earlier copy, and its last pass would delete them. It now goes on with an earlier copy only when the drive holds exactly what that move left there; otherwise it says what is on the drive and refuses. Each drive keeps its own note of such a copy, and a Drives page move never copies into a folder that has its new copy's name already.
+
 ### Found in the soak test
 - The Updates page now uses the settle days you chose for its "installs from" dates, and shows when NekoServer upgrades by itself are switched off: setup now gives the dashboard both settings.
 

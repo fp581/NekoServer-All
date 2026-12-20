@@ -28,11 +28,13 @@ upgrade from start to end, so the two never overlap."""
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -332,7 +334,8 @@ def mount_staging(uuid, fstype, staging=STAGING):
 
 def copy(source, target, final=False, out=print, again=False, skip=()):
     """One pass of the copy; the last one (`final`, with the apps stopped) also removes
-    from the new drive what was deleted on the old one meanwhile. `again`: the new drive
+    from the new drive what was deleted on the old one meanwhile, so whatever is in `target`
+    must be the caller's own (copy_to_new proves it, see our_copy). `again`: the new drive
     holds an earlier attempt's copy, whose files are compared by checksum, not by size
     and time: a file the comparison found different (a bad cable, say) keeps its size and
     time, so it would never be copied again and every later attempt would stop on it.
@@ -414,15 +417,75 @@ def started_since(units, since):
     return started
 
 
-def copy_note(journal):
-    """The record of the copy a move made on its new drive (beside the move's record), so
-    a move started again may go on with that copy instead of refusing a drive that is no
-    longer empty. It names both drives: any other drive must still be empty."""
-    return Path(journal).with_name('migrate-copy.json')
+def copy_note(journal, drive):
+    """The record of the copy a move of `drive` left on its new drive (beside the move's
+    record, one per drive), so the same move started again may go on with that copy instead
+    of refusing a drive that is no longer empty."""
+    return Path(journal).with_name(f'migrate-copy-{drive}.json')
 
 
-def our_copy(journal, drive, old_uuid, new_uuid):
-    return json_object(copy_note(journal)) == {'drive': drive, 'old': old_uuid, 'new': new_uuid}
+def contents(folder):
+    """A fingerprint of everything in `folder`: each entry's path, kind, permissions, size
+    and time, and a link's target (links never followed). A file added, removed or changed
+    gives another one. Raises OSError when a folder in it can't be read."""
+    digest = hashlib.sha256()
+
+    def unreadable(error):
+        raise error
+
+    for top, folders, files in os.walk(folder, onerror=unreadable):
+        folders.sort()
+        for name in sorted(folders + files):
+            path = os.path.join(top, name)
+            held = os.lstat(path)
+            target = os.readlink(path) if stat.S_ISLNK(held.st_mode) else ''
+            seen = (os.path.relpath(path, folder), held.st_mode, held.st_size, held.st_mtime_ns, target)
+            digest.update(repr(seen).encode())
+    return digest.hexdigest()
+
+
+def note_copy(journal, drive, old_uuid, new, staging):
+    """What the move left on its new drive, noted while that drive is still mounted at
+    `staging` (nothing is noted when another drive, or none, is mounted there)."""
+    there = mounted_identity(staging)
+    if not there or there[0] != new.get('uuid'):
+        return
+    try:
+        fingerprint = contents(staging)
+    except OSError:
+        return  # not noted: a move started again then refuses the drive, which is safe
+    ensure_directory(Path(journal).parent, 0o700)
+    atomic_json(
+        copy_note(journal, drive), {'drive': drive, 'old': old_uuid, 'new': new['uuid'], 'contents': fingerprint}
+    )
+
+
+def our_copy(journal, drive, old_uuid, new_uuid, staging):
+    """The new drive mounted at `staging` holds exactly what an earlier try of this same move
+    left on it, and nothing else. Only then may the move go on with it: its last pass deletes
+    from the new drive whatever is not on the old one, so anything there must be the move's own.
+    Naming the drives alone is not enough: the owner, told the old drive was unchanged, may
+    since have emptied the new one and put files of their own on it."""
+    note = json_object(copy_note(journal, drive))
+    if (note.get('drive'), note.get('old'), note.get('new')) != (drive, old_uuid, new_uuid) or not note.get('contents'):
+        return False
+    try:
+        return note['contents'] == contents(staging)
+    except OSError:
+        return False
+
+
+def not_empty(name, staging):
+    """Why a new drive that holds something the move can not prove its own is refused, and what to do."""
+    names = sorted(p.name for p in Path(staging).iterdir() if p.name != 'lost+found')
+    shown = names[:5] + ([f'{len(names) - 5} more'] if len(names) > 5 else [])
+    held = shown[0] if len(shown) == 1 else ', '.join(shown[:-1]) + ' and ' + shown[-1]
+    return (
+        f'{name} is not empty: it holds {held}. NekoServer moves only onto an empty drive, or onto the copy an '
+        'earlier try of this same move left there untouched, so these may be your files. Nothing on it was changed. '
+        'If they are yours, copy them somewhere safe; then empty it (or make a new filesystem on it, for example  '
+        'sudo mkfs.ext4 /dev/sdX1 ) and start the move again'
+    )
 
 
 def switching(journal):
@@ -853,12 +916,12 @@ def copy_to_new(journal, drive, old, new, places, out):
     mountpoint, staging, name = places
     mount_staging(new['uuid'], new['fstype'], staging)
     again = not empty(staging)
-    if again and not our_copy(journal, drive, old.get('uuid'), new['uuid']):
-        raise RuntimeError(f'{name} is not empty; NekoServer only moves to an empty filesystem')
-    # A move started again goes on with the copy this one makes (its last pass removes
-    # what is no longer on the old drive, and every file is compared after it).
-    ensure_directory(Path(journal).parent, 0o700)
-    atomic_json(copy_note(journal), {'drive': drive, 'old': old.get('uuid'), 'new': new['uuid']})
+    if again and not our_copy(journal, drive, old.get('uuid'), new['uuid'], staging):
+        raise RuntimeError(not_empty(name, staging))
+    # Until this try notes what it left (when it stops, see stopped_safely, or once the copy
+    # is checked, below), nothing on the drive is provably its own: a power cut meanwhile
+    # leaves no note, and a move started again refuses the drive.
+    copy_note(journal, drive).unlink(missing_ok=True)
     record(journal, phase='copying')
     same_drives(mountpoint, old, staging, new)
     copy(mountpoint, staging, out=out, again=again)
@@ -877,6 +940,9 @@ def copy_to_new(journal, drive, old, new, places, out):
         differs = 'differs' if len(differ) == 1 else 'differ'
         raise RuntimeError(f'{file_count(len(differ))} {differs} after the copy (the first: {differ[0]})')
     same_drives(mountpoint, old, staging, new)
+    # A switch that stops (the old drive busy, or the apps run again on it first) is followed
+    # by the move started again, which goes on with this copy.
+    note_copy(journal, drive, old.get('uuid'), new, staging)
 
 
 UUID = re.compile(r'[A-Za-z0-9-]{8,80}')
@@ -927,6 +993,9 @@ def stopped_safely(exc, label, journal, staging, out=print):
     ours = (saved.get('new') or {}).get('uuid')
     there = mounted_identity(staging)
     if ours and there and there[0] == ours:
+        if saved.get('direction') != 'back' and saved.get('phase') not in (None, 'checking'):
+            # Past its check of the new drive: what is on it now is this move's own copy.
+            note_copy(journal, saved.get('drive'), (saved.get('old') or {}).get('uuid'), saved['new'], staging)
         run(['umount', str(staging)], 120, check=False)
     going_back = saved.get('direction') == 'back'
     unchanged = f'The {label} is still the drive it was moved to' if going_back else f'The {label} is the old drive'
@@ -1135,7 +1204,7 @@ def started_and_checked(config, drive, journal, out=print):
         return 2
     going_back = saved.get('direction') == 'back'
     journal.unlink(missing_ok=True)
-    copy_note(journal).unlink(missing_ok=True)
+    copy_note(journal, drive).unlink(missing_ok=True)
     label = DRIVES[drive][1]
     old = saved.get('old') or {}
     if going_back:
