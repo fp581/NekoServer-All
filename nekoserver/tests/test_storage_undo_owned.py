@@ -678,6 +678,24 @@ class EveryUndoStepTests(Jobs):
     def test_a_move_back_with_an_owners_file_deep_in_a_folder_already_put_in_place(self):
         self.every_step('back', self.deep_inside, 'commit')
 
+    def test_a_twin_with_the_same_print_but_other_bytes_is_never_taken_for_the_moves(self):
+        """A stranger's b.part appears at the new place while the move's own b.part is still in its
+        copy: same name, size, time and permissions (its print), other bytes. A rename moves and
+        never copies, so a name still in the copy can only be someone else's: it stays."""
+        self.scene('move')
+        staged = self.d3 / f'nekoserver-new-movies-{"1" * 16}/library/downloads/b.part'
+
+        def twin(new):
+            mine = new / 'library/downloads/b.part'
+            mine.write_text('B')  # one byte, as the move's 'b'
+            held = os.lstat(staged)
+            os.chmod(mine, held.st_mode & 0o7777)
+            os.utime(mine, ns=(held.st_atime_ns, held.st_mtime_ns))
+
+        self.job('move', twin, 'rename')
+        found = [p.read_text() for p in self.root.rglob('b.part')]
+        self.assertIn('B', found, "the stranger's file was taken for the move's and deleted")
+
     def cut(self, step, run):
         with self.STEPS.failing_at(step, foreign_files.PowerCut()), contextlib.suppress(foreign_files.PowerCut):
             run()

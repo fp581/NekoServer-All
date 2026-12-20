@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import storage_jobs  # noqa: E402
 from tests.foreign_files import PowerCut  # noqa: E402
-from tests.test_storage_jobs import ID, Jobs, last_result, saved_journal  # noqa: E402
+from tests.test_storage_jobs import ID, Jobs, copy_deleting, last_result, saved_journal  # noqa: E402
 
 
 class AfterCommit(Jobs):
@@ -87,6 +87,48 @@ class FinishAfterACut(AfterCommit):
         # The old place's own files are kept in the old copy, as after any move.
         old = self.root / f'media/nekoserver-old-movies-{self.request("move")["id"]}/library/tv/late.mkv'
         self.assertTrue(old.exists())
+
+
+class CutAfterSetup(AfterCommit):
+    def test_a_finish_after_setup_ran_never_stops_the_apps_again(self):
+        def cut(job, kind, here):
+            raise PowerCut
+
+        with mock.patch.object(storage_jobs, 'retire_old', cut), self.assertRaises(PowerCut):
+            self.run_job('move', kind='movies', to='d3')
+        self.assertTrue(saved_journal(self.root)['undo']['set_up'])
+        self.resume()
+        stops = []
+
+        def stop_writers(out=print, note=None, own=()):
+            stops.append(1)
+            return []
+
+        with mock.patch('migrate.stop_writers', stop_writers):
+            self.assertEqual(self.finish(), 0)
+        self.assertEqual(stops, [], 'the apps run on the new place already: never stopped again')
+        self.assertIsNone(saved_journal(self.root))
+        self.assertTrue((self.root / f'media/nekoserver-old-movies-{ID}/library/tv/show.mkv').exists())
+
+
+class NoRoomForTheLateWrites(AfterCommit):
+    def test_a_finish_without_room_for_what_came_late_says_so_before_it_copies(self):
+        import migrate
+
+        self.cut_in_setup({})
+        self.resume()
+        self.files(self.root / 'media', **{'library/tv/late.mkv': 'late'})
+        with (
+            mock.patch.object(storage_jobs, 'du', return_value=10**12),
+            mock.patch.object(storage_jobs, 'free_bytes', return_value=10**9),
+            mock.patch.object(migrate, 'copy') as copied,
+        ):
+            self.assertEqual(self.finish(), 0)
+        copied.assert_not_called()
+        message = last_result(self.root)['message']
+        self.assertIn('Extra drive d3 is full', message)
+        self.assertIn('1.1 TB', message)
+        self.assertTrue((self.root / f'media/nekoserver-old-movies-{ID}/library/tv/late.mkv').exists())
 
 
 class JournalWriteFailsAtRetire(AfterCommit):
@@ -203,6 +245,90 @@ class MoveBackToACopyThatMayBeNewer(AfterCommit):
         self.assertEqual((old / 'library/tv/saved-into-the-old-copy.mkv').read_text(), 'only here')
 
 
+class OldCopyWithoutARecord(AfterCommit):
+    def test_an_old_copy_no_record_vouches_for_is_never_moved_back_into(self):
+        old = self.root / f'drives/d3/nekoserver-old-movies-{ID}'
+        self.files(old, **{'library/tv/show.mkv': 'from an earlier release', 'library/tv/only-here.mkv': 'only here'})
+        self.assertEqual(self.run_job('back', kind='movies', copy=ID), 1)
+        message = last_result(self.root)['message']
+        self.assertIn('no record of exactly what it held', message)
+        self.assertIn('Nothing was changed', message)
+        self.assertEqual((old / 'library/tv/show.mkv').read_text(), 'from an earlier release')
+        [found] = storage_jobs.old_copies(self.config, measure=lambda _p: 0)
+        self.assertEqual(storage_jobs.old_copy_row(self.config, self.root / 'state', found)['instead'], 'd3')
+
+    def test_a_late_write_kept_in_the_old_copy_stops_move_back(self):
+        self.cut_in_setup({})
+        self.resume()
+        self.files(self.root / 'media', **{'library/tv/late.mkv': 'written at the old place after the cut'})
+        self.finish()
+        self.config = self.saved()
+        old = self.root / f'media/nekoserver-old-movies-{ID}'
+        (self.d3 / 'library/tv/late.mkv').write_text('changed at the new place since')
+        self.assertEqual(self.run_job('back', kind='movies', copy=ID, id='e' * 16), 1)
+        self.assertIn('no longer exactly as the move left it', last_result(self.root)['message'])
+        self.assertEqual((old / 'library/tv/late.mkv').read_text(), 'written at the old place after the cut')
+
+
+class RetireNeverReplaces(AfterCommit):
+    def test_retiring_named_entries_never_renames_over_what_the_old_copy_holds(self):
+        old = self.root / f'media/nekoserver-old-movies-{ID}/library/tv'
+        self.files(old, **{'show.mkv': 'already in the old copy, only here'})
+        names = [None if rel != 'library/tv' else ['show.mkv'] for rel in storage_jobs.kind_folders('movies')]
+        with self.assertRaises(RuntimeError):
+            storage_jobs.retire_folders(self.config, 'movies', 'media', ID, names)
+        self.assertEqual((old / 'show.mkv').read_text(), 'already in the old copy, only here')
+        self.assertEqual((self.root / 'media/library/tv/show.mkv').read_text(), 'show')
+
+
+class UndoBeforeTheCommit(AfterCommit):
+    def test_a_new_copy_written_into_while_it_is_put_back_is_kept(self):
+        real_commit, real_take = storage_jobs.Job.commit, storage_jobs.take_out_of_place
+
+        def commit(job, phase, change, **undo):
+            if phase == 'switch':
+                raise OSError('Read-only file system')
+            return real_commit(job, phase, change, **undo)
+
+        def take_out(job, kind, to, staging, placed):
+            done = real_take(job, kind, to, staging, placed)
+            (staging / 'library/tv/show.mkv').write_text('written into it while it was put back')
+            return done
+
+        with (
+            mock.patch.object(storage_jobs.Job, 'commit', commit),
+            mock.patch.object(storage_jobs, 'take_out_of_place', take_out),
+        ):
+            self.assertEqual(self.run_job('move', kind='movies', to='d3'), 1)
+        found = [p.read_text() for p in self.d3.rglob('show.mkv')]
+        self.assertEqual(found, ['written into it while it was put back'])
+        self.assertIn('was not deleted', last_result(self.root)['message'])
+
+
+class ChangedEntriesAreListed(AfterCommit):
+    def test_an_entry_of_the_moves_changed_before_the_undo_is_left_listed_and_deletable(self):
+        real_commit = storage_jobs.Job.commit
+
+        def commit(job, phase, change, **undo):
+            if phase == 'switch':
+                (self.d3 / 'library/tv/show.mkv').write_text('changed at the new place before the undo')
+                raise OSError('Read-only file system')
+            return real_commit(job, phase, change, **undo)
+
+        with mock.patch.object(storage_jobs.Job, 'commit', commit):
+            self.assertEqual(self.run_job('move', kind='movies', to='d3'), 1)
+        self.assertIn('The Drives page lists them', last_result(self.root)['message'])
+        [row] = storage_jobs.kept_rows(self.config, self.root / 'state', measure=lambda _p: 1)
+        self.assertEqual(
+            (row['path'], row['names'], row['delete_why_not']), (str(self.d3 / 'library/tv'), ['show.mkv'], None)
+        )
+        self.assertEqual(
+            self.run_job('delete_old', kind='movies', copy=row['id'], confirm=row['delete_words'], id='e' * 16), 0
+        )
+        self.assertFalse((self.d3 / 'library/tv/show.mkv').exists())
+        self.assertEqual((self.root / 'media/library/tv/show.mkv').read_text(), 'show')
+
+
 class UndoWithTheNewDriveAway(AfterCommit):
     """Setup refuses the new place because the new drive dropped off during it, after the apps
     it started had written there: the move is undone, but nothing can be copied back from a
@@ -244,6 +370,19 @@ class UndoWithTheNewDriveAway(AfterCommit):
         self.assertEqual(storage_jobs.waiting(self.root / 'state'), [])
         # A later move to d3 is not refused for what the first one left.
         self.assertEqual(self.run_job('move', kind='movies', to='d3', id='f' * 16), 0, last_result(self.root))
+
+    def test_a_newer_file_where_the_files_are_now_is_not_replaced_by_what_comes_back(self):
+        import os
+
+        self.refused_with_d3_gone()
+        newer = self.root / 'media/library/tv/uploaded-during-setup.mkv'
+        self.files(self.root / 'media', **{'library/tv/uploaded-during-setup.mkv': 'saved again on media, newest'})
+        os.utime(newer, (4_000_000_000, 4_000_000_000))
+        self.plug_in('d3')
+        storage_jobs.waiting_work(self.config, self.root / 'state', out=lambda *_: None)
+        self.assertEqual(newer.read_text(), 'saved again on media, newest')
+        found = sorted(p.read_text() for p in self.d3.rglob('uploaded-during-setup.mkv'))
+        self.assertEqual(found, ['family video'], 'the version from d3 stays in its old copy')
 
     def test_the_drive_still_away_keeps_the_work_waiting(self):
         self.refused_with_d3_gone()
@@ -324,6 +463,22 @@ class UndoAfterTheSwitch(AfterCommit):
         self.assertNotIn('Nothing was changed', message)
         [row] = storage_jobs.kept_rows(self.config, self.root / 'state', measure=lambda _p: 4)
         self.assertEqual((row['path'], row['delete_why_not']), (str(kept), None))
+
+    def test_a_file_the_copy_back_could_not_bring_keeps_the_new_copy(self):
+        import migrate
+
+        def stopped(source, target, final=False, **named):
+            if named.get('keep_in'):
+                raise migrate.CopyStopped(23, 'rsync: some files could not be copied', target)
+            return copy_deleting(source, target, final=final, **named)
+
+        with mock.patch.object(migrate, 'copy', stopped):
+            message = self.refused({'library/tv/show.mkv': 'edited at the new place, longer'})
+        self.assertEqual((self.root / 'media/library/tv/show.mkv').read_text(), 'show')
+        [kept] = list(self.d3.glob('nekoserver-new-*'))
+        self.assertEqual((kept / 'library/tv/show.mkv').read_text(), 'edited at the new place, longer')
+        self.assertIn('could not all be copied back', message)
+        self.assertIn(str(kept), message)
 
 
 class TrueWordsAndWaysOut(AfterCommit):

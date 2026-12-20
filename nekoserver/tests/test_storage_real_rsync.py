@@ -434,8 +434,12 @@ class KeptRecord(RealRsync):
         self.cut_in_setup()
         self.files(self.root / 'media', **{'library/downloads/a [1]/f.part': 'newer at the old place'})
         self.assertEqual(self.finish(), 0)
+        # Unplugged: its folders are not there to be seen while it is away.
         self.unplug('d3')
+        hidden = self.root / 'away-d3'
+        self.d3.rename(hidden)
         self.assertEqual(self.job('move', ID2, kind='music', to='d3'), 1)  # any job's end tidies the record
+        hidden.rename(self.d3)
         self.plug_in('d3')
         self.assertEqual(len(storage_jobs.kept_rows(self.config, self.root / 'state', lambda _p: 1)), 1)
 

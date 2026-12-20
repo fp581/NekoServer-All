@@ -563,7 +563,8 @@ class FinishedAtTheStartTests(Marked):
         self.assertEqual(self.started, [[UNIT]])
         self.assertEqual(saved_journal(self.root)['undo']['stopped'], [])
         result = last_result(self.root)
-        self.assertIn('so they were started again', result['message'])
+        self.assertIn('the apps could not be stopped for it', result['message'])
+        self.assertIn('The apps it had stopped run again.', result['message'])
         # Every drive it needs is here: Try again is the way, never "Finish without that drive".
         self.assertNotIn('Finish without that drive', result['advice'])
         with mock.patch.object(migrate, 'stop_writers', stop_writers):

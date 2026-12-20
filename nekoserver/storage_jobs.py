@@ -2417,19 +2417,15 @@ def retire_waits(job, kind, here):
 
 
 def record_old_copy(job, kind, here):
-    """The record of the old copy just retired (COPY_RECORD): the entries it holds exactly as
-    the move copied them (the switch's record of the old place, copied_from). Nothing is
-    recorded when that is not known (a move back from a lost drive copied nothing)."""
+    """The record of the old copy just retired (COPY_RECORD): the prints of what the old place held
+    as the move copied it (the switch's record, copied_from). Move back compares every entry of the
+    old copy with it (unproven), so anything written there since is never taken for the move's.
+    Nothing is recorded when that is not known (a move back from a lost drive copied nothing)."""
     owned = read_state(OWNED.format(id=job.id), job.state) or {}
-    known = owned.get('copied_from') if owned.get('id') == job.id else None
-    if not known:
+    names = owned.get('copied_from') if owned.get('id') == job.id else None
+    if not names:
         return
     old = root_of(job.config, here) / OLD_NAME.format(kind=kind, id=job.id)
-    names = [
-        {name: known[n][name] for name in unchanged(folder, skip, known[n])} if known[n] and folder.is_dir() else None
-        for n, (folder, skip) in enumerate(zip(paths(job.config, kind, here, old), kind_skips(kind)))
-        if n < len(known)
-    ]
     write_state(COPY_RECORD.format(kind=kind, id=job.id), {'path': str(old), 'names': names}, job.state)
 
 
@@ -4218,20 +4214,16 @@ def finish_cut_move(job, saved):
         return
     # What an earlier attempt stopped and did not start (a power cut) is started with the rest.
     earlier = job.undo().get('stopped') or []
-    noted = []
 
     def note(units):
-        noted[:] = units
         job.journal('start', True, stopped=list(dict.fromkeys([*earlier, *units])))
 
     try:
         stopped = list(dict.fromkeys([*earlier, *migrate.stop_writers(out=job.out, note=note, own=left_alone())]))
     except RuntimeError as error:
-        # Never left stopped: what was stopped before the refusal runs again, on the place it
-        # used, and the finish is tried again at the next start or with Try again.
-        failed = migrate.start_again(list(dict.fromkeys([*earlier, *noted])), job.out) or []
-        job.journal('start', True, stopped=failed)
-        raise RuntimeError(f'the apps could not be stopped for it ({error}), so they were started again') from error
+        # What was stopped before the refusal is in the journal (note): finish_held starts it
+        # again, and the finish is tried again at the next start or with Try again.
+        raise RuntimeError(f'the apps could not be stopped for it ({error})') from error
     # Once the old folders started to be retired there is nothing left to carry over. Carrying
     # over never deletes, and what it can not add stays at the old place (in the old copy), so
     # the finish goes on whatever it says.
