@@ -1567,6 +1567,61 @@ fn restore_tests(cfg: &Value, key: &str) -> Value {
     };
     json!(tests)
 }
+/// The restore tests a person can try (finish_states.RESTORES).
+const RESTORE_TESTS: [&str; 5] = [
+    "app_restore",
+    "host_restore",
+    "music_restore",
+    "independent_restore",
+    "cloud_restore",
+];
+/// Each restore test's answer as setup's finishing page judges it (finish_states.said, with
+/// the checklist's test of the same name): "seen", "not_working", "later", or null. The
+/// answer given on that page (`person`, reports/setup/person-tests.json) and the one
+/// recorded in the acceptance checklist (`checklist`, reports/acceptance/latest.json) are
+/// both looked at: the newer of the two counts, and a failure when it is not known which
+/// came first, so a restore that worked once and failed since never shows as tried. Pinned
+/// to the Python rule by tests/fixtures/restore_said_cases.json, which both suites read.
+fn restore_said(checklist: &Value, person: &Value) -> Value {
+    let rows: Vec<&Value> = checklist["manual"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| {
+            r["id"].is_string()
+                && matches!(r["status"].as_str(), Some("pass" | "fail"))
+                && r["evidence"] == "user_reported"
+        })
+        .collect();
+    let mut said = json!({});
+    for test in RESTORE_TESTS {
+        let entry = &person["tests"][test];
+        let own = entry["said"]
+            .as_str()
+            .filter(|word| ["seen", "not_working", "later"].contains(word));
+        // The checklist's last row of the test, and the last of its rows with a time.
+        let of_test = || rows.iter().rev().filter(|r| r["id"] == test);
+        let recorded = of_test().next().map(|r| match r["status"] == "pass" {
+            true => "seen",
+            false => "not_working",
+        });
+        let recorded_at = of_test().find_map(|r| r["confirmed_at"].as_f64());
+        let word = match (own, recorded) {
+            (Some(own @ ("seen" | "not_working")), Some(recorded)) if own != recorded => {
+                match (entry["at"].as_f64(), recorded_at) {
+                    (Some(own_at), Some(at)) if own_at > at => Some(own),
+                    (Some(own_at), Some(at)) if own_at < at => Some(recorded),
+                    _ => Some("not_working"),
+                }
+            }
+            (Some(own @ ("seen" | "not_working")), _) => Some(own),
+            (_, Some(recorded)) => Some(recorded),
+            (own, None) => own,
+        };
+        said[test] = json!(word);
+    }
+    said
+}
 /// A timer as the dashboard shows it, with whether systemd could be asked (`known`): a
 /// slow systemd says nothing about the schedule, and its timer file then tells whether it
 /// is set up.
@@ -4364,7 +4419,12 @@ pub fn run(a: &Args) -> Result<()> {
         .flatten()
         .any(|a| a["state"] == "unknown");
     let silent_since = docker_silent_since(silent, &previous, &cpu, now);
-    let mut result = json!({"format":"neko-dashboard-v1","version":VERSION,"generated_at":now,"metrics":host,"history":history,"storage":disks,"applications":apps,"backups":backups(&cfg,now,ok,away),"media":media(report.as_ref()),"recovery":recovery(&cfg,ok,media_ok),"heartbeat":heartbeat(&cfg,now),"acceptance":acceptance(&ssd_report("reports/acceptance/latest.json",2_000_000),&cfg,now)});
+    let checklist = ssd_report("reports/acceptance/latest.json", 2_000_000);
+    let mut result = json!({"format":"neko-dashboard-v1","version":VERSION,"generated_at":now,"metrics":host,"history":history,"storage":disks,"applications":apps,"backups":backups(&cfg,now,ok,away),"media":media(report.as_ref()),"recovery":recovery(&cfg,ok,media_ok),"heartbeat":heartbeat(&cfg,now),"acceptance":acceptance(&checklist,&cfg,now)});
+    result["restore_said"] = restore_said(
+        &checklist,
+        &ssd_report("reports/setup/person-tests.json", 200_000),
+    );
     result["docker_silent_since"] = json!(silent_since);
     result["notifications"] = notification_status(now);
     result["setup"] = setup_unfinished(&ssd_report("reports/setup-unfinished.json", 200_000));
@@ -6207,6 +6267,26 @@ mod os_tests {
         }
         assert_eq!(alerts(&json!({"tailscale": null})), json!([]));
     }
+    #[test]
+    fn the_restore_answers_follow_setups_rule() {
+        let cases: Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/restore_said_cases.json"))
+                .unwrap();
+        for case in cases.as_array().unwrap() {
+            let checklist = match &case["checklist"] {
+                Value::Null => json!({}),
+                rows => json!({"manual": rows}),
+            };
+            let person = match &case["person"] {
+                Value::Null => json!({}),
+                tests => json!({"tests": tests}),
+            };
+            let said = restore_said(&checklist, &person);
+            let test = case["test"].as_str().unwrap();
+            assert_eq!(said[test], case["expected"], "{}", case["name"]);
+        }
+    }
+
     #[test]
     fn each_backup_names_the_restore_tests_of_what_it_holds() {
         let cloud_only = json!({"photos":{"deploy_immich":false},"nextcloud":{"enabled":true}});
