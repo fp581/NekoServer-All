@@ -1191,6 +1191,16 @@ fn note_address(place: &Place) {
     );
 }
 
+/// While a part's update is at work or was cut off (also one rc.12 recorded in its single
+/// record, not yet moved to the part's own), the backup service is started only by the
+/// job that checks it or puts its previous image back.
+fn part_changing(place: &Place) -> bool {
+    place
+        .folder
+        .parent()
+        .is_some_and(crate::maintenance::parts::any_changing)
+}
+
 /// Every 10 minutes: the daily maintenance, once its time has come.
 pub fn tick(place: &Place) -> Result<()> {
     // The family library's machine lives beside the nest's: it keeps passing through its
@@ -1199,13 +1209,7 @@ pub fn tick(place: &Place) -> Result<()> {
     if slots(place).is_empty() {
         return Ok(());
     }
-    // While a part's update is at work or was cut off, the backup service is started only
-    // by the job that checks it or puts its previous image back.
-    let updating = place
-        .folder
-        .parent()
-        .is_some_and(|data| crate::maintenance::parts::changing(data).exists());
-    let _ = mount_all(place, !updating);
+    let _ = mount_all(place, !part_changing(place));
     note_address(place);
     let _ = note_awake(place, super::now());
     let settings = host_settings(place);
@@ -1249,6 +1253,26 @@ mod tests {
                 "{flags}"
             );
         }
+    }
+
+    /// The tick starts no backup service while a part changes: by the part's own record,
+    /// and by rc.12's single record that no job has moved yet.
+    #[test]
+    fn the_tick_starts_nothing_while_a_part_changes() {
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-part-changing-{}", std::process::id()));
+        let place = Place::from_settings(&json!({"data_mount": root.display().to_string(),
+            "mounts": root.join("mounts").display().to_string(), "host": {"enabled": true}}))
+        .unwrap();
+        let updates = root.join(crate::updates::FOLDER);
+        fs::create_dir_all(&updates).unwrap();
+        assert!(!part_changing(&place));
+        fs::write(updates.join("part-update.json"), b"{}").unwrap();
+        assert!(part_changing(&place));
+        fs::remove_file(updates.join("part-update.json")).unwrap();
+        fs::create_dir_all(crate::maintenance::parts::changing(&root)).unwrap();
+        assert!(part_changing(&place));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
