@@ -3362,6 +3362,20 @@ pub(crate) fn alerts(s: &Value) -> Value {
     nest_backup_alerts(&mut out, s);
     json!(out.0)
 }
+/// The Family Nest's answer for "Restore tried" (restore_said "nest_restore"), from each
+/// nest's last restore that reached restic (restore-tested.json, nest::client::restore):
+/// the newest says "seen" when it completed, "not_working" when it stopped; null with none.
+fn nest_restore_said(records: &[Value]) -> Value {
+    let newest = records
+        .iter()
+        .filter(|r| r["at"].is_u64())
+        .max_by_key(|r| r["at"].as_u64());
+    match newest.map(|r| r["state"].as_str()) {
+        Some(Some("completed")) => json!("seen"),
+        Some(Some("failed")) => json!("not_working"),
+        _ => Value::Null,
+    }
+}
 /// The restore points of this home's last listing (snapshots.json) dated in the future
 /// (nest::client::restore_points): how many and the newest one's date, or null.
 fn future_points(listed: &Value) -> Value {
@@ -3459,7 +3473,10 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
         }
         let last = nest["last_success"].as_u64();
         let failed = nest["state"] == "failed";
-        let stale = last.is_some_and(|at| crate::nest::host::late(at, now));
+        // Set to "Off" (only when Back up now is pressed): no backup is ever late, and the
+        // page shows when the last one was.
+        let stale = nest["schedule_off"] != true
+            && last.is_some_and(|at| crate::nest::host::late(at, now));
         // Nothing is backed up now: no folders are chosen, or none worked in the day after
         // pairing. A first backup still uploading can take longer than a day, and is no fault.
         let no_folders = nest["no_folders"] == true;
@@ -4685,9 +4702,18 @@ pub fn run(a: &Args) -> Result<()> {
                             "missing_folders": status["missing_folders"],
                             "future": future_points(&points),
                             "old_points": crate::nest::client::pairing(&one),
-                            "kit": crate::nest::read(&one.client_file("kit.json"))}))
+                            "kit": crate::nest::read(&one.client_file("kit.json")),
+                            "schedule_off": settings["time"] == "off"}))
                     })
                     .collect::<Vec<_>>());
+                // "Restore tried" counts a restore from a nest as a test of its own, so it
+                // never says yes while Family Nest was never restored from.
+                let tested: Vec<Value> = place
+                    .nests()
+                    .iter()
+                    .map(|id| crate::nest::read(&place.for_nest(id).client_file("restore-tested.json")))
+                    .collect();
+                result["restore_said"]["nest_restore"] = nest_restore_said(&tested);
             }
         }
     }
@@ -9464,6 +9490,31 @@ mod split_tests {
         assert!(!detail(0).contains("switched off"), "{}", detail(0));
         assert!(detail(1).contains("This server was off"), "{}", detail(1));
         assert!(detail(2).contains("Their server may be switched off"), "{}", detail(2));
+    }
+
+    /// "Restore tried" learns of Family Nest restores from what they did: the newest
+    /// restore from any nest that wrote files, or that stopped while restic was at work.
+    #[test]
+    fn a_family_nest_restore_is_a_restore_test_of_its_own() {
+        assert_eq!(nest_restore_said(&[]), Value::Null);
+        let seen = json!({"state": "completed", "at": 5});
+        let failed = json!({"state": "failed", "at": 9});
+        assert_eq!(nest_restore_said(&[seen.clone()]), "seen");
+        assert_eq!(nest_restore_said(&[seen.clone(), failed.clone()]), "not_working");
+        assert_eq!(nest_restore_said(&[failed, json!({"state": "completed", "at": 12})]), "seen");
+        assert_eq!(nest_restore_said(&[json!({})]), Value::Null);
+    }
+
+    /// Backups to a nest set to "Off" (only when Back up now is pressed) are never late:
+    /// no alert says "No backup for N days" for ever.
+    #[test]
+    fn a_nest_set_to_off_is_never_said_to_be_late() {
+        let day = 86_400;
+        let s = json!({"generated_at": (10 * day) as f64, "nest": {"backups": [
+            {"id": "", "from": "Gran", "state": "completed", "last_success": 2 * day, "schedule_off": true, "kit": {"saved_at": 1}}]}});
+        let mut out = Alerts::default();
+        nest_backup_alerts(&mut out, &s);
+        assert!(out.0.is_empty(), "{:?}", out.0);
     }
 
     #[test]

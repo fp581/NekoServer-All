@@ -55,6 +55,7 @@ Fixes for what an outside review of rc.12 found, and one found in the soak test.
 - The family's measure of its slot at the nest is now said as "at least" and warns at 90% (it cannot count the room the nest's disk uses besides its backups), and a backup that did not fit measures it again, so the old percentage never stands beside "The nest is full".
 - A Family Nest backup that could not read a thousand files or more, or a tenth of them, is no longer called a success: "Last successful backup" stays as it was and Needs attention says at once what was skipped. A few skipped files still count as a backup, as before.
 - The nest's "No backup from <name> for N days" now says the cause when the nest knows it: their slot is nearly full (make it bigger), or this server was off after their last backup came in. Only otherwise does it say their server may be switched off.
+- The dashboard's restore answers now include a Family Nest restore test, taken from the last restore from a nest (worked, or stopped while restoring), so "Restore tried" can no longer say yes while Family Nest was never restored from. Backups to a nest set to "Off" no longer raise "No backup for N days" for ever.
 
 ### Found in the soak test
 - The Updates page now uses the settle days you chose for its "installs from" dates, and shows when NekoServer upgrades by itself are switched off: setup now gives the dashboard both settings.

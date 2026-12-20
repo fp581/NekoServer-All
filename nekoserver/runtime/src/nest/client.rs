@@ -1450,6 +1450,7 @@ pub fn restore(place: &Place) -> Result<()> {
         false => json!({}),
     };
     write(&result_path, &state)?;
+    let ran = std::cell::Cell::new(false);
     let outcome = (|| -> Result<Value> {
         if snapshot.is_empty() || !snapshot.bytes().all(|c| c.is_ascii_hexdigit()) {
             return Err(Error::new("Choose a restore point"));
@@ -1527,6 +1528,7 @@ pub fn restore(place: &Place) -> Result<()> {
                 let _ = write(&unfinished, &mark);
             }
         };
+        ran.set(true);
         let (bytes, ended) = restore_groups(
             &restic, &invite, &snapshot, &target, groups, everything, &mut beat,
         );
@@ -1541,6 +1543,13 @@ pub fn restore(place: &Place) -> Result<()> {
         )
     })();
     state["finished_at"] = json!(super::now());
+    // A restore that reached restic is a restore test of this nest: the dashboard's
+    // "Restore tried" reads it (collect.rs nest_restore_said). One refused before restic
+    // ran (no restore point chosen, a folder not empty) says nothing about the backups.
+    if ran.get() {
+        let tested = json!({"state": if outcome.is_ok() { "completed" } else { "failed" }, "at": super::now()});
+        let _ = write(&place.client_file("restore-tested.json"), &tested);
+    }
     match outcome {
         Ok(done) => completed(
             place,
@@ -2548,6 +2557,8 @@ mod tests {
         assert!(read(&place.client_file("restore.json"))
             .get("files")
             .is_none());
+        // It counts as a restore test of this nest.
+        assert_eq!(read(&place.client_file("restore-tested.json"))["state"], "completed");
         // A backup bigger than the room on the folder's drive is never started.
         std::fs::remove_dir_all(root.join("restored")).unwrap();
         std::fs::remove_file(root.join("args")).unwrap();

@@ -584,6 +584,7 @@ fn paired_with(place: &Place, text: &str) -> Result<()> {
             "snapshots.json",
             "restore.json",
             "restore-original.json",
+            "restore-tested.json",
             "kit.json",
         ] {
             let _ = std::fs::remove_file(place.client_file(old));
