@@ -28,7 +28,7 @@ class PowerCut(BaseException):
     """The job's process gone in the middle: nothing after it runs, not even its undo."""
 
 
-class UndoOwnedTests(Jobs):
+class Owned(Jobs):
     def setUp(self):
         super().setUp()
         self.config['locations'] = {'movies': 'media', 'music': 'media'}
@@ -68,6 +68,12 @@ class UndoOwnedTests(Jobs):
             self.assertEqual((self.root / 'media' / rel).read_text(), text, rel)
         self.assertEqual(json.loads(self.settings[0].read_text())['locations']['movies'], 'media')
 
+    def write_settings(self):
+        for path in self.settings:
+            path.write_text(json.dumps(self.config))
+
+
+class UndoOwnedTests(Owned):
     def test_a_file_made_in_the_new_downloads_folder_while_the_copy_ran_stays_when_the_move_is_refused(self):
         (self.d3 / 'library/downloads').mkdir(parents=True)
         for path in self.settings:
@@ -247,6 +253,30 @@ class UndoOwnedTests(Jobs):
         self.assertEqual((self.root / 'media/library/movies/film.mkv').read_text(), 'film')
         self.assertFalse((self.d3 / 'library/tv').exists())
         self.assertFalse((self.d3 / 'library/movies').exists())
+        self.assertFalse((self.d3 / f'nekoserver-new-movies-{ID}').exists())
+        self.assert_films_still_on_media()
+
+
+class CutWhileUndoingTests(Owned):
+    """A power cut while a move is being undone, then the undo done again at the start: what
+    the first undo left as someone else's is still left, and what was copied back stays."""
+
+    def test_a_same_named_file_of_the_owner_survives_a_power_cut_while_the_new_copy_is_deleted(self):
+        self.write_settings()
+
+        def deleted_as_far_as_the_show(path, *_args, **_kwargs):
+            (Path(path) / 'library/tv/show.mkv').unlink()
+            raise PowerCut
+
+        with (
+            self.copy_then(self.theirs('library/tv/show.mkv', 'THEIRS')),
+            mock.patch('shutil.rmtree', deleted_as_far_as_the_show),
+            self.assertRaises(PowerCut),
+        ):
+            self.run_job('move', kind='movies', to='d3')
+        self.assertEqual(self.resume(), 0)
+        self.assertEqual((self.d3 / 'library/tv/show.mkv').read_text(), 'THEIRS')
+        self.assertIn(str(self.d3 / 'library/tv/show.mkv'), last_result(self.root)['message'])
         self.assertFalse((self.d3 / f'nekoserver-new-movies-{ID}').exists())
         self.assert_films_still_on_media()
 

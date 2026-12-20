@@ -2382,20 +2382,22 @@ def undo_move(job):
     journal's "placed"); what else is found there is left, and kept in the journal ("left")
     for the words that say how the job ended (left_words)."""
     journal = read_state(JOURNAL, job.state) or {}
-    saved, switching = journal.get('undo', {}), journal.get('phase') in ('switch', 'unswitch', 'lost')
+    saved, phase, committed = journal.get('undo', {}), journal.get('phase'), bool(journal.get('committed'))
+    switching = phase in ('switch', 'unswitch', 'lost')
     staging = Path(saved.get('staging', ''))
     kind, to, here = job.request['kind'], saved.get('to'), saved.get('here')
     # Nothing on a new place that is away: what was copied there stays in its
     # nekoserver-new- folder, which no app uses.
     there = not (to and away(job.config, to))
-    if to and there:
+    if to and there and not saved.get('taken_back'):
         # After the commit point (an unswitch, a lost switch) the kind's folders at the new
         # place were the apps' own: the switch found them empty, so all they hold is the kind's.
-        placed = None if journal.get('committed') else saved.get('placed') or []
+        placed = None if committed else saved.get('placed') or []
         left = take_out_of_place(job, kind, to, staging, placed)
-        if left:
-            kept = list(dict.fromkeys([*job.undo().get('left', []), *left]))
-            job.journal(journal.get('phase'), bool(journal.get('committed')), left=kept)
+        # Said once everything is back in the staging copy and before any of it is deleted:
+        # take_back knows what is the job's only while the staging copy is whole, so an undo
+        # done again after a power cut in the delete below never takes anything back again.
+        job.journal(phase, committed, taken_back=True, left=left)
     if kind == 'backups' and here not in (None, 'media') and switching:
         rebind_backups(job.config, job.out)
     if there and job.action == 'move' and staging.name.startswith('nekoserver-new-') and staging.is_dir():
@@ -2424,8 +2426,8 @@ def take_back(target, copy_, names, skip):
     the kind's there) moved back. An entry is the switch's only while its name is in
     `names` and `copy_` no longer has it: renames move, never copy, so one found beside a
     name still in `copy_` is someone else's. Anything else stays where it is, and the folder
-    with it; the paths of what stayed are returned (worked out from the folders each time,
-    so an undo done again after a power cut still finds them)."""
+    with it; the paths of what stayed are returned (worked out from the folders, so an undo
+    cut off before it said them finds them again)."""
     entries = own_entries(target, skip)
     mine = [e for e in entries if (names is None or e.name in names) and not os.path.lexists(copy_ / e.name)]
     left = [str(e) for e in entries if e not in mine]
@@ -3165,7 +3167,7 @@ def forward_again(job, saved):
             target.parent.mkdir(parents=True, exist_ok=True)
             move_folder(copy_, target, skip)
     forward = [['locations', kind, None if kind == 'backups' and to == 'media' else to]]
-    job.journal('start', True, change=forward, files_back=False)
+    job.journal('start', True, change=forward, files_back=False, taken_back=False)
     job.reapply(read_state(JOURNAL, job.state))
 
 
