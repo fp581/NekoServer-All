@@ -1,0 +1,116 @@
+"""The recovery menu after a drive change (backup_origin.py): the backups from before it
+are marked, so a person in a disaster does not pick a copy of the new, empty apps, and a
+restore from one lets that kind's old backups go (the runtime keeps them until then,
+origin.rs)."""
+
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import json
+import sys
+import tempfile
+import unittest
+from unittest import mock
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import backup_origin  # noqa: E402
+import recovery_wizard  # noqa: E402
+
+OLD, NEW = 'a' * 32, 'b' * 32
+
+
+class OriginTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.config = {'data_mount': str(root / 'ssd'), 'media_mount': str(root / 'hdd')}
+        (root / 'ssd/installer').mkdir(parents=True)
+        self.nights = root / 'hdd/backups/media-applications'
+
+    def drive(self, origin, since=0.0):
+        record = Path(self.config['data_mount']) / backup_origin.APPS_RECORD
+        record.write_text(json.dumps({'format': 'neko-origin-v1', 'id': origin, 'since': since}))
+
+    def night(self, micros, origin=None):
+        folder = self.nights / f'snapshot-{micros}-1'
+        folder.mkdir(parents=True)
+        manifest = {'format': 'neko-media-snapshot-v1', **({'origin': origin} if origin else {})}
+        (folder / 'manifest.json').write_text(json.dumps(manifest))
+        return folder
+
+    def test_the_nights_from_before_a_new_drive_are_marked_and_the_new_ones_too(self):
+        good = self.night(1_700_000_000_000_000, OLD)
+        rc12 = self.night(1_600_000_000_000_000)  # made before origins were recorded
+        empty = self.night(1_800_000_000_000_000, NEW)
+        self.drive(NEW, since=1_650_000_000.0)
+        shown = dict(recovery_wizard.nights_shown(self.config, 'apps', 'backups/media-applications', []))
+        self.assertTrue(shown[good].endswith(backup_origin.BEFORE_DRIVE), shown)
+        self.assertTrue(shown[rc12].endswith(backup_origin.BEFORE_DRIVE), shown)
+        self.assertTrue(shown[empty].endswith(backup_origin.SINCE), shown)
+        # Newest first, as before: the new drive's night is first, and says so.
+        self.assertEqual(list(shown)[0], empty)
+
+    def test_setup_counts_the_nights_from_before_a_new_drive(self):
+        self.night(1_700_000_000_000_000, OLD)
+        self.night(1_800_000_000_000_000, NEW)
+        # Before the first backup on the new drive wrote its id, nothing is known.
+        self.assertEqual(backup_origin.nights_from_before(self.config, self.nights), 0)
+        self.drive(NEW)
+        self.assertEqual(backup_origin.nights_from_before(self.config, self.nights), 1)
+
+    def test_nothing_is_marked_without_a_drive_change(self):
+        self.drive(NEW)
+        one = self.night(1_700_000_000_000_000, NEW)
+        rc12 = self.night(1_600_000_000_000_000)
+        shown = dict(recovery_wizard.nights_shown(self.config, 'apps', 'backups/media-applications', []))
+        self.assertEqual(
+            set(shown.values()),
+            {recovery_wizard.when(1_700_000_000_000_000), recovery_wizard.when(1_600_000_000_000_000)},
+        )
+        self.assertIn(one, shown)
+        self.assertIn(rc12, shown)
+
+    def test_a_restore_from_before_lets_that_kinds_old_backups_go(self):
+        self.drive(NEW)
+        good = self.night(1_700_000_000_000_000, OLD)
+        backup_origin.restored_from(self.config, 'apps', good, 1_700_000_000.0)
+        path, let_go = backup_origin.released(self.config, 'apps')
+        self.assertEqual(let_go, {OLD})
+        self.assertEqual(json.loads(path.read_text())['format'], 'neko-old-backups-v1')
+        self.assertEqual(backup_origin.released(self.config, 'host')[1], set())
+        # Let go: no longer marked.
+        shown = recovery_wizard.nights_shown(self.config, 'apps', 'backups/media-applications', [])
+        self.assertFalse(any(label.endswith(backup_origin.BEFORE_DRIVE) for _, label in shown))
+        # A restore of this drive's own backup lets nothing go.
+        mine = self.night(1_800_000_000_000_000, NEW)
+        backup_origin.restored_from(self.config, 'passwords', mine, 1_800_000_000.0)
+        self.assertEqual(backup_origin.released(self.config, 'passwords')[1], set())
+
+    def test_the_host_origin_is_the_runtimes(self):
+        machine = Path(self.tmp.name) / 'machine-id'
+        machine.write_text('0123456789abcdef0123456789abcdef\n')
+        # The same value as origin.rs's test the_host_origin_is_the_machine_id_scrambled.
+        self.assertEqual(backup_origin.system_now(machine), ('ac0f91af13ff973baee76c1e5eb32129', None))
+
+    def test_the_terminal_lets_go_only_what_it_showed_after_a_yes(self):
+        reports = Path(self.config['data_mount']) / 'reports/jobs'
+        reports.mkdir(parents=True)
+        row = {'count': 2, 'bytes': 2_000_000_000, 'origins': [OLD]}
+        report = {'old_backups': {'apps': {'/hdd/x': row}, 'host': {'/hdd/y': {**row, 'origins': ['c' * 32]}}}}
+        (reports / 'applications.json').write_text(json.dumps(report))
+        found, count, _ = backup_origin.kept(self.config)
+        self.assertEqual((found, count), ({'apps': {OLD}, 'host': {'c' * 32}}, 4))
+        said = []
+        with mock.patch('neko_common.read_settings', return_value=self.config):
+            self.assertEqual(backup_origin.main(['--release'], ask=lambda _: 'no', out=said.append), 1)
+            self.assertEqual(backup_origin.kept(self.config)[1], 4)
+            self.assertEqual(backup_origin.main(['--release'], ask=lambda _: 'yes', out=said.append), 0)
+        self.assertEqual(backup_origin.kept(self.config)[1], 0)
+        self.assertTrue(said[0].startswith('4 backups from before the drive change (4.0 GB) are kept'), said)
+        self.assertIn('Nothing was changed.', said)
+
+
+if __name__ == '__main__':
+    unittest.main()
