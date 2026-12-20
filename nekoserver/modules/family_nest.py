@@ -566,7 +566,10 @@ def restore_point_label(point):
     """A restore point with every folder it puts back in its place, none left unnamed: the
     nest's own key can add a restore point too."""
     when = str(point.get('time', ''))[:16].replace('T', ' ')
-    return f"{when}: {', '.join(str(path) for path in point.get('paths') or [])}"
+    label = f"{when}: {', '.join(str(path) for path in point.get('paths') or [])}"
+    # Listed last by the runtime (client.rs restore_points): made by a server whose clock
+    # was wrong, or added by someone else with this home's key.
+    return label + (' (DATED IN THE FUTURE: choose it only if you know why)' if point.get('future') else '')
 
 
 def offer_restore(ctx, binary, prompt=None, ask=None):

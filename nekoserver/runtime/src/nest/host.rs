@@ -812,6 +812,19 @@ pub fn late_slots(place: &Place, now: u64) -> Vec<Value> {
         .collect()
 }
 
+/// Each slot kept here as Needs attention reads it, besides a late backup: its tidy-up
+/// held by restore points dated in the future (maintenance.json).
+pub fn slot_readings(place: &Place) -> Vec<Value> {
+    let maintenance = read(&place.host_file("maintenance.json"));
+    slots(place)
+        .into_iter()
+        .map(|slot| {
+            let id = slot["id"].as_str().unwrap_or("").to_string();
+            json!({"id": id, "name": slot["name"], "future": maintenance["slots"][&id]["future"]})
+        })
+        .collect()
+}
+
 /// Whether a slot last heard of at `since` is late at `now`.
 pub fn late(since: u64, now: u64) -> bool {
     now.saturating_sub(since) >= LATE_AFTER
@@ -864,15 +877,33 @@ pub fn preview_from(listed: &Value, policy: (u64, u64, u64)) -> Value {
             gone.push(s);
         }
     }
+    // restic's rules count the newest days, weeks and months by each restore point's own
+    // date, not by today: restore points dated in the future (added with the family's key,
+    // or by a server whose clock is far ahead) would take every place the rules keep, and
+    // every real backup would be removed. So with one of them, nothing is removed until a
+    // person has looked (the page and Needs attention say so, on both servers).
+    let mut future: Vec<Value> = keep
+        .iter()
+        .chain(gone.iter())
+        .filter(|s| at(s).is_some_and(|t| t.timestamp() > common::now() as i64 + FUTURE_SLACK))
+        .cloned()
+        .collect();
+    if !future.is_empty() {
+        keep.append(&mut gone);
+    }
     // The folders served only the rule above: the page, which the person keeping the nest
     // sees, gets each backup's time and ID, not the names of the family's folders.
-    for s in keep.iter_mut().chain(gone.iter_mut()) {
+    for s in keep.iter_mut().chain(gone.iter_mut()).chain(future.iter_mut()) {
         if let Some(fields) = s.as_object_mut() {
             fields.remove("paths");
         }
     }
-    json!({"at": super::now(), "policy": {"daily": policy.0, "weekly": policy.1, "monthly": policy.2}, "keep": keep, "remove": gone})
+    json!({"at": super::now(), "policy": {"daily": policy.0, "weekly": policy.1, "monthly": policy.2}, "keep": keep, "remove": gone, "future": future})
 }
+
+/// How far ahead of this server's clock a restore point may be dated before it counts as
+/// dated in the future: a day, so two servers' clocks or time zones never trip it.
+pub const FUTURE_SLACK: i64 = 86_400;
 
 /// restic's dry run for one slot, written to preview-<slot>.json.
 pub fn preview(place: &Place, slot: &Value) -> Result<Value> {
@@ -949,7 +980,9 @@ fn current_preview(place: &Place, slot: &Value) -> Result<Value> {
     let same =
         shown["policy"] == json!({"daily": policy.0, "weekly": policy.1, "monthly": policy.2});
     let recent = super::now().saturating_sub(shown["at"].as_u64().unwrap_or(0)) < PREVIEW_KEPT;
-    if same && recent && shown["remove"].is_array() {
+    // A dry run made before restore points dated in the future were looked for (an older
+    // release's) is made again, so it never removes real backups in their place.
+    if same && recent && shown["remove"].is_array() && shown["future"].is_array() {
         Ok(shown)
     } else {
         preview(place, slot)
@@ -1028,9 +1061,27 @@ pub fn maintain(place: &Place, slot: &Value) -> Result<Value> {
         None => (false, true, "Old backups were removed, but the slot is too full to free their room safely. Make the slot bigger (Change size)."),
     };
     let _ = fs::remove_file(place.host_file(&format!("preview-{id}.json")));
-    Ok(
-        json!({"result": "done", "at": super::now(), "removed": ids, "pruned": pruned, "low_space": low_space, "message": message}),
-    )
+    let mut done = json!({"result": "done", "at": super::now(), "removed": ids, "pruned": pruned, "low_space": low_space, "message": message});
+    if let Some(newest) = newest_future(&shown) {
+        let count = shown["future"].as_array().map_or(0, Vec::len);
+        done["future"] = json!({"count": count, "newest": newest});
+        done["message"] = json!(format!(
+            "Nothing was removed: {} of this slot dated in the future (the newest says {newest}). Old backups are not removed from this slot until those are gone, so that no real backup is removed in their place.",
+            common::plural(count as u64, "restore point is", "restore points are")
+        ));
+    }
+    Ok(done)
+}
+
+/// The date of the newest restore point a dry run found dated in the future, as
+/// "2027-06-01", or None when it found none.
+pub fn newest_future(preview: &Value) -> Option<String> {
+    preview["future"]
+        .as_array()?
+        .iter()
+        .filter_map(|s| s["time"].as_str())
+        .max()
+        .map(|t| t.chars().take(10).collect())
 }
 
 /// The maintenance of every slot; `asked`: from the page, not the schedule.
@@ -1377,6 +1428,28 @@ mod tests {
         let dry_run = &source[source.find("pub fn preview(").unwrap()..];
         assert!(dry_run[..dry_run.find("\n}\n").unwrap()]
             .contains("\"--group-by\",\n            \"host\",\n"));
+    }
+
+    /// restic's keep rules count the newest days, weeks and months by each restore point's
+    /// own date, so restore points dated in the future would take every place the rules
+    /// keep, and the real ones would all be removed. One such point is enough to stop it.
+    #[test]
+    fn a_restore_point_dated_in_the_future_stops_the_tidy_up() {
+        let now = chrono::Utc::now();
+        let at = |days: i64| (now + chrono::Duration::days(days)).to_rfc3339();
+        let snap = |id: &str, days: i64| json!({"id": id, "short_id": id, "time": at(days), "paths": ["/srv/photos"]});
+        let listed = json!([{"keep": [snap("future", 40), snap("real1", -1)],
+            "remove": [snap("real2", -2), snap("real3", -3)]}]);
+        let p = preview_from(&listed, (7, 4, 6));
+        assert_eq!(p["remove"], json!([]));
+        assert_eq!(p["future"].as_array().unwrap().len(), 1);
+        assert_eq!(p["future"][0]["id"], "future");
+        assert!(p["future"][0].get("paths").is_none());
+        // A clock a few hours ahead is not taken for that.
+        let listed = json!([{"keep": [snap("real1", 0)], "remove": [snap("real2", -2)]}]);
+        let p = preview_from(&listed, (7, 4, 6));
+        assert_eq!(p["remove"].as_array().unwrap().len(), 1);
+        assert!(p["future"].as_array().unwrap().is_empty());
     }
 
     #[test]

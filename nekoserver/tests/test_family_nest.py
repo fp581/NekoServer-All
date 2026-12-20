@@ -79,6 +79,9 @@ class RestorePointTests(unittest.TestCase):
         point = {'time': '2026-11-30T02:00:41.1Z', 'paths': ['/a', '/b', '/c', '/d', '/e']}
         self.assertEqual(family_nest.restore_point_label(point), '2026-11-30 02:00: /a, /b, /c, /d, /e')
         self.assertEqual(family_nest.restore_point_label({'time': '', 'paths': None}), ': ')
+        # One dated in the future (the runtime lists it last) is never shown as an ordinary one.
+        future = dict(point, time='2027-09-01T02:00:00Z', future=True)
+        self.assertIn('DATED IN THE FUTURE', family_nest.restore_point_label(future))
         # The question says what the restore does (client.rs restores in place, never overwriting).
         hint = questions.Q['nest_restore_point']['hint']
         self.assertIn('a file already there is kept, never overwritten', hint)

@@ -3362,6 +3362,30 @@ pub(crate) fn alerts(s: &Value) -> Value {
     nest_backup_alerts(&mut out, s);
     json!(out.0)
 }
+/// The restore points of this home's last listing (snapshots.json) dated in the future
+/// (nest::client::restore_points): how many and the newest one's date, or null.
+fn future_points(listed: &Value) -> Value {
+    let future: Vec<&str> = listed["snapshots"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| p["future"] == true)
+        .filter_map(|p| p["time"].as_str())
+        .collect();
+    match future.iter().max() {
+        Some(newest) => {
+            json!({"count": future.len(), "newest": newest.chars().take(10).collect::<String>()})
+        }
+        None => Value::Null,
+    }
+}
+/// The id part of a nest's alerts: "first" for the first nest, else its own ("n2").
+fn nest_alert_id(nest: &Value) -> &str {
+    match text(&nest["id"]) {
+        "" => "first",
+        id => id,
+    }
+}
 /// This home's backups to a nest that failed, or have not worked for the nest's limit
 /// (3 days): said on Needs attention and to the phone, not only on the Family Nest page.
 fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
@@ -3371,6 +3395,20 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
             "" => "the family nest",
             named => named,
         };
+        // Said to the nest's owner too (nest_alerts), in the same words: the nest's tidy-up
+        // stops for them (nest::host::preview_from).
+        if let Some(count) = nest["future"]["count"].as_u64() {
+            out.add(
+                format!("nest:dated:{}", nest_alert_id(nest)),
+                "warning",
+                format!("Restore points dated in the future at {who}"),
+                &format!(
+                    "{} dated after today (the newest says {}). The nest removes no old backups of this home until they are gone, so that no real one is removed in their place. If this server's clock is right, someone may have used this server's key to add them: check this server, and tell {who}. FAMILY-NEST.md says how the nest's owner removes them.",
+                    common::plural(count, "restore point is", "restore points are"),
+                    text(&nest["future"]["newest"])
+                ),
+            );
+        }
         let last = nest["last_success"].as_u64();
         let failed = nest["state"] == "failed";
         let stale = last.is_some_and(|at| crate::nest::host::late(at, now));
@@ -3424,13 +3462,7 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
             _ => continue,
         };
         out.add(
-            format!(
-                "nest:backup:{}",
-                match text(&nest["id"]) {
-                    "" => "first",
-                    id => id,
-                }
-            ),
+            format!("nest:backup:{}", nest_alert_id(nest)),
             "warning",
             title,
             &match detail.as_str() {
@@ -3448,6 +3480,25 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
 /// the person keeping them hears it too, not only the person backing up.
 fn nest_alerts(out: &mut Alerts, s: &Value) {
     let now = s["generated_at"].as_f64().unwrap_or(0.0) as u64;
+    for slot in s["nest"]["slots"].as_array().into_iter().flatten() {
+        let name = match text(&slot["name"]) {
+            "" => "a family member",
+            named => named,
+        };
+        // Said to the family too (nest_backup_alerts), in the same words.
+        if let Some(count) = slot["future"]["count"].as_u64() {
+            out.add(
+                format!("nest:future:{}", text(&slot["id"])),
+                "warning",
+                format!("The slot of {name} holds restore points dated in the future"),
+                &format!(
+                    "{} dated after today (the newest says {}). The tidy-up removes nothing from this slot until they are gone, so that none of {name}'s real backups is removed in their place. Tell {name}: their server's clock may be wrong, or someone may have used their server's key to add them. FAMILY-NEST.md says how to remove those restore points once you both know which they are.",
+                    common::plural(count, "restore point is", "restore points are"),
+                    text(&slot["future"]["newest"])
+                ),
+            );
+        }
+    }
     for slot in s["nest"]["late"].as_array().into_iter().flatten() {
         let name = match text(&slot["name"]) {
             "" => "a family member",
@@ -4526,6 +4577,7 @@ pub fn run(a: &Args) -> Result<()> {
         if let Ok(place) = crate::nest::Place::from_settings(&settings) {
             if place.host_enabled() {
                 result["nest"]["late"] = json!(crate::nest::host::late_slots(&place, now as u64));
+                result["nest"]["slots"] = json!(crate::nest::host::slot_readings(&place));
                 // The nest's and the library's own Tailscale machines: their sign-in runs
                 // out like the server's, and family members then reach neither.
                 result["nest"]["machines"] =
@@ -4552,11 +4604,13 @@ pub fn run(a: &Args) -> Result<()> {
                         let invite = crate::nest::client::paired(&one)?;
                         let status = crate::nest::read(&one.client_file("status.json"));
                         let settings = crate::nest::read(&one.client_file("settings.json"));
+                        let points = crate::nest::read(&one.client_file("snapshots.json"));
                         Some(json!({"id": id, "from": invite.from, "state": status["state"],
                             "message": status["message"], "last_success": status["last_success"]["at"],
                             "paired_at": modified_at(&one.pairing_file()),
                             "no_folders": crate::nest::client::folders(&settings).is_empty(),
-                            "missing_folders": status["missing_folders"]}))
+                            "missing_folders": status["missing_folders"],
+                            "future": future_points(&points)}))
                     })
                     .collect::<Vec<_>>());
             }
@@ -9402,5 +9456,32 @@ mod split_tests {
             crate::notify::label_of("nest:backup:first").unwrap(),
             "Family Nest: this home's backups to a nest need you"
         );
+    }
+
+    /// Restore points dated in the future: the nest's owner is told by its tidy-up, the
+    /// family by its own list of restore points, and both hear that the nest removes
+    /// nothing until they are gone.
+    #[test]
+    fn restore_points_dated_in_the_future_are_said_on_both_servers() {
+        let listed = json!({"snapshots": [{"time": "2026-12-01T02:00:00Z"},
+            {"time": "2027-08-01T02:00:00Z", "future": true}, {"time": "2027-09-01T02:00:00Z", "future": true}]});
+        let future = future_points(&listed);
+        assert_eq!(future, json!({"count": 2, "newest": "2027-09-01"}));
+        assert_eq!(future_points(&json!({"snapshots": [{"time": "x"}]})), Value::Null);
+        let s = json!({"generated_at": 1.0, "nest": {"backups": [{"id": "n2", "from": "Gran", "state": "completed", "last_success": 1, "future": future}],
+            "slots": [{"id": "nest-ab12", "name": "Amy", "future": {"count": 2, "newest": "2027-09-01"}}, {"id": "nest-cd34", "name": "Ben", "future": null}]}});
+        let mut out = Alerts::default();
+        nest_backup_alerts(&mut out, &s);
+        nest_alerts(&mut out, &s);
+        let ids: Vec<_> = out.0.iter().map(|a| text(&a["id"])).collect();
+        assert_eq!(ids, ["nest:dated:n2", "nest:future:nest-ab12"]);
+        for alert in &out.0 {
+            let detail = text(&alert["detail"]);
+            assert!(detail.starts_with("2 restore points are dated after today (the newest says 2027-09-01)."), "{detail}");
+            assert!(detail.contains("until they are gone, so that"), "{detail}");
+        }
+        for id in ids {
+            assert!(crate::notify::label_of(id).is_some(), "{id}");
+        }
     }
 }

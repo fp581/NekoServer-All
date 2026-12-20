@@ -798,16 +798,26 @@ pub fn refresh_snapshots(place: &Place, invite: &Invite) -> Result<()> {
 }
 
 /// restic's snapshot list as the page shows it: newest first, with what each holds.
+/// A restore point dated more than a day ahead of this server's clock (`future`) comes
+/// last: added with this home's key by someone else, or by a server whose clock was
+/// wrong, it is never offered as the newest (the nest's tidy-up stops for it too).
 pub fn restore_points(listed: &Value) -> Vec<Value> {
+    let at = |s: &Value| {
+        chrono::DateTime::parse_from_rfc3339(s["time"].as_str().unwrap_or(""))
+            .ok()
+            .map(|t| t.timestamp())
+    };
+    let future_from = common::now() as i64 + super::host::FUTURE_SLACK;
     let mut points: Vec<Value> = listed
         .as_array()
         .map(|list| {
             list.iter()
-                .map(|s| json!({"id": s["id"], "short_id": s["short_id"], "time": s["time"], "paths": s["paths"], "host": s["hostname"]}))
+                .map(|s| json!({"id": s["id"], "short_id": s["short_id"], "time": s["time"], "paths": s["paths"], "host": s["hostname"],
+                    "future": at(s).is_some_and(|t| t > future_from)}))
                 .collect()
         })
         .unwrap_or_default();
-    points.sort_by(|a, b| b["time"].as_str().cmp(&a["time"].as_str()));
+    points.sort_by_key(|p| (p["future"] == true, std::cmp::Reverse(at(p))));
     points
 }
 
@@ -2569,6 +2579,22 @@ mod tests {
         let points = restore_points(&listed);
         assert_eq!(points[0]["id"], "bb");
         assert_eq!(points[1]["host"], "h");
+    }
+
+    /// A restore point dated in the future is never shown as the newest: it is listed
+    /// last, and said to be dated in the future.
+    #[test]
+    fn a_restore_point_dated_in_the_future_is_listed_last_and_said() {
+        let later = (chrono::Utc::now() + chrono::Duration::days(90)).to_rfc3339();
+        let listed = json!([
+            {"id": "ff", "time": later, "paths": ["/x"]},
+            {"id": "aa", "time": "2026-11-28T02:00:00Z", "paths": ["/x"]},
+            {"id": "bb", "time": "2026-11-30T02:00:00Z", "paths": ["/x"]}]);
+        let points = restore_points(&listed);
+        let ids: Vec<&str> = points.iter().map(|p| p["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["bb", "aa", "ff"]);
+        assert_eq!(points[2]["future"], true);
+        assert_eq!(points[0]["future"], false);
     }
 
     #[test]
