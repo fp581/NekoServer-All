@@ -151,12 +151,27 @@ pub fn open(text: &str, passphrase: &str) -> Result<Invite> {
     Invite::from_text(&String::from_utf8_lossy(&plain))
 }
 
+/// A kit saved on a USB key: its file, and where the different kit that had that name
+/// before is kept now (keep_other_kit).
+#[derive(Debug)]
+pub struct Saved {
+    pub path: PathBuf,
+    pub kept: Option<PathBuf>,
+}
+
 /// Write nest `nest`'s kit onto the USB key mounted at `mount`, and read it back to be
-/// sure.
-pub fn save(invite: &Invite, nest: &str, passphrase: &str, mount: &Path) -> Result<PathBuf> {
+/// sure. A different kit already there under its name is kept beside it.
+pub fn save(invite: &Invite, nest: &str, passphrase: &str, mount: &Path) -> Result<Saved> {
     let text = seal(invite, passphrase)?;
     let path = mount.join(file_name(nest));
-    write_on_stick(&path, text.as_bytes())?;
+    let kept = keep_other_kit(&path, invite, passphrase)?;
+    if let Err(e) = write_on_stick(&path, text.as_bytes()) {
+        // The new kit is not there: the one set aside goes back under its own name.
+        if let Some(kept) = &kept {
+            let _ = common::rename_noreplace(kept, &path);
+        }
+        return Err(e);
+    }
     let back = String::from_utf8(common::bytes(&path, 65536)?)
         .map_err(|_| Error::new("The kit could not be read back from the USB key"))?;
     if open(&back, passphrase)? != *invite {
@@ -164,7 +179,58 @@ pub fn save(invite: &Invite, nest: &str, passphrase: &str, mount: &Path) -> Resu
             "The kit read back from the USB key is not the one written. Try another USB key",
         ));
     }
-    Ok(path)
+    Ok(Saved { path, kept })
+}
+
+/// A file at `path` that is not this very kit (another home's kit, this home's kit of an
+/// earlier pairing, or one with another passphrase) moved aside to a name of its own,
+/// `<name>-kept-<day>[-<n>].kit`: a family finds out a kit is gone only in a disaster, so
+/// none is ever written over. Its name still starts "nekoserver-recovery" and ends ".kit",
+/// so a restore lists it (kits_on) with the "Saved:" line that names its nest. Only the same
+/// invite under the same passphrase is replaced: that is the kit being saved again.
+fn keep_other_kit(path: &Path, invite: &Invite, passphrase: &str) -> Result<Option<PathBuf>> {
+    if std::fs::symlink_metadata(path).is_err() {
+        return Ok(None);
+    }
+    let same = common::bytes(path, 65536)
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .is_some_and(|text| open(&text, passphrase).is_ok_and(|found| found == *invite));
+    if same {
+        return Ok(None);
+    }
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let stem = name.strip_suffix(".kit").unwrap_or(&name);
+    let day = chrono::Local::now().format("%Y-%m-%d");
+    let aside = (1..1000)
+        .map(|n| match n {
+            1 => path.with_file_name(format!("{stem}-kept-{day}.kit")),
+            n => path.with_file_name(format!("{stem}-kept-{day}-{n}.kit")),
+        })
+        .find(|aside| std::fs::symlink_metadata(aside).is_err())
+        .ok_or_else(|| Error::new("The USB key holds too many kept kits. Use another USB key"))?;
+    moved_aside(path, &aside).map_err(|e| {
+        Error::new(&format!(
+            "A different Recovery Kit is on the USB key already, and it could not be kept aside ({e}), so nothing was written. Use another USB key"
+        ))
+    })?;
+    Ok(Some(aside))
+}
+
+/// `from` renamed to `aside`, never over a file there. A filesystem that does not take
+/// the "never replace" flag (some FUSE ones answer EINVAL) gets a plain rename: `aside`
+/// was just found free, and nothing else writes kits on the key meanwhile.
+fn moved_aside(from: &Path, aside: &Path) -> std::io::Result<()> {
+    match common::rename_noreplace(from, aside) {
+        Ok(()) => Ok(()),
+        Err(_)
+            if std::fs::symlink_metadata(aside).is_err()
+                && std::fs::symlink_metadata(from).is_ok() =>
+        {
+            std::fs::rename(from, aside)
+        }
+        Err(e) => Err(std::io::Error::other(e.to_string())),
+    }
 }
 
 /// Write `data` to `path` on a USB key, whole or not at all (a new file renamed into
@@ -356,13 +422,63 @@ mod tests {
         }
         let stick = crate::testkit::temp_dir().join(format!("nest-kit-{}", std::process::id()));
         std::fs::create_dir_all(&stick).unwrap();
-        let path = save(&sample(), "", "correct horse battery", &stick).unwrap();
+        let path = save(&sample(), "", "correct horse battery", &stick)
+            .unwrap()
+            .path;
         assert_eq!(path, stick.join("nekoserver-recovery.kit"));
         let leftovers: Vec<_> = std::fs::read_dir(&stick).unwrap().flatten().collect();
         assert_eq!(leftovers.len(), 1, "only the kit is left on the stick");
         // The second nest's kit goes beside the first one's, not over it ("-" sorts before ".").
-        let second = save(&sample(), "n2", "correct horse battery", &stick).unwrap();
+        let second = save(&sample(), "n2", "correct horse battery", &stick)
+            .unwrap()
+            .path;
         assert_eq!(kits_on(&stick), [second, path]);
+        std::fs::remove_dir_all(&stick).unwrap();
+    }
+
+    /// A kit already on the key under the same name (another home's, or this home's for an
+    /// earlier pairing) is never written over: it is kept beside the new one, where a
+    /// restore still finds it. This home's very kit saved again replaces itself.
+    #[test]
+    fn a_different_kit_already_on_the_key_is_kept() {
+        if !openssl_here() {
+            return;
+        }
+        let stick =
+            crate::testkit::temp_dir().join(format!("nest-kit-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&stick);
+        std::fs::create_dir_all(&stick).unwrap();
+        let mut other = sample();
+        other.user = "nest-aunt7may".into();
+        other.from = "Aunt May".into();
+        let theirs = save(&other, "", "their very own passphrase", &stick)
+            .unwrap()
+            .path;
+        let before = std::fs::read(&theirs).unwrap();
+        let saved = save(&sample(), "", "correct horse battery", &stick).unwrap();
+        let day = chrono::Local::now().format("%Y-%m-%d");
+        let kept = stick.join(format!("nekoserver-recovery-kept-{day}.kit"));
+        assert_eq!(saved.kept.as_deref(), Some(kept.as_path()));
+        let kits = kits_on(&stick);
+        assert_eq!(kits.len(), 2, "{kits:?}");
+        assert!(kits.iter().any(|k| std::fs::read(k).unwrap() == before));
+        assert_eq!(
+            open(
+                &std::fs::read_to_string(stick.join(file_name(""))).unwrap(),
+                "correct horse battery"
+            )
+            .unwrap(),
+            sample()
+        );
+        // The same kit with the same passphrase again: nothing more is kept.
+        let again = save(&sample(), "", "correct horse battery", &stick).unwrap();
+        assert!(again.kept.is_none());
+        assert_eq!(kits_on(&stick).len(), 2);
+        // With another passphrase it can't be told from another kit: that one is kept too.
+        let other_words = save(&sample(), "", "another long passphrase", &stick).unwrap();
+        let second = stick.join(format!("nekoserver-recovery-kept-{day}-2.kit"));
+        assert_eq!(other_words.kept.as_deref(), Some(second.as_path()));
+        assert_eq!(kits_on(&stick).len(), 3);
         std::fs::remove_dir_all(&stick).unwrap();
     }
 }

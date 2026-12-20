@@ -795,19 +795,29 @@ pub fn kit_requested(place: &Place) -> Result<()> {
     let asked: Value = serde_json::from_slice(&common::bytes(&path, 8192)?).unwrap_or(json!({}));
     let _ = std::fs::remove_file(&path);
     let result = match kit_saved(place, &asked) {
-        Ok((file, label)) => {
+        Ok((saved, label)) => {
             write(
                 &place.client_file("kit.json"),
                 &json!({"saved_at": super::now(), "label": label}),
             )?;
-            json!({"state": "completed", "at": super::now(), "message": format!("The Recovery Kit is saved on the USB key, as {file}. You can take the key out now. Keep it away from this server, and remember the passphrase: without it the kit can't be opened.")})
+            let name = |path: &Path| {
+                path.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string()
+            };
+            let kept = match &saved.kept {
+                Some(kept) => format!(" A different Recovery Kit was on the key under that name already (another home's, or one saved earlier or with another passphrase): it is kept as {}, and a restore still finds it.", name(kept)),
+                None => String::new(),
+            };
+            json!({"state": "completed", "at": super::now(), "message": format!("The Recovery Kit is saved on the USB key, as {}.{kept} You can take the key out now. Keep it away from this server, and remember the passphrase: without it the kit can't be opened.", name(&saved.path))})
         }
         Err(e) => json!({"state": "failed", "at": super::now(), "message": e.to_string()}),
     };
     write(&place.client_file("kit-result.json"), &result)
 }
 
-fn kit_saved(place: &Place, asked: &Value) -> Result<(String, String)> {
+fn kit_saved(place: &Place, asked: &Value) -> Result<(kit::Saved, String)> {
     let invite = client::paired(place)
         .ok_or_else(|| Error::new("Pair this server with a family nest first"))?;
     let wanted = asked["drive"].as_str().unwrap_or("");
@@ -832,14 +842,7 @@ fn kit_saved(place: &Place, asked: &Value) -> Result<(String, String)> {
         let _ = common::command(&["umount", &mount.to_string_lossy()], 60);
         let _ = std::fs::remove_dir(&mount);
     }
-    let file = saved?;
-    Ok((
-        file.file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string(),
-        drive.label,
-    ))
+    Ok((saved?, drive.label))
 }
 
 /// A key that is not mounted, mounted for writing under KIT_MOUNTS (named by its device).

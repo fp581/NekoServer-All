@@ -240,6 +240,10 @@ Without it no new server can open them. Keep it **away from your server**.
   `nekoserver-recovery.kit` on the key (a nest added later gets its own file beside it,
   such as `nekoserver-recovery-n2.kit`), encrypted with that passphrase, and read back to
   check it. Keep the key in a drawer away from the server, or with the nest's owner.
+  A different kit already on the key under that name (another home's, or one saved
+  earlier or with another passphrase) is never written over: it is kept beside the new
+  one as `nekoserver-recovery-kept-<date>.kit`, the page says so, and a restore lists it
+  too, with the nest and the day it was saved.
 - **On paper or in a password manager.** Press **Show the Recovery Kit** and keep a copy.
   It is the same line as the invite, not encrypted: anyone with it can read the backups.
 
