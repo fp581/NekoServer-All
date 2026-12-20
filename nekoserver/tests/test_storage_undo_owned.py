@@ -10,6 +10,7 @@ were the apps' own (the switch found them empty), so an undo then takes all they
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
+import os
 import shutil
 import sys
 import unittest
@@ -380,6 +381,78 @@ class UndoOwnedTests(Owned):
         self.assertFalse((self.d3 / 'library/movies').exists())
         self.assertFalse((self.d3 / f'nekoserver-new-movies-{ID}').exists())
         self.assert_films_still_on_media()
+
+
+class MoreUndoWordsTests(Owned):
+    def test_a_file_of_the_owner_in_the_way_between_two_renames_stays_and_is_said_once(self):
+        # The music's downloads are on d3: the films' downloads are moved in one by one.
+        self.config['locations'] = {'movies': 'media', 'music': 'd3'}
+        shutil.rmtree(self.root / 'media/library/downloads/music')
+        self.files(self.root / 'media', **{'library/downloads/b.part': 'b'})
+        self.files(self.d3, **{'library/downloads/music/s.flac': 'song'})
+        self.write_settings()
+        rename = os.rename
+
+        def then_theirs(source, target, *args, **kwargs):
+            rename(source, target, *args, **kwargs)
+            if Path(target) == self.d3 / 'library/downloads/a.part':
+                self.files(self.d3, **{'library/downloads/b.part': 'THEIRS'})
+
+        with mock.patch.object(storage_jobs.os, 'rename', then_theirs):
+            self.assertEqual(self.run_job('move', kind='movies', to='d3'), 1)
+        self.assertEqual((self.d3 / 'library/downloads/b.part').read_text(), 'THEIRS')
+        self.assertFalse((self.d3 / 'library/downloads/a.part').exists())
+        self.assertEqual((self.root / 'media/library/downloads/b.part').read_text(), 'b')
+        message = last_result(self.root)['message']
+        self.assertIn('is in the way: it is there already. Nothing was changed.', message)
+        self.assertIn(str(self.d3 / 'library/downloads/b.part'), message.split('Nothing was changed.')[1])
+
+    def test_a_link_where_a_kinds_folder_goes_is_called_a_link(self):
+        (self.root / 'elsewhere').mkdir()
+        (self.d3 / 'library').mkdir(parents=True)
+        self.write_settings()
+        link = self.d3 / 'library/movies'
+        with self.copy_then(lambda: os.path.lexists(link) or os.symlink(self.root / 'elsewhere', link)):
+            self.assertEqual(self.run_job('move', kind='movies', to='d3'), 1)
+        self.assertIn('library/movies is in the way: it is a link to another place.', last_result(self.root)['message'])
+        self.assertTrue((self.d3 / 'library/movies').is_symlink())
+
+    def test_a_cut_in_the_switch_with_the_new_drive_away_at_the_start_names_what_may_be_on_it(self):
+        self.write_settings()
+        patches = self.cut_at('sync_drives')
+        for patch in patches:
+            patch.start()
+        try:
+            with self.assertRaises(PowerCut):
+                self.run_job('move', kind='movies', to='d3')
+        finally:
+            for patch in patches:
+                patch.stop()
+        self.unplug('d3')
+        self.assertEqual(self.resume(), 0)
+        message = last_result(self.root)['message']
+        self.assertIn(f'may already be in {self.d3 / "library/tv"}, {self.d3 / "library/downloads"}.', message)
+        self.assertNotIn('Nothing was changed', message)
+        self.assert_films_still_on_media()
+
+    def test_old_folders_retired_when_their_drive_is_back_are_only_what_was_moved(self):
+        self.write_settings()
+
+        def setup_then_unplugged(job):
+            self.unplug('media')
+
+        with mock.patch.object(storage_jobs, 'setup_again', setup_then_unplugged):
+            self.assertEqual(self.run_job('move', kind='movies', to='d3'), 0)
+        self.config = self.saved()
+        self.plug_in('media')
+        self.files(self.root / 'media', **{'library/tv/put-there-since.mkv': 'theirs'})
+        storage_jobs.waiting_work(self.config, self.root / 'state', out=lambda *_: None)
+        old = self.root / f'media/nekoserver-old-movies-{ID}/library'
+        self.assertEqual((old / 'tv/show.mkv').read_text(), 'show')
+        self.assertEqual((old / 'downloads/a.part').read_text(), 'dl')
+        self.assertEqual((self.root / 'media/library/tv/put-there-since.mkv').read_text(), 'theirs')
+        self.assertEqual((self.root / 'media/library/downloads/music/s.flac').read_text(), 'song')
+        self.assertEqual(storage_jobs.waiting(self.root / 'state'), [])
 
 
 class CutWhileUndoingTests(Owned):

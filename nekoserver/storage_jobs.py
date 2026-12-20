@@ -928,6 +928,28 @@ def copy_away(config, copy_):
     return f'{gone} {PLUG_IN.format(drive=place_words(copy_["place"]))}' if gone else None
 
 
+# The old copies an undone move back gave back with what the apps had written at the new
+# place since (undo_lost_switch): those files may be in no other place.
+NEWER = 'newer.json'
+NEWER_WORDS = (
+    'This old copy also holds what the apps wrote after the move back, before a power cut undid it (for example '
+    'photos uploaded from a phone). Those files may be in no other place: look in it and keep what you need before '
+    'you delete it.'
+)
+
+
+def newer_copies(state):
+    return set((read_state(NEWER, state) or {}).get('paths') or [])
+
+
+def note_newer(state, path, held=True):
+    """The old copy at `path` noted as holding the apps' newer files (`held`), or no longer."""
+    paths_ = newer_copies(state)
+    wanted = paths_ | {path} if held else paths_ - {path}
+    if wanted != paths_:
+        write_state(NEWER, {'paths': sorted(wanted)}, state)
+
+
 def delete_problem(config, kind):
     """Why an old copy of `kind` must not be deleted now, or None: the drive with the files
     of that kind now is away, or their folders there cannot be read. The old copy may then
@@ -1177,6 +1199,8 @@ def look(config, world=None, measure=du, arrays=None, state=None):
                 delete_why_not=copy_away(config, c) or delete_problem(config, c['kind']),
                 back_why_not=copy_away(config, c) or back_problem(config, c),
                 here_away=away(config, place_of(config, c['kind'])),
+                # Said in the delete window before the words are typed.
+                newer_words=NEWER_WORDS if state and c['path'] in newer_copies(state) else None,
                 # A move back to it that would back a kind up on its own drive: the same
                 # warning and tick as a move there (targets).
                 **beside_of(config, c['kind'], c['place']),
@@ -1715,7 +1739,8 @@ def gone_or_empty(folder, skip=()):
     if skip and folder.is_dir() and not folder.is_symlink() and any(folder.iterdir()) and not own_entries(folder, skip):
         return
     if folder.is_symlink() or not folder.is_dir() or any(folder.iterdir()):
-        raise Stop(f'{folder} is in the way: it is not empty. Nothing was changed.')
+        what = 'a link to another place' if folder.is_symlink() else 'not empty' if folder.is_dir() else 'a file'
+        raise Stop(f'{folder} is in the way: it is {what}. Nothing was changed.')
     run(['chattr', '-i', str(folder)]) if shutil_which('chattr') else None
     folder.rmdir()
 
@@ -1999,7 +2024,7 @@ def retire_old(job, kind, here):
         job.journal('start', True, retiring=True)
     if away(job.config, here):
         # Its folders are retired when it is back: nothing is written on it now.
-        wait_for(job.state, {'job': 'retire', 'kind': kind, 'here': here, 'id': job.id})
+        wait_for(job.state, retire_waits(job, kind, here))
     else:
         retire_folders(job.config, kind, here, job.id)
     staging = Path(job.undo().get('staging', ''))
@@ -2010,12 +2035,38 @@ def retire_old(job, kind, here):
             job.out(f'{staging} still holds files, so it is kept.')
 
 
-def retire_folders(config, kind, here, id_):
+def retire_waits(job, kind, here):
+    """The waiting entry of old folders retired once their drive `here` is back: with the names
+    the switch put at the new place (its record), the ones the old place had when it was
+    copied. What is put in those folders while the drive is away is not the move's, and stays.
+    A move back from a lost drive copied nothing from it: all its folders hold is the kind's
+    (what the apps wrote there after the move), retired whole."""
+    record = read_state(OWNED.format(id=job.id), job.state) or {}
+    entry = {'job': 'retire', 'kind': kind, 'here': here, 'id': job.id}
+    if record.get('id') == job.id and not (job.action == 'back' and job.undo().get('here_away')):
+        entry['names'] = [None if names is None else sorted(names) for names in record.get('placed') or []]
+    return entry
+
+
+def retire_folders(config, kind, here, id_, names=None):
+    """The kind's folders at `here` moved into the old copy: whole, or, `names` given (one list
+    per folder, retire_waits), only the entries named."""
     old = root_of(config, here) / OLD_NAME.format(kind=kind, id=id_)
-    for folder, rel, skip in zip(paths(config, kind, here), kind_folders(kind), kind_skips(kind)):
-        if folder.exists() and not os.path.ismount(folder) and (not skip or own_entries(folder, skip)):
-            (old / rel).parent.mkdir(parents=True, exist_ok=True)
+    for n, (folder, rel, skip) in enumerate(zip(paths(config, kind, here), kind_folders(kind), kind_skips(kind))):
+        if not folder.exists() or os.path.ismount(folder) or (skip and not own_entries(folder, skip)):
+            continue
+        (old / rel).parent.mkdir(parents=True, exist_ok=True)
+        if names is None:
             move_folder(folder, old / rel, skip)
+            continue
+        wanted = set(names[n] or []) if n < len(names) else set()
+        mine = [entry for entry in own_entries(folder, skip) if entry.name in wanted]
+        if mine and not (old / rel).exists():
+            made_like(old / rel, folder)
+        for entry in mine:
+            os.rename(entry, old / rel / entry.name)
+        if not any(folder.iterdir()):
+            folder.rmdir()
 
 
 def job_places(job):
@@ -2087,7 +2138,7 @@ def do_waiting(config, entry, place):
     from neko_common import place_holding
 
     if entry.get('job') == 'retire' and place_of(config, entry['kind']) != place:
-        retire_folders(config, entry['kind'], place, entry['id'])
+        retire_folders(config, entry['kind'], place, entry['id'], entry.get('names'))
     elif entry.get('job') == 'delete_old':
         gone = Path(entry.get('deleting', ''))
         # Only the folder this job named, on the drive it was on.
@@ -2164,6 +2215,10 @@ def undo_lost_switch(job, kind, here):
         apply_change(job.config, job.undo()['change'])
         job.save_settings()
         undo_move(job)
+        if job.action == 'back':
+            # Its old copy now holds what the apps wrote at the new place since the start too.
+            staging = Path(job.undo()['staging'])
+            note_newer(job.state, str(staging.with_name(OLD_NAME.format(kind=kind, id=job.request['copy']))))
         sync_drives(root_of(job.config, here), root_of(job.config, to))
         job.journal('lost', True, lost_undone=True)
 
@@ -2692,6 +2747,7 @@ def back(job):
         # The way out when the drive they were moved to is lost: the old copy is put
         # back as it is, and nothing is read or written on the lost drive.
         switch_data(job, kind, here, to, [], paths(job.config, kind, to, staging), 0)
+        note_newer(job.state, found['path'], held=False)
         return (
             f'Your {KIND_WORDS[kind]} {verb(kind, "are")} back on {place_words(to)}, as the old copy had '
             f'{verb(kind, "them")}. {lost} What was added to {verb(kind, "them")} there after the move is not in it; '
@@ -2699,6 +2755,7 @@ def back(job):
             'comes back.'
         )
     switch_data(job, kind, here, to, paths(job.config, kind, here), paths(job.config, kind, to, staging), size)
+    note_newer(job.state, found['path'], held=False)
     return (
         f'Your {KIND_WORDS[kind]} {verb(kind, "are")} back on {place_words(to)}. The copy on {place_words(here)} '
         'stays until you '
@@ -2727,6 +2784,7 @@ def delete_old(job):
     job.progress('delete')
     os.rename(found['path'], gone)
     shutil.rmtree(gone)
+    note_newer(job.state, found['path'], held=False)
     return f'The old copy of your {KIND_WORDS[found["kind"]]} on {found["place_words"]} is deleted.'
 
 
@@ -3036,7 +3094,7 @@ def move_given_up(job, stuck):
     undo, kind = stuck.get('undo') or {}, (stuck.get('request') or {}).get('kind')
     job.reapply(stuck)
     if undo.get('here') and place_of(job.config, kind) != undo['here']:
-        wait_for(job.state, {'job': 'retire', 'kind': kind, 'here': undo['here'], 'id': job.id})
+        wait_for(job.state, retire_waits(job, kind, undo['here']))
     # A finish whose last copy failed kept the apps stopped for itself: nothing else
     # starts them again once it is given up. Docker does not start while the media
     # drive it needs is away.
@@ -3307,8 +3365,20 @@ def without_drive(job, saved, gone):
     if not saved.get('committed'):
         undo_cut_off(job, saved)
         kept = undo.get('staging') if job.action == 'move' and to in gone else None
-        also = f' What was copied so far stays in {kept}: delete it once the drive is back.' if kept else ''
-        words = undone_words(job, f'The power went off during the job. {words} Nothing was changed.{also}')
+        also = f' What was copied so far stays in {kept}' if kept else ''
+        record = read_state(OWNED.format(id=job.id), job.state) or {}
+        put = []
+        if kept and undo.get('placed') and record.get('id') == job.id:
+            # The switch may have moved part of the copy into the kind's folders there already.
+            put = [str(f) for f, names in zip(paths(job.config, job.request['kind'], to), record['placed']) if names]
+            also += f', and part of it may already be in {listed(put, len(put))}' if put else ''
+        also += '. Once the drive is back, look there and delete what NekoServer copied.' if kept else ''
+        promise = (
+            'Your files are still where they were, and the settings were not changed.'
+            if put
+            else 'Nothing was changed.'
+        )
+        words = undone_words(job, f'The power went off during the job. {words} {promise}{also}')
         job.result('undone', words, power_cut=True)
         job.done()
         return None

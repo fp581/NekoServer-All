@@ -172,7 +172,7 @@ class InTheWayTests(Marked):
         (self.root / 'media/photos').mkdir()
         (self.root / 'media/photos/immich-library').symlink_to(self.root / 'elsewhere')
         self.assertEqual(self.run_job('move', kind='photos', to='media'), 1)
-        self.assertIn('is in the way: it is not empty', last_result(self.root)['message'])
+        self.assertIn('is in the way: it is a link to another place', last_result(self.root)['message'])
         self.assertEqual(last_result(self.root)['state'], 'undone')
         self.assertEqual((self.root / 'ssd/photos/immich-library/x.jpg').read_text(), 'one')
 
