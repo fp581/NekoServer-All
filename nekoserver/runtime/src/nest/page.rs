@@ -522,7 +522,14 @@ pub fn pair_requested(place: &Place) -> Result<()> {
     let path = place.private().join("pair-request.txt");
     let text = String::from_utf8(common::bytes(&path, 8192)?).unwrap_or_default();
     let _ = std::fs::remove_file(&path);
-    paired_with(place, &text)
+    paired_with(place, &text)?;
+    // The kit setup was given opens this very slot: it is kept, wherever it came from.
+    let mut kit = read(&place.client_file("kit.json"));
+    if !kit["saved_at"].is_u64() && !kit["kept_elsewhere_at"].is_u64() {
+        kit = json!({"kept_elsewhere_at": super::now(), "how": "used_to_restore"});
+        write(&place.client_file("kit.json"), &kit)?;
+    }
+    Ok(())
 }
 
 /// Pair this server with the nest of `text` (an invite, or a Recovery Kit's line).
