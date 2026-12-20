@@ -718,15 +718,35 @@ fn restore(place: &Place, request: &Value) -> Result<Value> {
     {
         return Err(Error::new("Choose a restore point"));
     }
+    // A restore point the nest's tidy-up removed since the page listed it: said, never
+    // swapped for another one.
+    let listed = read(&place.client_file("snapshots.json"));
+    if let Some(points) = listed["snapshots"].as_array() {
+        if !points
+            .iter()
+            .any(|p| p["id"] == snapshot || p["short_id"] == snapshot)
+        {
+            return Err(Error::new(client::POINT_GONE));
+        }
+    }
     let target = client::restore_target(request["target"].as_str().unwrap_or(""))?;
-    let paths: Vec<String> = request["paths"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    // The whole restore point only when the page says so ("everything"), with no folder
+    // named; otherwise the folders ticked, each a full path. A list that came out empty (a
+    // redraw that lost the ticks, or names that are not full paths) is refused, never read
+    // as "everything": that could be hundreds of GB onto a drive.
+    let named = request["paths"].as_array().cloned().unwrap_or_default();
+    let paths: Vec<String> = named
+        .iter()
         .filter_map(Value::as_str)
         .filter(|p| p.starts_with('/') && p.len() < 4096)
         .map(str::to_string)
         .collect();
+    let everything = request["everything"] == true;
+    if paths.len() != named.len() || paths.is_empty() != everything {
+        return Err(Error::new(
+            "Tick the folders to restore, or Everything, then press Restore again",
+        ));
+    }
     if read(&place.client_file("restore.json"))["state"] == "running" {
         return Err(Error::new("A restore is running already"));
     }
@@ -1182,6 +1202,36 @@ mod tests {
         paired_with(&p, &invite).unwrap();
         forget(&p).unwrap();
         assert!(!p.client().exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The whole restore point is restored only when the page says "everything": no folder
+    /// named (a redraw that ticked every box, or folders the check dropped) is refused, as
+    /// is a restore point the nest no longer has.
+    #[test]
+    fn a_restore_names_its_folders_or_everything_and_a_point_the_nest_has() {
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-restore-asked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let p = place(&root);
+        std::fs::create_dir_all(p.client()).unwrap();
+        let listed = json!({"at": 1, "snapshots": [{"id": "aa11", "short_id": "aa"}]});
+        write(&p.client_file("snapshots.json"), &listed).unwrap();
+        let into = root.join("restored").display().to_string();
+        let asked = |request: Value| restore(&p, &request).map_err(|e| e.to_string());
+        let refused = asked(json!({"snapshot": "aa11", "target": into, "paths": []})).unwrap_err();
+        assert!(refused.contains("Tick the folders"), "{refused}");
+        let refused =
+            asked(json!({"snapshot": "aa11", "target": into, "paths": ["photos"]})).unwrap_err();
+        assert!(refused.contains("Tick the folders"), "{refused}");
+        let refused =
+            asked(json!({"snapshot": "aa11", "target": into, "paths": ["/x"], "everything": true}))
+                .unwrap_err();
+        assert!(refused.contains("Tick the folders"), "{refused}");
+        let refused =
+            asked(json!({"snapshot": "bb22", "target": into, "paths": ["/x"]})).unwrap_err();
+        assert!(refused.contains("no longer at the nest"), "{refused}");
+        assert!(!p.client_file("restore-request.json").exists());
         std::fs::remove_dir_all(&root).unwrap();
     }
 

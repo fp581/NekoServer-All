@@ -41,6 +41,7 @@ Fixes for what an outside review of rc.12 found, and one found in the soak test.
 - A second change asked for on the Drives page while a move runs (from another device, or a page left open) is now told the page is busy, not that a change did not finish and the server needs a restart.
 - When the Drives page cannot read how the last change ended (its result is damaged or too big), it now says so and where that file is, instead of showing nothing.
 - **A restore you marked "did not work" on setup's finishing page now reaches the dashboard.** The dashboard's collector read only the acceptance checklist; it now gives the dashboard each restore test's answer by the finishing page's own rule (the newer answer counts, a failure when the order is not known), and both are tested against one table of cases.
+- **A Family Nest restore brings back the whole restore point only when the page asks for everything.** A request that named no folder (for example after the page redrew the list with every box ticked again) was taken as "everything", which could put hundreds of GB on a drive. It is now refused, and so is a restore point that the nest's tidy-up removed since the page listed it, with words that say so instead of a restore from another point.
 
 ### Found in the soak test
 - The Updates page now uses the settle days you chose for its "installs from" dates, and shows when NekoServer upgrades by itself are switched off: setup now gives the dashboard both settings.

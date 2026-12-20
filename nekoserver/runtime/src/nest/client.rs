@@ -274,6 +274,19 @@ pub const CUT_OFF: &str =
 /// finishes it, never a restore from the page into a new folder.
 pub const FINISH_IN_SETUP: &str = "Run  sudo bash install.sh  on this server to finish setup's restore into the folders' own places (or answer No to it there); backups wait until then.";
 
+/// What a restore from a restore point the nest no longer has says (its tidy-up removed it
+/// after the page listed it).
+pub const POINT_GONE: &str = "That restore point is no longer at the nest: the nest's tidy-up removed it. Look again and choose another restore point";
+
+/// restic's reason for a restore or its listing that failed, said as POINT_GONE when the
+/// restore point is gone.
+fn restore_reason(stderr: &str, invite: &Invite) -> String {
+    match stderr.contains("no matching ID found") {
+        true => POINT_GONE.to_string(),
+        false => restic::reason(stderr, &secrets(invite)),
+    }
+}
+
 /// Why "Back up now" is refused while a restore is at work (see backup_held).
 pub const RESTORE_AT_WORK: &str = "A restore is running. Back up once it has finished.";
 
@@ -1064,7 +1077,7 @@ fn restore_into(
     if done.code != 0 {
         // What restic said about the files themselves, not only its last line ("There
         // were 18 errors" says nothing about what went wrong).
-        let reason = restic::reason(&done.stderr, &secrets(invite));
+        let reason = restore_reason(&done.stderr, invite);
         return Err(Error::new(&match restore_problems(&done.stderr) {
             Some(problems) => format!("{reason}: {problems}"),
             None => reason,
@@ -1473,7 +1486,7 @@ fn room_for(
         }
     })?;
     if done.code != 0 {
-        return Err(Error::new(&restic::reason(&done.stderr, &secrets(invite))));
+        return Err(Error::new(&restore_reason(&done.stderr, invite)));
     }
     let drive = target
         .ancestors()
