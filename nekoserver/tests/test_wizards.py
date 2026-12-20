@@ -1984,7 +1984,7 @@ class RecoveryWizardTests(unittest.TestCase):
                 shown.append,
             )
         said = '\n'.join(shown)
-        self.assertIn('The HDD is not mounted at', said)
+        self.assertIn('Your server cannot open the media drive at', said)
         self.assertIn('that folder would be on the system disk', said)
         self.assertFalse((self.media / 'restored').exists())
         self.assertFalse((self.media / 'restored-here').exists())
@@ -2020,7 +2020,7 @@ class RecoveryWizardTests(unittest.TestCase):
         restored = next((self.media / 'restored').iterdir())
         self.assertFalse((restored / 'files/a.txt').exists())
         self.assertEqual((restored / 'damaged-as-is/files/a.txt').read_bytes(), b'kept s?fe')
-        self.assertIn(f'kept as they are in {restored / "damaged-as-is"}', out)
+        self.assertIn(f'saved the damaged copies as they are in {restored / "damaged-as-is"}', out)
 
     def test_a_copy_accepted_as_lost_is_named_not_asked_about_at_every_restore(self):
         # After "accept that this saved copy is lost", a restore "as of" a backup that
@@ -2265,7 +2265,7 @@ class RecoveryWizardTests(unittest.TestCase):
         hung = recovery_wizard.subprocess.TimeoutExpired(['findmnt'], 30)
         with (
             mock.patch.object(recovery_wizard.subprocess, 'run', side_effect=hung) as run,
-            self.assertRaisesRegex(RuntimeError, 'did not say within 30 seconds whether the USB drive is mounted'),
+            self.assertRaisesRegex(RuntimeError, 'did not say within 30 seconds whether the USB drive is open'),
         ):
             usb.open()
         self.assertEqual(run.call_args.kwargs['timeout'], 30)

@@ -1156,7 +1156,7 @@ class ReadOnlyCheckTests(unittest.TestCase):
 
     def test_a_drive_in_use_is_never_forced_and_bad_damage_is_left_to_you(self):
         self.codes['umount'] = 32
-        with self.assertRaisesRegex(RuntimeError, '(?s)could not be unmounted.*apps stay stopped'):
+        with self.assertRaisesRegex(RuntimeError, '(?s)could not be closed.*apps stay stopped'):
             self.check(['y'])
         self.assertNotIn('e2fsck', [c[0] for c in self.calls])
         self.codes = {'e2fsck': 4}

@@ -246,8 +246,8 @@ class HddAwayTests(Server, unittest.TestCase):
             with self.subTest(choice=number):
                 self.out.clear()
                 self.assertFalse(self.restore(number))
-                self.assertIn(f'The HDD is not mounted at {self.media}', self.said())
-                self.assertIn('so the backups NekoServer keeps on it cannot be seen', self.said())
+                self.assertIn(f'Your server cannot open the media drive at {self.media}', self.said())
+                self.assertIn('NekoServer cannot see the backups it stores on it', self.said())
 
     def test_a_backup_the_usb_drive_may_hold_is_still_looked_for_there(self):
         # Photos, the password list, and the nightly app settings' weekly copy.
@@ -255,7 +255,7 @@ class HddAwayTests(Server, unittest.TestCase):
             with self.subTest(choice=number):
                 self.out.clear()
                 self.assertTrue(self.restore(number))
-                self.assertIn(f'The HDD is not mounted at {self.media}', self.said())
+                self.assertIn(f'Your server cannot open the media drive at {self.media}', self.said())
 
     def test_nextcloud_is_on_the_usb_drive_alone_and_says_nothing_of_the_hdd(self):
         self.assertTrue(self.restore('2'))
@@ -593,14 +593,14 @@ class MissingDriveCheckTests(unittest.TestCase):
     def test_a_drive_that_is_not_mounted_is_named_not_called_fine(self):
         said = self.check_with_mounted({'/srv/nekoserver'})
         self.assertNotIn('Both drives', said)
-        self.assertIn('The media drive (/mnt/nekoserver-media) is not mounted', said)
-        self.assertIn('The application SSD takes new files', said)
+        self.assertIn('The media drive (/mnt/nekoserver-media) is not plugged in, or your server cannot open it', said)
+        self.assertIn('The apps drive takes new files', said)
 
     def test_neither_drive_mounted(self):
         said = self.check_with_mounted(set())
         self.assertNotIn('takes new files', said)
-        self.assertIn('The application SSD (/srv/nekoserver) is not mounted', said)
-        self.assertIn('The media drive (/mnt/nekoserver-media) is not mounted', said)
+        self.assertIn('The apps drive (/srv/nekoserver) is not plugged in, or your server cannot open it', said)
+        self.assertIn('The media drive (/mnt/nekoserver-media) is not plugged in, or your server cannot open it', said)
 
     def test_both_mounted_and_well_is_said_as_before(self):
         said = self.check_with_mounted({'/srv/nekoserver', '/mnt/nekoserver-media'})

@@ -343,7 +343,7 @@ def folder_problem(path, avoid=(), refuse=(), made_later=None):
     for mount in refuse:
         mount = Path(mount)
         if path == mount or mount in path.parents:
-            return f'The HDD is not mounted at {mount}, so that folder would be on the system disk. Pick a folder on another drive.'
+            return f'Your server cannot open the media drive at {mount}, so that folder would be on the system disk. Pick a folder on another drive.'
     for tree in avoid:
         tree = Path(tree)
         if path == tree or tree in path.parents or path in tree.parents:
@@ -654,8 +654,8 @@ class Checked:
             )
             if self.damaged and destination is not None:
                 text += (
-                    f' The damaged copies are kept as they are in {Path(destination) / DAMAGED_AS_IS} (they may '
-                    'still open in part; nothing checked them).'
+                    f' NekoServer saved the damaged copies as they are in {Path(destination) / DAMAGED_AS_IS}. They '
+                    'may still partly open, but nothing checked them.'
                 )
         if (left or self.accepted) and destination is not None and self.write_list():
             text += f' Their names are in {Path(destination) / NOT_RESTORED}.'
@@ -1444,9 +1444,9 @@ def hdd_ready(config):
 
 
 HDD_MISSING = (
-    'The HDD is not mounted at {mount} (or another drive is there), so the usual restore folder '
-    'there would be on the system disk and could fill it up. Connect the HDD (or restart) and '
-    'try again, or type a folder on another drive with enough room.'
+    'Your server cannot open the media drive at {mount}. It may be unplugged, or another drive may be there. '
+    'The usual restore folder there would then be on the system disk and could fill it up. Plug in the media '
+    'drive (or restart) and try again, or type a folder on another drive with enough room.'
 )
 
 
@@ -1564,7 +1564,7 @@ class Usb:
             )
         except subprocess.TimeoutExpired:
             raise RuntimeError(
-                'this PC did not say within 30 seconds whether the USB drive is mounted at ' + str(self.mount) + '. '
+                'this PC did not say within 30 seconds whether the USB drive is open at ' + str(self.mount) + '. '
                 'Check that the drive is plugged in, then try again'
             ) from None
         if listed.returncode != 0:
@@ -1593,8 +1593,8 @@ class Usb:
         self.same_nas_disk(found[2].partition('[')[0])
         if not private_mount_options(found[1], self.fstype):
             raise RuntimeError(
-                'the USB drive is mounted so that other accounts on this computer could read '
-                'it. Unmount it (sudo umount ' + str(self.mount) + ') and try again: it is then mounted privately'
+                'the USB drive is open in a way that lets other accounts on this computer read it. Close it '
+                '(sudo umount ' + str(self.mount) + ') and try again. NekoServer then opens it privately'
             )
         return self.mount
 
@@ -3162,7 +3162,7 @@ def drive_rows(config):
     """(name, folder, its settings) of the SSD and the media drive."""
     storage = config.get('storage', {})
     return [
-        ('the application SSD', Path(config['data_mount']), storage.get('data_ssd', {})),
+        ('the apps drive', Path(config['data_mount']), storage.get('data_ssd', {})),
         ('the media drive', Path(config['media_mount']), storage.get('media_hdd', {})),
     ]
 
@@ -3293,8 +3293,8 @@ def nothing_to_do(rows, action, output):
     away = [(name, folder) for name, folder, _ in rows if not is_mount_point(folder)]
     for name, folder in away:
         output(
-            f'{first_up(name)} ({folder}) is not mounted, so it cannot be checked here. Connect it, '
-            'then run  sudo bash install.sh : it mounts the drives and says if one is not the one chosen.'
+            f'{first_up(name)} ({folder}) is not plugged in, or your server cannot open it, so it cannot be checked '
+            'here. Plug it in, then run  sudo bash install.sh . It opens the drives and says if one is not the one chosen.'
         )
     if not away:
         output(f'Both drives take new files and Linux counted no errors on them: nothing to {action}.')
@@ -3508,7 +3508,7 @@ def unmounted(folder, run):
     if done.returncode:
         users = run(['fuser', '-vm', str(folder)], capture_output=True, text=True, timeout=30, check=False)
         raise RuntimeError(
-            f'{folder} could not be unmounted ({(done.stderr or "").strip()[:200]}); a program still uses it:\n'
+            f'{folder} could not be closed ({(done.stderr or "").strip()[:200]}). A program still uses it:\n'
             + ((users.stderr or '') + (users.stdout or '')).strip()[:1500]
             + '\nClose it (or restart the PC), then choose this again. The apps stay stopped until then.'
         )
@@ -3604,7 +3604,7 @@ def mounted_again(folder, run, writes):
     run(['systemctl', 'start', unit], capture_output=True, text=True, timeout=300, check=True)
     if writes is not None and not writes(folder):
         raise RuntimeError(
-            f'{folder} is mounted again but still does not take writes; check the drive (or the NAS) and its cable'
+            f'{folder} is open again but still does not take writes. Check the drive (or the NAS) and its cable'
         )
 
 
@@ -3758,7 +3758,7 @@ def stop_on_sigterm():
 
 NO_SETTINGS = (
     'No settings of a server set up on this PC were found: there is no my-config.json next to install.sh, and '
-    'no copy of it on the SSD (on a new Linux the SSD is not mounted yet). Without them this menu does not know '
+    'no copy of it on the apps drive (on a new Linux the apps drive is not open yet). Without them this menu does not know '
     'your drives, so it cannot find their backups. Put your saved settings file next to install.sh as '
     'my-config.json, or take setup\'s copy from the SSD as RECOVERY.md says ("Replace the OS and reattach the '
     'existing store", "If you did not save the settings file"), then run  sudo bash install.sh --recover  again.'
@@ -3800,8 +3800,8 @@ def run(prompt=input, output=print, config_path=None):
 # could have changed it.
 RESTORE_TOOL = ROOT / 'neko_restore.py'
 NO_CARD = (
-    'No backup card is plugged in and mounted. Plug one in: on the desktop it opens by itself. '
-    'Without a desktop, mount it read-only (lsblk -f shows its name, sdb1 say):',
+    'No backup card is plugged in and open. Plug one in. On the desktop it opens by itself. '
+    'Without a desktop, open it read-only (lsblk -f shows its name, sdb1 say):',
     '  sudo mkdir -p /mnt/card && sudo mount -o ro /dev/sdb1 /mnt/card',
     'then choose this again.',
 )
@@ -3927,8 +3927,8 @@ DRIVE_ACTIONS = {
 KEPT_ON_HDD = {'photos', 'passwords', 'apps', 'host', 'music', 'monthly'}
 ALSO_ON_USB = {'photos', 'passwords', 'apps'}
 HDD_AWAY = (
-    'The HDD is not mounted at {mount} (or another drive is there), so the backups NekoServer keeps '
-    'on it cannot be seen. Connect it (or restart the PC), then choose this again.'
+    'Your server cannot open the media drive at {mount}. It may be unplugged, or another drive may be there. '
+    'So NekoServer cannot see the backups it stores on it. Plug it in (or restart the PC), then choose this again.'
 )
 
 

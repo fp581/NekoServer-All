@@ -2919,7 +2919,7 @@ class ConnectorRerunTests(unittest.TestCase):
         hint = questions.Q['qbit_password']['hint']
         self.assertNotIn('not kept', hint)
         self.assertIn('Sonarr, Radarr and Lidarr save it', hint)
-        self.assertIn('NekoServer keeps no copy', hint)
+        self.assertIn('NekoServer saves no copy', hint)
 
 
 class JellyfinKeyHeaderTests(unittest.TestCase):
