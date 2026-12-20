@@ -49,11 +49,13 @@ class UpdateWordsTests(unittest.TestCase):
         # A fresh install has no settings yet (None): the welcome must not stop on that.
         import wizard
 
+        # (Each ends with the line on this Linux's support: tests/test_linux_support.py.)
         with mock.patch.object(neko_common, 'server_exists', return_value=False) as exists:
-            self.assertIs(wizard.welcome(None), wizard.WELCOME)
+            self.assertEqual(wizard.welcome(None)[: len(wizard.WELCOME)], wizard.WELCOME)
         exists.assert_called_once_with({})
         with mock.patch.object(neko_common, 'server_exists', return_value=True):
-            self.assertIs(wizard.welcome({'data_mount': '/srv/nekoserver'}), wizard.UPDATE_WELCOME)
+            said = wizard.welcome({'data_mount': '/srv/nekoserver'})
+            self.assertEqual(said[: len(wizard.UPDATE_WELCOME)], wizard.UPDATE_WELCOME)
 
 
 class SourcesSaidTests(unittest.TestCase):

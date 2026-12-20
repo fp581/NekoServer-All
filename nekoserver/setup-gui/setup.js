@@ -1897,6 +1897,7 @@
      except one pressed here that is still on its way. */
   function renderChoose(state) {
     badge('Ready when you are', '');
+    $('linux').textContent = state.linux;
     if (!built) buildChoices(state.extras);
     for (const extra of state.extras) if (!(extra.id in chosen)) switches[extra.id] = extra.on;
     showCards();

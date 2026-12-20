@@ -89,6 +89,14 @@ pub(super) trait Server {
     fn check(&self, project: &Project, service: &str, before: &Value) -> Result<()>;
     /// What the check left behind is taken away.
     fn tidy(&self, service: &str);
+    /// The image ID `part`'s tag names now.
+    fn image(&self, part: &Part) -> Result<String>;
+    /// The maker's newest image downloaded under `part`'s tag.
+    fn pull(&self, part: &Part) -> Result<()>;
+    /// `part`'s tag put on the image `id` (nothing is started).
+    fn tag(&self, part: &Part, id: &str) -> Result<()>;
+    /// The image `id` the daily check downloaded for `part` is still on this PC.
+    fn here(&self, part: &Part, id: &str) -> Result<()>;
     /// The nest started as its tick starts it, which it does not while a part's update is
     /// marked.
     fn start_nest(&self) -> Result<()>;
@@ -174,47 +182,116 @@ pub(super) fn install(server: &dyn Server, part: &Part, old: &str, new: &str) ->
 /// job that holds the backups' lock (the resume service at boot, a check, an update or
 /// monthly night), and the nest's tick starts nothing meanwhile. An update whose way back
 /// failed leaves it too, so the next one tries the way back again.
+/// One record per part, in this folder: one shared by every part was overwritten by the
+/// next part's update (or the daily check's download) and then removed, so a part whose
+/// way back had failed was never put back. The folder goes with its last record, so the
+/// nest's tick reads "a part is changing" from it being there.
 pub(crate) fn changing(data: &Path) -> PathBuf {
+    data.join(crate::updates::FOLDER).join("part-updates")
+}
+fn record(data: &Path, part: &str) -> PathBuf {
+    changing(data).join(format!("{part}.json"))
+}
+/// rc.12's single record, for every part: moved into the folder when it is first read.
+fn single_record(data: &Path) -> PathBuf {
     data.join(crate::updates::FOLDER).join("part-update.json")
 }
+/// Whether a part's update is at work or left part-way (also by rc.12, whose single
+/// record is not moved yet).
+pub(crate) fn any_changing(data: &Path) -> bool {
+    changing(data).exists() || single_record(data).exists()
+}
 fn mark(data: &Path, part: &Part, old: &str) -> Result<()> {
-    common::directory(&data.join(crate::updates::FOLDER), 0o700)?;
-    common::atomic_json(&changing(data), &json!({"part": part.name, "old": old}))
+    common::directory(&changing(data), 0o700)?;
+    common::atomic_json(
+        &record(data, part.name),
+        &json!({"part": part.name, "old": old}),
+    )
 }
-fn unmark(data: &Path) -> Result<()> {
-    match std::fs::remove_file(changing(data)) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-        _ => Ok(()),
+fn unmark(data: &Path, part: &str) -> Result<()> {
+    match std::fs::remove_file(record(data, part)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+        _ => {}
     }
+    // Removed only when empty: another part's record keeps it.
+    let _ = std::fs::remove_dir(changing(data));
+    Ok(())
 }
-/// A part left part-way by a run that was cut off: its previous image tagged and started
-/// again, the backup service's check login it may have left removed, and the nest, which
-/// its tick left alone meanwhile, started. Said, never a reason to stop the check or the
-/// night.
-fn put_back_cut_off(server: &dyn Server, data: &Path) {
-    if !changing(data).exists() {
-        return;
+/// rc.12's single record moved to its part's own (a record already there is newer and
+/// stays). One that names no part or no image is removed, as rc.12 removed it: nothing
+/// can be put back from it.
+fn move_single_record(data: &Path) -> Result<()> {
+    let single = single_record(data);
+    if !single.exists() {
+        return Ok(());
     }
-    let left = common::json(&changing(data), 64_000);
+    let left = common::json(&single, 64_000);
     let part = PARTS.iter().find(|p| left["part"] == p.name);
     let old = left["old"].as_str().filter(|id| image_id(id));
-    let put = match (part, old) {
-        (Some(part), Some(old)) => server.start(part, old, &running(server, part)).map(|()| {
-            server.tidy("rest-server");
-            println!(
-                "{}: an update cut off part-way was put back to the image it ran before",
-                part.what
-            )
-        }),
-        _ => Ok(()),
-    };
-    match put.and_then(|()| unmark(data)) {
-        Ok(()) => {
-            if let Err(e) = server.start_nest() {
-                println!("Family Nest could not be started again yet ({e}); its tick tries again within 10 minutes");
-            }
+    if let (Some(part), Some(old)) = (part, old) {
+        if !record(data, part.name).exists() {
+            mark(data, part, old)?;
         }
-        Err(e) => println!("An update of a part cut off part-way could not be put back yet ({e}); the next check tries again"),
+    }
+    std::fs::remove_file(&single).map_err(Error::from)
+}
+/// The parts with a record, each with the image it ran before (None when its record
+/// cannot be read). A write cut off part-way (common::atomic's `.neko-` file, which only
+/// `mark` makes here) never became a record: the part was not changed yet, and it is
+/// removed, or it would keep the folder, and so the nest's backup service, waiting.
+fn marked(data: &Path) -> Vec<(&'static Part, Option<String>)> {
+    let Ok(entries) = std::fs::read_dir(changing(data)) else {
+        return vec![];
+    };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().starts_with(".neko-") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    PARTS
+        .iter()
+        .filter(|p| record(data, p.name).exists())
+        .map(|p| {
+            let left = common::json(&record(data, p.name), 64_000);
+            let old = left["old"].as_str().filter(|id| image_id(id));
+            (p, old.map(str::to_string))
+        })
+        .collect()
+}
+/// Each part left part-way by a run that was cut off (or by an update whose way back
+/// failed): its previous image tagged and started again, the backup service's check login
+/// it may have left removed, and, once no part is left, the nest, which its tick left
+/// alone meanwhile, started. Said, never a reason to stop the check or the night.
+fn put_back_cut_off(server: &dyn Server, data: &Path) {
+    if let Err(e) = move_single_record(data) {
+        println!("An update of a part cut off part-way could not be read yet ({e}); the next check tries again");
+    }
+    let left = marked(data);
+    if left.is_empty() {
+        return;
+    }
+    let mut all_back = true;
+    for (part, old) in left {
+        let put = match old {
+            Some(old) => server.start(part, &old, &running(server, part)).map(|()| {
+                server.tidy("rest-server");
+                println!(
+                    "{}: an update cut off part-way was put back to the image it ran before",
+                    part.what
+                )
+            }),
+            // A record that names no image: nothing can be put back from it.
+            None => Ok(()),
+        };
+        if let Err(e) = put.and_then(|()| unmark(data, part.name)) {
+            all_back = false;
+            println!("{}: an update cut off part-way could not be put back yet ({e}); the next check tries again", part.what);
+        }
+    }
+    if all_back {
+        if let Err(e) = server.start_nest() {
+            println!("Family Nest could not be started again yet ({e}); its tick tries again within 10 minutes");
+        }
     }
 }
 
@@ -234,21 +311,28 @@ fn id_of(image: &str) -> Result<String> {
 }
 /// The image `part`'s tag names now, and the one the maker's tag names (downloaded). The
 /// tag is put back on the first at once, so nothing starts the new one before its night.
-fn download(data: &Path, part: &Part) -> Result<(String, String)> {
-    let old = id_of(part.image)?;
+fn download(server: &dyn Server, data: &Path, part: &Part) -> Result<(String, String)> {
+    // A way back still to be made (the put-back before this failed) keeps its record:
+    // a download would write over it and then remove it.
+    if record(data, part.name).exists() {
+        return Err(Error::new(
+            "its earlier update must first be put back to the version it ran before, which each check tries again",
+        ));
+    }
+    let old = server.image(part)?;
     mark(data, part, &old)?;
     if let Err(e) = super::retry_transient(super::PULL_WAITS, super::sleep_seconds, || {
-        docker(&["pull", part.image])
+        server.pull(part)
     }) {
         // A download that failed moved nothing.
-        unmark(data)?;
+        unmark(data, part.name)?;
         return Err(e);
     }
-    let new = id_of(part.image)?;
+    let new = server.image(part)?;
     if new != old {
-        docker(&["tag", &old, part.image])?;
+        server.tag(part, &old)?;
     }
-    unmark(data)?;
+    unmark(data, part.name)?;
     Ok((old, new))
 }
 /// The size of the images the parts named run now (the room a download needs).
@@ -278,8 +362,8 @@ pub(super) fn look(
     settle: u64,
     said: &mut Vec<String>,
 ) -> Result<Vec<String>> {
-    put_back(cfg, data);
     let server = Docker { cfg, data };
+    put_back_cut_off(&server, data);
     let mut here = vec![];
     for part in &PARTS {
         if running(&server, part).is_empty() {
@@ -292,7 +376,7 @@ pub(super) fn look(
             said.push(format!("{}: {why}", part.name));
             continue;
         }
-        let (old, new) = match download(data, part) {
+        let (old, new) = match download(&server, data, part) {
             Ok(found) => found,
             Err(e) => {
                 println!(
@@ -321,15 +405,27 @@ pub(super) fn look(
 
 /// The update night of the parts: each one with a version due (settled, or chosen on the
 /// dashboard) is installed by `install`, after the apps (and after `resume` put back what
-/// a cut-off run left).
+/// a cut-off run left). Returns how many of the failures it added were updates undone (the
+/// night's verdict is made from them once every update has ended).
 pub(super) fn update(
     cfg: &Value,
     data: &Path,
-    undone: &std::cell::Cell<bool>,
     done: &mut Vec<String>,
     failed: &mut Vec<String>,
-) -> Result<()> {
-    let server = Docker { cfg, data };
+) -> Result<usize> {
+    let night = || super::night(cfg);
+    update_on(&Docker { cfg, data }, cfg, data, &night, done, failed)
+}
+/// `update` on `server`, while `night` says the night lasts.
+fn update_on(
+    server: &dyn Server,
+    cfg: &Value,
+    data: &Path,
+    night: &dyn Fn() -> bool,
+    done: &mut Vec<String>,
+    failed: &mut Vec<String>,
+) -> Result<usize> {
+    let mut undone = 0;
     let (pending, approved) = (
         crate::updates::pending(data),
         crate::updates::approved(data),
@@ -344,10 +440,18 @@ pub(super) fn update(
         };
         let sig = found["sig"].as_str().unwrap_or("");
         let name = format!("{} {}", part.what, found["version"].as_str().unwrap_or(""));
-        if !super::night(cfg) {
+        if !night() {
             failed.push(format!(
                 "{}: the night ended first; it is updated on the next update night",
                 part.what
+            ));
+            continue;
+        }
+        // Its earlier update's way back failed again just now (resume tried it): its
+        // record must stay until that is done, and the next check tries it again.
+        if record(data, part.name).exists() {
+            failed.push(format!(
+                "{name}: its earlier update could not be put back to the image it ran before yet; the next update check tries again, and this update waits until then"
             ));
             continue;
         }
@@ -356,10 +460,9 @@ pub(super) fn update(
             64_000,
         );
         let new = saved["images"][part.name].as_str().unwrap_or("");
-        let old = match super::images_here(&model(part, new)).and_then(|()| id_of(part.image)) {
+        let old = match server.here(part, new).and_then(|()| server.image(part)) {
             Ok(old) => old,
             Err(e) => {
-                undone.set(false);
                 failed.push(format!("{name}: {e}"));
                 continue;
             }
@@ -369,9 +472,10 @@ pub(super) fn update(
             super::why_installed(false, &found)
         );
         mark(data, part, &old)?;
-        let outcome = install(&server, part, &old, new);
+        let outcome = install(server, part, &old, new);
+        // A part left broken keeps its own record: the next check puts it back.
         if !matches!(outcome, Outcome::Broken(..)) {
-            unmark(data)?;
+            unmark(data, part.name)?;
         }
         match outcome {
             Outcome::Kept => {
@@ -382,20 +486,18 @@ pub(super) fn update(
                 done.push(name);
             }
             Outcome::NotTried(why) => {
-                undone.set(false);
                 failed.push(format!(
                     "{name}: {why}; nothing was changed, and the update is tried again next week"
                 ));
             }
             Outcome::Undone(why) => {
                 crate::updates::unchoose(data, part.name, sig)?;
-                undone.set(failed.is_empty() || undone.get());
+                undone += 1;
                 failed.push(format!(
                     "{name}: {why}; undone, it runs its previous image again"
                 ));
             }
             Outcome::Broken(why, then) => {
-                undone.set(false);
                 failed.push(format!("{name}: {why}; then its previous image failed its check too ({then}); the next update check puts it back again"));
             }
         }
@@ -404,7 +506,7 @@ pub(super) fn update(
     for failure in &failed[said..] {
         println!("Update: {failure}");
     }
-    Ok(())
+    Ok(undone)
 }
 
 /* ---------- the checks ---------- */
@@ -455,7 +557,7 @@ impl Server for Docker<'_> {
             && compose(&file, project.name, &["ps", "-q"]).is_ok_and(|ids| !ids.trim().is_empty())
     }
     fn start(&self, part: &Part, id: &str, projects: &[&Project]) -> Result<()> {
-        docker(&["tag", id, part.image])?;
+        self.tag(part, id)?;
         for project in projects {
             // Docker's own words are long: they go to the log, and the reason stays short
             // enough for the report to hold every part's.
@@ -510,6 +612,18 @@ impl Server for Docker<'_> {
                 println!("Family Nest's backup service: the update check's own login could not be removed ({e}); the next update removes it");
             }
         }
+    }
+    fn image(&self, part: &Part) -> Result<String> {
+        id_of(part.image)
+    }
+    fn pull(&self, part: &Part) -> Result<()> {
+        docker(&["pull", part.image]).map(drop)
+    }
+    fn tag(&self, part: &Part, id: &str) -> Result<()> {
+        docker(&["tag", id, part.image]).map(drop)
+    }
+    fn here(&self, part: &Part, id: &str) -> Result<()> {
+        super::images_here(&model(part, id))
     }
     fn start_nest(&self) -> Result<()> {
         let settings = nest_settings();
@@ -664,45 +778,65 @@ mod tests {
     /// with the real verdicts.
     struct Fake {
         running: Vec<&'static str>,
-        image: RefCell<String>,
+        /// The image each part runs ("old" until it is started from another).
+        images: RefCell<std::collections::BTreeMap<String, String>>,
         reading: fn(&str, &str) -> Value,
         log: RefCell<Vec<String>>,
-        start_fails_with: Option<&'static str>,
+        start_fails_with: Vec<String>,
+        pull_fails: bool,
+        /// Downloaded images that are not on this PC any more.
+        gone: Vec<&'static str>,
+        /// Every service reads the image Tailscale runs.
+        as_tailscale: bool,
     }
     impl Fake {
         fn new(running: &[&'static str], reading: fn(&str, &str) -> Value) -> Fake {
             Fake {
                 running: running.to_vec(),
-                image: RefCell::new("old".into()),
+                images: RefCell::default(),
                 reading,
                 log: RefCell::new(vec![]),
-                start_fails_with: None,
+                start_fails_with: vec![],
+                pull_fails: false,
+                gone: vec![],
+                as_tailscale: false,
             }
         }
         fn log(&self) -> Vec<String> {
             self.log.borrow().clone()
+        }
+        fn now(&self, part: &str) -> String {
+            let part = if self.as_tailscale { "tailscale" } else { part };
+            self.images
+                .borrow()
+                .get(part)
+                .cloned()
+                .unwrap_or("old".into())
+        }
+        fn set(&self, part: &str, image: &str) {
+            self.images.borrow_mut().insert(part.into(), image.into());
         }
     }
     impl Server for Fake {
         fn running(&self, project: &Project) -> bool {
             self.running.contains(&project.name)
         }
-        fn start(&self, _: &Part, id: &str, projects: &[&Project]) -> Result<()> {
+        fn start(&self, part: &Part, id: &str, projects: &[&Project]) -> Result<()> {
             let names: Vec<&str> = projects.iter().map(|p| p.name).collect();
             self.log
                 .borrow_mut()
                 .push(format!("start {id} {}", names.join(" ")));
-            if self.start_fails_with == Some(id) {
+            if self.start_fails_with.iter().any(|f| f == id) {
                 return Err(Error::new("Docker refused"));
             }
-            *self.image.borrow_mut() = id.to_string();
+            self.set(part.name, id);
             Ok(())
         }
         fn before(&self, _: &Project, service: &str) -> Result<Value> {
-            Ok((self.reading)(service, &self.image.borrow()))
+            Ok((self.reading)(service, &self.now(service)))
         }
         fn check(&self, project: &Project, service: &str, before: &Value) -> Result<()> {
-            let now = (self.reading)(service, &self.image.borrow());
+            let now = (self.reading)(service, &self.now(service));
             let verdict = match service {
                 "tailscale" => same_machine(before, &now),
                 "rest-server" => backup_service_verdict(
@@ -726,6 +860,54 @@ mod tests {
             self.log.borrow_mut().push("start the nest".into());
             Ok(())
         }
+        fn image(&self, part: &Part) -> Result<String> {
+            Ok(self.now(part.name))
+        }
+        fn pull(&self, part: &Part) -> Result<()> {
+            self.log.borrow_mut().push(format!("pull {}", part.name));
+            match self.pull_fails {
+                true => Err(Error::new("no such image")),
+                false => Ok(()),
+            }
+        }
+        fn tag(&self, _: &Part, id: &str) -> Result<()> {
+            self.log.borrow_mut().push(format!("tag {id}"));
+            Ok(())
+        }
+        fn here(&self, _: &Part, id: &str) -> Result<()> {
+            match self.gone.contains(&id) {
+                true => Err(Error::new(
+                    "the image the daily check downloaded is not on this PC any more",
+                )),
+                false => Ok(()),
+            }
+        }
+    }
+    /// An image ID as Docker gives them.
+    fn id(c: char) -> String {
+        format!("sha256:{}", c.to_string().repeat(64))
+    }
+    fn scratch(name: &str) -> PathBuf {
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-parts-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        data
+    }
+    /// A settled version of each of `parts` waits, with its downloaded image `new`.
+    fn waiting(data: &Path, parts: &[(&str, &str)]) {
+        let mut pending = json!({"format": "neko-pending-updates-v1", "apps": {}});
+        for (i, (name, new)) in parts.iter().enumerate() {
+            let sig = format!("{:016x}", i + 1);
+            pending["apps"][name] = json!([{"sig": sig, "version": "1.1", "first_seen": 0.0}]);
+            let folder = crate::updates::candidate_folder(data, name, &sig);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(
+                folder.join("candidate.json"),
+                json!({"images": {*name: new}}).to_string(),
+            )
+            .unwrap();
+        }
+        crate::updates::save_pending(data, &pending).unwrap();
     }
     fn part(name: &str) -> &'static Part {
         PARTS.iter().find(|p| p.name == name).unwrap()
@@ -780,7 +962,7 @@ mod tests {
             matches!(&outcome, Outcome::Undone(why) if why.contains("no longer the same Tailscale machine")),
             "{outcome:?}"
         );
-        assert_eq!(*fake.image.borrow(), "old");
+        assert_eq!(fake.now("tailscale"), "old");
         assert_eq!(
             fake.log()[..2],
             [
@@ -802,7 +984,7 @@ mod tests {
                 matches!(&outcome, Outcome::Undone(why) if why.contains(said)),
                 "{new}: {outcome:?}"
             );
-            assert_eq!(*fake.image.borrow(), "old");
+            assert_eq!(fake.now("rest-server"), "old");
         }
     }
 
@@ -813,11 +995,13 @@ mod tests {
             install(&fake, part("rest-server"), "old", "new-flags"),
             Outcome::Undone("it runs without --append-only".into())
         );
-        // The nest's backup service fails after Tailscale's update: it is named.
-        let fake = Fake::new(&["nekoserver-nest"], |service, image| match service {
+        // The nest's backup service fails after Tailscale's update (both read Tailscale's
+        // image here): it is named.
+        let mut fake = Fake::new(&["nekoserver-nest"], |service, image| match service {
             "rest-server" => reading(service, image.replace("new", "new-open").as_str()),
             _ => reading(service, image),
         });
+        fake.as_tailscale = true;
         let outcome = install(&fake, part("tailscale"), "old", "new");
         assert!(
             matches!(&outcome, Outcome::Undone(why) if why.starts_with("Family Nest's backup service: it answered 404")),
@@ -846,7 +1030,7 @@ mod tests {
     #[test]
     fn nothing_changes_when_the_check_fails_before_the_update_or_nothing_runs() {
         let fake = Fake::new(&["neko-assistant"], reading);
-        *fake.image.borrow_mut() = "new-mute".into();
+        fake.set("ollama", "new-mute");
         let outcome = install(&fake, part("ollama"), "new-mute", "new");
         assert!(matches!(outcome, Outcome::NotTried(_)), "{outcome:?}");
         assert_eq!(fake.log(), ["tidy ollama"]);
@@ -861,17 +1045,15 @@ mod tests {
     #[test]
     fn a_way_back_that_fails_too_is_broken_not_undone() {
         let mut fake = Fake::new(&["neko-assistant"], reading);
-        fake.start_fails_with = Some("old");
+        fake.start_fails_with = vec!["old".into()];
         let outcome = install(&fake, part("ollama"), "old", "new-mute");
         assert!(matches!(outcome, Outcome::Broken(..)), "{outcome:?}");
     }
 
     #[test]
     fn a_run_cut_off_part_way_is_put_back_to_the_previous_image() {
-        let data =
-            crate::testkit::temp_dir().join(format!("neko-parts-cut-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&data);
-        let old = format!("sha256:{}", "a".repeat(64));
+        let data = scratch("cut");
+        let old = id('a');
         mark(&data, part("tailscale"), &old).unwrap();
         let fake = Fake::new(&["nekoserver-library"], reading);
         put_back_cut_off(&fake, &data);
@@ -884,10 +1066,182 @@ mod tests {
                 "start the nest".into()
             ]
         );
-        assert!(!changing(&data).exists());
+        assert!(!any_changing(&data));
         // Nothing left: nothing is done.
         put_back_cut_off(&fake, &data);
         assert_eq!(fake.log().len(), 3);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// Two parts left part-way (a power cut at boot finds both): each is put back from its
+    /// own record, and the nest is started once, when none is left. One whose way back
+    /// fails keeps its record, and the nest still waits for it.
+    #[test]
+    fn two_parts_left_part_way_are_each_put_back_from_their_own_record() {
+        let data = scratch("two");
+        mark(&data, part("tailscale"), &id('a')).unwrap();
+        mark(&data, part("ollama"), &id('b')).unwrap();
+        let mut fake = Fake::new(&["nekoserver-nest", "neko-assistant"], reading);
+        fake.start_fails_with = vec![id('b')];
+        put_back_cut_off(&fake, &data);
+        assert!(!record(&data, "tailscale").exists());
+        assert!(record(&data, "ollama").exists());
+        assert!(any_changing(&data));
+        assert!(!fake.log().contains(&"start the nest".to_string()));
+        fake.start_fails_with.clear();
+        put_back_cut_off(&fake, &data);
+        assert_eq!(
+            fake.log()[fake.log().len() - 3..],
+            [
+                format!("start {} neko-assistant", id('b')),
+                "tidy rest-server".into(),
+                "start the nest".into()
+            ]
+        );
+        assert!(!any_changing(&data));
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// rc.12 kept one record for every part: it is put back from as before, and moved.
+    #[test]
+    fn rc12s_single_record_is_still_put_back() {
+        let data = scratch("rc12");
+        std::fs::create_dir_all(single_record(&data).parent().unwrap()).unwrap();
+        std::fs::write(
+            single_record(&data),
+            json!({"part": "rest-server", "old": id('c')}).to_string(),
+        )
+        .unwrap();
+        assert!(any_changing(&data));
+        let fake = Fake::new(&["nekoserver-nest"], reading);
+        put_back_cut_off(&fake, &data);
+        assert_eq!(fake.log()[0], format!("start {} nekoserver-nest", id('c')));
+        assert!(!any_changing(&data));
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// The update night with two parts due: the first is left broken (its update failed,
+    /// and so did its previous image), the second is kept. The first's record survives the
+    /// second's update, and the next check puts it back, as the night's report promised.
+    #[test]
+    fn a_part_left_broken_is_put_back_after_the_next_parts_update() {
+        let data = scratch("broken-then-kept");
+        waiting(&data, &[("tailscale", "new-identity"), ("ollama", "new")]);
+        let mut fake = Fake::new(&["nekoserver-nest", "neko-assistant"], reading);
+        fake.set("tailscale", &id('a'));
+        fake.start_fails_with = vec![id('a')];
+        let (mut done, mut failed) = (vec![], vec![]);
+        let cfg = json!({});
+        update_on(&fake, &cfg, &data, &|| true, &mut done, &mut failed).unwrap();
+        assert_eq!(done, ["Ollama (Ask Neko) 1.1"]);
+        assert!(
+            failed[0].contains("the next update check puts it back"),
+            "{failed:?}"
+        );
+        assert!(record(&data, "tailscale").exists());
+        assert!(!record(&data, "ollama").exists());
+        fake.start_fails_with.clear();
+        put_back_cut_off(&fake, &data);
+        assert!(fake
+            .log()
+            .contains(&format!("start {} nekoserver-nest", id('a'))));
+        assert!(!any_changing(&data));
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// How a part's update ends in `the_nights_verdict_does_not_depend_on_the_order`.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Ends {
+        Kept,
+        Undone,
+        NotTried,
+        Unreadable,
+        NightEnded,
+        Broken,
+    }
+    /// Tailscale then Ollama on one update night, each ending every way: the night reads as
+    /// "undone, everything runs as before" only when every failure was an update undone,
+    /// whichever came first.
+    #[test]
+    fn the_nights_verdict_does_not_depend_on_the_order() {
+        use Ends::*;
+        let all = [Kept, Undone, NotTried, Unreadable, NightEnded, Broken];
+        for first in all {
+            for second in all {
+                let data = scratch("verdict");
+                let mut fake = Fake::new(&["nekoserver-library", "neko-assistant"], reading);
+                let mut new = vec![];
+                for ((name, old, failing), ends) in [
+                    ("tailscale", id('a'), "new-identity"),
+                    ("ollama", id('b'), "new-mute"),
+                ]
+                .into_iter()
+                .zip([first, second])
+                {
+                    fake.set(name, &old);
+                    new.push((
+                        name,
+                        match ends {
+                            Undone | Broken => failing,
+                            Unreadable => "gone",
+                            _ => "new",
+                        },
+                    ));
+                    match ends {
+                        Broken => fake.start_fails_with.push(old),
+                        NotTried if name == "tailscale" => {
+                            fake.running.retain(|p| *p != "nekoserver-library")
+                        }
+                        NotTried => fake.set(name, failing),
+                        _ => {}
+                    }
+                }
+                fake.gone.push("gone");
+                waiting(&data, &new);
+                let nights = std::cell::Cell::new(0);
+                let night = || {
+                    nights.set(nights.get() + 1);
+                    [first, second][nights.get() - 1] != NightEnded
+                };
+                let (mut done, mut failed) = (vec![], vec![]);
+                let undone =
+                    update_on(&fake, &json!({}), &data, &night, &mut done, &mut failed).unwrap();
+                let ends = [first, second];
+                let failures: Vec<&Ends> = ends.iter().filter(|e| **e != Kept).collect();
+                assert_eq!(failed.len(), failures.len(), "{ends:?}: {failed:?}");
+                assert_eq!(
+                    super::super::undone_night(&failed, undone),
+                    !failures.is_empty() && failures.iter().all(|e| **e == Undone),
+                    "{ends:?}: {failed:?}"
+                );
+                let _ = std::fs::remove_dir_all(&data);
+            }
+        }
+    }
+
+    /// The daily check after a way back that failed again: its download neither writes over
+    /// the part's record nor removes it (also when the download itself fails).
+    #[test]
+    fn the_daily_check_keeps_a_record_whose_way_back_failed() {
+        let data = scratch("daily");
+        mark(&data, part("ollama"), &id('a')).unwrap();
+        let mut fake = Fake::new(&["neko-assistant"], reading);
+        fake.start_fails_with = vec![id('a')];
+        put_back_cut_off(&fake, &data);
+        for fails in [false, true] {
+            fake.pull_fails = fails;
+            assert!(download(&fake, &data, part("ollama")).is_err());
+            assert_eq!(
+                common::json(&record(&data, "ollama"), 64_000)["old"],
+                id('a')
+            );
+        }
+        assert!(!fake.log().iter().any(|l| l.starts_with("pull")));
+        // Another part is still looked for, and leaves no record behind.
+        fake.pull_fails = true;
+        assert!(download(&fake, &data, part("tailscale")).is_err());
+        assert!(!record(&data, "tailscale").exists());
+        assert!(record(&data, "ollama").exists());
         let _ = std::fs::remove_dir_all(&data);
     }
 

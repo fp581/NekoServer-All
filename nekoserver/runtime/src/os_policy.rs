@@ -212,7 +212,7 @@ pub fn run(a: &Args) -> Result<()> {
 }
 /// The line for a disk that did not answer hdparm within its 20 seconds: like a refusal,
 /// the drive keeps its own settings, and the service does not fail at every start with
-/// only "Command timeout or oversized output".
+/// only "hdparm took longer than 20 seconds".
 fn no_answer(disk: &str) -> String {
     left_to_drive(&format!(
         "it did not answer the standby timer within 20 seconds ({disk}). It keeps its own power settings; if this happens at every start, look at its health on the dashboard"

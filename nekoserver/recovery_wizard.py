@@ -34,6 +34,7 @@ import subprocess
 import sys
 import zlib
 
+import backup_origin
 import guided_setup
 import nfs_exports
 from neko_restore import read_at_most
@@ -2179,7 +2180,13 @@ def restore_passwords(config, prompt, output):
     output('No password list on the HDD, nor on the USB drive (or it is not plugged in).')
 
 
+def list_time(run):
+    """When a password list (a "<time>-<number>" folder) was made, in seconds."""
+    return run_time(Path(run).name.split('-')[0]) / 1e6
+
+
 def restore_password_list(config, runs, prompt, output):
+    runs = backup_origin.marked(config, 'passwords', runs, list_time)
     run = choose('Which password list? The newest is first.', [(p, d) for p, d in runs], prompt, output)
     if run is None:
         return
@@ -2218,6 +2225,7 @@ def restore_password_list(config, runs, prompt, output):
             shutil.rmtree(target)
             output(problem + ' Nothing was restored. Use another monthly snapshot.')
             return
+        backup_origin.restored_from(config, 'passwords', run, list_time(run))
         say(output, *password_list_done(target))
         return
     import backup_secrets
@@ -2226,6 +2234,7 @@ def restore_password_list(config, runs, prompt, output):
     # question reaches the setup window too, not only the terminal.
     with part_way(target, output):
         backup_secrets.asked_restore(run, target, out=output)
+    backup_origin.restored_from(config, 'passwords', run, list_time(run))
     say(output, *password_list_done(target))
 
 
@@ -2271,15 +2280,22 @@ def nights_shown(config, kind, folder, on_usb):
     """(path, label) of the nights to choose from, newest first: the HDD's and, for the
     app settings, the USB drive's copies; of the same night, the HDD's comes first (it
     needs no password). A night Steam was open has no Steam files: said in the list,
-    not found out later."""
+    not found out later. After a drive change (or a new Linux), the nights from before it
+    and those since are said, as a copy of the new, empty apps can be the newest."""
     runs = sorted(
         snapshots(Path(config['media_mount']) / folder) + on_usb,
-        key=lambda r: int(SNAPSHOT.match(r[0].name)[1]),
+        key=lambda r: night_time(r[0]),
         reverse=True,
     )
+    runs = backup_origin.marked(config, kind, runs, lambda run: night_time(run) / 1e6)
     return [
         (p, d + (' (no Steam files: Steam was open)' if kind == 'host' and steam_left_out(p) else '')) for p, d in runs
     ]
+
+
+def night_time(run):
+    """When a nightly backup was made, in microseconds, from its name."""
+    return int(SNAPSHOT.match(Path(run).name)[1])
 
 
 def night_restored(kind, run, target):
@@ -2344,6 +2360,8 @@ def restore_night(config, kind, prompt, output, usb):
         else:
             done = tool(script, 'restore', '--snapshot', str(run), '--destination', str(target), '--preserve-owners')
     if done:
+        # Restored from: the backups of its drive (if another) may go from now on.
+        backup_origin.restored_from(config, kind, run, night_time(run) / 1e6)
         say(output, *night_restored(kind, run, target))
 
 

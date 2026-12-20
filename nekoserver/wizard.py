@@ -19,6 +19,7 @@ import termios
 import download_vpn
 import explanations
 import guided_setup
+import linux_support
 import neko_common
 import setup_gui
 import setup_progress
@@ -152,8 +153,10 @@ UPDATE_WELCOME = [
 
 
 def welcome(config):
-    """The welcome: a first install's, or the short one of a server set up already."""
-    return UPDATE_WELCOME if neko_common.server_exists(config or {}) else WELCOME
+    """The welcome: a first install's, or the short one of a server set up already. Both
+    end with how well this Linux is supported (SUPPORT.md promises setup says it)."""
+    lines = UPDATE_WELCOME if neko_common.server_exists(config or {}) else WELCOME
+    return [*lines, '', linux_support.said()]
 
 
 def sudo_account():

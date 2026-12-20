@@ -65,7 +65,7 @@ class ContainerRightsTests(unittest.TestCase):
             block = service(file, name)
             self.assertEqual(listed(block, 'cap_drop'), ['ALL'], f'{file} {name}')
             self.assertIsNone(listed(block, 'cap_add'), f'{file} {name}')
-            self.assertEqual(listed(block, 'security_opt'), ['no-new-privileges:true'], f'{file} {name}')
+            self.assertEqual(listed(block, 'security_opt'), ['no-new-privileges=true'], f'{file} {name}')
 
     def test_the_linuxserver_images_get_back_only_what_their_start_up_uses(self):
         for name in ('jellyfin', 'sonarr', 'radarr', 'lidarr', 'prowlarr', 'qbittorrent'):
@@ -92,7 +92,7 @@ class NoNewPrivilegesTests(unittest.TestCase):
         services = nextcloud.model(config, 'nextcloud:31-apache')['services']
         self.assertEqual(sorted(services), ['cron', 'database', 'nextcloud', 'redis'])
         for name, settings in services.items():
-            self.assertEqual(settings['security_opt'], ['no-new-privileges:true'], name)
+            self.assertEqual(settings['security_opt'], ['no-new-privileges=true'], name)
 
     def test_immichs_own_file_gets_no_new_privileges_from_an_addition_read_everywhere(self):
         import tempfile
@@ -102,7 +102,7 @@ class NoNewPrivilegesTests(unittest.TestCase):
 
         text = photos.hardening()
         for name in ('immich-server', 'immich-machine-learning', 'redis', 'database'):
-            self.assertIn(f'  {name}:\n    security_opt:\n      - no-new-privileges:true\n', text)
+            self.assertIn(f'  {name}:\n    security_opt:\n      - no-new-privileges=true\n', text)
         self.assertNotIn('cap_add', text)
         with tempfile.TemporaryDirectory() as folder:
             compose = Path(folder) / 'compose.yaml'

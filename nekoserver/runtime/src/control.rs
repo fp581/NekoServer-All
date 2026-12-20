@@ -1255,7 +1255,8 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
         if let Some(refused) = pin_page_refused(&mut gate, request, "App controls need") {
             return refused;
         }
-        if storage::needs_pin(op, request) {
+        // Letting old backups go is consent to delete them: the PIN is typed again.
+        if storage::needs_pin(op, request) || op == OLD_BACKUPS_GO {
             if let Some(refused) = gate.check_pin(request["pin"].as_str().unwrap_or(""), request) {
                 return refused;
             }
@@ -1494,6 +1495,7 @@ fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
         // The Downloads through a VPN card on the Apps page: switch it on or off, or give a
         // new VPN file; set up by a background service (download_vpn.py apply).
         "app_download_vpn" => download_vpn(config, request),
+        OLD_BACKUPS_GO => old_backups_go(config, request),
         // The Add apps page: setup run for one app or extra, by a background service
         // (add_apps.py), so closing the page stops nothing; the page shows its progress.
         "app_add" => start_add(config, request),
@@ -1918,6 +1920,58 @@ fn download_vpn(config: &Path, request: &Value) -> Value {
         None => "The new VPN file is kept. If the VPN is on, it restarts with it; this card shows when it is up.",
     };
     json!({"ok": true, "message": message})
+}
+/// The Backups page's "Old backups may go": the backups from before the drive change
+/// that the page showed (`origins`, each kind's from the reading collect.rs old_backups)
+/// may go by the usual retention from now on. Only those: another kind, or another
+/// origin, the page did not show stays held.
+const OLD_BACKUPS_GO: &str = "app_old_backups_go";
+fn old_backups_go(config: &Path, request: &Value) -> Value {
+    let kinds = common::SHARED["old_backups"]["kinds"].as_array();
+    let origin = |o: &Value| {
+        o.as_str().is_some_and(|o| {
+            o == crate::origin::EARLIER
+                || (o.len() == 32 && o.bytes().all(|c| c.is_ascii_hexdigit()))
+        })
+    };
+    let shown = request["origins"].as_object().filter(|shown| {
+        !shown.is_empty()
+            && shown.iter().all(|(kind, list)| {
+                kinds.is_some_and(|k| k.contains(&json!(kind)))
+                    && list
+                        .as_array()
+                        .is_some_and(|l| !l.is_empty() && l.iter().all(origin))
+            })
+    });
+    let Some(shown) = shown else {
+        return refuse(
+            "E42",
+            "Which old backups? Reload the page and try again. Nothing was changed.",
+        );
+    };
+    let cfg = common::json(config, 64000);
+    let Ok(data) = guarded_ssd(config, &cfg) else {
+        return refuse(
+            "E47",
+            "The apps drive is not connected, so nothing can be changed now. Nothing was changed.",
+        );
+    };
+    for (kind, list) in shown {
+        let origins: Vec<String> = list
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
+        if crate::origin::release(&data, kind, &origins).is_err() {
+            return refuse(
+                "E47",
+                "That could not be kept on the apps drive. Is it connected? Try again.",
+            );
+        }
+    }
+    json!({"ok": true, "message": "The backups from before the drive change may go now. Each backup removes the oldest of them as it makes a new one, keeping the number of backups your settings ask for; until then they stay."})
 }
 /// The channel chosen on the Updates page, kept on the SSD (updates::choose_channel); then
 /// the release check runs at once, so a beta is offered without waiting for the daily one.
@@ -2606,6 +2660,26 @@ pub fn run(a: &Args) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// "Old backups may go" lets go only origins as the page shows them: anything else
+    /// is refused before anything is written.
+    #[test]
+    fn old_backups_may_go_only_for_origins_shown() {
+        let config = Path::new("/nonexistent/settings.json");
+        let good = "a".repeat(32);
+        for origins in [
+            json!({}),
+            json!([good.clone()]),
+            json!({"apps": []}),
+            json!({"apps": ["../x"]}),
+            json!({"apps": [good.clone(), 5]}),
+            json!({"photos": [good.clone()]}),
+            Value::Null,
+        ] {
+            let said = old_backups_go(config, &json!({"origins": origins}));
+            assert_eq!(said["ok"], json!(false), "{said}");
+            assert!(said.to_string().contains("Which old backups?"), "{said}");
+        }
+    }
     #[test]
     fn update_answers_name_the_app_and_say_what_did_not_start() {
         // The app is named as people know it ("Jellyfin", not "jellyfin"), and a check

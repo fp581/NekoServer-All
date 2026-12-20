@@ -511,7 +511,7 @@ def model(config, image):
     }
     # As the other apps: no program in them can gain rights (a setuid one) after it starts.
     for service in services.values():
-        service['security_opt'] = ['no-new-privileges:true']
+        service['security_opt'] = ['no-new-privileges=true']
     return {'services': services}
 
 

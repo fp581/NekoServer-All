@@ -18,9 +18,9 @@
 use crate::{
     backup::{self, Containers},
     common::{self, Error, Result},
-    maintenance, VERSION,
+    maintenance, origin, VERSION,
 };
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{
     fs,
     os::unix::fs::{MetadataExt, PermissionsExt},
@@ -83,7 +83,13 @@ pub(crate) fn run(cfgpath: &Path, data: &Path, media: &Path) -> Result<Option<St
     common::clear_leftovers(&root, true)?;
     let needed = needed(data, &root);
     let drive = backup::backups_drive(&settings);
-    let removed = backup::make_room(&root, needed, &|have| short_of_space(&drive, have, needed))?;
+    // Those from before the apps drive was replaced are never removed (origin.rs).
+    let held = origin::Held::new("nextcloud", origin::apps(data)?, data);
+    let kept = held.snapshots_reported(&root)?;
+    let removed = backup::make_room(&root, needed, &kept, &|have| {
+        short_of_space(&drive, have, needed)
+    })
+    .map_err(|short| held.taking_room(short, &root, &kept))?;
     let env = data.join("compose/nextcloud/.env");
     let dump = |dest: &Path| {
         backup::database_of("nextcloud", &compose, &env, dest, true)?
@@ -98,6 +104,7 @@ pub(crate) fn run(cfgpath: &Path, data: &Path, media: &Path) -> Result<Option<St
         &docker,
         Path::new(backup::NEXTCLOUD.journal()),
         &dump,
+        (&held.stamp(), &kept),
     )
     .map_err(|error| backup::failed_after_room(&root, &removed, error))?;
     println!(
@@ -167,8 +174,10 @@ fn sealed_members(data: &Path) -> Vec<String> {
 }
 
 /// Make one night's backup in `root` (the HDD's folder) from `data` (the SSD), keep the
-/// newest `keep`. `ctl` and `journal` pause Nextcloud; `dump` writes the database copy
+/// newest `keep` and the `held` ones (from before the apps drive was replaced; the new one
+/// records `origin`). `ctl` and `journal` pause Nextcloud; `dump` writes the database copy
 /// into the folder it is given and returns its path.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn make(
     data: &Path,
     root: &Path,
@@ -177,6 +186,7 @@ pub(crate) fn make(
     ctl: &dyn Containers,
     journal: &Path,
     dump: &dyn Fn(&Path) -> Result<PathBuf>,
+    (origin, held): (&Value, &[String]),
 ) -> Result<Made> {
     private_root(root)?;
     let version = backup::nextcloud_version(data).ok_or_else(|| {
@@ -239,13 +249,14 @@ pub(crate) fn make(
         "paths": {"data": PATHS, "media": []},
         "sha256": sums,
         "password_files": password_files,
+        "origin": origin,
     });
     common::atomic_json(&stage.dir.join("manifest.json"), &manifest)?;
     fs::File::open(&stage.dir)?.sync_all()?;
     common::on_drive(root)?;
     common::rename_noreplace(&stage.dir, &root.join(&stage.name))?;
     fs::File::open(root)?.sync_all()?;
-    common::prune_snapshots(root, keep, Some(&stage.name), None)?;
+    common::prune_snapshots(root, keep, Some(&stage.name), held)?;
     Ok(Made {
         name: stage.name.clone(),
         paused_seconds,
@@ -423,6 +434,7 @@ mod tests {
             &ctl,
             &journal,
             &dumper(&ctl),
+            (&serde_json::Value::Null, &[]),
         )
         .unwrap();
         let folder = hdd.join(&made.name);
@@ -497,6 +509,7 @@ mod tests {
             &ctl,
             &root.join("j.json"),
             &dumper(&ctl),
+            (&serde_json::Value::Null, &[]),
         )
         .unwrap();
         let folder = hdd.join(&made.name);
@@ -540,6 +553,7 @@ mod tests {
             &ctl,
             &journal,
             &failing,
+            (&serde_json::Value::Null, &[]),
         )
         .unwrap_err();
         assert_eq!(e.to_string(), "Database dump failed");
@@ -572,6 +586,7 @@ mod tests {
                 &ctl,
                 &root.join("j.json"),
                 &dumper(&ctl),
+                (&serde_json::Value::Null, &[]),
             )
             .unwrap();
             names.push(made.name);
@@ -608,6 +623,7 @@ mod tests {
             &ctl,
             &root.join("j.json"),
             &dumper(&ctl),
+            (&serde_json::Value::Null, &[]),
         )
         .unwrap_err();
         assert!(

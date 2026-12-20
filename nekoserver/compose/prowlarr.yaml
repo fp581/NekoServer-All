@@ -11,7 +11,7 @@ services:
       - "${NEKO_DATA}/appdata/prowlarr:/config"
     restart: unless-stopped
     security_opt:
-      - no-new-privileges:true
+      - no-new-privileges=true
     networks:
       - neko-media
       - byparr
@@ -47,7 +47,7 @@ services:
       start_period: 2m
       retries: 3
     security_opt:
-      - no-new-privileges:true
+      - no-new-privileges=true
     networks:
       - byparr
       - byparr-internet

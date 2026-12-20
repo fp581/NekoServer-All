@@ -25,6 +25,7 @@ from pathlib import Path
 
 import explanations
 import guided_setup
+import linux_support
 import setup_progress
 import setup_stages
 import neko_common
@@ -292,6 +293,8 @@ class Window:
         self.titles = dict(titles)
         self.plan = [name for name in plan if name in self.titles]
         self.version = version
+        # How well this Linux is supported, on the first page as in the terminal's welcome.
+        self.linux = linux_support.said()
         self.token = secrets.token_urlsafe(24)
         # The address (with the token) is in the browser's command line, which any account
         # on this PC can read. So it works once: the first page load gets this session's
@@ -536,6 +539,7 @@ class Window:
         session = self.menu or (STORAGE_AHEAD if ahead else None)
         return {
             'version': self.version,
+            'linux': self.linux,
             'phase': phase,
             'stage': self.stage,
             'extras': self._extras(),

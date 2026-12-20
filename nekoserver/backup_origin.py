@@ -1,0 +1,183 @@
+"""Which apps drive, or which Linux install, a backup was made from (the runtime's
+origin.rs says how it is recorded and why). The recovery menu uses it to mark the backups
+from before a drive was replaced (or Linux installed again), so a person in a disaster
+picks the right one and not a copy of the new, empty apps; and a restore from such a
+backup lets that kind's old backups go (the backups keep them until then)."""
+
+import hashlib
+import json
+from pathlib import Path
+
+from neko_common import SHARED, atomic_json
+
+APPS_RECORD = 'installer/origin.json'  # the apps drive's own id (origin.rs APPS_RECORD)
+EARLIER = 'earlier'  # a backup that records no origin, made before the drive came into being
+MACHINE_ID = '/etc/machine-id'
+BEFORE = {
+    'host': ' - from before Linux was installed again',
+}
+BEFORE_DRIVE = ' - from before the apps drive was replaced'
+SINCE = ' - made since the drive change'
+
+
+def read(path, limit=2_000_000):
+    try:
+        path = Path(path)
+        if path.stat().st_size > limit:
+            return {}
+        found = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def apps_now(config):
+    """(id, since) of the apps drive, or None when no backup job has written it yet."""
+    saved = read(Path(config['data_mount']) / APPS_RECORD, 4096)
+    found = saved.get('id')
+    if saved.get('format') != 'neko-origin-v1' or not isinstance(found, str) or len(found) != 32:
+        return None
+    since = saved.get('since')
+    return found, since if isinstance(since, (int, float)) else 0.0
+
+
+def system_now(machine_id=MACHINE_ID):
+    """(id, None) of this Linux install: its machine id scrambled as the runtime does. When
+    the install came into being is not known here, so a host backup that records no origin
+    is never marked."""
+    try:
+        found = Path(machine_id).read_text().strip()
+    except OSError:
+        return None
+    if len(found) < 16:
+        return None
+    return hashlib.sha256(f'nekoserver backup origin\n{found}'.encode()).hexdigest()[:32], None
+
+
+def now_for(config, kind):
+    return system_now() if kind == 'host' else apps_now(config)
+
+
+def origin_of(recorded, made, now):
+    """A backup's origin: the one it recorded, else by when it was made (seconds); None
+    when that cannot be told."""
+    if isinstance(recorded, str):
+        return recorded
+    current, since = now
+    if since is None:
+        return None
+    return current if made >= since else EARLIER
+
+
+def released(config, kind):
+    path = Path(config['data_mount']) / SHARED['old_backups']['folder'] / f'{kind}.json'
+    return path, {o for o in read(path).get('released') or () if isinstance(o, str)}
+
+
+def marked(config, kind, runs, made):
+    """`runs` ((folder, label) pairs, each with its manifest.json) with the ones from before
+    the drive change marked, and, when there are such, the others marked as made since.
+    `made(folder)` says when one was made (seconds)."""
+    now = now_for(config, kind)
+    if not now:
+        return runs
+    _, let_go = released(config, kind)
+    before = set()
+    for folder, _ in runs:
+        origin = origin_of(read(Path(folder) / 'manifest.json', 128_000_000).get('origin'), made(folder), now)
+        if origin is not None and origin != now[0] and origin not in let_go:
+            before.add(folder)
+    if not before:
+        return runs
+    old = BEFORE.get(kind, BEFORE_DRIVE)
+    return [(folder, label + (old if folder in before else SINCE)) for folder, label in runs]
+
+
+def nights_from_before(config, folder):
+    """How many nightly app backups in `folder` (on the backup drive) are from before the
+    apps drive was replaced: for setup to say they are kept and how to restore them. None
+    are known before the first backup on this drive wrote its id."""
+    root = Path(folder)
+    runs = [(path, '') for path in root.glob('snapshot-*-*') if (path / 'manifest.json').is_file()]
+    shown = marked(config, 'apps', runs, lambda path: int(path.name.split('-')[1]) / 1e6)
+    return sum(label.endswith(BEFORE_DRIVE) for _, label in shown)
+
+
+def restored_from(config, kind, folder, made):
+    """After a restore of `kind` from the backup in `folder` worked: the backups of its
+    origin may go from now on, the way any old backup goes. Nothing when the backup is of
+    this drive's own origin, or its origin cannot be told."""
+    now = now_for(config, kind)
+    if not now:
+        return
+    origin = origin_of(read(Path(folder) / 'manifest.json', 128_000_000).get('origin'), made, now)
+    if origin is None or origin == now[0]:
+        return
+    path, let_go = released(config, kind)
+    if origin in let_go:
+        return
+    atomic_json(path, {'format': 'neko-old-backups-v1', 'released': sorted(let_go | {origin})})
+
+
+def kept(config):
+    """{kind: {origin, ...}} of the backups kept from before a drive change, as the backup
+    jobs last found them (their reports' "old_backups"), but those already let go; with
+    their count and size."""
+    found, count, size = {}, 0, 0
+    reports = Path(config['data_mount']) / 'reports/jobs'
+    for report in sorted(reports.glob('*.json')) if reports.is_dir() else ():
+        for kind, folders in (read(report, 64_000_000).get('old_backups') or {}).items():
+            if kind not in SHARED['old_backups']['kinds'] or not isinstance(folders, dict):
+                continue
+            _, let_go = released(config, kind)
+            for row in folders.values():
+                held = {o for o in (row.get('origins') or ()) if isinstance(o, str)} - let_go
+                if held and isinstance(row.get('count'), int) and row['count'] > 0:
+                    found.setdefault(kind, set()).update(held)
+                    count += row['count']
+                    size += row.get('bytes') if isinstance(row.get('bytes'), int) else 0
+    return found, count, size
+
+
+def let_go(config, found):
+    """The owner said the old backups shown may go: exactly those origins, per kind."""
+    for kind, origins in found.items():
+        path, before = released(config, kind)
+        atomic_json(path, {'format': 'neko-old-backups-v1', 'released': sorted(before | origins)})
+
+
+def main(argv=None, ask=input, out=print):
+    import argparse
+
+    from neko_common import read_settings
+
+    parser = argparse.ArgumentParser(
+        description='Show the backups kept from before the apps drive was replaced (or Linux installed again), '
+        'and, with --release, say they may go: the usual retention then removes them, oldest first.'
+    )
+    parser.add_argument('--config', default='my-config.json', help='the settings setup was run with')
+    parser.add_argument('--release', action='store_true', help='let them go (asks first)')
+    args = parser.parse_args(argv)
+    config = read_settings(args.config)
+    found, count, size = kept(config)
+    if not count:
+        out('No backups from before a drive change are kept: there is nothing to let go.')
+        return 0
+    out(
+        f'{count} backup{"s" if count != 1 else ""} from before the drive change ({size / 1e9:.1f} GB) '
+        f'{"are" if count != 1 else "is"} kept until you restore from them or say they may go.'
+    )
+    if not args.release:
+        out('To let them go: sudo python3 backup_origin.py --config my-config.json --release')
+        return 0
+    out('Once they may go, each backup removes the oldest of them as it makes a new one. Restore first what you need.')
+    if ask('Type yes to let them go: ').strip().lower() != 'yes':
+        out('Nothing was changed.')
+        return 1
+    let_go(config, found)
+    out('They may go now. Each backup keeps the number of backups your settings ask for, from now on.')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

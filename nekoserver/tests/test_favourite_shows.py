@@ -327,6 +327,34 @@ class FavouriteShowsTests(unittest.TestCase):
         kept = json.loads((self.data / favourite_shows.REPORT).read_text())
         self.assertEqual(kept['failed'], 'jellyfin: unavailable or incompatible API response')
 
+    def test_a_run_while_a_job_has_the_apps_stopped_is_skipped_not_failed(self):
+        """A backup or the monthly check holds the jobs' lock and has Jellyfin stopped:
+        skipped quietly, as the streaming sync does, and the last account stays."""
+        import fcntl
+
+        def down(app):
+            raise RuntimeError(f'{app}: unavailable or incompatible API response')
+
+        lock = self.data / 'installer' / 'recovery.lock'
+        lock.parent.mkdir()
+        printed = []
+        with (
+            open(lock, 'a') as held,
+            mock.patch.object(favourite_shows, 'read_settings', return_value=self.config),
+            mock.patch.object(favourite_shows, 'Client', down),
+            mock.patch('builtins.print', printed.append),
+        ):
+            fcntl.flock(held, fcntl.LOCK_EX)
+            self.assertEqual(favourite_shows.main(['run', '--config', 'x.json']), 0)
+        self.assertEqual(
+            printed,
+            [
+                'Favourite shows: skipped while a NekoServer job is at work (jellyfin: unavailable or incompatible '
+                'API response); the next hour looks again'
+            ],
+        )
+        self.assertFalse((self.data / favourite_shows.REPORT).exists())
+
 
 if __name__ == '__main__':
     unittest.main()

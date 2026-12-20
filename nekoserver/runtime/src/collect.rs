@@ -1654,6 +1654,71 @@ fn backups(cfg: &Value, now: f64, ok: bool, away: Option<&str>) -> Value {
         .collect();
     json!(out)
 }
+/// The backups kept from before the apps drive was replaced or Linux installed again
+/// (origin.rs), as the backup jobs last found them (their reports' "old_backups"), but
+/// those the owner has since let go. For the Backups page, its alert, and the "Old
+/// backups may go" button, which sends back each kind's `origins`: exactly those shown.
+fn old_backups(cfg: &Value, ok: bool) -> Value {
+    let data = Path::new(text(&cfg["data_mount"]));
+    let mut kinds = serde_json::Map::new();
+    let (mut count, mut bytes) = (0u64, 0u64);
+    let reports = fs::read_dir(data.join("reports/jobs"))
+        .into_iter()
+        .flatten()
+        .flatten();
+    for report in reports.filter(|_| ok) {
+        let saved = common::json(&report.path(), common::REPORT_LIMIT);
+        for (kind, folders) in saved["old_backups"].as_object().into_iter().flatten() {
+            let released =
+                common::json(&crate::origin::record(data, kind), 1_000_000)["released"].clone();
+            let let_go =
+                |origin: &Value| released.as_array().is_some_and(|all| all.contains(origin));
+            for (folder, row) in folders.as_object().into_iter().flatten() {
+                let held: Vec<&Value> = row["origins"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|o| !let_go(o))
+                    .collect();
+                let n = row["count"].as_u64().unwrap_or(0);
+                if held.is_empty() || n == 0 {
+                    continue;
+                }
+                let size = row["bytes"].as_u64().unwrap_or(0);
+                let entry = kinds.entry(kind.clone()).or_insert_with(
+                    || json!({"count": 0, "bytes": 0, "folders": {}, "origins": []}),
+                );
+                entry["count"] = json!(entry["count"].as_u64().unwrap_or(0) + n);
+                entry["bytes"] = json!(entry["bytes"].as_u64().unwrap_or(0) + size);
+                entry["folders"][folder.as_str()] = json!(n);
+                (count, bytes) = (count + n, bytes + size);
+                let of_kind = entry["origins"].as_array_mut().expect("made a list above");
+                for origin in held {
+                    if !of_kind.contains(origin) {
+                        of_kind.push(origin.clone());
+                    }
+                }
+            }
+        }
+    }
+    if count == 0 {
+        return json!({"count": 0});
+    }
+    let host = kinds.contains_key("host");
+    let apps = kinds.keys().any(|kind| kind != "host");
+    let before = match (apps, host) {
+        (true, true) => "before the apps drive was replaced or Linux was installed again",
+        (false, true) => "before Linux was installed again",
+        _ => "before the apps drive was replaced",
+    };
+    let words = format!(
+        "{} from {before} ({}) {} kept, beside the new ones, until you restore from them or say they may go. They take room on the backup drives; nothing removes them before then.",
+        common::plural(count, "backup", "backups"),
+        crate::usb_app_settings::size_said(u128::from(bytes)),
+        if count == 1 { "is" } else { "are" },
+    );
+    json!({"count": count, "bytes": bytes, "kinds": kinds, "words": words})
+}
 /// The dashboard's row for one job of `jobs_of`.
 fn job_row(
     cfg: &Value,
@@ -3301,6 +3366,7 @@ pub(crate) fn alerts(s: &Value) -> Value {
     update_alerts(&mut out, s);
     media_alerts(&mut out, s);
     vpn_alerts(&mut out, s);
+    old_backup_alerts(&mut out, s);
     streaming_key_alerts(&mut out, s);
     change_alerts(&mut out, s);
     nest_alerts(&mut out, s);
@@ -4056,6 +4122,20 @@ fn media_alerts(out: &mut Alerts, s: &Value) {
 /// qBittorrent runs or waits for its VPN (running, restarting, created): with its whole
 /// project stopped or taken down (a monthly check's snapshot, an update, a switch whose
 /// start Docker refused), the VPN is gone with it, and qBittorrent's own alert says so.
+/// Backups kept from before a drive change (`old_backups`): told once, calmly, with what
+/// ends it, so the room they take is never a surprise.
+fn old_backup_alerts(out: &mut Alerts, s: &Value) {
+    let held = &s["old_backups"];
+    if held["count"].as_u64().unwrap_or(0) == 0 {
+        return;
+    }
+    out.add(
+        "backups:old-kept".into(),
+        "warning",
+        "Your backups from before the drive change are kept".into(),
+        &format!("{} When you no longer need them, press \"Old backups may go\" on the Backups page, or run  sudo python3 backup_origin.py --release  in the NekoServer folder. To restore from them first: sudo bash install.sh --recover; its lists mark them as from before the drive change.", text(&held["words"])),
+    );
+}
 fn vpn_alerts(out: &mut Alerts, s: &Value) {
     let stopped = s["applications"].as_array().into_iter().flatten().any(|a| {
         a["id"] == "qbittorrent"
@@ -4364,7 +4444,7 @@ pub fn run(a: &Args) -> Result<()> {
         .flatten()
         .any(|a| a["state"] == "unknown");
     let silent_since = docker_silent_since(silent, &previous, &cpu, now);
-    let mut result = json!({"format":"neko-dashboard-v1","version":VERSION,"generated_at":now,"metrics":host,"history":history,"storage":disks,"applications":apps,"backups":backups(&cfg,now,ok,away),"media":media(report.as_ref()),"recovery":recovery(&cfg,ok,media_ok),"heartbeat":heartbeat(&cfg,now),"acceptance":acceptance(&ssd_report("reports/acceptance/latest.json",2_000_000),&cfg,now)});
+    let mut result = json!({"format":"neko-dashboard-v1","version":VERSION,"generated_at":now,"metrics":host,"history":history,"storage":disks,"applications":apps,"backups":backups(&cfg,now,ok,away),"old_backups":old_backups(&cfg,ok),"media":media(report.as_ref()),"recovery":recovery(&cfg,ok,media_ok),"heartbeat":heartbeat(&cfg,now),"acceptance":acceptance(&ssd_report("reports/acceptance/latest.json",2_000_000),&cfg,now)});
     result["docker_silent_since"] = json!(silent_since);
     result["notifications"] = notification_status(now);
     result["setup"] = setup_unfinished(&ssd_report("reports/setup-unfinished.json", 200_000));
@@ -5579,6 +5659,54 @@ mod streaming_key_tests {
             (false, String::new())
         );
         assert_eq!(streaming_key(&json!({})), (false, String::new()));
+    }
+}
+#[cfg(test)]
+mod old_backups_tests {
+    use super::*;
+    /// The backups kept from before a drive change, as the jobs reported them, are one
+    /// reading and one alert with their number and size; once let go, neither.
+    #[test]
+    fn backups_kept_from_before_a_drive_change_are_told_until_let_go() {
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-old-backups-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&data);
+        fs::create_dir_all(data.join("reports/jobs")).unwrap();
+        let cfg = json!({"data_mount": data});
+        assert_eq!(old_backups(&cfg, true)["count"], 0);
+        let old = "a".repeat(32);
+        let report = json!({"status": "pass", "old_backups": {
+            "apps": {"/mnt/hdd/backups/media-applications": {"count": 3, "bytes": 3_000_000_000u64, "origins": [old]}},
+            "nextcloud": {"/mnt/hdd/backups/nextcloud-nightly": {"count": 1, "bytes": 1_000_000_000u64, "origins": [old]}}}});
+        fs::write(
+            data.join("reports/jobs/applications.json"),
+            report.to_string(),
+        )
+        .unwrap();
+        let seen = old_backups(&cfg, true);
+        assert_eq!(
+            (seen["count"].as_u64(), seen["bytes"].as_u64()),
+            (Some(4), Some(4_000_000_000))
+        );
+        assert_eq!(seen["kinds"]["apps"]["origins"], json!([old]));
+        assert_eq!(seen["kinds"]["nextcloud"]["count"], 1);
+        let words = text(&seen["words"]);
+        assert!(
+            words
+                .starts_with("4 backups from before the apps drive was replaced (4.0 GB) are kept"),
+            "{words}"
+        );
+        let mut out = Alerts::default();
+        old_backup_alerts(&mut out, &json!({"old_backups": seen}));
+        assert_eq!(out.0.len(), 1);
+        assert!(text(&out.0[0]["detail"]).contains("Old backups may go"));
+        // While the SSD is away nothing is read.
+        assert_eq!(old_backups(&cfg, false)["count"], 0);
+        crate::origin::release(&data, "apps", std::slice::from_ref(&old)).unwrap();
+        assert_eq!(old_backups(&cfg, true)["count"], 1);
+        crate::origin::release(&data, "nextcloud", &[old]).unwrap();
+        assert_eq!(old_backups(&cfg, true)["count"], 0);
+        let _ = fs::remove_dir_all(data);
     }
 }
 #[cfg(test)]

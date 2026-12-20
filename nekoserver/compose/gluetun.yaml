@@ -42,7 +42,7 @@ services:
       - NET_ADMIN
     restart: unless-stopped
     security_opt:
-      - no-new-privileges:true
+      - no-new-privileges=true
     networks:
       neko-media:
         # Sonarr, Radarr and Lidarr reach qBittorrent by its name, as without the VPN.

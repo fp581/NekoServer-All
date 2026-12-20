@@ -2050,6 +2050,7 @@ class KeptCopyTests(unittest.TestCase):
             'runtime/src/main.rs',
             'runtime/src/shared.json',
             'recommended-indexers.json',
+            'linux-support.json',
         ):
             (self.project / name).write_text(name + ' v1\n')
         self.data.mkdir()

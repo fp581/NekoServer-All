@@ -31,6 +31,7 @@ import subprocess
 import tarfile
 import time
 
+import backup_origin
 import guided_setup
 from neko_common import checked_run, cloud_files, compose_up, json_object, safe_path
 
@@ -777,6 +778,8 @@ def restore(ctx, backup, ids, app, run, ask_password=None):
         raise
     shutil.rmtree(stage, ignore_errors=True)
     app.adopt(admin)
+    # Brought back from it: the Nextcloud backups of its drive (if another) may go now.
+    backup_origin.restored_from(ctx.config, 'nextcloud', backup.snapshot, backup.manifest.get('created_at') or 0)
     ctx.log(
         f'Nextcloud: brought back from this server\'s backup of {backup.date}. Sign in with the Nextcloud login '
         'you had before (the list of app passwords has it: sudo bash install.sh --recover, then "The list of app '

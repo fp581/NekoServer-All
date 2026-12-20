@@ -2,7 +2,7 @@ use crate::ledger::{self, Ledger, Recorded, LEDGER};
 use crate::{
     common::{self, Error, Result},
     inventory::{self, Inventory},
-    Args,
+    origin, Args,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -2828,7 +2828,7 @@ fn env_version(env: &Path) -> Option<String> {
 pub(crate) fn describe_dump(dump: &Path, immich_env: &Path) -> Result<()> {
     common::atomic_json(
         &dump_note(dump),
-        &json!({"format":"neko-immich-dump-v1","immich_version":env_version(immich_env),"created_at":common::now(),"sha256":common::digest(dump)?}),
+        &json!({"format":"neko-immich-dump-v1","immich_version":env_version(immich_env),"created_at":common::now(),"sha256":common::digest(dump)?,"origin":origin::job_stamp("immich")}),
     )?;
     fs::set_permissions(
         dump_note(dump),
@@ -2877,7 +2877,7 @@ fn nextcloud_dump(cfg: &Path, data: &Path, media: &Path) -> Result<String> {
     .ok_or_else(|| Error::new("Database dump missing"))?;
     common::atomic_json(
         &dump_note(&created),
-        &json!({"format":"neko-nextcloud-dump-v1","nextcloud_version":nextcloud_version(data),"created_at":common::now(),"sha256":common::digest(&created)?}),
+        &json!({"format":"neko-nextcloud-dump-v1","nextcloud_version":nextcloud_version(data),"created_at":common::now(),"sha256":common::digest(&created)?,"origin":origin::job_stamp("nextcloud")}),
     )?;
     let name = created
         .file_name()
@@ -3124,11 +3124,31 @@ fn snapshot_folders(folder: &Path) -> Vec<(common::AgeKey, PathBuf)> {
 }
 /// The newest `keep` password lists in `folder` kept, the older ones removed. A folder
 /// without its manifest (a copy or a list cut off part-way; the manifest is written last)
-/// is removed first, so it never takes the place of a good one.
+/// is removed first, so it never takes the place of a good one. Lists from before the
+/// apps drive was replaced are kept, and not counted (origin.rs).
 fn keep_newest_lists(folder: &Path, keep: usize) -> Result<()> {
-    let (complete, cut_off): (Vec<_>, Vec<_>) = snapshot_folders(folder)
+    let (mut complete, cut_off): (Vec<_>, Vec<_>) = snapshot_folders(folder)
         .into_iter()
         .partition(|(_, path)| path.join("manifest.json").is_file());
+    if let Some(held) = origin::job("passwords") {
+        let found = complete
+            .iter()
+            .map(|((_, micros, _), path)| {
+                let name = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string();
+                (
+                    name,
+                    common::json(&path.join("manifest.json"), 2_000_000),
+                    *micros as f64 / 1e6,
+                )
+            })
+            .collect();
+        let free = held.sort_out(folder, found);
+        complete.retain(|(_, path)| free.iter().any(|name| path.ends_with(name)));
+    }
     for (_, old) in cut_off
         .iter()
         .chain(complete.iter().take(complete.len().saturating_sub(keep)))
@@ -3274,6 +3294,7 @@ pub fn seal_passwords(a: &Args) -> Result<()> {
     reads_only(&["backups"]);
     guard(&cfgpath, &data, &media)?;
     let _drives = (common::expect_drive(&media)?, common::expect_drive(&data)?);
+    origin::working_for_apps(&data)?;
     let key_dir = Path::new(crate::maintenance::SECRETS_KEY_DIR);
     match seal_passwords_at(&data, &media.join(PASSWORD_LISTS), key_dir, common::now())? {
         Sealed::Made(run) => println!("Password list: a new encrypted list ({run}) is on the HDD; the weekly USB copy takes it"),
@@ -3328,7 +3349,7 @@ fn seal_passwords_at(data: &Path, lists: &Path, key_dir: &Path, now: f64) -> Res
         // recovery menu and backup_secrets.py open it like a snapshot's.
         common::atomic_json(
             &folder.join("manifest.json"),
-            &json!({"format": "neko-maintenance-v1", "kind": "password-list", "created_at": now, "sha256": sums}),
+            &json!({"format": "neko-maintenance-v1", "kind": "password-list", "created_at": now, "sha256": sums, "origin": origin::job_stamp("passwords")}),
         )
     })();
     if let Err(e) = made {
@@ -3592,7 +3613,13 @@ fn execute_keeping<F: FnOnce() -> Result<Outcome>>(
     let result =
         backup_drives_take_writes(cfg, READS_ONLY.get().copied()).and_then(|()| operation());
     row["finished_at"] = json!(common::now());
-    let row = report_that_fits(settled_report(row, &old, &result, keeps));
+    let mut row = settled_report(row, &old, &result, keeps);
+    // The backups from before the drive was replaced that this run kept, for the
+    // dashboard (origin.rs); a run that gave way keeps the report before it whole.
+    if let (Some(held), false) = (origin::taken(), row.is_null()) {
+        row["old_backups"] = held;
+    }
+    let row = report_that_fits(row);
     // The report lives on the SSD: with the SSD gone it cannot be written, and the job's
     // own error still comes first.
     let reported = (|| {
@@ -3921,7 +3948,7 @@ pub fn stage_snapshot(root: &Path) -> Result<Stage> {
 }
 /// Make the copied files durable, check (`check`, normally the drives again), write the
 /// manifest, publish the snapshot under its final name (never over another one), and
-/// keep the newest `keep`.
+/// keep the newest `keep`, with `protected` on top (common::prune_snapshots).
 pub fn publish_snapshot(
     root: &Path,
     stage: &Stage,
@@ -3929,7 +3956,7 @@ pub fn publish_snapshot(
     check: impl FnOnce() -> Result<()>,
     manifest: &Value,
     keep: u64,
-    protected: Option<&str>,
+    protected: &[String],
 ) -> Result<()> {
     for row in files.iter().rev().filter(|r| r["kind"] == "directory") {
         fs::File::open(stage.payload.join(row["path"].as_str().unwrap_or("")))?.sync_all()?;
@@ -3969,11 +3996,19 @@ pub fn keep_count(keep: &Value, earlier: &Value, setting: &str) -> (u64, Option<
 /// Nothing is removed when removing every older snapshot would still not make the room
 /// (a drive filled by something else: the films, say): that would cost all backups but
 /// one for a backup that cannot be made anyway.
+/// The `held` snapshots (from before the drive was replaced, origin.rs) are never removed
+/// and give no room.
 /// Returns the names removed, for the report (`short_history`).
-pub fn make_room(root: &Path, needed: u128, short: &dyn Fn(u128) -> String) -> Result<Vec<String>> {
+pub fn make_room(
+    root: &Path,
+    needed: u128,
+    held: &[String],
+    short: &dyn Fn(u128) -> String,
+) -> Result<Vec<String>> {
     make_room_with(
         root,
         needed,
+        held,
         &|| {
             // Btrfs gives freed space back only once its transaction is written.
             if let Ok(dir) = fs::File::open(root) {
@@ -4005,6 +4040,7 @@ pub(crate) fn tree_bytes(folder: &Path) -> u128 {
 fn make_room_with(
     root: &Path,
     needed: u128,
+    held: &[String],
     free: &dyn Fn() -> Result<u128>,
     size: &dyn Fn(&str) -> u128,
     short: &dyn Fn(u128) -> String,
@@ -4013,8 +4049,13 @@ fn make_room_with(
     if have >= needed {
         return Ok(vec![]);
     }
+    let removable = || -> Result<Vec<(common::AgeKey, String)>> {
+        let mut found = common::complete_snapshots(root)?;
+        found.retain(|(_, name)| !held.contains(name));
+        Ok(found)
+    };
     // Every snapshot but the newest could go: is that enough?
-    let found = common::complete_snapshots(root)?;
+    let found = removable()?;
     let older = &found[..found.len().saturating_sub(1)];
     let gain: u128 = older.iter().map(|(_, name)| size(name)).sum();
     if have.saturating_add(gain) < needed {
@@ -4030,7 +4071,7 @@ fn make_room_with(
     }
     let mut removed = vec![];
     loop {
-        let found = common::complete_snapshots(root)?;
+        let found = removable()?;
         let [(_, oldest), _, ..] = found.as_slice() else {
             // Less came free than the snapshots took (something else is filling the drive).
             return Err(failed_after_room(root, &removed, Error::new(&short(have))));
@@ -4812,6 +4853,18 @@ fn prune_dumps_of(
             dumps.push(name);
         }
     }
+    // Those from before the apps drive was replaced are kept aside too (origin.rs).
+    if let Some(held) = origin::job(app) {
+        let found = dumps
+            .into_iter()
+            .map(|name| {
+                let note = common::json(&dump_note(&folder.join(&name)), 64000);
+                let made = dump_time(&name);
+                (name, note, made)
+            })
+            .collect();
+        dumps = held.sort_out(folder, found);
+    }
     dumps.sort();
     let made = newest.filter(|n| folder.join(n).is_file());
     let removed = retired_dumps(dumps, made, keep as usize, |n| {
@@ -5421,6 +5474,7 @@ pub fn preservation(a: &Args) -> Result<()> {
         let saved = dumped.and_then(|created| {
             let created = created.ok_or_else(|| Error::new("Database dump missing"))?;
             guard(&cfg, &data, &media)?;
+            origin::working_for_apps(&data)?;
             keep_dump(&data, &media, &created, keep)
         });
         both_steps(archived, saved).map(listed_outcome)
@@ -5998,6 +6052,8 @@ fn usb_copy(a: &Args, check: Check, weekly: bool) -> Result<()> {
         if check == Check::Quick {
             monthly_admission(&unit_state, Path::new(*crate::maintenance::JOURNAL))?;
         }
+        // What it copies and keeps on the drive follows the apps drive's origin.
+        origin::working_for_apps(&run.data)?;
         let already = run.usb_ready()?;
         let mut mounted_here = false;
         let result = (|| {
@@ -9141,6 +9197,93 @@ mod tests {
     }
     /// Dumps are not kept by date alone: three damaged newer copies must not push out an
     /// older good one, leaving one good copy of four.
+    /// After a new apps drive, Immich and Nextcloud start with empty databases, whose
+    /// weekly copies are good copies too: on the HDD (keeping 4) and on the USB drive
+    /// (keeping 4, and only 1 when the drive is full) they never push out a copy from
+    /// before the new drive (rc.12 lost every real one after four Sundays). Once the
+    /// owner restored from them or said they may go, they go as usual.
+    #[test]
+    fn database_copies_from_before_a_new_drive_are_never_pushed_out() {
+        for app in ["immich", "nextcloud"] {
+            let root = scratch(&format!("held-dumps-{app}"));
+            let (data, folder) = (root.join("ssd"), root.join("hdd"));
+            fs::create_dir_all(data.join("installer")).unwrap();
+            let dump = |day: u32| {
+                let name = format!("{app}-202601{day:02}T000000Z.sql");
+                let path = folder.join(&name);
+                write(&path, format!("dump {day}").as_bytes());
+                let note = json!({"sha256": common::digest(&path).unwrap(),
+                    "origin": origin::job_stamp(app)});
+                write(&dump_note(&path), note.to_string().as_bytes());
+                name
+            };
+            let old = origin::tests::as_drive(&data, 'a');
+            let good: Vec<String> = (1..=4).map(dump).collect();
+            origin::tests::as_drive(&data, 'b');
+            for day in 5..=20 {
+                let name = dump(day);
+                prune_dumps_of(app, &folder, 4, Some(&name)).unwrap();
+            }
+            prune_dumps_of(app, &folder, 1, Some(&dump(21))).unwrap();
+            let left: Vec<String> = fs::read_dir(&folder)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+                .filter(|name| is_dump(app, name))
+                .collect();
+            assert!(
+                good.iter().all(|name| left.contains(name)),
+                "{app}: {left:?}"
+            );
+            assert_eq!(left.len(), 5, "{app}: {left:?}");
+            let said = origin::taken().unwrap();
+            assert_eq!(
+                said[app][folder.to_string_lossy().as_ref()]["count"],
+                4,
+                "{said}"
+            );
+            origin::release(&data, app, &[old]).unwrap();
+            origin::tests::as_drive(&data, 'b');
+            prune_dumps_of(app, &folder, 1, Some(&dump(22))).unwrap();
+            assert!(good.iter().all(|name| !folder.join(name).exists()));
+            let _ = origin::taken();
+            let _ = fs::remove_dir_all(root);
+        }
+    }
+    /// The password lists from before a new apps drive hold the old apps' logins, which
+    /// a restore of their settings needs: the new drive's lists never push them out, on
+    /// the HDD or the USB drive, until the owner restored them or said they may go.
+    #[test]
+    fn password_lists_from_before_a_new_drive_are_kept() {
+        let root = scratch("held-lists");
+        let (data, lists) = (root.join("ssd"), root.join("lists"));
+        fs::create_dir_all(data.join("installer")).unwrap();
+        let list = |micros: u64| {
+            let run = format!("{micros}-0");
+            let manifest = json!({"format": "neko-maintenance-v1", "kind": "password-list",
+                "origin": origin::job_stamp("passwords")});
+            write(
+                &lists.join(&run).join("manifest.json"),
+                manifest.to_string().as_bytes(),
+            );
+            run
+        };
+        let old = origin::tests::as_drive(&data, 'a');
+        let good = [list(1_700_000_000_000_000), list(1_700_000_001_000_000)];
+        origin::tests::as_drive(&data, 'b');
+        for n in 2..10 {
+            list(1_700_000_000_000_000 + n * 1_000_000);
+            keep_newest_lists(&lists, 3).unwrap();
+        }
+        let left = names_in(&lists);
+        assert!(good.iter().all(|run| left.contains(run)), "{left:?}");
+        assert_eq!(left.len(), 5, "{left:?}");
+        origin::release(&data, "passwords", &[old]).unwrap();
+        origin::tests::as_drive(&data, 'b');
+        keep_newest_lists(&lists, 3).unwrap();
+        assert_eq!(names_in(&lists).len(), 3);
+        let _ = origin::taken();
+        let _ = fs::remove_dir_all(root);
+    }
     #[test]
     fn damaged_or_unchecked_copies_never_push_out_good_ones() {
         let root = scratch("dump-verified");
@@ -9719,10 +9862,10 @@ mod tests {
         let free = || Ok(130 - 40 * count());
         let size = |_: &str| 40;
         let short = |have: u128| format!("short: {have} free");
-        assert!(make_room_with(&root, 10, &free, &size, &short)
+        assert!(make_room_with(&root, 10, &[], &free, &size, &short)
             .unwrap()
             .is_empty());
-        let removed = make_room_with(&root, 50, &free, &size, &short).unwrap();
+        let removed = make_room_with(&root, 50, &[], &free, &size, &short).unwrap();
         assert_eq!(removed, ["snapshot-100-1"]);
         assert_eq!(names(&root), ["snapshot-200-1", "snapshot-300-1"]);
         // Two of the seven snapshots the settings keep are left: the run says so, rather than
@@ -9769,17 +9912,17 @@ mod tests {
         let size = |_: &str| 40;
         let short = |have: u128| format!("short: {have} free");
         // 10 free, 80 more with the two older ones gone: 100 can never be had.
-        let error = make_room_with(&root, 100, &free, &size, &short).unwrap_err();
+        let error = make_room_with(&root, 100, &[], &free, &size, &short).unwrap_err();
         assert_eq!(
             error.to_string(),
             "short: 10 free. No older backup was removed: removing them all (but the newest, which is always kept) would not make that much room. Free up space there"
         );
         assert_eq!(names(&root).len(), 3);
         // 90 can: both older ones go, the newest stays.
-        let removed = make_room_with(&root, 90, &free, &size, &short).unwrap();
+        let removed = make_room_with(&root, 90, &[], &free, &size, &short).unwrap();
         assert_eq!(removed, ["snapshot-100-1", "snapshot-200-1"]);
         // Only the newest is left and the drive is short again: nothing more to remove.
-        let error = make_room_with(&root, 100, &free, &size, &short).unwrap_err();
+        let error = make_room_with(&root, 100, &[], &free, &size, &short).unwrap_err();
         assert!(
             error
                 .to_string()
@@ -9793,7 +9936,7 @@ mod tests {
             finished(&root, name);
         }
         let stuck = || Ok(10u128);
-        let error = make_room_with(&root, 50, &stuck, &size, &short).unwrap_err();
+        let error = make_room_with(&root, 50, &[], &stuck, &size, &short).unwrap_err();
         assert_eq!(
             error.to_string(),
             "short: 10 free. Before it failed, 1 older snapshot was removed to make room on the drive the backups are on, so 2 backups are left: free space there"
@@ -9826,14 +9969,14 @@ mod tests {
             || Err(Error::new("no")),
             &json!({}),
             1,
-            None,
+            &[],
         );
         assert!(failed.is_err());
         drop(stage); // the run ends
         assert!(!half_made.exists());
         // A published one stays.
         let stage = stage_snapshot(&root).unwrap();
-        publish_snapshot(&root, &stage, &[], || Ok(()), &json!({}), 1, None).unwrap();
+        publish_snapshot(&root, &stage, &[], || Ok(()), &json!({}), 1, &[]).unwrap();
         let name = stage.name.clone();
         drop(stage);
         assert!(root.join(&name).join("manifest.json").is_file());
@@ -9857,7 +10000,7 @@ mod tests {
             || Err(Error::new("the drive went away")),
             &json!({}),
             1,
-            None,
+            &[],
         );
         assert!(failed.is_err());
         assert_eq!(
@@ -9872,7 +10015,7 @@ mod tests {
         let stage = stage_snapshot(&root).unwrap();
         assert_eq!(common::complete_snapshots(&root).unwrap().len(), 3);
         // The run that succeeds: only now the older ones go, and the new one is the one kept.
-        publish_snapshot(&root, &stage, &[], || Ok(()), &json!({}), 1, None).unwrap();
+        publish_snapshot(&root, &stage, &[], || Ok(()), &json!({}), 1, &[]).unwrap();
         assert_eq!(names(&root), std::slice::from_ref(&stage.name));
         // With one backup left and a run that fails, that one stays: the count never
         // takes the last usable backup.
@@ -9884,17 +10027,17 @@ mod tests {
             || Err(Error::new("no")),
             &json!({}),
             1,
-            None
+            &[]
         )
         .is_err());
         assert_eq!(common::complete_snapshots(&root).unwrap().len(), 1);
         assert!(root.join(&stage.name).join("manifest.json").is_file());
         // Nor does pruning by itself, with nothing new published, go below what is kept,
         // or ever remove the newest (a count of 1 with the newest named or not).
-        assert!(common::prune_snapshots(&root, 1, None, None)
+        assert!(common::prune_snapshots(&root, 1, None, &[])
             .unwrap()
             .is_empty());
-        assert!(common::prune_snapshots(&root, 1, Some(&stage.name), None)
+        assert!(common::prune_snapshots(&root, 1, Some(&stage.name), &[])
             .unwrap()
             .is_empty());
         let _ = fs::remove_dir_all(root);
@@ -9941,7 +10084,7 @@ mod tests {
             finished(&root, name);
         }
         let (keep, _) = keep_count(&json!(30), &no, "app_backup");
-        assert!(common::prune_snapshots(&root, keep, None, None)
+        assert!(common::prune_snapshots(&root, keep, None, &[])
             .unwrap()
             .is_empty());
         assert_eq!(common::complete_snapshots(&root).unwrap().len(), 3);

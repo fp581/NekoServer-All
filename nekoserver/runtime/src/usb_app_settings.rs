@@ -125,7 +125,7 @@ fn copy_newest_with(
     let mut free = free(&folder)?;
     // The copy before is removed once the new one is checked; when only removing it first
     // makes room, it goes first, and the drive holds no app settings for the copy's time.
-    let before = previous(&folder, &name)?;
+    let before = may_go(&folder, previous(&folder, &name)?);
     let old: u128 = before
         .iter()
         .map(|copy| crate::backup::tree_bytes(copy))
@@ -162,7 +162,7 @@ fn copy_newest_with(
     }
     fs::File::open(&folder)?.sync_all()?;
     // Only now that the new copy is in place and checked: the one before it goes.
-    remove(&previous(&folder, &name)?)?;
+    remove(&may_go(&folder, previous(&folder, &name)?))?;
     println!(
         "USB: app settings of {} (encrypted; the recovery menu's \"App settings, from a nightly backup\" opens them with the backup password)",
         day(&name)
@@ -222,6 +222,32 @@ fn previous(folder: &Path, name: &str) -> Result<Vec<std::path::PathBuf>> {
     }
     Ok(copies)
 }
+/// Of the earlier copies in `folder`, those that may go: never one of app settings from
+/// before the apps drive was replaced (origin.rs). A new drive's first weekly copy holds
+/// fresh, empty apps; the copy before it may be the only good app settings left.
+fn may_go(folder: &Path, copies: Vec<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
+    let Some(held) = crate::origin::job("apps") else {
+        return copies;
+    };
+    let found = copies
+        .iter()
+        .map(|copy| {
+            let name = copy
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
+            let made = micros(&name).unwrap_or(0) as f64 / 1e6;
+            (name, common::json(&copy.join("manifest.json"), 64000), made)
+        })
+        .collect();
+    let free = held.sort_out(folder, found);
+    copies
+        .into_iter()
+        .filter(|copy| free.iter().any(|name| copy.ends_with(name)))
+        .collect()
+}
+
 fn remove(copies: &[std::path::PathBuf]) -> Result<()> {
     for copy in copies {
         fs::remove_dir_all(common::safe(copy)?)?;
@@ -232,7 +258,7 @@ fn remove(copies: &[std::path::PathBuf]) -> Result<()> {
 pub(crate) const NO_KEY: &str = "the app settings were not copied to the USB drive: there is no backup password yet to protect them (they hold the apps' keys); run  sudo bash install.sh  to choose one";
 
 /// A size in plain words.
-fn size_said(bytes: u128) -> String {
+pub(crate) fn size_said(bytes: u128) -> String {
     if bytes < 1_000_000_000 {
         format!("{} MB", bytes.div_ceil(1_000_000))
     } else {
@@ -328,10 +354,12 @@ fn seal(snapshot: &Path, name: &str, into: &Path, key_dir: &Path, scratch: &Path
                 "the app settings' copy on the USB drive did not read back as written (a failing drive or cable?); it was not kept",
             ));
         }
-        let made = common::json(&snapshot.join("manifest.json"), 128_000_000)["created_at"].clone();
+        let nightly = common::json(&snapshot.join("manifest.json"), 128_000_000);
+        // Which apps drive the settings came from travels with them (origin.rs).
         common::atomic_json(
             &into.join("manifest.json"),
-            &json!({"format": FORMAT, "snapshot": name, "created_at": made, "sha256": sums}),
+            &json!({"format": FORMAT, "snapshot": name, "created_at": nightly["created_at"],
+                "sha256": sums, "origin": nightly["origin"]}),
         )?;
         fs::File::open(into)?.sync_all()?;
         Ok(())
@@ -659,6 +687,55 @@ mod tests {
         fs::write(&cert, good).unwrap();
         copy_newest_with(&media, &usb, &keys, &work, &plenty).unwrap();
         assert_eq!(names(&usb.join(FOLDER)), ["snapshot-1700086400000000-2"]);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// After a new apps drive, the weekly copy takes the new drive's fresh, empty app
+    /// settings, but never removes the copy of the settings from before (rc.12 replaced
+    /// it on the first Sunday), not even to make room. Once the owner restored from it or
+    /// said it may go, the copy before goes as usual.
+    #[test]
+    fn the_copy_from_before_a_new_apps_drive_stays() {
+        let root = scratch("new-drive");
+        let (media, usb, work) = (root.join("hdd"), root.join("usb"), root.join("work"));
+        let data = root.join("ssd");
+        fs::create_dir_all(data.join("installer")).unwrap();
+        let keys = keys(&root);
+        let stamped = |name: &str, secret: &str, origin: &str| {
+            let snap = nightly(&media, name, secret);
+            let mut manifest = common::json(&snap.join("manifest.json"), 64000);
+            manifest["origin"] = json!(origin);
+            write(&snap.join("manifest.json"), manifest.to_string().as_bytes());
+        };
+        let good = "snapshot-1700000000000000-1";
+        let old = crate::origin::tests::as_drive(&data, 'a');
+        stamped(good, "the family's settings", &old);
+        copy_newest_with(&media, &usb, &keys, &work, &plenty).unwrap();
+        let new = crate::origin::tests::as_drive(&data, 'b');
+        for (name, _) in [
+            ("snapshot-1700604800000000-2", 0),
+            ("snapshot-1701209600000000-3", 1),
+        ] {
+            stamped(name, "empty", &new);
+            copy_newest_with(&media, &usb, &keys, &work, &plenty).unwrap();
+        }
+        assert_eq!(
+            names(&usb.join(FOLDER)),
+            [good, "snapshot-1701209600000000-3"]
+        );
+        // A full drive: the one from before is not removed for room.
+        stamped("snapshot-1701814400000000-4", "empty", &new);
+        let full = |_: &Path| Ok(0);
+        let said = copy_newest_with(&media, &usb, &keys, &work, &full)
+            .unwrap()
+            .unwrap();
+        assert!(said.contains("did not fit"), "{said}");
+        assert!(copied(&usb.join(FOLDER).join(good), good));
+        crate::origin::release(&data, "apps", &[old]).unwrap();
+        crate::origin::tests::as_drive(&data, 'b');
+        copy_newest_with(&media, &usb, &keys, &work, &plenty).unwrap();
+        assert_eq!(names(&usb.join(FOLDER)), ["snapshot-1701814400000000-4"]);
+        let _ = crate::origin::taken();
         let _ = fs::remove_dir_all(root);
     }
 

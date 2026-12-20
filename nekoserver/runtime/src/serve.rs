@@ -498,6 +498,10 @@ pub fn control_request(op: &str, body: &Value, who: &Who, token: Option<&str>) -
     if op == "app_download_vpn" {
         copy_fields(&mut request, body, &VPN_FIELDS);
     }
+    // "Old backups may go": the old backups' origins the Backups page showed.
+    if op == "app_old_backups_go" {
+        copy_fields(&mut request, body, &["origins"]);
+    }
     if op == "app_add" {
         copy_fields(&mut request, body, &ADD_FIELDS);
     }
@@ -1036,6 +1040,7 @@ const CONTROL_OPS: &[(&str, &str)] = &[
     ("release-channel", "app_release_channel"),
     ("app-streaming-key", "app_streaming_key"),
     ("download-vpn", "app_download_vpn"),
+    ("old-backups-go", "app_old_backups_go"),
     ("app-add", "app_add"),
     ("desktop-close", "desktop_close"),
     ("desktop-force", "desktop_force"),

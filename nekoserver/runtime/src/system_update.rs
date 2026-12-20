@@ -1318,7 +1318,12 @@ mod tests {
             "{said}"
         );
         assert!(said.contains("Could not get lock"), "{said}");
-        let cut = security_listed(Err(Error::new("Command timeout or oversized output")), "");
+        let cut = security_listed(
+            Err(Error::new(
+                "apt-get took longer than 10 minutes, NekoServer's time limit for it, so it was stopped",
+            )),
+            "",
+        );
         assert!(cut.unwrap_err().to_string().contains("could not be listed"));
         assert_eq!(
             security_listed(Ok((0, String::new())), "").unwrap(),
@@ -1895,8 +1900,12 @@ mod tests {
             containers(Ok((0, "jellyfin\nimmich_server\n\n".into()))),
             Ok(words(&["immich_server", "jellyfin"]))
         );
-        let timed_out = containers(Err(Error::new("Command timeout or oversized output")));
-        assert!(timed_out.unwrap_err().contains("timeout"));
+        let timed_out = containers(Err(Error::new(
+            "docker took longer than 30 seconds, NekoServer's time limit for it, so it was stopped",
+        )));
+        assert!(timed_out
+            .unwrap_err()
+            .contains("took longer than 30 seconds"));
         let refused = containers(Ok((1, "Cannot connect to the Docker daemon".into())));
         assert!(refused.clone().unwrap_err().contains("Cannot connect"));
         // Before the update: nothing is installed without the list.
