@@ -59,7 +59,7 @@ class WordsTests(unittest.TestCase):
         )
         page = questions.window('alerts_token')
         self.assertEqual(
-            (page['kind'], page['send'], page['skip'], page['skip_label']), ('secret', 'Save', '', 'It has none')
+            (page['kind'], page['send'], page['skip'], page['skip_label']), ('secret', 'Save token', '', 'It has none')
         )
         page = questions.window('nas_folder', words='your films')
         self.assertEqual(

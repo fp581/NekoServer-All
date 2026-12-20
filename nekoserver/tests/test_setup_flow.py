@@ -1147,7 +1147,7 @@ class SetupWindowTests(unittest.TestCase):
         self.assertEqual(seen['prompt'], 'Does your alerts topic have an access token? Paste it here')
         self.assertEqual(
             (seen['send'], seen['sendHidden'], seen['skipHidden'], seen['skipLabel']),
-            ('Save', False, False, 'It has none'),
+            ('Save token', False, False, 'It has none'),
         )
         seen = self.page([asked('alerts_token', fill={'ask-page-answer': 'pasted-here'})])
         self.assertEqual(seen['posts'][0][1]['text'], 'pasted-here')
