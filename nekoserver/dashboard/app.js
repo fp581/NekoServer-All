@@ -6523,7 +6523,7 @@ async function saveOutput(card) {
       card.target.kind === 'group' ? 'Saved. Every fan in the group follows it now.' : 'Saved. The fan follows it now.'
     );
   } else if (ok) {
-    toast('Saved, but you changed it while saving: press Save again to keep your latest change.');
+    toast('Saved, but you changed it while it was saving. Press Save again to keep your latest change.');
   }
   card.refreshButtons();
 }
@@ -6625,8 +6625,8 @@ function groupDialog(groupId = null) {
       'p',
       '',
       groupId
-        ? 'An output you take out keeps the speed it has now, so it can be set on its own again.'
-        : 'Fans in a group share one setting: one curve or speed for all of them. The group starts with the curve or speed of the first output you choose that has one, and you can change it after.'
+        ? 'An output you take out keeps its current speed, and you can then set it on its own.'
+        : 'Fans in a group share one setting: one curve or speed for all of them. The group starts with the setting of the first output you choose that has one. You can change it afterwards.'
     ),
     label,
     choices,
@@ -6637,7 +6637,7 @@ function groupDialog(groupId = null) {
 }
 async function ungroup(groupId) {
   if (await change('fan-group', { group: groupId, delete: true })) {
-    toast('Group removed. Each fan keeps its speed, and can be set on its own again.');
+    toast('Group removed. Each fan keeps its current speed, and you can set it on its own again.');
   }
 }
 /* Where a card's setting can be copied: every other output not in a group, and every
@@ -6747,7 +6747,7 @@ function renameDialog(kind, id, current, fallback) {
     void load('control');
   });
   openDialog('FANS', kind === 'fan' ? 'Name this fan' : 'Name this output', [
-    el('p', '', 'Leave it empty to use the name the board gives it (' + fallback + ').'),
+    el('p', '', 'Leave it empty to use the motherboard’s own name for it (' + fallback + ').'),
     form,
     said
   ]);
@@ -6896,7 +6896,7 @@ function outputCard(target, c) {
 const OUTPUT_STATES = {
   controlled: ['running', 'NekoServer'],
   auto: ['neutral', 'Motherboard'],
-  stuck: ['warning', 'Not handed back']
+  stuck: ['warning', 'Motherboard won’t take it back']
 };
 /* A group's badge: the most serious of its outputs' states. */
 function groupState(modes) {
@@ -6956,7 +6956,8 @@ function updateGroupCard(card, fans, inventory, names, parts) {
   const notes = [...new Set(outs.map(o => text(object(fans.state?.[o.id]).note)).filter(Boolean))];
   const unknown = outs.some(o => !linkedFans(fans.settings?.[o.id], inventory).length);
   parts.note.textContent =
-    notes.join(' ') || (unknown ? 'Which fans some outputs drive is unknown: use Detect fans.' : '');
+    notes.join(' ') ||
+    (unknown ? 'NekoServer doesn’t know yet which fans some outputs drive. Use Detect fans to find out.' : '');
   const key = outs.map(o => o.id + '=' + text(fans.settings?.[o.id]?.name)).join('|');
   if (parts.members.dataset.key !== key) {
     parts.members.dataset.key = key;
@@ -6989,7 +6990,10 @@ function updateOutputCard(card, fans, inventory, names, parts, saved) {
   parts.badgeNode.textContent = label;
   const linked = linkedFans(saved, inventory);
   parts.now.textContent = 'Now ' + memberLine(out, fans, inventory, names);
-  parts.note.textContent = text(live.note, linked.length ? '' : 'Which fan this drives is unknown: use Detect fans.');
+  parts.note.textContent = text(
+    live.note,
+    linked.length ? '' : 'NekoServer doesn’t know yet which fan this drives. Use Detect fans to find out.'
+  );
 }
 
 /* ---------- detect ---------- */
@@ -6998,12 +7002,12 @@ function startDetect() {
     el(
       'p',
       '',
-      'NekoServer sets every fan to full speed, then slows one output at a time to see which fan follows. It takes about 10 seconds per output and the computer will be loud.'
+      'NekoServer sets every fan to full speed, then slows one output at a time to see which fan follows. It takes about 10 seconds per output, and the computer is loud while it runs.'
     ),
     el(
       'p',
       '',
-      'It stops by itself if anything gets hot, and you can stop it at any time. The motherboard takes over again afterwards.'
+      'It stops by itself if anything gets hot, and you can stop it at any time. Afterwards, the motherboard takes over again.'
     ),
     button(
       'Start detecting',
@@ -7088,7 +7092,7 @@ function renderOutputs(c) {
         ? [...cooling.outputs.values()].map(card => card.root)
         : [
             empty(
-              'No fan outputs found that Linux can control. Many boards need a sensor driver (see Help, “Fans don’t change”).'
+              'NekoServer found no fan outputs that Linux can control. Many motherboards need a sensor driver first (see Help, “Fans don’t change”).'
             )
           ]
     );
@@ -7113,7 +7117,7 @@ function fanRows(c) {
       speed: rpm(f.value),
       on: output
         ? 'On ' + outputName(output, fans.settings?.[output.id])
-        : 'Not linked to an output yet: use Detect fans'
+        : 'Not linked to an output yet. Use Detect fans'
     };
   });
 }
@@ -7309,17 +7313,17 @@ const LIGHT_STATES = {
   none_reported: [
     'unknown',
     'None found',
-    'OpenRGB is running but found no lighting. Memory and motherboard lights may need a restart after setup (see Help, “Lights don’t change”).'
+    'OpenRGB is running but found no lights. Memory and motherboard lights may need the computer to restart once after setup (see Help, “Lights don’t change”).'
   ],
   disabled: [
     'neutral',
     'Switched off',
-    'RGB lighting is switched off in setup ("rgb": false), so NekoServer leaves your lights alone.'
+    'RGB lighting is switched off in setup, so NekoServer leaves your lights alone. (Setting: "rgb": false.)'
   ],
   not_running: [
     'warning',
     'OpenRGB off',
-    'OpenRGB is not running, so lighting can’t be changed. Help shows the command to check it.'
+    'OpenRGB is not running, so you can’t change the lights. Help shows the command to check it.'
   ]
 };
 function renderLights(c) {
@@ -7361,7 +7365,7 @@ function renderCooling() {
     put('fan-detect', []);
     put('fan-outputs', [
       empty(
-        'Fan control is switched off in setup ("fan_control": false), so the motherboard runs every fan. Turn it on there and run setup again to set curves here.'
+        'Fan control is switched off in setup, so the motherboard runs every fan. To set curves here, switch it on in setup and run setup again. (Setting: "fan_control": false.)'
       )
     ]);
     cooling.outputsKey = cooling.fansKey = '';
@@ -7462,7 +7466,7 @@ function renderProcesses() {
   $('process-prev').disabled = state.processPage === 0;
   $('process-next').disabled = state.processPage >= pages - 1;
   $('process-note').textContent =
-    '100% processor = one full core, so busy programs can go above 100%. ' +
+    '100% processor means one full core, so busy programs can go above 100%. ' +
     MENU_HOW +
     ' a program to restart its app or close a desktop app.' +
     (p.truncated ? ' Only the 5000 busiest are listed.' : '');
@@ -7509,10 +7513,10 @@ function restartItem(id) {
     action = actionFor('app:' + id);
   const why = firstOf(
     [
-      [!state.control || state.controlError, 'App controls aren’t reachable right now (the control service)'],
-      [state.control?.apps?.available === false, 'App controls are off on this server: run setup again'],
+      [!state.control || state.controlError, 'NekoServer can’t reach the app controls right now (the control service)'],
+      [state.control?.apps?.available === false, 'App controls are switched off on this server. Run setup again'],
       [action?.state === 'running', 'Restarting now…'],
-      [busy, 'Wait: ' + busy + ' is running. Restarting now could disturb it.']
+      [busy, 'Wait until ' + busy + ' has finished. Restarting now could disturb it.']
     ],
     ''
   );
@@ -7527,7 +7531,7 @@ function appMenu(app) {
   const st = appState(app);
   const restart =
     st === 'not_set_up'
-      ? { label: 'Restart app', detail: 'Not set up yet: run setup again first', disabled: true }
+      ? { label: 'Restart app', detail: 'Not set up yet. Run setup again first', disabled: true }
       : restartItem(app.id);
   return { title: appSpec(app.id, app).name, subtitle: LABELS[st] || 'Status unknown', items: [restart] };
 }
@@ -7550,7 +7554,7 @@ function desktopMenu(r, name) {
       },
       {
         label: inside ? 'Force close ' + label + '…' : 'Force close…',
-        detail: 'Stops ' + what + ' at once: unsaved work is lost',
+        detail: 'Stops ' + what + ' at once. Unsaved work is lost',
         danger: true,
         run: () => confirmForce(r, label)
       }
@@ -7569,24 +7573,24 @@ function processMenu(r) {
         ? [
             {
               label: 'Protected',
-              detail: app + '’s ' + (r.service === 'redis' ? 'cache' : 'database') + ' never stops on its own',
+              detail: 'You can’t stop ' + app + '’s ' + (r.service === 'redis' ? 'cache' : 'database') + ' on its own',
               disabled: true
             }
           ]
         : [];
     return {
       title: name,
-      subtitle: 'Part of ' + app,
+      subtitle: 'Belongs to ' + app,
       items: [...items, { ...restartItem(r.app), label: 'Restart ' + app }]
     };
   }
   return {
     title: name,
-    subtitle: 'Part of the server',
+    subtitle: 'Belongs to the server',
     items: [
       {
         label: 'Protected',
-        detail: 'The system, backups and NekoServer itself aren’t stopped from here',
+        detail: 'You can’t stop the system, backups or NekoServer itself from here',
         disabled: true
       }
     ]
@@ -7673,14 +7677,16 @@ function signedIn() {
   return state.control?.access?.signed_in === true;
 }
 const APP_PIN =
-  'Changes to your apps and to NekoServer (a restart, an update, an upgrade) need your PIN on every device, the server too.';
+  'To change your apps or NekoServer (a restart, an update, an upgrade), you need your PIN on every device, the server too.';
 function withPin(then) {
   if (signedIn()) {
     then();
     return;
   }
   if (state.control?.access?.pin_set === false) {
-    toast('App controls need a PIN. Run setup again in a terminal on the server to choose one.');
+    toast(
+      'App controls need a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server.'
+    );
     return;
   }
   unlockDialog(then, 'APP CONTROLS', APP_PIN);
@@ -7726,9 +7732,9 @@ function confirmRestart(id, name) {
       'Restart ' + name + '?',
       'People using ' +
         name +
-        ' are disconnected for a minute or so.' +
+        ' lose their connection for a minute or so.' +
         (['immich', 'nextcloud'].includes(id) ? ' Its database keeps running.' : '') +
-        ' The dashboard shows when it answers again.',
+        ' This dashboard shows when it is back.',
       'Restart ' + name,
       () => appAction('app-restart', { app: id }, 'Restarting ' + name + '…')
     )
@@ -7740,7 +7746,7 @@ function closeDesktop(r, force) {
     appAction(
       force ? 'desktop-force' : 'desktop-close',
       { pid: r.pid, start: r.start },
-      (force ? 'Force closing ' : 'Stopping ') + label + '…'
+      (force ? 'Force closing ' : 'Closing ') + label + '…'
     )
   );
 }
@@ -7750,10 +7756,10 @@ function confirmClose(r, label) {
   confirmDialog(
     'CLOSE APP',
     'Close ' + label + '?',
-    'It is asked to quit. Some apps save first or ask, but others quit straight away: anything not saved in ' +
+    'NekoServer asks it to quit. Some apps save first or ask you, but others quit straight away. Anything not saved in ' +
       label +
       ' may be lost. If you can, save your work in it on the server first.',
-    'Close',
+    'Close ' + label,
     () => closeDesktop(r, false),
     true
   );
@@ -7762,10 +7768,10 @@ function confirmForce(r, label) {
   confirmDialog(
     'FORCE CLOSE',
     'Force close ' + label + '?',
-    'It stops at once, without the chance to save: anything not saved in ' +
+    'It stops at once, with no chance to save. Anything not saved in ' +
       label +
       ' is lost. Try Close app first if you haven’t.',
-    'Force close',
+    'Force close ' + label,
     () => closeDesktop(r, true),
     true
   );
@@ -9059,7 +9065,7 @@ function installHelp() {
   const box = el('div', 'install'),
     ua = navigator.userAgent;
   if (matchMedia('(display-mode: standalone)').matches || navigator.standalone === true) {
-    box.append(el('p', '', 'You’re using the NekoServer app. ✓'));
+    box.append(el('p', '', 'You’re using the NekoServer app.'));
     return box;
   }
   if (state.installPrompt) {
@@ -9080,7 +9086,9 @@ function installHelp() {
     );
   }
   if (!window.isSecureContext) {
-    box.append(hint('Installing needs the secure Tailscale address (https://…) or this computer’s own address.'));
+    box.append(
+      hint('To install it, open the dashboard at its secure Tailscale address (https://…), or on this computer itself.')
+    );
   }
   return box;
 }
@@ -9107,7 +9115,7 @@ function hardwareCounts() {
 function diagnostics() {
   const s = state.status;
   if (!s) {
-    toast('Wait for the first reading.');
+    toast('Wait for the first reading, then try again.');
     return;
   }
   // A deliberate allowlist: counts and versions, never the whole snapshot.
@@ -9140,7 +9148,7 @@ function diagnostics() {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  toast('Summary downloaded. Read it before sharing.');
+  toast('Summary downloaded. Read it before you share it.');
 }
 
 /* ---------- settings ---------- */
@@ -9399,15 +9407,15 @@ async function keepPreferences(keys) {
 /* Who the choice is remembered for, in a sentence. */
 function themesRemembered() {
   if (!PREFS.asked) {
-    return 'Remembered in this browser.';
+    return 'Your theme is saved in this browser.';
   }
   if (PREFS.kept && PREFS.who === 'this server') {
-    return 'Remembered for the browser on the server itself.';
+    return 'Your theme is saved for the browser on the server itself.';
   }
   if (PREFS.kept && PREFS.who) {
-    return 'Remembered for ' + PREFS.who + ', on every device you open the dashboard on through Tailscale.';
+    return 'Your theme is saved for ' + PREFS.who + ', on every device where you open the dashboard through Tailscale.';
   }
-  return 'Remembered in this browser only: on the home network the dashboard does not know who you are. Open it through Tailscale and your theme follows you to every device.';
+  return 'Your theme is saved in this browser only, because on the home network the dashboard does not know who you are. Open it through Tailscale, and your theme follows you to every device.';
 }
 /* `from`: the control pressed (a picture's id, the checkbox's), which is drawn anew with
  * the page: the keyboard stays on it. */
@@ -9499,7 +9507,7 @@ function renderThemes() {
   // As things are when it is pressed, not when the page was drawn: the theme may have been
   // changed in Settings or with the switch at the top since (the page then put the old one back).
   box.addEventListener('change', () => chooseTheme(look(), box.checked ? 'system' : shownTheme(), box.id));
-  follow.append(box, el('span', '', 'Light or dark as this device is set'));
+  follow.append(box, el('span', '', 'Light or dark, the same as this device'));
   put('themes-list', cards);
   put('themes-more', [follow, hint(themesRemembered()), hint('Text size and the cat’s motion are in Settings (⚙).')]);
 }
@@ -9539,11 +9547,11 @@ async function toggleAlerts() {
   }
   const permission = await Notification.requestPermission().catch(() => 'denied');
   if (permission !== 'granted') {
-    toast('Alerts were not allowed.');
+    toast('The browser did not allow alerts. You can allow them in its site settings.');
     return;
   }
   saveStore('notify', true);
-  toast('Alerts on while this page is open.');
+  toast('Alerts are on while this page is open.');
   preferences();
 }
 function alertsOn() {
@@ -9616,7 +9624,7 @@ function notify() {
     notified.add(issue.id);
     try {
       new Notification('NekoServer · ' + issue.title, {
-        body: 'Open the dashboard for what to do.',
+        body: 'Open the dashboard to see what to do.',
         tag: 'neko-' + issue.id
       });
     } catch {

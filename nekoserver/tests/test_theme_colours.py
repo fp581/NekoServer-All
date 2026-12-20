@@ -133,11 +133,11 @@ class RememberedTests(unittest.TestCase):
             ('themesKept', [amy]), ('themesKept', [same]), ('themesKept', [home]), ('themesKept', [gone])
         )
         self.assertTrue(took)  # chosen on another device since: this browser takes it
-        self.assertIn('Remembered for amy@example.com, on every device', hers)
+        self.assertIn('Your theme is saved for amy@example.com, on every device', hers)
         self.assertFalse(kept)  # what this browser has already
-        self.assertEqual(servers, 'Remembered for the browser on the server itself.')
+        self.assertEqual(servers, 'Your theme is saved for the browser on the server itself.')
         self.assertFalse(none)
-        self.assertIn('Remembered in this browser only: on the home network', browser)
+        self.assertIn('Your theme is saved in this browser only, because on the home network', browser)
         self.assertFalse(unknown)  # a theme this release does not have is left alone
 
     def test_only_the_choice_made_is_sent_and_one_not_sent_is_sent_later(self):
