@@ -320,6 +320,18 @@ class DrivesPageTests(unittest.TestCase):
         source = (ROOT / 'dashboard/app.js').read_text()
         self.assertIn('beside_ok: true', source)
 
+    def test_an_old_copy_is_not_offered_for_deletion_while_the_files_now_are_out_of_reach(self):
+        why = 'Media and backups drive is not connected. Your photos are on it, so the old copy may be the only copy.'
+        said = page(
+            ('oldCopyWhyNot', {'copy': 'a', 'delete_why_not': why}),
+            ('oldCopyWhyNot', {'copy': 'a', 'delete_why_not': None}),
+            ('oldCopyWhyNot', {'copy': 'a'}),
+            ('oldCopyWhyNot', None),
+        )
+        self.assertEqual(said, [why, None, None, None])
+        source = (ROOT / 'dashboard/app.js').read_text()
+        self.assertIn('gone.disabled = busy || !!whyNot;', source)
+
     def test_a_change_that_could_not_be_finished_offers_try_again_and_give_it_up(self):
         said = page(
             ('stuckActions', {'working': False, 'unfinished': True, 'result': {'state': 'failed'}}),

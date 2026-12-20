@@ -10403,9 +10403,16 @@ function deleteOld(k, copy) {
       drivesSent('data-delete-old', { kind: k.kind, copy: copy.copy, confirm, pin }, 'Deleting the old copy…')
   );
 }
+/* Why the old copy may not be deleted now (the drive with the files now is away, or they
+ * cannot be read: the old copy may be the only one within reach), from the last look; the
+ * job refuses it too (storage_jobs.py delete_problem). null when it may. */
+function oldCopyWhyNot(copy) {
+  return text(object(copy).delete_why_not) || null;
+}
 function oldCopyRow(k, busy, signed) {
   const copy = object(k.old_copy),
-    row = el('div', 'drive-old');
+    row = el('div', 'drive-old'),
+    whyNot = oldCopyWhyNot(copy);
   row.append(
     el(
       'p',
@@ -10417,9 +10424,13 @@ function oldCopyRow(k, busy, signed) {
     const actions = el('div', 'update-actions');
     const back = button('Move back', () => moveBack(k, copy)),
       gone = button('Delete the old copy', () => deleteOld(k, copy), 'button small danger');
-    back.disabled = gone.disabled = busy;
+    back.disabled = busy;
+    gone.disabled = busy || !!whyNot;
     actions.append(back, gone);
     row.append(actions);
+    if (whyNot) {
+      row.append(hint(whyNot));
+    }
   }
   return row;
 }

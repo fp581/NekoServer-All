@@ -74,6 +74,7 @@ const CALLS = new Set([
   'moveWords',
   'kindPlace',
   'besideTick',
+  'oldCopyWhyNot',
   'stuckActions',
   'stuckNeeds',
   'stuckWords',

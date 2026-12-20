@@ -7,6 +7,7 @@ or given up, never holding up every other job."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -18,8 +19,10 @@ import migrate  # noqa: E402
 import neko_common  # noqa: E402
 import storage_jobs  # noqa: E402
 from tests.test_storage_jobs import ID, Jobs, copy, last_result, saved_journal  # noqa: E402
+from tests.test_storage_refusals import world  # noqa: E402
 
 OLD = 'f' * 16
+LOOK = storage_jobs.look  # the real one: the jobs' tests stand another in for it
 
 
 def listing(folder):
@@ -153,6 +156,45 @@ class BeforeTheStartTests(Jobs):
         self.unplug('ssd')
         self.assertEqual(self.run_job('delete_old', kind='photos', copy=ID, confirm='Delete Photos'), 1)
         self.assertIn('not connected', last_result(self.root)['message'])
+        self.assertTrue((self.root / f'ssd/nekoserver-old-photos-{ID}').exists())
+
+    def look_at_old_copies(self):
+        return LOOK(self.config, world=world(), measure=lambda _: 0, arrays=[])['old_copies']
+
+    def test_an_old_copy_is_not_deleted_while_the_drive_with_the_files_now_is_away(self):
+        # The old copy may then be the only copy within reach: the drive may never come back.
+        self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})
+        self.run_job('move', kind='photos', to='media')
+        self.config = self.saved()
+        self.unplug('media')
+        self.assertEqual(self.run_job('delete_old', kind='photos', copy=ID, confirm='Delete Photos'), 1)
+        result = last_result(self.root)
+        self.assertEqual(result['state'], 'failed')
+        self.assertIn('Media and backups drive is not connected', result['message'])
+        self.assertIn('only copy of them you can reach', result['message'])
+        self.assertIn('Nothing was deleted.', result['message'])
+        self.assertIn('Plug Media and backups drive in', result['advice'])
+        self.assertTrue((self.root / f'ssd/nekoserver-old-photos-{ID}/photos/immich-library/x.jpg').exists())
+        # The page is told before anyone presses the button.
+        self.assertIn('only copy of them you can reach', self.look_at_old_copies()[0]['delete_why_not'])
+        self.plug_in('media')
+        self.assertIsNone(self.look_at_old_copies()[0]['delete_why_not'])
+
+    def test_an_old_copy_is_not_deleted_while_the_files_now_cannot_be_read(self):
+        self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})
+        self.run_job('move', kind='photos', to='media')
+        self.config = self.saved()
+        real = os.listdir
+
+        def unreadable(path='.'):
+            if Path(path) == self.root / 'media/photos/immich-library':
+                raise OSError(5, 'Input/output error')
+            return real(path)
+
+        with mock.patch.object(storage_jobs.os, 'listdir', unreadable):
+            self.assertEqual(self.run_job('delete_old', kind='photos', copy=ID, confirm='Delete Photos'), 1)
+        self.assertIn('cannot be read now', last_result(self.root)['message'])
+        self.assertIn('Check that drive', last_result(self.root)['advice'])
         self.assertTrue((self.root / f'ssd/nekoserver-old-photos-{ID}').exists())
 
 

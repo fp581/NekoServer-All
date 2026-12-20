@@ -846,6 +846,28 @@ def old_copies(config, measure=du):
     return found
 
 
+def delete_problem(config, kind):
+    """Why an old copy of `kind` must not be deleted now, or None: the drive with the files
+    of that kind now is away, or their folders there cannot be read. The old copy may then
+    be the only copy within reach (that drive may never come back), so it is kept."""
+    here = place_of(config, kind)
+    them = f'the only copy of {verb(kind, "them")} you can reach'
+    gone = away(config, here)
+    if gone:
+        return f'{gone} Your {KIND_WORDS[kind]} {verb(kind, "are")} on it, so the old copy may be {them}.'
+    for folder in paths(config, kind, here):
+        try:
+            os.listdir(folder)
+        except FileNotFoundError:
+            continue  # a folder the kind has none of
+        except OSError as error:
+            return (
+                f'Your {KIND_WORDS[kind]} on {place_words(here)} cannot be read now ({error.strerror or error}), '
+                f'so the old copy may be {them}.'
+            )
+    return None
+
+
 def looked_again(job):
     """A new look, written before the job says how it ended. The page takes the look that is
     there when it sees the job's end; a look takes a few seconds (it measures each kind), so
@@ -1019,7 +1041,8 @@ def look(config, world=None, measure=du, arrays=None):
         'mirror_offers': mirror_add.offers(disks, arrays, refusal),
         'sizes': sizes,
         'targets': kinds_targets,
-        'old_copies': copies,
+        # Whether each may be deleted now: the page offers no "Delete" the job would refuse.
+        'old_copies': [dict(c, delete_why_not=delete_problem(config, c['kind'])) for c in copies],
         'same_drive': beside_now(config),
     }
 
@@ -2305,6 +2328,13 @@ def delete_old(job):
 
     found = old_copy(job)
     need(job, found['place'])
+    problem = delete_problem(job.config, found['kind'])
+    if problem:
+        here = place_of(job.config, found['kind'])
+        advice = (
+            PLUG_IN if away(job.config, here) else 'Check that drive (its cable), then press Look again and try again.'
+        )
+        raise Stop(f'{problem} Nothing was deleted.', advice.format(drive=place_words(here)))
     if not same_words(job.request.get('confirm', ''), found['delete_words']):
         raise Stop('The words typed do not match. Nothing was deleted.', f'Type exactly: {found["delete_words"]}')
     gone = Path(found['path']).with_name(DELETING.format(kind=found['kind'], id=found['copy']))
