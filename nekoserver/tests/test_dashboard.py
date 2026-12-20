@@ -204,6 +204,44 @@ class CollectorPlacesTests(unittest.TestCase):
         written = dashboard.collector_settings(off, 1800)['maintenance']
         self.assertEqual((written['security_updates'], written['system_updates_monthly']), (False, False))
 
+    def test_the_collector_is_told_the_settle_days_and_whether_nekoserver_upgrades_itself(self):
+        # The Updates page counts its "installs from" dates with the settle days, and says
+        # whether the update night upgrades NekoServer by itself (collect.rs).
+        written = dashboard.collector_settings(self.settings(), 1800)['maintenance']
+        self.assertEqual((written['settle_days'], written['nekoserver_auto_upgrade']), (7, True))
+        chosen = dict(self.settings(), maintenance={'settle_days': 3, 'nekoserver_auto_upgrade': False})
+        written = dashboard.collector_settings(chosen, 1800)['maintenance']
+        self.assertEqual((written['settle_days'], written['nekoserver_auto_upgrade']), (3, False))
+
+    def test_the_collector_is_given_every_maintenance_setting_it_reads(self):
+        """Each "maintenance" key the collector and the control service read (straight, or
+        through the functions of updates.rs and system_update.rs they call) is written into
+        their settings, with the default the runtime takes when it is missing."""
+        source = {name: (ROOT / f'runtime/src/{name}.rs').read_text() for name in ('collect', 'control', 'updates')}
+        source['system_update'] = (ROOT / 'runtime/src/system_update.rs').read_text()
+
+        def body(file, name):
+            text = source[file]
+            start = text.index(f'fn {name}(')
+            return text[start : text.index('\n}\n', start)]
+
+        read = '\n'.join(
+            [
+                source['collect'],
+                body('control', 'update_night'),
+                body('updates', 'settle_days'),
+                body('updates', 'auto_upgrade'),
+                body('system_update', 'wanted'),
+            ]
+        )
+        keys = set(re.findall(r'cfg\["maintenance"\]\["([a-z_]+)"\]', read))
+        keys |= set(re.findall(r'Kind::\w+ => "([a-z_]+)"', body('system_update', 'wanted')))
+        self.assertEqual(keys, set(dashboard.COLLECTOR_MAINTENANCE))
+        settle = re.search(r'const SETTLE_DAYS: u64 = (\d+);', source['updates'])
+        self.assertEqual(dashboard.COLLECTOR_MAINTENANCE['settle_days'], int(settle[1]))
+        self.assertIn('unwrap_or("Wed")', body('control', 'update_night'))
+        self.assertIn('["nekoserver_auto_upgrade"] != false', body('updates', 'auto_upgrade'))
+
     def test_an_upgrade_writes_the_places_into_a_file_from_before(self):
         cfg = self.settings()
         with tempfile.TemporaryDirectory() as tmp:

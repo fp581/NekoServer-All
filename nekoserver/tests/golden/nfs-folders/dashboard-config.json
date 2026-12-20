@@ -51,7 +51,9 @@
   "maintenance": {
     "update_day": "Wed",
     "security_updates": true,
-    "system_updates_monthly": true
+    "system_updates_monthly": true,
+    "settle_days": 7,
+    "nekoserver_auto_upgrade": true
   },
   "heartbeat": {
     "interval_seconds": 300

@@ -838,6 +838,23 @@ def placed_on_other_drives(cfg):
     }
 
 
+# What the dashboard's collector and control service read of the settings' "maintenance",
+# with setup's defaults (modules/maintenance.py): the weekly update night's day, which
+# "Install at the next update night" names (control.rs update_night); which system updates
+# the nights install by themselves, said on the Updates page's System tab (system_update.rs
+# wanted); how many days an update waits before the night installs it, which the Updates
+# page counts its "installs from" dates with, and whether the night upgrades NekoServer by
+# itself (updates.rs settle_days, auto_upgrade). A key left out here is read as its
+# default, whatever the owner chose.
+COLLECTOR_MAINTENANCE = {
+    'update_day': 'Wed',
+    'security_updates': True,
+    'system_updates_monthly': True,
+    'settle_days': 7,
+    'nekoserver_auto_upgrade': True,
+}
+
+
 def collector_settings(cfg, smart, interval=60, not_here=None):
     """What the dashboard collector reads, including the fingerprint of the settings an
     acceptance report must match. `not_here`: the parts of setup's first page this PC
@@ -881,15 +898,8 @@ def collector_settings(cfg, smart, interval=60, not_here=None):
         'interval_minutes': cfg.get('monitoring', {}).get('interval_minutes', 60),
     }
     clean['dashboard'] = {'smart_interval_seconds': smart, 'interval_seconds': interval}
-    # The weekly update night's day: "Install at the next update night" names it
-    # (control.rs update_night). Which system updates the nights install by themselves:
-    # the Updates page's System tab says so (system_update.rs wanted).
     maintenance = cfg.get('maintenance') if isinstance(cfg.get('maintenance'), dict) else {}
-    clean['maintenance'] = {
-        'update_day': maintenance.get('update_day', 'Wed'),
-        'security_updates': maintenance.get('security_updates', True),
-        'system_updates_monthly': maintenance.get('system_updates_monthly', True),
-    }
+    clean['maintenance'] = {key: maintenance.get(key, default) for key, default in COLLECTOR_MAINTENANCE.items()}
     clean['heartbeat'] = {'interval_seconds': cfg.get('heartbeat', {}).get('interval_seconds', 300)}
     clean['runtime'] = {'backend': cfg.get('runtime', {}).get('backend')}
     clean['gateway'] = {k: cfg.get('gateway', {}).get(k) for k in ('services', 'lan_ip', 'lan_cidr')}
