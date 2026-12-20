@@ -483,7 +483,9 @@ the nest reachable (shared with your new server's Tailscale account, step 2 abov
    included**) goes back in its place on the media drive, before the apps are set up: setup
    then finds Nextcloud's backup there (and offers to bring Nextcloud back, when Nextcloud's
    files folder came back too), and the recovery menu finds the app settings and the list of
-   app passwords. Immich's database copy is loaded by hand: RECOVERY.md says how. Setup waits for the restore and says how long it has run, so
+   app passwords. Immich's database copy is loaded by hand: RECOVERY.md says how. The new
+   server's nightly backups keep these copies, as backups from before a new drive, until you
+   restore from them or let them go on the Backups page. Setup waits for the restore and says how long it has run, so
    the apps start with their files in place. Ctrl+C stops setup there and lets the restore
    go on in the background: the dashboard's Family Nest page says when it has finished,
    and running `sudo bash install.sh` again then starts the apps (run before that, it

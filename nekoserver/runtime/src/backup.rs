@@ -9284,6 +9284,113 @@ mod tests {
         let _ = origin::taken();
         let _ = fs::remove_dir_all(root);
     }
+    /// After a disaster, setup's Family Nest restore puts back what the apps need
+    /// (nest::client::ALWAYS) on a new server: copies made on the old apps drive, with
+    /// files written today. The new server's nights then make backups of their own beside
+    /// them, and of each kind the retention keeps every copy from before (those of rc.13
+    /// record the old drive; those of rc.12 none, and are dated before the new drive),
+    /// and the job's report names them for the dashboard's "old_backups".
+    #[test]
+    fn copies_brought_back_from_a_nest_are_backups_from_before_a_drive_change() {
+        let root = scratch("nest-restored");
+        let (data, media) = (root.join("ssd"), root.join("hdd"));
+        fs::create_dir_all(data.join("installer")).unwrap();
+        let folder = |of: &str| {
+            let (path, _) = crate::nest::client::ALWAYS
+                .iter()
+                .find(|(path, _)| path.ends_with(of))
+                .unwrap();
+            media.join(path)
+        };
+        let (apps, nextcloud) = (folder("media-applications"), folder("nextcloud-nightly"));
+        let (dumps, lists) = (folder("immich-database"), folder("password-lists"));
+        let old = json!("a".repeat(32));
+        // What the restore wrote: two nights of each snapshot kind, two database copies
+        // and two password lists, one of each made by rc.12 (no origin).
+        let mut brought = vec![];
+        for (place, night, origin) in [
+            (&apps, "snapshot-1767225600000000-11", &Value::Null),
+            (&apps, "snapshot-1767312000000000-12", &old),
+            (&nextcloud, "snapshot-1767225600000000-13", &Value::Null),
+            (&nextcloud, "snapshot-1767312000000000-14", &old),
+        ] {
+            common::directory(place, 0o700).unwrap();
+            common::directory(&place.join(night), 0o700).unwrap();
+            let manifest = json!({"format": "neko-media-snapshot-v1", "origin": origin});
+            write(
+                &place.join(night).join("manifest.json"),
+                manifest.to_string().as_bytes(),
+            );
+            brought.push(place.join(night));
+        }
+        for (name, origin) in [
+            ("immich-20260101T000000Z.sql", &Value::Null),
+            ("immich-20260102T000000Z.sql", &old),
+        ] {
+            let dump = dumps.join(name);
+            write(&dump, name.as_bytes());
+            let note = json!({"sha256": common::digest(&dump).unwrap(), "origin": origin});
+            write(&dump_note(&dump), note.to_string().as_bytes());
+            brought.push(dump);
+        }
+        for (run, origin) in [
+            ("1767225600000000-1", &Value::Null),
+            ("1767312000000000-0", &old),
+        ] {
+            let manifest = json!({"format": "neko-maintenance-v1", "kind": "password-list",
+                "origin": origin});
+            write(
+                &lists.join(run).join("manifest.json"),
+                manifest.to_string().as_bytes(),
+            );
+            brought.push(lists.join(run));
+        }
+        // The new server's apps drive, which came into being after all of them.
+        let record = json!({"format": "neko-origin-v1", "id": "b".repeat(32),
+            "since": common::now() - 60.0});
+        common::atomic_json(&data.join(origin::APPS_RECORD), &record).unwrap();
+        let mut said = json!({});
+        for night in 0..10i64 {
+            origin::working_for_apps(&data).unwrap();
+            for (kind, place) in [("apps", &apps), ("nextcloud", &nextcloud)] {
+                let held = origin::Held::new(kind, origin::apps(&data).unwrap(), &data);
+                let kept = held.snapshots_reported(place).unwrap();
+                let stage = stage_snapshot(place).unwrap();
+                let manifest = json!({"format": "neko-media-snapshot-v1", "origin": held.stamp()});
+                publish_snapshot(place, &stage, &[], || Ok(()), &manifest, 1, &kept).unwrap();
+            }
+            let day = common::now() as i64 - 86400 * (10 - night);
+            let day = chrono::DateTime::from_timestamp(day, 0).unwrap();
+            let name = format!("immich-{}.sql", day.format("%Y%m%dT%H%M%SZ"));
+            write(&dumps.join(&name), b"the new, empty database");
+            let note = json!({"sha256": common::digest(&dumps.join(&name)).unwrap(),
+                "origin": origin::job_stamp("immich")});
+            write(&dump_note(&dumps.join(&name)), note.to_string().as_bytes());
+            prune_dumps_of("immich", &dumps, 1, Some(&name)).unwrap();
+            let manifest = json!({"format": "neko-maintenance-v1", "kind": "password-list",
+                "origin": origin::job_stamp("passwords")});
+            let run = format!("{}-0", (common::now() * 1e6) as i64 + night);
+            write(
+                &lists.join(run).join("manifest.json"),
+                manifest.to_string().as_bytes(),
+            );
+            keep_newest_lists(&lists, 1).unwrap();
+            said = origin::taken().unwrap();
+        }
+        let gone: Vec<_> = brought.iter().filter(|path| !path.exists()).collect();
+        assert!(gone.is_empty(), "removed: {gone:?}");
+        for (kind, place) in [
+            ("apps", &apps),
+            ("nextcloud", &nextcloud),
+            ("immich", &dumps),
+            ("passwords", &lists),
+        ] {
+            let row = &said[kind][place.to_string_lossy().as_ref()];
+            assert_eq!(row["count"], 2, "{kind}: {said}");
+            assert_eq!(row["origins"], json!([old, origin::EARLIER]), "{kind}");
+        }
+        let _ = fs::remove_dir_all(root);
+    }
     #[test]
     fn damaged_or_unchecked_copies_never_push_out_good_ones() {
         let root = scratch("dump-verified");
