@@ -240,6 +240,9 @@ class MirrorLockTests(Jobs):
                 self.config, self.settings, self.root / 'state', self.root / 'run', sleep=lambda _s: None
             )
             seen['a second run leaves it'] = second == 1 and saved_journal(self.root) is not None
+            # Another Drives job meanwhile is told what is at work, not that a job was cut off.
+            self.run_job('move', kind='photos', to='media')
+            seen['others wait'] = last_result(self.root)['message'] == storage_jobs.MIRROR_BUSY
             return {'state': 'done', 'message': 'The new drive is in the pool.', 'advice': None}
 
         with (
@@ -251,5 +254,7 @@ class MirrorLockTests(Jobs):
                 0,
                 last_result(self.root),
             )
-        self.assertEqual(seen, {'the operation lock is free': True, 'a second run leaves it': True})
+        self.assertEqual(
+            seen, {'the operation lock is free': True, 'a second run leaves it': True, 'others wait': True}
+        )
         self.assertEqual(last_result(self.root)['state'], 'resumed')

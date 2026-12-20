@@ -2610,6 +2610,19 @@ def let_go_of_operation(job):
         held.close()
 
 
+MIRROR_BUSY = (
+    'The new drive of a mirror is being copied onto. Other changes on the Drives page wait until that has finished.'
+)
+
+
+def mirror_followed(job):
+    """Whether a run follows a mirror's rebuild now (it holds the mirror's own lock)."""
+    from neko_common import held_lock_reason
+
+    lock = job.folder / MIRROR_LOCK
+    return lock.exists() and bool(held_lock_reason([(lock, MIRROR_BUSY)]))
+
+
 def mirror_drive_away(config, folder):
     """None when the drive that holds `folder` (a mirror's mount) is there and the one the
     settings name; "missing" or "other" when not; None for a folder on no drive of theirs."""
@@ -2689,6 +2702,9 @@ def run_request(request, config, settings_files, state=None, folder=None, out=pr
             return retry(job)
         give_up(job, stuck)
         return 1  # a job given up is a job not done: its result says "failed"
+    if stuck and mirror_followed(job):
+        job.result('failed', MIRROR_BUSY, TRY_LATER)
+        return 1
     if stuck:
         job.result('failed', STUCK_WORDS, STUCK_ADVICE)
         return 1
