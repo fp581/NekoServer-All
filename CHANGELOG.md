@@ -10,6 +10,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **A restore test that worked once and failed later now shows as failed** on setup's finishing page: of the answer recorded in the acceptance checklist and the one given on the page, the newer counts, and a failure counts when it is not known which came first. The same goes for the tests you try in the apps.
 - **Setup no longer says "Ready" when Docker stops answering during its last checks**: the apps are then still opened at their addresses, one that does not answer (Jellyfin, say) needs fixing, and the page says that setup could not check the apps and should be run again.
 - **A server without a USB backup drive yet is ready**: the optional drive was listed twice on the finishing page, once as an optional extra and once as a backup still needed, which made setup look unfinished. It is now listed once, as optional. A backup step that failed is likewise listed once.
+- **Setup no longer offers a Nextcloud restore test on a server without Nextcloud**: the finishing page offered it whenever the USB backup was set up.
 
 ## v2.0.0-rc.12
 

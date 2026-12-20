@@ -615,6 +615,21 @@ class OptionalDriveTests(unittest.TestCase):
         self.assertEqual([item['id'] for item in result['attention']], ['step:app_backup'])
 
 
+class RestoreOfferedTests(unittest.TestCase):
+    """A restore test is offered only for what this server keeps: no Nextcloud restore
+    test where Nextcloud is switched off, though the USB copy is set up."""
+
+    def test_no_nextcloud_restore_test_without_nextcloud(self):
+        apps = [a for a in facts()['apps'] if a['id'] != 'nextcloud']
+        result = finish_states.summary(facts(apps=apps))
+        self.assertNotIn('cloud_restore', {r['id'] for r in result['restores']})
+        self.assertNotIn('cloud_restore', {t['id'] for t in result['tests']})
+        # The USB copy's other restores are still offered.
+        self.assertIn('app_restore', {r['id'] for r in result['restores']})
+        with_nextcloud = finish_states.summary(facts())
+        self.assertIn('cloud_restore', {r['id'] for r in with_nextcloud['restores']})
+
+
 class CouldNotAskTests(unittest.TestCase):
     """A check that could not be made is never a passed one: Docker not answering at the
     end of setup leaves the server not ready, and an app that does not answer at its

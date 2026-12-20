@@ -83,6 +83,9 @@ RESTORES = (
     ('independent_restore', 'photo_preservation'),
     ('cloud_restore', 'photo_backup'),
 )
+# A restore test of one app's data, offered only where that app is chosen: the USB copy
+# runs without Nextcloud too, and then holds no Nextcloud files to restore.
+RESTORE_APP = {'cloud_restore': 'nextcloud'}
 TESTS_FILE = ('reports', 'setup', 'person-tests.json')
 # Written by the TV step only when it set the TV up (modules/tv.REPORT).
 TV_REPORT = ('reports', 'tv-setup.json')
@@ -329,9 +332,12 @@ def together(rows):
 def restore_rows(facts):
     """Each restore a person can try on this server. A backup that exists says nothing here."""
     found = []
+    chosen = {app['id'] for app in facts['apps']}
     for test, step in RESTORES:
         # A backup step that is switched off finishes too, with nothing to restore from.
         if facts['steps'].get(step) != 'success' or step in facts.get('off', ()):
+            continue
+        if test in RESTORE_APP and RESTORE_APP[test] not in chosen:
             continue
         # The checklist keeps a restore test under its own name (acceptance.restore_tests).
         word = said(facts, test, test)
