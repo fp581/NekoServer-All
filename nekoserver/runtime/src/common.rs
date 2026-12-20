@@ -1680,6 +1680,50 @@ pub fn failed(args: &[&str], code: i32, what: &str) -> Error {
         }
     ))
 }
+/// Said of a program `command` stopped at its time limit (`took_too_long` looks for it).
+const TIME_LIMIT_FOR_IT: &str = "NekoServer's time limit for it";
+/// Whether `e` is a program `command` stopped at its time limit.
+pub fn took_too_long(e: &Error) -> bool {
+    e.to_string().contains(TIME_LIMIT_FOR_IT)
+}
+fn too_much_output(args: &[&str]) -> String {
+    format!(
+        "{} printed more than NekoServer reads (2 MB), so it was stopped",
+        command_name(args)
+    )
+}
+/// A program as people know it: its name and what it was asked to do (the plain words
+/// before its first file or option value, at most two), "docker image save", not its
+/// options and paths.
+pub fn command_name(args: &[&str]) -> String {
+    let program = Path::new(args.first().copied().unwrap_or(""))
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let words = args
+        .iter()
+        .skip(1)
+        .filter(|a| !a.is_empty() && a.bytes().all(|b| b.is_ascii_lowercase()))
+        .take(2);
+    std::iter::once(program.as_str())
+        .chain(words.copied())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+/// `seconds` in words: "1 second", "30 minutes", "2 hours and 16 minutes".
+pub fn duration_words(seconds: u64) -> String {
+    let (hours, minutes) = (seconds / 3600, seconds % 3600 / 60);
+    match (seconds, hours, minutes) {
+        (0..120, _, _) => plural(seconds, "second", "seconds"),
+        (_, 0..2, _) => plural(seconds / 60, "minute", "minutes"),
+        (_, _, 0) => plural(hours, "hour", "hours"),
+        _ => format!(
+            "{} and {}",
+            plural(hours, "hour", "hours"),
+            plural(minutes, "minute", "minutes")
+        ),
+    }
+}
 /// The package managers: never killed (see `command`), as setup's host.run_command.
 const PACKAGE_TOOLS: [&str; 5] = ["pacman", "apt-get", "dpkg", "dnf", "zypper"];
 /// How long a package manager asked to stop as Ctrl+C asks gets before SIGTERM.
@@ -1776,7 +1820,15 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
             thread::spawn(move || {
                 let _ = child.wait();
             });
-            return Err(Error::new("Command timeout or oversized output"));
+            // Which of the two, and which program: the reason reaches the dashboard.
+            return Err(Error::new(&match late {
+                true => format!(
+                    "{} took longer than {}, {TIME_LIMIT_FOR_IT}, so it was stopped",
+                    command_name(args),
+                    duration_words(timeout)
+                ),
+                false => too_much_output(args),
+            }));
         }
         if let Some(s) = child.try_wait()? {
             break s;
@@ -1796,7 +1848,7 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
     let tail = joined(errors, Duration::from_secs(5)).unwrap_or_default();
     LAST_STDERR.with(|last| *last.borrow_mut() = String::from_utf8_lossy(&tail).into_owned());
     if output.len() > 2_000_000 && !patient {
-        return Err(Error::new("Oversized command output"));
+        return Err(Error::new(&too_much_output(args)));
     }
     Ok((
         status.code().unwrap_or(-1),
@@ -2921,6 +2973,55 @@ mod lock_tests {
         let start = Instant::now();
         assert!(command(&["sleep", "30"], 1).is_err());
         assert!(start.elapsed() < Duration::from_secs(5));
+    }
+    /// A program stopped by NekoServer says which it was, and why: its time limit, or more
+    /// output than is read. Both used to say only "Command timeout or oversized output".
+    #[test]
+    fn a_stopped_program_says_whether_it_took_too_long_or_said_too_much() {
+        let slow = command(&["sleep", "30"], 1).unwrap_err();
+        assert_eq!(
+            slow.to_string(),
+            "sleep took longer than 1 second, NekoServer's time limit for it, so it was stopped"
+        );
+        assert!(took_too_long(&slow));
+        let chatty = command(&["sh", "-c", "head -c 3000000 /dev/zero"], 30).unwrap_err();
+        assert_eq!(
+            chatty.to_string(),
+            "sh printed more than NekoServer reads (2 MB), so it was stopped"
+        );
+        assert!(!took_too_long(&chatty));
+        // Docker is named with what it was asked to do, not with its options.
+        let save = [
+            "docker",
+            "--host",
+            "unix:///var/run/docker.sock",
+            "image",
+            "save",
+            "--output",
+            "/x/images.tar",
+            "sha256:a",
+        ];
+        assert_eq!(command_name(&save), "docker image save");
+        let up = [
+            "docker",
+            "--host",
+            "unix:///var/run/docker.sock",
+            "compose",
+            "-p",
+            "neko-jellyfin",
+            "-f",
+            "/x.json",
+            "up",
+            "-d",
+        ];
+        assert_eq!(command_name(&up), "docker compose up");
+        assert_eq!(
+            command_name(&["tar", "--create", "--file", "/x/data.tar"]),
+            "tar"
+        );
+        assert_eq!(duration_words(1800), "30 minutes");
+        assert_eq!(duration_words(8200), "2 hours and 16 minutes");
+        assert_eq!(duration_words(21600), "6 hours");
     }
     #[test]
     fn stacked_mounts_give_the_one_in_effect() {

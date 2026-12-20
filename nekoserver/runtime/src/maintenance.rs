@@ -5186,6 +5186,8 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
             }
             Err(failure) => failure,
         };
+        // The step it was at, before putting things right moves on to others.
+        let step = common::current_stage();
         // Said first, so the reason survives whatever happens while putting things right.
         println!("Monthly update: {failure}");
         let installed = committed();
@@ -5233,6 +5235,10 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
             });
         }
         // The monthly check installs nothing, so a failure never undid an update.
+        let failure = match unwell {
+            None => too_slow_said(failure, &step),
+            Some(_) => failure,
+        };
         Err(with_notes(
             &failed_run(failure, None, unwell).0,
             &journal["notes"],
@@ -5259,6 +5265,22 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         }
         other => other,
     }
+}
+/// A monthly check stopped because a step took longer than its time limit (a slow or busy
+/// drive), once its apps run again and are well: said for you, with the step it was at
+/// (`step`), that nothing was changed, and that nothing is needed unless it happens again.
+/// Any other failure is said as it is.
+fn too_slow_said(failure: Error, step: &str) -> Error {
+    if !common::took_too_long(&failure) {
+        return failure;
+    }
+    let step = match step {
+        "" => String::new(),
+        step => format!(" while {step}"),
+    };
+    Error::new(&format!(
+        "The monthly check stopped{step}: {failure}. The apps were started again, unchanged, and nothing needs doing unless this happens again"
+    ))
 }
 /// Said of the month's system updates when the monthly check before them did not pass.
 const SYSTEM_UPDATES_WAIT: &str = "Not installed: the monthly check that comes before them did not pass, so they wait for a try of it that does (the next night's, or next month's)";
@@ -11136,6 +11158,23 @@ pub(crate) mod tests {
             assert!(source.contains(step), "{step}");
         }
     }
+    /// A step past its time limit is said for the owner, with the step, once the apps run
+    /// again; anything else is said as it was.
+    #[test]
+    fn a_step_that_took_too_long_is_said_plainly() {
+        let slow = common::command(&["sleep", "5"], 1).unwrap_err();
+        let said = too_slow_said(slow, "writing the snapshot").to_string();
+        assert_eq!(said, "The monthly check stopped while writing the snapshot: sleep took longer than 1 second, NekoServer's time limit for it, so it was stopped. The apps were started again, unchanged, and nothing needs doing unless this happens again");
+        let other = Error::new("qbittorrent's restore test failed");
+        assert_eq!(
+            too_slow_said(other, "testing the snapshot restores").to_string(),
+            "qbittorrent's restore test failed"
+        );
+        // Said only when every app came back well.
+        let source = include_str!("maintenance.rs");
+        assert!(source
+            .contains("None => too_slow_said(failure, &step),\n            Some(_) => failure,"));
+    }
     #[test]
     fn only_damage_on_the_usb_drive_stops_the_monthly_run() {
         assert!(usb_damage(&Error::new(&format!(
@@ -11854,8 +11893,8 @@ mod vpn_compose {
         ));
         assert_eq!(with_notes(&Error::new("x"), &Value::Null).to_string(), "x");
         // Docker stopped at its time limit leaves an earlier command's error output.
-        let timeout = docker_refused(Error::new("Command timeout or oversized output"));
-        assert_eq!(timeout.to_string(), "Command timeout or oversized output");
+        let said = "docker compose up took longer than 30 minutes, NekoServer's time limit for it, so it was stopped";
+        assert_eq!(docker_refused(Error::new(said)).to_string(), said);
     }
 
     #[test]
