@@ -564,9 +564,15 @@ def invite_from_kit(ctx, binary, prompt=None, ask=None):
 
 def restore_point_label(point):
     """A restore point with every folder it puts back in its place, none left unnamed: the
-    nest's own key can add a restore point too."""
+    nest's own key can add a restore point too. With how many files and how much it holds
+    (restic 0.17 notes it), so a nearly empty one made since a rebuild is told from a full
+    one, and those made by this server since it was paired say so."""
     when = str(point.get('time', ''))[:16].replace('T', ' ')
     label = f"{when}: {', '.join(str(path) for path in point.get('paths') or [])}"
+    if isinstance(point.get('files'), int) and isinstance(point.get('bytes'), int):
+        label += f" ({point['files']:,} files, {point['bytes'] / 1e9:.1f} GB)"
+    if point.get('since_pairing') is True:
+        label += ' (made by this server since it was paired)'
     # Listed last by the runtime (client.rs restore_points): made by a server whose clock
     # was wrong, or added by someone else with this home's key.
     return label + (' (DATED IN THE FUTURE: choose it only if you know why)' if point.get('future') else '')
@@ -605,6 +611,7 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
         if retry:
             return not_restored(ctx, retry, 'no restore point was chosen')
         ctx.log(f'{TITLE}: no restore now. The dashboard\'s Family Nest page restores later too.')
+        say_backups_wait(ctx, folder)
         return
     paths = [p for p in point.get('paths') or [] if isinstance(p, str)]
     # One restore runs at a time: setup would otherwise wait for the dashboard's restore
@@ -643,9 +650,21 @@ def restore_points(ctx, folder, retry):
     return points
 
 
+def say_backups_wait(ctx, folder):
+    """Said when setup does not restore while the nest holds restore points from before
+    this server was paired with it: the backups to it wait (runtime nest client.rs
+    pairing), so they never push those restore points out."""
+    if json_object(folder / 'client' / 'pairing.json').get('old_points') == 'held':
+        ctx.log(
+            f'{TITLE}: the family nest holds backups from before this server was paired with it, so no new '
+            'backup goes to it until you restore them, or choose Start new backups on the dashboard\'s Family Nest page.'
+        )
+
+
 def declined_restore(ctx):
     """The restore answered no: it is not asked about again."""
     mark_restore_offered(ctx)
+    say_backups_wait(ctx, nest_folder(ctx.config))
     # Setup's earlier restore that did not finish is not asked about again either. One
     # at work (from the dashboard's Family Nest page) keeps its result, which its card shows.
     client = nest_folder(ctx.config) / 'client'
@@ -671,11 +690,26 @@ def paired_from_kit(ctx, binary, folder, prompt=None, ask=None):
     return True
 
 
+def offered_points(points):
+    """The ten newest `points`, and the newest one from before this server was paired with
+    the nest when it is not among them: after nights of new backups the ten newest would
+    all be this server's own, nearly empty ones, and the one to restore would be hidden."""
+    offered = points[:10]
+    before = next(
+        (p for p in points if p.get('since_pairing') is False and not p.get('future')),
+        None,
+    )
+    if before is not None and before not in offered:
+        offered = offered[:9] + [before]
+    return offered
+
+
 def chosen_restore_point(ctx, points, prompt=None):
-    """The restore point chosen of the ten newest `points`; None when skipped."""
-    choices = [(str(n), restore_point_label(p)) for n, p in enumerate(points[:10], 1)]
+    """The restore point chosen of those offered (offered_points); None when skipped."""
+    offered = offered_points(points)
+    choices = [(str(n), restore_point_label(p)) for n, p in enumerate(offered, 1)]
     choices.append(('s', 'Skip the restore'))
-    chosen = {str(n): point for n, point in enumerate(points[:10], 1)}
+    chosen = {str(n): point for n, point in enumerate(offered, 1)}
     # A typo is asked again (it dropped the restore at once); Enter or "s" skips it.
     answer = 's'
     for _ in range(3):
@@ -703,7 +737,9 @@ def not_restored(ctx, retry, reason):
     mark_restore_offered(ctx, False)
     ctx.log(
         'The apps start now, without the restore. Run  sudo bash install.sh  again once the family nest answers: '
-        'it offers the restore into the folders\' own places again.'
+        'it offers the restore into the folders\' own places again. While the nest holds backups from before this '
+        'server, no new backup goes to it until you restore them or choose Start new backups on the dashboard\'s '
+        'Family Nest page, so they are kept.'
     )
 
 

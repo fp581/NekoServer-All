@@ -186,6 +186,18 @@ pub fn tick(place: &Place) -> Result<()> {
         return Ok(()); // a backup is at work
     };
     let mut status = status_now(place, super::now())?;
+    // A nest not reached since this server was paired with it is asked now and then (once
+    // an hour) whether its slot holds restore points from before, also with no backup due,
+    // so the page and the alerts say it as soon as the nest answers.
+    let record = pairing(place);
+    if record["old_points"] == "unknown"
+        && super::now().saturating_sub(record["asked_at"].as_u64().unwrap_or(0)) >= 3600
+    {
+        let mut asked = record;
+        asked["asked_at"] = json!(super::now());
+        write(&place.client_file("pairing.json"), &asked)?;
+        let _ = refresh_snapshots(place, &invite);
+    }
     // Said on the page and in the alerts, or the backups would stop with no word of why: a
     // restore at work ends by itself, so it is a wait; setup's restore left unfinished
     // waits for a person, so it is a failure. What the status said before the hold is kept
@@ -210,13 +222,14 @@ pub fn tick(place: &Place) -> Result<()> {
     let mut asked = place.client_file("run-now").exists();
     let ended = match status.as_object_mut().and_then(|f| f.remove("before_hold")) {
         Some(before) => Some(before),
-        None if status["message"] == SETUP_RESTORE_UNFINISHED => Some(before_hold(&status)),
+        None if waits_for_a_person(&status["message"]) => Some(before_hold(&status)),
         None => None,
     };
     if let Some(before) = ended {
-        // Once setup's restore was answered No to, a backup runs at once where the schedule
-        // runs them. Run to the end, it asks for that backup itself (completed).
-        if status["message"] == SETUP_RESTORE_UNFINISHED {
+        // Once setup's restore was answered No to (or the hold of older restore points
+        // ended), a backup runs at once where the schedule runs them. Run to the end,
+        // setup's restore asks for that backup itself (completed).
+        if waits_for_a_person(&status["message"]) {
             asked |= on_schedule(&settings);
         }
         if let Some(fields) = status.as_object_mut() {
@@ -239,7 +252,7 @@ pub fn tick(place: &Place) -> Result<()> {
 /// unfinished restore held already has no note of that (an earlier version kept none): it
 /// said "Backed up." if its last backup did not fail, and nothing otherwise.
 fn before_hold(status: &Value) -> Value {
-    if status["message"] != SETUP_RESTORE_UNFINISHED {
+    if !waits_for_a_person(&status["message"]) {
         json!({"state": status["state"], "message": status["message"]})
     } else if status["last_success"].is_object() && status["error_kind"].is_null() {
         json!({"state": "completed", "message": "Backed up."})
@@ -298,13 +311,100 @@ pub const SETUP_RESTORE_UNFINISHED: &str = "Backups wait: setup's restore into t
 /// finished, and a backup of half-restored folders would be saved as the newest restore
 /// point (and called "Backed up"). Nor while setup's restore into the folders' own places
 /// is unfinished: setup stopped part-way keeps the timer on for the nest's side
-/// (family_nest.py), and those folders may be half restored.
+/// (family_nest.py), and those folders may be half restored. Nor while this nest holds
+/// restore points from before this server was paired with it (see pairing).
 pub fn backup_held(place: &Place) -> Option<&'static str> {
     if any_restore_at_work(place) {
         return Some(RESTORE_AT_WORK);
     }
     let unfinished = place.for_nest("").client_file("restore-original.json");
-    unfinished.exists().then_some(SETUP_RESTORE_UNFINISHED)
+    if unfinished.exists() {
+        return Some(SETUP_RESTORE_UNFINISHED);
+    }
+    (pairing(place)["old_points"] == "held").then_some(OLD_POINTS_HELD)
+}
+
+/// Why the backups to a nest wait while its slot holds restore points from before this
+/// server was paired with it (pairing.json "held").
+pub const OLD_POINTS_HELD: &str = "Backups to this nest wait: it holds backups from before this server was paired with it (from the server this one replaces, say), and new backups would push those older restore points out at the nest's tidy-up. Restore them first (run  sudo bash install.sh  and choose Restore from a Family Nest, or restore folders on the Family Nest page). If you do not need them, choose Start new backups on the Family Nest page.";
+
+/// A hold only a person ends (setup's restore, or a choice on the page), as opposed to a
+/// restore at work, which ends by itself.
+fn waits_for_a_person(message: &Value) -> bool {
+    message == SETUP_RESTORE_UNFINISHED || message == OLD_POINTS_HELD
+}
+
+/// This pairing's record (pairing.json): when this server was paired with the nest's slot
+/// ("at"), and whether that slot held restore points from before ("old_points"):
+/// "unknown" until the nest has listed them once, then "none", or "held" until setup's
+/// restore into the folders' own places has completed ("restored") or the owner chose to
+/// start new backups ("new_chosen"). In a disaster whose restore waits (the nest asleep
+/// while setup ran), new backups of the new, nearly empty folders would otherwise go to
+/// the same slot, and the nest's tidy-up would count them as the newest and age out every
+/// restore point from before. A pairing made before this record existed has none, and
+/// holds nothing.
+pub fn pairing(place: &Place) -> Value {
+    read(&place.client_file("pairing.json"))
+}
+
+/// The record of a pairing with a new slot (page.rs paired_with).
+pub fn new_pairing(place: &Place) -> Result<()> {
+    write(
+        &place.client_file("pairing.json"),
+        &json!({"at": super::now(), "old_points": "unknown"}),
+    )
+}
+
+fn old_points_unknown(place: &Place) -> bool {
+    pairing(place)["old_points"] == "unknown"
+}
+
+/// Once the nest has listed this home's restore points (`points`, restore_points): a
+/// pairing that does not know yet learns whether its slot held any from before it. One
+/// dated in the future does not count: it is no backup from before.
+fn note_old_points(place: &Place, points: &[Value]) -> Result<()> {
+    let mut record = pairing(place);
+    if record["old_points"] != "unknown" {
+        return Ok(());
+    }
+    let old: Vec<&Value> = points
+        .iter()
+        .filter(|p| p["since_pairing"] == false && p["future"] != true)
+        .collect();
+    record["old_points"] = json!(if old.is_empty() { "none" } else { "held" });
+    if let Some(newest) = old.first() {
+        record["found"] = json!({"count": old.len(), "newest": newest["time"], "id": newest["id"]});
+    }
+    record["decided_at"] = json!(super::now());
+    write(&place.client_file("pairing.json"), &record)
+}
+
+/// The hold of older restore points ended (`how`: "restored" or "new_chosen"); false when
+/// there was none.
+fn end_old_points_hold(place: &Place, how: &str) -> Result<bool> {
+    let mut record = pairing(place);
+    if record["old_points"] != "held" {
+        return Ok(false);
+    }
+    record["old_points"] = json!(how);
+    record["ended_at"] = json!(super::now());
+    write(&place.client_file("pairing.json"), &record)?;
+    Ok(true)
+}
+
+/// "Start new backups" on the page: the owner does not need the restore points from before
+/// (or has restored what they need into folders of their own). A backup runs at once
+/// where the schedule runs them.
+pub fn start_new_backups(place: &Place) -> Result<()> {
+    if !end_old_points_hold(place, "new_chosen")? {
+        return Err(Error::new(
+            "Backups to this nest are not waiting for older restore points",
+        ));
+    }
+    if on_schedule(&read(&place.client_file("settings.json"))) {
+        common::atomic(&place.client_file("run-now"), b"", 0o600)?;
+    }
+    Ok(())
 }
 
 /// Whether a restore is at work: its mark says "running" and its job holds the restore's
@@ -380,6 +480,21 @@ struct Ended {
     unreadable_count: u64,
     data_added: u64,
     files_new: u64,
+}
+
+impl Ended {
+    /// A run that saved nothing, with its kind and reason.
+    fn stopped(kind: Kind, reason: String) -> Ended {
+        Ended {
+            kind,
+            snapshot: String::new(),
+            reason,
+            unreadable: vec![],
+            unreadable_count: 0,
+            data_added: 0,
+            files_new: 0,
+        }
+    }
 }
 
 impl<'a> Backup<'a> {
@@ -466,6 +581,28 @@ impl<'a> Backup<'a> {
             // restic first waits for the nest (up to 15 minutes when it does not answer);
             // its first progress line says it is looking at the files.
             self.say("scanning", "Connecting to the nest.")?;
+            // Never a first backup to a slot before it is known whether it holds restore
+            // points from before this pairing (see pairing): the nest lists them first.
+            if old_points_unknown(self.place) {
+                let kind = refresh_snapshots(self.place, &self.invite)?;
+                if kind != Kind::Done {
+                    let reason = read(&self.place.client_file("snapshots.json"))["error"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_string();
+                    let lost = Ended::stopped(kind, reason);
+                    if !kind.transient() {
+                        return self.failed(&lost);
+                    }
+                    if !self.try_again(&lost)? {
+                        return Ok(());
+                    }
+                    continue;
+                }
+            }
+            if pairing(self.place)["old_points"] == "held" {
+                return self.say("failed", OLD_POINTS_HELD);
+            }
             let ended = self.attempt(&present)?;
             match ended.kind {
                 Kind::Done | Kind::DoneWithUnreadable => match self.confirmed(&ended.snapshot) {
@@ -773,18 +910,22 @@ fn list_words(paths: &[PathBuf]) -> String {
         .join(", ")
 }
 
-/// The restore points, newest first, written for the page (snapshots.json).
-pub fn refresh_snapshots(place: &Place, invite: &Invite) -> Result<()> {
+/// The restore points, newest first, written for the page (snapshots.json); how restic's
+/// listing ended. A pairing that does not know yet learns from them whether its slot held
+/// restore points from before it (note_old_points).
+pub fn refresh_snapshots(place: &Place, invite: &Invite) -> Result<Kind> {
     let restic = restic_for(place, invite);
     let done = restic.run(
         &restic::args(&["snapshots", "--json", "--no-lock"]),
         Duration::from_secs(600),
     )?;
+    let kind = restic::kind(done.code, &done.stderr);
     let found = if done.code == 0 {
         let listed: Value = serde_json::from_str(done.stdout.trim()).unwrap_or(json!([]));
-        json!({"at": super::now(), "snapshots": restore_points(&listed)})
+        let points = restore_points(&listed, pairing(place)["at"].as_i64());
+        note_old_points(place, &points)?;
+        json!({"at": super::now(), "snapshots": points})
     } else {
-        let kind = restic::kind(done.code, &done.stderr);
         let mut old = read(&place.client_file("snapshots.json"));
         if let Some(map) = old.as_object_mut() {
             map.remove("asking_at");
@@ -794,14 +935,19 @@ pub fn refresh_snapshots(place: &Place, invite: &Invite) -> Result<()> {
         old["error_at"] = json!(super::now());
         old
     };
-    write(&place.client_file("snapshots.json"), &found)
+    write(&place.client_file("snapshots.json"), &found)?;
+    Ok(kind)
 }
 
-/// restic's snapshot list as the page shows it: newest first, with what each holds.
-/// A restore point dated more than a day ahead of this server's clock (`future`) comes
-/// last: added with this home's key by someone else, or by a server whose clock was
-/// wrong, it is never offered as the newest (the nest's tidy-up stops for it too).
-pub fn restore_points(listed: &Value) -> Vec<Value> {
+/// restic's snapshot list as the page shows it: newest first, with what each holds (its
+/// folders, and the files and bytes restic looked at, which restic 0.17 and later note in
+/// each snapshot, so a nearly empty restore point is told from a full one). A restore
+/// point dated more than a day ahead of this server's clock (`future`) comes last: added
+/// with this home's key by someone else, or by a server whose clock was wrong, it is never
+/// offered as the newest (the nest's tidy-up stops for it too). `paired_at`: when this
+/// server was paired with the nest (pairing), so each point says whether it was made
+/// since then (`since_pairing`), or null when that is not known.
+pub fn restore_points(listed: &Value, paired_at: Option<i64>) -> Vec<Value> {
     let at = |s: &Value| {
         chrono::DateTime::parse_from_rfc3339(s["time"].as_str().unwrap_or(""))
             .ok()
@@ -813,7 +959,9 @@ pub fn restore_points(listed: &Value) -> Vec<Value> {
         .map(|list| {
             list.iter()
                 .map(|s| json!({"id": s["id"], "short_id": s["short_id"], "time": s["time"], "paths": s["paths"], "host": s["hostname"],
-                    "future": at(s).is_some_and(|t| t > future_from)}))
+                    "files": s["summary"]["total_files_processed"], "bytes": s["summary"]["total_bytes_processed"],
+                    "future": at(s).is_some_and(|t| t > future_from),
+                    "since_pairing": paired_at.map(|p| at(s).is_some_and(|t| t >= p))}))
                 .collect()
         })
         .unwrap_or_default();
@@ -824,7 +972,7 @@ pub fn restore_points(listed: &Value) -> Vec<Value> {
 /// nekoserver-nest@snapshots.service
 pub fn snapshots(place: &Place) -> Result<()> {
     let invite = paired_now(place).ok_or_else(|| Error::new("Not paired with a family nest"))?;
-    refresh_snapshots(place, &invite)
+    refresh_snapshots(place, &invite).map(drop)
 }
 
 /// The most entries one folder's listing keeps for the page.
@@ -923,7 +1071,13 @@ pub fn check(place: &Place) -> Result<()> {
         tailscale: &tailscale,
     }
     .run();
-    write(&place.client_file("check.json"), &found)
+    write(&place.client_file("check.json"), &found)?;
+    // Reached at last: a pairing that does not know yet asks whether its slot holds
+    // restore points from before it, so the page says so at once.
+    if found["result"] == "ok" && old_points_unknown(place) {
+        let _ = refresh_snapshots(place, &invite);
+    }
+    Ok(())
 }
 
 /// One of the system's own folders, or a folder inside one (never restored into). A path
@@ -1456,6 +1610,11 @@ fn completed(place: &Place, state: &mut Value, done: &Value, original: bool, unf
     ));
     if original {
         let _ = std::fs::remove_file(unfinished);
+        // What the nest held from before this pairing is back in place: new backups may
+        // follow it (a restore into a new folder from the page leaves that to the owner).
+        if let Err(e) = end_old_points_hold(place, "restored") {
+            println!("Family Nest: the backups could not be let go on after the restore ({e}); choose Start new backups on the Family Nest page");
+        }
         if let Err(e) = back_up_restored(place, &done["restored"]) {
             println!("Family Nest: the restored folders could not be chosen for the backups ({e}); choose them on the Family Nest page");
         }
@@ -1597,13 +1756,16 @@ mod tests {
         (root, place, invite)
     }
 
-    /// `tick`, once backup.lock is free: a test beside this one whose child was forked
-    /// while the last tick held the lock keeps its descriptor (and the lock) until the
-    /// child runs its program, and a tick that finds the lock held does nothing.
+    /// Waits until the job lock `name` is free: a test beside this one whose child was
+    /// forked while this test's last job held the lock keeps its descriptor (and the lock)
+    /// until the child runs its program, and a job that finds the lock held does nothing.
+    fn when_free(place: &Place, name: &str) {
+        drop(common::lock_wait(&place.client_file(name), Duration::from_secs(10)).unwrap());
+    }
+
+    /// `tick`, once backup.lock is free (when_free).
     fn tick_when_free(place: &Place) {
-        drop(
-            common::lock_wait(&place.client_file("backup.lock"), Duration::from_secs(10)).unwrap(),
-        );
+        when_free(place, "backup.lock");
         tick(place).unwrap();
     }
 
@@ -1626,6 +1788,7 @@ mod tests {
         let status = read(&place.client_file("status.json"));
         assert_eq!(status["state"], "failed");
         assert_eq!(status["message"], SETUP_RESTORE_UNFINISHED);
+        when_free(&place, "backup.lock");
         let refused = backup_now(&place).unwrap_err().to_string();
         assert_eq!(refused, SETUP_RESTORE_UNFINISHED);
         assert!(!root.join("ran").exists());
@@ -1638,6 +1801,85 @@ mod tests {
         assert!(root.join("ran").exists());
         let status = read(&place.client_file("status.json"));
         assert_ne!(status["message"], SETUP_RESTORE_UNFINISHED);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A server paired anew (a rebuild, with the Recovery Kit) whose slot holds restore
+    /// points from before that pairing: its backups wait, or the new, nearly empty folders
+    /// would push those restore points out at the nest's tidy-up.
+    #[test]
+    fn a_new_pairing_with_older_restore_points_holds_the_backups() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, place, _) = paired_place("old-points");
+        let restic = root.join("no-restic");
+        std::fs::write(
+            &restic,
+            format!(
+                "#!/bin/sh\ncase \"$*\" in\n*version*) echo 'restic 0.18.1';;\n*snapshots*) echo '[{{\"id\":\"old1\",\"short_id\":\"old1\",\"time\":\"2026-01-01T02:00:00Z\",\"paths\":[\"/srv/photos\"]}}]';;\n*backup*) touch {}/ran; exit 12;;\nesac\n",
+                root.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let folder = root.join("photos");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("new.jpg"), "made since").unwrap();
+        write(
+            &place.client_file("settings.json"),
+            &json!({"folders": [folder], "time": "02:00"}),
+        )
+        .unwrap();
+        // Paired just now, as paired_with records it.
+        write(
+            &place.client_file("pairing.json"),
+            &json!({"at": super::super::now(), "old_points": "unknown"}),
+        )
+        .unwrap();
+        std::fs::write(place.client_file("run-now"), "").unwrap();
+        tick_when_free(&place.for_nest(""));
+        assert!(!root.join("ran").exists(), "a backup went to the slot");
+        let pairing = read(&place.client_file("pairing.json"));
+        assert_eq!(pairing["old_points"], "held");
+        assert_eq!(pairing["found"]["newest"], "2026-01-01T02:00:00Z");
+        let status = read(&place.client_file("status.json"));
+        assert_eq!(status["message"], OLD_POINTS_HELD);
+        when_free(&place, "backup.lock");
+        assert_eq!(backup_now(&place).unwrap_err().to_string(), OLD_POINTS_HELD);
+        // The owner chooses to start new backups: a backup runs at once.
+        start_new_backups(&place).unwrap();
+        tick_when_free(&place.for_nest(""));
+        assert!(root.join("ran").exists());
+        assert_eq!(read(&place.client_file("pairing.json"))["old_points"], "new_chosen");
+        // A slot holding no restore point from before the pairing holds nothing.
+        std::fs::remove_file(root.join("ran")).unwrap();
+        write(
+            &place.client_file("pairing.json"),
+            &json!({"at": 1_000_000_000, "old_points": "unknown"}),
+        )
+        .unwrap();
+        std::fs::write(place.client_file("run-now"), "").unwrap();
+        tick_when_free(&place.for_nest(""));
+        assert!(root.join("ran").exists());
+        assert_eq!(read(&place.client_file("pairing.json"))["old_points"], "none");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Setup's restore into the folders' own places ends the hold: what was there before
+    /// is back, and new backups may follow.
+    #[test]
+    fn setups_restore_ends_the_hold_of_older_restore_points() {
+        let (root, place, _) = paired_place("old-points-restored");
+        let held = json!({"at": 5, "old_points": "held", "found": {"count": 1}});
+        write(&place.client_file("pairing.json"), &held).unwrap();
+        write(&place.client_file("settings.json"), &json!({"folders": ["/x"], "time": "02:00"})).unwrap();
+        let mut state = json!({"state": "running", "original": true});
+        completed(&place, &mut state, &json!({}), true, &place.client_file("restore-original.json"));
+        assert_eq!(read(&place.client_file("pairing.json"))["old_points"], "restored");
+        assert!(backup_held(&place).is_none());
+        // A restore into a new folder from the page leaves it: the owner chooses.
+        write(&place.client_file("pairing.json"), &held).unwrap();
+        completed(&place, &mut state, &json!({}), false, &place.client_file("restore-original.json"));
+        assert_eq!(backup_held(&place), Some(OLD_POINTS_HELD));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1717,7 +1959,8 @@ mod tests {
         for (original, words) in [(true, FINISH_IN_SETUP), (false, "into a new folder")] {
             let request = json!({"snapshot": "", "original": original});
             write(&place.client_file("restore-request.json"), &request).unwrap();
-            restore(&place).unwrap();
+            when_free(&place, "restore.lock");
+        restore(&place).unwrap();
             let result = read(&place.client_file("restore.json"));
             assert_eq!(result["state"], "failed");
             assert!(
@@ -1847,6 +2090,7 @@ mod tests {
             ),
         )
         .unwrap();
+        when_free(&place, "restore.lock");
         restore(&place).unwrap();
         assert!(args().contains("--overwrite never"));
         assert!(!args().contains("if-changed"));
@@ -1862,6 +2106,7 @@ mod tests {
         )
         .unwrap();
         std::fs::remove_file(root.join("args")).unwrap();
+        when_free(&place, "restore.lock");
         restore(&place).unwrap();
         let tried = args();
         let line = |overwrite: &str| {
@@ -1936,6 +2181,7 @@ mod tests {
         let paths = json!([photos.display().to_string(), music.display().to_string()]);
         let request = json!({"snapshot": "ab12", "paths": paths, "original": true});
         write(&place.client_file("restore-request.json"), &request).unwrap();
+        when_free(&place, "restore.lock");
         restore(&place).unwrap();
         // Ten minutes later the owner puts a photo of their own in the folder.
         let unfinished = place.client_file("restore-original.json");
@@ -1949,6 +2195,7 @@ mod tests {
         )
         .unwrap();
         std::fs::remove_file(root.join("args")).unwrap();
+        when_free(&place, "restore.lock");
         restore(&place).unwrap();
         let tried = std::fs::read_to_string(root.join("args")).unwrap();
         let line = |overwrite: &str| {
@@ -2089,6 +2336,7 @@ mod tests {
         let into = root.join("restored").display().to_string();
         let request = json!({"snapshot": "ab12", "target": into, "paths": []});
         write(&place.client_file("restore-request.json"), &request).unwrap();
+        when_free(&place, "restore.lock");
         restore(&place).unwrap();
         // The person who asked opens it without sudo.
         let mode = std::fs::metadata(root.join("restored"))
@@ -2111,6 +2359,7 @@ mod tests {
         std::fs::remove_dir_all(root.join("restored")).unwrap();
         std::fs::remove_file(root.join("args")).unwrap();
         fake(1 << 60);
+        when_free(&place, "restore.lock");
         restore(&place).unwrap();
         let ended = read(&place.client_file("restore.json"));
         assert!(ended["message"]
@@ -2235,25 +2484,25 @@ mod tests {
         write(&place.client_file("status.json"), &before).unwrap();
         let mark = json!({"state": "running", "at": super::super::now()});
         write(&place.client_file("restore.json"), &mark).unwrap();
-        tick(&place.for_nest("")).unwrap();
+        tick_when_free(&place.for_nest(""));
         let status = read(&place.client_file("status.json"));
         assert_eq!(status["state"], "waiting_retry");
         assert_eq!(status["message"], RESTORE_AT_WORK);
         // The restore done, the card says again what it said before.
         std::fs::remove_file(place.client_file("restore.json")).unwrap();
-        tick(&place.for_nest("")).unwrap();
+        tick_when_free(&place.for_nest(""));
         assert_eq!(read(&place.client_file("status.json")), before);
         // "Back up now" pressed between the restore's end and the next tick keeps its own
         // words once that tick comes.
         write(&place.client_file("restore.json"), &mark).unwrap();
-        tick(&place.for_nest("")).unwrap();
+        tick_when_free(&place.for_nest(""));
         std::fs::remove_file(place.client_file("restore.json")).unwrap();
         let lock = common::lock(&place.client_file("backup.lock")).unwrap();
         let status = read(&place.client_file("status.json"));
         let mut backup = Backup::new(&place, invite, json!({}), status, lock);
         backup.say("failed", "The nest is full.").unwrap();
         drop(backup);
-        tick(&place.for_nest("")).unwrap();
+        tick_when_free(&place.for_nest(""));
         assert_eq!(
             read(&place.client_file("status.json"))["message"],
             "The nest is full."
@@ -2350,6 +2599,7 @@ mod tests {
         let old = super::super::now() - 3600;
         // Cut off an hour ago, its lock free: it is not at work, and is said as stopped.
         write(&mark, &json!({"state": "running", "started_at": old})).unwrap();
+        when_free(&place, "restore.lock");
         assert!(!restore_at_work(&place));
         assert_eq!(read(&mark)["state"], "failed");
         assert_eq!(read(&mark)["message"], CUT_OFF);
@@ -2359,6 +2609,7 @@ mod tests {
             &json!({"state": "running", "started_at": old, "original": true}),
         )
         .unwrap();
+        when_free(&place, "restore.lock");
         assert!(!restore_at_work(&place));
         assert!(read(&mark)["message"]
             .as_str()
@@ -2576,7 +2827,7 @@ mod tests {
         let listed = json!([
             {"id": "aa", "short_id": "a", "time": "2026-11-28T02:00:00Z", "paths": ["/x"], "hostname": "h"},
             {"id": "bb", "short_id": "b", "time": "2026-11-30T02:00:00Z", "paths": ["/x"], "hostname": "h"}]);
-        let points = restore_points(&listed);
+        let points = restore_points(&listed, None);
         assert_eq!(points[0]["id"], "bb");
         assert_eq!(points[1]["host"], "h");
     }
@@ -2590,7 +2841,7 @@ mod tests {
             {"id": "ff", "time": later, "paths": ["/x"]},
             {"id": "aa", "time": "2026-11-28T02:00:00Z", "paths": ["/x"]},
             {"id": "bb", "time": "2026-11-30T02:00:00Z", "paths": ["/x"]}]);
-        let points = restore_points(&listed);
+        let points = restore_points(&listed, None);
         let ids: Vec<&str> = points.iter().map(|p| p["id"].as_str().unwrap()).collect();
         assert_eq!(ids, ["bb", "aa", "ff"]);
         assert_eq!(points[2]["future"], true);

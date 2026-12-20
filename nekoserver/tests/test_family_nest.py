@@ -75,10 +75,37 @@ class ReadyLineTests(unittest.TestCase):
 
 
 class RestorePointTests(unittest.TestCase):
+    def test_the_newest_restore_point_from_before_the_pairing_is_always_offered(self):
+        # After twelve nights of this server's own backups, the ten newest are all its own.
+        new = [{'id': f'n{n}', 'since_pairing': True} for n in range(12)]
+        old = [{'id': 'old1', 'since_pairing': False}, {'id': 'old2', 'since_pairing': False}]
+        offered = family_nest.offered_points(new + old)
+        self.assertEqual(len(offered), 10)
+        self.assertEqual(offered[-1]['id'], 'old1')
+        # Among the ten newest already: the list is the ten newest.
+        self.assertEqual(family_nest.offered_points(old + new), (old + new)[:10])
+
+    def test_setup_says_the_backups_wait_while_the_nest_holds_older_restore_points(self):
+        ctx = SimpleNamespace(log=mock.Mock())
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            family_nest.say_backups_wait(ctx, folder)
+            ctx.log.assert_not_called()
+            (folder / 'client').mkdir()
+            (folder / 'client' / 'pairing.json').write_text('{"old_points": "held"}')
+            family_nest.say_backups_wait(ctx, folder)
+        self.assertIn('Start new backups', ctx.log.call_args[0][0])
+
     def test_a_restore_point_is_named_by_its_time_and_every_folder(self):
         point = {'time': '2026-11-30T02:00:41.1Z', 'paths': ['/a', '/b', '/c', '/d', '/e']}
         self.assertEqual(family_nest.restore_point_label(point), '2026-11-30 02:00: /a, /b, /c, /d, /e')
         self.assertEqual(family_nest.restore_point_label({'time': '', 'paths': None}), ': ')
+        # Its size, when restic noted it, and whether this server made it since it was paired.
+        sized = dict(point, files=41203, bytes=812_400_000_000, since_pairing=True)
+        self.assertEqual(
+            family_nest.restore_point_label(sized),
+            '2026-11-30 02:00: /a, /b, /c, /d, /e (41,203 files, 812.4 GB) (made by this server since it was paired)',
+        )
         # One dated in the future (the runtime lists it last) is never shown as an ordinary one.
         future = dict(point, time='2027-09-01T02:00:00Z', future=True)
         self.assertIn('DATED IN THE FUTURE', family_nest.restore_point_label(future))

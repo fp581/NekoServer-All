@@ -79,6 +79,7 @@ pub fn answer(cfg: &Value, op: &str, request: &Value) -> Value {
         "nest_pair" => pair(&place, request),
         "nest_settings" => client_settings(&place, request),
         "nest_backup" => backup_now(&place),
+        "nest_start_new_backups" => start_new_backups(&place, request),
         "nest_check" => start_check(&place),
         "nest_snapshots" => asking_for_snapshots(&place),
         "nest_restore" => restore(&place, request),
@@ -316,6 +317,9 @@ fn client_state(place: &Place) -> Value {
             "restore": read(&place.client_file("restore.json")),
             "kit": read(&place.client_file("kit.json")),
             "kit_result": read(&place.client_file("kit-result.json")),
+            // Whether the slot held restore points from before this pairing, and the hold
+            // of the backups that follows (client::pairing).
+            "pairing": client::pairing(place),
         }),
     }
 }
@@ -573,6 +577,9 @@ fn paired_with(place: &Place, text: &str) -> Result<()> {
         ] {
             let _ = std::fs::remove_file(place.client_file(old));
         }
+        // Whether this slot holds restore points from before is asked once the nest is
+        // reached: until then no backup goes to it (client::pairing).
+        client::new_pairing(place)?;
     }
     Ok(())
 }
@@ -708,6 +715,19 @@ fn backup_now(place: &Place) -> Result<Value> {
         "backup",
         "Backing up now. You can close this page; the backup goes on.",
     )
+}
+
+/// "Start new backups": the nest holds restore points from before this server was paired
+/// with it, and the owner does not need them (client::start_new_backups). The page asks
+/// first, in words that say the nest's tidy-up then removes them over the coming months.
+fn start_new_backups(place: &Place, request: &Value) -> Result<Value> {
+    if request["confirm"] != true {
+        return Err(Error::new(
+            "Confirm first: new backups push the restore points from before out at the nest's tidy-up",
+        ));
+    }
+    client::start_new_backups(place)?;
+    Ok(ok("New backups start now. The restore points from before stay at the nest until its tidy-up removes them, over the coming weeks and months, as it does with old backups."))
 }
 
 fn restore(place: &Place, request: &Value) -> Result<Value> {

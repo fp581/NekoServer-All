@@ -1088,6 +1088,7 @@ const CONTROL_OPS: &[(&str, &str)] = &[
     ("nest-machine-sign-in", "nest_machine_sign_in"),
     ("nest-browse", "nest_browse"),
     ("nest-forget", "nest_forget"),
+    ("nest-start-new-backups", "nest_start_new_backups"),
     // The family library (nest/library.rs).
     ("nest-library", "nest_library"),
     ("nest-library-sign-in", "nest_library_sign_in"),

@@ -3409,6 +3409,22 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
                 ),
             );
         }
+        // The nest holds restore points from before this server was paired with it, and the
+        // backups wait (nest::client::pairing): said alone, never as "no folders chosen",
+        // which would lead the owner to start the backups that push them out.
+        if nest["old_points"]["old_points"] == "held" {
+            let newest = text(&nest["old_points"]["found"]["newest"]);
+            out.add(
+                format!("nest:backup:{}", nest_alert_id(nest)),
+                "warning",
+                format!("Backups to {who} wait: it holds backups from before"),
+                &format!(
+                    "{who} keeps restore points of this home from before this server was paired with it (the newest from {}). New backups would push them out at the nest's tidy-up, so none are made. Restore them first: run  sudo bash install.sh  on this server and choose Restore from a Family Nest, or restore folders on the Family Nest page. If you do not need them, choose Start new backups on the Family Nest page.",
+                    newest.chars().take(10).collect::<String>()
+                ),
+            );
+            continue;
+        }
         let last = nest["last_success"].as_u64();
         let failed = nest["state"] == "failed";
         let stale = last.is_some_and(|at| crate::nest::host::late(at, now));
@@ -4610,7 +4626,8 @@ pub fn run(a: &Args) -> Result<()> {
                             "paired_at": modified_at(&one.pairing_file()),
                             "no_folders": crate::nest::client::folders(&settings).is_empty(),
                             "missing_folders": status["missing_folders"],
-                            "future": future_points(&points)}))
+                            "future": future_points(&points),
+                            "old_points": crate::nest::client::pairing(&one)}))
                     })
                     .collect::<Vec<_>>());
             }
@@ -9456,6 +9473,25 @@ mod split_tests {
             crate::notify::label_of("nest:backup:first").unwrap(),
             "Family Nest: this home's backups to a nest need you"
         );
+    }
+
+    /// A rebuilt server whose nest holds restore points from before its pairing: one alert
+    /// that says to restore or to choose Start new backups, never "choose your folders".
+    #[test]
+    fn a_nest_holding_older_restore_points_is_said_without_no_folders_chosen() {
+        let day = 86_400;
+        let s = json!({"generated_at": (10 * day) as f64, "nest": {"backups": [
+            {"id": "", "from": "Grandma", "state": "failed", "message": crate::nest::client::OLD_POINTS_HELD,
+                "paired_at": (8 * day) as f64, "no_folders": true,
+                "old_points": {"old_points": "held", "found": {"count": 14, "newest": "2026-11-30T02:00:00Z"}}}]}});
+        let mut out = Alerts::default();
+        nest_backup_alerts(&mut out, &s);
+        assert_eq!(out.0.len(), 1);
+        assert_eq!(out.0[0]["title"], "Backups to Grandma wait: it holds backups from before");
+        let detail = text(&out.0[0]["detail"]);
+        assert!(detail.contains("(the newest from 2026-11-30)"), "{detail}");
+        assert!(detail.contains("Start new backups"), "{detail}");
+        assert!(!detail.contains("No folders"), "{detail}");
     }
 
     /// Restore points dated in the future: the nest's owner is told by its tidy-up, the
