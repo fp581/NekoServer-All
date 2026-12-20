@@ -5182,6 +5182,9 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         // A monthly check cut off after its commit passed: the month's system updates
         // start now, while the night lasts, as they do at the end of a run. Cut off before
         // it passed, they are not installed, and that is said.
+        if installed && ours("audit") {
+            retry_not_needed(Path::new("/etc/systemd/system"), &systemctl);
+        }
         if installed
             && ours("audit")
             && crate::system_update::wanted(&cfg, crate::system_update::Kind::All)
@@ -5303,6 +5306,9 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
     match result {
         Err(failure) if !common::postponed(&failure) => Err(retried(failure)),
         Ok(()) => {
+            if !again {
+                retry_not_needed(Path::new("/etc/systemd/system"), &systemctl);
+            }
             if !again && crate::system_update::wanted(&cfg, crate::system_update::Kind::All) {
                 crate::system_update::start(
                     crate::system_update::Kind::All,
@@ -6866,6 +6872,15 @@ fn retry_timer(units: &Path, when: Option<&str>, systemctl: &dyn Fn(&[&str]) -> 
         && systemctl(&["enable", RETRY_NIGHT_TIMER])
         && systemctl(&["restart", RETRY_NIGHT_TIMER])
 }
+/// A monthly check that passed needs no try the next night: the timer an earlier failure
+/// set is switched off (when you then started the check by hand, as its message says you
+/// may, it would otherwise run a second full check). Only when NekoServer's timer file is
+/// there, so a month without one reloads nothing.
+fn retry_not_needed(units: &Path, systemctl: &dyn Fn(&[&str]) -> bool) {
+    if units.join(RETRY_NIGHT_TIMER).exists() {
+        retry_timer(units, None, systemctl);
+    }
+}
 /// `day` ("YYYY-MM-DD"), or the day after when it is the weekly update night (`update_day`,
 /// "Mon" to "Sun"): both start at the same time, and one would lose its night.
 fn past_update_night(day: &str, update_day: &str) -> String {
@@ -8200,7 +8215,23 @@ pub(crate) mod tests {
                 "daemon-reload".to_string()
             ]
         );
+        // A check that passes before that night switches the timer off; with none
+        // there, nothing is done.
+        ran.borrow_mut().clear();
+        retry_not_needed(&units, &systemctl);
+        assert!(ran.borrow().is_empty());
+        assert!(retry_timer(&units, Some("2026-11-03 02:30:00"), &systemctl));
+        ran.borrow_mut().clear();
+        retry_not_needed(&units, &systemctl);
+        assert!(!units.join(RETRY_NIGHT_TIMER).exists());
+        assert_eq!(
+            ran.borrow()[0],
+            format!("disable --now {RETRY_NIGHT_TIMER}")
+        );
         let source = include_str!("maintenance.rs");
+        let run = &source[source.find("pub fn run(a: &Args, recover: bool)").unwrap()..];
+        let run = &run[..run.find("\n}\n").unwrap()];
+        assert_eq!(run.matches("retry_not_needed(").count(), 2);
         let body = &source[source.find("fn again_next_night(").unwrap()..];
         assert!(!body[..body.find("\n}\n").unwrap()].contains("systemd-run"));
         // The report has the time for programs too.
