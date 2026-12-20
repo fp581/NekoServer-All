@@ -123,6 +123,25 @@ programs that change a system are few and known. The test stops with
 carry on. Add a program to the guard's list when NekoServer starts using a new one that
 changes the system.
 
+## Leaving alone what is not NekoServer's
+
+A job that copies, moves or deletes may reverse or replace only what it made itself; anything
+whose ownership it cannot prove stays as it was. `tests/foreign_files.py` checks that from the
+outside, the same way for every job:
+
+- `Sentinel.plant` puts the owner's files, a folder with a file in it and a link at the top of
+  each place a job works and one level down, and under names that collide with the job's own
+  (its new copy's folder, say). `assert_untouched` checks each one is still there with the same
+  bytes, mode and inode, and that no link was followed.
+- `assert_unchanged_when_said` lets a result say "Nothing was changed" or "unchanged" only when
+  the whole tree is as it was before.
+- `every_step` runs a job once per step with a failure at that step, and again with a power
+  cut there followed by the start's repair, lets the owner add files, then tries the job again.
+
+It is used today for `migrate.py`'s drive move (`tests/test_migrate_own_copy.py`), the Drives
+page's move (`tests/test_storage_jobs_owned.py`) and setup's NAS check. A new job that deletes,
+or a change to one, gets such a test.
+
 ## The fourteen user journeys
 
 The same fourteen journeys are run for every release (J10 to J14 since 0.50.0). Each has a record in
