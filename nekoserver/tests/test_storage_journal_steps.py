@@ -110,6 +110,7 @@ class MoveStepsTests(Marked):
                 ('journal', 'switch', True),
                 ('journal', 'start', True),
                 ('progress', 'start', None),
+                ('journal', 'start', True),  # the old folders are retired from here on
                 ('progress', 'check', None),
                 ('result', 'done'),
             ],
@@ -143,7 +144,7 @@ class MoveStepsTests(Marked):
         self.assertEqual(self.run_job('back', kind='photos', copy=ID), 0)
         self.assertEqual(self.journals()[0], ('copy', False))
         self.assertIn(('progress', 'copy', 7), self.marks)
-        self.assertEqual([j for j in self.journals() if j[1]], [('switch', True), ('start', True)])
+        self.assertEqual([j for j in self.journals() if j[1]], [('switch', True), ('start', True), ('start', True)])
 
     def test_an_old_copy_is_marked_for_deletion_before_it_is_touched(self):
         self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})

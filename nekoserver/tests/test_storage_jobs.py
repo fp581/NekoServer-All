@@ -48,6 +48,19 @@ def copy(source, target, final=False, out=print, again=False, skip=()):
     )
 
 
+def copy_deleting(source, target, final=False, out=print, again=False, skip=()):
+    """migrate.copy as it really is (rsync -a, with --delete on the last pass): the last pass
+    also removes from `target` what `source` does not have, `skip` at its top left alone."""
+    source, target = Path(source), Path(target)
+    copy(source, target, skip=skip)
+    if not final:
+        return
+    for path in sorted(target.rglob('*'), key=lambda p: -len(p.parts)):
+        rel = path.relative_to(target)
+        if rel.parts[0] not in skip and not os.path.lexists(source / rel):
+            path.rmdir() if path.is_dir() and not path.is_symlink() else path.unlink()
+
+
 class Jobs(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

@@ -1943,7 +1943,11 @@ def rebind_backups(config, out=print):
 
 
 def retire_old(job, kind, here):
-    """The old folders renamed into one old copy, out of every app's way."""
+    """The old folders renamed into one old copy, out of every app's way. Said in the journal
+    first: a finish done again after a power cut then never copies the old place over the new
+    one (finish_cut_move), as a folder that holds another kind's stays there emptied."""
+    if not job.undo().get('retiring'):
+        job.journal('start', True, retiring=True)
     if away(job.config, here):
         # Its folders are retired when it is back: nothing is written on it now.
         wait_for(job.state, {'job': 'retire', 'kind': kind, 'here': here, 'id': job.id})
@@ -2346,11 +2350,16 @@ def unswitch_files(job, kind, here):
         apply_change(forward, [['locations', kind, to]])
         unbind_backups(forward)
     unretire(job, kind, here)
-    for old, new, skip in zip(paths(job.config, kind, here), paths(job.config, kind, to), kind_skips(kind)):
-        if not away(job.config, to) and new.is_dir() and not os.path.ismount(new):
-            old.mkdir(parents=True, exist_ok=True)
-            migrate.copy(new, old, final=True, out=job.out, **copy_skip(skip))
-    sync_drives(root_of(job.config, here))
+    if not job.undo().get('copied_back'):
+        # A copy back cut off is done again from the new place, still whole; once undo_move
+        # below has begun to empty it, never again: its last pass would delete at the old
+        # place everything the new place no longer has.
+        for old, new, skip in zip(paths(job.config, kind, here), paths(job.config, kind, to), kind_skips(kind)):
+            if not away(job.config, to) and new.is_dir() and not os.path.ismount(new):
+                old.mkdir(parents=True, exist_ok=True)
+                migrate.copy(new, old, final=True, out=job.out, **copy_skip(skip))
+        sync_drives(root_of(job.config, here))
+        job.journal('unswitch', True, copied_back=True)
     apply_change(job.config, job.undo()['change'])
     job.save_settings()
     undo_move(job)
@@ -3167,7 +3176,7 @@ def forward_again(job, saved):
             target.parent.mkdir(parents=True, exist_ok=True)
             move_folder(copy_, target, skip)
     forward = [['locations', kind, None if kind == 'backups' and to == 'media' else to]]
-    job.journal('start', True, change=forward, files_back=False, taken_back=False)
+    job.journal('start', True, change=forward, files_back=False, copied_back=False, taken_back=False)
     job.reapply(read_state(JOURNAL, job.state))
 
 
@@ -3238,7 +3247,7 @@ def finish_cut_move(job, saved):
 
     try:
         stopped = list(dict.fromkeys([*earlier, *migrate.stop_writers(out=job.out, note=note, own=left_alone())]))
-        if not away(job.config, here):
+        if not away(job.config, here) and not job.undo().get('retiring'):
             news = paths(job.config, kind, saved['undo']['to'])
             for old, new, skip in zip(paths(job.config, kind, here), news, kind_skips(kind)):
                 if old.exists() and not os.path.ismount(old) and new.exists():

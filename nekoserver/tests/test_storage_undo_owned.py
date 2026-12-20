@@ -10,6 +10,7 @@ were the apps' own (the switch found them empty), so an undo then takes all they
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
+import shutil
 import sys
 import unittest
 from pathlib import Path
@@ -19,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import migrate  # noqa: E402
 import storage_jobs  # noqa: E402
-from tests.test_storage_jobs import ID, Jobs, copy, last_result, saved_journal  # noqa: E402
+from tests.test_storage_jobs import ID, Jobs, copy, copy_deleting, last_result, saved_journal  # noqa: E402
 
 FILMS = {'library/tv/show.mkv': 'show', 'library/downloads/a.part': 'dl', 'library/downloads/music/s.flac': 'song'}
 
@@ -279,6 +280,47 @@ class CutWhileUndoingTests(Owned):
         self.assertIn(str(self.d3 / 'library/tv/show.mkv'), last_result(self.root)['message'])
         self.assertFalse((self.d3 / f'nekoserver-new-movies-{ID}').exists())
         self.assert_films_still_on_media()
+
+    def test_a_power_cut_while_an_undone_switch_deletes_the_new_copy_keeps_the_films_downloads(self):
+        # The music is on d3 already, with its downloads inside the films' downloads folder there.
+        self.config['locations'] = {'movies': 'media', 'music': 'd3'}
+        shutil.rmtree(self.root / 'media/library/downloads/music')
+        self.files(self.d3, **{'library/music/x.flac': 'x', 'library/downloads/music/s.flac': 'song'})
+        self.write_settings()
+
+        def refused(job):
+            if job.config['locations']['movies'] == 'd3':
+                raise RuntimeError('setup refused d3')
+
+        def cut_in_the_delete(path, *_args, **_kwargs):
+            raise PowerCut
+
+        with (
+            mock.patch.object(migrate, 'copy', copy_deleting),
+            mock.patch.object(storage_jobs, 'setup_again', refused),
+            mock.patch.object(storage_jobs, 'refused_place', return_value=True),
+        ):
+            with mock.patch('shutil.rmtree', cut_in_the_delete), self.assertRaises(PowerCut):
+                self.run_job('move', kind='movies', to='d3')
+            self.assertEqual(saved_journal(self.root)['phase'], 'unswitch')
+            self.assertEqual(self.resume(), 0)
+        self.assertEqual((self.root / 'media/library/downloads/a.part').read_text(), 'dl')
+        self.assertEqual((self.root / 'media/library/tv/show.mkv').read_text(), 'show')
+        self.assertEqual((self.d3 / 'library/downloads/music/s.flac').read_text(), 'song')
+        self.assertEqual(self.saved()['locations']['movies'], 'media')
+
+    def test_a_power_cut_after_the_old_folders_were_retired_keeps_the_downloads_at_the_new_place(self):
+        # The music's downloads stay in the films' old downloads folder when it is retired.
+        self.write_settings()
+        with mock.patch.object(migrate, 'copy', copy_deleting):
+            with mock.patch.object(storage_jobs, 'paused', side_effect=PowerCut), self.assertRaises(PowerCut):
+                self.run_job('move', kind='movies', to='d3')
+            self.assertEqual(sorted(p.name for p in (self.root / 'media/library/downloads').iterdir()), ['music'])
+            self.assertEqual(self.resume(), 0)
+            storage_jobs.finish(self.config, self.settings, self.root / 'state', self.root / 'run')
+        self.assertEqual((self.d3 / 'library/downloads/a.part').read_text(), 'dl')
+        self.assertEqual((self.d3 / 'library/tv/show.mkv').read_text(), 'show')
+        self.assertEqual(last_result(self.root)['state'], 'resumed')
 
 
 if __name__ == '__main__':
