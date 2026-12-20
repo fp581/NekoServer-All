@@ -78,11 +78,11 @@ class OldBackupsTests(unittest.TestCase):
         opened = backups(steps=GO[:1])
         self.assertEqual(opened['title'], 'Let the old backups go?')
         self.assertIn(['Old backups may go', True], opened['windowButtons'])
-        done = backups(steps=GO, reply={'ok': True, 'message': 'The backups from before the drive change may go now.'})
+        done = backups(steps=GO, reply={'ok': True, 'message': 'The backups from before the drive change can now be deleted.'})
         self.assertEqual(
             done['sent'], [['old-backups-go', {'pin': '123456', 'origins': {'apps': [A], 'nextcloud': [A, B]}}]]
         )
-        self.assertEqual(done['said'], 'The backups from before the drive change may go now.')
+        self.assertEqual(done['said'], 'The backups from before the drive change can now be deleted.')
         self.assertIsNone(done['window'])
         # Until the server has read them again, the button is not offered a second time.
         self.assertNotIn(['Old backups may go', False], done['buttons'])

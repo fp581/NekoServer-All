@@ -784,7 +784,7 @@ class UserPanelFindingsTests(unittest.TestCase):
         tries, locked, old = page(
             (
                 'pinRefusal',
-                {'answer': {'error': 'E44', 'message': 'Wrong PIN. 3 tries left on this device', 'tries_left': 3}},
+                {'answer': {'error': 'E44', 'message': 'Wrong PIN. You have 3 tries left on this device', 'tries_left': 3}},
             ),
             (
                 'pinRefusal',
@@ -792,7 +792,7 @@ class UserPanelFindingsTests(unittest.TestCase):
                     'answer': {
                         'error': 'E45',
                         'wait_seconds': 300,
-                        'message': 'Too many wrong PINs: this device can try again in 5 minutes',
+                        'message': 'Too many wrong PINs. You can try again on this device in 5 minutes',
                     },
                     'now': noon,
                 },
@@ -800,11 +800,11 @@ class UserPanelFindingsTests(unittest.TestCase):
             ('pinRefusal', {'answer': {'error': 'E44'}}),
             zone='Asia/Jerusalem',
         )
-        self.assertEqual(tries, 'E44 · Wrong PIN. 3 tries left on this device.')
+        self.assertEqual(tries, 'E44 · Wrong PIN. You have 3 tries left on this device.')
         # 12:05 UTC is 14:05 in Israel (written as the browser's language writes times).
         self.assertRegex(
             locked,
-            r'^E45 · Too many wrong PINs: this device can try again in 5 minutes '
+            r'^E45 · Too many wrong PINs. You can try again on this device in 5 minutes '
             r'\(at (14:05|0?2:05\s?PM)\)\.$',
         )
         self.assertEqual(old, 'E44 · Wrong PIN.')
@@ -1899,7 +1899,7 @@ class MediaFoldersPageTests(unittest.TestCase):
         ssd = {
             'ok': False,
             'error': 'E47',
-            'message': "The app SSD is not connected, so your media folders can't be changed now.",
+            'message': 'Your apps drive is not connected, so your media folders cannot change now.',
         }
         (first, later, busy) = page(
             ('mediaFlow', {'result': None, 'look': ssd}),
@@ -1907,10 +1907,10 @@ class MediaFoldersPageTests(unittest.TestCase):
             # Refused only because a change is at work: the page follows that change.
             ('mediaFlow', {'result': media_result(state='working'), 'look': ssd, 'working': True}),
         )
-        self.assertIn('app SSD is not connected', first['page'])
+        self.assertIn('apps drive is not connected', first['page'])
         self.assertIn('Not looked at', first['page'])
         self.assertNotIn('plays no films', first['page'])
-        self.assertIn('app SSD is not connected', later['page'])
+        self.assertIn('apps drive is not connected', later['page'])
         self.assertIn('from the last look', later['page'])
         self.assertNotIn('Not looked at', busy['page'])
         self.assertIn('Working', busy['page'])
