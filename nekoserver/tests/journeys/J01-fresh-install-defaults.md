@@ -29,7 +29,7 @@ Finishing screen (`finishing_screen`, wizard.py:430; `headline`, wizard.py:337):
 
 First checkup (first_checkup.py:16 `JOBS`, run in that order): `App health check ...`
 `done`, then `App settings and databases`, `System and user settings`, `Photos and the
-Immich database, to the HDD`, `Photos and files, to the USB drive`, each `done` (the
+Immich database, to the media and backups drive`, `Photos and files, to the offline backup drive`, each `done` (the
 music backup is off by default); then `Checkup: N checks passed.` and no `Needs a look`.
 
 Units and times (template `backup_times` 04:15 / Sun 03:00 / 02:30; `job_times`,

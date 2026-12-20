@@ -87,7 +87,7 @@ class PageTests(unittest.TestCase):
         # Films: three folders refused. Shows: Enter alone (none of those), which is an answer.
         with mock.patch.object(existing_media, 'check', side_effect=refused):
             self.assertTrue(existing_page.ask(ctx, typed('yes', 'a', 'b', 'c', ''), said.append))
-        self.assertIn('No folder of films is used for now. Run setup again to give one.', said)
+        self.assertIn('NekoServer uses no folder of films for now. To add one, run setup again.', said)
         self.assertEqual(ctx.config[existing_page.ANSWERED], ['tv'])
         # The next run asks again, about films only.
         keys = []
@@ -127,7 +127,8 @@ class PageTests(unittest.TestCase):
             self.assertTrue(existing_page.ask(ctx, answers, said.append))
         check.assert_called_once_with(ctx.config, 'movies', '/mnt/tank/films', False)
         self.assertIn(
-            'Your films: /mnt/tank/films (nas:/tank). They are used where they are; nothing is copied or changed.', said
+            'Your films: /mnt/tank/films (nas:/tank). NekoServer uses them where they are. Nothing is copied or changed.',
+            said,
         )
         self.assertEqual(
             existing_media.extras(ctx.config),
@@ -178,7 +179,7 @@ class PageTests(unittest.TestCase):
             self.assertIsNone(
                 existing_page.folder_found(ctx.config, 'movies', 'films', (typed('a', 'b', 'c'), said.append))
             )
-        self.assertIn('No folder of films is used for now. Run setup again to give one.', said)
+        self.assertIn('NekoServer uses no folder of films for now. To add one, run setup again.', said)
 
     def test_a_folder_dragged_in_or_copied_from_a_shell_is_the_folder(self):
         """A folder dragged into the terminal comes in quotes, one copied from a shell has its
@@ -370,7 +371,7 @@ class CopyTests(unittest.TestCase):
             existing_page.one_kind(ctx.config, 'movies', 'films', (typed('/mnt/tank/films', '2'), said.append))
         self.assertEqual(ctx.config[existing_page.COPIES], [{'holds': 'movies', 'path': '/mnt/tank/films'}])
         self.assertNotIn('placement', ctx.config)
-        self.assertIn('copied into the NekoServer library once its drive is ready', said[-1])
+        self.assertIn('copies them into its library once that drive is ready', said[-1])
 
     def test_the_copy_says_what_it_will_do_then_copies_and_forgets_the_folder(self):
         ctx = context(**{existing_page.COPIES: [{'holds': 'movies', 'path': '/mnt/tank/films'}]})
