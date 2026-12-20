@@ -43,6 +43,18 @@ class OwnedTests(Jobs):
         foreign_files.assert_unchanged_when_said(self, message, before, foreign_files.tree_hash(self.d3))
         self.assertEqual(self.started, [])
 
+    def test_a_move_back_never_takes_an_empty_folder_of_the_owner_with_the_name_of_its_new_copy(self):
+        self.config['locations']['movies'] = 'd3'
+        self.files(self.d3, **{'library/tv/show.mkv': 'now'})
+        old = self.root / f'media/nekoserver-old-movies-{"f" * 16}'
+        self.files(old, **{'library/tv/show.mkv': 'before'})
+        theirs = self.root / f'media/nekoserver-new-movies-{ID}'
+        theirs.mkdir()  # empty: Linux would rename the old copy over it
+        self.assertEqual(self.run_job('back', kind='movies', copy='f' * 16), 1)
+        self.assertIn('is in the way', last_result(self.root)['message'])
+        self.assertTrue(theirs.is_dir() and old.is_dir())
+        self.assertEqual(self.started, [])
+
     def old_copy_on_media(self):
         """Films moved Media -> d3 (old copy O1 on Media), then d3 -> Media; the owner deleted
         the old copy that second move left on d3. O1 is on the drive the films are on now."""

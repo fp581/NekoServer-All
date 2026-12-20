@@ -2427,6 +2427,10 @@ def back(job):
     # The same warning and tick as a move to that drive.
     beside_ticked(job, kind, to, 'move back window', 'move {them} back')
     staging = root_of(job.config, to) / NEW_COPY.format(kind=kind, id=job.id)
+    if os.path.lexists(staging):
+        # The old copy is renamed to that name (Linux renames over an empty folder), and an
+        # undo deletes what it does not know there.
+        raise Stop(f'{staging} is in the way: something has the name of the new copy already. Nothing was changed.')
     job.journal(
         'copy', False, staging=str(staging), here=here, to=to, before=steps_working(job.config), here_away=bool(lost)
     )
