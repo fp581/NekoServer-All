@@ -185,7 +185,7 @@ The **Drives** page shows every disk in the server and where each kind of your d
 
 - **Use this drive**: it has one Linux filesystem (ext4, XFS or Btrfs). Its files are kept.
 - **Erase and prepare**: anything else (a new disk, one from Windows). Everything on it is erased and one ext4 filesystem is made. You type the disk's size and the end of its serial, as the page shows them.
-- No button, with the reason: the disk Linux runs from, a drive that already has a role, a disk that is mounted (unmount it first), a mirror's drive, swap, or a disk smaller than 8 GB.
+- No button, with the reason: the system drive (the drive Linux runs from), a drive that already has a role, a disk that is mounted (unmount it first), a mirror's drive, swap, or a disk smaller than 8 GB.
 
 The drive becomes an **Extra drive** and is connected at every start. **Stop using this drive** disconnects one that holds nothing of NekoServer's; nothing on it is erased. An Extra drive that is not connected is shown too, so one that died can still be given up; when the last look found an old copy on it, the page says so and asks for a tick that NekoServer then forgets that old copy (connected, the same drive is refused until the old copy is deleted or moved back). Work that waited for the drive to come back (tidying up after an earlier move) is dropped when it is given up, so a new disk that later gets its name never receives it.
 

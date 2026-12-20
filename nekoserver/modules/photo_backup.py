@@ -146,7 +146,7 @@ def no_backup_drive(config, inventory):
         )
     return (
         'No drive connected now can be the offline backup: it must be a formatted drive of its own (a USB drive, '
-        'say), not the disk Linux runs from, the apps drive or the media and backups drive. Plug one in first'
+        'say), not the system drive, the apps drive or the media and backups drive. Plug one in first'
     )
 
 

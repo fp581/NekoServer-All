@@ -1985,7 +1985,7 @@ class RecoveryWizardTests(unittest.TestCase):
             )
         said = '\n'.join(shown)
         self.assertIn('Your server cannot open the media drive at', said)
-        self.assertIn('that folder would be on the system disk', said)
+        self.assertIn('that folder would be on the system drive', said)
         self.assertFalse((self.media / 'restored').exists())
         self.assertFalse((self.media / 'restored-here').exists())
         self.assertEqual((elsewhere / 'files-back/files/a.txt').read_bytes(), b'kept')

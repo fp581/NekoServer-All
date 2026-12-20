@@ -305,7 +305,7 @@ once it answers again the folder is mounted and the apps start by themselves. Ev
 the setup log, `/etc/fstab`, `findmnt`, `external.json`, the journals of the NAS check
 and drive return. Cleanup: snapshot, the NFS server stopped.
 
-**J12 A PC with one drive.** The VM with no drive besides the disk Linux runs from,
+**J12 A PC with one drive.** The VM with no drive besides the system drive (the drive Linux runs from),
 Photos alone, the terminal only. Expected: the storage page recommends the system disk
 for the apps and for the media and backups, and says first what that means; the two
 parts are the folders `/var/lib/nekoserver/apps` and `/var/lib/nekoserver/media`, each

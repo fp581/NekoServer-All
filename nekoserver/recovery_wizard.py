@@ -343,7 +343,7 @@ def folder_problem(path, avoid=(), refuse=(), made_later=None):
     for mount in refuse:
         mount = Path(mount)
         if path == mount or mount in path.parents:
-            return f'Your server cannot open the media drive at {mount}, so that folder would be on the system disk. Pick a folder on another drive.'
+            return f'Your server cannot open the media drive at {mount}, so that folder would be on the system drive. Pick a folder on another drive.'
     for tree in avoid:
         tree = Path(tree)
         if path == tree or tree in path.parents or path in tree.parents:
@@ -1445,7 +1445,7 @@ def hdd_ready(config):
 
 HDD_MISSING = (
     'Your server cannot open the media drive at {mount}. It may be unplugged, or another drive may be there. '
-    'The usual restore folder there would then be on the system disk and could fill it up. Plug in the media '
+    'The usual restore folder there would then be on the system drive and could fill it up. Plug in the media '
     'drive (or restart) and try again, or type a folder on another drive with enough room.'
 )
 

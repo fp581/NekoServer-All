@@ -400,7 +400,10 @@ class StorageGuideTests(unittest.TestCase):
         """STORAGE.md does not say it "is never offered as the SSD, HDD or USB drive": it is,
         for a PC with one drive (only the USB backup drive must be a drive of its own)."""
         printed = (ROOT / 'tests/golden/drive-questions.txt').read_text()
-        self.assertIn('the disk Linux runs from\n       Can be the apps drive or the media and backups drive.', printed)
+        self.assertIn(
+            'the system drive (the drive Linux runs from)\n       Can be the apps drive or the media and backups drive.',
+            printed,
+        )
         text = doc('STORAGE.md')
         self.assertNotIn('never offered as the SSD', text)
         self.assertIn('is never offered as the USB drive', text)

@@ -53,7 +53,7 @@ class BindLinesTests(unittest.TestCase):
             notes,
             [
                 '/srv/nekoserver: the earlier drive (UUID=dead) is not connected; its line in /etc/fstab is '
-                f'replaced by one for the folder {APPS} on the disk Linux runs from'
+                f'replaced by one for the folder {APPS} on the system drive'
             ],
         )
         theirs = '/home/me /srv/nekoserver none bind 0 0'

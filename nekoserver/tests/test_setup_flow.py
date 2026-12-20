@@ -760,9 +760,9 @@ class SetupWindowTests(unittest.TestCase):
 
     DRIVES = [
         {
-            'number': 1, 'name': 'nvme0n1', 'what': 'WD SN770, 477 GB NVMe SSD', 'state': 'the disk Linux runs from',
+            'number': 1, 'name': 'nvme0n1', 'what': 'WD SN770, 477 GB NVMe SSD', 'state': 'the system drive (the drive Linux runs from)',
             'details': 'Details: nvme0n1', 'role': '',
-            'why': 'it is the disk Linux runs from, which NekoServer never uses for your files',
+            'why': 'it is the system drive, which NekoServer never uses for your files',
         },
         {
             'number': 2, 'name': 'sda1', 'what': 'Samsung SSD 870, 466 GB SSD, named "apps"', 'state': 'ready to use',
@@ -800,7 +800,7 @@ class SetupWindowTests(unittest.TestCase):
                 # In plain words; the filesystem and the ID are in each card's Details only.
                 {
                     'name': '1 · WD SN770, 477 GB NVMe SSD',
-                    'facts': ['Not this one: it is the disk Linux runs from, which NekoServer never uses for your files'],
+                    'facts': ['Not this one: it is the system drive, which NekoServer never uses for your files'],
                     'details': 'nvme0n1', 'off': True, 'radioHidden': False,
                 },
                 {
@@ -902,7 +902,7 @@ class SetupWindowTests(unittest.TestCase):
             lists[0]['options'],
             [
                 ['', 'Choose a drive…', False],
-                ['1', '1 · WD SN770, 477 GB NVMe SSD (not this one: it is the disk Linux runs from, which '
+                ['1', '1 · WD SN770, 477 GB NVMe SSD (not this one: it is the system drive, which '
                  'NekoServer never uses for your files)', True],
                 ['2', '2 · Samsung SSD 870, 466 GB SSD, named "apps"', False],
                 ['3', '3 · WDC WD20EZRZ, 1.8 TB HDD, named "media" (not this one: it is already the media and backups drive)', True],

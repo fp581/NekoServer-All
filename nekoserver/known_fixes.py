@@ -91,7 +91,7 @@ FIXES = (
         'title': 'A drive is full',
         'steps': (
             'See which one, in a second terminal (Ctrl+Alt+T):  df -h  (the line at or near 100%).',
-            'Make room on it. On the disk Linux runs from,  sudo journalctl --vacuum-size=200M  frees old logs, '
+            'Make room on it. On the system drive (the drive Linux runs from),  sudo journalctl --vacuum-size=200M  frees old logs, '
             'and the Downloads folder is the usual place for big files. On the apps drive or the media drive, move '
             'or delete what you no longer need.',
             RETRY,

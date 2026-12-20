@@ -35,7 +35,7 @@ Run setup (`sudo bash install.sh`) and, on its first page, under **Storage**, sw
    - Otherwise it says why it can't be one: a card of another set (this server's own
      cards from before it was set up again are one too: see below), a card that already
      holds files, a full card, a filesystem other than ext4 or exFAT, a drive built into
-     the PC, the disk Linux runs from or one of NekoServer's own drives.
+     the PC, the system drive (the drive Linux runs from) or one of NekoServer's own drives.
 
 The cards are numbered: card 1, card 2 and so on. Together they are **the set**.
 

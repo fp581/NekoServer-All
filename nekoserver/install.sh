@@ -440,10 +440,10 @@ if "$apply"; then
       system_free=$(printf '%s\n' "$df_output" | tail -n 1 | tr -dc '0-9')
     fi
     if [[ -z "$system_free" ]]; then
-      echo "Could not measure the free space on the system disk ($system_path); continuing." >&2
+      echo "Could not measure the free space on the system drive ($system_path); going on." >&2
       echo 'Make sure at least 5 GB is free there before the update.' >&2
     elif ((system_free < 5120)); then
-      echo "The system disk has only $((system_free / 1024)) GB free. The system update and the packages" >&2
+      echo "The system drive has only $((system_free / 1024)) GB free. The system update and the packages" >&2
       echo 'need at least 5 GB there (your apps and files go on the apps drive and the media drive instead).' >&2
       echo "Free some space (for example: $clean_hint), then run  sudo bash install.sh  again." >&2
       exit 1

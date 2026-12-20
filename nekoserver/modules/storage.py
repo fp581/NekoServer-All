@@ -605,7 +605,7 @@ def system_folder(record, key):
     if key not in SYSTEM_FOLDERS or record['folder'] != SYSTEM_FOLDERS[key]:
         raise RuntimeError(
             f'"folder" of "{key}" under "storage" in my-config.json must be {SYSTEM_FOLDERS.get(key, "left out")}: '
-            'it is set by setup when the disk Linux runs from is chosen. Take it out and run setup again to choose a drive.'
+            'setup sets it when you choose the system drive. Take it out and run setup again to choose a drive.'
         )
     return SYSTEM_FOLDERS[key]
 
@@ -724,7 +724,7 @@ def validate_system_folder(uuid, fstype):
     reinstalled Linux has another: setup stops instead of using a folder of it unasked)."""
     if system_filesystem() != (uuid, fstype):
         raise RuntimeError(
-            f'The settings keep a part of NekoServer on the disk Linux runs from (UUID {uuid}), but Linux now runs '
+            f'The settings place a part of NekoServer on the system drive (UUID {uuid}), but Linux now runs '
             'from another filesystem: it was reinstalled, or the settings are from another PC. Take that drive\'s '
             'entry out of "storage" in my-config.json and run setup again to choose where it goes. Nothing was changed.'
         )
@@ -764,9 +764,7 @@ def bind_line_index(lines, mountpoint, entry, connected=None, notes=None):
     up for the system disk). Any other line for the place stops setup."""
     folder = f'the folder {entry.split()[0]}'
     connected = connected or drive_connected
-    return replaceable_line(
-        lines, mountpoint, own_bind_line, connected, notes, folder + ' on the disk Linux runs from', folder
-    )
+    return replaceable_line(lines, mountpoint, own_bind_line, connected, notes, folder + ' on the system drive', folder)
 
 
 def replaceable_line(lines, mountpoint, mine, connected, notes, replaced_by, written_for, why=''):
@@ -863,7 +861,7 @@ def why_not(dev, system):
     """The reason one lsblk row is not offered as a drive."""
     name, kind, fs = DEV + str(dev.get('name')), dev.get('type', ''), dev.get('fstype')
     if system:
-        return f'{name} is on the disk Linux runs from, which NekoServer never uses for your files'
+        return f'{name} is on the system drive, which NekoServer never uses for your files'
     if kind not in VOLUME_KINDS:
         what = 'a loop device (a file attached as a disk)' if kind == 'loop' else f'a "{kind}" device'
         return (
@@ -2294,7 +2292,7 @@ def ahead_lines(config, inventory, places, installs=None):
     for key in ('data_ssd', 'media_hdd'):
         record = config.get('storage', {}).get(key) or {}
         folder = system_folder(record, key)
-        where = 'the disk Linux runs from' if folder and not on_one_drive(folder) else named(record.get('uuid'))
+        where = 'the system drive' if folder and not on_one_drive(folder) else named(record.get('uuid'))
         lines.append(f'{PAGE_ROLES[key]}: {where}')
     lines += [place_line(config, what, words, places[what]) for what, words, _ in WHERE if what in places]
     for what, row in (installs or {}).items():
@@ -2574,7 +2572,7 @@ def mount_all(context, specs, fstab=FSTAB):
             context.config['storage'][key]['subvolume'] = found
             pinned.append((key, uuid, fstype, target, found))
             context.log(
-                f'{target}: kept in the folder {found} of the disk Linux runs from; saved, so every check knows it'
+                f'{target}: kept in the folder {found} of the system drive; saved, so every check knows it'
                 if target in folders
                 else f'{target}: the drive\'s default Btrfs subvolume is {found}; saved, so it is always mounted'
             )
@@ -2675,8 +2673,8 @@ def the_folder_mounted(target, folder, found):
     is kept in."""
     if not found or not found.endswith(inside_filesystem(folder)):
         raise RuntimeError(
-            f'{target} should be the folder {folder} of the disk Linux runs from, but something else is '
-            f'mounted there ({found or "a whole filesystem"}). Unmount it (sudo umount {target}) and run setup again'
+            f'{target} should be the folder {folder} of the system drive, but something else is '
+            f'open there ({found or "a whole filesystem"}). Close it (sudo umount {target}) and run setup again'
         )
 
 

@@ -12,7 +12,7 @@ Have these ready:
   - A fast one for the apps. This guide calls it the SSD. It needs at least **20 GB** free; **100 GB** or more is recommended.
   - A big one for your films and the backups. This guide calls it the HDD. It needs at least **50 GB** free; **500 GB** or more is recommended.
   - If you have one, a USB drive for the offline backup.
-  - One drive, or the disk Linux runs from, can also hold everything.
+  - One drive, or the system drive (the drive Linux runs from), can also hold everything.
 - **Your phone**, with its app store working.
 - **About an hour**, and the PC connected to the internet.
 - **Only if you want to choose your own logins:** a PIN you will remember (6 to 8 digits) for the dashboard. With the recommended choice, setup makes every password and the PIN for you.
@@ -121,7 +121,7 @@ Setup first shows **everything connected to this PC**, numbered. For each drive 
 
 ```text
 Everything connected to this PC:
-  1) WD SN770, 477 GB NVMe SSD - the disk Linux runs from
+  1) WD SN770, 477 GB NVMe SSD - the system drive (the drive Linux runs from)
        Can be the apps drive or the media and backups drive.
        Details: nvme0n1
   2) Samsung SSD 870, 466 GB SSD, named "apps" - ready to use
@@ -153,7 +153,7 @@ What setup tells you as you choose:
 
 - **Choosing changes nothing on a drive.** Setup says the choice back in words, for example `Drive 2 (Samsung SSD 870, 466 GB SSD, named "apps") is the apps drive. Nothing on it is changed by choosing it.`
 - **A drive that cannot have a role is still in the list, with the reason** ("not this one: it is too small ..."). In the terminal, choosing it anyway says why and asks again. In the window it cannot be chosen.
-- **The disk Linux runs from can be chosen** (a PC with one drive). Setup then keeps that part in a folder of it and says what that means: if that disk fails, both go together, and a full disk stops Linux too. On a PC that keeps snapshots of that disk (Linux on Btrfs with snapper, as CachyOS has it, or Timeshift in its Btrfs mode) it says that too: the snapshots would hold what NekoServer keeps there, so files deleted later go on taking room until those snapshots are removed, and going back to a snapshot takes the apps and their files back to that day as well. A drive of its own has neither problem.
+- **The system drive can be chosen** (a PC with one drive). Setup then keeps that part in a folder of it and says what that means: if that disk fails, both go together, and a full disk stops Linux too. On a PC that keeps snapshots of that disk (Linux on Btrfs with snapper, as CachyOS has it, or Timeshift in its Btrfs mode) it says that too: the snapshots would hold what NekoServer keeps there, so files deleted later go on taking room until those snapshots are removed, and going back to a snapshot takes the apps and their files back to that day as well. A drive of its own has neither problem.
 - **Photos or music kept on the backups' drive** are told that their backup copy is then on the same drive. That protects against a mistake, not against losing that drive.
 - **The apps themselves** (their settings and databases) are installed together, on the apps drive. A drive of their own for one group's apps is not offered yet.
 - **A drive with less free space than recommended** is said as soon as the drives are chosen, with the question `Continue with this drive?` ([step 5](#5-drive-space)).
