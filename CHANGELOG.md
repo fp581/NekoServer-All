@@ -39,6 +39,7 @@ Fixes for what an outside review of rc.12 found, and one found in the soak test.
 - **Setup's Family Nest restore, tried again after it was cut off, never writes over a file you put in a folder since.** Such a folder is now restored without overwriting anything, and setup says a file there may be half written, where it used to say that the files that were there were kept. The restore also no longer takes the special bits off programs, or removes device files, that were in a folder before it wrote there: only what the restore itself wrote is changed.
 - "Take these cards back" no longer forgets a backup card that was set up on the page while it read the older cards: it looks at the catalogue again just before putting the rebuilt one in its place, and then changes nothing.
 - A second change asked for on the Drives page while a move runs (from another device, or a page left open) is now told the page is busy, not that a change did not finish and the server needs a restart.
+- When the Drives page cannot read how the last change ended (its result is damaged or too big), it now says so and where that file is, instead of showing nothing.
 
 ### Found in the soak test
 - The Updates page now uses the settle days you chose for its "installs from" dates, and shows when NekoServer upgrades by itself are switched off: setup now gives the dashboard both settings.

@@ -258,12 +258,31 @@ impl Storage {
         look
     }
 
+    /// How the last job ended (result.json): null before the first. One that is there but
+    /// cannot be read (damaged, of another format, or bigger than is read back) is said as
+    /// "unreadable" with its path: shown as no result, it would hide how a change ended.
+    fn result(&self) -> Value {
+        let path = self.state.join(fact("result"));
+        match common::json_from(&path, 200_000) {
+            Ok(found) if found["format"] == fact("format") => found,
+            Err(_) if fs::symlink_metadata(&path).is_err() => Value::Null,
+            _ => json!({
+                "state": "unreadable",
+                "path": path,
+                "message": format!(
+                    "How the last change to your drives ended could not be read: {} is damaged or too big. Press Look again to see where your files are now.",
+                    path.display()
+                ),
+            }),
+        }
+    }
+
     /// /api/status "storage_job": whether a job is at work, how far, and how the last one
     /// ended.
     pub fn job(&self) -> Value {
         let working = self.running() || self.waiting();
         let unfinished = self.unfinished();
-        let mut result = self.read("result", 200_000);
+        let mut result = self.result();
         if !working && !unfinished && result["state"] == "working" {
             result["state"] = json!("failed");
             result["message"] = json!(STOPPED);
@@ -876,6 +895,30 @@ mod tests {
             Arc::new(|_: &[&str]| (-1, String::new())),
         );
         assert_eq!(late.job()["result"]["state"], "working");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A result too big to read, or damaged, is said as such, with where it is: never as
+    /// no result at all, which would hide how the last change ended.
+    #[test]
+    fn a_result_that_cannot_be_read_is_said() {
+        let (s, _, root) = storage("unreadable");
+        let path = root.join("state/result.json");
+        let left = vec!["/mnt/nekoserver-drives/d3/a-long-path-left-behind"; 8000];
+        common::atomic_json(
+            &path,
+            &json!({"format": "neko-storage-v1", "id": "aa", "job": "move", "state": "problem", "left": left}),
+        )
+        .unwrap();
+        for _ in 0..2 {
+            let result = &s.job()["result"];
+            assert_eq!(result["state"], "unreadable", "{result}");
+            let message = result["message"].as_str().unwrap();
+            assert!(message.contains(&*path.to_string_lossy()), "{message}");
+            fs::write(&path, b"{\"format\": \"neko-storage-v1\", \"state\": ").unwrap();
+        }
+        fs::remove_file(&path).unwrap();
+        assert_eq!(s.job()["result"], Value::Null, "no result yet");
         let _ = fs::remove_dir_all(&root);
     }
 
