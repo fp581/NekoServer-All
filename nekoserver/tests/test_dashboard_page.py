@@ -2131,3 +2131,21 @@ class StreamingKeyAlertTests(unittest.TestCase):
         self.assertIn(why, said)
         self.assertIn('Streaming in Jellyfin needs a TMDB key', plain)
         self.assertNotIn('could not take the key', plain)
+
+
+@unittest.skipUnless(NODE, 'node is not installed')
+class LateAnswerTests(unittest.TestCase):
+    """Two looks of a page on their way, the newer answered first: the page keeps the newer
+    one (the audit's C5 and C6), and a reading asked for after a change is never dropped
+    because another was on its way (C7)."""
+
+    def test_an_older_answer_never_replaces_a_newer_one(self):
+        for which in ('nest', 'drives', 'media'):
+            with self.subTest(which=which):
+                self.assertEqual(page(('lateAnswers', which)), [2])
+
+    def test_the_folder_picker_shows_the_folder_opened_last(self):
+        self.assertEqual(page(('lateAnswers', 'browse')), ['/mnt/2'])
+
+    def test_a_reading_asked_for_while_one_is_on_its_way_follows_it(self):
+        self.assertEqual(page(('loadAgain', {})), [[1, 2]])

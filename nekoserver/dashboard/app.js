@@ -447,21 +447,34 @@ const LOADERS = {
   }
 };
 const ERROR_FIELD = { status: 'statusError', live: 'liveError', processes: 'processError', control: 'controlError' };
-const loading = {};
-async function load(kind) {
+const loading = {}; // kind: the reading on its way
+const loadingNext = {}; // kind: the one asked for meanwhile, which follows it
+/* A reading, then the page drawn. Asked for while one is on its way (after a change, or an
+ * unlock), that one may have left before the change: one more follows it, shared by every
+ * ask meanwhile. A timer's ask (`follow` false) is dropped then: the next tick comes. */
+function load(kind, follow = true) {
   if (loading[kind]) {
-    return;
+    if (follow) {
+      const next = () => {
+        loadingNext[kind] = null;
+        return load(kind);
+      };
+      loadingNext[kind] ??= loading[kind].then(next, next);
+    }
+    return loadingNext[kind] ?? loading[kind];
   }
-  loading[kind] = true;
-  try {
-    await LOADERS[kind]();
-    state[ERROR_FIELD[kind]] = null;
-  } catch (error) {
-    state[ERROR_FIELD[kind]] = error.code || 'E01';
-  } finally {
-    loading[kind] = false;
-    render();
-  }
+  loading[kind] = (async () => {
+    try {
+      await LOADERS[kind]();
+      state[ERROR_FIELD[kind]] = null;
+    } catch (error) {
+      state[ERROR_FIELD[kind]] = error.code || 'E01';
+    } finally {
+      loading[kind] = null;
+      render();
+    }
+  })();
+  return loading[kind];
 }
 /* A few minutes of live readings for the small charts. */
 function remember(live) {
@@ -3140,6 +3153,7 @@ const NEST = {
   // would still see the last backup's "Backed up" and stop looking for the whole upload.
   followUntil: 0,
   asking: new Map(), // key: {body, next} of each request on its way (nestAsk)
+  looks: 0, // nest-state asked for so far: only the newest answer is taken (lookAtNest)
   // The family library (docs/family-sharing-design.md idea 6): asked once the host side is shown and
   // after each of its changes, not every few seconds (it asks Jellyfin and Navidrome).
   library: null, // the last nest-library answer's "library"
@@ -3185,7 +3199,11 @@ function nestBusy(a = NEST.answer) {
   );
 }
 async function lookAtNest(quiet = false) {
+  const look = ++NEST.looks;
   const answer = await postControl('nest-state');
+  if (look !== NEST.looks) {
+    return; // a newer look was asked for meanwhile: its answer is the one shown
+  }
   if (answer.ok) {
     NEST.answer = answer;
     NEST.refused = null;
@@ -9211,7 +9229,9 @@ const MEDIA = {
   form: { kind: '', path: '', how: 'in_place', downloads: false, backup: true, drive: '', asked: '', way: '' },
   formKey: '',
   looks: 0, // how many looks have been sent and answered (a look asked for a drive just made)
-  askedAt: 0 // `looks` when a drive's own button was pressed: the form waits for a look after it
+  askedAt: 0, // `looks` when a drive's own button was pressed: the form waits for a look after it
+  states: 0, // media-state asked for so far: only the newest answer is taken (mediaState)
+  browsed: 0 // media-browse asked for so far: only the folder opened last is shown (mediaBrowse)
 };
 const MEDIA_POLL = 2000; // how often the page looks while a change is at work
 const MEDIA_KIND = { movies: 'Films', tv: 'Shows', music: 'Music' };
@@ -9240,7 +9260,11 @@ function mediaOutcome(answer) {
   );
 }
 async function mediaState() {
+  const asked = ++MEDIA.states;
   const answer = await postControl('media-state');
+  if (asked !== MEDIA.states) {
+    return answer; // a newer one was asked for meanwhile: its answer is the one shown
+  }
   clearTimeout(MEDIA.timer);
   if (answer.ok) {
     const shown = mediaKinds();
@@ -10026,7 +10050,11 @@ function browseFolders(answer, here) {
 }
 /* The folders to pick from: the server lists them (the page never reads the disk). */
 async function mediaBrowse(path) {
+  const asked = ++MEDIA.browsed;
   const answer = await postControl('media-browse', path ? { path } : {});
+  if (asked !== MEDIA.browsed) {
+    return; // another folder was opened meanwhile: that one is shown
+  }
   if (!answer.ok) {
     toast(controlMessage(answer));
     return;
@@ -10061,7 +10089,8 @@ const DRIVES = {
   lookTried: false, // the first look was asked for since the page was opened
   lookedFor: '', // the reason the page last asked for a look by itself (drivesLookStale)
   refused: null, // the server's refusal of the last look, or null
-  timer: 0
+  timer: 0,
+  states: 0 // storage-state asked for so far: only the newest answer is taken (drivesState)
 };
 const DRIVES_POLL = 2000; // how often the page looks while a change is at work
 const DRIVES_AGAIN = 60000; // and otherwise, while the page is open
@@ -10148,7 +10177,11 @@ function drivesAnswered(answer) {
 }
 async function drivesState() {
   DRIVES.asked = Date.now();
+  const asked = ++DRIVES.states;
   const answer = await postControl('storage-state');
+  if (asked !== DRIVES.states) {
+    return answer; // a newer one was asked for meanwhile: its answer is the one shown
+  }
   clearTimeout(DRIVES.timer);
   if (answer.ok) {
     drivesAnswered(answer);
@@ -11382,7 +11415,7 @@ function every(kind, ms, wanted) {
   void load(kind);
   timers[kind] = setInterval(() => {
     if (!document.hidden) {
-      void load(kind);
+      void load(kind, false);
     }
   }, ms);
 }

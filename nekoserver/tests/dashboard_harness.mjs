@@ -208,6 +208,7 @@ const ASK_PAGE = [
   'enrolDialog',
   'renameDialog',
   'loading',
+  'loadingNext',
   // The flows below (nestRestoreFlow ... drivesFlow).
   'renderCards',
   'lookAtNest',
@@ -473,12 +474,16 @@ function keptPage() {
       focus() {
         /* nothing to move */
       },
-      // By tag name only ('input'), which is all the page asks of it.
-      querySelectorAll(tag) {
+      // By tag name ('input') or id ('#media-use'), which is all the page asks of it.
+      querySelectorAll(selector) {
         const found = [];
-        const walk = n => n.children.forEach(child => (child.tag === tag && found.push(child), walk(child)));
+        const wanted = child => (selector.startsWith('#') ? child.id === selector.slice(1) : child.tag === selector);
+        const walk = n => n.children.forEach(child => (wanted(child) && found.push(child), walk(child)));
         walk(node);
         return found;
+      },
+      querySelector(selector) {
+        return node.querySelectorAll(selector)[0] ?? null;
       }
     };
     return node;
@@ -1064,7 +1069,9 @@ SPECIAL.unlockRanOut = async which => {
   const byId = keptPage();
   // The page's look at the control service after a change is left out: it would draw
   // the whole page, which this stand-in does not have.
-  app.loading.control = new Promise(() => {}); // a reading on its way that never answers
+  // A reading on its way that never answers, and the one to follow it done already.
+  app.loading.control = new Promise(() => {});
+  app.loadingNext.control = Promise.resolve();
   let refused = false;
   const sent = server(path => {
     if (path === '/api/control/unlock') return { ok: true, token: 't' };
@@ -1091,6 +1098,7 @@ SPECIAL.unlockRanOut = async which => {
     await settle();
   }
   delete app.loading.control;
+  delete app.loadingNext.control;
   return { asked, sent: sent.map(([path]) => path) };
 };
 

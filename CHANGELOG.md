@@ -43,6 +43,7 @@ Fixes for what an outside review of rc.12 found, and one found in the soak test.
 - The Family Nest page says "The next tidy-up removes exactly these" only while that is true: once the keep numbers are changed, or after 6 hours, it says the list is out of date. Its button is now called Show what the next tidy-up removes.
 - Save on one Family Nest slot is no longer dropped while another slot is saving, and Save pressed again with other numbers is sent once the first has answered.
 - Stop backing up to a nest, and Pair with the new invite, are switched off on the Family Nest page while a restore from that nest runs, and the page says why.
+- The Family Nest, Drives and Media folders pages no longer show an older answer for a moment when two arrive out of order, and the Media folders picker no longer shows a folder you already left. A refresh asked for right after a change or an unlock now always happens, even when another was on its way.
 
 ### Clearer words on the dashboard
 - The Backup cards button "Take these cards back" is now "Use these cards again", with a line above it that says what the cards are ("These cards were made by this server before it was set up again"); its window asks "Use these cards again?" and its button says "Use these cards". It now names the set and the cards it showed, so other cards plugged in since are refused with words that ask to look again, and it can no longer be started twice by a double press. Cards of two different sets plugged in at once are not offered together.
