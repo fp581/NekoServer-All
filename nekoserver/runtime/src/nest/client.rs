@@ -484,6 +484,8 @@ struct Ended {
     unreadable_count: u64,
     data_added: u64,
     files_new: u64,
+    /// The files restic read and saved.
+    total_files: u64,
 }
 
 impl Ended {
@@ -497,6 +499,7 @@ impl Ended {
             unreadable_count: 0,
             data_added: 0,
             files_new: 0,
+            total_files: 0,
         }
     }
 }
@@ -670,6 +673,7 @@ impl<'a> Backup<'a> {
             unreadable_count: 0,
             data_added: 0,
             files_new: 0,
+            total_files: 0,
         };
         let mut written = Instant::now();
         let mut failure = String::new();
@@ -694,10 +698,11 @@ impl<'a> Backup<'a> {
                     ended.unreadable.push(item);
                 }
             }
-            Event::Summary { snapshot_id, data_added, files_new, .. } => {
+            Event::Summary { snapshot_id, data_added, files_new, total_files, .. } => {
                 ended.snapshot = snapshot_id;
                 ended.data_added = data_added;
                 ended.files_new = files_new;
+                ended.total_files = total_files;
             }
             Event::Failed { message } => failure = message,
             Event::Other => {}
@@ -735,7 +740,24 @@ impl<'a> Backup<'a> {
     fn saved(mut self, ended: &Ended) -> Result<()> {
         // A backup with a few files skipped is still a restore point, so it counts as a
         // backup: a folder in use skips a file most nights, and the page and the phone
-        // would otherwise say "No backup for N days" while one arrives every night.
+        // would otherwise say "No backup for N days" while one arrives every night. One
+        // that could not read many of its files (a drive gone half-way, permissions
+        // changed) is no backup to count on, though the nest keeps it: said as a failure,
+        // with "Last successful backup" left as it was, so the alerts say it at once.
+        if mostly_unreadable(ended) {
+            self.status["error_kind"] = json!("unreadable");
+            self.status["unreadable"] =
+                json!({"count": ended.unreadable_count, "items": ended.unreadable});
+            self.status["progress"] = Value::Null;
+            let words = format!(
+                "The backup reached the nest, but {} of {} files and folders could not be read, so it is not counted as a backup. Look at the files it names (a drive not connected, or files this server may not read), then press Back up now. Your earlier backups at the nest are kept, but its tidy-up counts this one as the newest.",
+                ended.unreadable_count,
+                ended.unreadable_count + ended.total_files
+            );
+            self.say("failed", &words)?;
+            let _ = refresh_snapshots(self.place, &self.invite);
+            return Ok(());
+        }
         self.status["last_success"] = json!({"at": super::now(), "snapshot": ended.snapshot, "files_new": ended.files_new, "data_added": ended.data_added});
         self.status["attempt"] = json!(0);
         self.status["next_retry_at"] = Value::Null;
@@ -882,6 +904,14 @@ impl<'a> Backup<'a> {
         };
         usage_from_stats(done.code, &done.stdout, self.invite.quota_gb)
     }
+}
+
+/// Whether a backup skipped so many files that it is no backup to count on: a thousand or
+/// more, or a tenth or more of them (when at least ten were skipped, so one file open in
+/// another program in a small folder never counts).
+fn mostly_unreadable(ended: &Ended) -> bool {
+    let skipped = ended.unreadable_count;
+    skipped >= 1000 || (skipped >= 10 && skipped * 10 >= skipped + ended.total_files)
 }
 
 /// The slot's use from `restic stats --json`, or Null when restic could not say (it
@@ -2614,6 +2644,7 @@ mod tests {
             unreadable_count: 1,
             data_added: 10,
             files_new: 1,
+            total_files: 0,
         };
         let failed_before =
             json!({"last_error": "rest:http://nest-k3x9q2:***@100.101.102.103:8765/ unreachable"});
@@ -2647,6 +2678,32 @@ mod tests {
         // What this home can measure leaves out room the nest's disk takes besides: it is
         // said to be nearly full from 90% on.
         assert_eq!(usage["nearly_full"], true);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A backup in which most files could not be read is saved at the nest, but is no
+    /// backup to count on: it is said as a failure, and "Last successful backup" stays.
+    #[test]
+    fn a_backup_that_could_not_read_most_files_is_not_a_success() {
+        let (root, place, invite) = paired_place("mostly-unreadable");
+        let lock = common::lock(&place.client_file("backup.lock")).unwrap();
+        let ended = Ended {
+            kind: Kind::DoneWithUnreadable,
+            snapshot: "abc123".into(),
+            reason: String::new(),
+            unreadable: vec!["/srv/photos/a.jpg".into()],
+            unreadable_count: 500,
+            data_added: 10,
+            files_new: 1,
+            total_files: 100,
+        };
+        let before = json!({"last_success": {"at": 5, "snapshot": "good1"}});
+        Backup::new(&place, invite, json!({}), before, lock).saved(&ended).unwrap();
+        let status = read(&place.client_file("status.json"));
+        assert_eq!(status["state"], "failed");
+        assert_eq!(status["error_kind"], "unreadable");
+        assert_eq!(status["last_success"]["snapshot"], "good1");
+        assert!(status["message"].as_str().unwrap().contains("500 of 600"), "{status}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2708,6 +2765,7 @@ mod tests {
             unreadable_count: 0,
             data_added: 0,
             files_new: 0,
+            total_files: 0,
         };
         let mark = json!({"state": "running", "at": super::super::now()});
         write(&place.client_file("restore.json"), &mark).unwrap();
@@ -2897,6 +2955,7 @@ mod tests {
             unreadable_count: 0,
             data_added: 0,
             files_new: 0,
+            total_files: 0,
         };
         assert!(backup.try_again(&lost).unwrap());
         assert_eq!(
@@ -2933,6 +2992,7 @@ mod tests {
             unreadable_count: 0,
             data_added: 0,
             files_new: 0,
+            total_files: 0,
         };
         assert!(backup.try_again(&lost).unwrap());
         assert_eq!(backup.invite, moved);
