@@ -3533,6 +3533,16 @@ fn nest_alerts(out: &mut Alerts, s: &Value) {
             "" => "a family member",
             named => named,
         };
+        // The family's server cannot read the nest's check (nest::check), so the words ask
+        // the nest's owner to tell them.
+        if slot["check"]["result"] == "damaged" {
+            out.add(
+                format!("nest:check:{}", text(&slot["id"])),
+                "critical",
+                format!("The weekly check of {name}'s backups found damage"),
+                &format!("Part of the backups kept here for {name} could not be read back as it was saved, so a restore from their slot may fail. Tell {name} today: their server should make a fresh backup of its important folders to another place (a USB drive, or another nest). Then check this server's media drive: the Drives page shows its health. The same part is checked again next week."),
+            );
+        }
         // Said to the family too (nest_backup_alerts), in the same words.
         if let Some(count) = slot["future"]["count"].as_u64() {
             out.add(
@@ -9569,6 +9579,13 @@ mod split_tests {
         nest_alerts(&mut out, &s);
         let ids: Vec<_> = out.0.iter().map(|a| text(&a["id"])).collect();
         assert_eq!(ids, ["nest:dated:n2", "nest:future:nest-ab12"]);
+        // A check that found damage asks the nest's owner to tell the family.
+        let damaged = json!({"nest": {"slots": [{"id": "nest-ab12", "name": "Amy", "check": {"result": "damaged"}}]}});
+        let mut checked = Alerts::default();
+        nest_alerts(&mut checked, &damaged);
+        assert_eq!(checked.0[0]["id"], "nest:check:nest-ab12");
+        assert!(text(&checked.0[0]["detail"]).contains("Tell Amy today"));
+        assert!(crate::notify::label_of("nest:check:nest-ab12").is_some());
         for alert in &out.0 {
             let detail = text(&alert["detail"]);
             assert!(detail.starts_with("2 restore points are dated after today (the newest says 2027-09-01)."), "{detail}");

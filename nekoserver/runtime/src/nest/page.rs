@@ -243,6 +243,7 @@ pub fn state(place: &Place) -> Value {
         let address = place.settings["host"]["address"].as_str().unwrap_or("");
         let port = super::port();
         let maintenance = read(&place.host_file("maintenance.json"));
+        let checks = super::check::records(place);
         // Asked once: it is a `docker exec`.
         let machine = super::machine::NEST.status();
         let slots: Vec<Value> = host::slots(place)
@@ -257,6 +258,8 @@ pub fn state(place: &Place) -> Value {
                     "last_backup": host::last_backup(&host::mount_of(place, &id)),
                     "preview": read(&place.host_file(&format!("preview-{id}.json"))),
                     "maintenance": maintenance["slots"][&id],
+                    // The weekly check that its backups can still be read (check.rs).
+                    "check": checks["slots"][&id],
                     "invite_waiting": host::invite_file(place, &id).exists(),
                     "own_machine": slot["own_machine"] == true,
                     "policy": host::policy(slot["login"].as_str().unwrap_or(""), &slot_address(&slot, address, &machine), port),

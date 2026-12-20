@@ -97,7 +97,7 @@ pub fn invite_file(place: &Place, slot: &str) -> PathBuf {
 }
 
 /// restic, opening a slot's repository on this disk with the maintenance key.
-fn maintenance_restic(place: &Place, slot: &str) -> Result<Restic> {
+pub fn maintenance_restic(place: &Place, slot: &str) -> Result<Restic> {
     let key = String::from_utf8(common::bytes(&key_of(place, slot), 4096)?)
         .map_err(|_| Error::new("The slot's maintenance key is damaged"))?;
     Ok(Restic {
@@ -397,7 +397,7 @@ pub fn remove(place: &Place, id: &str) -> Result<String> {
     find_slot(place, id)?;
     let Ok(_tidying) = common::lock(&place.host_file("maintenance.lock")) else {
         return Err(Error::new(
-            "The daily tidy-up of old backups is running. Try again when it is done",
+            "The daily tidy-up of old backups, or the weekly check of the backups, is running. Try again when it is done",
         ));
     };
     let mount = mount_of(place, id);
@@ -442,6 +442,7 @@ pub fn remove(place: &Place, id: &str) -> Result<String> {
         found.remove(id);
         write(&place.host_file("maintenance.json"), &state)?;
     }
+    super::check::forget(place, id)?;
     Ok(id.to_string())
 }
 
@@ -813,14 +814,17 @@ pub fn late_slots(place: &Place, now: u64) -> Vec<Value> {
 }
 
 /// Each slot kept here as Needs attention reads it, besides a late backup: its tidy-up
-/// held by restore points dated in the future (maintenance.json).
+/// held by restore points dated in the future (maintenance.json), and the weekly check of
+/// its backups (check.rs).
 pub fn slot_readings(place: &Place) -> Vec<Value> {
     let maintenance = read(&place.host_file("maintenance.json"));
+    let checks = super::check::records(place);
     slots(place)
         .into_iter()
         .map(|slot| {
             let id = slot["id"].as_str().unwrap_or("").to_string();
-            json!({"id": id, "name": slot["name"], "future": maintenance["slots"][&id]["future"]})
+            json!({"id": id, "name": slot["name"], "future": maintenance["slots"][&id]["future"],
+                "check": checks["slots"][&id]})
         })
         .collect()
 }
@@ -1169,12 +1173,10 @@ pub fn tick(place: &Place) -> Result<()> {
     let time = settings["maintenance_time"]
         .as_str()
         .unwrap_or(DEFAULT_MAINTENANCE);
-    if !super::daily_due(
-        time,
-        state["last_day"].as_str().unwrap_or(""),
-        &super::local_now(),
-    ) {
-        return Ok(());
+    let today = super::local_now();
+    if !super::daily_due(time, state["last_day"].as_str().unwrap_or(""), &today) {
+        // The weekly check of each slot's backups, after the day's tidy-up (check.rs).
+        return super::check::start_if_due(place, state["last_day"] == today.0);
     }
     let Ok(_lock) = common::lock(&place.host_file("maintenance.lock")) else {
         return Ok(());

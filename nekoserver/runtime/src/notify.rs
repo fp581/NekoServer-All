@@ -82,6 +82,7 @@ fn label(id: &str) -> Option<String> {
             // nest:<what>:<slot id> (collect.rs nest_alerts): a slot kept here, said
             // without the person's name.
             "late" if slot => "Family Nest: a family member's backups have stopped",
+            "check" if slot => "Family Nest: the check of a family member's backups found damage",
             "future" if slot => {
                 "Family Nest: a family member's slot holds restore points dated in the future"
             }
