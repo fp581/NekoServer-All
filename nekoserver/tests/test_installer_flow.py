@@ -689,14 +689,15 @@ class CheckpointKeysTests(unittest.TestCase):
     def test_ctrl_d_leaves_the_step_pending_and_ctrl_c_stops_setup(self):
         done, shown = self.run_step(EOFError)
         self.assertIs(done, False)  # pending; setup goes on
-        self.assertIn('Ctrl+D leaves it pending and setup goes on; Ctrl+C stops setup.', '\n'.join(shown))
+        self.assertIn('Ctrl+D leaves it for later and setup goes on. Ctrl+C stops setup.', '\n'.join(shown))
         self.assertEqual(self.run_step(KeyboardInterrupt)[0], 'stopped')
 
     def test_a_step_left_for_later_says_how_to_finish_it_in_plain_words(self):
         # Plain words, never "Reapply this profile to resume".
         shown = '\n'.join(self.run_step(EOFError)[1])
         self.assertIn(
-            'This step is left for later. Run  sudo bash install.sh  again to finish it; your answers are kept.', shown
+            'This step is left for later. To finish it, run  sudo bash install.sh  again. Your answers stay saved.',
+            shown,
         )
         self.assertNotIn('profile', shown)
 

@@ -204,14 +204,14 @@ class StepInstructionsTests(unittest.TestCase):
             said.append, 'Phone', ['Open the app'], 'Enter: done', guided_setup.no_label('phone_ready')
         )
         self.assertIn(
-            'Return to the terminal afterward. Answer No (in the setup window: Not yet) to reopen the instructions '
-            'and try again; Enter: done',
+            'Then come back to the terminal. Answer No (in the setup window: Not yet) to see the steps again '
+            'and try once more. Enter: done',
             said,
         )
         said = []
         guided_setup.show_step(said.append, 'Phone', ['Open the app'], 'Enter: done', guided_setup.no_label(None))
         self.assertIn(
-            'Return to the terminal afterward. Answer No to reopen the instructions and try again; Enter: done', said
+            'Then come back to the terminal. Answer No to see the steps again and try once more. Enter: done', said
         )
 
 

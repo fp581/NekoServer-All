@@ -34,7 +34,7 @@ guided_setup.py
     The same password again:
     ask_again
     install_group
-    How many {field['what']} should be kept? ({least} to {most}, Enter for {offered} | leaves them as they are):
+    How many {field['what']} should NekoServer keep? ({least} to {most}, Enter for {offered} | leaves them as they are):
     On which day should the weekly USB copy run? ({days}; Enter for {now['usb_day']}):
     At what time on that day? (HH:MM, Enter for {now['usb']}):
     {offer}, or press Enter to keep {chosen[which]}:

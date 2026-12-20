@@ -63,7 +63,7 @@ class TerminalTests(unittest.TestCase):
 
     def test_the_login_is_offered_and_shown_on_the_screen_alone(self):
         said, screen, pages = self.shown(['jellyfin', 'immich', 'dashboard'], ['9', '1', ''])
-        self.assertEqual(said[0], 'Your login for this step is saved on this server (never in a log):')
+        self.assertEqual(said[0], 'Your login for this step is saved on this server. Setup never writes it to a log.')
         self.assertEqual(
             said[1:3], ['  1) Jellyfin administrator: neko_ab12', '  2) Immich administrator: me@example.org']
         )

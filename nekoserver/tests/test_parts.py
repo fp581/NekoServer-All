@@ -81,7 +81,7 @@ class PartTests(unittest.TestCase):
                 self.assertEqual(len(person.asked), 1)
                 self.assertEqual(
                     person.shown[-1],
-                    'Kept for the next run of setup. Still to do: The first thing; The second thing; The third thing.',
+                    'Saved for the next run of setup. Still to do: The first thing; The second thing; The third thing.',
                 )
 
     def test_ctrl_d_at_show_a_login_keeps_the_part_for_the_next_run(self):
@@ -93,7 +93,7 @@ class PartTests(unittest.TestCase):
             self.assertEqual(person.part(done=['two']), {'two'})
         self.assertEqual(person.asked, ['Show a login now? Type its number (Enter alone: go on): '])
         self.assertEqual(
-            person.shown[-1], 'Kept for the next run of setup. Still to do: The first thing; The third thing.'
+            person.shown[-1], 'Saved for the next run of setup. Still to do: The first thing; The third thing.'
         )
 
     def test_show_a_login_is_on_the_parts_own_page_and_continue_answers_both(self):
@@ -179,7 +179,7 @@ class PartTests(unittest.TestCase):
         # Continue with two of three on yes: the window answers no and says which are on.
         person = Person(['no'], window='one three')
         self.assertEqual(person.part(), {'one', 'three'})
-        self.assertEqual(person.shown[-1], 'Kept for the next run of setup. Still to do: The second thing.')
+        self.assertEqual(person.shown[-1], 'Saved for the next run of setup. Still to do: The second thing.')
         # Only ids of this part count, whatever is sent.
         person = Person(['no'], window='two bogus ../x')
         self.assertEqual(person.part(), {'two'})
