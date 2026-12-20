@@ -1847,7 +1847,7 @@ def move(job):
     new = paths(job.config, kind, to, staging)
     for folder, skip in zip(paths(job.config, kind, to), kind_skips(kind)):
         if folder.exists() and not os.path.ismount(folder) and own_entries(folder, skip):
-            raise Stop(f'{folder} holds files already. Nothing was changed.')
+            raise Stop(held_words(job.config, kind, to, folder, skip))
     weak = weak_words(weak_mirrors(job.config, mirror_arrays()), to, here, done=True)
     job.journal('copy', False, staging=str(staging), here=here, to=to, before=steps_working(job.config))
     switch_data(job, kind, here, to, paths(job.config, kind, here), new, size)
@@ -1855,6 +1855,23 @@ def move(job):
         f'Your {KIND_WORDS[kind]} {verb(kind, "are")} on {place_words(to)} now. The old copy stays on '
         f'{place_words(here)} until you delete it.' + (f' {weak}' if weak else '')
     )
+
+
+def held_words(config, kind, to, folder, skip):
+    """Why a move to `to` is refused because the kind's `folder` there holds files, and the way
+    out: what is in it, and any new copy an earlier move kept on that drive (what it holds may
+    be the reason). NekoServer can not prove whose those files are, so it never removes them."""
+    names = sorted(e.name for e in own_entries(folder, skip))
+    kept = sorted(str(p) for p in root_of(config, to).glob(f'nekoserver-new-{kind}-*') if p.is_dir())
+    said = (
+        f'{folder} holds files already ({listed(names[:5], len(names))}). NekoServer moves only into empty folders, '
+        'and it can not tell whose these are, so it leaves them as they are. They may be what an earlier move or '
+        'its undo left there, or files of yours: look in that folder, keep what you need somewhere else, delete the '
+        'rest, and try again.'
+    )
+    if kept:
+        said += f' An earlier move kept its new copy on that drive too: {listed(kept, len(kept))}.'
+    return said + ' Nothing was changed.'
 
 
 def beside_ticked(job, kind, to, window, doing):
@@ -2857,6 +2874,14 @@ UNSWITCH_KEPT_WORDS = (
 )
 
 
+BACK_PROMISE = re.compile(r'Nothing was changed(?=[.;])|Everything is as it was before(?: the job| it)?(?=\.)')
+BACK_UNDONE_WORDS = (
+    ' The old copy on {to} was being brought up to date when the job stopped: it may now hold some of what changed '
+    'on {here} since the move, and files deleted on {here} since may be gone from it too (only files the move had '
+    'copied there). It stays an old copy until you delete it.'
+)
+
+
 def undone_words(job, words):
     """`words` of a job that ended, with what its undo left at the new place (left_words); when
     an undo before the commit point kept its new copy, the promise that nothing was changed
@@ -2868,6 +2893,10 @@ def undone_words(job, words):
         words = PROMISE.sub(said, words) + (KEPT_WORDS.format(kept=undo['kept']) if undo.get('kept') else '')
     elif undo.get('kept') and saved.get('phase') == 'unswitch':
         words = PROMISE.sub('', words).rstrip() + UNSWITCH_KEPT_WORDS.format(kept=undo['kept'])
+    if saved.get('job') == 'back' and not saved.get('committed') and undo.get('to') and not undo.get('here_away'):
+        # Its copies went into the old copy (only adding, except in what its move had copied there).
+        words = BACK_PROMISE.sub('The settings were not changed', words)
+        words += BACK_UNDONE_WORDS.format(to=place_words(undo['to']), here=place_words(undo.get('here')))
     return words + left_words(job)
 
 
@@ -2917,6 +2946,13 @@ def left_words(job):
             ' NekoServer could not be sure that these at the new place hold only what it had put there (something '
             'may have been written in them or changed since), so it left them as they are: '
             f'{listed(changed, undo.get("changed_count"))}. Look there, keep what you need, and delete the rest.'
+        )
+    if changed and job.action == 'back' and undo.get('staging'):
+        # What a move back put in place is its old copy's: the way to move back to it again.
+        old = Path(undo['staging']).with_name(OLD_NAME.format(kind=job.request['kind'], id=job.request.get('copy')))
+        said += (
+            f' What the old copy held may be among them: to move back to it, first put them back into {old} (each '
+            'in the folder of the same name there), then press Move back again.'
         )
     return said
 

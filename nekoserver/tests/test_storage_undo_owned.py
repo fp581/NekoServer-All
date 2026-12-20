@@ -349,9 +349,10 @@ class UndoOwnedTests(Owned):
         request = dict(self.request('back', kind='movies', copy=ID), id='1' * 16)
         with mock.patch.object(storage_jobs.Job, 'commit', side_effect=OSError('Read-only file system')):
             storage_jobs.run_request(request, self.config, self.settings, self.root / 'state', self.root / 'run')
-        self.assertEqual(
-            last_result(self.root)['message'], 'The job stopped: Read-only file system. Nothing was changed.'
-        )
+        # Its copies went into the old copy before it stopped: that is said, not "Nothing was changed".
+        message = last_result(self.root)['message']
+        self.assertTrue(message.startswith('The job stopped: Read-only file system. The settings were not changed.'))
+        self.assertIn('The old copy on Media and backups drive was being brought up to date', message)
         self.assertEqual((old / 'library/tv/show.mkv').read_text(), 'show')
         self.assertEqual((old / 'library/downloads/a.part').read_text(), 'dl')
         self.assertEqual((old / 'library/tv').stat().st_mode, mode)

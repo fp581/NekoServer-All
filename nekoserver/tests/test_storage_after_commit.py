@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import migrate  # noqa: E402
 import storage_jobs  # noqa: E402
 from tests.foreign_files import PowerCut  # noqa: E402
-from tests.test_storage_jobs import Jobs, copy_deleting, last_result, saved_journal  # noqa: E402
+from tests.test_storage_jobs import ID, Jobs, copy_deleting, last_result, saved_journal  # noqa: E402
 
 
 class AfterCommit(Jobs):
@@ -315,3 +315,61 @@ class UndoAfterTheSwitch(AfterCommit):
         self.assertEqual(
             (tv / ('show.mkv' + storage_jobs.KEPT.format(id=self.request('move')['id']))).read_text(), 'show'
         )
+
+
+class TrueWordsAndWaysOut(AfterCommit):
+    def test_an_undone_move_back_says_what_it_did_to_the_old_copy(self):
+        self.assertEqual(self.run_job('move', kind='movies', to='d3'), 0)
+        self.config = self.saved()
+        self.differ.append('show.mkv')
+        self.assertEqual(self.run_job('back', kind='movies', copy=ID, id='e' * 16), 1)
+        message = last_result(self.root)['message']
+        self.assertNotIn('Nothing was changed', message)
+        self.assertIn('The old copy on Media and backups drive was being brought up to date', message)
+        self.assertIn('The settings were not changed', message)
+
+    def test_a_move_back_refused_before_it_began_still_promises_nothing_changed(self):
+        self.assertEqual(self.run_job('move', kind='movies', to='d3'), 0)
+        self.config = self.saved()
+        with (
+            mock.patch.object(storage_jobs, 'free_bytes', return_value=0),
+            mock.patch.object(storage_jobs, 'du', return_value=10**12),
+        ):
+            self.assertEqual(self.run_job('back', kind='movies', copy=ID, id='e' * 16), 1)
+        self.assertIn('Nothing was changed', last_result(self.root)['message'])
+
+    def test_a_folder_that_holds_files_already_is_named_with_the_way_out(self):
+        self.files(self.d3, **{'library/tv/left-there.mkv': 'x'})
+        (self.d3 / 'nekoserver-new-movies-1111111111111111/library').mkdir(parents=True)
+        self.assertEqual(self.run_job('move', kind='movies', to='d3'), 1)
+        message = last_result(self.root)['message']
+        self.assertIn(f'{self.d3}/library/tv holds files already (left-there.mkv)', message)
+        self.assertIn('look in that folder', message)
+        self.assertIn(f'{self.d3}/nekoserver-new-movies-1111111111111111', message)
+        self.assertIn('Nothing was changed', message)
+
+    def test_an_rc12_move_back_from_a_lost_drive_cut_in_its_switch_says_the_way_out(self):
+        # The films are on d3, which is lost; the old copy on media was being put in place.
+        self.config['locations'] = {'movies': 'd3', 'music': 'media'}
+        for path in self.settings:
+            path.write_text(json.dumps(self.config))
+        copy = '1' * 16
+        staging = self.root / f'media/nekoserver-new-movies-{ID}'
+        (staging / 'library').mkdir(parents=True)
+        (self.root / 'media/library/tv').rename(staging / 'library/tv')
+        (staging / 'library/tv').rename(self.root / 'media/library/tv')  # the switch moved it in place
+        self.unplug('d3')
+        job = storage_jobs.Job(
+            self.request('back', kind='movies', copy=copy),
+            self.config,
+            self.settings,
+            self.root / 'state',
+            self.root / 'run',
+        )
+        job.journal('switch', False, staging=str(staging), here='d3', to='media', here_away=True)
+        self.assertEqual(self.resume(), 0)
+        message = last_result(self.root)['message']
+        old = self.root / f'media/nekoserver-old-movies-{copy}'
+        self.assertTrue(old.is_dir())
+        self.assertIn(f'put them back into {old}', message)
+        self.assertIn('press Move back again', message)

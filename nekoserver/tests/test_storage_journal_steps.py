@@ -181,7 +181,9 @@ class InTheWayTests(Marked):
         self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})
         self.files(self.root / 'media/photos/immich-library', **{'mine.jpg': 'theirs'})
         self.assertEqual(self.run_job('move', kind='photos', to='media'), 1)
-        self.assertIn('holds files already. Nothing was changed.', last_result(self.root)['message'])
+        message = last_result(self.root)['message']
+        self.assertIn('holds files already (mine.jpg)', message)
+        self.assertTrue(message.endswith('Nothing was changed.'))
         self.assertEqual((self.copies, self.journals()), ([], []))
 
 
