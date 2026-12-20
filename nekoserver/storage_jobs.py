@@ -18,6 +18,7 @@ import re
 import os
 import sqlite3
 import time
+import types
 from pathlib import Path
 
 from neko_common import SHARED
@@ -949,6 +950,12 @@ NEWER_WORDS = {
         'it while it was away. It holds what the apps wrote on it before it went away (for example films recorded '
         'since the move), which may be in no other place: look in it and keep what you need before you delete it.'
     ),
+    'not_brought_back': (
+        'This old copy is what NekoServer had put on this drive for a move that was undone while the drive was away, '
+        'with what the apps wrote there after the switch. Copying that back to your files could not be finished (a '
+        'drive was full, or a file could not be copied), so some of it may be in no other place: look in it and keep '
+        'what you need before you delete it.'
+    ),
 }
 
 
@@ -979,19 +986,64 @@ def note_newer(state, path, held=True, why='undone'):
 
 # The record of what an old copy holds exactly as its move copied it (old-<kind>-<id>.json,
 # one per old copy): its entries with these prints are at the place the files went to as
-# well, so a move back may delete in them what was deleted there since. Anything else in it
-# may be in no other place, and a move back only adds to it (copy_into_old).
+# well. Move back is offered only into an old copy whose every entry is in its record, still
+# with its print: then all of it is somewhere else too, and the move back may follow what was
+# changed and deleted there since (its last copy deletes in the old copy). Any other old copy
+# may hold files in no other place, and nothing is ever copied into it.
 COPY_RECORD = 'old-{kind}-{id}.json'
-MERGE_WORDS = (
-    'This old copy may hold files that are in no other place, so Move back deletes nothing in it: it adds what '
-    'changed since, and where a file differs it keeps both.'
-)
 
 
 def copy_record(state, kind, copy, path):
     """The record of the old copy at `path`, as {name: print} per kind folder, or None."""
     record = read_state(COPY_RECORD.format(kind=kind, id=copy), state) or {}
     return record.get('names') if record.get('path') == str(path) else None
+
+
+UNPROVEN_WHY = {
+    'undone': 'it also holds what the apps wrote after a move back that a power cut undid',
+    'brought_back': 'it holds what NekoServer had put on this drive for a move that was undone while it was away',
+    'not_brought_back': 'it holds what the apps wrote on this drive after a move that was undone while it was away',
+    'returned': 'it holds what the apps wrote on this drive before it went away',
+    'no_record': (
+        'NekoServer has no record of exactly what it held when it was made (an earlier release made it, or the job '
+        'that made it was cut off)'
+    ),
+    'changed': (
+        'something in it is no longer exactly as the move left it (a file was added to it, changed or deleted, or a '
+        'Move back into it was stopped part-way)'
+    ),
+}
+
+
+def unproven(state, found, config):
+    """Why the old copy `found` may hold files that are in no other place (a key of UNPROVEN_WHY), or
+    None when its record shows every entry in it exactly as its move left it."""
+    noted = newer_why(state).get(found['path'])
+    if noted:
+        return noted if noted in UNPROVEN_WHY else 'undone'
+    record = copy_record(state, found['kind'], found['copy'], found['path'])
+    if record is None:
+        return 'no_record'
+    folders = zip(paths(config, found['kind'], found['place'], found['path']), kind_skips(found['kind']))
+    for n, (folder, skip) in enumerate(folders):
+        known = record[n] if n < len(record) else None
+        if any(e.name not in unchanged(folder, skip, known) for e in own_entries(folder, skip)):
+            return 'changed'
+    return None
+
+
+def unproven_words(config, found, why):
+    """What the page and the job say of an old copy Move back is not offered for, with the way
+    that is always open: an ordinary move to that drive, which copies into a new folder of its
+    own and changes nothing in the old copy."""
+    kind, drive = found['kind'], place_words(found['place'])
+    return (
+        f'Move back is not offered for this old copy: {UNPROVEN_WHY[why]}. Moving back into it could replace or '
+        f'delete files that are in no other place. To have your {KIND_WORDS[kind]} on {drive} again, press Move '
+        f'to… and choose {drive}: that copies {verb(kind, "them")} into a new folder there and changes nothing in '
+        f'this old copy. Then look in the old copy for anything you want to keep (it is not in a shared folder; on '
+        f'the server it is {found["path"]}), and delete it here when you are done.'
+    )
 
 
 def delete_problem(config, kind):
@@ -1016,11 +1068,21 @@ def delete_problem(config, kind):
     return None
 
 
-def back_problem(config, found):
+def back_problem(config, found, state=None):
     """Why the kind can't go back to the old copy `found`, or None: the copy is on the drive
     the kind is on now (it was moved back there another way since), so a move back would copy
-    onto the same drive and find its own files in the way. A drive that is away is never
-    compared: a "Move back" from a lost drive is the way out."""
+    onto the same drive and find its own files in the way; or it may hold files in no other
+    place (unproven), so Move back must not copy into it. A drive that is away is never
+    compared: a "Move back" from a lost drive is the way out (it copies nothing into the copy)."""
+    same = same_place_words(config, found)
+    if same:
+        return same
+    why = None if away(config, place_of(config, found['kind'])) else unproven(state, found, config)
+    return unproven_words(config, found, why) if why else None
+
+
+def same_place_words(config, found):
+    """Why the old copy `found` is no place to move back to because the kind is on its drive now."""
     kind, to = found['kind'], found['place']
     here = place_of(config, kind)
     if to == here or (not away(config, here) and same_drive(root_of(config, to), root_of(config, here))):
@@ -1094,6 +1156,182 @@ def folders_on(config, drive):
             if isinstance(path, str) and root in (Path(os.path.realpath(path)), *Path(os.path.realpath(path)).parents):
                 found.append(path)
     return found
+
+
+# ---- what a job kept aside -------------------------------------------------------------------
+# Nothing is ever put inside a library folder that an app did not put there. Where a copy that
+# deletes nothing replaces a file that differs on both sides (the finish after a power cut, the
+# copy back when a move is undone, what comes back from a drive that was away), the version it
+# replaces goes into a folder of its own at the top of that drive, one per pass. A copy a job
+# could not delete when it was undone (its new copy, or entries it had put in place that changed
+# since) stays where it is. Each is recorded here with its fingerprint, shown on the Drives page,
+# and deleted from there only while it is still exactly what was recorded.
+
+KEPT_RECORD = 'kept.json'
+KEPT_FOLDER = 'nekoserver-kept-{kind}-{id}-{n}'
+KEPT_WORDS_OF = {
+    'finish': (
+        'Older versions of files that were replaced while a move was finished after a power cut (the version the '
+        'apps use now won). Look in it before you delete it.'
+    ),
+    'undo': (
+        'Older versions of files at the old place that were replaced while a move was undone, by what the apps had '
+        'written at the new place. Look in it before you delete it.'
+    ),
+    'bring_back': (
+        'Older versions of files that were replaced while NekoServer copied back what the apps had written on a '
+        'drive that was away. Look in it before you delete it.'
+    ),
+    'new_copy': (
+        'The copy NekoServer made for a move that was undone. It was kept because something in it could not be '
+        'found anywhere else (the apps may have written into it). Look in it before you delete it.'
+    ),
+    'left': (
+        'What a move that was undone had put in place and that changed afterwards, so NekoServer left it there. '
+        'Look at it before you delete it.'
+    ),
+}
+
+
+def kept_entries(state):
+    return list((read_state(KEPT_RECORD, state) or {}).get('entries') or [])
+
+
+def kept_save(state, entries):
+    write_state(KEPT_RECORD, {'entries': entries}, state)
+
+
+def kept_print(entry):
+    """The fingerprint of what a kept entry holds now (migrate.contents; for named entries, theirs),
+    or None when it is not there or can not be read."""
+    import hashlib
+
+    import migrate
+
+    try:
+        if entry.get('names') is None:
+            return migrate.contents(entry['path'])
+        seen = [(name, entry_print(Path(entry['path']) / name)) for name in sorted(entry['names'])]
+        return hashlib.sha256(repr(seen).encode()).hexdigest()
+    except OSError:
+        return None
+
+
+def kept_id(entry, now):
+    """The id the page names a kept entry by: it changes with what it holds, so a delete pressed on
+    what was shown never deletes something that changed since."""
+    import hashlib
+
+    return hashlib.sha256(f'{entry["path"]}\0{now}'.encode()).hexdigest()[:16]
+
+
+def kept_pass(state, config, kind, place, job_id, step):
+    """A new folder for what one copy pass replaces, made here (it was never there before: rsync
+    overwrites what is in its backup folder already) and recorded before the pass begins."""
+    settle_kept(state)
+    root = root_of(config, place)
+    for n in range(1, 1000):
+        folder = root / KEPT_FOLDER.format(kind=kind, id=job_id, n=n)
+        try:
+            folder.mkdir(mode=0o700)
+        except FileExistsError:
+            continue
+        entry = {'kind': kind, 'job': job_id, 'place': place, 'path': str(folder), 'step': step, 'print': None}
+        kept_save(state, [*kept_entries(state), entry])
+        return folder
+    raise RuntimeError(f'No name is free for another folder of kept files on {place_words(place)}')
+
+
+def kept_done(state, folder):
+    """A pass over: its folder taken away when it kept nothing, else its fingerprint recorded."""
+    entries = kept_entries(state)
+    if not any(p.is_file() or p.is_symlink() for p in Path(folder).rglob('*')):
+        with contextlib.suppress(OSError):
+            remove_empty(Path(folder))
+        kept_save(state, [e for e in entries if e['path'] != str(folder)])
+        return
+    kept_save(state, [dict(e, print=kept_print(e)) if e['path'] == str(folder) else e for e in entries])
+
+
+def tidy_kept(state, config):
+    """The record of kept entries brought up to date at a job's end: a fingerprint taken for a pass a
+    power cut stopped (settle_kept), and an entry no longer there (deleted from the page, or by
+    the owner) dropped while its drive is connected."""
+    settle_kept(state)
+    entries = kept_entries(state)
+    there = [e for e in entries if kept_there(e) or (e.get('place') and away(config, e['place']))]
+    if there != entries:
+        kept_save(state, there)
+
+
+def settle_kept(state):
+    """The fingerprint of a kept folder whose pass a power cut stopped, taken now that no pass
+    writes in it."""
+    entries = kept_entries(state)
+    settled = [
+        dict(e, print=kept_print(e)) if e.get('print') is None and Path(e['path']).exists() else e for e in entries
+    ]
+    if settled != entries:
+        kept_save(state, settled)
+
+
+def keep_left(state, config, kind, job_id, path, step, names=None):
+    """What an undo could not delete (a new copy, or `names` in the folder `path`) recorded."""
+    from neko_common import place_holding
+
+    entry = {'kind': kind, 'job': job_id, 'place': place_holding(config, Path(path)), 'path': str(path), 'step': step}
+    if names is not None:
+        entry['names'] = sorted(names)
+    entry['print'] = kept_print(entry)
+    entries = [e for e in kept_entries(state) if (e['path'], e.get('names')) != (entry['path'], entry.get('names'))]
+    kept_save(state, [*entries, entry])
+
+
+def kept_there(entry):
+    """Whether anything of a kept entry is still where it was kept."""
+    path = Path(entry['path'])
+    if entry.get('names') is None:
+        return os.path.lexists(path)
+    return any(os.path.lexists(path / name) for name in entry['names'])
+
+
+def kept_rows(config, state, measure=du):
+    """The look's rows of what jobs kept aside that is still there (or on a drive that is away)."""
+    rows = []
+    for entry in kept_entries(state):
+        place, kind = entry.get('place'), entry.get('kind')
+        if kind not in KIND_WORDS:
+            continue
+        gone = away(config, place) if place else None
+        path = Path(entry['path'])
+        if not gone and not kept_there(entry):
+            continue
+        now = None if gone else kept_print(entry)
+        held = [path / name for name in entry['names']] if entry.get('names') is not None else [path]
+        why_not = f'{gone} {PLUG_IN.format(drive=place_words(place))}' if gone else None
+        if not gone and (entry.get('print') is None or now != entry['print']):
+            why_not = (
+                'It changed since NekoServer kept it, so NekoServer no longer offers to delete it: look at it on '
+                'the server and delete what you do not need yourself.'
+            )
+        # As for an old copy: with the files of that kind out of reach, it may be all there is.
+        why_not = why_not or delete_problem(config, kind)
+        rows.append(
+            {
+                'id': kept_id(entry, now),
+                'kind': kind,
+                'place': place,
+                'place_words': place_words(place) if place else None,
+                'path': str(path),
+                'names': entry.get('names'),
+                'bytes': 0 if gone else measure(held),
+                'words': KEPT_WORDS_OF.get(entry.get('step'), KEPT_WORDS_OF['new_copy']),
+                'where_words': f'It is not in a shared folder; on the server it is {path}.',
+                'delete_words': f'delete kept {KIND_WORDS[kind]}',
+                'delete_why_not': why_not,
+            }
+        )
+    return rows
 
 
 # ---- the files the page reads --------------------------------------------------------------
@@ -1237,25 +1475,33 @@ def look(config, world=None, measure=du, arrays=None, state=None):
         # Whether each may be deleted now (the page offers no "Delete" the job would refuse),
         # and why the drive the kind is on now is away (a "Move back" then takes the old copy
         # as it is, without what changed since: the page says so before it is pressed).
-        'old_copies': [
-            dict(
-                c,
-                delete_why_not=copy_away(config, c) or delete_problem(config, c['kind']),
-                back_why_not=copy_away(config, c) or back_problem(config, c),
-                here_away=away(config, place_of(config, c['kind'])),
-                # Said in the delete window before the words are typed.
-                newer_words=newer_words(state, c['path']),
-                # Said in the move back window: Move back to it adds and keeps, and deletes
-                # nothing in it (copy_into_old).
-                merge_words=None if state and old_copy_proven(state, c) else MERGE_WORDS,
-                # A move back to it that would back a kind up on its own drive: the same
-                # warning and tick as a move there (targets).
-                **beside_of(config, c['kind'], c['place']),
-            )
-            for c in copies
-        ],
+        'old_copies': [old_copy_row(config, state, c) for c in copies],
+        # What jobs kept aside (older versions a copy replaced, a copy an undo could not delete).
+        'kept': kept_rows(config, state, measure),
         'same_drive': beside_now(config),
     }
+
+
+def old_copy_row(config, state, found):
+    """An old copy as the page shows it: whether it may be deleted or moved back to now and why not,
+    and, when Move back is not offered because it may hold files in no other place, the drive an
+    ordinary move goes to instead (`instead`)."""
+    gone = copy_away(config, found)
+    same = same_place_words(config, found)
+    here = place_of(config, found['kind'])
+    why = None if gone or same or away(config, here) else unproven(state, found, config)
+    return dict(
+        found,
+        delete_why_not=gone or delete_problem(config, found['kind']),
+        back_why_not=gone or same or (unproven_words(config, found, why) if why else None),
+        instead=found['place'] if why else None,
+        here_away=away(config, here),
+        # Said in the delete window before the words are typed.
+        newer_words=newer_words(state, found['path']),
+        # A move back to it that would back a kind up on its own drive: the same warning and
+        # tick as a move there (targets).
+        **beside_of(config, found['kind'], found['place']),
+    )
 
 
 # ---- the jobs ------------------------------------------------------------------------------
@@ -1393,6 +1639,7 @@ class Job:
     def done(self):
         for path in (self.state / JOURNAL, self.state / OWNED.format(id=self.id), self.folder / PROGRESS):
             path.unlink(missing_ok=True)
+        tidy_kept(self.state, self.config)
 
     def save_settings(self):
         from neko_common import atomic_json, write_places
@@ -1901,29 +2148,53 @@ def copy_all(job, sources, targets_, size, final):
     import migrate
 
     job.progress('last_copy' if final else 'copy', bytes_total=size)
-    loose = job.undo().get('loose') or []
-    for n, (source, target, skip) in enumerate(zip(sources, targets_, kind_skips(job.request['kind']))):
+    for source, target, skip in zip(sources, targets_, kind_skips(job.request['kind'])):
         need(job, *job_places(job))
         if not source.exists():
             continue
         target.mkdir(parents=True, exist_ok=True)
-        extra = loose_here(job, target, loose[n] if n < len(loose) else ())
         again = not final and any(target.iterdir())
-        migrate.copy(source, target, final=final, out=job.out, again=again, **copy_skip((*skip, *extra)))
-        if extra:
-            # What in a move back's old copy may be in no other place (loose_names): added to,
-            # never deleted or replaced.
-            migrate.copy(source, target, out=job.out, keep=KEPT.format(id=job.id), **copy_skip(skip))
+        try:
+            # The target is the job's own new folder, or a Move back's old copy whose every entry
+            # is at the source too (back checks it with unproven first): what the last pass
+            # deletes there is somewhere else as well.
+            migrate.copy(source, target, final=final, out=job.out, again=again, **copy_skip(skip))
+        except migrate.CopyStopped as stopped:
+            if stopped.full:
+                drive = job.undo().get('to')
+                raise Stop(
+                    full_words(job.config, drive, size, f'the copy of your {KIND_WORDS[job.request["kind"]]}')
+                    + ' Nothing was changed.',
+                    FULL_ADVICE,
+                ) from stopped
+            raise
 
 
-def loose_here(job, target, names):
-    """The names a pass that deletes leaves alone in `target`: those that may hold files in no
-    other place (loose_names), and, beside them, the files a pass that keeps (copy_all) set
-    aside there when it replaced one."""
-    if not names:
-        return ()
-    ending = KEPT.format(id=job.id)
-    return (*names, *sorted(e.name for e in own_entries(target) if e.name.endswith(ending)))
+# What a full drive leaves the owner to do (the Drives page offers the deletes it names).
+FULL_ADVICE = (
+    'Make room on that drive (an old copy, or files NekoServer kept aside, can be deleted on this page), then try '
+    'again.'
+)
+
+
+def full_words(config, place, needed, doing):
+    """A full drive said as one: which drive, what the step needed and what is free on it."""
+    try:
+        free = free_bytes(root_of(config, place))
+    except (OSError, RuntimeError):
+        free = None
+    room = f'about {size_words(int(needed * MARGIN))}' if needed else 'more room than it has'
+    said = f'{place_words(place)} is full: {doing} needs {room}'
+    return said + (f', and {size_words(free)} is free.' if free is not None else '.')
+
+
+def room_problem(config, place, needed, doing):
+    """full_words before a copy that needs `needed` bytes on `place`, when it has less free, or None."""
+    try:
+        enough = free_bytes(root_of(config, place)) >= int(needed * MARGIN)
+    except (OSError, RuntimeError):
+        return None  # the copy itself says what is wrong with the drive
+    return None if enough else full_words(config, place, needed, doing)
 
 
 def switch_data(job, kind, here, to, sources, staged, size):
@@ -1942,17 +2213,12 @@ def switch_data(job, kind, here, to, sources, staged, size):
         # there before it finishes.
         job.journal('compare', False, copied=list(map(file_count, staged, kind_skips(kind))))
         job.progress('compare')
-        loose = job.undo().get('loose') or []
-        for n, (source, target, skip) in enumerate(zip(sources, staged, kind_skips(kind))):
-            extra = loose_here(job, target, loose[n] if n < len(loose) else ())
-            if source.exists() and (
-                migrate.differences(source, target, **copy_skip((*skip, *extra)))
-                or (extra and migrate.differences(source, target, kept=True, **copy_skip(skip)))
-            ):
+        for source, target, skip in zip(sources, staged, kind_skips(kind)):
+            if source.exists() and migrate.differences(source, target, **copy_skip(skip)):
                 raise Stop(
-                    f'The copy of your {KIND_WORDS[kind]} is not the same as the original. Nothing was changed; '
-                    'the apps are running as before.',
-                    'Check the new drive (its cable) and try again.',
+                    f'The copy of your {KIND_WORDS[kind]} on {place_words(to)} is not the same as the original. '
+                    'Nothing was changed; the apps are running as before.',
+                    f'Check {place_words(to)} (its cable), then try again.',
                 )
         put_in_place(job, kind, here, to, staged)
     except BaseException as error:
@@ -2160,13 +2426,6 @@ def record_old_copy(job, kind, here):
     write_state(COPY_RECORD.format(kind=kind, id=job.id), {'path': str(old), 'names': names}, job.state)
 
 
-def old_copy_proven(state, found):
-    """Whether the old copy `found` (old_copies) has its record and is not noted as holding newer
-    files: what the page says before Move back (look's merge_words)."""
-    record = copy_record(state, found['kind'], found['copy'], found['path'])
-    return record is not None and found['path'] not in newer_copies(state)
-
-
 def retire_folders(config, kind, here, id_, names=None):
     """The kind's folders at `here` moved into the old copy: whole, or, `names` given (one list
     per folder, retire_waits), only the entries named."""
@@ -2209,7 +2468,8 @@ def delete_waits(config, undo):
     from neko_common import place_holding
 
     deleting = undo.get('deleting', '')
-    return {'job': 'delete_old', 'deleting': deleting, 'place': place_holding(config, Path(deleting).parent)}
+    entry = {'job': 'delete_old', 'deleting': deleting, 'place': place_holding(config, Path(deleting).parent)}
+    return entry | ({'moving': undo['moving']} if undo.get('moving') else {})
 
 
 def drop_waiting(state, place):
@@ -2271,12 +2531,10 @@ def do_waiting(config, entry, place, state=None):
     elif entry.get('job') == 'delete_old':
         gone = Path(entry.get('deleting', ''))
         # Only the folder this job named, on the drive it was on.
-        if (
-            gone.name.startswith('nekoserver-deleting-')
-            and place_holding(config, gone.parent) == place
-            and gone.exists()
-        ):
-            shutil.rmtree(gone)
+        if gone.name.startswith('nekoserver-deleting-') and place_holding(config, gone.parent) == place:
+            moved_into(gone, [Path(p) for p in entry.get('moving') or []])
+            if gone.exists():
+                shutil.rmtree(gone)
 
 
 def remove_empty(folder):
@@ -2413,25 +2671,48 @@ def finish_move(job, kind, here, stopped):
         finish_lost(job, kind, here)
     gone = away(job.config, here)
     other = None
-    try:
-        if kind == 'backups':
-            # Setup never mounts the backups' new place over files at the old one.
-            sync_drives(root_of(job.config, job.undo()['to']))
-            retire_old(job, kind, here)
-        setup_again(job)
-    except Exception as error:  # noqa: BLE001
-        # A refusal of the place undoes the move, never half; never onto a drive that is
-        # away (the "Move back" from a lost drive is the way out).
-        if refused_place(job, kind) and not gone:
-            unswitch(job, kind, here, stopped, error)
-        other = error
+    if not job.undo().get('set_up'):
+        try:
+            if kind == 'backups':
+                # Setup never mounts the backups' new place over files at the old one.
+                sync_drives(root_of(job.config, job.undo()['to']))
+                retire_old(job, kind, here)
+            setup_again(job)
+            # Done once: a finish after a cut from here on never stops the apps again.
+            job.journal('start', True, set_up=True)
+        except Exception as error:  # noqa: BLE001
+            # A refusal of the place undoes the move, never half; never onto a drive that is
+            # away (the "Move back" from a lost drive is the way out).
+            if refused_place(job, kind) and not gone:
+                unswitch(job, kind, here, stopped, error)
+            other = error
+    not_retired = None
     try:
         # What the apps have at the new place on the disk before the old one is retired.
         sync_drives(root_of(job.config, job.undo()['to']))
-        retire_old(job, kind, here)
+        if not job.undo().get('retiring'):
+            # Written before the retire (retire_old): a journal that can not be written keeps
+            # the job for the next start, which then only retires (set_up).
+            job.journal('start', True, retiring=True)
+        try:
+            retire_old(job, kind, here)
+        except (OSError, RuntimeError) as error:
+            # The old folders stay where they are (nothing in them is lost); the job ends all
+            # the same, or it would hold every other Drives job up for good.
+            not_retired = error
     finally:
         migrate.start_again(stopped, job.out)
         paused(job)
+    if not_retired:
+        raise Stop(
+            f'Your {KIND_WORDS[kind]} {verb(kind, "are")} on {place_words(to)} now and {verb(kind, "their")} apps '
+            f'use {verb(kind, "them")} there. The old folders on {place_words(here)} could not be moved aside into '
+            f'the old copy ({not_retired}), so they stay where they were: '
+            f'{listed([str(p) for p in paths(job.config, kind, here) if p.exists()], 0)}. Nothing in them is lost.'
+            + (f' Setup, run again for the move, also stopped: {other}' if other else ''),
+            f'Before you move your {KIND_WORDS[kind]} back to {place_words(here)}, look in those folders on the '
+            'server and move or delete what is in them: a move only goes into empty folders.',
+        )
     if other and gone:
         raise Stop(
             f'Your {KIND_WORDS[kind]} {verb(kind, "are")} on {place_words(to)} now. {gone} Setup, run again for the move, '
@@ -2551,10 +2832,16 @@ def unswitch(job, kind, here, stopped, why):
         else:
             # Undone at the start already, before Docker (resume): only what an app wrote in a
             # new folder since (one its record still named) is added, nothing deleted or lost.
-            for old, new, skip in zip(paths(job.config, kind, here), paths(job.config, kind, to), kind_skips(kind)):
-                if new.is_dir() and not os.path.ismount(new) and own_entries(new, skip):
-                    old.mkdir(parents=True, exist_ok=True)
-                    migrate.copy(new, old, out=job.out, keep=KEPT.format(id=job.id), **copy_skip(skip))
+            problem = add_without_deleting(
+                job,
+                kind,
+                here,
+                'undo',
+                written_since(job, kind, here, to),
+                doing=(f'copying back what the apps wrote on {place_words(to)}'),
+            )
+            if problem:
+                also += f' {problem.rstrip(".")}: what was not copied back stays on {place_words(to)}.'
         try:
             setup_again(job)
         except Exception as error:  # noqa: BLE001
@@ -2569,6 +2856,10 @@ def unswitch(job, kind, here, stopped, why):
     said += f'{verb(kind, "them")} on {place_words(to)} ({why}).'
     if job.undo().get('left_on') == to:
         said += ' ' + LEFT_ON_WORDS.format(to=place_words(to), here=place_words(here), kind=KIND_WORDS[kind])
+    elif job.undo().get('not_copied_back') and job.undo().get('kept'):
+        said += ' ' + NOT_COPIED_BACK_WORDS.format(why=job.undo()['not_copied_back'].rstrip('.'), to=place_words(to))
+    elif replaced_words(job, 'undo'):
+        said += replaced_words(job, 'undo')
     else:
         said += ' Nothing was changed.'
     raise Stop(
@@ -2577,6 +2868,20 @@ def unswitch(job, kind, here, stopped, why):
     )
 
 
+def replaced_words(job, step):
+    """Where the older versions this job's copies replaced at the place the apps use (step `step`)
+    are kept, or ''."""
+    kept = [e['path'] for e in kept_entries(job.state) if e.get('job') == job.id and e.get('step') == step]
+    if not kept:
+        return ''
+    return (
+        ' Where a file at the old place was replaced by a newer one the apps had written at the new place, the older '
+        f'version is kept in {listed(kept, len(kept))} (not in a shared folder); the Drives page lists it with a '
+        'Delete button.'
+    )
+
+
+NOT_COPIED_BACK_WORDS = 'What the apps wrote on {to} after the switch could not all be copied back ({why}).'
 LEFT_ON_WORDS = (
     '{to} is not connected now. What the apps wrote there after the switch stays on {to}: when it is connected '
     'again, NekoServer copies it back to your {kind} on {here} without deleting anything, and the rest of what it '
@@ -2606,7 +2911,6 @@ def bring_back(config, entry, place, state):
     nothing and leaving a newer file there as it is (one it replaces is kept beside it); then
     those folders retired into an old copy on `place`, noted for the page (note_newer), and the
     move's emptied new copy folder taken away. Done again from the start until it ends."""
-    import migrate
 
     kind, id_ = entry['kind'], entry['id']
     into = place_of(config, kind)
@@ -2616,22 +2920,44 @@ def bring_back(config, entry, place, state):
     if gone:
         raise RuntimeError(gone)
     names = entry.get('names') or []
-    for n, (source, target, skip) in enumerate(
-        zip(paths(config, kind, place), paths(config, kind, into), kind_skips(kind))
-    ):
+    plan = []
+    folders = zip(paths(config, kind, place), paths(config, kind, into), kind_folders(kind), kind_skips(kind))
+    for n, (source, target, rel, skip) in enumerate(folders):
         if not source.is_dir() or os.path.ismount(source):
             continue
         own = unchanged(source, skip, names[n] if n < len(names) else None)
-        if any(e.name not in own for e in own_entries(source, skip)):
-            target.mkdir(parents=True, exist_ok=True)
-            migrate.copy(source, target, out=lambda *_: None, keep=KEPT.format(id=id_), newest=True, skip=(*skip, *own))
+        wrote = sorted(e.name for e in own_entries(source, skip) if e.name not in own)
+        if wrote:
+            plan.append((source, target, rel, skip, wrote))
+    problem = None
+    if plan:
+        doing = f'copying back what the apps wrote on {place_words(place)}'
+        needed = du([source / name for source, _, _, _, wrote in plan for name in wrote])
+        job = types.SimpleNamespace(state=state, config=config, id=id_, out=lambda *_: None)
+        problem = room_problem(config, into, needed, doing) or add_without_deleting(
+            job, kind, into, 'bring_back', plan, newest=True, doing=doing, needed=needed
+        )
+    # Whatever it says, the folders become an old copy: what was not copied back is in it (and
+    # said on the page), so the drive is never waited for again for this.
     retire_folders(config, kind, place, id_)
     staging = Path(entry.get('staging') or '')
     if staging.name.startswith('nekoserver-new-') and staging.is_dir():
         remove_empty(staging)  # what is still in it was never put in place: it stays
     old = root_of(config, place) / OLD_NAME.format(kind=kind, id=id_)
     if old.is_dir():
-        note_newer(state, str(old), why='brought_back')
+        note_newer(state, str(old), why='not_brought_back' if problem else 'brought_back')
+
+
+def written_since(job, kind, here, to):
+    """add_without_deleting's plan of an undo finished at the start already: each new folder an app
+    wrote in since (one its record still named), copied back whole."""
+    return [
+        (new, old, rel, skip, None)
+        for old, new, rel, skip in zip(
+            paths(job.config, kind, here), paths(job.config, kind, to), kind_folders(kind), kind_skips(kind)
+        )
+        if new.is_dir() and not os.path.ismount(new) and own_entries(new, skip)
+    ]
 
 
 def unswitch_files(job, kind, here):
@@ -2640,7 +2966,6 @@ def unswitch_files(job, kind, here):
     old ones (the old ones then equal them), the settings back, the new copy out of the way
     (undo_move). Done again from the start until it ends (files_back): at a resume it runs
     before Docker, so no app has written at the old place yet."""
-    import migrate
 
     to = job.undo()['to']
     need(job, here)
@@ -2657,14 +2982,21 @@ def unswitch_files(job, kind, here):
     if not job.undo().get('copied_back'):
         # Added to the old place, which may hold what is in no other place (a file saved there
         # after the last copy), so nothing there is deleted and a file there that is replaced
-        # is kept beside. Not made again once done (copied_back): it only adds, so doing it again
-        # after a power cut would lose nothing, but there is nothing more to add.
-        for old, new, skip in zip(paths(job.config, kind, here), paths(job.config, kind, to), kind_skips(kind)):
-            if new.is_dir() and not os.path.ismount(new):
-                old.mkdir(parents=True, exist_ok=True)
-                migrate.copy(new, old, out=job.out, keep=KEPT.format(id=job.id), **copy_skip(skip))
+        # goes into a kept folder. Not made again once done (copied_back): it only adds, so doing
+        # it again after a power cut would lose nothing, but there is nothing more to add. One
+        # that can not finish (the old drive full) leaves the rest at the new place, which the
+        # undo then keeps (not_copied_back): the apps go back to the old place all the same.
+        plan = [
+            (new, old, rel, skip, None)
+            for old, new, rel, skip in zip(
+                paths(job.config, kind, here), paths(job.config, kind, to), kind_folders(kind), kind_skips(kind)
+            )
+            if new.is_dir() and not os.path.ismount(new)
+        ]
+        doing = f'copying back what the apps wrote on {place_words(to)}'
+        problem = add_without_deleting(job, kind, here, 'undo', plan, doing=doing) if plan else None
         sync_drives(root_of(job.config, here))
-        job.journal('unswitch', True, copied_back=True)
+        job.journal('unswitch', True, copied_back=True, **({'not_copied_back': problem} if problem else {}))
     apply_change(job.config, job.undo()['change'])
     job.save_settings()
     undo_move(job)
@@ -2711,6 +3043,13 @@ def undo_move(job):
         left, changed = take_out_of_place(job, kind, to, staging, placed)
         if proven is None:
             left, changed = [], left + changed  # nothing there is provably anyone's
+        elif changed:
+            # What the job had put in place and that changed since stays where it is, recorded so
+            # the Drives page shows it and deletes it, once the owner has looked, only while it
+            # is still as it was left (keep_left). What the job never put there is never offered.
+            for folder in sorted({str(Path(p).parent) for p in changed}):
+                names = [Path(p).name for p in changed if str(Path(p).parent) == folder]
+                keep_left(job.state, job.config, kind, job.id, folder, 'left', names=names)
         # The staging copy is deleted only when all of it is provably somewhere else: before the
         # commit point, when it holds exactly what the switch recorded (a file written into it
         # while it was put back is not provably the job's); after it (an unswitch, which copied
@@ -2732,6 +3071,7 @@ def undo_move(job):
             left_count=len(left),
             changed=changed[:SHOWN],
             changed_count=len(changed),
+            changed_kept=bool(changed) and bool(proven),
             keep_copy=keep,
         )
     if kind == 'backups' and here not in (None, 'media') and switching:
@@ -2864,25 +3204,28 @@ def copy_as_placed(job, kind, to, staging, placed):
 # What an undone job may promise only while all it made is gone (drop_staging keeps its new
 # copy when that copy may hold something that is not the job's).
 PROMISE = re.compile(r'Nothing was changed\.|Everything is as it was before(?: the job| it)?\.')
+# Where what an undo could not delete is, and the way to it on the page (kept_rows).
+KEPT_THERE = (
+    ' It is kept in {kept} (not in a shared folder), and the Drives page lists it with a Delete button for when you '
+    'no longer need it.'
+)
 KEPT_WORDS = (
     ' The copy NekoServer made on the new drive was not deleted: something was written into it or changed in it '
-    'while it was being put back, so it may hold files that are not NekoServer\'s. It is kept in {kept}: look '
-    'there, keep what you need, then delete it.'
+    "while it was being put back, so it may hold files that are not NekoServer's." + KEPT_THERE
 )
-
-
 UNSWITCH_KEPT_WORDS = (
     ' What the apps wrote at the new place was copied back. Something there could not be found at the old place '
-    'afterwards (written while the move was being undone, say), so what was at the new place is kept in {kept}: '
-    'look there, keep what you need, then delete it.'
+    'afterwards (written while the move was being undone, say), so what was at the new place is kept.' + KEPT_THERE
 )
+NOT_COPIED_BACK_KEPT_WORDS = ' What was not copied back is kept at the new place.' + KEPT_THERE
 
 
 BACK_PROMISE = re.compile(r'Nothing was changed(?=[.;])|Everything is as it was before(?: the job| it)?(?=\.)')
 BACK_UNDONE_WORDS = (
-    ' The old copy on {to} was being brought up to date when the job stopped: it may now hold some of what changed '
-    'on {here} since the move, and files deleted on {here} since may be gone from it too (only files the move had '
-    'copied there). It stays an old copy until you delete it.'
+    ' The old copy on {to} was being brought up to date when the job stopped, so it may now hold some of what '
+    'changed on {here} since the move, and some of what was deleted on {here} since may be gone from it too (only '
+    'what {here} has as well). Your files on {here} were not touched. It stays an old copy until you delete it; if '
+    'Move back is no longer offered for it, Move to… can copy your files to {to} again.'
 )
 
 
@@ -2896,7 +3239,8 @@ def undone_words(job, words):
         said = 'Your files are still where they were, and the settings were not changed.'
         words = PROMISE.sub(said, words) + (KEPT_WORDS.format(kept=undo['kept']) if undo.get('kept') else '')
     elif undo.get('kept') and saved.get('phase') == 'unswitch':
-        words = PROMISE.sub('', words).rstrip() + UNSWITCH_KEPT_WORDS.format(kept=undo['kept'])
+        kept_words = NOT_COPIED_BACK_KEPT_WORDS if undo.get('not_copied_back') else UNSWITCH_KEPT_WORDS
+        words = PROMISE.sub('', words).rstrip() + kept_words.format(kept=undo['kept'])
     if saved.get('job') == 'back' and not saved.get('committed') and undo.get('to') and not undo.get('here_away'):
         # Its copies went into the old copy (only adding, except in what its move had copied there).
         words = BACK_PROMISE.sub('The settings were not changed', words)
@@ -2949,14 +3293,18 @@ def left_words(job):
         said += (
             ' NekoServer could not be sure that these at the new place hold only what it had put there (something '
             'may have been written in them or changed since), so it left them as they are: '
-            f'{listed(changed, undo.get("changed_count"))}. Look there, keep what you need, and delete the rest.'
+            f'{listed(changed, undo.get("changed_count"))}. '
+            + (
+                'The Drives page lists them, with a Delete button for when you have looked at them.'
+                if undo.get('changed_kept')
+                else 'Look at them on the server, keep what you need, and delete the rest.'
+            )
         )
-    if changed and job.action == 'back' and undo.get('staging'):
-        # What a move back put in place is its old copy's: the way to move back to it again.
-        old = Path(undo['staging']).with_name(OLD_NAME.format(kind=job.request['kind'], id=job.request.get('copy')))
+    if changed and job.action == 'back':
+        # What a move back put in place came from its old copy, which no longer holds it.
         said += (
-            f' What the old copy held may be among them: to move back to it, first put them back into {old} (each '
-            'in the folder of the same name there), then press the button that moves them back again.'
+            ' They came from the old copy, which no longer holds them, so Move back is not offered for it any more; '
+            'Move to… can still copy your files to that drive.'
         )
     return said
 
@@ -2972,15 +3320,16 @@ def drop_staging(job, staging, keep):
         shutil.rmtree(staging)
     elif not remove_empty(staging):
         saved = read_state(JOURNAL, job.state) or {}
+        keep_left(job.state, job.config, job.request['kind'], job.id, staging, 'new_copy')
         job.journal(saved.get('phase'), bool(saved.get('committed')), kept=str(staging))
 
 
-def old_copy(job):
-    """The old copy the request names, or Stop."""
+def old_copy(job, gone='That old copy is not there any more. Nothing was changed.'):
+    """The old copy the request names, or Stop with the words `gone`."""
     kind, copy = job.request['kind'], job.request['copy']
     found = [c for c in old_copies(job.config, measure=lambda _paths: 0) if (c['kind'], c['copy']) == (kind, copy)]
     if len(found) != 1:
-        raise Stop('That old copy is not there any more. Nothing was changed.')
+        raise Stop(gone, 'Press Look again to see what is there now.')
     return found[0]
 
 
@@ -2989,7 +3338,9 @@ def back(job):
     of what changed since (the old copy is the target of the copy)."""
     kind = job.request['kind']
     found = old_copy(job)
-    problem = back_problem(job.config, found)
+    # Into an old copy only while all it holds is somewhere else too (unproven): Move back's
+    # last copy deletes in it what is not at the place the files are now.
+    problem = back_problem(job.config, found, job.state)
     if problem:
         raise Stop(problem + ' Nothing was changed.')
     here, to = place_of(job.config, kind), found['place']
@@ -3010,8 +3361,6 @@ def back(job):
         # The old copy is renamed to that name (Linux renames over an empty folder), and an
         # undo deletes what it does not know there.
         raise Stop(f'{staging} is in the way: something has the name of the new copy already. Nothing was changed.')
-    # What in the old copy may be in no other place, known before anything is copied into it.
-    loose = None if lost else loose_names(job, found)
     job.journal(
         'copy',
         False,
@@ -3020,7 +3369,6 @@ def back(job):
         to=to,
         before=steps_working(job.config),
         here_away=bool(lost),
-        loose=loose,
     )
     os.rename(found['path'], staging)
     if lost:
@@ -3039,43 +3387,7 @@ def back(job):
     (job.state / COPY_RECORD.format(kind=kind, id=found['copy'])).unlink(missing_ok=True)
     return (
         f'Your {KIND_WORDS[kind]} {verb(kind, "are")} back on {place_words(to)}. The copy on {place_words(here)} '
-        'stays until you delete it.' + merged_words(job, kind, here, to, loose)
-    )
-
-
-def loose_names(job, found):
-    """For each kind folder of the old copy `found`, the names in it that its record does not show
-    exactly as its move copied them (all of them without a record, or when it is noted as holding
-    newer files): they may hold files that are in no other place, so the move back only adds to
-    them (copy_all)."""
-    kind = found['kind']
-    record = (
-        None if found['path'] in newer_copies(job.state) else copy_record(job.state, kind, found['copy'], found['path'])
-    )
-    record = record or []
-    folders = zip(paths(job.config, kind, found['place'], found['path']), kind_skips(kind))
-    return [
-        sorted(
-            set(e.name for e in own_entries(folder, skip))
-            - set(unchanged(folder, skip, record[n] if n < len(record) else None))
-        )
-        for n, (folder, skip) in enumerate(folders)
-    ]
-
-
-def merged_words(job, kind, here, to, loose):
-    """What a move back into an old copy that may have held files in no other place says: nothing
-    in it was deleted, and how many files that differed are kept beside the new ones; '' when the
-    whole old copy was as its move left it."""
-    if not any(loose or []):
-        return ''
-    ending = KEPT.format(id=job.id)
-    kept = sum(1 for folder in paths(job.config, kind, to) for p in folder.rglob(f'*{ending}') if folder.is_dir())
-    files = f'{kept} file that differed is' if kept == 1 else f'{kept} files that differed are'
-    return (
-        ' The old copy may have held files that are in no other place, so nothing in it was deleted: your '
-        f'{KIND_WORDS[kind]} there now are what the old copy had together with what changed on {place_words(here)} '
-        'since' + (f', and {files} kept beside the new ones, their names ending in {ending}' if kept else '') + '.'
+        'stays until you delete it.'
     )
 
 
@@ -3084,7 +3396,13 @@ def delete_old(job):
     offered again), then deleted."""
     import shutil
 
-    found = old_copy(job)
+    entry, now = kept_found(job)
+    if entry is not None:
+        return delete_kept(job, entry, now)
+    found = old_copy(
+        job,
+        'What you asked to delete is not there any more, or it changed since the page showed it. Nothing was deleted.',
+    )
     need(job, found['place'])
     problem = delete_problem(job.config, found['kind'])
     if problem:
@@ -3103,6 +3421,57 @@ def delete_old(job):
     note_newer(job.state, found['path'], held=False)
     (job.state / COPY_RECORD.format(kind=found['kind'], id=found['copy'])).unlink(missing_ok=True)
     return f'The old copy of your {KIND_WORDS[found["kind"]]} on {found["place_words"]} is deleted.'
+
+
+def kept_found(job):
+    """(the kept entry the request names by its id, as kept_rows gave it, and what it holds now),
+    or (None, None)."""
+    for entry in kept_entries(job.state):
+        if entry.get('kind') == job.request['kind'] and kept_there(entry) and not away(job.config, entry['place']):
+            now = kept_print(entry)
+            if kept_id(entry, now) == job.request['copy']:
+                return entry, now
+    return None, None
+
+
+def delete_kept(job, entry, now):
+    """What a job kept aside (kept_rows) deleted, only while it is exactly what was recorded: moved
+    into a "being deleted" folder at the top of its drive first (the journal names both, so a power
+    cut half-way is finished at the start), then deleted."""
+    import shutil
+
+    kind = entry['kind']
+    problem = delete_problem(job.config, kind)
+    if problem:
+        raise Stop(f'{problem} Nothing was deleted.', PLUG_IN.format(drive=place_words(place_of(job.config, kind))))
+    if entry.get('print') is None or now != entry['print']:
+        raise Stop(
+            'What NekoServer kept there changed since it was kept, so it is not deleted. Nothing was deleted.',
+            'Press Look again: the page then says what you can do with it.',
+        )
+    wanted = f'delete kept {KIND_WORDS[kind]}'
+    if not same_words(job.request.get('confirm', ''), wanted):
+        raise Stop('The words typed do not match. Nothing was deleted.', f'Type exactly: {wanted}')
+    path = Path(entry['path'])
+    moving = [path / name for name in entry['names']] if entry.get('names') is not None else [path]
+    gone = root_of(job.config, entry['place']) / DELETING.format(kind=kind, id=job.request['copy'])
+    if os.path.lexists(gone):
+        raise Stop(f'{gone} is in the way: something has the name NekoServer deletes through. Nothing was deleted.')
+    job.journal('delete', True, deleting=str(gone), moving=[str(p) for p in moving])
+    job.progress('delete')
+    moved_into(gone, moving)
+    kept_save(job.state, [e for e in kept_entries(job.state) if e != entry])
+    shutil.rmtree(gone)
+    shown = f'{listed([p.name for p in moving], len(moving))} in {path}' if entry.get('names') is not None else path
+    return f'What NekoServer had kept aside ({shown}) is deleted.'
+
+
+def moved_into(gone, moving):
+    """The entries `moving` that are still there moved into the folder `gone` (made when missing)."""
+    for entry in moving:
+        if os.path.lexists(entry):
+            gone.mkdir(mode=0o700, exist_ok=True)
+            os.rename(entry, gone / Path(entry).name)
 
 
 WORK = {'use': use, 'release': release, 'move': move, 'back': back, 'delete_old': delete_old}
@@ -3284,7 +3653,7 @@ def run_request(request, config, settings_files, state=None, folder=None, out=pr
         job.result('failed', MIRROR_BUSY, TRY_LATER)
         return 1
     if stuck:
-        job.result('failed', STUCK_WORDS, STUCK_ADVICE)
+        job.result('failed', STUCK_WORDS, stuck_advice(job.config, stuck))
         return 1
     held = hold_operation(OPERATION_LOCK)
     if held is None:
@@ -3330,6 +3699,16 @@ STUCK_ADVICE = (
     'It is finished at the next start, or now with "Try again" (once its drives are back), or "Finish without that drive" (only for a '
     'drive you have lost for good): what is done stays, and the rest is said.'
 )
+STUCK_HERE_ADVICE = (
+    'It is tried again at the next start, or now with "Try again": what is done stays, and the rest is said.'
+)
+
+
+def stuck_advice(config, saved):
+    """What the page says of a job waiting to be finished: "Finish without that drive" only while
+    give_up would take it (a drive of the job away, or a job that needs none)."""
+    places = cut_places(config, saved or {})
+    return STUCK_HERE_ADVICE if places and not any(away(config, p) for p in places) else STUCK_ADVICE
 
 
 def retry(job):
@@ -3348,7 +3727,7 @@ def retry(job):
     with held:
         busy = nightly_at_work(job.config)
         if busy:
-            job.result('failed', busy, STUCK_ADVICE)
+            job.result('failed', busy, stuck_advice(job.config, read_state(JOURNAL, job.state)))
             return 1
         # What stop_writers stopped before it was refused (the timers first): started again,
         # so "Nothing was changed" is true.
@@ -3364,25 +3743,18 @@ def retry(job):
             migrate.start_again(noted, out=job.out)
             job.result('failed', f'{error}. Nothing was changed.', TRY_LATER)
             return 1
-        handed = False
         try:
             code = resume(job.config, job.settings_files, job.state, job.folder, job.out, hand_off=False)
             saved = read_state(JOURNAL, job.state)
             if code or not saved or not saved.get('committed'):
                 return code
-            if saved.get('job') in ('move', 'back'):
-                # What this run stopped is the finish's to start, as what it stops itself: it
-                # keeps the apps stopped when its last copy fails, or what they write at the
-                # new place meanwhile is deleted by the next copy from the old place.
-                saved['undo']['stopped'] = list(dict.fromkeys([*(saved['undo'].get('stopped') or []), *stopped]))
-                write_state(JOURNAL, saved, job.state)
-                handed = True
             cut = Job(saved['request'], job.config, job.settings_files, job.state, job.folder, job.out)
             cut.held = held
-            return finish_held(cut, saved)
+            return finish_held(cut, saved, by='Try again')
         finally:
-            if not (handed and (read_state(JOURNAL, job.state) or {}).get('committed')):
-                migrate.start_again(stopped, out=job.out)
+            # However it ended, what this run stopped runs again: nothing a finish does after a
+            # cut deletes what the apps write meanwhile (carry_over only adds).
+            migrate.start_again(stopped, out=job.out)
 
 
 def give_up(job, stuck):
@@ -3404,7 +3776,7 @@ def give_up(job, stuck):
         if places and not any(away(job.config, place) for place in places):
             # Given up with every drive there, the settings would go back without what the
             # apps wrote at the new place: this is for a lost drive.
-            job.result('failed', 'Its drives are all here: use "Try again". Nothing was changed.', STUCK_ADVICE)
+            job.result('failed', 'Its drives are all here: use "Try again". Nothing was changed.', STUCK_HERE_ADVICE)
             return
         if not stuck.get('committed'):
             undo_cut_off(cut, stuck)
@@ -3537,7 +3909,7 @@ def worked(job):
             'failed',
             f'{stuck} Your {KIND_WORDS[kind]} {verb(kind, "are")} still on {here}, which the settings still name, '
             'and the apps were started again.',
-            STUCK_ADVICE,
+            stuck_advice(job.config, read_state(JOURNAL, job.state)),
         )
         return 1
     except Exception as error:  # noqa: BLE001
@@ -3800,10 +4172,13 @@ def finish_cut_off(job, saved):
 
     if job.action == 'delete_old':
         gone = Path(saved['undo'].get('deleting', ''))
+        moving = saved['undo'].get('moving')
+        if moving and gone.name.startswith('nekoserver-deleting-'):
+            moved_into(gone, [Path(p) for p in moving])  # a kept entry, checked before the commit point
         if gone.name.startswith('nekoserver-deleting-') and gone.exists():
             shutil.rmtree(gone)
         original = gone.with_name(gone.name.replace('nekoserver-deleting-', 'nekoserver-old-', 1))
-        if original.name.startswith('nekoserver-old-') and original.exists():
+        if not moving and original.name.startswith('nekoserver-old-') and original.exists():
             shutil.rmtree(original)
     words, power_cut = finished_words(saved)
     job.result('resumed', words, power_cut=power_cut)
@@ -3825,25 +4200,34 @@ def finish_cut_move(job, saved):
         saved = read_state(JOURNAL, job.state)
     if saved.get('phase') == 'unswitch':
         unswitch(job, kind, here, saved['undo'].get('stopped'), saved['undo'].get('why', ''))
-    # What an earlier attempt stopped is kept with what this one stops: a finish that
-    # failed after stopping the apps leaves them stopped, and "Try again" must start them.
+    if job.undo().get('set_up'):
+        # Setup ran for the new place already and the apps were started on it: only the old
+        # folders are left to retire, which needs no app stopped.
+        finish_move(job, kind, here, [])
+        return
+    # What an earlier attempt stopped and did not start (a power cut) is started with the rest.
     earlier = job.undo().get('stopped') or []
+    noted = []
 
     def note(units):
+        noted[:] = units
         job.journal('start', True, stopped=list(dict.fromkeys([*earlier, *units])))
 
     try:
         stopped = list(dict.fromkeys([*earlier, *migrate.stop_writers(out=job.out, note=note, own=left_alone())]))
-        # Once the old folders started to be retired there is nothing left to carry over (and
-        # carry_over only adds, so a carry over of a half-retired place would lose nothing).
-        if not away(job.config, here) and not job.undo().get('retiring'):
-            carry_over(job, kind, here, saved['undo']['to'])
-    except Stop:
-        raise
-    except (RuntimeError, OSError) as error:
-        # The apps stay stopped: started at the new place now, what they wrote there would
-        # be deleted by the copy "Try again" makes from the old place.
-        raise RuntimeError(f'{error}. The apps it stopped stay stopped until it is finished') from error
+    except RuntimeError as error:
+        # Never left stopped: what was stopped before the refusal runs again, on the place it
+        # used, and the finish is tried again at the next start or with Try again.
+        failed = migrate.start_again(list(dict.fromkeys([*earlier, *noted])), job.out) or []
+        job.journal('start', True, stopped=failed)
+        raise RuntimeError(f'the apps could not be stopped for it ({error}), so they were started again') from error
+    # Once the old folders started to be retired there is nothing left to carry over. Carrying
+    # over never deletes, and what it can not add stays at the old place (in the old copy), so
+    # the finish goes on whatever it says.
+    if not away(job.config, here) and not job.undo().get('retiring'):
+        problem = carry_over(job, kind, here, saved['undo']['to'])
+        if problem:
+            job.journal('start', True, carry_failed=problem)
     finish_move(job, kind, here, stopped)
 
 
@@ -3851,30 +4235,61 @@ def carry_over(job, kind, here, to):
     """A move finished after a cut past its commit point: what was written at the old place
     after its last copy (by an app started at the start of the computer before setup had run
     for the new place, say) added at the new place. The new place is the truth from the
-    commit point on (the apps may have written there since), so nothing there is deleted or
-    replaced by an older file (migrate.copy's `keep`). What the old place still has exactly
-    as it was copied (the switch's record, copied_from) is at the new place already and is
-    not copied again, so a file deleted at the new place since never comes back."""
-    import migrate
-
+    commit point on (the apps may have written there since), so nothing there is deleted, a
+    newer file there is left as it is, and a file it replaces goes into a kept folder of this
+    pass. What the old place still has exactly as it was copied (the switch's record,
+    copied_from) is at the new place already and is not copied again, so a file deleted at the
+    new place since never comes back. Returns why it could not all be added (a full drive, a
+    file rsync could not copy), or None: nothing of it is lost then, it stays at the old place
+    and goes into the old copy with the rest."""
     record = read_state(OWNED.format(id=job.id), job.state) or {}
     known = (record.get('copied_from') if record.get('id') == job.id else None) or []
-    news = paths(job.config, kind, to)
-    added = []
-    for n, (old, new, skip) in enumerate(zip(paths(job.config, kind, here), news, kind_skips(kind))):
+    plan = []
+    folders = zip(paths(job.config, kind, here), paths(job.config, kind, to), kind_folders(kind), kind_skips(kind))
+    for n, (old, new, rel, skip) in enumerate(folders):
         if not old.is_dir() or os.path.ismount(old) or not new.is_dir():
             continue
         same = unchanged(old, skip, known[n] if n < len(known) else None)
-        later = [e.name for e in own_entries(old, skip) if e.name not in same]
+        later = sorted(e.name for e in own_entries(old, skip) if e.name not in same)
         if later:
-            migrate.copy(old, new, out=job.out, skip=(*skip, *same), keep=KEPT.format(id=job.id), newest=True)
-            added += [str(old / name) for name in later]
-    if added:
-        job.journal('start', True, carried=added[:SHOWN], carried_count=len(added))
+            plan.append((old, new, rel, later))
+    if not plan:
+        return None
+    named = [str(old / name) for old, _, _, later in plan for name in later]
+    job.journal('start', True, carried=named[:SHOWN], carried_count=len(named))
+    needed = du([Path(path) for path in named])
+    doing = 'adding what was written at the old place after the last copy'
+    problem = room_problem(job.config, to, needed, doing)
+    if problem:
+        return problem
+    plan = [(old, new, rel, (), later) for old, new, rel, later in plan]
+    return add_without_deleting(job, kind, to, 'finish', plan, newest=True, doing=doing, needed=needed)
 
 
-# The name ending of a file at a target that a copy replaced: kept beside the new one.
-KEPT = '.nekoserver-kept-{id}'
+def add_without_deleting(job, kind, place, step, plan, newest=False, doing='the copy', needed=0):
+    """Each (source, target, rel, skip, names) of `plan` copied into its target on `place`, which may
+    hold files that are in no other place: nothing there is deleted, only the entries `names` are
+    copied (all but `skip` when None), a newer file there is left (`newest`), and each file the copy
+    replaces goes into a kept folder of this pass (kept_pass). Returns why it could not all be
+    copied (a full drive said as one), or None. Nothing is lost when it stops: what was not
+    copied is still where it was copied from."""
+    import migrate
+
+    kept = kept_pass(job.state, job.config, kind, place, job.id, step)
+    try:
+        for source, target, rel, skip, names in plan:
+            target.mkdir(parents=True, exist_ok=True)
+            (kept / rel).mkdir(parents=True)
+            extra = copy_skip(skip) if names is None else {'only': names}
+            migrate.copy(source, target, out=job.out, keep_in=kept / rel, newest=newest, **extra)
+    except migrate.CopyStopped as stopped:
+        return full_words(job.config, place, needed, doing) if stopped.full else str(stopped)
+    except Exception as error:  # noqa: BLE001
+        # Whatever stops a copy that only adds, nothing is lost: the job goes on and says it.
+        return str(error)
+    finally:
+        kept_done(job.state, kept)
+    return None
 
 
 def unchanged(folder, skip, known):
@@ -3893,11 +4308,27 @@ def carried_words(job):
     undo = job.undo()
     if not undo.get('carried'):
         return ''
-    return (
+    named = listed(undo['carried'], undo.get('carried_count'))
+    kind, here = job.request.get('kind'), undo.get('here')
+    if undo.get('carry_failed'):
+        old = root_of(job.config, here) / OLD_NAME.format(kind=kind, id=job.id)
+        return (
+            f' What was written at the old place after the last copy could not all be added at the new place '
+            f'({undo["carry_failed"].rstrip(".")}): {named}. Nothing of it is lost: it stays on {place_words(here)}, '
+            f'in the old copy {old}. Look there for what you need (Move back is not offered for that old copy, as it '
+            'holds files that are in no other place).'
+        )
+    said = (
         ' What was written at the old place after the last copy was added at the new place too, without deleting '
-        f'or replacing anything newer there: {listed(undo["carried"], undo.get("carried_count"))}. Where a file '
-        f'differed, the one it replaced is kept beside it, its name ending in {KEPT.format(id=job.id)}.'
+        f'anything there or replacing anything newer: {named}.'
     )
+    kept = [e['path'] for e in kept_entries(job.state) if e.get('job') == job.id and e.get('step') == 'finish']
+    if kept:
+        said += (
+            f' Where a file differed, the older version is kept in {listed(kept, len(kept))}, which the Drives page '
+            'lists with a Delete button.'
+        )
+    return said
 
 
 # How often the finish after Docker tries for the operation lock, 10 s apart (a job a
@@ -3927,7 +4358,8 @@ def finish(config, settings_files, state=None, folder=None, out=print, sleep=tim
     return 1
 
 
-def finish_held(job, saved):
+def finish_held(job, saved, by='the start'):
+    """A committed job finished, at the start of the computer (`by` 'the start') or by Try again."""
     if incomplete(saved):
         return journal_incomplete(job, saved)
     job.reapply(saved)
@@ -3951,7 +4383,22 @@ def finish_held(job, saved):
         job.done()
         return 1
     except Exception as error:  # noqa: BLE001
-        job.result('failed', f'Finishing the job at the start stopped: {error}', STUCK_ADVICE)
+        import migrate
+
+        # The journal stays for the next try; the apps it stopped never wait for it.
+        left = read_state(JOURNAL, job.state) or saved
+        stopped = (left.get('undo') or {}).get('stopped') or []
+        doing = 'Finishing the job at the start' if by == 'the start' else 'Finishing the job'
+        said = [f'{doing} stopped: {str(error).rstrip(".")}.']
+        if stopped:
+            failed = migrate.start_again(stopped, job.out) or []
+            job.journal(left.get('phase'), True, stopped=failed)
+            said.append(f'{", ".join(failed)} did not start again.' if failed else 'The apps it had stopped run again.')
+        where = (left.get('request') or {}).get('kind')
+        if where in KIND_WORDS:
+            here = place_words(place_of(job.config, where))
+            said.append(f'Your {KIND_WORDS[where]} {verb(where, "are")} on {here}, as the settings say.')
+        job.result('failed', ' '.join(said), stuck_advice(job.config, left))
         return 1
     words, power_cut = finished_words(saved)
     words += carried_words(job)

@@ -80,7 +80,9 @@ class FinishAfterACut(AfterCommit):
         self.assertEqual((self.d3 / 'library/tv/late.mkv').read_text(), 'late')
         self.assertEqual((self.d3 / 'library/tv/both.mkv').read_text(), 'newer, at the new place')
         message = last_result(self.root)['message']
-        self.assertIn('added at the new place too, without deleting or replacing anything newer', message)
+        self.assertIn(
+            'added at the new place too, without deleting anything there or replacing anything newer', message
+        )
         self.assertIn('late.mkv', message)
         # The old place's own files are kept in the old copy, as after any move.
         old = self.root / f'media/nekoserver-old-movies-{self.request("move")["id"]}/library/tv/late.mkv'
@@ -147,29 +149,34 @@ class MoveBackToACopyThatMayBeNewer(AfterCommit):
         self.assertIn('may be in no other place', words)
         self.assertIn('while it was away', words)
 
-    def test_move_back_to_it_keeps_both_sets_and_deletes_nothing(self):
+    def test_move_back_to_it_is_refused_with_the_way_that_is_open(self):
         found = self.returned_copy()
-        self.assertEqual(self.job_with(self.C, 'back', kind='movies', copy=found['copy'], beside_ok=True), 0)
-        tv = self.d3 / 'library/tv'
-        self.assertEqual((tv / 'recorded-after-the-move.mkv').read_text(), 'only here')
-        self.assertEqual((tv / 'recorded-since.mkv').read_text(), 'on media')
+        before = sorted(p.relative_to(found['path']) for p in Path(found['path']).rglob('*'))
+        self.assertEqual(self.job_with(self.C, 'back', kind='movies', copy=found['copy'], beside_ok=True), 1)
         message = last_result(self.root)['message']
-        self.assertIn('nothing in it was deleted', message)
-        self.assertNotIn(found['path'], storage_jobs.newer_copies(self.root / 'state'))
+        self.assertIn('Move back is not offered for this old copy', message)
+        self.assertIn('what the apps wrote on this drive before it went away', message)
+        self.assertIn('press Move to… and choose Extra drive d3', message)
+        self.assertIn('Nothing was changed', message)
+        self.assertEqual(sorted(p.relative_to(found['path']) for p in Path(found['path']).rglob('*')), before)
+        self.assertEqual(self.saved()['locations']['movies'], 'media')
 
-    def test_a_file_that_differs_is_kept_beside_the_new_one(self):
+    def test_the_ordinary_move_to_that_drive_copies_beside_it_and_changes_nothing_in_it(self):
         found = self.returned_copy()
         both = Path(found['path']) / 'library/tv/show.mkv'
         both.write_text('changed on d3 before it went away')
-        import os
-
-        os.utime(both, (1, 1))  # older than the one on media
-        self.job_with(self.C, 'back', kind='movies', copy=found['copy'], beside_ok=True)
+        look = storage_jobs.old_copy_row(self.config, self.root / 'state', found)
+        self.assertEqual(look['instead'], 'd3')
+        self.assertIn('Move back is not offered', look['back_why_not'])
+        self.assertEqual(
+            self.job_with(self.C, 'move', kind='movies', to='d3', beside_ok=True), 0, last_result(self.root)
+        )
         tv = self.d3 / 'library/tv'
+        self.assertEqual((tv / 'recorded-since.mkv').read_text(), 'on media')
         self.assertEqual((tv / 'show.mkv').read_text(), 'show')
-        kept = tv / ('show.mkv' + storage_jobs.KEPT.format(id=self.C))
-        self.assertEqual(kept.read_text(), 'changed on d3 before it went away')
-        self.assertIn('1 file', last_result(self.root)['message'])
+        # The old copy is as it was: what only it has is still there, for the owner to look at.
+        self.assertEqual(both.read_text(), 'changed on d3 before it went away')
+        self.assertEqual((Path(found['path']) / 'library/tv/recorded-after-the-move.mkv').read_text(), 'only here')
 
     def test_an_ordinary_old_copy_still_follows_what_was_deleted_since(self):
         # The old copy is exactly what the move copied (its record says so): a film deleted
@@ -184,14 +191,16 @@ class MoveBackToACopyThatMayBeNewer(AfterCommit):
         self.assertEqual((tv / 'new.mkv').read_text(), 'new')
         self.assertNotIn('nothing in it was deleted', last_result(self.root)['message'])
 
-    def test_a_file_saved_into_an_ordinary_old_copy_survives_move_back(self):
+    def test_a_file_saved_into_an_ordinary_old_copy_stops_move_back_and_survives(self):
         self.assertEqual(self.job_with(self.A, 'move', kind='movies', to='d3'), 0)
         self.config = self.saved()
         old = self.root / f'media/nekoserver-old-movies-{self.A}'
         self.files(old, **{'library/tv/saved-into-the-old-copy.mkv': 'only here'})
-        self.assertEqual(self.job_with(self.B, 'back', kind='movies', copy=self.A), 0)
-        self.assertEqual((self.root / 'media/library/tv/saved-into-the-old-copy.mkv').read_text(), 'only here')
-        self.assertIn('nothing in it was deleted', last_result(self.root)['message'])
+        self.assertEqual(self.job_with(self.B, 'back', kind='movies', copy=self.A), 1)
+        self.assertIn('no longer exactly as the move left it', last_result(self.root)['message'])
+        self.assertEqual((old / 'library/tv/saved-into-the-old-copy.mkv').read_text(), 'only here')
+        self.assertEqual(self.job_with(self.C, 'move', kind='movies', to='media'), 0, last_result(self.root))
+        self.assertEqual((old / 'library/tv/saved-into-the-old-copy.mkv').read_text(), 'only here')
 
 
 class UndoWithTheNewDriveAway(AfterCommit):
@@ -304,13 +313,17 @@ class UndoAfterTheSwitch(AfterCommit):
         self.assertIn(str(kept), message)
         self.assertNotIn('Nothing was changed', message)
 
-    def test_a_file_that_differs_at_the_old_place_is_kept_beside(self):
-        self.refused({'library/tv/show.mkv': 'edited at the new place'})
+    def test_a_file_that_differs_at_the_old_place_is_kept_in_a_folder_of_its_own(self):
+        message = self.refused({'library/tv/show.mkv': 'edited at the new place'})
         tv = self.root / 'media/library/tv'
         self.assertEqual((tv / 'show.mkv').read_text(), 'edited at the new place')
-        self.assertEqual(
-            (tv / ('show.mkv' + storage_jobs.KEPT.format(id=self.request('move')['id']))).read_text(), 'show'
-        )
+        kept = self.root / f'media/nekoserver-kept-movies-{ID}-1'
+        self.assertEqual((kept / 'library/tv/show.mkv').read_text(), 'show')
+        self.assertEqual(sorted(p.name for p in tv.iterdir()), ['show.mkv'], 'nothing put beside the films')
+        self.assertIn(str(kept), message)
+        self.assertNotIn('Nothing was changed', message)
+        [row] = storage_jobs.kept_rows(self.config, self.root / 'state', measure=lambda _p: 4)
+        self.assertEqual((row['path'], row['delete_why_not']), (str(kept), None))
 
 
 class TrueWordsAndWaysOut(AfterCommit):
@@ -367,5 +380,7 @@ class TrueWordsAndWaysOut(AfterCommit):
         message = last_result(self.root)['message']
         old = self.root / f'media/nekoserver-old-movies-{copy}'
         self.assertTrue(old.is_dir())
-        self.assertIn(f'put them back into {old}', message)
-        self.assertIn('press the button that moves them back again', message)
+        self.assertIn('so Move back is not offered for it any more', message)
+        # With the drive it came from away nothing there is provably the job's: never offered for delete.
+        self.assertIn('Look at them on the server', message)
+        self.assertEqual(storage_jobs.kept_rows(self.config, self.root / 'state', lambda _p: 0), [])

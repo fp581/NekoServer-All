@@ -112,6 +112,7 @@ class DurabilityTests(Jobs):
         self.config['locations'] = {'music': 'd3'}
         self.files(self.root / 'drives/d3/library/music', **{'song.flac': 'now'})
         self.files(self.root / f'media/nekoserver-old-music-{"f" * 16}/library/music', **{'song.flac': 'before'})
+        self.prove_old_copy('media', 'music', 'f' * 16)
         ledger = self.ledger()
         self.assertEqual(self.run_job('back', kind='music', copy='f' * 16), 0)
         self.assertEqual((self.root / 'media/library/music/song.flac').read_text(), 'now')

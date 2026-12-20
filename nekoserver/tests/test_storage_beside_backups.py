@@ -81,6 +81,7 @@ class BesideTests(Jobs):
         self.config['locations'] = {'backups': 'd3', 'photos': 'media', 'music': 'media'}
         self.files(self.root / 'media/photos/immich-library', **{'x.jpg': 'now'})
         self.files(self.root / f'drives/d3/nekoserver-old-photos-{ID}/photos/immich-library', **{'x.jpg': 'then'})
+        self.prove_old_copy('d3', 'photos', ID)
 
     def test_a_move_back_beside_the_backups_is_refused_without_the_tick_and_made_with_it(self):
         self.photos_moved_off_the_backups_drive()

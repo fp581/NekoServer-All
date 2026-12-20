@@ -138,6 +138,7 @@ class UnswitchTests(Jobs):
         self.files(self.root / 'media/photos/immich-library', **{'x.jpg': 'now'})
         old = self.root / 'ssd/nekoserver-old-photos-fedcba9876543210/photos/immich-library'
         self.files(old, **{'x.jpg': 'before'})
+        self.prove_old_copy('ssd', 'photos', 'fedcba9876543210')
         with self.refusing(REFUSED, None):
             self.assertEqual(self.run_job('back', kind='photos', copy='fedcba9876543210'), 1)
         self.assertEqual((self.root / 'media/photos/immich-library/x.jpg').read_text(), 'now')

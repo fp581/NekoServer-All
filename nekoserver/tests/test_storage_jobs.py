@@ -38,16 +38,23 @@ def saved_journal(root):
     return storage_jobs.read_state('journal.json', Path(root) / 'state')
 
 
-def copy(source, target, final=False, out=print, again=False, skip=(), keep=None, newest=False):
+def copy(source, target, final=False, out=print, again=False, skip=(), only=None, keep_in=None, newest=False):
     """migrate.copy as rsync -a does it, without the last pass's delete (copy_deleting): files,
-    folders and links (copied as links, never followed); `keep`: a file at the target that is
-    replaced is kept beside it, renamed, and, `newest`, a newer one there is left as it is."""
-    assert not (keep and final), 'a copy that keeps what is at its target never deletes there'
+    folders and links (copied as links, never followed). Its command line is built and checked
+    first exactly as the real copy's (migrate.copy_argv, migrate.check_copy), so an option set
+    or a name the real copy refuses is refused here too (test_rsync_real runs every one of them
+    with the real rsync). `only`: the names at the top copied; `keep_in`: a replaced file moved
+    there under its path; `newest`: a newer file at the target left as it is. A folder at the
+    target where the source has a file stops a pass that does not delete, as rsync does (23)."""
+    listed = None if only is None else '/var/tmp/nekoserver-names-test'
+    migrate.check_copy(
+        final, skip, only, keep_in, migrate.copy_argv(source, target, final, again, skip, listed, keep_in, newest)
+    )
     source, target = Path(source), Path(target)
     target.mkdir(parents=True, exist_ok=True)
     for path in sorted(source.rglob('*')):
         rel = path.relative_to(source)
-        if rel.parts[0] in skip:
+        if rel.parts[0] in skip or (only is not None and rel.parts[0] not in only):
             continue
         there = target / rel
         folder = path.is_dir() and not path.is_symlink()
@@ -56,10 +63,13 @@ def copy(source, target, final=False, out=print, again=False, skip=(), keep=None
                 continue
             if not folder and same_entry(path, there):
                 continue
-            if keep and newest and not there.is_dir() and os.lstat(there).st_mtime > os.lstat(path).st_mtime:
+            if newest and not there.is_dir() and os.lstat(there).st_mtime > os.lstat(path).st_mtime:
                 continue
-            if keep:
-                os.rename(there, there.with_name(there.name + keep))
+            if there.is_dir() and not there.is_symlink() and any(there.iterdir()) and not final:
+                raise migrate.CopyStopped(23, f'cannot delete non-empty directory: {rel}', target)
+            if keep_in and not (there.is_dir() and not there.is_symlink()):
+                (Path(keep_in) / rel).parent.mkdir(parents=True, exist_ok=True)
+                os.rename(there, Path(keep_in) / rel)
             elif there.is_dir() and not there.is_symlink():
                 shutil.rmtree(there)
             else:
@@ -77,11 +87,11 @@ def same_entry(path, there):
     return there.is_file() and there.read_bytes() == path.read_bytes()
 
 
-def copy_deleting(source, target, final=False, out=print, again=False, skip=(), keep=None, newest=False):
+def copy_deleting(source, target, final=False, out=print, again=False, skip=(), only=None, keep_in=None, newest=False):
     """migrate.copy as it really is (rsync -a, with --delete on the last pass): the last pass
     also removes from `target` what `source` does not have, `skip` at its top left alone."""
     source, target = Path(source), Path(target)
-    copy(source, target, skip=skip, keep=keep, newest=newest)
+    copy(source, target, final=final, skip=skip, only=only, keep_in=keep_in, newest=newest)
     if not final:
         return
     for path in sorted(target.rglob('*'), key=lambda p: -len(p.parts)):
@@ -142,15 +152,14 @@ class Jobs(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def compared(self, source, target, skip=(), kept=False):
-        """migrate.differences as it really is (every file compared; `kept`: what only the target
-        has is no difference), or what a test says differs (self.differ, a bad cable)."""
+    def compared(self, source, target, skip=()):
+        """migrate.differences as it really is (every file compared), or what a test says differs
+        (self.differ, a bad cable)."""
         if self.differ:
             return list(self.differ)
+        migrate.excluded(skip)  # a name the real comparison would refuse
         found = []
         for side, other, extra in ((Path(source), Path(target), False), (Path(target), Path(source), True)):
-            if extra and kept:
-                break
             for path in sorted(side.rglob('*')):
                 rel = path.relative_to(side)
                 if rel.parts[0] in skip or (path.is_dir() and not path.is_symlink()):
@@ -187,6 +196,19 @@ class Jobs(unittest.TestCase):
         for rel, text in named.items():
             (Path(folder) / rel).parent.mkdir(parents=True, exist_ok=True)
             (Path(folder) / rel).write_text(text)
+
+    def prove_old_copy(self, place, kind, copy):
+        """The record a move writes of the old copy it leaves (storage_jobs.record_old_copy): every
+        entry in it exactly as the move copied it, which Move back needs to go into it. A test that
+        makes an old copy by hand writes it, as the move that made it would have."""
+        old = storage_jobs.root_of(self.config, place) / storage_jobs.OLD_NAME.format(kind=kind, id=copy)
+        folders = zip(storage_jobs.paths(self.config, kind, place, old), storage_jobs.kind_skips(kind))
+        names = [
+            {e.name: storage_jobs.entry_print(e) for e in storage_jobs.own_entries(f, skip)} if f.is_dir() else None
+            for f, skip in folders
+        ]
+        record = storage_jobs.COPY_RECORD.format(kind=kind, id=copy)
+        storage_jobs.write_state(record, {'path': str(old), 'names': names}, self.root / 'state')
 
     def request(self, job, **fields):
         return {'format': storage_jobs.FORMAT, 'id': ID, 'job': job, **fields}

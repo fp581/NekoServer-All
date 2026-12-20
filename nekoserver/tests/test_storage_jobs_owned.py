@@ -48,6 +48,7 @@ class OwnedTests(Jobs):
         self.files(self.d3, **{'library/tv/show.mkv': 'now'})
         old = self.root / f'media/nekoserver-old-movies-{"f" * 16}'
         self.files(old, **{'library/tv/show.mkv': 'before'})
+        self.prove_old_copy('media', 'movies', 'f' * 16)
         theirs = self.root / f'media/nekoserver-new-movies-{ID}'
         theirs.mkdir()  # empty: Linux would rename the old copy over it
         self.assertEqual(self.run_job('back', kind='movies', copy='f' * 16), 1)
@@ -74,8 +75,8 @@ class OwnedTests(Jobs):
         )
         self.assertTrue(old.is_dir(), 'the old copy keeps the name the page shows')
         self.assertEqual(self.started, [], 'no app was stopped')
-        self.assertIsNotNone(storage_jobs.back_problem(self.config, {'kind': 'movies', 'place': 'media'}))
-        self.assertIsNone(storage_jobs.back_problem(self.config, {'kind': 'movies', 'place': 'd3'}))
+        self.assertIsNotNone(storage_jobs.same_place_words(self.config, {'kind': 'movies', 'place': 'media'}))
+        self.assertIsNone(storage_jobs.same_place_words(self.config, {'kind': 'movies', 'place': 'd3'}))
 
     def release_away(self, **fields):
         """ "Stop using this drive" on d3's "Not connected" card."""

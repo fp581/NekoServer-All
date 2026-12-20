@@ -45,10 +45,10 @@ class Marked(Jobs):
             self.marks.append(('result', state))
             return result(job, state, message, advice, power_cut)
 
-        def copied(source, target, final=False, out=print, again=False, skip=(), keep=None, newest=False):
+        def copied(source, target, final=False, out=print, again=False, skip=(), only=None, keep_in=None, newest=False):
             self.copies.append((str(Path(source).relative_to(self.root)), final, again))
-            self.kept.append(keep)
-            copy_deleting(source, target, final, out, again, skip, keep, newest)
+            self.kept.append(keep_in and Path(keep_in).relative_to(self.root))
+            copy_deleting(source, target, final, out, again, skip, only, keep_in, newest)
 
         def checked(config, before):
             self.checks.append(before)
@@ -111,6 +111,7 @@ class MoveStepsTests(Marked):
                 ('journal', 'switch', True),
                 ('journal', 'start', True),
                 ('progress', 'start', None),
+                ('journal', 'start', True),  # setup has run: a finish after a cut never stops the apps again
                 ('journal', 'start', True),  # the old folders are retired from here on
                 ('progress', 'check', None),
                 ('result', 'done'),
@@ -145,7 +146,9 @@ class MoveStepsTests(Marked):
         self.assertEqual(self.run_job('back', kind='photos', copy=ID), 0)
         self.assertEqual(self.journals()[0], ('copy', False))
         self.assertIn(('progress', 'copy', 7), self.marks)
-        self.assertEqual([j for j in self.journals() if j[1]], [('switch', True), ('start', True), ('start', True)])
+        self.assertEqual(
+            [j for j in self.journals() if j[1]], [('switch', True), ('start', True), ('start', True), ('start', True)]
+        )
 
     def test_an_old_copy_is_marked_for_deletion_before_it_is_touched(self):
         self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})
@@ -500,9 +503,8 @@ class FinishedAtTheStartTests(Marked):
         self.assertEqual(self.started, [[UNIT]])
         self.assertEqual((last_result(self.root)['state'], last_result(self.root)['power_cut']), ('resumed', True))
 
-    def test_a_finish_that_fails_with_the_apps_stopped_starts_them_at_try_again(self):
-        """The finish stops the apps, then its copy fails: they stay stopped (said), and
-        "Try again", with nothing running by then, still starts them and finishes."""
+    def late_write_at_the_old_place(self):
+        """A move past its commit point, cut off; an app wrote late.jpg at the old place since."""
         self.files(self.root / 'ssd/photos/immich-library', **{'late.jpg': 'meanwhile'})
         self.files(self.root / 'media/photos/immich-library', **{'x.jpg': 'one'})
         self.committed('move', kind='photos', to='media')
@@ -516,45 +518,56 @@ class FinishedAtTheStartTests(Marked):
             note(stopped)
             return stopped
 
+        return stop_writers
+
+    def test_a_finish_whose_copy_fails_still_ends_with_the_apps_started_and_says_where_the_files_are(self):
+        """The finish stops the apps, then its copy from the old place fails: the copy only adds, so
+        nothing is lost and the finish goes on; the apps start on the new place, the late file stays
+        at the old place (in the old copy) and the words say so. No start ever stops them again
+        for this job."""
+        stop_writers = self.late_write_at_the_old_place()
         with (
             mock.patch.object(migrate, 'stop_writers', stop_writers),
             mock.patch.object(migrate, 'copy', side_effect=RuntimeError('The copy stopped (rsync exit code 23)')),
         ):
-            self.assertEqual(self.finish(), 1)
-        self.assertEqual(self.started, [])
-        self.assertIn('The apps it stopped stay stopped until it is finished', last_result(self.root)['message'])
-        with mock.patch.object(migrate, 'stop_writers', stop_writers):
+            self.assertEqual(self.finish(), 0)
+        self.assertEqual(self.started, [[UNIT]])
+        self.assertIsNone(saved_journal(self.root))
+        message = last_result(self.root)['message']
+        self.assertIn('could not all be added at the new place (The copy stopped (rsync exit code 23))', message)
+        old = self.root / f'ssd/nekoserver-old-photos-{ID}/photos/immich-library/late.jpg'
+        self.assertEqual(old.read_text(), 'meanwhile')
+        self.assertIn(str(old.parents[2]), message)
+        self.assertNotIn('stay stopped', message)
+
+    def test_try_again_whose_copy_fails_still_finishes_and_starts_the_apps(self):
+        stop_writers = self.late_write_at_the_old_place()
+        with (
+            mock.patch.object(migrate, 'stop_writers', stop_writers),
+            mock.patch.object(migrate, 'copy', side_effect=RuntimeError('The copy stopped (rsync exit code 23)')),
+        ):
             self.assertEqual(self.run_job('retry'), 0)
         self.assertIn([UNIT], self.started)
+        self.assertIsNone(saved_journal(self.root))
         self.assertEqual(last_result(self.root)['state'], 'resumed')
 
-    def test_try_again_whose_last_copy_fails_keeps_the_apps_it_stopped_stopped(self):
-        """The "Try again" stops the running apps, then the finish's last copy fails: they stay
-        stopped, or what they write at the new place is deleted by the next copy from the
-        old place, and the next finish starts them."""
-        self.files(self.root / 'ssd/photos/immich-library', **{'late.jpg': 'meanwhile'})
-        self.files(self.root / 'media/photos/immich-library', **{'x.jpg': 'one'})
-        self.committed('move', kind='photos', to='media')
-        saved = storage_jobs.read_state('journal.json', self.root / 'state')
-        saved['undo'].update(here='ssd', to='media')
-        storage_jobs.write_state('journal.json', saved, self.root / 'state')
-        running = [UNIT]
+    def test_a_finish_whose_apps_can_not_be_stopped_starts_again_what_it_stopped(self):
+        stop_writers = self.late_write_at_the_old_place()
 
-        def stop_writers(out=print, note=None, own=()):
-            stopped, running[:] = list(running), []
-            note(stopped)
-            return stopped
+        def refused(out=print, note=None, own=()):
+            note([UNIT])
+            raise RuntimeError('nekoserver-app-backup.service is at work')
 
-        with (
-            mock.patch.object(migrate, 'stop_writers', stop_writers),
-            mock.patch.object(migrate, 'copy', side_effect=RuntimeError('The copy stopped (rsync exit code 23)')),
-        ):
-            self.assertEqual(self.run_job('retry'), 1)
-        self.assertEqual(self.started, [])
-        self.assertIn(UNIT, saved_journal(self.root)['undo']['stopped'])
+        with mock.patch.object(migrate, 'stop_writers', refused):
+            self.assertEqual(self.finish(), 1)
+        self.assertEqual(self.started, [[UNIT]])
+        self.assertEqual(saved_journal(self.root)['undo']['stopped'], [])
+        result = last_result(self.root)
+        self.assertIn('so they were started again', result['message'])
+        # Every drive it needs is here: Try again is the way, never "Finish without that drive".
+        self.assertNotIn('Finish without that drive', result['advice'])
         with mock.patch.object(migrate, 'stop_writers', stop_writers):
-            self.assertEqual(self.finish(), 0)
-        self.assertIn([UNIT], self.started)
+            self.assertEqual(self.run_job('retry'), 0)
 
     def test_a_finish_that_fails_once_the_apps_started_never_says_they_stay_stopped(self):
         self.files(self.root / 'media/photos/immich-library', **{'x.jpg': 'one'})
@@ -588,7 +601,8 @@ class FinishedAtTheStartTests(Marked):
         storage_jobs.write_state('journal.json', saved, self.root / 'state')
         self.assertEqual(self.finish(), 0)
         self.assertEqual(self.copies, [('ssd/photos/immich-library', False, False)])
-        self.assertEqual(self.kept, [storage_jobs.KEPT.format(id=ID)])
+        # What it replaces goes into a kept folder of its own at the top of the new drive.
+        self.assertEqual(self.kept, [Path(f'media/nekoserver-kept-photos-{ID}-1/photos/immich-library')])
         self.assertTrue((self.root / 'media/photos/immich-library/x.jpg').exists())
         self.assertIn('late.jpg', last_result(self.root)['message'])
 
@@ -597,7 +611,7 @@ class FinishedAtTheStartTests(Marked):
         with mock.patch.object(storage_jobs, 'setup_again', side_effect=RuntimeError('setup failed')):
             self.assertEqual(self.finish(), 1)
         self.assertEqual(last_result(self.root)['state'], 'failed')
-        self.assertEqual(last_result(self.root)['message'], 'Finishing the job at the start stopped: setup failed')
+        self.assertEqual(last_result(self.root)['message'], 'Finishing the job at the start stopped: setup failed.')
         self.assertIn('Try again', last_result(self.root)['advice'])
         self.assertIn('Finish without that drive', last_result(self.root)['advice'])
         self.assertIsNotNone(saved_journal(self.root))

@@ -36,11 +36,11 @@ class OwnCopyTests(unittest.TestCase):
         self.said = []
         real_run = migrate.run
 
-        def run(argv, timeout=None, check=True, capture=True):
+        def run(argv, timeout=None, check=True, capture=True, errors=False):
             if argv[0] in ('mount', 'umount'):
                 self.mounted = argv[0] == 'mount'
                 return subprocess.CompletedProcess(argv, 0, '', '')
-            return real_run(argv, timeout, check, capture)
+            return real_run(argv, timeout, check, capture, errors)
 
         def mount_staging(uuid, fstype, staging=None):
             self.mounted = True

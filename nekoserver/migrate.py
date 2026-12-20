@@ -89,10 +89,14 @@ ARGUMENT = re.compile(r'[A-Za-z0-9_@%+=:,./*-]+')
 UNIT = re.compile(r'[A-Za-z0-9_@.-]+\.(?:service|timer|socket|path)')
 
 
-def run(argv, timeout=None, check=True, capture=True):
+def run(argv, timeout=None, check=True, capture=True, errors=False):
+    """`errors` (with `capture` off): what the program says on its error output is kept for the
+    caller, while its ordinary output still goes to the terminal."""
     checked = [a for a in argv if ARGUMENT.fullmatch(a)]
     if len(checked) != len(argv):
         raise RuntimeError('A command was refused: one of its arguments is not a plain word or path')
+    if errors and not capture:
+        return subprocess.run(checked, stderr=subprocess.PIPE, text=True, timeout=timeout, check=check)
     return subprocess.run(checked, capture_output=capture, text=True, timeout=timeout, check=check)
 
 
@@ -332,7 +336,24 @@ def mount_staging(uuid, fstype, staging=STAGING):
     return staging
 
 
-def copy(source, target, final=False, out=print, again=False, skip=(), keep=None, newest=False):
+class CopyStopped(RuntimeError):
+    """A pass of the copy that did not finish: rsync's exit code, its last words, and whether the
+    drive it wrote to is full (`full`), so a caller can say that in plain words."""
+
+    def __init__(self, code, said, target):
+        self.code, self.said, self.target = code, said, Path(target)
+        self.full = any(sign in said for sign in FULL_SIGNS)
+        # rsync's last line is its summary ("rsync error: ... (code 23)"): the line before says what.
+        told = [line for line in said.splitlines() if line.strip() and not line.startswith('rsync error:')]
+        why = 'the drive it writes to is full' if self.full else told[-1] if told else f'rsync exit code {code}'
+        super().__init__(f'The copy into {target} stopped ({why})')
+
+
+# What rsync says when the drive it writes to is full, or the account's quota on it used up.
+FULL_SIGNS = ('No space left on device', 'Disk quota exceeded')
+
+
+def copy(source, target, final=False, out=print, again=False, skip=(), only=None, keep_in=None, newest=False):
     """One pass of the copy; the last one (`final`, with the apps stopped) also removes
     from the new drive what was deleted on the old one meanwhile, so whatever is in `target`
     must be the caller's own (copy_to_new proves it, see our_copy). `again`: the new drive
@@ -340,46 +361,102 @@ def copy(source, target, final=False, out=print, again=False, skip=(), keep=None
     and time: a file the comparison found different (a bad cable, say) keeps its size and
     time, so it would never be copied again and every later attempt would stop on it.
     `skip`: names at the top of `source` that are another kind's folders (a Drives job):
-    neither copied nor deleted at `target`. `keep` (a name ending): `target` may hold files
-    that are in no other place, so nothing there is lost: nothing is deleted, and a file the
-    source's replaces is kept beside it with this ending added to its name. `newest`: a file
-    at `target` newer than the source's is left as it is (the target is the truth)."""
-    if keep and final:
-        raise ValueError('a copy that keeps what is at its target never deletes there')
-    argv = [
+    neither copied nor deleted at `target`.
+    A Drives job also copies into a place that may hold files in no other place, never deleting
+    there: `only` names what at the top of `source` is copied (a list given to rsync as data,
+    so any name works, never read as a pattern), `keep_in` is a new, empty folder on the
+    target's drive into which rsync moves each file it replaces (a later pass needs a folder of
+    its own: rsync overwrites what is in it already), and `newest` leaves a file at `target`
+    that is newer than the source's as it is. Raises CopyStopped when the pass does not end."""
+    if only is not None and not only:
+        check_copy(final, skip, only, keep_in)
+        return  # nothing named, nothing to copy
+    with names_file(only) as listed:
+        argv = copy_argv(source, target, final, again, skip, listed, keep_in, newest)
+        check_copy(final, skip, only, keep_in, argv)
+        if final:
+            out('Copying what changed (the apps are stopped)...')
+        elif again:
+            out('Copying everything again, checking what an earlier attempt copied (the apps keep running)...')
+        else:
+            out('Copying everything (the apps keep running)...')
+        done = run(argv, check=False, capture=False, errors=True)
+    said = (done.stderr or '').strip()
+    for line in said.splitlines():
+        out(line)
+    # 24: files vanished while copying (the apps were running): the last pass gets them.
+    if done.returncode not in ((0,) if final else (0, 24)):
+        raise CopyStopped(done.returncode, said, target)
+
+
+def check_copy(final, skip, only, keep_in, argv=()):
+    """What copy refuses before rsync runs (the tests' stand-in copy asks the same): a pass that
+    deletes with a list of names or a kept folder, a kept folder that is not new and empty, a
+    name of a person's in a pattern (excluded), and an argument run would refuse."""
+    if final and (keep_in or only is not None):
+        raise ValueError('a pass that deletes at its target copies everything and keeps nothing aside')
+    if keep_in and (not Path(keep_in).is_dir() or any(Path(keep_in).iterdir())):
+        raise ValueError(f'{keep_in} must be a new, empty folder: rsync would replace what is in it')
+    excluded(skip)
+    if not all(ARGUMENT.fullmatch(a) for a in argv):
+        raise RuntimeError('A command was refused: one of its arguments is not a plain word or path')
+
+
+def copy_argv(source, target, final=False, again=False, skip=(), listed=None, keep_in=None, newest=False):
+    """The rsync command of one pass of `copy` (`listed`: the file that names what is copied)."""
+    return [
         *RSYNC,
         *(['--delete'] if final else []),
-        *(['--backup', f'--suffix={keep}'] if keep else []),
+        # -a leaves out -r with a list of names: given back, each folder named is copied whole.
+        *(['-r', '--from0', f'--files-from={listed}'] if listed else []),
+        *(['--backup', f'--backup-dir={keep_in}'] if keep_in else []),
         *(['--update'] if newest else []),
         *(['--checksum'] if again else []),
         *excluded(skip),
         f'{source}/',
         f'{target}/',
     ]
-    if final:
-        out('Copying what changed (the apps are stopped)...')
-    elif again:
-        out('Copying everything again, checking what an earlier attempt copied (the apps keep running)...')
-    else:
-        out('Copying everything (the apps keep running)...')
-    done = run(argv, check=False, capture=False)
-    # 24: files vanished while copying (the apps were running): the last pass gets them.
-    if done.returncode not in ((0,) if final else (0, 24)):
-        raise RuntimeError(f'The copy stopped (rsync exit code {done.returncode}); the old drive is unchanged')
+
+
+@contextlib.contextmanager
+def names_file(names):
+    """A file of `names` for rsync's --files-from, each ended by a zero byte (--from0), so a name
+    with a space, a bracket, a star or even a line break is taken as it is; removed afterwards.
+    None when no names are given."""
+    if names is None:
+        yield None
+        return
+    import tempfile
+
+    held, path = tempfile.mkstemp(prefix='nekoserver-names-')
+    try:
+        with os.fdopen(held, 'wb') as written:
+            written.write(b''.join(os.fsencode(name) + b'\0' for name in names))
+        yield path
+    finally:
+        os.unlink(path)
+
+
+# A name `excluded` gives rsync as a pattern: NekoServer's own folder names only.
+OWN_NAME = re.compile(r'[A-Za-z0-9_.-]+')
 
 
 def excluded(skip):
-    """rsync's words for names at the top of the copy left out (and kept at the target)."""
+    """rsync's words for names at the top of the copy left out (and kept at the target): only
+    another kind's folders, which are NekoServer's own plain names. A person's file name never
+    goes into a pattern (rsync would read its brackets and stars): it goes to rsync as data."""
+    for name in skip:
+        if not OWN_NAME.fullmatch(name):
+            raise ValueError(f'{name!r} is not one of NekoServer\'s own folder names')
     return [f'--exclude=/{name}' for name in skip]
 
 
-def differences(source, target, skip=(), kept=False):
-    """Every file compared by checksum: what differs (empty when the copy is exact). `kept`:
-    compared as copy(keep=...) leaves it, so what only the target has is no difference."""
+def differences(source, target, skip=()):
+    """Every file compared by checksum: what differs (empty when the copy is exact)."""
     shown = run(
         [
             *RSYNC,
-            *([] if kept else ['--delete']),
+            '--delete',
             '--checksum',
             '--dry-run',
             '--itemize-changes',
