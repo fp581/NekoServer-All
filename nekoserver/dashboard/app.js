@@ -423,6 +423,7 @@ function validStatus(raw) {
     notifications: object(raw.notifications),
     recovery: object(raw.recovery),
     tv: object(raw.tv),
+    old_backups: object(raw.old_backups),
     assistant: object(raw.assistant),
     add_apps: raw.add_apps && typeof raw.add_apps === 'object' ? raw.add_apps : null
   };
@@ -2793,6 +2794,91 @@ function renderBackups() {
     s.integrity.map(check => integrityRow(check, fresh, monthlyNext(s)))
   );
   put('restore-status', [restoreBox(s)]);
+  put('old-backups', oldBackupsBox(s));
+}
+/* The backups kept from before the apps drive was replaced or Linux installed again
+ * (collect.rs old_backups), by kind, in a family's names. */
+const OLD_BACKUP_KINDS = {
+  apps: 'App settings and databases',
+  nextcloud: 'Nextcloud files',
+  immich: 'Photos (Immich)',
+  passwords: 'Passwords',
+  host: 'Server settings and user files',
+  monthly: 'Monthly snapshots'
+};
+/* "Old backups may go" pressed for these origins, and when: until a reading newer than
+ * that, the page says so instead of offering the button again. */
+const OLD_BACKUPS = { sent: '', at: 0 };
+/* The old backups the page shows: each kind's count, size and origins, exactly as read. */
+function oldBackupsShown(held) {
+  return Object.entries(object(held.kinds))
+    .filter(([kind, row]) => kind in OLD_BACKUP_KINDS && count(row?.count) > 0 && words(row.origins).length)
+    .map(([kind, row]) => ({ kind, count: count(row.count), bytes: row.bytes, origins: words(row.origins) }));
+}
+function oldBackupsBox(s) {
+  const held = object(s.old_backups);
+  const shown = oldBackupsShown(held);
+  if (!count(held.count) || !shown.length) {
+    return [];
+  }
+  const box = el('div', 'callout');
+  const rows = el('ul', 'plain-list');
+  for (const k of shown) {
+    rows.append(el('li', '', OLD_BACKUP_KINDS[k.kind] + ': ' + plural(k.count, 'backup') + ', ' + bytes(k.bytes)));
+  }
+  box.append(el('strong', '', 'Backups from before the drive change'), el('p', '', text(held.words)), rows);
+  const origins = Object.fromEntries(shown.map(k => [k.kind, k.origins]));
+  const key = JSON.stringify(origins);
+  if (OLD_BACKUPS.sent === key && !(s.generated_at > OLD_BACKUPS.at)) {
+    box.append(
+      el('p', '', 'You said these may go. This list goes once the server has read it again, in a minute or two.')
+    );
+    return [box];
+  }
+  box.append(
+    el('p', '', 'Restore first what you need: once they may go, each backup removes the oldest of them.'),
+    keyed(
+      button('Old backups may go', () => withPin(() => oldBackupsGoDialog(shown, origins)), 'button small danger'),
+      'old-backups-go'
+    )
+  );
+  return [box];
+}
+/* "Old backups may go": for exactly the kinds and origins the page showed, with the PIN
+ * typed again (control.rs app_old_backups_go). A refusal is said in the dialog, and the
+ * page reads the server again, so a list that changed meanwhile is shown as it is now. */
+function oldBackupsGoDialog(shown, origins) {
+  const kinds = el('ul', 'plain-list');
+  kinds.append(...shown.map(k => el('li', '', OLD_BACKUP_KINDS[k.kind] + ': ' + plural(k.count, 'backup'))));
+  typedDialog(
+    'OLD BACKUPS',
+    'Let the old backups go?',
+    [
+      el('p', '', 'These backups from before the drive change may then go:'),
+      kinds,
+      el(
+        'p',
+        '',
+        'Nothing is deleted at once: from now on, each backup removes the oldest of them as it makes a new one. They cannot be kept again afterwards, so restore first what you need from them (sudo bash install.sh --recover; its lists mark them as from before the drive change).'
+      )
+    ],
+    null,
+    'Old backups may go',
+    async (_, pin) => {
+      const answer = await postControl('old-backups-go', { pin, origins });
+      if (answer.ok) {
+        Object.assign(OLD_BACKUPS, { sent: JSON.stringify(origins), at: nowSeconds() });
+        toast(text(answer.message, 'The old backups may go now.'));
+      }
+      if (answer.ok || !['E43', 'E44', 'E45'].includes(answer.error)) {
+        void load('status');
+      }
+      return answer;
+    },
+    'button danger',
+    null,
+    ['APP CONTROLS', APP_PIN]
+  );
 }
 
 /* ---------- backup cards ---------- */
@@ -10360,7 +10446,17 @@ function eraseDialog(row, title, action, send, said = [], tick = null) {
 /* A dialog that needs words typed and the PIN again before its button works. */
 /* With `wanted` null only the PIN is asked (Try again, Give it up); with `tick` (its words)
  * the button also waits for that tick. */
-function typedDialog(eyebrow, title, intro, wanted, action, send, look = 'button danger', tick = null) {
+function typedDialog(
+  eyebrow,
+  title,
+  intro,
+  wanted,
+  action,
+  send,
+  look = 'button danger',
+  tick = null,
+  unlock = ['DRIVES', DRIVES_PIN]
+) {
   const form = el('form', 'unlock drive-confirm');
   const typed = el('input'),
     pin = el('input');
@@ -10403,7 +10499,7 @@ function typedDialog(eyebrow, title, intro, wanted, action, send, look = 'button
     // This device's unlock ran out (12 hours, or the control service restarted): the PIN
     // typed here is only the second check, so the unlock comes first, then this dialog again.
     if (answer.error === 'E43' && state.control?.access?.pin_set) {
-      unlockDialog(() => typedDialog(eyebrow, title, intro, wanted, action, send, look, tick), 'DRIVES', DRIVES_PIN);
+      unlockDialog(() => typedDialog(eyebrow, title, intro, wanted, action, send, look, tick, unlock), ...unlock);
       return;
     }
     said.textContent = ['E44', 'E45'].includes(answer.error) ? pinRefusal(answer) : controlMessage(answer);

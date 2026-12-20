@@ -150,7 +150,9 @@ const DETAILED = new Set([
   'loadAgain',
   'nestSlotSaves',
   'drivesFlow',
-  'appsTabWords'
+  'appsTabWords',
+  // The rc.13 controls: old backups, a nest's held backups and its kit, the nest's slots.
+  'backupsFlow'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -218,7 +220,9 @@ const ASK_PAGE = [
   'renderDrives',
   'mediaBrowse',
   'load',
-  'appsTab'
+  'appsTab',
+  'renderBackups',
+  'OLD_BACKUPS'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -1393,6 +1397,105 @@ SPECIAL.drivesFlow = async ({ status, answer, steps = [], reply = { ok: true, me
   };
 };
 const text = v => (typeof v === 'string' ? v : '');
+
+/* Each button under a node, with whether it is off. */
+function buttonsIn(node) {
+  const found = [];
+  const walk = n => {
+    if (n.tag === 'button') found.push([n.textContent, n.disabled === true]);
+    n.children.forEach(walk);
+  };
+  walk(node);
+  return found;
+}
+/* A page drawn by `draw` into `id`, then `steps` one after the other, as a person takes them:
+   ['press', words]       the button with these words (in the window, when one is open)
+   ['tick', words]        the tick whose words start so
+   ['type', id, value]    a box of the window, by its id (drive-confirm, drive-pin)
+   ['submit']             the window's form sent (not waited for: the answer may be held)
+   ['status', status]     a new reading of /api/status, and the page drawn again
+   ['release']            the answers held so far given
+   With `held`, the answers to these routes wait for a 'release'. Returns what was sent to
+   them, the page's and the window's words and buttons, the window's title, the last message. */
+async function flow({ draw, id, status, steps, reply, routes, held = false }) {
+  const byId = keptPage();
+  app.state.status = app.validStatus(status);
+  app.state.controlError = null;
+  let releases = [],
+    reading = status;
+  const sent = server((path, body) => {
+    if (path === '/api/status') return reading;
+    if (!routes.includes(path)) return { access: { signed_in: true, pin_set: true } };
+    const answer = typeof reply === 'function' ? reply(body) : reply;
+    return held ? new Promise(resolve => releases.push(() => resolve(answer))) : answer;
+  });
+  // The page's reading after a change would draw the whole page, which this stand-in does
+  // not have: one on its way that never answers stands in, and the page is drawn at the end.
+  app.loading.status = new Promise(() => {});
+  app.loadingNext.status = Promise.resolve();
+  draw();
+  const dialog = byId('dialog');
+  const where = () => (dialog.open ? byId('dialog-content') : byId(id));
+  const waiting = [];
+  for (const [what, value, more] of steps) {
+    if (what === 'press') {
+      const pressed = buttonNamed(where(), value);
+      if (!pressed) throw new Error('No button ' + value + ' in:\n' + shown(where()));
+      waiting.push(press(pressed));
+    } else if (what === 'tick') {
+      const label = find(where(), n => n.tag === 'label' && text(n.textContent).startsWith(value));
+      const tick = label.children[0];
+      tick.checked = true;
+      tick.clicked();
+    } else if (what === 'type') {
+      const box = find(where(), n => n.id === value);
+      box.value = more;
+      box.clicked();
+    } else if (what === 'submit') {
+      const form = find(where(), n => n.tag === 'form');
+      const go = find(form, n => n.tag === 'button' && n.type === 'submit');
+      if (go?.disabled !== true) waiting.push(form.clicked({ preventDefault() {} }));
+    } else if (what === 'status') {
+      reading = value;
+      app.state.status = app.validStatus(value);
+      draw();
+    } else if (what === 'release') {
+      const now = releases;
+      releases = [];
+      now.forEach(go => go());
+    }
+    await settle();
+  }
+  releases.forEach(go => go());
+  await Promise.all(waiting);
+  await settle();
+  delete app.loading.status;
+  delete app.loadingNext.status;
+  draw();
+  return {
+    sent: sent.filter(([path]) => routes.includes(path)).map(([path, body]) => [path.split('/').pop(), body]),
+    page: shown(byId(id)),
+    window: dialog.open ? shown(byId('dialog-content')) : null,
+    title: dialog.open ? byId('dialog-title').textContent : null,
+    buttons: buttonsIn(byId(id)),
+    windowButtons: dialog.open ? buttonsIn(byId('dialog-content')) : [],
+    said: byId('toast').textContent
+  };
+}
+/* The Backups page (its old backups) from `status`, then `steps` (flow above). */
+SPECIAL.backupsFlow = ({ status, steps = [], reply = { ok: true, message: 'They may go.' }, held = false }) => {
+  Object.assign(app.OLD_BACKUPS, { sent: '', at: 0 });
+  app.state.route = 'backups';
+  return flow({
+    draw: app.renderBackups,
+    id: 'old-backups',
+    status,
+    steps,
+    reply,
+    held,
+    routes: ['/api/control/old-backups-go']
+  });
+};
 
 /* One call after the other: the ones above each bring their own page and server. */
 function called([name, argument]) {
