@@ -56,6 +56,7 @@ Fixes for what an outside review of rc.12 found, and one found in the soak test.
 - A Family Nest backup that could not read a thousand files or more, or a tenth of them, is no longer called a success: "Last successful backup" stays as it was and Needs attention says at once what was skipped. A few skipped files still count as a backup, as before.
 - The nest's "No backup from <name> for N days" now says the cause when the nest knows it: their slot is nearly full (make it bigger), or this server was off after their last backup came in. Only otherwise does it say their server may be switched off.
 - The dashboard's restore answers now include a Family Nest restore test, taken from the last restore from a nest (worked, or stopped while restoring), so "Restore tried" can no longer say yes while Family Nest was never restored from. Backups to a nest set to "Off" no longer raise "No backup for N days" for ever.
+- **Switching Family Nest off on a server that keeps other homes' backups now names those homes and asks for "switch off" to be typed** (in the setup window or the terminal), and so does switching off only its keeping of family backups. An unattended run never stops the backup service while it keeps someone's backups; it says so instead.
 
 ### Found in the soak test
 - The Updates page now uses the settle days you chose for its "installs from" dates, and shows when NekoServer upgrades by itself are switched off: setup now gives the dashboard both settings.

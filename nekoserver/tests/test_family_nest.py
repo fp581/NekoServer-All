@@ -596,6 +596,59 @@ class RestorePointTests(unittest.TestCase):
 
 
 class HostSwitchedOffTests(unittest.TestCase):
+    """Switching Family Nest off (or only its keeping of family backups) on a nest that keeps
+    other homes' backups: the slots are named, and a typed answer is needed."""
+
+    def nest_with_slots(self, folder):
+        data = Path(folder)
+        (data / 'nest' / 'host').mkdir(parents=True)
+        slots = '{"slots": [{"id": "nest-a", "name": "Amy", "quota_gb": 500}, {"id": "nest-b", "quota_gb": 20}]}'
+        (data / 'nest' / 'host' / 'slots.json').write_text(slots)
+        units = data / 'units'
+        units.mkdir()
+        (units / family_nest.TICK_TIMER).write_text('')
+        return SimpleNamespace(log=mock.Mock(), apply=True, config={'data_mount': str(data)}), units
+
+    def test_switching_off_names_the_slots_and_needs_switch_off_typed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            ctx, units = self.nest_with_slots(folder)
+            with (
+                mock.patch.object(family_nest, 'SYSTEMD_UNITS', units),
+                mock.patch.object(family_nest.guided_setup, 'interactive', return_value=True),
+                mock.patch.object(family_nest, 'retire_all') as retire,
+            ):
+                asked = []
+
+                def prompt(question):
+                    asked.append(question)
+                    return 'no'
+
+                with self.assertRaises(RuntimeError) as kept:
+                    family_nest.switched_off(ctx, prompt)
+                retire.assert_not_called()
+                self.assertIn('Amy (500 GB)', asked[0])
+                self.assertIn('a family member (20 GB)', asked[0])
+                self.assertIn('switch it back on', str(kept.exception))
+                family_nest.switched_off(ctx, lambda _q: ' Switch off ')
+                retire.assert_called_once()
+
+    def test_an_unattended_run_never_switches_off_a_nest_that_keeps_backups(self):
+        with tempfile.TemporaryDirectory() as folder:
+            ctx, units = self.nest_with_slots(folder)
+            with (
+                mock.patch.object(family_nest, 'SYSTEMD_UNITS', units),
+                mock.patch.object(family_nest.guided_setup, 'interactive', return_value=False),
+                mock.patch.object(family_nest, 'retire_all') as retire,
+            ):
+                with self.assertRaises(RuntimeError) as kept:
+                    family_nest.switched_off(ctx)
+                retire.assert_not_called()
+                self.assertIn('Amy', str(kept.exception))
+            # Switched off before (its timer retired): nothing is asked again.
+            (units / family_nest.TICK_TIMER).unlink()
+            with mock.patch.object(family_nest, 'SYSTEMD_UNITS', units), mock.patch.object(family_nest, 'retire_all'):
+                family_nest.switched_off(ctx)
+
     def test_the_backup_service_stops_and_the_slots_stay(self):
         ctx = SimpleNamespace(log=mock.Mock())
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(family_nest.subprocess, 'run') as run:

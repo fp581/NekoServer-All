@@ -313,9 +313,41 @@ def stop_service(ctx, manifest):
             ctx.log(f'{TITLE}: keeping family backups is off; the backup service was stopped (the slots are kept)')
 
 
-def switched_off(ctx):
+def slots_kept(config):
+    """The slots this server keeps for other homes (the runtime's host/slots.json)."""
+    found = json_object(nest_folder(config) / 'host' / 'slots.json').get('slots') or []
+    return [slot for slot in found if isinstance(slot, dict) and slot.get('id')]
+
+
+def confirmed_stop(ctx, prompt=None):
+    """Before the backup service stops on a server that keeps other homes' backups: their
+    slots named, and "switch off" typed (in the window or the terminal). Those homes then
+    lose their copy away from home until it is back on. Not asked again once the service is
+    retired (its timer gone); an unattended run (an upgrade) never stops it, and says so."""
+    slots = slots_kept(ctx.config)
+    if not slots or not (SYSTEMD_UNITS / TICK_TIMER).exists():
+        return
+    names = ', '.join(f'{slot.get("name") or "a family member"} ({slot.get("quota_gb")} GB)' for slot in slots)
+    keep_on = (
+        'Family Nest was not switched off. To keep it on, switch it back on on setup\'s first page (Optional extras); '
+        'to switch it off, run  sudo bash install.sh  and type switch off when asked'
+    )
+    if not guided_setup.interactive(ctx):
+        raise RuntimeError(
+            f'This server keeps Family Nest backups for other homes ({names}), so it is not switched off without a person. {keep_on}'
+        )
+    try:
+        answer = questions.ask('nest_switch_off', prompt, slots=names)
+    except EOFError:
+        answer = ''
+    if answer.strip().lower() != 'switch off':
+        raise RuntimeError(keep_on)
+
+
+def switched_off(ctx, prompt=None):
     """Family Nest is off: its schedule and backup service are retired (their data kept)."""
     if ctx.apply:
+        confirmed_stop(ctx, prompt)
         retire_all(ctx)
     ctx.log(f'{TITLE}: off (switch it on on setup\'s first page, under Optional extras)')
 
@@ -326,6 +358,7 @@ def backup_service(ctx, host, address, manifest, auth):
     if host and address:
         start_service(ctx, address, manifest, auth)
     elif not host:
+        confirmed_stop(ctx)
         stop_service(ctx, manifest)
     else:
         ctx.log(

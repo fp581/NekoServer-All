@@ -56,6 +56,7 @@ modules/dashboard.py
     PIN:
     Same PIN again:
 modules/family_nest.py
+    nest_switch_off
     nest_kit_where
     nest_restore
     nest_restore_point

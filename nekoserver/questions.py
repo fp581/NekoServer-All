@@ -502,6 +502,15 @@ Q = {
         'yes': 'Restore from a Family Nest',
         'no': 'No, this is a new home',
     },
+    'nest_switch_off': {
+        'screen': NEST,
+        'title': 'This server keeps Family Nest backups for other homes',
+        'hint': 'Switched off, its backup service stops: {slots} can no longer back up here or restore from here '
+        'until it is on again, so their copy away from home is out of reach. Their backups stay on the media drive. '
+        'Tell them first. Type switch off to go on; anything else keeps Family Nest on.',
+        'kind': 'text',
+        'example': {'slots': 'Amy (500 GB)'},
+    },
     'nest_kit_where': {
         'screen': NEST,
         'title': 'Where is your Recovery Kit?',
