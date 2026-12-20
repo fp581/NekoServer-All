@@ -67,20 +67,20 @@ fn open_root(path: &Path, device: u64, rule: MountRule) -> Res<(Dir, Stat)> {
     let root = Dir::open_path(path)?;
     let st = root.stat()?;
     if rule == MountRule::MountPoint {
-        let parent = path
-            .parent()
-            .ok_or_else(|| CardError::new(Kind::NotMounted, "the card's folder has no parent"))?;
+        let parent = path.parent().ok_or_else(|| {
+            CardError::new(Kind::NotMounted, "the card's folder has no parent folder")
+        })?;
         if Dir::open_path(parent)?.stat()?.dev == st.dev {
             return Err(CardError::new(
                 Kind::NotMounted,
-                "the card is not mounted on its folder: nothing is written there",
+                "your server cannot open the card in its folder, so nothing is written there",
             ));
         }
     }
     if st.dev != device {
         return Err(CardError::new(
             Kind::WrongVolume,
-            "the folder is on another device than the approved card",
+            "the folder is on another drive, not on the card you set up",
         ));
     }
     Ok((root, st))
@@ -90,7 +90,7 @@ fn not_enrolled(err: CardError) -> CardError {
     if err.errno == Some(libc::ENOENT) {
         return CardError::new(
             Kind::WrongVolume,
-            "this card has no NekoBackup folder: it must be enrolled first",
+            "this card has no NekoBackup folder, so it must be set up as a backup card first",
         );
     }
     err
@@ -100,19 +100,19 @@ fn check_identity(identity: &Identity, expect: &Expect) -> Res<()> {
     if identity.backup_set_id != expect.backup_set_id {
         return Err(CardError::new(
             Kind::WrongVolume,
-            "this card belongs to another backup set",
+            "this card belongs to other backup cards",
         ));
     }
     if identity.volume_id != expect.volume_id {
         return Err(CardError::new(
             Kind::WrongVolume,
-            "this is another card of the set than the one expected",
+            "this is a different one of your backup cards",
         ));
     }
     if identity.filesystem_uuid != expect.filesystem_uuid {
         return Err(CardError::new(
             Kind::WrongVolume,
-            "identity conflict: this card's NekoBackup was made on another filesystem",
+            "this card's NekoBackup folder was made on another card",
         ));
     }
     Ok(())
@@ -184,13 +184,13 @@ impl Volume {
         if taken {
             return Err(CardError::new(
                 Kind::Exists,
-                "a NekoBackup folder is already on this card: it is not adopted",
+                "this card already has a NekoBackup folder, so NekoServer does not take it over",
             ));
         }
         if e.restore_tool.is_empty() {
             return Err(CardError::new(
                 Kind::Invalid,
-                "the restore tool is missing: a card is never enrolled without it",
+                "the restore tool is missing, and a card is never set up without it",
             ));
         }
         let identity = Identity {
@@ -226,10 +226,10 @@ impl Volume {
         let changed = |what: &str| CardError::new(Kind::MountChanged, what);
         let now = Dir::open_path(&self.path)
             .and_then(|d| d.stat())
-            .map_err(|_| changed("the card's folder is gone: the card was removed"))?;
+            .map_err(|_| changed("the card's folder is gone, so the card was unplugged"))?;
         if now.dev != self.root_stat.dev || now.ino != self.root_stat.ino {
             return Err(changed(
-                "the card's folder now leads somewhere else: the card was removed",
+                "the card's folder now leads somewhere else, so the card was unplugged",
             ));
         }
         let bytes = self
@@ -246,7 +246,10 @@ impl Volume {
     pub fn ready_to_write(&self) -> Res<()> {
         self.confirm()?;
         if self.room()?.read_only {
-            return Err(CardError::new(Kind::Io, "the card is mounted read-only"));
+            return Err(CardError::new(
+                Kind::Io,
+                "your server can only read this card, not write to it",
+            ));
         }
         Ok(())
     }

@@ -129,19 +129,19 @@ impl Written {
 pub fn stopped_words(n: u64, e: &CardError) -> String {
     match e.kind {
         Kind::NotMounted | Kind::MountChanged => format!(
-            "Card {n} was taken out (or stopped answering) while it was written. Nothing on it is lost: plug it in again; the next run goes on where this one stopped"
+            "Card {n} was unplugged or stopped answering while your server wrote to it. Nothing on it is lost. Plug it in again, and the next copy goes on where this one stopped"
         ),
         Kind::WrongVolume => format!(
-            "Card {n} is not the card the server enrolled ({}): nothing was written to it",
+            "Card {n} is not the card your server set up as card {n}, so nothing was written to it ({})",
             e.what
         ),
         Kind::Unsupported | Kind::Invalid => format!(
-            "Card {n} could not be written ({}). Nothing was changed on it. Check it on another computer (fsck for ext4, chkdsk for exFAT), then plug it in again",
+            "Your server could not write to card {n} ({}). Nothing was changed on it. Check the card on another computer, then plug it in again. (Use fsck for ext4, chkdsk for exFAT.)",
             e.what
         ),
-        Kind::Busy => "Another write to the backup cards is running: this one waits for the next night".to_string(),
+        Kind::Busy => "Your server is already writing to the backup cards. This copy waits until next night".to_string(),
         _ => format!(
-            "Card {n} could not be written: {}. Nothing on it is lost; the next run tries again",
+            "Your server could not write to card {n}: {}. Nothing on it is lost. It tries again at the next copy",
             e.what
         ),
     }
@@ -230,7 +230,7 @@ pub fn left_out(w: &Written, skipped: &Skipped, shown: &Value) -> Vec<String> {
         let waiting = shown["files_waiting"].as_u64().unwrap_or(0);
         if waiting > 0 {
             said.push(format!(
-                "Card {n} is full: {} for card {newest}. Plug in card {newest}",
+                "Card {n} is full. {} for card {newest}. Plug in card {newest}",
                 common::plural(waiting, "file waits", "files wait")
             ));
         }
@@ -239,30 +239,36 @@ pub fn left_out(w: &Written, skipped: &Skipped, shown: &Value) -> Vec<String> {
     let deferred = last.map_or(0, |r| r.deferred.len());
     if deferred > 0 {
         said.push(format!(
-            "{} changed while {} copied: {} tried again at the next run",
+            "{} changed while {} copied. Your server tries {} again at the next copy",
             common::plural(deferred, "file", "files"),
             if deferred == 1 { "it was" } else { "they were" },
-            if deferred == 1 { "it is" } else { "they are" }
+            if deferred == 1 { "it" } else { "them" }
         ));
     }
     let larger = last.map_or(0, |r| r.needs_larger_media.len());
     if larger > 0 {
         said.push(format!(
-            "{} larger than a card of this size can hold: use a bigger card for {}",
+            "{} too big for a card of this size. Use a bigger card for {}",
             common::plural(larger, "file is", "files are"),
             if larger == 1 { "it" } else { "them" }
         ));
     }
     if !skipped.unsupported.is_empty() {
         said.push(format!(
-            "{} names a backup card cannot keep (not readable as text, or a path too long): not on the cards",
-            common::plural(skipped.unsupported.len(), "file has", "files have")
+            "{} a name a backup card cannot store, so {} not on the cards. The name is not readable as text, or its folder path is too long",
+            common::plural(skipped.unsupported.len(), "file has", "files have"),
+            if skipped.unsupported.len() == 1 { "it is" } else { "they are" }
         ));
     }
     if !skipped.other_mount.is_empty() {
         said.push(format!(
-            "{} on another drive inside a folder that is backed up: not copied",
-            common::plural(skipped.other_mount.len(), "folder is", "folders are")
+            "{} on another drive inside a folder you back up, so your server did not copy {}",
+            common::plural(skipped.other_mount.len(), "folder is", "folders are"),
+            if skipped.other_mount.len() == 1 {
+                "it"
+            } else {
+                "them"
+            }
         ));
     }
     said
@@ -271,7 +277,7 @@ pub fn left_out(w: &Written, skipped: &Skipped, shown: &Value) -> Vec<String> {
 /// The card full message (and the phone alert's words, collect.rs).
 pub fn full_words(n: u64) -> String {
     format!(
-        "Card {n} is full: put in a new card (it becomes card {})",
+        "Card {n} is full. Plug in a new card. It becomes card {}",
         n + 1
     )
 }
@@ -375,7 +381,7 @@ mod tests {
         let said = left_out(&w, &Skipped::default(), &shown);
         assert_eq!(
             said,
-            ["Card 2 is full: put in a new card (it becomes card 3)"]
+            ["Card 2 is full. Plug in a new card. It becomes card 3"]
         );
         // Each card has the set's inventory, for a restore without the server.
         for c in &cards {
@@ -462,7 +468,7 @@ mod tests {
         );
         assert_eq!(
             left_out(&w, &Skipped::default(), &shown),
-            ["Card 1 is full: 2 files wait for card 2. Plug in card 2"]
+            ["Card 1 is full. 2 files wait for card 2. Plug in card 2"]
         );
     }
 
@@ -536,9 +542,12 @@ mod tests {
         std::fs::remove_dir_all(&cards[0].mount).unwrap();
         let w = write(&mut store, &cards, &files(&s, 1), &mut room(&cards)).unwrap();
         let e = w.result().unwrap_err().to_string();
-        assert!(e.starts_with("Card 1 could not be written"), "{e}");
+        assert!(
+            e.starts_with("Your server could not write to card 1"),
+            "{e}"
+        );
         let pulled = CardError::new(Kind::MountChanged, "the card's folder is gone");
-        assert!(stopped_words(2, &pulled).contains("Card 2 was taken out"));
-        assert!(stopped_words(2, &pulled).contains("plug it in again"));
+        assert!(stopped_words(2, &pulled).contains("Card 2 was unplugged"));
+        assert!(stopped_words(2, &pulled).contains("Plug it in again"));
     }
 }

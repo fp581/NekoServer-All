@@ -157,13 +157,13 @@ impl Run<'_> {
         if report.needs_filesystem_check {
             return Err(CardError::new(
                 Kind::Unsupported,
-                "this card needs a filesystem check on another computer before more writes",
+                "check this card on another computer before your server writes to it again",
             ));
         }
         if !reconcile::staging_clear(self.vol, self.cat)? {
             return Err(CardError::new(
                 Kind::Invalid,
-                "the card's staging folder holds files recovery could not explain",
+                "the card holds half-copied files that your server cannot explain",
             ));
         }
         let mut roots: Vec<&std::path::Path> =
@@ -176,14 +176,14 @@ impl Run<'_> {
                 .map_err(|e| {
                     CardError::new(
                         Kind::SourceMissing,
-                        &format!("a source is not available: {e}"),
+                        &format!("a folder to copy cannot be opened: {e}"),
                     )
                 })?
                 .dev;
             if self.vol.overlaps(root, device) {
                 return Err(CardError::new(
                     Kind::Invalid,
-                    "a source folder and the card overlap: nothing is copied",
+                    "a folder to copy is on the card itself, so nothing is copied",
                 ));
             }
         }

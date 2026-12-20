@@ -359,7 +359,7 @@ fn a_copied_card_folder_is_an_identity_conflict() {
     e.filesystem_uuid = fs_uuid(9);
     let err = Volume::attach(&path, &e).unwrap_err();
     assert_eq!(err.kind, Kind::WrongVolume);
-    assert!(err.what.contains("identity conflict"));
+    assert!(err.what.contains("made on another card"));
 }
 
 #[test]

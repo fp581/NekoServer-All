@@ -231,7 +231,7 @@ pub fn rebuild(store: &mut Store, cards: &[&Volume]) -> Res<RebuildReport> {
         if !ids.insert(vol.identity.volume_id.clone()) {
             return Err(CardError::new(
                 Kind::WrongVolume,
-                "two attached cards carry the same volume ID: an identity conflict, nothing is rebuilt",
+                "two of the cards plugged in have the same ID, so nothing is read from them",
             ));
         }
     }

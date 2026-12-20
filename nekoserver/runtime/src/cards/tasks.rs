@@ -79,7 +79,7 @@ pub fn not_as_shown(olders: &[Older], request: &Value) -> Option<&'static str> {
     shown.sort_unstable();
     let set = olders.first().map(|o| o.identity.backup_set_id.as_str());
     (set.is_none() || request["set"].as_str() != set || shown != numbers).then_some(
-        "The cards plugged in are not the ones this page showed: look again, check the list, then press Use these cards again.",
+        "The cards plugged in now are not the ones this page showed. Look at the list again, then press Use these cards again.",
     )
 }
 
@@ -136,9 +136,9 @@ pub fn made_at(identity: &Identity) -> Option<i64> {
 /// What a take-back says of the copies it found damaged.
 fn damaged_words(n: u64) -> String {
     if n == 1 {
-        " 1 copy on the cards no longer matches its checksum: that file is copied again from the server.".to_string()
+        " 1 file on the cards is damaged. Your server copies it onto a card again.".to_string()
     } else {
-        format!(" {n} copies on the cards no longer match their checksum: those files are copied again from the server.")
+        format!(" {n} files on the cards are damaged. Your server copies them onto a card again.")
     }
 }
 
@@ -194,7 +194,7 @@ pub fn shown(place: &Place) -> Value {
     if v["running"] == true && !service_running() {
         v["running"] = json!(false);
         v["ok"] = json!(false);
-        v["message"] = json!("The task stopped before it ended (the server restarted, or the task failed). Nothing was lost: press the button again.");
+        v["message"] = json!("This stopped half way, because your server restarted or something went wrong. Nothing was lost. Press the button again.");
     }
     v
 }
@@ -203,7 +203,7 @@ pub fn shown(place: &Place) -> Value {
 pub fn start(place: &Place, request: Value, started: &str) -> Result<Value> {
     if service_running() {
         return Ok(refuse(
-            "The backup cards are being written or checked now: wait until that is done (the Backups page shows it), then press the button again.",
+            "Your server is writing to or checking the backup cards right now. Wait until it is done, then press the button again. The Backups page shows when it ends.",
         ));
     }
     common::directory(&place.folder, 0o700)?;
@@ -226,8 +226,8 @@ pub fn start(place: &Place, request: Value, started: &str) -> Result<Value> {
         (0, _) => Ok(json!({"ok": true, "message": started})),
         _ => {
             let _ = std::fs::remove_file(request_path(place));
-            task.save(false, 0, 0, false, "It could not be started.");
-            Ok(refuse("It could not be started. Is a backup or an update running? Backups shows which one."))
+            task.save(false, 0, 0, false, "This could not start.");
+            Ok(refuse("This could not start. A backup or an update may be running. The Backups page shows which one."))
         }
     }
 }
@@ -289,10 +289,10 @@ fn read_failed(n: u64, e: &CardError, what: &str) -> String {
     let gone = matches!(e.kind, Kind::NotMounted | Kind::MountChanged)
         || matches!(e.errno, Some(libc::EIO | libc::ENODEV | libc::ENXIO));
     if gone {
-        return format!("Card {n} was taken out (or stopped answering) during the {what}: nothing was changed. Plug it in again and press the button again.");
+        return format!("Card {n} was unplugged or stopped answering during the {what}. Nothing was changed. Plug it in again and press the button again.");
     }
     format!(
-        "Card {n} could not be read to the end ({}): nothing was changed. Check it on another computer (fsck for ext4, chkdsk for exFAT), then try again.",
+        "Your server could not read all of card {n}, so nothing was changed. Check the card on another computer, then try again. (Use fsck for ext4, chkdsk for exFAT. The error: {}.)",
         e.what
     )
 }
@@ -307,15 +307,15 @@ fn take_back(
 ) -> std::result::Result<String, String> {
     let plugged = drives::plugged_in().map_err(|e| e.to_string())?;
     if own_set_has_cards(place) {
-        return Err("This server already has cards of its own set: other cards are never taken in with them.".into());
+        return Err("Your server already has backup cards of its own. It never takes other cards in with them.".into());
     }
     let olders = older_cards(place, &plugged, cfg);
     let Some(first) = olders.first() else {
-        return Err("No card of an earlier set is plugged in (and mounted): put the cards in, then press Use these cards again.".into());
+        return Err("No earlier backup card is plugged in, or your server cannot open it. Plug the cards in, then press Use these cards again.".into());
     };
     let set_id = first.identity.backup_set_id.clone();
     if olders.iter().any(|o| o.identity.backup_set_id != set_id) {
-        return Err("Cards of two different sets are plugged in: leave in only the cards of one set, then press Use these cards again.".into());
+        return Err("Cards from two different servers or setups are plugged in. Leave in only the cards that belong together, then press Use these cards again.".into());
     }
     // Checked again here: cards may have been put in or taken out since the page asked.
     if let Some(why) = not_as_shown(&olders, request) {
@@ -331,7 +331,7 @@ fn take_back(
     task.progress(
         0,
         olders.len() as u64,
-        "Reading the cards to use them again…",
+        "Reading the cards so you can use them again…",
     );
     // Rebuilt apart, and put in place only once every card was read: a card taken out
     // half-way leaves the server as it was.
@@ -358,7 +358,7 @@ fn take_back(
     );
     let files: usize = report.imported.values().sum();
     let mut words = format!(
-        "{} {} in use again: {} on {} {} known again. The next run writes on (tonight, or now with Write to the card now).",
+        "{} {} in use again. Your server knows the {} on {} {} again. It goes on writing tonight, or now with Write to the card now.",
         cards_words(&numbers),
         if numbers.len() == 1 { "is" } else { "are" },
         common::plural(files as u64, "file", "files"),
@@ -369,7 +369,7 @@ fn take_back(
         words.push_str(&damaged_words(report.damaged.len() as u64));
     }
     if !report.unobserved_volumes.is_empty() {
-        words.push_str(" Other cards of the set are not plugged in: plug each in once, and its files count again.");
+        words.push_str(" Some of your other backup cards are not plugged in. Plug each one in once, so its files count again.");
     }
     Ok(words)
 }
@@ -387,7 +387,7 @@ fn put_in_place(place: &Place, store: &Store) -> Result<()> {
     let _own = SetLock::take(&place.folder, &own).map_err(super::card_error)?;
     if own_set_has_cards(place) {
         return Err(common::Error::new(
-            "A card of this server's own set was set up meanwhile on the page, so these cards were not put in use again. The cards of the earlier set are as they were",
+            "Someone set up a new backup card on the page while these cards were read, so your server did not use these cards again. They are as they were",
         ));
     }
     let target = place.catalogue();
@@ -412,7 +412,7 @@ fn check(
     task: &Task,
 ) -> std::result::Result<String, String> {
     let not_in = || {
-        format!("Card {number} of the set is not plugged in (and mounted): put it in, then press Check this card again.")
+        format!("Card {number} is not plugged in, or your server cannot open it. Plug it in, then press Check this card again.")
     };
     let Some(mut store) = place.existing().map_err(|e| e.to_string())? else {
         return Err(not_in());
@@ -454,10 +454,10 @@ fn check(
     );
     let fine = common::plural(checked.fine, "copy", "copies");
     if checked.damaged.is_empty() {
-        return Ok(format!("Card {number} checked: all {fine} are fine."));
+        return Ok(format!("Card {number} is checked. All {fine} are fine."));
     }
     let mut words = format!(
-        "Card {number} checked: {fine} fine, {} damaged ({}).",
+        "Card {number} is checked. {fine} fine, {} damaged ({}).",
         checked.damaged.len(),
         common::first_few(&checked.damaged, 3)
     );
@@ -498,11 +498,11 @@ mod tests {
         // One copy takes the singular ("1 copy ... matches its checksum"), not the plural.
         assert_eq!(
             damaged_words(1),
-            " 1 copy on the cards no longer matches its checksum: that file is copied again from the server."
+            " 1 file on the cards is damaged. Your server copies it onto a card again."
         );
         assert_eq!(
             damaged_words(3),
-            " 3 copies on the cards no longer match their checksum: those files are copied again from the server."
+            " 3 files on the cards are damaged. Your server copies them onto a card again."
         );
     }
 
@@ -510,13 +510,13 @@ mod tests {
     fn a_card_taken_out_is_said_so_and_nothing_is_changed() {
         let e = CardError::new(Kind::MountChanged, "the card's folder is gone");
         let w = read_failed(2, &e, "check");
-        assert!(w.starts_with("Card 2 was taken out"), "{w}");
-        assert!(w.contains("nothing was changed"), "{w}");
+        assert!(w.starts_with("Card 2 was unplugged"), "{w}");
+        assert!(w.contains("Nothing was changed"), "{w}");
         let io = CardError {
             errno: Some(libc::EIO),
             ..CardError::new(Kind::Io, "read")
         };
-        assert!(read_failed(1, &io, "reading").contains("taken out"));
+        assert!(read_failed(1, &io, "reading").contains("unplugged"));
     }
 
     /// A card set up on the page while the older cards were read: the catalogue that
@@ -536,7 +536,7 @@ mod tests {
             .unwrap();
         drop(own);
         let refused = put_in_place(&place, &rebuilt).unwrap_err().to_string();
-        assert!(refused.contains("set up meanwhile"), "{refused}");
+        assert!(refused.contains("while these cards were read"), "{refused}");
         assert_eq!(place.open().unwrap().volumes().unwrap().len(), 1);
         // With no card of its own, the rebuilt catalogue takes its place.
         let empty = Place {
