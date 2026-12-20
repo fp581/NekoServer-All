@@ -75,6 +75,7 @@ const CALLS = new Set([
   'kindPlace',
   'besideTick',
   'oldCopyWhyNot',
+  'bringBackRequest',
   'stuckActions',
   'stuckNeeds',
   'stuckWords',
@@ -136,6 +137,7 @@ const DETAILED = new Set([
   'lightsInTurn',
   'nestTwoAsks',
   'nestRestorePick',
+  'nestRestoreAfterPick',
   'nestTypedSave',
   'libraryMarkMany',
   'unlockRanOut'
@@ -293,6 +295,7 @@ const summary = issue => ({ id: issue.id, level: issue.level, title: issue.title
 const SPECIAL = {
   collectIssues: argument => app.collectIssues(app.validStatus(argument)).map(summary),
   stuckWords: ([op, named]) => app.stuckWords(op, named),
+  bringBackRequest: ([chosen, seen, folder, entry]) => app.bringBackRequest(chosen, seen, folder, entry),
   // The same list with what each item says and which guide it opens.
   issueDetails: argument =>
     app.collectIssues(app.validStatus(argument)).map(i => ({ ...summary(i), detail: i.detail, guide: i.guide })),
@@ -425,6 +428,14 @@ function keptPage() {
       replaceChildren(...added) {
         node.children = [];
         node.append(...added);
+      },
+      replaceWith(other) {
+        const parent = node.parentElement;
+        if (parent) {
+          parent.children[parent.children.indexOf(node)] = other;
+          other.parentElement = parent;
+          node.parentElement = null;
+        }
       },
       addEventListener(_, listener) {
         node.clicked = listener;
@@ -792,7 +803,7 @@ SPECIAL.nestMachine = host => {
 SPECIAL.nestBrowse = async ({ browse, point, target, click, id }) => {
   keptPage();
   const sent = server(() => ({ ok: true }));
-  const box = app.nestBrowseBox({ browse, id }, point, { value: target });
+  const box = app.nestBrowseBox({ browse, id }, () => point, { value: target });
   const words = shown(box);
   if (click) {
     await find(box, n => n.tag === 'button' && n.textContent === click).clicked();
@@ -896,6 +907,28 @@ SPECIAL.nestTwoAsks = async () => {
 
 /* A restore point chosen on the first nest's Restore card, then both cards drawn again:
    the point each one shows. */
+/* A nest's Restore card with a folder of one restore point listed, another point chosen:
+   what the card then shows, and what "Bring back" sends, pressed on the card as it is now
+   or (`early`) on the button the card had before the other point was chosen. */
+SPECIAL.nestRestoreAfterPick = async ({ c, choose, early }) => {
+  keptPage();
+  const sent = server(() => ({ ok: true }));
+  const card = app.nestRestoreCard(c);
+  const before = buttonNamed(card, 'Bring back');
+  const pick = find(card, n => n.tag === 'select');
+  pick.value = choose;
+  pick.clicked();
+  const bring = early ? before : buttonNamed(card, 'Bring back');
+  if (bring) {
+    await bring.clicked();
+    await settle();
+  }
+  return {
+    words: shown(card),
+    offered: Boolean(buttonNamed(card, 'Bring back')),
+    sent: sent.filter(([path]) => path === '/api/control/nest-restore')
+  };
+};
 SPECIAL.nestRestorePick = ({ first, second, choose }) => {
   keptPage();
   const pickOf = c => find(app.nestRestoreCard(c), n => n.tag === 'select');

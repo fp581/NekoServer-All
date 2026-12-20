@@ -3594,10 +3594,16 @@ function nestRestoreCard(c) {
     );
   };
   drawFolders();
+  // "Bring back one file" is drawn again for the point now chosen: what it listed for the
+  // point chosen before is not shown under this one.
+  let browse = nestBrowseBox(c, chosen, target);
   pick.addEventListener('change', () => {
     NEST.restorePick[text(c.id)] = pick.value;
     target.value = restoreTarget(chosen(), restore.target);
     drawFolders();
+    const again = nestBrowseBox(c, chosen, target);
+    browse.replaceWith(again);
+    browse = again;
   });
   const go = button(
     'Restore',
@@ -3621,7 +3627,7 @@ function nestRestoreCard(c) {
     field('Into this new folder', target),
     go,
     look,
-    nestBrowseBox(c, chosen(), target)
+    browse
   );
   return card;
 }
@@ -3660,8 +3666,19 @@ function nestBrowseCrumbs(seen, tops, into) {
   }
   return crumbs;
 }
+/* The request that brings back a file of the folder listed: from the restore point that
+   listing is of (the browse job writes which), and only while it is still the point chosen
+   above; null otherwise, so a file is never brought back from another point than the one
+   shown. */
+function bringBackRequest(chosenId, seen, folder, entry) {
+  const listed = text(object(seen).snapshot);
+  if (!listed || listed !== chosenId) {
+    return null;
+  }
+  return { snapshot: listed, target: fileTarget(folder, object(entry).name), paths: [text(object(entry).path)] };
+}
 /* One row of the folder's list: a folder opens, and a file has a button that brings it back. */
-function nestBrowseEntry(c, point, target, entry, into) {
+function nestBrowseEntry(c, chosen, seen, target, entry, into) {
   const row = el('div', 'dialog-actions');
   if (entry.type === 'dir') {
     row.append(button(text(entry.name) + '/', () => into(text(entry.path)), 'text-button'));
@@ -3671,12 +3688,14 @@ function nestBrowseEntry(c, point, target, entry, into) {
     el('span', '', text(entry.name) + (numeric(entry.size) ? ' · ' + bytes(entry.size) : '')),
     button(
       'Bring back',
-      () =>
-        void askFor(c, 'nest-restore', {
-          snapshot: point.id,
-          target: fileTarget(target.value, entry.name),
-          paths: [text(entry.path)]
-        }),
+      () => {
+        const asked = bringBackRequest(chosen().id, seen, target.value, entry);
+        if (asked) {
+          void askFor(c, 'nest-restore', asked);
+        } else {
+          toast('Another restore point is chosen now: look inside that one first.');
+        }
+      },
       'button small'
     )
   );
@@ -3684,8 +3703,10 @@ function nestBrowseEntry(c, point, target, entry, into) {
 }
 /* "Bring back one file" (docs/family-sharing-design.md idea 4): a restore point looked through one
    folder at a time (the browse job, client.rs browse), and one file brought back into the
-   new folder, like a whole restore, so nothing is overwritten. */
-function nestBrowseBox(c, point, target) {
+   new folder, like a whole restore, so nothing is overwritten. `chosen` gives the restore
+   point chosen now. */
+function nestBrowseBox(c, chosen, target) {
+  const point = chosen();
   const seen = object(c.browse);
   const box = el('details');
   box.open = seen.snapshot === point.id && Boolean(seen.path);
@@ -3718,7 +3739,7 @@ function nestBrowseBox(c, point, target) {
     box.append(el('p', '', 'Nothing in this folder.'));
   }
   for (const entry of entries) {
-    box.append(nestBrowseEntry(c, point, target, entry, into));
+    box.append(nestBrowseEntry(c, chosen, seen, target, entry, into));
   }
   if (seen.cut) {
     box.append(hint('Only the first 2,000 are listed here. Restore the whole folder to see every file.'));

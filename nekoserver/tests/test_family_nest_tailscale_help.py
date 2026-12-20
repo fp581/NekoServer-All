@@ -319,6 +319,39 @@ class BringBackOneFileTests(unittest.TestCase):
         [at_top] = page(('nestBrowse', {'browse': top, 'point': self.POINT, 'target': '/srv/r'}))
         self.assertNotIn('\nUp\n', '\n' + at_top['words'] + '\n')
 
+    def nest_with_ab12_listed(self):
+        points = [
+            {'id': 'ab12', 'time': 0, 'paths': ['/srv/photos']},
+            {'id': 'cd34', 'time': 0, 'paths': ['/srv/photos']},
+        ]
+        return {'id': '', 'snapshots': {'snapshots': points}, 'browse': self.LISTED}
+
+    def test_another_restore_point_chosen_hides_what_was_listed_for_the_first(self):
+        # A file is brought back only from the restore point shown: the folder listed for
+        # ab12 is not shown (nor offered) once cd34 is chosen.
+        [answer] = page(('nestRestoreAfterPick', {'c': self.nest_with_ab12_listed(), 'choose': 'cd34'}))
+        self.assertFalse(answer['offered'])
+        self.assertNotIn('a b.jpg', answer['words'])
+        self.assertIn('Look inside', answer['words'])
+        self.assertEqual(answer['sent'], [])
+
+    def test_a_bring_back_pressed_after_another_point_was_chosen_sends_nothing(self):
+        [answer] = page(('nestRestoreAfterPick', {'c': self.nest_with_ab12_listed(), 'choose': 'cd34', 'early': True}))
+        self.assertEqual(answer['sent'], [])
+        # The point listed still chosen: the file comes back from it.
+        [same] = page(('nestRestoreAfterPick', {'c': self.nest_with_ab12_listed(), 'choose': 'ab12'}))
+        self.assertEqual([body['snapshot'] for _, body in same['sent']], ['ab12'])
+
+    def test_the_bring_back_request_names_the_point_the_listing_is_of(self):
+        entry = self.LISTED['entries'][1]
+        asked, other, none = page(
+            ('bringBackRequest', ['ab12', self.LISTED, '/srv/r', entry]),
+            ('bringBackRequest', ['cd34', self.LISTED, '/srv/r', entry]),
+            ('bringBackRequest', ['ab12', {}, '/srv/r', entry]),
+        )
+        self.assertEqual(asked, {'snapshot': 'ab12', 'target': '/srv/r-a-b.jpg', 'paths': ['/srv/photos/2025/a b.jpg']})
+        self.assertEqual((other, none), (None, None))
+
 
 @unittest.skipUnless(shutil.which('node'), 'needs node')
 class EachNestTests(unittest.TestCase):
