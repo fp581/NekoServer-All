@@ -6058,15 +6058,20 @@ fn start_release(cfg: &Value, tag: &str) {
     }
 }
 /// An app whose update failed and could not be put back either: the night is a failure,
-/// not "undone", even when an earlier app's update was undone that night.
+/// not "undone", even when an earlier app's update was undone that night (install_due
+/// returns it before it makes the night's verdict).
 fn left_broken(
     app: &str,
     failure: &impl std::fmt::Display,
     then: &impl std::fmt::Display,
-    undone: &std::cell::Cell<bool>,
 ) -> Error {
-    undone.set(false);
     Error::new(&format!("{app}: {failure}; then: {then}"))
+}
+/// The night reads as "undone, everything runs as before" only when every one of its
+/// failures (`failed`) was an update undone (`undone` of them). Made once, from all of
+/// them: made as each ended, it depended on which failed first.
+fn undone_night(failed: &[String], undone: usize) -> bool {
+    !failed.is_empty() && undone == failed.len()
 }
 /// "Update now"'s `<app>:<sig>`: the app (one set up here) and the version chosen. No
 /// value: the update night, every app.
@@ -6101,6 +6106,8 @@ fn install_due(
     let now = common::now();
     let work = data.join(crate::updates::FOLDER).join(WORK);
     let (mut done, mut failed) = (vec![], vec![]);
+    // How many of `failed` are updates undone.
+    let mut undone_now = 0;
     let apps = match only {
         Some((app, _)) => vec![app.to_string()],
         None => names_or_none(cfg)?,
@@ -6147,7 +6154,7 @@ fn install_due(
                 }
                 if let Err(e) = resumed {
                     if !installed {
-                        return Err(left_broken(&app, &failure, &e, undone));
+                        return Err(left_broken(&app, &failure, &e));
                     }
                     // The update stands: the resume service opens the app once this run
                     // ends. The other apps wait, as no update starts beside its journal.
@@ -6166,16 +6173,16 @@ fn install_due(
                         "{app}: the night ended first; it is updated on the next update night"
                     ));
                 } else {
-                    // The night reads as undone only while every failed update was undone.
-                    undone.set(rolled_back(phase) && (failed.is_empty() || undone.get()));
+                    undone_now += usize::from(rolled_back(phase));
                     failed.push(not_installed(&app, &version, &failure, phase, chosen));
                 }
             }
         }
     }
     if only.is_none() {
-        parts::update(cfg, data, undone, &mut done, &mut failed)?;
+        undone_now += parts::update(cfg, data, &mut done, &mut failed)?;
     }
+    undone.set(undone_night(&failed, undone_now));
     night_outcome(&done, &failed)
 }
 /// The update of `app` to `found`, ready to install. None, with why added to `failed`,
@@ -7598,10 +7605,9 @@ pub(crate) mod tests {
         // stopped) changed nothing, and says so.
         assert!(due.contains("let after = match rolled_back(phase) {"));
         assert!(due.contains("false => \"nothing was changed\".to_string(),"));
-        // Nor does such a failure after an earlier app's update was undone read as undone.
-        assert!(
-            due.contains("undone.set(rolled_back(phase) && (failed.is_empty() || undone.get()));")
-        );
+        // Nor does such a failure after an earlier app's update was undone read as undone:
+        // only an update undone counts as one.
+        assert!(due.contains("undone_now += usize::from(rolled_back(phase));"));
         // An app started again after any cut-off run, also one killed while it stopped, is
         // checked healthy.
         assert!(!source.contains(&["if phase != ", "\"snapshot\" {"].concat()));
@@ -10940,18 +10946,30 @@ pub(crate) mod tests {
     /// would read "everything runs as before" while B is broken).
     #[test]
     fn an_app_left_broken_after_an_undone_one_makes_the_night_a_failure() {
-        let undone = std::cell::Cell::new(true); // A's update was undone earlier
         let said = left_broken(
             "sonarr",
             &"sonarr was not ready after 5 minutes",
             &"Rollback state incomplete",
-            &undone,
         );
-        assert!(!undone.get(), "the report would say rolled_back");
         assert_eq!(
             said.to_string(),
             "sonarr: sonarr was not ready after 5 minutes; then: Rollback state incomplete"
         );
+        // install_due returns it before it makes the night's verdict, which starts false.
+        let source = include_str!("maintenance.rs");
+        let body = &source[source.find("fn install_due(").unwrap()..];
+        let broken = body.find("return Err(left_broken(").unwrap();
+        assert!(broken < body.find("undone.set(undone_night(").unwrap());
+        assert!(!body[..broken].contains("undone.set("));
+    }
+    /// The night is "undone" only when every failure was an update undone.
+    #[test]
+    fn a_night_is_undone_only_when_every_failure_was_undone() {
+        let failed = |n: usize| vec!["x".to_string(); n];
+        assert!(!undone_night(&failed(0), 0));
+        assert!(undone_night(&failed(2), 2));
+        assert!(!undone_night(&failed(2), 1));
+        assert!(!undone_night(&failed(1), 0));
     }
     #[test]
     fn only_damage_on_the_usb_drive_stops_the_monthly_run() {

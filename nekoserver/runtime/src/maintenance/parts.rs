@@ -405,24 +405,16 @@ pub(super) fn look(
 
 /// The update night of the parts: each one with a version due (settled, or chosen on the
 /// dashboard) is installed by `install`, after the apps (and after `resume` put back what
-/// a cut-off run left).
+/// a cut-off run left). Returns how many of the failures it added were updates undone (the
+/// night's verdict is made from them once every update has ended).
 pub(super) fn update(
     cfg: &Value,
     data: &Path,
-    undone: &std::cell::Cell<bool>,
     done: &mut Vec<String>,
     failed: &mut Vec<String>,
-) -> Result<()> {
+) -> Result<usize> {
     let night = || super::night(cfg);
-    update_on(
-        &Docker { cfg, data },
-        cfg,
-        data,
-        &night,
-        undone,
-        done,
-        failed,
-    )
+    update_on(&Docker { cfg, data }, cfg, data, &night, done, failed)
 }
 /// `update` on `server`, while `night` says the night lasts.
 fn update_on(
@@ -430,10 +422,10 @@ fn update_on(
     cfg: &Value,
     data: &Path,
     night: &dyn Fn() -> bool,
-    undone: &std::cell::Cell<bool>,
     done: &mut Vec<String>,
     failed: &mut Vec<String>,
-) -> Result<()> {
+) -> Result<usize> {
+    let mut undone = 0;
     let (pending, approved) = (
         crate::updates::pending(data),
         crate::updates::approved(data),
@@ -458,7 +450,6 @@ fn update_on(
         // Its earlier update's way back failed again just now (resume tried it): its
         // record must stay until that is done, and the next check tries it again.
         if record(data, part.name).exists() {
-            undone.set(false);
             failed.push(format!(
                 "{name}: its earlier update could not be put back to the image it ran before yet; the next update check tries again, and this update waits until then"
             ));
@@ -472,7 +463,6 @@ fn update_on(
         let old = match server.here(part, new).and_then(|()| server.image(part)) {
             Ok(old) => old,
             Err(e) => {
-                undone.set(false);
                 failed.push(format!("{name}: {e}"));
                 continue;
             }
@@ -496,20 +486,18 @@ fn update_on(
                 done.push(name);
             }
             Outcome::NotTried(why) => {
-                undone.set(false);
                 failed.push(format!(
                     "{name}: {why}; nothing was changed, and the update is tried again next week"
                 ));
             }
             Outcome::Undone(why) => {
                 crate::updates::unchoose(data, part.name, sig)?;
-                undone.set(failed.is_empty() || undone.get());
+                undone += 1;
                 failed.push(format!(
                     "{name}: {why}; undone, it runs its previous image again"
                 ));
             }
             Outcome::Broken(why, then) => {
-                undone.set(false);
                 failed.push(format!("{name}: {why}; then its previous image failed its check too ({then}); the next update check puts it back again"));
             }
         }
@@ -518,7 +506,7 @@ fn update_on(
     for failure in &failed[said..] {
         println!("Update: {failure}");
     }
-    Ok(())
+    Ok(undone)
 }
 
 /* ---------- the checks ---------- */
@@ -790,47 +778,65 @@ mod tests {
     /// with the real verdicts.
     struct Fake {
         running: Vec<&'static str>,
-        image: RefCell<String>,
+        /// The image each part runs ("old" until it is started from another).
+        images: RefCell<std::collections::BTreeMap<String, String>>,
         reading: fn(&str, &str) -> Value,
         log: RefCell<Vec<String>>,
-        start_fails_with: Option<String>,
+        start_fails_with: Vec<String>,
         pull_fails: bool,
+        /// Downloaded images that are not on this PC any more.
+        gone: Vec<&'static str>,
+        /// Every service reads the image Tailscale runs.
+        as_tailscale: bool,
     }
     impl Fake {
         fn new(running: &[&'static str], reading: fn(&str, &str) -> Value) -> Fake {
             Fake {
                 running: running.to_vec(),
-                image: RefCell::new("old".into()),
+                images: RefCell::default(),
                 reading,
                 log: RefCell::new(vec![]),
-                start_fails_with: None,
+                start_fails_with: vec![],
                 pull_fails: false,
+                gone: vec![],
+                as_tailscale: false,
             }
         }
         fn log(&self) -> Vec<String> {
             self.log.borrow().clone()
+        }
+        fn now(&self, part: &str) -> String {
+            let part = if self.as_tailscale { "tailscale" } else { part };
+            self.images
+                .borrow()
+                .get(part)
+                .cloned()
+                .unwrap_or("old".into())
+        }
+        fn set(&self, part: &str, image: &str) {
+            self.images.borrow_mut().insert(part.into(), image.into());
         }
     }
     impl Server for Fake {
         fn running(&self, project: &Project) -> bool {
             self.running.contains(&project.name)
         }
-        fn start(&self, _: &Part, id: &str, projects: &[&Project]) -> Result<()> {
+        fn start(&self, part: &Part, id: &str, projects: &[&Project]) -> Result<()> {
             let names: Vec<&str> = projects.iter().map(|p| p.name).collect();
             self.log
                 .borrow_mut()
                 .push(format!("start {id} {}", names.join(" ")));
-            if self.start_fails_with.as_deref() == Some(id) {
+            if self.start_fails_with.iter().any(|f| f == id) {
                 return Err(Error::new("Docker refused"));
             }
-            *self.image.borrow_mut() = id.to_string();
+            self.set(part.name, id);
             Ok(())
         }
         fn before(&self, _: &Project, service: &str) -> Result<Value> {
-            Ok((self.reading)(service, &self.image.borrow()))
+            Ok((self.reading)(service, &self.now(service)))
         }
         fn check(&self, project: &Project, service: &str, before: &Value) -> Result<()> {
-            let now = (self.reading)(service, &self.image.borrow());
+            let now = (self.reading)(service, &self.now(service));
             let verdict = match service {
                 "tailscale" => same_machine(before, &now),
                 "rest-server" => backup_service_verdict(
@@ -854,8 +860,8 @@ mod tests {
             self.log.borrow_mut().push("start the nest".into());
             Ok(())
         }
-        fn image(&self, _: &Part) -> Result<String> {
-            Ok(self.image.borrow().clone())
+        fn image(&self, part: &Part) -> Result<String> {
+            Ok(self.now(part.name))
         }
         fn pull(&self, part: &Part) -> Result<()> {
             self.log.borrow_mut().push(format!("pull {}", part.name));
@@ -868,8 +874,13 @@ mod tests {
             self.log.borrow_mut().push(format!("tag {id}"));
             Ok(())
         }
-        fn here(&self, _: &Part, _: &str) -> Result<()> {
-            Ok(())
+        fn here(&self, _: &Part, id: &str) -> Result<()> {
+            match self.gone.contains(&id) {
+                true => Err(Error::new(
+                    "the image the daily check downloaded is not on this PC any more",
+                )),
+                false => Ok(()),
+            }
         }
     }
     /// An image ID as Docker gives them.
@@ -951,7 +962,7 @@ mod tests {
             matches!(&outcome, Outcome::Undone(why) if why.contains("no longer the same Tailscale machine")),
             "{outcome:?}"
         );
-        assert_eq!(*fake.image.borrow(), "old");
+        assert_eq!(fake.now("tailscale"), "old");
         assert_eq!(
             fake.log()[..2],
             [
@@ -973,7 +984,7 @@ mod tests {
                 matches!(&outcome, Outcome::Undone(why) if why.contains(said)),
                 "{new}: {outcome:?}"
             );
-            assert_eq!(*fake.image.borrow(), "old");
+            assert_eq!(fake.now("rest-server"), "old");
         }
     }
 
@@ -984,11 +995,13 @@ mod tests {
             install(&fake, part("rest-server"), "old", "new-flags"),
             Outcome::Undone("it runs without --append-only".into())
         );
-        // The nest's backup service fails after Tailscale's update: it is named.
-        let fake = Fake::new(&["nekoserver-nest"], |service, image| match service {
+        // The nest's backup service fails after Tailscale's update (both read Tailscale's
+        // image here): it is named.
+        let mut fake = Fake::new(&["nekoserver-nest"], |service, image| match service {
             "rest-server" => reading(service, image.replace("new", "new-open").as_str()),
             _ => reading(service, image),
         });
+        fake.as_tailscale = true;
         let outcome = install(&fake, part("tailscale"), "old", "new");
         assert!(
             matches!(&outcome, Outcome::Undone(why) if why.starts_with("Family Nest's backup service: it answered 404")),
@@ -1017,7 +1030,7 @@ mod tests {
     #[test]
     fn nothing_changes_when_the_check_fails_before_the_update_or_nothing_runs() {
         let fake = Fake::new(&["neko-assistant"], reading);
-        *fake.image.borrow_mut() = "new-mute".into();
+        fake.set("ollama", "new-mute");
         let outcome = install(&fake, part("ollama"), "new-mute", "new");
         assert!(matches!(outcome, Outcome::NotTried(_)), "{outcome:?}");
         assert_eq!(fake.log(), ["tidy ollama"]);
@@ -1032,7 +1045,7 @@ mod tests {
     #[test]
     fn a_way_back_that_fails_too_is_broken_not_undone() {
         let mut fake = Fake::new(&["neko-assistant"], reading);
-        fake.start_fails_with = Some("old".into());
+        fake.start_fails_with = vec!["old".into()];
         let outcome = install(&fake, part("ollama"), "old", "new-mute");
         assert!(matches!(outcome, Outcome::Broken(..)), "{outcome:?}");
     }
@@ -1069,13 +1082,13 @@ mod tests {
         mark(&data, part("tailscale"), &id('a')).unwrap();
         mark(&data, part("ollama"), &id('b')).unwrap();
         let mut fake = Fake::new(&["nekoserver-nest", "neko-assistant"], reading);
-        fake.start_fails_with = Some(id('b'));
+        fake.start_fails_with = vec![id('b')];
         put_back_cut_off(&fake, &data);
         assert!(!record(&data, "tailscale").exists());
         assert!(record(&data, "ollama").exists());
         assert!(any_changing(&data));
         assert!(!fake.log().contains(&"start the nest".to_string()));
-        fake.start_fails_with = None;
+        fake.start_fails_with.clear();
         put_back_cut_off(&fake, &data);
         assert_eq!(
             fake.log()[fake.log().len() - 3..],
@@ -1115,20 +1128,11 @@ mod tests {
         let data = scratch("broken-then-kept");
         waiting(&data, &[("tailscale", "new-identity"), ("ollama", "new")]);
         let mut fake = Fake::new(&["nekoserver-nest", "neko-assistant"], reading);
-        *fake.image.borrow_mut() = id('a');
-        fake.start_fails_with = Some(id('a'));
-        let (undone, mut done, mut failed) = (std::cell::Cell::new(false), vec![], vec![]);
+        fake.set("tailscale", &id('a'));
+        fake.start_fails_with = vec![id('a')];
+        let (mut done, mut failed) = (vec![], vec![]);
         let cfg = json!({});
-        update_on(
-            &fake,
-            &cfg,
-            &data,
-            &|| true,
-            &undone,
-            &mut done,
-            &mut failed,
-        )
-        .unwrap();
+        update_on(&fake, &cfg, &data, &|| true, &mut done, &mut failed).unwrap();
         assert_eq!(done, ["Ollama (Ask Neko) 1.1"]);
         assert!(
             failed[0].contains("the next update check puts it back"),
@@ -1136,13 +1140,83 @@ mod tests {
         );
         assert!(record(&data, "tailscale").exists());
         assert!(!record(&data, "ollama").exists());
-        fake.start_fails_with = None;
+        fake.start_fails_with.clear();
         put_back_cut_off(&fake, &data);
         assert!(fake
             .log()
             .contains(&format!("start {} nekoserver-nest", id('a'))));
         assert!(!any_changing(&data));
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// How a part's update ends in `the_nights_verdict_does_not_depend_on_the_order`.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Ends {
+        Kept,
+        Undone,
+        NotTried,
+        Unreadable,
+        NightEnded,
+        Broken,
+    }
+    /// Tailscale then Ollama on one update night, each ending every way: the night reads as
+    /// "undone, everything runs as before" only when every failure was an update undone,
+    /// whichever came first.
+    #[test]
+    fn the_nights_verdict_does_not_depend_on_the_order() {
+        use Ends::*;
+        let all = [Kept, Undone, NotTried, Unreadable, NightEnded, Broken];
+        for first in all {
+            for second in all {
+                let data = scratch("verdict");
+                let mut fake = Fake::new(&["nekoserver-library", "neko-assistant"], reading);
+                let mut new = vec![];
+                for ((name, old, failing), ends) in [
+                    ("tailscale", id('a'), "new-identity"),
+                    ("ollama", id('b'), "new-mute"),
+                ]
+                .into_iter()
+                .zip([first, second])
+                {
+                    fake.set(name, &old);
+                    new.push((
+                        name,
+                        match ends {
+                            Undone | Broken => failing,
+                            Unreadable => "gone",
+                            _ => "new",
+                        },
+                    ));
+                    match ends {
+                        Broken => fake.start_fails_with.push(old),
+                        NotTried if name == "tailscale" => {
+                            fake.running.retain(|p| *p != "nekoserver-library")
+                        }
+                        NotTried => fake.set(name, failing),
+                        _ => {}
+                    }
+                }
+                fake.gone.push("gone");
+                waiting(&data, &new);
+                let nights = std::cell::Cell::new(0);
+                let night = || {
+                    nights.set(nights.get() + 1);
+                    [first, second][nights.get() - 1] != NightEnded
+                };
+                let (mut done, mut failed) = (vec![], vec![]);
+                let undone =
+                    update_on(&fake, &json!({}), &data, &night, &mut done, &mut failed).unwrap();
+                let ends = [first, second];
+                let failures: Vec<&Ends> = ends.iter().filter(|e| **e != Kept).collect();
+                assert_eq!(failed.len(), failures.len(), "{ends:?}: {failed:?}");
+                assert_eq!(
+                    super::super::undone_night(&failed, undone),
+                    !failures.is_empty() && failures.iter().all(|e| **e == Undone),
+                    "{ends:?}: {failed:?}"
+                );
+                let _ = std::fs::remove_dir_all(&data);
+            }
+        }
     }
 
     /// The daily check after a way back that failed again: its download neither writes over
@@ -1152,7 +1226,7 @@ mod tests {
         let data = scratch("daily");
         mark(&data, part("ollama"), &id('a')).unwrap();
         let mut fake = Fake::new(&["neko-assistant"], reading);
-        fake.start_fails_with = Some(id('a'));
+        fake.start_fails_with = vec![id('a')];
         put_back_cut_off(&fake, &data);
         for fails in [false, true] {
             fake.pull_fails = fails;
