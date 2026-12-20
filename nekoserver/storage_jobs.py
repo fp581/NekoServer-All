@@ -851,6 +851,24 @@ def old_copies(config, measure=du):
     return found
 
 
+def remembered_copies(config, before):
+    """The old copies the look `before` (the last one) knew on drives that are away now:
+    their folders can't be listed while the drive is away, yet the copy is still on it.
+    Kept from look to look until the drive is back (then listed again) or given up."""
+    found = []
+    for copy_ in (before or {}).get('old_copies') or []:
+        place, path = copy_.get('place'), Path(str(copy_.get('path') or ''))
+        if place in places(config) and OLD_COPY.fullmatch(path.name) and away(config, place):
+            found.append(dict(copy_, drive_away=True))
+    return found
+
+
+def copy_away(config, copy_):
+    """Why nothing can be done with an old copy now because its drive is away, or None."""
+    gone = copy_.get('drive_away') and away(config, copy_['place'])
+    return f'{gone} {PLUG_IN.format(drive=place_words(copy_["place"]))}' if gone else None
+
+
 def delete_problem(config, kind):
     """Why an old copy of `kind` must not be deleted now, or None: the drive with the files
     of that kind now is away, or their folders there cannot be read. The old copy may then
@@ -895,13 +913,14 @@ def looked_again(job):
     (no "Move back" or "Delete the old copy" after a move). A look that can not be made
     never costs the job its result."""
     try:
-        write_state(LOOK, look(job.config), job.state)
+        write_state(LOOK, look(job.config, state=job.state), job.state)
     except Exception as error:  # noqa: BLE001
         job.out(f'The disks could not be looked at after the job: {error}')
 
 
 def release_problem(config, drive, copies):
-    """Why the extra drive `drive` can't be given up now, or None."""
+    """Why the extra drive `drive` can't be given up now, or None. An old copy on it while it
+    is away is said apart (away_copy_words)."""
     from neko_common import INSTALL_SECTION
 
     for kind in KINDS:
@@ -909,13 +928,31 @@ def release_problem(config, drive, copies):
             return f'Your {KIND_WORDS[kind]} {verb(kind, "are")} on it. Move {verb(kind, "them")} first.'
     if drive in (config.get(INSTALL_SECTION) or {}).values():
         return 'Apps keep their settings on it. Move them in setup first.'
-    if any(c['place'] == drive for c in copies):
+    if any(c['place'] == drive and not c.get('drive_away') for c in copies):
         return 'An old copy is on it. Delete it or move it back first.'
     if folders_on(config, drive):
         return (
             'Films, shows or music NekoServer uses are in a folder on it. Take it out on the Media folders page first.'
         )
     return None
+
+
+def away_copy_words(drive, copies, state=None):
+    """What "Stop using this drive" on a drive that is away says first, or None: the old copies
+    the last look found on it, or the folders a move left there to become one when it is
+    back. Connected, the same press is refused; away, the drive may be gone for good, so it
+    goes on once the owner ticks (old_copy_ok) that NekoServer then forgets them."""
+    kinds = [c['kind'] for c in copies if c['place'] == drive and c.get('drive_away')]
+    kinds += [e.get('kind') for e in waiting(state) if e.get('job') == 'retire' and e.get('here') == drive]
+    kinds = [k for k in dict.fromkeys(kinds) if k in KIND_WORDS]
+    if not kinds:
+        return None
+    they = 'it was' if kinds == ['music'] else 'they were'
+    return (
+        f'The old copy of your {" and ".join(KIND_WORDS[k] for k in kinds)} is on it (what was left there when '
+        f'{they} moved). Plug it in, then delete the old copy or move it back first. If the drive is gone for good, '
+        'tick that you understand NekoServer forgets that old copy, and press Stop using this drive again.'
+    )
 
 
 def folders_on(config, drive):
@@ -1010,7 +1047,7 @@ def disk_entry(config, disk, minimum, copies):
     }
 
 
-def drives_away(config, disks, copies):
+def drives_away(config, disks, copies, state=None):
     """The Extra drives of the settings that no disk here is: unplugged, or gone for good.
     The page shows them so that a drive that died, or was given away before "Stop using
     this drive" was pressed, can still be taken out of the settings (its name, its line in
@@ -1024,7 +1061,14 @@ def drives_away(config, disks, copies):
             continue
         problem = release_problem(config, name, copies)
         away.append(
-            {'drive': name, 'drive_words': place_words(name), 'can_release': problem is None, 'why_not': problem}
+            {
+                'drive': name,
+                'drive_words': place_words(name),
+                'can_release': problem is None,
+                'why_not': problem,
+                # Said before the press, with its tick (release's old_copy_ok).
+                'old_copy_words': away_copy_words(name, copies, state),
+            }
         )
     return away
 
@@ -1037,12 +1081,13 @@ def offer_of(why, fs):
     return 'take_over' if fs else 'erase'
 
 
-def look(config, world=None, measure=du, arrays=None):
+def look(config, world=None, measure=du, arrays=None, state=None):
     """look.json: every disk with its offer or refusal, each kind's size, where it may go,
-    the old copies, and the disks each array that lost a drive may take."""
+    the old copies (also those the last look in `state` found on a drive that is away now),
+    and the disks each array that lost a drive may take."""
     world = dict(world or world_now(config), named=settings_uuids(config))
     disks = describe(world)
-    copies = old_copies(config, measure)
+    copies = old_copies(config, measure) + (remembered_copies(config, read_state(LOOK, state)) if state else [])
     sizes, kinds_targets = {}, {}
     for kind in KINDS:
         root = root_of(config, place_of(config, kind))
@@ -1057,7 +1102,7 @@ def look(config, world=None, measure=du, arrays=None):
     return {
         'at': time.time(),
         'disks': [disk_entry(config, d, minimum, copies) for d in disks],
-        'away': drives_away(config, disks, copies),
+        'away': drives_away(config, disks, copies, state),
         'mirror_offers': mirror_add.offers(disks, arrays, refusal),
         'sizes': sizes,
         'targets': kinds_targets,
@@ -1067,8 +1112,8 @@ def look(config, world=None, measure=du, arrays=None):
         'old_copies': [
             dict(
                 c,
-                delete_why_not=delete_problem(config, c['kind']),
-                back_why_not=back_problem(config, c),
+                delete_why_not=copy_away(config, c) or delete_problem(config, c['kind']),
+                back_why_not=copy_away(config, c) or back_problem(config, c),
                 here_away=away(config, place_of(config, c['kind'])),
                 # A move back to it that would back a kind up on its own drive: the same
                 # warning and tick as a move there (targets).
@@ -1448,20 +1493,27 @@ def release(job):
     name = job.request['drive']
     if name not in extra_drives(job.config):
         raise Stop(f'{place_words(name)} is not one of your drives. Nothing was changed.')
-    problem = release_problem(job.config, name, old_copies(job.config))
+    copies = old_copies(job.config) + remembered_copies(job.config, read_state(LOOK, job.state))
+    problem = release_problem(job.config, name, copies)
     if problem:
         raise Stop(problem + ' Nothing was changed.')
     folder = extra_mount_root() / name
     connected = os.path.ismount(folder)
+    words = None if connected else away_copy_words(name, copies, job.state)
+    if words and job.request.get('old_copy_ok') is not True:
+        raise Stop(words + ' Nothing was changed.')
     if connected:
         # Before the commit point: a drive something still has open is refused as it is.
         run(['umount', str(folder)])
     job.commit('release', [['storage', name, None]], drive=name)
+    dropped = drop_waiting(job.state, name)
     drive_let_go(folder)
     # One that was not connected (the page's "Not connected" card: unplugged, or gone for good).
     done = f'{place_words(name)} is no longer used. ' + (
         'You can unplug it.' if connected else 'NekoServer has forgotten it; nothing on the drive was changed.'
     )
+    if dropped:
+        done += ' What waited for it to be connected again (tidying up after an earlier move) will not be done.'
     told_every_service(job, done)
     return done
 
@@ -1859,6 +1911,16 @@ def delete_waits(config, undo):
 
     deleting = undo.get('deleting', '')
     return {'job': 'delete_old', 'deleting': deleting, 'place': place_holding(config, Path(deleting).parent)}
+
+
+def drop_waiting(state, place):
+    """The work waiting for the drive `place`, which is given up, dropped: a new disk given
+    its name later must never get it. True when there was some."""
+    entries = waiting(state)
+    kept = [e for e in entries if (e.get('here') or e.get('place')) != place]
+    if kept != entries:
+        write_state(WAITING, {'entries': kept}, state)
+    return kept != entries
 
 
 def wait_for(state, entry):
@@ -2513,7 +2575,7 @@ def run_request(request, config, settings_files, state=None, folder=None, out=pr
     job = Job(request, config, settings_files, state, folder, out)
     if job.action == 'look':
         job.progress('look')
-        write_state(LOOK, look(config), job.state)
+        write_state(LOOK, look(config, state=job.state), job.state)
         (job.folder / PROGRESS).unlink(missing_ok=True)
         return 0
     stuck = read_state(JOURNAL, job.state)
@@ -3099,6 +3161,7 @@ def finish_held(job, saved):
             return finish_mirror(job, saved)
         name = (saved.get('undo') or {}).get('drive')
         if job.action == 'release':
+            drop_waiting(job.state, name)
             drive_let_go(extra_mount_root() / name)
             told_every_service(job, f'{place_words(name)} is no longer used.')
         elif job.action == 'use':

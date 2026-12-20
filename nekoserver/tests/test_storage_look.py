@@ -134,7 +134,15 @@ class LookTests(unittest.TestCase):
         self.assertEqual(self.look(d3)['away'], [])  # connected: a disk's own card
         self.assertEqual(
             self.look()['away'],
-            [{'drive': 'd3', 'drive_words': 'Extra drive d3', 'can_release': True, 'why_not': None}],
+            [
+                {
+                    'drive': 'd3',
+                    'drive_words': 'Extra drive d3',
+                    'can_release': True,
+                    'why_not': None,
+                    'old_copy_words': None,
+                }
+            ],
         )
         self.config['locations']['photos'] = 'd3'
         away = self.look()['away'][0]

@@ -65,6 +65,47 @@ class OwnedTests(Jobs):
         self.assertIsNotNone(storage_jobs.back_problem(self.config, {'kind': 'movies', 'place': 'media'}))
         self.assertIsNone(storage_jobs.back_problem(self.config, {'kind': 'movies', 'place': 'd3'}))
 
+    def release_away(self, **fields):
+        """ "Stop using this drive" on d3's "Not connected" card."""
+        fstab = self.root / 'fstab'
+        fstab.write_text('UUID=x / ext4 defaults 0 1\n')
+        self.unplug('d3')
+        with (
+            mock.patch('modules.storage.FSTAB', fstab),
+            mock.patch.object(storage_jobs, 'run', mock.Mock()),
+            mock.patch.object(storage_jobs.os.path, 'ismount', lambda folder: False),
+        ):
+            return self.run_job('release', drive='d3', **fields)
+
+    def test_a_drive_that_is_away_with_an_old_copy_on_it_is_released_only_with_the_tick(self):
+        old = {
+            'kind': 'photos',
+            'copy': 'f' * 16,
+            'place': 'd3',
+            'path': str(self.d3 / f'nekoserver-old-photos-{"f" * 16}'),
+        }
+        storage_jobs.write_state(storage_jobs.LOOK, {'old_copies': [old]}, self.root / 'state')
+        self.unplug('d3')
+        # The look made once it was away still knows the old copy (its folder can't be listed now).
+        self.assertEqual(
+            [c['path'] for c in storage_jobs.remembered_copies(self.config, {'old_copies': [old]})], [old['path']]
+        )
+        storage_jobs.wait_for(self.root / 'state', {'job': 'retire', 'kind': 'music', 'here': 'd3', 'id': 'a' * 16})
+        storage_jobs.wait_for(self.root / 'state', {'job': 'retire', 'kind': 'music', 'here': 'd4', 'id': 'b' * 16})
+        self.assertEqual(self.release_away(), 1)
+        said = last_result(self.root)['message']
+        self.assertIn('old copy of your photos', said)
+        self.assertIn('Nothing was changed', said)
+        self.assertIn('d3', self.config['storage'])
+        # The drive is gone for good: the owner ticks that the old copy is forgotten.
+        self.assertEqual(self.release_away(old_copy_ok=True), 0)
+        self.assertNotIn('d3', self.saved()['storage'])
+        said = last_result(self.root)['message']
+        self.assertIn('nothing on the drive was changed', said)
+        self.assertIn('What waited for it', said)
+        # Its waiting work is dropped (a new disk given the name d3 never gets it); others' stays.
+        self.assertEqual([e['here'] for e in storage_jobs.waiting(self.root / 'state')], ['d4'])
+
     def test_a_move_whose_undo_fails_starts_the_apps_again_and_never_says_nothing_was_changed(self):
         def undo_fails(job):
             raise RuntimeError('the new copy could not be taken out of the way')

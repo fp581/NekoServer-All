@@ -119,10 +119,12 @@ class MoveStepsTests(Marked):
         self.assertEqual(self.copies, [(source, False, False), (source, True, False)])
         self.assertEqual(self.checks, [], 'no steps were working before: nothing to check after')
 
-    def test_a_second_copy_into_a_copy_already_begun_says_so(self):
+    def test_a_copy_into_a_folder_that_holds_files_already_says_so(self):
+        # A move back copies into the old copy, which holds the files as they were.
         self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})
-        self.files(self.root / f'media/nekoserver-new-photos-{ID}/photos/immich-library', **{'x.jpg': 'on'})
         self.assertEqual(self.run_job('move', kind='photos', to='media'), 0)
+        self.copies.clear()
+        self.assertEqual(self.run_job('back', kind='photos', copy=ID), 0)
         self.assertEqual([c[1:] for c in self.copies], [(False, True), (True, False)])
 
     def test_a_kind_of_several_folders_moves_the_ones_there(self):
