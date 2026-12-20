@@ -175,10 +175,14 @@ class BeforeTheStartTests(Jobs):
         self.assertIn('Nothing was deleted.', result['message'])
         self.assertIn('Plug Media and backups drive in', result['advice'])
         self.assertTrue((self.root / f'ssd/nekoserver-old-photos-{ID}/photos/immich-library/x.jpg').exists())
-        # The page is told before anyone presses the button.
-        self.assertIn('only copy of them you can reach', self.look_at_old_copies()[0]['delete_why_not'])
+        # The page is told before anyone presses the button, and a Move back says what it can
+        # not bring (storage_jobs.back: the old copy as it is).
+        shown = self.look_at_old_copies()[0]
+        self.assertIn('only copy of them you can reach', shown['delete_why_not'])
+        self.assertIn('Media and backups drive is not connected', shown['here_away'])
         self.plug_in('media')
-        self.assertIsNone(self.look_at_old_copies()[0]['delete_why_not'])
+        shown = self.look_at_old_copies()[0]
+        self.assertEqual((shown['delete_why_not'], shown['here_away']), (None, None))
 
     def test_an_old_copy_is_not_deleted_while_the_files_now_cannot_be_read(self):
         self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})

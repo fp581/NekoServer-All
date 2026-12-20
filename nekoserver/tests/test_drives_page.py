@@ -332,6 +332,19 @@ class DrivesPageTests(unittest.TestCase):
         source = (ROOT / 'dashboard/app.js').read_text()
         self.assertIn('gone.disabled = busy || !!whyNot;', source)
 
+    def test_a_move_back_promises_what_changed_since_only_when_it_can_copy_it(self):
+        k = {'kind': 'photos', 'words': 'Photos', 'place_words': 'Extra drive d3'}
+        away = 'Extra drive d3 is not connected (nothing is mounted at /mnt/nekoserver-drives/d3).'
+        there, gone = page(
+            ('moveBackWords', [k, {'copy': 'a', 'place_words': 'Apps drive', 'here_away': None}]),
+            ('moveBackWords', [k, {'copy': 'a', 'place_words': 'Apps drive', 'here_away': away}]),
+        )
+        self.assertIn('with what changed since copied over first', there)
+        self.assertTrue(gone.startswith(away), gone)
+        self.assertNotIn('copied over', gone)
+        self.assertIn('what was added or changed in your photos after the move is not in it', gone)
+        self.assertIn('stays on the Extra drive d3, if it comes back', gone)
+
     def test_a_change_that_could_not_be_finished_offers_try_again_and_give_it_up(self):
         said = page(
             ('stuckActions', {'working': False, 'unfinished': True, 'result': {'state': 'failed'}}),

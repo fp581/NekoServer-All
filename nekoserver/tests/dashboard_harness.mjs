@@ -76,6 +76,7 @@ const CALLS = new Set([
   'besideTick',
   'oldCopyWhyNot',
   'bringBackRequest',
+  'moveBackWords',
   'stuckActions',
   'stuckNeeds',
   'stuckWords',
@@ -296,6 +297,7 @@ const SPECIAL = {
   collectIssues: argument => app.collectIssues(app.validStatus(argument)).map(summary),
   stuckWords: ([op, named]) => app.stuckWords(op, named),
   bringBackRequest: ([chosen, seen, folder, entry]) => app.bringBackRequest(chosen, seen, folder, entry),
+  moveBackWords: ([k, copy]) => app.moveBackWords(k, copy),
   // The same list with what each item says and which guide it opens.
   issueDetails: argument =>
     app.collectIssues(app.validStatus(argument)).map(i => ({ ...summary(i), detail: i.detail, guide: i.guide })),

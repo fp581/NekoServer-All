@@ -1041,8 +1041,17 @@ def look(config, world=None, measure=du, arrays=None):
         'mirror_offers': mirror_add.offers(disks, arrays, refusal),
         'sizes': sizes,
         'targets': kinds_targets,
-        # Whether each may be deleted now: the page offers no "Delete" the job would refuse.
-        'old_copies': [dict(c, delete_why_not=delete_problem(config, c['kind'])) for c in copies],
+        # Whether each may be deleted now (the page offers no "Delete" the job would refuse),
+        # and why the drive the kind is on now is away (a "Move back" then takes the old copy
+        # as it is, without what changed since: the page says so before it is pressed).
+        'old_copies': [
+            dict(
+                c,
+                delete_why_not=delete_problem(config, c['kind']),
+                here_away=away(config, place_of(config, c['kind'])),
+            )
+            for c in copies
+        ],
         'same_drive': beside_now(config),
     }
 

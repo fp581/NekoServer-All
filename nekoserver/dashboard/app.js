@@ -10383,11 +10383,29 @@ function moveDialog(k, busy) {
   }
   openDialog('MOVE ' + text(k.words, 'data').toUpperCase(), 'Move to…', [...nodes, choices]);
 }
+/* What a move back does, said before it is pressed. With the drive the kind is on now
+ * away, it can not copy over what changed since: the old copy is used as it is, and what
+ * was added after the move stays on that drive (storage_jobs.py back, from the last look). */
+function moveBackWords(k, copy) {
+  const kind = text(object(k).words).toLowerCase(),
+    away = text(object(copy).here_away);
+  if (away) {
+    return (
+      away +
+      ' So the old copy is used again as it is: what was added or changed in your ' +
+      kind +
+      ' after the move is not in it. That stays on the ' +
+      text(object(k).place_words, 'drive') +
+      ', if it comes back.'
+    );
+  }
+  return 'The old copy is used again, with what changed since copied over first. The copy where they are now stays there until you delete it.';
+}
 function moveBack(k, copy) {
   confirmDialog(
     'DRIVES',
     'Move your ' + text(k.words).toLowerCase() + ' back to the ' + text(copy.place_words, 'drive') + '?',
-    'The old copy is used again, with what changed since copied over first. The copy where they are now stays there until you delete it.',
+    moveBackWords(k, copy),
     'Move back',
     () =>
       void drivesChange(
