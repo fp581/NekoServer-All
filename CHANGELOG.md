@@ -35,6 +35,7 @@ Fixes for what an outside review of rc.12 found, and one found in the soak test.
 - Setup's Nextcloud restore clears what an earlier, cut-off try left only when that holds nothing it had set aside; otherwise it says where those files are and changes nothing.
 - **Saving a Family Nest Recovery Kit never writes over another kit on the USB key.** A kit already there under the same name (another home's, or this home's from an earlier pairing) was replaced without a word, and a family would only have found out in a disaster. It is now kept beside the new one as `nekoserver-recovery-kept-<date>.kit`, the page says so, and a restore still finds it.
 - **The weekly USB copy of the app settings removes only this server's own earlier copies.** It used to delete every other folder in `app-settings` on the USB drive, whatever it was. A folder of yours, or a copy another NekoServer made there with its own backup password, now stays, and the week's report names it.
+- **"Stop backing up to" a Family Nest, and pairing it again, wait for a restore from that nest to finish.** Only a running backup was checked: the restore's progress was deleted while it went on writing files, the page stopped showing it, and backups to the other nests could save the half-restored folder as the newest restore point.
 
 ### Found in the soak test
 - The Updates page now uses the settle days you chose for its "installs from" dates, and shows when NekoServer upgrades by itself are switched off: setup now gives the dashboard both settings.

@@ -156,6 +156,8 @@ changed by pairing with another invite. The backups at the old nest are not dele
 stay there until its owner removes your slot, and your old Recovery Kit opens only them.
 Save the **Recovery Kit** again after the new pairing: it is the only one that opens the
 backups at the new nest.
+Neither is done while a restore from that nest is running: the page says to try again
+once the restore has finished.
 
 ## Share your library
 

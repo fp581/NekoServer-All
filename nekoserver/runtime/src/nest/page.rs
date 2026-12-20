@@ -474,6 +474,7 @@ fn forget(place: &Place) -> Result<Value> {
             "This is the first nest: pair with another invite to change it",
         ));
     }
+    refuse_while_restoring(place)?;
     // A backup waiting to try again holds the lock through its wait, often because this
     // nest is gone for good: it ends at the end of the wait (client.rs try_again).
     let lock = common::lock(&place.client_file("backup.lock"));
@@ -485,6 +486,20 @@ fn forget(place: &Place) -> Result<Value> {
     let _ = std::fs::remove_file(place.pairing_file());
     let _ = std::fs::remove_dir_all(place.client());
     Ok(ok("This server no longer backs up to that nest. Its backups there stay until its owner removes the slot."))
+}
+
+/// Refused while a restore from this nest is at work: it writes its progress and result in
+/// this nest's folder, and the backups to the other nests wait for it only while that mark
+/// is there. Forgotten or paired anew meanwhile, the restore would go on writing files that
+/// nothing shows, and a backup could save the half-restored folder as the newest restore
+/// point.
+fn refuse_while_restoring(place: &Place) -> Result<()> {
+    match client::restore_at_work(place) {
+        true => Err(Error::new(
+            "A restore from this nest is running. Try again once it has finished: the Family Nest page shows when it has",
+        )),
+        false => Ok(()),
+    }
 }
 
 fn pair(place: &Place, request: &Value) -> Result<Value> {
@@ -535,6 +550,7 @@ fn paired_with(place: &Place, text: &str) -> Result<()> {
             "A backup to this nest is at work; pair again when it has finished",
         ));
     }
+    refuse_while_restoring(place)?;
     common::atomic_json(&place.pairing_file(), &invite.to_value())?;
     let mut settings = read(&place.client_file("settings.json"));
     if settings["time"].is_null() {
@@ -1125,6 +1141,47 @@ mod tests {
         forget(&p).unwrap();
         assert!(!p.client().exists());
         drop(held);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A restore from a nest at work: its folder and marks are what the restore writes to,
+    /// so neither "Stop backing up to" that nest nor pairing it with another nest goes on.
+    #[test]
+    fn a_nest_is_neither_forgotten_nor_paired_again_while_a_restore_from_it_runs() {
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-forget-restore-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let first = place(&root);
+        std::fs::create_dir_all(first.client()).unwrap();
+        let p = first.for_nest("n2");
+        std::fs::create_dir_all(p.client()).unwrap();
+        let mark = json!({"state": "running", "started_at": super::super::now() - 600});
+        write(&p.client_file("restore.json"), &mark).unwrap();
+        let held = common::lock(&p.client_file("restore.lock")).unwrap();
+        let refused = forget(&p).unwrap_err().to_string();
+        assert!(
+            refused.contains("A restore from this nest is running"),
+            "{refused}"
+        );
+        assert!(p.client_file("restore.json").exists());
+        let invite = crate::nest::invite::tests::sample().to_text();
+        let refused = paired_with(&p, &invite).unwrap_err().to_string();
+        assert!(
+            refused.contains("A restore from this nest is running"),
+            "{refused}"
+        );
+        assert_eq!(read(&p.client_file("restore.json")), mark);
+        assert!(!p.pairing_file().exists());
+        // Once it has finished, both go on.
+        drop(held);
+        write(
+            &p.client_file("restore.json"),
+            &json!({"state": "completed"}),
+        )
+        .unwrap();
+        paired_with(&p, &invite).unwrap();
+        forget(&p).unwrap();
+        assert!(!p.client().exists());
         std::fs::remove_dir_all(&root).unwrap();
     }
 
