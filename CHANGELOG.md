@@ -44,6 +44,7 @@ Fixes for what an outside review of rc.12 found, and one found in the soak test.
 - **A program NekoServer stops now says why**: that it took longer than its time limit (and how long that was), or that it printed more than NekoServer reads, instead of "Command timeout or oversized output". When the monthly check stops this way, the dashboard says at which step, that the apps were started again unchanged, and that nothing needs doing unless it happens again.
 - **A monthly check that fails before its snapshot is complete no longer leaves it on the media drive for weeks.** Nothing can be restored from such a folder (7.4 GB in the soak test, with the half-written image file Docker left); it is now removed once the apps run again. Only the run's own folder is removed.
 - **A monthly check you start yourself after a failed one no longer runs a second time the next night.** The next night's try that the failure had arranged stayed switched on after the check passed; it is now switched off.
+- **The hourly favourite shows job no longer fails while a backup or the monthly check has Jellyfin stopped.** It now skips quietly then, as the streaming sync does, and looks again the next hour; when Jellyfin is truly not answering, it still fails.
 
 ## v2.0.0-rc.12
 
