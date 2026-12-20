@@ -101,9 +101,9 @@ class SnapshotRestoreTests(unittest.TestCase):
         out = sr.restore(sr.HOST, snap, self.root / 'new')
         self.assertEqual((out / 'source0/link').read_text(), '/etc/xyz')
         self.assertTrue(json.loads((out / 'restore-report.json').read_text())['links_are_inert_text'])
-        with self.assertRaisesRegex(RuntimeError, 'Unmanaged'):
+        with self.assertRaisesRegex(RuntimeError, 'does not back up'):
             sr.relative(sr.HOST, 'appdata/x')
-        with self.assertRaisesRegex(RuntimeError, 'Unmanaged'):
+        with self.assertRaisesRegex(RuntimeError, 'does not back up'):
             sr.relative(sr.APPS, 'source0/x')
 
     def test_a_backslash_in_a_name_is_restored_like_any_other_character(self):
@@ -167,7 +167,7 @@ class SnapshotRestoreTests(unittest.TestCase):
         self.assertFalse(json.loads((again / 'restore-report.json').read_text())['times_restored'])
         manifest['files'][0]['mtime'] = 'yesterday'
         (snap / 'manifest.json').write_text(json.dumps(manifest))
-        with self.assertRaisesRegex(RuntimeError, 'metadata'):
+        with self.assertRaisesRegex(RuntimeError, 'details of a file'):
             sr.verify(sr.HOST, snap)
 
     def test_a_snapshot_that_recorded_set_id_bits_is_restored_without_them(self):
