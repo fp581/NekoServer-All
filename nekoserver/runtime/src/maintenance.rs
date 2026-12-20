@@ -7584,9 +7584,15 @@ pub(crate) mod tests {
                 "Unsupported Compose settings"
             );
         }
-        // NekoServer's own apps' setting passes.
-        assert!(!widens_rights(
-            &json!({"image": "x", "security_opt": ["no-new-privileges:true"]})
+        // NekoServer's own apps' setting passes: written with "=" (Docker warns at every
+        // start about ":"), and with ":" as releases before rc.13 wrote it.
+        for setting in ["no-new-privileges=true", "no-new-privileges:true"] {
+            assert!(!widens_rights(
+                &json!({"image": "x", "security_opt": [setting]})
+            ));
+        }
+        assert!(widens_rights(
+            &json!({"security_opt": ["seccomp=unconfined"]})
         ));
         assert!(!widens_rights(&json!({"image": "x"})));
         // Rights taken away, and the linuxserver images' own given back after that.

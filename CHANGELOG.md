@@ -47,6 +47,7 @@ Fixes for what an outside review of rc.12 found, and one found in the soak test.
 - **A monthly check that fails before its snapshot is complete no longer leaves it on the media drive for weeks.** Nothing can be restored from such a folder (7.4 GB in the soak test, with the half-written image file Docker left); it is now removed once the apps run again. Only the run's own folder is removed.
 - **A monthly check you start yourself after a failed one no longer runs a second time the next night.** The next night's try that the failure had arranged stayed switched on after the check passed; it is now switched off.
 - **The hourly favourite shows job no longer fails while a backup or the monthly check has Jellyfin stopped.** It now skips quietly then, as the streaming sync does, and looks again the next hour; when Jellyfin is truly not answering, it still fails.
+- Docker no longer warns at every start of an app that a security option is written the old way: NekoServer now writes `no-new-privileges=true` (apps set up by earlier releases are still accepted as they are).
 
 ## v2.0.0-rc.12
 

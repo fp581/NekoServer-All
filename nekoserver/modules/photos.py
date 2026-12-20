@@ -233,7 +233,7 @@ def hardening():
     """The text of Immich's security.yaml."""
     lines = ['services:']
     for service in IMMICH_SERVICES:
-        lines += [f'  {service}:', '    security_opt:', '      - no-new-privileges:true']
+        lines += [f'  {service}:', '    security_opt:', '      - no-new-privileges=true']
     return '\n'.join(lines) + '\n'
 
 
