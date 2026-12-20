@@ -3555,7 +3555,7 @@ pub fn validate_external(dest: &Path, uuid: &str) -> Result<()> {
     let fields = found.split_whitespace().collect::<Vec<_>>();
     if fields.len() < 3 || !fields[0].eq_ignore_ascii_case(uuid) {
         return Err(Error::new(
-            "The USB backup drive is not connected, or another drive is in its place",
+            "The USB backup drive is not plugged in, or your server cannot open it, or another drive is in its place",
         ));
     }
     Ok(())
