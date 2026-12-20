@@ -75,7 +75,7 @@ class MemberCardTests(unittest.TestCase):
         self.assertIn('http://nekotest-library:4533', words)
         self.assertIn('Seerr at http://nekotest-library:5055', words)
         self.assertIn('You approve every request', words)
-        self.assertIn('May ask in Seerr for 5 films and 3 seasons a week', words)
+        self.assertIn('Can ask in Seerr for 5 films and 3 seasons a week', words)
         self.assertIn('https://login.tailscale.com/admin/machines', card['links'])
         for example in EXAMPLES:
             self.assertNotIn(example, words)
@@ -110,7 +110,7 @@ class MemberCardTests(unittest.TestCase):
         self.assertIn('2 devices signed in at once', capped['words'])
         self.assertIn('Medium (up to 8 Mbps)', capped['words'])
         self.assertNotIn('not in force', capped['words'])
-        self.assertIn('Medium (up to 8 Mbps) (not in force yet)', uncapped['words'])
+        self.assertIn('Medium (up to 8 Mbps) (not active yet)', uncapped['words'])
 
     def test_switched_off_a_member_can_only_be_removed(self):
         [card] = page(('libraryMember', {'lib': {**LIB, 'apps': [], 'machine': {'state': 'off'}}, 'member': AMY}))
@@ -159,7 +159,7 @@ class AddTests(unittest.TestCase):
     def test_the_login_is_shown_once_with_what_did_not_work(self):
         [words] = page(('libraryAdded', {**self.ADDED, 'notes': ['Requests in Seerr are not set up for them: x']}))
         self.assertIn('Password: 3f9a-0c41-77be-d2e8', words)
-        self.assertIn('not shown again', words)
+        self.assertIn('won’t show it again', words)
         self.assertIn('Requests in Seerr are not set up', words)
 
 
