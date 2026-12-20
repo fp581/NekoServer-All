@@ -115,6 +115,61 @@ class UndoOwnedTests(Owned):
         self.assertFalse((self.d3 / f'nekoserver-new-movies-{ID}').exists())
         self.assert_films_still_on_media()
 
+    def fails_at_the_commit(self, make):
+        """Job.commit failing (the settings cannot be written) after `make()` wrote at the new place."""
+
+        def made_then_failed(job, *args, **kwargs):
+            make()
+            raise OSError('Read-only file system')
+
+        return mock.patch.object(storage_jobs.Job, 'commit', made_then_failed)
+
+    def test_a_file_written_inside_a_folder_already_put_in_place_stays_there_with_it(self):
+        # Something else than the stopped apps (a Samba client, a sync tool) writes in the show's
+        # folder between the switch and a failed commit.
+        self.files(self.root / 'media', **{'library/tv/Show/s01.mkv': 'ours'})
+        self.write_settings()
+        with self.fails_at_the_commit(self.theirs('library/tv/Show/theirs.srt')):
+            self.assertEqual(self.run_job('move', kind='movies', to='d3'), 1)
+        self.assertEqual((self.d3 / 'library/tv/Show/theirs.srt').read_text(), 'theirs')
+        self.assertFalse((self.d3 / 'library/tv/show.mkv').exists(), 'the rest went back out of the way')
+        message = last_result(self.root)['message']
+        self.assertIn(str(self.d3 / 'library/tv/Show'), message)
+        self.assertNotIn('Nothing was changed', message, 'the show\'s own file is left with theirs')
+        self.assertFalse((self.d3 / f'nekoserver-new-movies-{ID}').exists())
+        self.assert_films_still_on_media()
+
+    def test_a_file_the_move_put_in_place_and_the_owner_replaced_is_not_taken_back(self):
+        self.write_settings()
+        with self.fails_at_the_commit(self.theirs('library/tv/show.mkv', 'their own version')):
+            self.assertEqual(self.run_job('move', kind='movies', to='d3'), 1)
+        self.assertEqual((self.d3 / 'library/tv/show.mkv').read_text(), 'their own version')
+        self.assertIn(str(self.d3 / 'library/tv/show.mkv'), last_result(self.root)['message'])
+        self.assert_films_still_on_media()
+
+    def test_a_new_copy_that_holds_more_than_the_move_put_there_is_kept_and_named(self):
+        # Written inside the new copy's folder while it was being put back: not provably the job's.
+        self.write_settings()
+        take_back = storage_jobs.take_back
+
+        def then_written(target, copy_, names, skip):
+            left = take_back(target, copy_, names, skip)
+            if copy_.name == 'tv':
+                self.files(copy_, **{'theirs.nfo': 'theirs'})
+            return left
+
+        with (
+            mock.patch.object(storage_jobs.Job, 'commit', side_effect=OSError('Read-only file system')),
+            mock.patch.object(storage_jobs, 'take_back', then_written),
+        ):
+            self.assertEqual(self.run_job('move', kind='movies', to='d3'), 1)
+        staging = self.d3 / f'nekoserver-new-movies-{ID}'
+        self.assertEqual((staging / 'library/tv/theirs.nfo').read_text(), 'theirs')
+        message = last_result(self.root)['message']
+        self.assertIn(str(staging), message)
+        self.assertNotIn('Nothing was changed', message)
+        self.assert_films_still_on_media()
+
     def test_after_a_power_cut_in_the_switch_the_resume_leaves_what_someone_else_made(self):
         (self.d3 / 'library/downloads').mkdir(parents=True)
         for path in self.settings:
@@ -180,7 +235,9 @@ class UndoOwnedTests(Owned):
         move_folder = storage_jobs.move_folder
 
         def moving(source, target, skip=()):
-            seen.append((saved_journal(self.root)['undo'].get('placed'), Path(target).name))
+            record = storage_jobs.read_state(f'placed-{ID}.json', self.root / 'state')
+            placed = [None if names is None else sorted(names) for names in record['placed']]
+            seen.append((saved_journal(self.root)['undo'].get('placed') and placed, Path(target).name))
             return move_folder(source, target, skip)
 
         with mock.patch.object(storage_jobs, 'move_folder', moving):
@@ -191,6 +248,7 @@ class UndoOwnedTests(Owned):
         self.assertEqual([name for _, name in seen[:2]], ['tv', 'downloads'])  # then the old ones retired
         self.assertEqual((self.d3 / 'library/tv/show.mkv').read_text(), 'show')
         self.assertEqual((self.root / 'media/library/downloads/music/s.flac').read_text(), 'song')
+        self.assertFalse((self.root / f'state/placed-{ID}.json').exists(), 'the record goes with the journal')
 
     def test_a_move_back_refused_for_a_file_made_meanwhile_keeps_it_and_its_old_copy(self):
         for path in self.settings:

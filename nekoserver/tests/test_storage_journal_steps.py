@@ -326,7 +326,16 @@ class CutMoveTests(Marked):
         # library/movies never was.
         self.files(self.root / 'drives/d3/library', **{'tv/s01.mkv': 'tv', 'downloads/a.part': 'dl'})
         self.files(self.root / 'media/library', **{'tv/s01.mkv': 'tv', 'downloads/a.part': 'dl'})
-        staging = self.cut('switch', placed=[None, ['s01.mkv'], ['a.part']])
+        d3 = self.root / 'drives/d3/library'
+        placed = [
+            None,
+            *(
+                {name: storage_jobs.entry_print(d3 / rel / name)}
+                for rel, name in [('tv', 's01.mkv'), ('downloads', 'a.part')]
+            ),
+        ]
+        storage_jobs.write_state(f'placed-{ID}.json', {'id': ID, 'placed': placed}, self.root / 'state')
+        staging = self.cut('switch', placed=True)
         self.assertEqual(self.resume(), 0)
         self.assertFalse((self.root / 'drives/d3/library/tv').exists())
         self.assertFalse((self.root / 'drives/d3/library/downloads').exists())

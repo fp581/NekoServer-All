@@ -275,8 +275,10 @@ class PowerCutTests(Jobs):
 
     def test_a_cut_during_the_switch_puts_the_new_copy_out_of_the_way_again(self):
         self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})
-        self.cut('switch', False, placed=[['x.jpg']])
+        self.cut('switch', False, placed=True)
         self.files(self.root / 'media/photos/immich-library', **{'x.jpg': 'one'})
+        print_ = storage_jobs.entry_print(self.root / 'media/photos/immich-library/x.jpg')
+        storage_jobs.write_state(f'placed-{ID}.json', {'id': ID, 'placed': [{'x.jpg': print_}]}, self.root / 'state')
         self.assertEqual(self.resume(), 0)
         self.assertFalse((self.root / 'media/photos/immich-library').exists())
         self.assertEqual(last_result(self.root)['state'], 'undone')
