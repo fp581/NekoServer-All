@@ -1992,10 +1992,52 @@ function renderApps() {
 }
 
 /* ---------- attention ---------- */
+/* The page and card an alert is about, where its buttons are: [route, card id, words]. */
+function issuePlace(id) {
+  const [kind, what, which = ''] = id.split(':');
+  if (id === 'backups:old-kept') {
+    return ['backups', 'old-backups', 'Open the Backups page'];
+  }
+  if (kind !== 'nest') {
+    return null;
+  }
+  const cards = {
+    kit: 'nest-kit-' + which,
+    backup: 'nest-backups-' + which,
+    dated: 'nest-restore-' + which,
+    check: 'nest-slot-' + which,
+    future: 'nest-slot-' + which,
+    late: 'nest-slot-' + which
+  };
+  return ['nest', cards[what] ?? '', 'Open the Family Nest page'];
+}
+/* A card to bring into view once its page is drawn (an alert's Open button). */
+let scrollTarget = '';
+function showPlace([route, card]) {
+  scrollTarget = card;
+  location.hash = '#' + route;
+  scrollToTarget();
+}
+function scrollToTarget() {
+  const card = scrollTarget && $(scrollTarget);
+  if (card?.scrollIntoView) {
+    scrollTarget = '';
+    card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
 function issueRow(issue) {
   const row = el('article', 'issue ' + issue.level),
     body = el('div', 'issue-body'),
     actions = el('div', 'issue-actions');
+  const place = issuePlace(text(issue.id));
+  if (place) {
+    actions.append(
+      keyed(
+        button(place[2], () => showPlace(place)),
+        'open-' + issue.id
+      )
+    );
+  }
   actions.append(
     keyed(
       button('What should I do?', () => showGuide(issue.guide, issue.unit)),
@@ -3560,7 +3602,18 @@ function nestStatusLines(status) {
     for (const item of words(unreadable.items)) {
       items.append(el('li', '', item));
     }
-    lines.push(el('p', 'reason', plural(unreadable.count, 'file or folder', 'files or folders') + ' skipped:'), items);
+    const lost = status.error_kind === 'unreadable';
+    lines.push(
+      el(
+        'p',
+        'reason',
+        plural(unreadable.count, 'file or folder', 'files or folders') +
+          (lost
+            ? ' could not be read, so this backup does not count. Check that their drive is connected and that this server may read them:'
+            : ' skipped:')
+      ),
+      items
+    );
   }
   const missing = words(status.missing_folders);
   if (missing.length) {
@@ -3568,16 +3621,105 @@ function nestStatusLines(status) {
   }
   return lines;
 }
+/* A slot's use. This home measures only what it sent (`at_least`: nearly full from 90%);
+ * the nest measures the slot itself (from 95%). `full`: the last backup did not fit, so
+ * "Full" is said, never a percentage alone. */
 function nestUsage(usage, words) {
   const u = object(usage);
-  if (!numeric(u.percent)) {
-    return [];
+  const nodes = [];
+  if (u.full === true) {
+    nodes.push(
+      el(
+        'p',
+        'reason',
+        'Full: the last backup did not fit in the slot. Ask for a bigger slot, or back up fewer folders.'
+      )
+    );
   }
-  const nodes = [meter(u.percent, u.nearly_full ? 'warning' : ''), el('p', '', words)];
-  if (u.nearly_full) {
-    nodes.push(el('p', 'reason', 'Nearly full (95% or more). Ask for a bigger slot, or back up fewer folders.'));
+  if (!numeric(u.percent)) {
+    return nodes;
+  }
+  nodes.unshift(meter(u.percent, u.nearly_full || u.full ? 'warning' : ''), el('p', '', words));
+  if (u.nearly_full && u.full !== true) {
+    nodes.push(
+      el(
+        'p',
+        'reason',
+        'Nearly full (' + (u.at_least ? '90' : '95') + '% or more). Ask for a bigger slot, or back up fewer folders.'
+      )
+    );
   }
   return nodes;
+}
+/* "1,234 files, 3.2 GB": what a restore point holds, when restic noted it. */
+function pointSize(p) {
+  return joined([numeric(p.files) ? plural(p.files, 'file') : '', numeric(p.bytes) ? bytes(p.bytes) : '']);
+}
+/* A nest card's id on the page, for an alert's "Open" to bring it into view. */
+function nestCardId(what, c) {
+  return 'nest-' + what + '-' + (text(c.id) || 'first');
+}
+/* The nest holds restore points from before this server was paired with it, and backups
+ * to it wait (nest/client.rs pairing "held"): restore them, or start new backups. */
+function nestHeldBox(c) {
+  const pairing = object(c.pairing);
+  if (pairing.old_points !== 'held') {
+    return [];
+  }
+  const found = object(pairing.found);
+  const who = text(object(c.nest).from, 'This nest');
+  const box = el('div', 'callout');
+  box.append(
+    el('strong', '', 'This nest holds backups from before'),
+    el(
+      'p',
+      '',
+      sentenceStart(who) +
+        ' keeps ' +
+        (numeric(found.count) ? plural(found.count, 'restore point') : 'restore points') +
+        ' of this home from before this server was connected to it' +
+        (text(found.newest) ? ' (the newest from ' + new Date(found.newest).toLocaleString() + ')' : '') +
+        '. Backups to it wait, because new backups would push those older restore points out at the nest’s tidy-up.'
+    ),
+    el('p', '', 'Restore what you need from them first. If you do not need them, press Start new backups.')
+  );
+  const row = el('div', 'dialog-actions');
+  row.append(
+    button('Restore', () => nestRestoreFrom(c, found), 'button small'),
+    keyed(
+      button('Start new backups', () => nestStartNewDialog(c), 'button small secondary'),
+      'nest-start-new'
+    )
+  );
+  box.append(row);
+  return [box];
+}
+/* "Restore" on a nest that holds older backups: its Restore card, on the newest of them. */
+function nestRestoreFrom(c, found) {
+  const nest = text(c.id);
+  if (text(found.id)) {
+    NEST.restorePick[nest] = { id: text(found.id), time: text(found.newest) };
+  }
+  if (!list(object(c.snapshots).snapshots).length) {
+    void askFor(c, 'nest-snapshots');
+  }
+  renderNest();
+  $(nestCardId('restore', c))?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+}
+function nestStartNewDialog(c) {
+  const who = text(object(c.nest).from, 'the nest');
+  tickDialog(
+    'FAMILY NEST',
+    'Start new backups to ' + who + '?',
+    [
+      'New backups of this home then go to ' + who + ' again.',
+      'The restore points from before this server was connected stay at the nest for now, but its tidy-up removes them over the coming weeks and months, as it does with old backups. Once removed, they cannot be brought back.',
+      'Restore first anything you need from them.'
+    ],
+    'I understand that the restore points from before then age out and cannot be brought back.',
+    'Start new backups',
+    () => void askFor(c, 'nest-start-new-backups', { confirm: true })
+  );
 }
 // A slot's size in GB, which the server sends as a number: text() takes only words, and
 // would show "? GB" here.
@@ -3592,17 +3734,45 @@ function nestBackupCard(c) {
     nest = object(c.nest);
   const [level, words] = NEST_STATES[status.state] || NEST_STATES.idle;
   const card = el('article', 'card');
-  card.append(cardHeading('Backups to ' + text(nest.from, 'the family nest'), badge(level, words)));
+  const held = object(c.pairing).old_points === 'held';
+  card.id = nestCardId('backups', c);
+  card.append(
+    cardHeading(
+      'Backups to ' + text(nest.from, 'the family nest'),
+      held ? badge('warning', 'Waiting for you') : badge(level, words)
+    )
+  );
+  card.append(...nestHeldBox(c));
   card.append(el('p', '', text(status.message, 'No backup has run yet.')));
   card.append(...nestStatusLines(status));
   card.append(el('p', '', 'Last successful backup: ' + when(object(status.last_success).at)));
+  const saved = object(status.always_saved);
+  if (numeric(saved.at) && saved.at > (object(status.last_success).at || 0)) {
+    card.append(
+      el(
+        'p',
+        'reason',
+        'The slot was too full for everything: the backup of ' +
+          when(saved.at) +
+          ' saved only what the apps need to come back (see Always included below).'
+      )
+    );
+  }
   const used = object(status.usage);
-  card.append(...nestUsage(used, bytes(used.bytes) + ' of ' + slotSize(nest.quota_gb ?? used.quota_gb) + ' GB used'));
+  const usedWords =
+    (used.at_least ? 'At least ' : '') +
+    bytes(used.bytes) +
+    ' of ' +
+    slotSize(nest.quota_gb ?? used.quota_gb) +
+    ' GB used';
+  card.append(
+    ...nestUsage(used, usedWords + (used.at_least && numeric(used.percent) ? ' (at least ' + used.percent + '%)' : ''))
+  );
   const run = keyed(
     button('Back up now', () => void askFor(c, 'nest-backup'), 'button small'),
     'nest-backup'
   );
-  run.disabled = ['scanning', 'uploading'].includes(status.state);
+  run.disabled = held || ['scanning', 'uploading'].includes(status.state);
   const test = keyed(
     button('Test the connection', () => void askFor(c, 'nest-check'), 'button small secondary'),
     'nest-check'
@@ -3610,6 +3780,9 @@ function nestBackupCard(c) {
   const row = el('div', 'dialog-actions');
   row.append(run, test);
   card.append(row);
+  if (held) {
+    card.append(hint('Back up now waits too: restore from the older backups, or press Start new backups above.'));
+  }
   const check = object(c.check);
   if (check.running) {
     card.append(el('p', '', 'Testing the connection…'));
@@ -3703,6 +3876,7 @@ function nestSettingsCard(c) {
       limit,
       '0 is no limit. Home uploads are often 20 to 50 Mbps: 10 leaves room for the rest of the house.'
     ),
+    ...nestAlwaysIncluded(object(c.status).always_included),
     field('Size of your slot at the nest (GB)', size, 'Change it only when the nest’s owner made your slot bigger.'),
     button(
       'Save',
@@ -3720,6 +3894,25 @@ function nestSettingsCard(c) {
     )
   );
   return card;
+}
+/* What every backup to a nest carries besides the folders chosen (nest/client.rs ALWAYS),
+ * as the last backup measured it. */
+function nestAlwaysIncluded(always) {
+  const rows = list(always).filter(a => text(a.path));
+  if (!rows.length) {
+    return [];
+  }
+  const items = el('ul', 'plain-list');
+  for (const a of rows) {
+    items.append(el('li', '', joined([text(a.what, a.path), text(a.path), numeric(a.bytes) ? bytes(a.bytes) : ''])));
+  }
+  return [
+    el('p', '', 'Always included'),
+    items,
+    hint(
+      'What the apps need to come back is in every backup, even with no folder chosen, so a new server can bring them back. It counts toward your slot.'
+    )
+  ];
 }
 /* A new folder for the restored files. The last restore's folder is not empty any more,
    so when it had this name the next number is offered. */
@@ -3747,6 +3940,7 @@ function nestRestoreCard(c) {
     ],
     ['neutral', 'Restore']
   );
+  card.id = nestCardId('restore', c);
   card.append(cardHeading('Restore files', badge(level, heading)));
   if (restore.message) {
     card.append(el('p', restore.state === 'failed' ? 'reason' : '', restore.message));
@@ -3780,7 +3974,21 @@ function nestRestoreCard(c) {
     pick.append(none);
   }
   for (const p of points) {
-    const option = el('option', '', new Date(p.time).toLocaleString() + ' · ' + words(p.paths).join(', '));
+    // Its size, whether it was made since this server was paired with the nest (a rebuilt
+    // server's new points from the old one's), and a date ahead of the clock, which is
+    // listed last and never taken for the newest.
+    const option = el(
+      'option',
+      '',
+      joined([
+        new Date(p.time).toLocaleString(),
+        words(p.paths).join(', '),
+        pointSize(p),
+        p.since_pairing === false ? 'from before this server was connected' : '',
+        p.since_pairing === true ? 'since this server was connected' : '',
+        p.future === true ? 'dated in the future: check the clock' : ''
+      ])
+    );
     option.value = p.id;
     pick.append(option);
   }
@@ -4031,15 +4239,40 @@ function nestBrowseBox(c, chosen, target) {
   );
   return box;
 }
+/* Where the kit is kept (kit.json): [badge level, badge words, the sentence]. */
+const KIT_KEPT = {
+  paper: ['Kept on paper', 'You said you keep it on paper'],
+  password_manager: ['Kept in a password manager', 'You said you keep it in a password manager'],
+  used_to_restore: ['Kept', 'This server was restored with it, so you have it']
+};
+function nestKitState(kit) {
+  if (numeric(kit.saved_at)) {
+    return ['pass', 'Saved on a USB key', 'Saved on a USB key ' + when(kit.saved_at) + '.'];
+  }
+  if (numeric(kit.kept_elsewhere_at)) {
+    const [label, words] = KIT_KEPT[kit.how] || ['Kept', 'You said you keep it'];
+    return ['pass', label, words + ' (' + when(kit.kept_elsewhere_at) + '). Keep it away from this server.'];
+  }
+  const keep =
+    ' Save it on a USB key below, or keep it on paper or in a password manager and press the button that says so: until then Needs attention reminds you.';
+  if (numeric(kit.outdated_at)) {
+    return [
+      'warning',
+      'Outdated',
+      'Outdated: the kit you kept (' +
+        when(kit.outdated_at) +
+        ') is from before you paired again, and opens only the old slot. Save a new one.' +
+        keep
+    ];
+  }
+  return ['warning', 'Keep a copy', 'No kit is kept yet.' + keep];
+}
 function nestKitCard(c) {
   const card = el('article', 'card');
   const saved = object(c.kit);
-  card.append(
-    cardHeading(
-      'Recovery Kit',
-      badge(saved.saved_at ? 'pass' : 'warning', saved.saved_at ? 'Saved on a USB key' : 'Keep a copy')
-    )
-  );
+  card.id = nestCardId('kit', c);
+  const [level, label, said] = nestKitState(saved);
+  card.append(cardHeading('Recovery Kit', badge(level, label)));
   card.append(
     el(
       'p',
@@ -4048,9 +4281,25 @@ function nestKitCard(c) {
         'in a password manager, on paper, or encrypted on a USB key.'
     )
   );
-  if (saved.saved_at) {
-    card.append(el('p', '', 'Saved on a USB key ' + when(saved.saved_at) + '.'));
-  }
+  card.append(el('p', level === 'pass' ? '' : 'reason', said));
+  // The only way to answer Needs attention's "No Recovery Kit is saved" for a kit kept off
+  // a USB key (nest/page.rs kit_kept).
+  const kept = el('div', 'dialog-actions');
+  kept.append(
+    keyed(
+      button('I keep it on paper', () => void askFor(c, 'nest-kit-kept', { how: 'paper' }), 'button small secondary'),
+      'nest-kit-paper'
+    ),
+    keyed(
+      button(
+        'I keep it in a password manager',
+        () => void askFor(c, 'nest-kit-kept', { how: 'password_manager' }),
+        'button small secondary'
+      ),
+      'nest-kit-manager'
+    )
+  );
+  card.append(kept);
   if (NEST.kit?.nest === text(c.id)) {
     card.append(
       ...copyBox(NEST.kit.text),
@@ -4260,6 +4509,7 @@ function nestSlotCard(h, slot) {
   const usage = object(slot.usage);
   const away = usage.mounted === false;
   const card = el('article', 'card');
+  card.id = 'nest-slot-' + text(slot.id);
   card.append(
     cardHeading(
       text(slot.name, slot.id),
@@ -5192,6 +5442,7 @@ function renderNest() {
     void lookAtLibrary();
   }
   put('nest-page', nodes);
+  requestAnimationFrame(scrollToTarget);
 }
 
 /* ---------- hardware ---------- */
@@ -11623,6 +11874,7 @@ function render() {
     renderCats();
   });
   notify();
+  requestAnimationFrame(scrollToTarget);
 }
 
 /* ---------- polling ---------- */

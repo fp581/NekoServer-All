@@ -98,7 +98,9 @@ const CALLS = new Set([
   // Family Nest: the folder a file brought back goes into.
   'withoutTrailingSlashes',
   // The Updates page's System tab: which system updates NekoServer installs by itself.
-  'systemUpdatesNote'
+  'systemUpdatesNote',
+  // The page and card an alert is about (its Open button).
+  'issuePlace'
 ]);
 /* Calls answered from another function's result, with more of it; the ask* and media*
    ones run a piece of the page on a page that keeps what is put on it (ASK_PAGE below). */
@@ -152,7 +154,8 @@ const DETAILED = new Set([
   'drivesFlow',
   'appsTabWords',
   // The rc.13 controls: old backups, a nest's held backups and its kit, the nest's slots.
-  'backupsFlow'
+  'backupsFlow',
+  'nestFlow'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -222,7 +225,11 @@ const ASK_PAGE = [
   'load',
   'appsTab',
   'renderBackups',
-  'OLD_BACKUPS'
+  'OLD_BACKUPS',
+  'nestBackupCard',
+  'nestKitCard',
+  'nestSettingsCard',
+  'nestHostCard'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -438,6 +445,7 @@ function keptPage() {
       children: [],
       clicked: null,
       dataset: {}, // keyed() names a control here
+      style: {}, // a meter's width
       prepend(given) {
         given.parentElement = node;
         node.children.unshift(given);
@@ -1415,6 +1423,7 @@ function buttonsIn(node) {
    ['submit']             the window's form sent (not waited for: the answer may be held)
    ['status', status]     a new reading of /api/status, and the page drawn again
    ['release']            the answers held so far given
+   ['redraw', value]      the page drawn again from `value` (`draw(value)`)
    With `held`, the answers to these routes wait for a 'release'. Returns what was sent to
    them, the page's and the window's words and buttons, the window's title, the last message. */
 async function flow({ draw, id, status, steps, reply, routes, held = false }) {
@@ -1459,6 +1468,8 @@ async function flow({ draw, id, status, steps, reply, routes, held = false }) {
       reading = value;
       app.state.status = app.validStatus(value);
       draw();
+    } else if (what === 'redraw') {
+      draw(value);
     } else if (what === 'release') {
       const now = releases;
       releases = [];
@@ -1482,6 +1493,29 @@ async function flow({ draw, id, status, steps, reply, routes, held = false }) {
     said: byId('toast').textContent
   };
 }
+/* One card of a nest (`card`: nestBackupCard, nestKitCard, nestSettingsCard, nestRestoreCard,
+   nestSlotCard or nestHostCard) drawn for `c` (for a slot card, [host, slot]), then `steps`
+   (flow above); ['redraw', c] draws it again for another state, as the page's look does. */
+SPECIAL.nestFlow = ({ card, c, steps = [], reply = { ok: true, message: 'Done.' }, held = false, routes }) => {
+  Object.assign(app.NEST, { restorePick: {}, restoreDraft: {}, said: {}, answer: null, kit: null, keys: null });
+  app.NEST.asking.clear();
+  app.state.route = 'home'; // the page's own look after a change draws nothing here
+  let drawn = c;
+  const draw = (next = drawn) => {
+    drawn = next;
+    const node = Array.isArray(next) ? app[card](...next) : app[card](next);
+    document.getElementById('nest-card').replaceChildren(node);
+  };
+  return flow({
+    draw,
+    id: 'nest-card',
+    status: { format: 'neko-dashboard-v1', generated_at: Date.now() / 1000 },
+    steps,
+    reply,
+    held,
+    routes: routes.map(r => '/api/control/' + r)
+  }).then(said => ({ ...said, picked: app.NEST.restorePick }));
+};
 /* The Backups page (its old backups) from `status`, then `steps` (flow above). */
 SPECIAL.backupsFlow = ({ status, steps = [], reply = { ok: true, message: 'They may go.' }, held = false }) => {
   Object.assign(app.OLD_BACKUPS, { sent: '', at: 0 });
