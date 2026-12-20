@@ -1,6 +1,6 @@
 # The AI assistant: Ask Neko (optional)
 
-A private helper inside the dashboard. On its **Ask Neko** page you can ask what a reading means, why a backup failed or what to do about something under **Needs attention**. It explains in plain words, reads the logs of the problem (with passwords and keys taken out first), and can suggest a fix from a short list that runs only when you press **Approve**. The language model runs on the server itself (Ollama): nothing you ask leaves your home.
+A private helper inside the dashboard. On its **Ask Neko** page you can ask what a reading means, why a backup failed or what to do about something under **Needs attention**. It explains in plain words, reads the logs of the problem (with passwords and keys taken out first), and can suggest a fix from a short list that runs only when you press **Run this fix**. The language model runs on the server itself (Ollama): nothing you ask leaves your home.
 
 It is **optional and off unless you choose it**. Setup asks once, and the setup window has a switch for it before setup starts. Everything else in NekoServer works the same without it.
 
@@ -84,7 +84,7 @@ Neko can name one fix from this list, and nothing else:
 | Update an app now | A version that is waiting: a snapshot first, the update, a check, undone if it fails |
 | Run a backup now | The media apps' snapshot, this PC's settings, the Immich database copy or the USB copy, as its timer would |
 
-The server checks every suggestion against this list and against what is installed here. The page then shows exactly what will happen, with a warning where there is one (the media apps' snapshot pauses the apps for a few minutes), and it runs only when you press **Approve** (with the PIN). A backup is refused while setup, an upgrade, another backup or an unfinished job is running. Anything outside the list is refused and noted in the control service's log (`journalctl -u nekoserver-control`). Neko never runs a command of its own.
+The server checks every suggestion against this list and against what is installed here. The page then shows exactly what will happen, with a warning where there is one (the media apps' snapshot pauses the apps for a few minutes), and it runs only when you press **Run this fix** (with the PIN). A backup is refused while setup, an upgrade, another backup or an unfinished job is running. Anything outside the list is refused and noted in the control service's log (`journalctl -u nekoserver-control`). Neko never runs a command of its own.
 
 ### When it looks like a bug in NekoServer
 

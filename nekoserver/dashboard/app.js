@@ -274,42 +274,54 @@ const CONTROL_ROUTES = new Set([
 /* Short, stable error codes. E10-E42 come from the server; E01, E02 and E12 are
  * noticed by this page. DASHBOARD.md lists the same table. */
 const ERRORS = {
-  E01: ['Can’t reach the server', 'Check that the server is on. Away from home, turn on Tailscale on this device.'],
-  E02: ['The server is slow to answer', 'It may be busy (a backup or update). The page keeps trying by itself.'],
-  E10: ['Readings not ready yet', 'The server takes its first readings within a minute of starting.'],
-  E11: ['Readings could not be read', 'Usually fixes itself within a minute. If not, run setup again.'],
-  E12: ['Readings are out of date', 'The reading service stopped. Help shows the command to check it.'],
-  E20: ['Live readings unavailable', 'Hardware readings come back by themselves. If not, restart the dashboard.'],
+  E01: ['Can’t reach your server', 'Check that your server is on. Away from home, turn on Tailscale on this device.'],
+  E02: [
+    'Your server is slow to answer',
+    'It may be busy with a backup or an update. This page keeps trying by itself.'
+  ],
+  E10: ['No readings yet', 'Your server takes its first readings within a minute of starting.'],
+  E11: ['Can’t read the latest readings', 'This usually fixes itself within a minute. If not, run setup again.'],
+  E12: [
+    'The readings are out of date',
+    'The service that takes readings has stopped. Help shows the command to check it.'
+  ],
+  E20: [
+    'No live readings right now',
+    'Hardware readings come back by themselves. If they don’t, restart the dashboard.'
+  ],
   E21: [
     'The control service is not running',
-    'It runs the PIN, fans and lights, and every app change and Ask Neko. Help shows the command to check it.'
+    'It handles the PIN, fans and lights, every app change and Ask Neko. Help shows how to check it.'
   ],
   E40: ['Page not found', 'Use the menu to go back.'],
-  E41: ['Open the dashboard from its own address', 'Use the address setup gave you (this computer or Tailscale).'],
-  E42: ['Request not supported', 'Reload the page.'],
+  E41: [
+    'Open the dashboard from its own address',
+    'Use the address setup gave you, on this computer or through Tailscale.'
+  ],
+  E42: ['This request is not supported', 'Reload the page.'],
   E43: [
     'Enter your PIN to change this',
-    'Fans and lights elsewhere; apps, updates, Ask Neko, media, drives, cards, old backups, Family Nest everywhere.'
+    'Fans, lights on other devices. Apps, updates, Ask Neko, media, drives, cards, old backups, Family Nest on all.'
   ],
   E44: [
     'Wrong PIN',
-    'Check the PIN and try again. Forgot it? DASHBOARD.md, “Your PIN”, says how to find it or choose a new one.'
+    'Check your PIN and try again. Forgot it? DASHBOARD.md, “Your PIN”, says how to find it or pick a new one.'
   ],
   E45: [
-    'Too many tries; wait a while',
-    'Five wrong PINs lock out this device for 5 minutes, then twice as long each time. Other devices count apart.'
+    'Too many wrong PINs',
+    'After five wrong PINs this device waits 5 minutes, then twice as long each time. Each device counts alone.'
   ],
   E46: [
-    'The change could not be saved',
-    'Nothing was changed. The server’s system drive may be full or failing: Help → “Fans don’t change”.'
+    'Your change could not be saved',
+    'Nothing changed. Your server’s system drive may be full or failing. See Help, “Fans don’t change”.'
   ],
   E47: [
-    'Not now: something else is using it',
+    'Not now, your server is busy',
     'A backup, the monthly update or another restart is running. Try again when it has finished.'
   ],
   E48: [
-    'Protected: can’t be stopped from here',
-    'Databases, backups and the system are never stopped here: whole apps restart, desktop apps close.'
+    'This can’t be stopped from here',
+    'Databases, backups and the system never stop from here. Restart the whole app, or close a desktop app.'
   ]
 };
 class CodedError extends Error {
@@ -786,11 +798,11 @@ function alertIssues(s, add) {
     const byJob = id.startsWith('app:') && (allPaused || paused.has(id.slice(4)));
     add(
       id || 'alert-' + s.alerts.indexOf(alert),
-      text(alert.title, 'Server needs attention'),
+      text(alert.title, 'Your server needs attention'),
       byJob
-        ? 'A backup, an update, an add or a drive or media folder change is running, so this may be expected: ' +
-            'it stops the apps for a while, and they start again by themselves when it ends.'
-        : text(alert.detail, 'Open the guide to review it.'),
+        ? 'A backup, an update, an app being added, or a drive or media folder change is running. ' +
+            'It stops your apps for a while, so this may be expected. They start again by themselves when it ends.'
+        : text(alert.detail, 'Open the guide to see what to do.'),
       guideFor(id),
       severity(alert.level === 'critical'),
       unit
@@ -814,7 +826,7 @@ function appIssues(s, add) {
       add(
         'app:' + app.id,
         appSpec(app.id, app).name + ' · ' + (LABELS[st] || 'Status unknown'),
-        'Check the app. Running is not the same as working: try opening it.',
+        'Try opening the app. An app can be running and still not work.',
         'apps',
         severity(['unhealthy', 'exited', 'dead'].includes(st))
       );
@@ -827,7 +839,7 @@ function appIssues(s, add) {
       'setup-unfinished',
       'Setup isn’t finished yet',
       (notSetUp.length === 1 ? names + ' is' : names + ' are') +
-        ' not set up yet. Run setup again on the server: it carries on where it stopped.',
+        ' not set up yet. Run setup again on your server. It carries on where it stopped.',
       'setup'
     );
   }
@@ -850,7 +862,7 @@ function arrayShown(a) {
 function arrayLostIssues(a, shown, reason, add) {
   add(
     'array-lost:' + a.id,
-    shown + (a.status === 'rebuilding' ? ' has one copy fewer' : ' has lost a drive'),
+    shown + (a.status === 'rebuilding' ? ' has one copy fewer than usual' : ' has lost a drive'),
     reason,
     'storage',
     'critical'
@@ -859,7 +871,7 @@ function arrayLostIssues(a, shown, reason, add) {
     add(
       'array-rebuild:' + a.id,
       shown + ' is rebuilding' + (numeric(a.progress) ? ' (' + a.progress + ' % done)' : ''),
-      'Keep the computer on and every drive connected until it finishes.',
+      'Keep your server on and every drive connected until it finishes.',
       'storage'
     );
   }
@@ -873,7 +885,7 @@ function arrayIssues(s, add) {
     } else if (a.status === 'failing' || a.status === 'warning') {
       add(
         'array-errors:' + a.id,
-        shown + (a.status === 'failing' ? ': a drive is failing' : ' needs a look'),
+        shown + (a.status === 'failing' ? ' has a failing drive' : ' needs a look'),
         reason,
         'storage',
         severity(a.status === 'failing')
@@ -889,16 +901,16 @@ function driveIssues(s, add) {
     if (disk.status !== 'mounted') {
       add(
         'mount:' + disk.id,
-        name + ' is not available',
-        'Check the drive is connected. Never format a drive to make this go away.',
+        name + ' is not connected',
+        'Check that the drive is plugged in and switched on. Never format a drive to make this message go away.',
         'storage',
         'critical'
       );
     } else if (disk.read_only === true) {
       add(
         'mount:' + disk.id,
-        name + ' turned read-only',
-        'Linux stopped writing to it after errors; the apps that write there are stopped. Check it with  sudo bash install.sh --recover  ("Check or repair a drive", then "Check a drive that stopped taking new files").',
+        name + ' stopped taking new files',
+        'Linux stopped writing to it after errors. The apps that save files there are stopped. To check the drive, run  sudo bash install.sh --recover  and choose "Check or repair a drive", then "Check a drive that stopped taking new files".',
         'storage',
         'critical'
       );
@@ -906,7 +918,7 @@ function driveIssues(s, add) {
       add(
         'mount:' + disk.id,
         name + ' is waiting for the network storage box',
-        'The NAS does not answer. Check that it is on and on the network.',
+        'Your NAS does not answer. Check that it is switched on and connected to your network.',
         'storage',
         'warning'
       );
@@ -921,8 +933,8 @@ function driveIssues(s, add) {
     if (['fail', 'warning'].includes(smart.status)) {
       add(
         'smart:' + disk.id,
-        name + ' health needs a look',
-        text(smart.reason, 'Review the drive health report.'),
+        'The health check found a problem with ' + name,
+        text(smart.reason, 'Open the drive health report to see what it found.'),
         'health',
         severity(smart.status === 'fail')
       );
@@ -959,7 +971,7 @@ function backupIssues(s, add) {
       add(
         'job:' + job.id,
         name + ' · ' + jobLabel(job),
-        text(job.reason, 'Review the last backup attempt.'),
+        text(job.reason, 'Open the guide to see what happened in the last backup.'),
         guideFor('job:' + job.id),
         severity(job.status === 'fail' && job.usb_away !== true),
         unit
@@ -969,7 +981,7 @@ function backupIssues(s, add) {
       add(
         'timer:' + job.id,
         name + ' schedule is off',
-        'Its schedule is missing or stopped, so no new copies are made.' +
+        'Its schedule is missing or stopped, so no new backups are made.' +
           (job.status === 'stale' && text(job.reason) ? ' ' + text(job.reason) : ''),
         'backup',
         'warning',
@@ -1023,7 +1035,8 @@ function otherIssues(s, add) {
     add(
       'integrity:' + check.id,
       text(check.name, 'Backup copy') + ' has damaged or missing files',
-      plural(integrityBad(check), 'file needs', 'files need') + ' a look. Keep every copy and use the repair guide.',
+      plural(integrityBad(check), 'file needs', 'files need') +
+        ' a look. Don’t delete any copy. Follow the repair guide.',
       'integrity',
       'critical'
     );
@@ -1054,9 +1067,9 @@ function acceptanceIssue(acceptance, add) {
       add(
         'acceptance',
         'Time to recheck your server',
-        'The server check passed ' +
+        'Your server check passed ' +
           ago(acceptance.generated_at) +
-          '. Run it again now and then: apps and settings change.',
+          '. Run it again from time to time, because apps and settings change.',
         'acceptance'
       );
     }
@@ -1068,7 +1081,7 @@ function acceptanceIssue(acceptance, add) {
   add(
     'acceptance',
     'Finish checking your server',
-    'A backup is only proven once a restore has been tried. The checklist walks you through it.',
+    'You only know a backup works once you have tried bringing files back from it. The checklist walks you through it.',
     'acceptance'
   );
 }
@@ -1121,9 +1134,9 @@ function overall(code, s) {
   }
   return firstOf(
     [
-      [code, ['warning', 'Readings not current']],
+      [code, ['warning', 'Readings out of date']],
       [criticalCount(), ['critical', 'Needs attention']],
-      [state.issues.length, ['warning', 'A few things to review']]
+      [state.issues.length, ['warning', 'A few things need a look']]
     ],
     ['pass', 'All good']
   );
@@ -1178,9 +1191,9 @@ function heroStatus() {
     issues = state.issues.length;
   return firstOf(
     [
-      [statusStale() || state.statusError, ['unknown', 'Readings not current']],
+      [statusStale() || state.statusError, ['unknown', 'Readings out of date']],
       [critical, ['critical', critical + ' urgent']],
-      [issues, ['warning', issues + ' to review']]
+      [issues, ['warning', issues + ' need a look']]
     ],
     ['pass', state.status && gettingStarted(state.status).length ? 'Getting started' : 'Everything looks good']
   );
@@ -1208,12 +1221,12 @@ function backupSummary(s) {
   const [starting, due, waiting] = onlyFirstRuns(jobs);
   return firstOf(
     [
-      [jobs.some(j => j.blocked), 'Paused: a drive is missing'],
+      [jobs.some(j => j.blocked), 'Paused until a drive is connected'],
       [jobs.some(j => j.status === 'running'), 'Backup running'],
       [bad, plural(bad, 'needs', 'need') + ' a look'],
-      [jobs.length && jobs.every(j => j.status === 'pass'), 'All recent copies OK'],
-      [starting && noCopyYet(jobs), due ? 'First run ' + localTime(due) : 'First runs to come'],
-      [starting, 'Recent copies OK · ' + waiting + ' still to run']
+      [jobs.length && jobs.every(j => j.status === 'pass'), 'All recent backups worked'],
+      [starting && noCopyYet(jobs), due ? 'First backup ' + localTime(due) : 'First backups still to come'],
+      [starting, 'Recent backups worked · ' + waiting + ' not run yet']
     ],
     'Not all checked yet'
   );
@@ -1273,7 +1286,7 @@ function glanceTemperature(s) {
   return stat(
     'Processor temperature',
     degrees(t),
-    t >= 85 ? 'Running hot: check the fans' : 'Hottest processor sensor',
+    t >= 85 ? 'Running hot. Check the fans.' : 'Hottest processor sensor',
     meter(t, heat(t))
   );
 }
@@ -1449,7 +1462,10 @@ function companionWords(mood, s, issues) {
     return [
       'Checking',
       voice('Welcome home.', 'Waiting for the first readings.'),
-      voice('Neko is waiting for the server’s first readings.', 'The server’s first readings come in a minute.'),
+      voice(
+        'Neko is waiting for your server’s first readings.',
+        'Your server’s first readings arrive within a minute.'
+      ),
       'Help',
       '#help'
     ];
@@ -1472,16 +1488,18 @@ function companionWords(mood, s, issues) {
     curious: [
       'Checking',
       'Waiting for fresh readings.',
-      'The last readings are from ' + ago(s.generated_at) + '. Until new ones arrive, nothing here counts as current.',
+      'The last readings are from ' +
+        ago(s.generated_at) +
+        '. Until new ones arrive, what you see here may be out of date.',
       'What does this mean?',
       '#help-errors'
     ],
     playful: [
-      'Job running',
-      jobs.length === 1 ? jobName(jobs[0]) + ' is running.' : jobs.length + ' jobs are running.',
+      'Busy',
+      jobs.length === 1 ? jobName(jobs[0]) + ' is running.' : jobs.length + ' tasks are running.',
       voice(
-        'Neko is keeping an eye on it. How far it got and how it ends show under Backups.',
-        'How far it got and how it ends show under Backups.'
+        'Neko is keeping an eye on it. Backups shows how far it has got and how it ends.',
+        'Backups shows how far it has got and how it ends.'
       ),
       'Open Backups',
       '#backups'
@@ -1489,12 +1507,12 @@ function companionWords(mood, s, issues) {
     happy: [
       'Finished',
       jobName(finished) + ' finished.',
-      'Its last good copy is from just now.',
+      'Its newest backup is from just now.',
       'Open Backups',
       '#backups'
     ],
     resting: [
-      'Normal operation',
+      'All well',
       voice('Everything has its place.', 'Everything is running.'),
       voice(
         'Nothing needs your attention right now. Neko can take it easy.',
@@ -1704,7 +1722,7 @@ function favoriteButton(id, name) {
         favorites.add(id);
       }
       if (!saveStore('favorites', [...favorites])) {
-        toast('Saved for this visit only: this browser blocks storage.');
+        toast('Saved until you close this page. This browser does not let the dashboard save settings.');
       }
       render();
     },
@@ -1778,7 +1796,7 @@ function appCard(app, old) {
 function noAppsMessage(s) {
   return firstOf(
     [
-      [!s, 'Apps appear when the server sends its first reading.'],
+      [!s, 'Your apps appear when your server sends its first readings.'],
       [state.appFilter === 'favorites', 'No favourites yet. Tap ☆ on an app to add it.']
     ],
     'No matching apps.'
@@ -1804,7 +1822,7 @@ function streamingKeyCard(s) {
     e.preventDefault();
     const key = input.value.trim();
     withPin(() =>
-      appAction('app-streaming-key', { key }, 'Giving the key to streaming in Jellyfin…', () => {
+      appAction('app-streaming-key', { key }, 'Saving the key for streaming in Jellyfin…', () => {
         input.value = '';
         state.streamingKeyGiven = s.generated_at;
         render();
@@ -1816,7 +1834,7 @@ function streamingKeyCard(s) {
     el(
       'p',
       '',
-      "To stream films and shows the server doesn't have, Jellyfin looks them up on TMDB. The key is free: make an account at themoviedb.org, open Settings, API, and copy the API Key."
+      "To stream films and shows that aren't on your server, Jellyfin looks them up on TMDB. The key is free. Make an account at themoviedb.org, open Settings, then API, and copy the API Key."
     )
   );
   // Why the key pasted last was not taken (p2p_stream.py says it).
@@ -1830,22 +1848,22 @@ function streamingKeyCard(s) {
  * file; the server checks the file and keeps it where only the system can read it. */
 const VPN_FILE_MAX = 32 * 1024; // shared.json "download_vpn" "max_file_bytes"
 const VPN_STREAMING =
-  'Streaming in Jellyfin (the P2P Stream plugin) has a torrent engine of its own inside Jellyfin and doesn\'t use this VPN: what it streams still comes from your home address. To stop that, switch streaming off: in Jellyfin, open Dashboard, Plugins, P2P Stream and choose Disable, and set "streaming": false under "onboarding" in my-config.json so setup leaves it off.';
+  'Streaming in Jellyfin (the P2P Stream plugin) has its own torrent engine and does not use this VPN. What it streams still comes from your home address. To stop that, switch streaming off. In Jellyfin, open Dashboard, Plugins, P2P Stream and choose Disable. Then set "streaming": false under "onboarding" in my-config.json, so setup leaves it off.';
 const VPN_FREE_PLANS =
-  'Free VPN plans usually forbid downloads like these (torrents) and are slow: use a paid plan that allows them.';
+  'Free VPN plans usually forbid torrent downloads like these, and they are slow. Use a paid plan that allows them.';
 /* The VPN's state: [badge class, badge word, sentence]. */
 function vpnState(v) {
   const address = text(v.address);
   return firstOf(
     [
-      [v.state === 'unknown', ['unknown', 'Not known', 'Not known while the apps drive is away.']],
-      [v.changing, ['running', 'Changing', 'qBittorrent is being set up again. This takes a minute.']],
+      [v.state === 'unknown', ['unknown', 'Not known', 'Unknown while the apps drive is not connected.']],
+      [v.changing, ['running', 'Changing', 'Setting up qBittorrent again. This takes a minute.']],
       [
         v.not_applied && v.wanted,
         [
           'warning',
           'Not switched on yet',
-          "Switched on, but qBittorrent is not behind the VPN (it is stopped, or still downloads from your home address), or still uses the VPN file before, or Prowlarr's searches do not use it yet. The message below says why. Press Try again once that is fixed."
+          "You switched the VPN on, but it is not in use yet. qBittorrent is stopped, still downloads from your home address or still uses your previous VPN file. Or Prowlarr's searches do not use the VPN yet. The message below says why. Fix that, then press Try again."
         ]
       ],
       [
@@ -1853,7 +1871,7 @@ function vpnState(v) {
         [
           'warning',
           'Not switched off yet',
-          'Switched off, but qBittorrent still runs behind the VPN, or Prowlarr still sends its searches to it. The message below says why. Press Try again once that is fixed.'
+          'You switched the VPN off, but qBittorrent still runs through it, or Prowlarr still sends its searches through it. The message below says why. Fix that, then press Try again.'
         ]
       ],
       [
@@ -1862,28 +1880,27 @@ function vpnState(v) {
           'healthy',
           'Connected',
           address
-            ? 'Outside, downloads come from ' + address + ', not your home address.'
+            ? 'To the outside world, your downloads come from ' + address + ', not your home address.'
             : 'Downloads come from the VPN, not your home address.'
         ]
       ],
       [v.state === 'starting', ['running', 'Connecting', 'The VPN is connecting.']],
       [
         v.state === 'no_answer',
-        [
-          'unknown',
-          'Not known',
-          'Docker did not answer just now, so whether the VPN is connected is looked at again shortly.'
-        ]
+        ['unknown', 'Not known', 'Docker did not answer just now. NekoServer checks the VPN again shortly.']
       ],
       [
         v.state === 'down',
         [
           'critical',
           'Not connected',
-          'The VPN is on but not connected: downloads are stopped until it connects. Nothing goes out from your home address.'
+          'The VPN is on but not connected. Downloads are stopped until it connects, so nothing goes out from your home address.'
         ]
       ],
-      [v.wanted && !v.file, ['warning', 'No file', 'Switched on, but no VPN file is kept yet: add one below.']]
+      [
+        v.wanted && !v.file,
+        ['warning', 'No VPN file', 'The VPN is switched on, but no VPN file is saved yet. Add one below.']
+      ]
     ],
     ['neutral', 'Off', 'qBittorrent downloads from your home address.']
   );
@@ -1908,7 +1925,7 @@ function vpnCard(s) {
     actions = el('div', 'update-actions');
   if (on || v.file) {
     actions.append(
-      button(on ? 'Switch off' : 'Switch on', () =>
+      button(on ? 'Switch VPN off' : 'Switch VPN on', () =>
         withPin(() =>
           appAction(
             'download-vpn',
@@ -1944,7 +1961,7 @@ function vpnFileForm(on) {
     l.append(input);
     return l;
   };
-  const send = el('button', 'button small', on ? 'Use this file' : 'Use this file and switch on');
+  const send = el('button', 'button small', on ? 'Use this file' : 'Use this file and switch VPN on');
   send.type = 'submit';
   form.append(
     field('VPN file from your provider (.conf or .ovpn)', file),
@@ -1960,7 +1977,7 @@ function vpnFileForm(on) {
       return;
     }
     if (chosen.size > VPN_FILE_MAX) {
-      toast('This file is too big for a VPN file. Give the WireGuard or OpenVPN file of one server.');
+      toast('This file is too big to be a VPN file. Choose the WireGuard or OpenVPN file for a single VPN server.');
       return;
     }
     const body = { file: await chosen.text(), switch: 'on' };
@@ -2058,7 +2075,7 @@ function issueRow(issue) {
 }
 function renderAttention() {
   if (!state.status) {
-    put('attention-list', [empty('No health snapshot yet.')]);
+    put('attention-list', [empty('No readings from your server yet.')]);
     return;
   }
   const all = state.issues,
@@ -2103,7 +2120,7 @@ function askAbout(issue) {
 function gigabytes(limit) {
   return text(limit).replace(/^(\d+)g$/, '$1 GB');
 }
-const ASK_NO_PIN = 'Ask Neko needs a dashboard PIN (run setup to choose one).';
+const ASK_NO_PIN = 'Ask Neko needs a dashboard PIN. Run setup again to choose one.';
 /* No PIN on this server (removed after setup): asking can never be allowed. */
 function askNeedsPin(control = state.control) {
   return control?.access?.pin_set === false;
@@ -2113,10 +2130,10 @@ function askIntro(s = state.status, control = state.control) {
   if (!s) {
     // The first readings are not in yet (a server just started): whether the assistant is
     // set up is not known, so no claim either way.
-    return 'Waiting for the server’s first readings…';
+    return 'Waiting for your server’s first readings…';
   }
   if (!assistantSetUp(s)) {
-    return 'The AI assistant is not set up on this server. Setup offers it when the server has room for it.';
+    return 'The AI assistant is not set up on your server. Setup offers it when your server has enough room for it.';
   }
   if (askNeedsPin(control)) {
     return ASK_NO_PIN;
@@ -2124,11 +2141,11 @@ function askIntro(s = state.status, control = state.control) {
   return (
     'Neko uses ' +
     text(a.model, 'its model') +
-    ', with up to ' +
+    '. It can use up to ' +
     gigabytes(a.memory) +
     ' of memory and ' +
     text(a.cpus, '1') +
-    ' processor cores, after every other app.'
+    ' processor cores, and your other apps always go first.'
   );
 }
 function renderAsk() {
@@ -2205,7 +2222,7 @@ function askEntry(entry) {
   if (entry.error) {
     if (said) {
       // What came before it stopped stays, marked: it is not the whole answer.
-      box.append(el('p', 'hint', 'The answer stops here: it was cut off before it ended.'));
+      box.append(el('p', 'hint', 'The answer stops here. It was cut off before the end.'));
     }
     box.append(el('p', 'ask-error', entry.error));
   }
@@ -2222,7 +2239,7 @@ function repairCard(entry) {
   const r = entry.repair,
     card = el('div', 'ask-repair');
   if (r.state === 'refused') {
-    card.append(el('p', '', 'Neko suggested something it may not do here: ' + r.message));
+    card.append(el('p', '', 'Neko suggested a fix it is not allowed to make here. ' + r.message));
     return card;
   }
   card.append(el('strong', '', 'Neko suggests a fix'), el('p', '', r.does));
@@ -2234,14 +2251,14 @@ function repairCard(entry) {
   }
   if (r.state === 'offered') {
     card.append(
-      button('Approve', () => approveRepair(entry), 'button small'),
+      button('Run this fix', () => approveRepair(entry), 'button small'),
       button('No, thanks', () => {
         r.state = 'declined';
         renderAskLog();
       })
     );
   } else {
-    card.append(el('p', 'hint', r.state === 'declined' ? 'Not done.' : r.message || 'Running…'));
+    card.append(el('p', 'hint', r.state === 'declined' ? 'You chose not to run it.' : r.message || 'Running…'));
   }
   return card;
 }
@@ -2260,18 +2277,18 @@ function bugBox(report) {
     el(
       'p',
       'hint',
-      'This looks like a problem in NekoServer itself. Nothing is sent anywhere: read it, then copy it to report the problem.'
+      'This looks like a problem in NekoServer itself. Nothing is sent anywhere. Read the report, then copy it to report the problem.'
     ),
     el('p', 'hint', REPORT_CARE),
     area,
-    button('Copy', async () => {
+    button('Copy report', async () => {
       if (await copied(report)) {
         toast('Copied.');
         return;
       }
       // The browser cannot copy here, or did not allow it: the report is selected instead.
       area.select();
-      toast('The report is selected: copy it from there.');
+      toast('Your browser could not copy it, so the report is selected. Copy it from there.');
     })
   );
   return box;
@@ -2280,7 +2297,7 @@ function bugBox(report) {
  * device, the server too (the control service wants a PIN session for each). */
 function askUnlock(
   then,
-  why = 'Asking Neko uses the server’s processor, so it needs your PIN on every device, the server too.'
+  why = 'Asking Neko uses your server’s processor, so it needs your PIN on every device, including the server.'
 ) {
   if (askNeedsPin()) {
     toast(ASK_NO_PIN);
@@ -2303,11 +2320,11 @@ function askTooLong(question, s = state.status) {
     length +
     ' characters long. Neko reads only the first ' +
     limit +
-    ', so the rest is left out: shorten it to keep what matters.'
+    '. Shorten it so nothing important is left out.'
   );
 }
 /* Ask pressed with nothing but spaces in the box: said, rather than doing nothing. */
-const ASK_EMPTY = 'Type your question in the box first: it is empty, or holds only spaces.';
+const ASK_EMPTY = 'The box is empty or has only spaces. Type your question first.';
 function askNote() {
   $('ask-note').textContent = askTooLong($('ask-input').value.trim());
 }
@@ -2410,7 +2427,7 @@ async function followAnswer(entry, id) {
     try {
       now = object(await getJson('/api/ask/' + encodeURIComponent(id), 8000, tokenHeader()));
     } catch {
-      entry.error = 'Neko is not available right now: the server could not be reached.';
+      entry.error = 'Neko can’t answer right now, because your server could not be reached.';
       return;
     }
     askProgress(entry, now);
@@ -2445,7 +2462,7 @@ async function approveRepair(entry) {
   const answer = await postControl('assist-run', { action: r.id, sig: r.sig });
   if (answer.error === 'E43') {
     r.state = 'offered';
-    askUnlock(() => approveRepair(entry), 'Approving a fix needs your PIN on every device, the server too.');
+    askUnlock(() => approveRepair(entry), 'Running a fix needs your PIN on every device, including the server.');
     return;
   }
   if (answer.changed === true) {
@@ -2480,10 +2497,10 @@ function watchJobs() {
     if (row && numeric(row.last_attempt) && row.last_attempt >= r.since && row.status !== 'running') {
       r.state = 'done';
       r.message =
-        'Finished: ' +
-        text(row.name, 'the backup') +
-        ' ' +
-        (row.status === 'pass' ? 'worked.' : 'needs a look (' + text(row.reason, row.status) + ').');
+        text(row.name, 'The backup') +
+        (row.status === 'pass'
+          ? ' has finished and worked.'
+          : ' has finished but needs a look (' + text(row.reason, row.status) + ').');
     }
   }
 }
@@ -2502,15 +2519,15 @@ function recentCopies(all) {
   const [starting] = onlyFirstRuns(jobs);
   return firstOf(
     [
-      [jobs.some(j => j.blocked), ['warning', 'Can’t run: drive missing']],
+      [jobs.some(j => j.blocked), ['warning', 'Can’t run, drive not connected']],
       [bad, ['warning', plural(bad, 'needs', 'need') + ' a look']],
       [
         starting && !jobs.some(unscheduled),
-        noCopyYet(jobs) ? ['unknown', 'First runs to come'] : ['pass', 'All OK so far']
+        noCopyYet(jobs) ? ['unknown', 'First backups still to come'] : ['pass', 'Working so far']
       ],
       [unchecked, ['unknown', 'Not all checked']]
     ],
-    ['pass', 'All OK']
+    ['pass', 'All working']
   );
 }
 /* A checksum result counts only with a believable date, and only while it is recent.
@@ -2531,11 +2548,11 @@ function filesIntact(checks) {
   return firstOf(
     [
       [damaged, ['fail', plural(damaged, 'file')]],
-      [checks.some(c => c.blocked), ['warning', 'Can’t check: drive missing']],
+      [checks.some(c => c.blocked), ['warning', 'Can’t check, drive not connected']],
       [checks.some(c => !checkDated(c)), ['unknown', 'No full check yet']],
       [checks.some(checkOverdue), ['stale', 'Check overdue']],
       [unverified, ['unknown', unverified + ' not yet checked']],
-      [checks.length, ['pass', 'Checksums match']]
+      [checks.length, ['pass', 'All files match']]
     ],
     ['unknown', 'No check yet']
   );
@@ -2554,10 +2571,10 @@ const RESTORE_NAMES = {
 /* How a restore test is tried and how it is recorded: a restore done with the recovery
  * menu counts only once it is recorded, until then the page says "Not yet". */
 const RESTORE_HOW =
-  ' Try one with the recovery menu (sudo bash install.sh --recover; RECOVERY.md), look at what came back, then record it: in the NekoServer folder, sudo python3 acceptance.py --profile full --save --manual, and answer yes for that test.';
+  ' To test one, bring files back with the recovery menu and look at what came back. Then mark the test as done. Recovery menu: sudo bash install.sh --recover (see RECOVERY.md). To mark it: in the NekoServer folder, run sudo python3 acceptance.py --profile full --save --manual and answer yes for that test.';
 /* A restore from a nest counts by itself once it has worked: nothing to record. */
 const NEST_RESTORE_HOW =
-  ' For Family Nest: restore a folder with the Restore files card on the Family Nest page, and look at what came back; it counts once it has worked.';
+  ' For Family Nest, bring back a folder with the Restore files card on the Family Nest page, and look at what came back. It counts as soon as it has worked.';
 /* Restore confidence for the backups this server actually makes: each kind of data
  * needs its own witnessed restore test, and "Yes" only once every one has passed. Each
  * test's answer is the collector's (collect.rs restore_said, setup's finishing page's own
@@ -2575,7 +2592,7 @@ function restoreTried(s) {
     ...(list(object(s.nest).backups).length ? ['nest_restore'] : [])
   ];
   if (!needed.length) {
-    return { result: ['unknown', 'Nothing to test'], words: 'No backup that can be restore-tested is set up yet.' };
+    return { result: ['unknown', 'Nothing to test'], words: 'No backup that can be tested this way is set up yet.' };
   }
   const said = s.restore_said && typeof s.restore_said === 'object' ? s.restore_said : {};
   const tested = needed.filter(id => said[id] === 'seen'),
@@ -2589,16 +2606,16 @@ function restoreTried(s) {
     return {
       result: ['fail', 'Did not work'],
       words:
-        'A restore test did not work: ' +
+        'A test of bringing files back did not work: ' +
         names(failed) +
-        '. Find out why before you rely on those backups (the guide helps), then try the restore again.' +
+        '. Find out why before you rely on those backups. The guide helps. Then try the test again.' +
         (tested.length ? ' Tested: ' + names(tested) + '.' : '') +
-        (untested.length ? ' Not yet: ' + names(untested) + '.' : '') +
+        (untested.length ? ' Not tested yet: ' + names(untested) + '.' : '') +
         how
     };
   }
   if (!untested.length) {
-    return { result: ['pass', 'Yes'], words: 'Tested and recorded: ' + names(tested) + '.' };
+    return { result: ['pass', 'Yes'], words: 'Tested and confirmed: ' + names(tested) + '.' };
   }
   if (!tested.length) {
     return {
@@ -2608,7 +2625,7 @@ function restoreTried(s) {
   }
   return {
     result: ['warning', tested.length + ' of ' + needed.length],
-    words: 'Tested: ' + names(tested) + '. Not yet: ' + names(untested) + '.' + how
+    words: 'Tested: ' + names(tested) + '. Not tested yet: ' + names(untested) + '.' + how
   };
 }
 function renderProtection(s, fresh) {
@@ -2616,14 +2633,14 @@ function renderProtection(s, fresh) {
     restore = restoreTried(s);
   put('protection', [
     protectionItem(
-      'RECENT COPIES',
+      'RECENT BACKUPS',
       fresh ? recentCopies(s.backups) : old,
       'Each scheduled backup and whether its last run worked.'
     ),
     protectionItem(
       'FILES INTACT',
       fresh ? filesIntact(s.integrity) : old,
-      'Once a month every copy is compared with its SHA-256 checksum.'
+      'Once a month, every backed-up file is compared with its fingerprint (SHA-256 checksum).'
     ),
     protectionItem('RESTORE TRIED', fresh ? restore.result : old, restore.words)
   ]);
@@ -2672,13 +2689,15 @@ function nextRun(timer) {
 /* When a job that waits for a missing drive comes back: one you start yourself (the
  * upgrade) never "runs again" by itself. */
 function blockedNext(job) {
-  return onDemand(job) ? 'You can start it once the drive is back.' : 'Runs again once the drive is back.';
+  return onDemand(job)
+    ? 'You can start it once the drive is connected again.'
+    : 'It runs once the drive is connected again.';
 }
 /* What the weekly USB copy brings back when the server's own drives are both lost (the
  * app settings too, encrypted like the password list). */
 const USB_COMES_BACK =
-  'With the SSD and the HDD both lost, the USB drive brings back the photos and Nextcloud files it copies, ' +
-  'the list of app passwords and the newest app settings (those two open with the backup password).';
+  'If you lose both the SSD and the HDD, the USB drive brings back the photos and Nextcloud files it copies. ' +
+  'It also brings back the list of app passwords and the newest app settings. Those two open with your backup password.';
 /* A line under a backup's card saying what it holds, where that is not plain from its name. */
 function backupHolds(job) {
   return job?.id === 'external' ? USB_COMES_BACK : '';
@@ -2688,7 +2707,7 @@ function backupCard(job, fresh) {
     timer = object(job.timer);
   card.append(
     cardHeading(text(job.name, 'Backup'), backupBadge(job, fresh)),
-    el('p', '', (COPIES_NOTHING.has(job.id) ? 'Last good run: ' : 'Last good copy: ') + ago(job.last_success)),
+    el('p', '', (COPIES_NOTHING.has(job.id) ? 'Last good run: ' : 'Last good backup: ') + ago(job.last_success)),
     el('p', '', job.blocked ? blockedNext(job) : nextRun(timer))
   );
   if (backupHolds(job)) {
@@ -2712,7 +2731,7 @@ function backupCard(job, fresh) {
     row.append(
       keyed(button('Write to the card now', writeNow, 'button small'), 'backup-cards-write'),
       keyed(
-        button('Backup cards page', () => (location.hash = '#cards'), 'button small secondary'),
+        button('Open Backup cards', () => (location.hash = '#cards'), 'button small secondary'),
         'backup-cards-page'
       )
     );
@@ -2734,8 +2753,10 @@ function usbCheckWhen(check, monthlyAt) {
     return '';
   }
   return (
-    ' For the USB copy, have the drive plugged in when the monthly check runs: ' +
-    (numeric(monthlyAt) && monthlyAt > 0 ? 'next on ' + localTime(monthlyAt) + '.' : 'early on the 1st of each month.')
+    ' For the USB backup, have the drive plugged in when the monthly check runs. ' +
+    (numeric(monthlyAt) && monthlyAt > 0
+      ? 'The next one is on ' + localTime(monthlyAt) + '.'
+      : 'It runs early on the 1st of each month.')
   );
 }
 /* The next run of the monthly check, from its timer on the Backups page. */
@@ -2750,14 +2771,14 @@ function integrityResult(check, monthlyAt) {
   return firstOf(
     [
       [damaged, { state: 'fail', label: 'Needs repair', words: plural(damaged, 'damaged or missing file') + '.' }],
-      [check.blocked, { state: 'warning', label: 'Drive missing', words: text(check.blocked) }],
+      [check.blocked, { state: 'warning', label: 'Drive not connected', words: text(check.blocked) }],
       [
         !checkDated(check),
         {
           state: 'unknown',
           label: 'Not fully checked',
           words:
-            'Every copy is compared with its checksum in the monthly check (a USB drive only when it is plugged in then). That hasn’t happened yet.' +
+            'The monthly check compares every file with its fingerprint. A USB drive is checked only if it is plugged in then. That hasn’t happened yet.' +
             when
         }
       ],
@@ -2766,7 +2787,7 @@ function integrityResult(check, monthlyAt) {
         {
           state: 'stale',
           label: 'Overdue',
-          words: 'The last full check is more than a month old; this result may no longer hold.' + when
+          words: 'The last full check is more than a month old, so this result may be out of date.' + when
         }
       ],
       [
@@ -2774,7 +2795,7 @@ function integrityResult(check, monthlyAt) {
         { state: 'warning', label: 'Partly checked', words: plural(unverified, 'file') + ' not checked yet.' }
       ]
     ],
-    { state: 'pass', label: 'Matches', words: 'Every recorded file matched.' }
+    { state: 'pass', label: 'Matches', words: 'Every file on the list matched.' }
   );
 }
 function integrityRow(check, fresh, monthlyAt) {
@@ -2787,7 +2808,7 @@ function integrityRow(check, fresh, monthlyAt) {
     el(
       'p',
       '',
-      result.words + ' Last full check: ' + ago(check.full_at) + ' · last copy: ' + ago(check.at) + repaired + '.'
+      result.words + ' Last full check: ' + ago(check.full_at) + ' · last backup: ' + ago(check.at) + repaired + '.'
     )
   );
   if (integrityBad(check)) {
@@ -2811,7 +2832,7 @@ function restoreBox(s) {
       '',
       s.acceptance.profile
         ? 'Last run ' + ago(s.acceptance.generated_at) + '.'
-        : 'The checklist confirms apps, backups and a restore really work.'
+        : 'The checklist proves that your apps and backups work, and that you can bring files back.'
     )
   );
   if (s.recovery?.latest_rehearsal) {
@@ -2873,14 +2894,18 @@ function oldBackupsBox(s) {
   const key = JSON.stringify(origins);
   if (OLD_BACKUPS.sent === key && !(s.generated_at > OLD_BACKUPS.at)) {
     box.append(
-      el('p', '', 'You said these may go. This list goes once the server has read it again, in a minute or two.')
+      el('p', '', 'You chose to delete these. This list goes away once your server checks again, in a minute or two.')
     );
     return [box];
   }
   box.append(
-    el('p', '', 'Restore first what you need: once they may go, each backup removes the oldest of them.'),
+    el(
+      'p',
+      '',
+      'First bring back anything you need. Once you choose to delete them, each new backup deletes the oldest of them.'
+    ),
     keyed(
-      button('Old backups may go', () => withPin(() => oldBackupsGoDialog(shown, origins)), 'button small danger'),
+      button('Delete old backups', () => withPin(() => oldBackupsGoDialog(shown, origins)), 'button small danger'),
       'old-backups-go'
     )
   );
@@ -2894,23 +2919,23 @@ function oldBackupsGoDialog(shown, origins) {
   kinds.append(...shown.map(k => el('li', '', OLD_BACKUP_KINDS[k.kind] + ': ' + plural(k.count, 'backup'))));
   typedDialog(
     'OLD BACKUPS',
-    'Let the old backups go?',
+    'Delete the old backups?',
     [
-      el('p', '', 'These backups from before the drive change may then go:'),
+      el('p', '', 'These backups from before the drive change will be deleted:'),
       kinds,
       el(
         'p',
         '',
-        'Nothing is deleted at once: from now on, each backup removes the oldest of them as it makes a new one. They cannot be kept again afterwards, so restore first what you need from them (sudo bash install.sh --recover; its lists mark them as from before the drive change).'
+        'Nothing is deleted right away. From now on, each new backup deletes the oldest of them. You can’t undo this, so first bring back anything you need from them. To do that, run sudo bash install.sh --recover. Its lists mark these backups as from before the drive change.'
       )
     ],
     null,
-    'Old backups may go',
+    'Delete old backups',
     async (_, pin) => {
       const answer = await postControl('old-backups-go', { pin, origins });
       if (answer.ok) {
         Object.assign(OLD_BACKUPS, { sent: JSON.stringify(origins), at: nowSeconds() });
-        toast(text(answer.message, 'The old backups may go now.'));
+        toast(text(answer.message, 'Your old backups will be deleted, oldest first, as new backups run.'));
       }
       if (answer.ok || !['E43', 'E44', 'E45'].includes(answer.error)) {
         void load('status');

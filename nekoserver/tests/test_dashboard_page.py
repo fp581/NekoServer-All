@@ -245,7 +245,7 @@ class DashboardPageTests(unittest.TestCase):
             answers,
             [
                 ['unknown', 'No check yet'],
-                ['pass', 'Checksums match'],
+                ['pass', 'All files match'],
                 ['fail', '3 files'],
                 ['unknown', 'No full check yet'],
                 ['stale', 'Check overdue'],
@@ -317,7 +317,7 @@ class DashboardPageTests(unittest.TestCase):
             ('recentCopies', [{**upgrade, 'scheduled': False}, {**weekly, 'timer': on}]),
             ('recentCopies', [{**upgrade, 'scheduled': False}, {**weekly, 'timer': off}]),
         )
-        self.assertEqual((ok[1], unchecked[1]), ('All OK', 'Not all checked'))
+        self.assertEqual((ok[1], unchecked[1]), ('All working', 'Not all checked'))
         done = lambda at: status(backups=[{**upgrade, 'scheduled': False, 'last_success': at}])  # noqa: E731
         self.assertEqual(page(('newlyFinished', [done(1000.0), done(2000.0)])), [[None, None]])
         # The server's side of it: the row of a job with no schedule says so.
@@ -345,7 +345,7 @@ class DashboardPageTests(unittest.TestCase):
         self.assertEqual([i['id'] for i in stopped], ['timer:weekly'])
         self.assertEqual(
             stopped[0]['detail'],
-            'Its schedule is missing or stopped, so no new copies are made. Run setup again to switch its schedule '
+            'Its schedule is missing or stopped, so no new backups are made. Run setup again to switch its schedule '
             'back on.',
         )
         self.assertEqual(sorted(i['id'] for i in failed), ['job:weekly', 'timer:weekly'])
@@ -361,7 +361,7 @@ class DashboardPageTests(unittest.TestCase):
             ('collectIssues', status(backups=[weekly])), ('recentCopies', [weekly]), ('nextRun', unknown)
         )
         self.assertEqual([i['id'] for i in issues], [])
-        self.assertEqual(copies[1], 'All OK')
+        self.assertEqual(copies[1], 'All working')
         self.assertEqual(card, 'Next run: not known right now')
 
     def test_an_app_card_names_its_update_still_waiting_to_be_put_back(self):
@@ -415,7 +415,7 @@ class DashboardPageTests(unittest.TestCase):
             ('recentCopies', rows),
             ('collectIssues', status(backups=rows)),
         )
-        self.assertEqual((summary, copies[1]), ('All recent copies OK', 'All OK'))
+        self.assertEqual((summary, copies[1]), ('All recent backups worked', 'All working'))
         self.assertEqual(issues, [])
         # A failed update night is listed; a backup that has not run yet is not a problem.
         first = {**good, 'status': 'unknown', 'last_success': None}
@@ -424,7 +424,7 @@ class DashboardPageTests(unittest.TestCase):
             ('backupSummary', status(backups=[first, failed])),
             ('collectIssues', status(backups=[first, failed])),
         )
-        self.assertEqual(summary, 'First runs to come')
+        self.assertEqual(summary, 'First backups still to come')
         self.assertEqual(sorted(i['id'] for i in issues), ['job:updates'])
 
     def test_a_new_server_is_getting_started_not_in_need_of_a_look(self):
@@ -452,14 +452,14 @@ class DashboardPageTests(unittest.TestCase):
         self.assertEqual(len(start), 2)
         self.assertTrue(start[0].startswith('first backups due '), start)
         self.assertEqual(start[1], 'finish checking your server')
-        self.assertTrue(tile.startswith('First run '), tile)
-        self.assertEqual(copies[1], 'First runs to come')
+        self.assertTrue(tile.startswith('First backup '), tile)
+        self.assertEqual(copies[1], 'First backups still to come')
         self.assertEqual(words[0], 'Getting started')
         self.assertIn('Finish checking your server', words[2].replace('finish', 'Finish'))
         # Once the backups have run and the check is done, the note goes away.
         done = status(backups=[{**j, 'status': 'pass', 'last_success': 1.0} for j in new])
         start, words = page(('gettingStarted', done), ('companionWords', ['resting', done, []]))
-        self.assertEqual((start, words[0]), ([], 'Normal operation'))
+        self.assertEqual((start, words[0]), ([], 'All well'))
 
     def test_the_professional_theme_says_it_plainly_and_moonlit_neko_keeps_its_cat(self):
         """The Professional theme (DASHBOARD.md, "Themes") shows no cat, so its words don't
@@ -488,7 +488,7 @@ class DashboardPageTests(unittest.TestCase):
         usb, nightly = page(('backupHolds', {'id': 'external'}), ('backupHolds', {'id': 'applications'}))
         self.assertIn('the newest app settings', usb)
         self.assertIn('the list of app passwords', usb)
-        self.assertIn('open with the backup password', usb)
+        self.assertIn('open with your backup password', usb)
         self.assertEqual(nightly, '')
 
     def test_once_backups_have_run_the_one_still_to_run_is_no_first_run(self):
@@ -509,8 +509,8 @@ class DashboardPageTests(unittest.TestCase):
         tile, copies, start, issues = page(
             ('backupSummary', s), ('recentCopies', ran + [monthly]), ('gettingStarted', s), ('collectIssues', s)
         )
-        self.assertEqual(tile, 'Recent copies OK · 1 still to run')
-        self.assertEqual(copies, ['pass', 'All OK so far'])
+        self.assertEqual(tile, 'Recent backups worked · 1 not run yet')
+        self.assertEqual(copies, ['pass', 'Working so far'])
         self.assertEqual((start, issues), ([], []))
 
     def test_a_server_check_still_to_do_is_no_problem_but_a_failed_one_is(self):
@@ -693,8 +693,8 @@ class UserPanelFindingsTests(unittest.TestCase):
             ('blockedNext', {'id': 'upgrade', 'scheduled': False, 'blocked': away}),
             ('blockedNext', {'id': 'archive', 'blocked': HDD_AWAY}),
         )
-        self.assertEqual(upgrade, 'You can start it once the drive is back.')
-        self.assertEqual(nightly, 'Runs again once the drive is back.')
+        self.assertEqual(upgrade, 'You can start it once the drive is connected again.')
+        self.assertEqual(nightly, 'It runs once the drive is connected again.')
 
     def test_a_missing_hdd_never_shows_backups_as_ok_and_raises_one_alert(self):
         # No "All recent copies OK" or "Checksums match" while the HDD is missing, and the
@@ -708,10 +708,10 @@ class UserPanelFindingsTests(unittest.TestCase):
             ('integrityResult', scene['integrity'][1]),
             ('issueDetails', scene),
         )
-        self.assertEqual(summary, 'Paused: a drive is missing')
-        self.assertEqual(recent, ['warning', 'Can’t run: drive missing'])
-        self.assertEqual(intact, ['warning', 'Can’t check: drive missing'])
-        self.assertEqual((archive['state'], archive['label']), ('warning', 'Drive missing'))
+        self.assertEqual(summary, 'Paused until a drive is connected')
+        self.assertEqual(recent, ['warning', 'Can’t run, drive not connected'])
+        self.assertEqual(intact, ['warning', 'Can’t check, drive not connected'])
+        self.assertEqual((archive['state'], archive['label']), ('warning', 'Drive not connected'))
         self.assertEqual(usb['label'], 'Matches', 'the USB copy is on its own drive')
         self.assertEqual([i['id'] for i in issues], ['mount:media_hdd'], issues)
         # With the drive back, a stopped app is an item again.
@@ -848,7 +848,7 @@ class UserPanelFindingsTests(unittest.TestCase):
             [('setup-unfinished', 'Setup isn’t finished yet', 'setup')],
         )
         self.assertIn('Jellyfin, Immich are not set up yet', issues[0]['detail'])
-        self.assertNotIn('try opening it', issues[0]['detail'])
+        self.assertNotIn('Try opening the app', issues[0]['detail'])
         self.assertEqual(summary, 'Not set up yet')
         self.assertEqual(partly, '1 of 1 running · 1 not set up yet')
 
@@ -1455,7 +1455,7 @@ class AskNekoPageTests(unittest.TestCase):
         self.assertTrue(report.endswith('Neko’s report:\nWhat failed: the check'), report)
         app = (ROOT / 'dashboard/app.js').read_text()
         # Copying refused by the browser: the report is selected, and the page says so.
-        self.assertIn("toast('The report is selected: copy it from there.')", app)
+        self.assertIn("toast('Your browser could not copy it, so the report is selected. Copy it from there.')", app)
 
     def test_a_bug_report_names_the_version_the_question_and_the_redacted_excerpt(self):
         entry = {
@@ -1487,12 +1487,12 @@ class AskNekoPageTests(unittest.TestCase):
         self.assertIn('(await copied(value))', app)
 
     def test_without_the_assistant_the_page_says_so(self):
-        self.assertIn('not set up on this server', page(('askIntro', {'status': status()}))[0])
+        self.assertIn('not set up on your server', page(('askIntro', {'status': status()}))[0])
 
     def test_before_the_first_readings_the_page_does_not_say_the_assistant_is_missing(self):
         # In a server's first minute, before /api/status has a reading, Ask Neko makes no
         # claim that the assistant is not set up.
-        self.assertEqual(page(('askIntro', {}))[0], 'Waiting for the server’s first readings…')
+        self.assertEqual(page(('askIntro', {}))[0], 'Waiting for your server’s first readings…')
 
     def test_without_a_pin_the_page_says_so_instead_of_asking_for_one(self):
         ready = status(assistant={'set_up': True, 'model': 'qwen3.5:4b', 'memory': '5g', 'cpus': '2'})
@@ -1501,7 +1501,7 @@ class AskNekoPageTests(unittest.TestCase):
             ('askIntro', {'status': ready, 'control': {'access': {'pin_set': True}}}),
             ('askIntro', {'status': ready}),
         )
-        self.assertEqual(said[0], 'Ask Neko needs a dashboard PIN (run setup to choose one).')
+        self.assertEqual(said[0], 'Ask Neko needs a dashboard PIN. Run setup again to choose one.')
         self.assertTrue(said[1].startswith('Neko uses qwen3.5:4b'), said[1])
         self.assertTrue(said[2].startswith('Neko uses qwen3.5:4b'), said[2])  # not known yet: no claim
         app = (ROOT / 'dashboard/app.js').read_text()
@@ -1531,7 +1531,7 @@ class AskNekoPageTests(unittest.TestCase):
                 ],
             )
         # A repair runs only from its Approve button, after the server checked it.
-        self.assertIn("button('Approve', () => approveRepair(entry)", app)
+        self.assertIn("button('Run this fix', () => approveRepair(entry)", app)
 
     # The four tests below run the page's own code on a page that keeps what is put on it
     # (dashboard_harness.mjs: askFlow, approveFlow, cutOffEntry, bugBoxCopy), instead of
@@ -1587,7 +1587,7 @@ class AskNekoPageTests(unittest.TestCase):
         self.assertEqual(cut['note'], '')  # sent: the box and its note are empty again
         [blank] = page(('askTyped', {'typed': '   \n  ', 'limit': 500}))
         self.assertEqual(blank['sent'], [])
-        self.assertIn('Type your question in the box first: it is empty, or holds only spaces.', blank['note'])
+        self.assertIn('The box is empty or has only spaces. Type your question first.', blank['note'])
         [fits] = page(('askTyped', {'typed': 'Why?', 'limit': 500}))
         self.assertEqual((fits['typing'], fits['note']), ('', ''))
         self.assertNotIn('only the start', fits['shown'])
@@ -1648,7 +1648,7 @@ class AskNekoPageTests(unittest.TestCase):
         self.assertIsNone(cut['repair'])
         self.assertIsNone(cut['report'])
         self.assertIn('Restart it.', cut['shown'])
-        self.assertIn('The answer stops here: it was cut off before it ended.', cut['shown'])
+        self.assertIn('The answer stops here. It was cut off before the end.', cut['shown'])
         self.assertIn(failed, cut['shown'])
         for absent in ('Neko suggests a fix', 'A bug report to share'):
             self.assertNotIn(absent, cut['shown'])
@@ -1666,7 +1666,8 @@ class AskNekoPageTests(unittest.TestCase):
         self.assertEqual((works['selected'], works['said']), (False, 'Copied.'))
         for cannot in (missing, refuses):
             self.assertEqual(
-                (cannot['selected'], cannot['said']), (True, 'The report is selected: copy it from there.')
+                (cannot['selected'], cannot['said']),
+                (True, 'Your browser could not copy it, so the report is selected. Copy it from there.'),
             )
         # The box says what is removed and asks the person to read it first.
         self.assertIn('Known passwords and keys are removed. Read it before you share it.', works['lines'])
@@ -2002,21 +2003,21 @@ class DownloadVpnCardTests(unittest.TestCase):
         said = self.card({'state': 'up', 'on': True, 'wanted': True, 'file': 'wireguard', 'address': '185.159.157.9'})
         words = said['words']
         self.assertIn('Connected', words)
-        self.assertIn('Outside, downloads come from 185.159.157.9, not your home address.', words)
+        self.assertIn('your downloads come from 185.159.157.9, not your home address.', words)
         self.assertIn('VPN file: WireGuard.', words)
         self.assertIn('Free VPN plans usually forbid', words)
-        self.assertIn('Switch off', words)
+        self.assertIn('Switch VPN off', words)
         self.assertIn('Use this file', words)
 
     def test_down_it_says_downloads_are_stopped_and_nothing_leaves_from_home(self):
         words = self.card({'state': 'down', 'on': True, 'wanted': True, 'file': 'openvpn'})['words']
         self.assertIn('Not connected', words)
-        self.assertIn('downloads are stopped until it connects', words)
-        self.assertIn('Nothing goes out from your home address', words)
+        self.assertIn('Downloads are stopped until it connects', words)
+        self.assertIn('nothing goes out from your home address', words)
 
     def test_streaming_in_jellyfin_is_said_to_use_the_home_address_with_how_to_switch_it_off(self):
         words = self.card({'state': 'up', 'on': True, 'wanted': True, 'file': 'wireguard', 'streaming': True})['words']
-        self.assertIn("doesn't use this VPN: what it streams still comes from your home address", words)
+        self.assertIn('does not use this VPN. What it streams still comes from your home address', words)
         self.assertIn('P2P Stream and choose Disable', words)
         self.assertIn('"streaming": false under "onboarding"', words)
         self.assertNotIn('P2P Stream', self.card({'state': 'off', 'file': None})['words'])
@@ -2026,26 +2027,26 @@ class DownloadVpnCardTests(unittest.TestCase):
         self.assertIn('Off', said['words'])
         self.assertIn('qBittorrent downloads from your home address.', said['words'])
         self.assertIn('VPN file: none yet.', said['words'])
-        self.assertNotIn('Switch on', said['words'])
-        self.assertIn('Use this file and switch on', said['words'])
+        self.assertNotIn('Switch VPN on', said['words'])
+        self.assertIn('Use this file and switch VPN on', said['words'])
 
     def test_no_card_without_qbittorrent_and_no_buttons_with_the_drive_away(self):
         self.assertIsNone(page(['vpnCard', {'status': status()}])[0])
         words = self.card({'state': 'unknown'})['words']
-        self.assertIn('Not known while the apps drive is away.', words)
+        self.assertIn('Unknown while the apps drive is not connected.', words)
         self.assertNotIn('Use this file', words)
 
     def test_docker_not_answering_keeps_the_buttons(self):
         words = self.card({'state': 'no_answer', 'on': True, 'wanted': True, 'file': 'wireguard'})['words']
         self.assertIn('Docker did not answer just now', words)
-        self.assertNotIn('apps drive is away', words)
-        self.assertIn('Switch off', words)
+        self.assertNotIn('apps drive is not connected', words)
+        self.assertIn('Switch VPN off', words)
         self.assertIn('Use this file', words)
 
     def test_the_switch_sends_on_or_off(self):
-        said = self.card({'state': 'off', 'wanted': False, 'file': 'wireguard'}, press='Switch on')
+        said = self.card({'state': 'off', 'wanted': False, 'file': 'wireguard'}, press='Switch VPN on')
         self.assertEqual(said['sent'][0], ['/api/control/download-vpn', {'switch': 'on'}])
-        said = self.card({'state': 'up', 'wanted': True, 'file': 'wireguard'}, press='Switch off')
+        said = self.card({'state': 'up', 'wanted': True, 'file': 'wireguard'}, press='Switch VPN off')
         self.assertEqual(said['sent'][0], ['/api/control/download-vpn', {'switch': 'off'}])
 
     def test_a_new_file_is_sent_with_its_login_and_the_password_is_cleared(self):
@@ -2071,13 +2072,13 @@ class DownloadVpnCardTests(unittest.TestCase):
         self.assertIn('Choose the file you downloaded', said['said'])
         said = self.card({'state': 'off', 'file': None}, file={'text': 'x', 'size': 40000})
         self.assertEqual(said['sent'], [])
-        self.assertIn('too big for a VPN file', said['said'])
+        self.assertIn('too big to be a VPN file', said['said'])
 
     def test_a_change_that_did_not_take_effect_is_said_with_a_way_to_try_again(self):
         vpn = {'state': 'off', 'on': False, 'wanted': True, 'file': 'wireguard', 'not_applied': True}
         said = self.card({**vpn, 'message': 'Nothing was changed yet: a backup was still running.'})
         self.assertIn('Not switched on yet', said['words'])
-        self.assertIn('it is stopped, or still downloads from your home address', said['words'])
+        self.assertIn('qBittorrent is stopped, still downloads from your home address', said['words'])
         self.assertIn('a backup was still running', said['words'])
         said = self.card(vpn, press='Try again')
         self.assertEqual(said['sent'][0], ['/api/control/download-vpn', {'switch': 'on'}])

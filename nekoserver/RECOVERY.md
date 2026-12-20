@@ -265,7 +265,7 @@ After a new apps drive (or a filesystem made again on the old one), the nightly 
 New backups go on being made beside the old ones. The old ones stay until:
 
 - you restore that kind of backup from one of them with the recovery menu (or setup brings Nextcloud back from one): the old backups of that kind then go the usual way, oldest first; or
-- you say they may go: **Old backups may go** on the dashboard's Backups page (it asks for the PIN), or `sudo python3 backup_origin.py --release` in the NekoServer folder (it says how many and how big, and asks).
+- you say they may go: **Delete old backups** on the dashboard's Backups page (it asks for the PIN), or `sudo python3 backup_origin.py --release` in the NekoServer folder (it says how many and how big, and asks).
 
 Nothing else ends it, not even time. They take room on the backup drives: the dashboard says how many there are and how big, and when a backup does not fit, its reason says that they take part of the room and are kept.
 

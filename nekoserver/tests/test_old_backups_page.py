@@ -54,7 +54,7 @@ def backups(old=KEPT, steps=(), reply=None, held_answers=False):
     return said
 
 
-GO = [('press', 'Old backups may go'), ('type', 'drive-pin', '123456'), ('submit',)]
+GO = [('press', 'Delete old backups'), ('type', 'drive-pin', '123456'), ('submit',)]
 
 
 @unittest.skipUnless(shutil.which('node'), 'needs node')
@@ -70,14 +70,15 @@ class OldBackupsTests(unittest.TestCase):
         self.assertIn('App settings and databases: 3 backups, 2.0\xa0GB', said['page'])
         self.assertIn('Nextcloud files: 1 backup, 1.0\xa0GB', said['page'])
         self.assertIn(
-            'Restore first what you need: once they may go, each backup removes the oldest of them.', said['page']
+            'First bring back anything you need. Once you choose to delete them, each new backup deletes the oldest of them.',
+            said['page'],
         )
-        self.assertEqual(said['buttons'], [['Old backups may go', False]])
+        self.assertEqual(said['buttons'], [['Delete old backups', False]])
 
     def test_the_button_asks_for_the_pin_and_sends_exactly_the_origins_shown(self):
         opened = backups(steps=GO[:1])
-        self.assertEqual(opened['title'], 'Let the old backups go?')
-        self.assertIn(['Old backups may go', True], opened['windowButtons'])
+        self.assertEqual(opened['title'], 'Delete the old backups?')
+        self.assertIn(['Delete old backups', True], opened['windowButtons'])
         done = backups(steps=GO, reply={'ok': True, 'message': 'The backups from before the drive change may go now.'})
         self.assertEqual(
             done['sent'], [['old-backups-go', {'pin': '123456', 'origins': {'apps': [A], 'nextcloud': [A, B]}}]]
@@ -85,13 +86,13 @@ class OldBackupsTests(unittest.TestCase):
         self.assertEqual(done['said'], 'The backups from before the drive change may go now.')
         self.assertIsNone(done['window'])
         # Until the server has read them again, the button is not offered a second time.
-        self.assertNotIn(['Old backups may go', False], done['buttons'])
-        self.assertIn('You said these may go', done['page'])
+        self.assertNotIn(['Delete old backups', False], done['buttons'])
+        self.assertIn('You chose to delete these', done['page'])
 
     def test_a_refusal_is_said_and_nothing_is_taken_as_done(self):
         said = backups(steps=GO, reply={'ok': False, 'error': 'E42', 'message': REFUSED})
         self.assertIn(REFUSED, said['window'])
-        self.assertIn(['Old backups may go', False], said['buttons'])
+        self.assertIn(['Delete old backups', False], said['buttons'])
 
     def test_pressing_twice_while_the_answer_is_held_sends_once(self):
         said = backups(steps=[*GO, ('submit',), ('release',)], held_answers=True)
@@ -110,7 +111,7 @@ class OldBackupsTests(unittest.TestCase):
         with open(source, encoding='utf-8') as f:
             collect = f.read()
         self.assertIn('press \\"Old backups may go\\" on the Backups page', collect)
-        self.assertIn('Old backups may go', backups()['page'] + str(backups()['buttons']))
+        self.assertIn('Delete old backups', backups()['page'] + str(backups()['buttons']))
 
 
 if __name__ == '__main__':

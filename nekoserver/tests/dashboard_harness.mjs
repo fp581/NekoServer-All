@@ -614,7 +614,7 @@ SPECIAL.approveFlow = async argument => {
     sig: entry.repair.sig
   };
   // The card as it is now: its Approve button, pressed (when it still has one).
-  const again = buttonNamed(byId('ask-log'), 'Approve');
+  const again = buttonNamed(byId('ask-log'), 'Run this fix');
   if (again) await again.clicked();
   return { first, second: { sent, card: shown(byId('ask-log')), state: entry.repair.state } };
 };
@@ -633,7 +633,7 @@ SPECIAL.bugBoxCopy = async argument => {
   Object.defineProperty(globalThis, 'navigator', { value: clipboard ? { clipboard } : {}, configurable: true });
   const box = app.bugBox('NekoServer x\nQuestion: why?');
   const area = find(box, n => n.tag === 'textarea');
-  await buttonNamed(box, 'Copy').clicked();
+  await buttonNamed(box, 'Copy report').clicked();
   return { lines: shown(box), selected: area.selected, said: byId('toast').textContent };
 };
 // An answer that failed part-way, as the page gets it and shows it. argument: what

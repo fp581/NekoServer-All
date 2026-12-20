@@ -85,7 +85,7 @@ class RestoreTriedTests(unittest.TestCase):
         ]
         partly = restore_tried(backups, ['independent_restore'])
         self.assertEqual(partly['result'], ['warning', '1 of 2'])
-        self.assertIn('Not yet: Nextcloud files', partly['words'])
+        self.assertIn('Not tested yet: Nextcloud files', partly['words'])
         self.assertEqual(restore_tried(backups, ['independent_restore', 'cloud_restore'])['result'], ['pass', 'Yes'])
 
     def test_a_restore_that_did_not_work_shows_as_failed_and_says_so(self):
@@ -107,7 +107,7 @@ class RestoreTriedTests(unittest.TestCase):
         self.assertEqual(restore_tried(backups, ['independent_restore'])['result'], ['pass', 'Yes'])
         waiting = restore_tried(backups, ['independent_restore'], nests=['first'])
         self.assertEqual(waiting['result'], ['warning', '1 of 2'])
-        self.assertIn('Not yet: Family Nest', waiting['words'])
+        self.assertIn('Not tested yet: Family Nest', waiting['words'])
         self.assertIn('Restore files card on the Family Nest page', waiting['words'])
         tried = restore_tried(backups, ['independent_restore', 'nest_restore'], nests=['first'])
         self.assertEqual(tried['result'], ['pass', 'Yes'])
