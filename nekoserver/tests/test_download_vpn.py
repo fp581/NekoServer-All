@@ -283,9 +283,9 @@ class SetupQuestionTests(unittest.TestCase):
         self.assertEqual((kind, why), ('openvpn', None))
         self.assertEqual(seen['args'][:1], ['download-vpn'])
         self.assertEqual(seen['login'], ('me\npw\n', 0o600))
-        refused = lambda *a: (1, 'NekoServer runtime failed: The file names its server by a name')  # noqa: E731
+        refused = lambda *a: (1, 'NekoServer runtime failed: This file names its server by name')  # noqa: E731
         kind, why = download_vpn.keep_file(config, Path('/tmp/x.ovpn'), None, ask_runtime=refused)
-        self.assertEqual((kind, why), (None, 'The file names its server by a name'))
+        self.assertEqual((kind, why), (None, 'This file names its server by name'))
 
 
 class DeployTests(unittest.TestCase):

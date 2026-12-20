@@ -205,9 +205,9 @@ pub fn setting_from(value: &Value) -> Result<Setting, &'static str> {
     let mode = match value["mode"].as_str().unwrap_or("auto") {
         "auto" => Mode::Automatic,
         "fixed" => {
-            let pct = value["fixed"].as_f64().ok_or("A fixed speed is needed")?;
+            let pct = value["fixed"].as_f64().ok_or("Choose a fixed speed")?;
             if !(0.0..=100.0).contains(&pct) {
-                return Err("Speeds go from 0% to 100%");
+                return Err("Choose a speed from 0% to 100%");
             }
             Mode::Fixed(pct)
         }
@@ -235,7 +235,7 @@ pub fn setting_from(value: &Value) -> Result<Setting, &'static str> {
             }
             let hysteresis = value["hysteresis"].as_f64().unwrap_or(0.0);
             if !(0.0..=MAX_HYSTERESIS).contains(&hysteresis) {
-                return Err("Slowing down can wait for 0 to 10 °C of cooling");
+                return Err("\"Slow down only after it cools by\" goes from 0 to 10 °C");
             }
             let points = value["points"]
                 .as_array()
@@ -244,14 +244,14 @@ pub fn setting_from(value: &Value) -> Result<Setting, &'static str> {
                 .iter()
                 .map(|p| Some((p[0].as_f64()?, p[1].as_f64()?)))
                 .collect::<Option<Vec<_>>>()
-                .ok_or("Curve points are (temperature, speed)")?;
+                .ok_or("Each point of the curve needs a temperature and a speed")?;
             if points
                 .iter()
                 .any(|(t, d)| !(0.0..=110.0).contains(t) || !(0.0..=100.0).contains(d))
                 || points.windows(2).any(|w| w[1].0 <= w[0].0)
             {
                 return Err(
-                    "Curve points must rise in temperature (0–110 °C) with speeds of 0–100%",
+                    "Each point of the curve needs a higher temperature than the one before (0–110 °C) and a speed of 0–100%",
                 );
             }
             Mode::Curve {
@@ -260,7 +260,7 @@ pub fn setting_from(value: &Value) -> Result<Setting, &'static str> {
                 hysteresis,
             }
         }
-        _ => return Err("Unknown fan mode"),
+        _ => return Err("NekoServer does not know this fan mode"),
     };
     let name = value["name"]
         .as_str()
@@ -578,7 +578,7 @@ impl Controller {
                 }) => self
                     .curve_temperature(&out.id, sensors, *hysteresis)
                     .map(|t| curve_duty(points, t))
-                    .ok_or("The curve's temperature can't be read"),
+                    .ok_or("NekoServer can't read the temperature this curve follows"),
             };
             let min = setting.as_ref().map_or(MIN_FLOOR, |s| s.min.max(MIN_FLOOR));
             let (wanted, why) = match (&emergency, target) {
@@ -609,7 +609,7 @@ impl Controller {
                     // Can't drive it: give it back to the firmware rather than leave it stuck.
                     let state = self.released_state(
                         &out.id,
-                        Some("NekoServer couldn't control this output, so the motherboard is in charge"),
+                        Some("NekoServer could not control this output, so the motherboard controls it again"),
                     );
                     self.status.insert(out.id.clone(), state);
                 }
@@ -621,7 +621,7 @@ impl Controller {
 const STALL_RPM: f64 = 150.0;
 /// Control steps (2 s each) a linked fan must read stopped before full speed is set.
 const STALL_STEPS: u32 = 3;
-const STALLED: &str = "Full speed: a fan on this output stopped at the speed it was given. Raise \"Never slower than\" for it, then Save";
+const STALLED: &str = "Full speed: a fan on this output stopped at the speed it was set to. Raise \"Never slower than\" for it, then press Save";
 impl Controller {
     /// Full speed latched for this output after its fans stopped, until its setting is
     /// changed (a higher minimum, say) or the service starts again.
@@ -660,9 +660,9 @@ impl Controller {
     }
 }
 const NOT_BACK: &str =
-    "The motherboard didn't take this fan back, so it runs at full speed; NekoServer keeps trying";
+    "The motherboard did not take back this fan. It runs at full speed while NekoServer keeps trying";
 const NOT_BACK_UNKNOWN: &str =
-    "The motherboard didn't take this fan back and its speed couldn't be set; NekoServer keeps trying. Check the fans";
+    "The motherboard did not take back this fan, and NekoServer could not set its speed. NekoServer keeps trying. Check the fans";
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum HandBack {
     Back,
@@ -728,7 +728,7 @@ fn fan_speeds<F: FnMut(&Controller, u64) -> bool>(
 fn set_speed(c: &mut Controller, out: &Channel, pct: f64) -> Result<(), String> {
     c.take_over(out)
         .and_then(|_| write(&out.path(""), &pwm_value(pct)))
-        .map_err(|_| format!("{} refused a new speed", out.label))
+        .map_err(|_| format!("{} did not accept a new speed", out.label))
 }
 /// The fans that slowed down by 30 % or more from at least 100 RPM.
 fn slowed_fans(
@@ -1000,7 +1000,7 @@ pub mod tests {
         assert!(c.status[&out]["note"]
             .as_str()
             .unwrap()
-            .contains("can't be read"));
+            .contains("can't read the temperature"));
         let inv = discover(&b.hwmon());
         let mut c = Controller::new(
             inv,
@@ -1064,7 +1064,7 @@ pub mod tests {
         assert!(c.status[&out]["note"]
             .as_str()
             .unwrap()
-            .contains("can't be read"));
+            .contains("can't read the temperature"));
     }
 
     /// With hysteresis, a fan slows down only once its temperature has fallen that

@@ -1625,7 +1625,7 @@ class AskNekoPageTests(unittest.TestCase):
         self.assertEqual((first['state'], first['sig']), ('offered', newer))
         self.assertIn('Updates Jellyfin to 10.9.2 now.', first['card'])
         self.assertNotIn('10.9.1', first['card'])
-        self.assertIn('A newer version arrived meanwhile', first['card'])
+        self.assertIn('A newer version arrived in the meantime', first['card'])
         # Approve on that card sends the new version's signature, and it runs.
         second = flow['second']
         self.assertEqual(second['sent'], [['/api/control/assist-run', {'action': 'update_app:jellyfin', 'sig': newer}]])
@@ -1639,7 +1639,7 @@ class AskNekoPageTests(unittest.TestCase):
     def test_an_answer_that_failed_part_way_is_marked_and_offers_nothing(self):
         """An answer cut off part-way is shown as cut off, not as complete."""
         text = 'Restart it.\nACTION: restart_app:jellyfin\nBUG REPORT: the retention st'
-        failed = "Neko's answer was cut off: it stopped before it ended; ask again"
+        failed = "Neko's answer was cut off: it stopped before the end. Ask again"
         # Even if a repair came with it, a failed answer never offers one.
         cut = page(('cutOffEntry', {'text': text, 'done': False, 'failed': failed, 'repair': 'restart_app:jellyfin'}))[
             0

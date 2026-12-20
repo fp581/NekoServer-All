@@ -421,7 +421,7 @@ mod tests {
         let lock =
             crate::testkit::temp_dir().join(format!("neko-sync-starting-{}", std::process::id()));
         let silent = Error::new(&format!(
-            "The app did not answer within 5 seconds {}",
+            "The app did not answer within 5 seconds. {}",
             media::STARTING
         ));
         assert!(unless_job_at_work(Err(silent), &lock).is_ok());

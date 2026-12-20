@@ -590,7 +590,7 @@ SPECIAL.approveFlow = async argument => {
     return {
       ok: false,
       error: 'E42',
-      message: 'A newer version arrived meanwhile, so nothing was installed',
+      message: 'A newer version arrived in the meantime, so nothing was installed',
       changed: true
     };
   });

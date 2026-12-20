@@ -506,9 +506,9 @@ pub fn model_missing(data: &Path, model: &str, have: Option<&[String]>) -> Optio
         return None;
     }
     Some(if downloading(&data.join(STORE)) {
-        format!("its model {model} is still downloading; ask again once it is in")
+        format!("its model {model} is still downloading. Ask again once the download is done")
     } else {
-        format!("its model {model} is not downloaded yet; run  sudo bash install.sh  again (it needs the internet)")
+        format!("its model {model} is not downloaded yet. Run setup again while your server is online: sudo bash install.sh")
     })
 }
 
@@ -1036,25 +1036,25 @@ pub fn repair(
     };
     match kind {
         "update_check" if name.is_empty() => Ok(made(
-            "Looks for new versions of your apps now (the daily check). It changes nothing; the Updates page shows what it finds.".into(),
+            "Looks for new versions of your apps now, as the daily check does. It changes nothing. The Updates page shows what it finds.".into(),
             "",
         )),
         "restart_app" => installed()
             .map(|app| {
                 made(
-                    format!("Restarts {}: its containers stop and start again, as Restart app on Your apps does. Its data stays as it is.", app_name(app)),
+                    format!("Restarts {}. Its containers stop and start again, as Restart app on the Your apps page does. Its data stays as it is.", app_name(app)),
                     "",
                 )
             })
-            .ok_or_else(|| "That app is not installed on this server".to_string()),
+            .ok_or_else(|| "That app is not installed on your server".to_string()),
         "update_app" => {
-            let app = installed().ok_or("That app is not installed on this server")?;
+            let app = installed().ok_or("That app is not installed on your server")?;
             let (version, sig) = waiting_update(data, app)
-                .ok_or("No new version of that app is waiting; Check for updates looks again")?;
+                .ok_or("No new version of that app is waiting. Check for updates looks again")?;
             Ok(Repair {
                 sig,
                 ..made(
-                    format!("Updates {} to {version} now: a snapshot first, then the update, then a check; if the check fails, it is undone.", app_name(app)),
+                    format!("Updates {} to {version} now. NekoServer saves a snapshot first, then updates the app and checks it. If the check fails, the update is undone.", app_name(app)),
                     "The app is unavailable for a few minutes while it updates.",
                 )
             })
@@ -1063,9 +1063,9 @@ pub fn repair(
             let (job, _, warning) = JOBS
                 .iter()
                 .find(|j| j.0 == name && job_runs_here(status, name))
-                .ok_or("That backup does not run on this server")?;
+                .ok_or("That backup does not run on your server")?;
             Ok(made(
-                format!("Runs the backup \"{}\" now, as its timer would. The Backups page shows how it ends.", job_name(job)),
+                format!("Runs the backup \"{}\" now, as it runs at its usual time. The Backups page shows how it ends.", job_name(job)),
                 warning,
             ))
         }
@@ -1078,10 +1078,10 @@ pub fn repair(
 /// is running (each job holds its own lock while it runs).
 pub fn job_blocked(operation_lock: &Path, active: &dyn Fn(&str) -> bool) -> Option<String> {
     if common::setup_running() {
-        return Some("Setup is running; try again once it has finished".into());
+        return Some("Setup is running. Try again when it is done".into());
     }
     if held(operation_lock) {
-        return Some("A NekoServer upgrade or a move to a new drive is under way".into());
+        return Some("A NekoServer upgrade or a move to a new drive is running".into());
     }
     if let Some(job) = apps::waits_for(apps::Change::Apps(None), &apps::journals()) {
         return Some(job);
@@ -1136,7 +1136,7 @@ fn waiting_update(data: &Path, app: &str) -> Option<(String, String)> {
 
 /// Said when the version waiting is no longer the one the card described.
 pub const NEWER_ARRIVED: &str =
-    "A newer version arrived meanwhile, so nothing was installed; ask again";
+    "A newer version arrived in the meantime, so nothing was installed. Ask again";
 
 /// The signature "update_app" passes to "Update now": the one the card showed (`shown`,
 /// sent back with Approve), and only while that is still the version waiting (`now`,
@@ -1196,7 +1196,7 @@ impl Drop for Turn {
 /// answer), so "ask again once it has answered" would point to an answer nobody sees.
 pub fn busy() -> String {
     format!(
-        "Neko is still answering another question; ask again in a moment (a question from a page that was closed or reloaded stops within {} seconds)",
+        "Neko is still answering another question. Ask again in a moment. A question from a page that was closed or reloaded stops within {} seconds",
         LIMITS.abandon.as_secs()
     )
 }
@@ -1240,7 +1240,8 @@ pub fn begin(
     limits: Limits,
 ) -> std::result::Result<String, String> {
     // A random id: 32 hex characters from the kernel's random numbers.
-    let id = crate::control::random_hex(16).map_err(|e| format!("no random numbers ({e})"))?;
+    let id = crate::control::random_hex(16)
+        .map_err(|e| format!("your server could not make a random number ({e})"))?;
     {
         let mut all = asks();
         all.retain(|_, a| a.ended.is_none_or(|t| t.elapsed() < KEEP_AFTER));
@@ -1466,14 +1467,16 @@ const TOO_LONG: &str = "the answer took too long, so it was stopped";
 /// Said when the assistant closes the connection without a word (it was restarting, or
 /// its runner ended).
 const HUNG_UP: &str =
-    "the AI assistant hung up without answering (it may be restarting); ask again in a minute";
+    "the AI assistant hung up without answering. It may be restarting. Ask again in a minute";
 
 /// Why no line came, in words; `slow` is what to say when the wait was too long.
 fn why_none(why: Waited, slow: &str) -> String {
     match why {
         Waited::TooLong => slow.to_string(),
         Waited::NotWanted => "the page stopped asking for the answer, so it was stopped".into(),
-        Waited::Broken => "the AI assistant stopped answering (out of memory, perhaps)".into(),
+        Waited::Broken => {
+            "the AI assistant stopped answering. It may have run out of memory".into()
+        }
     }
 }
 
@@ -1488,7 +1491,7 @@ fn asked_ollama(
 ) -> std::result::Result<BufReader<std::io::Take<TcpStream>>, String> {
     let at = address
         .parse::<SocketAddr>()
-        .map_err(|_| "its address is not one".to_string())?;
+        .map_err(|_| "its address is not valid".to_string())?;
     let mut ollama = TcpStream::connect_timeout(&at, Duration::from_secs(3)).map_err(|_| {
         "the AI assistant does not answer (it may be stopped, or still starting)".to_string()
     })?;
@@ -1560,22 +1563,22 @@ fn answer_line(
 }
 
 /// Said when the answer stopped before Ollama marked it as finished.
-pub const CUT_OFF: &str = "it stopped before it ended; ask again";
+pub const CUT_OFF: &str = "it stopped before the end. Ask again";
 
 /// Said when the answer reached the length an answer may have (ANSWER_TOKENS) before the
 /// model had finished it.
 pub const LENGTH_LIMIT: &str =
-    "it reached its length limit before it ended; ask again about one thing at a time";
+    "it reached its length limit before the end. Ask about one thing at a time";
 
 /// Said when the model could not have the memory it needs: free memory comes back when
 /// the apps need less, and a smaller model needs less (ASSISTANT.md, "Changing your mind").
-pub const MEMORY: &str = "the model needs more memory than is free for it now, so it was stopped; ask again in a while, when your apps need less. If it keeps happening, choose a smaller model (ASSISTANT.md, \"Changing your mind\")";
+pub const MEMORY: &str = "the model needs more memory than is free right now, so it was stopped. Ask again later, when your apps use less. If it keeps happening, choose a smaller model (see ASSISTANT.md, \"Changing your mind\")";
 
 /// Ollama's error in words a person can act on.
 fn plain_error(said: &str) -> String {
     let lower = said.to_lowercase();
     if lower.contains("not found") {
-        "its model is not there yet (it may still be downloading; setup run again fetches it)"
+        "its model is not there yet. It may still be downloading. Running setup again also downloads it"
             .into()
     } else if lower.contains("memory") || lower.contains("killed") {
         // Say what a person can do about it, not only that it was stopped.
@@ -1583,7 +1586,7 @@ fn plain_error(said: &str) -> String {
     } else if lower.contains("while running the model") || lower.contains("unexpectedly stopped") {
         // Its runner was ended under it: most often the kernel takes the memory back for
         // the apps (the model goes first), and Ollama then says only "unexpected".
-        "the model was stopped while it answered, most likely because your apps needed the memory; ask again in a while".into()
+        "the model was stopped while it answered, most likely because your apps needed the memory. Ask again later".into()
     } else {
         format!("it said \"{}\"", chars(&redact(said, &[])))
     }
@@ -1616,7 +1619,7 @@ pub(crate) mod tests {
         // wait "once it has answered", for an answer nobody will see.
         let said = busy();
         assert!(!said.contains("once it has answered"), "{said}");
-        assert!(said.contains("ask again in a moment"), "{said}");
+        assert!(said.contains("Ask again in a moment"), "{said}");
         assert!(
             said.contains(&format!("within {} seconds", LIMITS.abandon.as_secs())),
             "{said}"
@@ -2607,7 +2610,7 @@ pub(crate) mod tests {
         let said = job_blocked(&lock, &|_| false);
         assert_eq!(
             said.as_deref(),
-            Some("A NekoServer upgrade or a move to a new drive is under way")
+            Some("A NekoServer upgrade or a move to a new drive is running")
         );
         drop(held_open);
         assert_eq!(job_blocked(&lock, &|_| false), None);
@@ -3136,7 +3139,7 @@ pub(crate) mod tests {
         // As Ollama says it when the model does not fit at all: what to do is said too.
         let (address, _) = fake_ollama(Some("HTTP/1.0 500 Internal Server Error\r\n\r\n{\"error\":\"model requires more system memory (5.5 GiB) than is available (3.1 GiB)\"}".into()));
         let why = collect(&address, &LIMITS).0.unwrap_err();
-        assert!(why.contains("ask again in a while"), "{why}");
+        assert!(why.contains("Ask again later"), "{why}");
         assert!(why.contains("choose a smaller model"), "{why}");
         assert!(include_str!("../../ASSISTANT.md").contains("## Changing your mind"));
         // Killed by the kernel for the apps' sake.
@@ -3263,11 +3266,11 @@ pub(crate) mod tests {
     fn a_cut_off_answer_says_it_was_cut_off() {
         assert_eq!(
             failed_words(LENGTH_LIMIT),
-            "Neko's answer was cut off: it reached its length limit before it ended; ask again about one thing at a time"
+            "Neko's answer was cut off: it reached its length limit before the end. Ask about one thing at a time"
         );
         assert_eq!(
             failed_words(CUT_OFF),
-            "Neko's answer was cut off: it stopped before it ended; ask again"
+            "Neko's answer was cut off: it stopped before the end. Ask again"
         );
         assert_eq!(
             failed_words(TOO_LONG),
@@ -3406,7 +3409,7 @@ pub(crate) mod tests {
         // Ollama has nothing and nothing is being written: not downloaded (cut off).
         let said = model_missing(&data, "qwen3.5:4b", Some(&none)).unwrap();
         assert!(
-            said.contains("not downloaded yet") && said.contains("needs the internet"),
+            said.contains("not downloaded yet") && said.contains("while your server is online"),
             "{said}"
         );
         // An unfinished download file written a moment ago: still downloading.
