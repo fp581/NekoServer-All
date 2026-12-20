@@ -1383,7 +1383,7 @@ class RecoveryWizardTests(unittest.TestCase):
         checked.unverified = 2
         said = checked.summary()
         self.assertIn('2 files had no recorded checksum yet (the backup that copied them did not finish, ', said)
-        self.assertIn('or they were backed up before checksums were kept)', said)
+        self.assertIn('or they were backed up before NekoServer saved checksums)', said)
 
     def test_a_damaged_backup_file_is_left_out_and_named_and_the_rest_restored(self):
         self.write('usb/nextcloud/alice/files/a.txt', b'kept safe')
@@ -1578,8 +1578,8 @@ class RecoveryWizardTests(unittest.TestCase):
     def assert_hdd_copy_not_repaired(self, out, left, keys, why):
         said = '\n'.join(out)
         for key in keys:
-            self.assertIn(f'{key}: already intact; the HDD copy was NOT repaired: {why}', said)
-        self.assertNotIn('repaired the HDD', said)
+            self.assertIn(f'{key}: already intact; the media drive copy was NOT repaired: {why}', said)
+        self.assertNotIn('repaired the media drive', said)
         self.assertEqual(left['archive']['missing'], keys)  # the HDD warnings stay
         self.assertEqual(left['usb_photos']['missing'], keys)
 
@@ -1587,7 +1587,7 @@ class RecoveryWizardTests(unittest.TestCase):
         keys = self.hdd_copies_missing('a.jpg', 'b.jpg')
         out, left = self.repair_with_hdd(None)  # nothing is mounted at the HDD's folder
         self.assertEqual(self.files_under(self.media), [], 'nothing may land under the HDD mount folder')
-        self.assert_hdd_copy_not_repaired(out, left, keys, f'the HDD is not mounted at {self.media}')
+        self.assert_hdd_copy_not_repaired(out, left, keys, f'your server cannot open the media drive at {self.media}')
         self.assertIn('Its copies were NOT repaired, and their warnings stay listed', '\n'.join(out))
 
     def test_repair_never_writes_onto_another_drive_at_the_hdd_folder(self):
@@ -1601,7 +1601,7 @@ class RecoveryWizardTests(unittest.TestCase):
         ):  # the right drive, another subvolume
             out, left = self.repair_with_hdd(mounted)
             self.assertEqual(self.files_under(self.media), before, mounted)
-            self.assert_hdd_copy_not_repaired(out, left, keys, 'the HDD is not mounted at')
+            self.assert_hdd_copy_not_repaired(out, left, keys, 'your server cannot open the media drive at')
 
     def unplugged_during(self, *, keep_identity):
         """Repair two missing HDD copies; the HDD is unplugged while the first is written:
@@ -1632,12 +1632,13 @@ class RecoveryWizardTests(unittest.TestCase):
         # a.jpg reached the HDD before it went; b.jpg was never written anywhere.
         self.assertEqual(self.files_under(unplugged / 'photos/archive/upload'), [('a.jpg', b'good a.jpg')])
         self.assertIn(
-            'upload/a.jpg: the HDD copy was written, but its checksum was NOT recorded (the HDD was '
+            'upload/a.jpg: the media drive copy was written, but its checksum was NOT saved (the media drive was '
             'disconnected or changed during the repair), so it stays listed',
             said,
         )
         self.assertIn(
-            'upload/b.jpg: the HDD copy was NOT repaired: the HDD was disconnected or changed during the repair', said
+            'upload/b.jpg: the media drive copy was NOT repaired: the media drive was disconnected or changed during the repair',
+            said,
         )
         self.assertEqual(left['archive']['missing'], keys)
 
@@ -1648,7 +1649,7 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertEqual(
             self.files_under(unplugged / 'photos/archive/upload'), [('a.jpg', b'good a.jpg'), ('b.jpg', b'good b.jpg')]
         )
-        self.assertIn('upload/b.jpg: the HDD copy was written, but its checksum was NOT recorded', said)
+        self.assertIn('upload/b.jpg: the media drive copy was written, but its checksum was NOT saved', said)
         self.assertEqual(left['archive']['missing'], ['upload/b.jpg'])
 
     def test_a_folder_of_another_drive_inside_the_archive_is_never_written_through(self):
@@ -1668,7 +1669,9 @@ class RecoveryWizardTests(unittest.TestCase):
         with mock.patch.object(recovery_wizard.os, 'fstat', side_effect=fstat):
             out, left = self.repair(self.root / 'usb')
         self.assertEqual(self.files_under(self.media), [])
-        self.assertIn('the HDD copy was NOT repaired: "archive" in the HDD is on another drive', '\n'.join(out))
+        self.assertIn(
+            'the media drive copy was NOT repaired: "archive" in the media drive is on another drive', '\n'.join(out)
+        )
         self.assertEqual(left['archive']['missing'], keys)
 
     # A copy a restore finds missing is offered by the repair option.
@@ -1693,7 +1696,7 @@ class RecoveryWizardTests(unittest.TestCase):
             archive['checksums'], {'upload/u/missing.jpg': hashlib.sha256(b'gone from the HDD').hexdigest()}
         )
         repaired, left = self.repair(self.root / 'usb')
-        self.assertIn('upload/u/missing.jpg: repaired the HDD copy', '\n'.join(repaired))
+        self.assertIn('upload/u/missing.jpg: repaired the media drive copy', '\n'.join(repaired))
         self.assertEqual((self.media / 'photos/archive/upload/u/missing.jpg').read_bytes(), b'gone from the HDD')
         self.assertEqual(left['archive']['missing'], [])
 
@@ -1718,7 +1721,7 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertNotIn('cannot come back from it', said)
         self.assertNotIn('Fix damaged backup copies" (in', said)
         self.assertIn('2 files (for example library/u1/colon:a.jpg, library/u1/img_0001.jpg) are not on this USB', said)
-        self.assertIn('They are safe on the HDD', said)
+        self.assertIn('They are safe on the media drive', said)
         self.assertIn('Done: 1 file copied', said)
         self.assertFalse((self.root / 'ssd/reports/integrity.json').exists())
 
@@ -1776,7 +1779,7 @@ class RecoveryWizardTests(unittest.TestCase):
             (cloud['missing'], cloud['checksums']), ([f'alice/files/{dated}'], {f'alice/files/{dated}': sha})
         )
         out, left = self.repair(self.root / 'usb')
-        self.assertIn(f'alice/files/{dated}: repaired the USB copy', '\n'.join(out))
+        self.assertIn(f'alice/files/{dated}: repaired the USB drive copy', '\n'.join(out))
         self.assertEqual((self.root / 'usb/nextcloud/alice/files' / dated).read_bytes(), b'version two')
         self.assertEqual(left['usb_nextcloud']['missing'], [])
 
@@ -1795,7 +1798,7 @@ class RecoveryWizardTests(unittest.TestCase):
         out, left = self.repair(usb, '3')  # Keep both as they are
         self.assertEqual((hdd / 'upload/a.jpg').read_bytes(), b'hdd version')
         self.assertEqual((usb / 'upload/a.jpg').read_bytes(), b'usb version')
-        self.assertIn('both copies were kept', '\n'.join(out))
+        self.assertIn('Both copies were left as they are', '\n'.join(out))
         self.assertEqual(left['usb_photos']['disagree'], ['upload/a.jpg'])
         self.assertNotEqual(recovery_wizard.read_ledger(hdd), recovery_wizard.read_ledger(usb))
 
@@ -1946,7 +1949,7 @@ class RecoveryWizardTests(unittest.TestCase):
         out, left = self.repair(self.root / 'usb', '2', '2')
         said = '\n'.join(out)
         self.assertIn('alice/files/gone.txt: the saved copy is missing', said)
-        self.assertIn('alice/files/report.txt: accepted as lost (the damaged copy is kept in neko-damaged/', said)
+        self.assertIn('alice/files/report.txt: accepted as lost (the damaged copy is saved in neko-damaged/', said)
         aside = next((tree / 'neko-damaged').iterdir())
         self.assertEqual((aside / 'alice/files/report.txt').read_bytes(), b'versiXn one')
         self.assertFalse((tree / 'alice/files/report.txt').exists())
@@ -2134,7 +2137,7 @@ class RecoveryWizardTests(unittest.TestCase):
         out = '\n'.join(self.restore_cloud('1', '1', '1', 'yes'))
         self.assertIn(
             'Checksums matched for 0 files; 1 file had no recorded checksum yet (the backup that '
-            'copied it did not finish, or it was backed up before checksums were kept)',
+            'copied it did not finish, or it was backed up before NekoServer saved checksums)',
             out,
         )
         self.assertIn('Done: 1 file copied', out)
@@ -2357,7 +2360,7 @@ class RecoveryWizardTests(unittest.TestCase):
         ):
             out = []
             recovery_wizard.restore_passwords(self.config, answers(), out.append)
-        self.assertIn('No password list on the HDD, nor on the USB drive', out[-1])
+        self.assertIn('No password list was found on the media drive, nor on the USB drive', out[-1])
 
     def test_a_drive_that_fills_up_mid_restore_says_what_is_there(self):
         import errno
@@ -2425,7 +2428,7 @@ class RecoveryWizardTests(unittest.TestCase):
         self.write('src/.report.txt.neko-latest', b'report.neko-20261022T120000Z.txt')
         said = []
         recovery_wizard.copy_latest([('src', self.root / 'src')], self.root / 'restored', output=said.append)
-        self.assertIn('1 file had more than one version; you get its newest one:', said)
+        self.assertIn('1 file had more than one version. You get its newest one:', said)
 
     def test_a_password_list_from_a_snapshot_without_a_backup_key(self):
         import tarfile

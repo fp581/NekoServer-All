@@ -39,7 +39,7 @@ class IncompleteMarkTests(unittest.TestCase):
             # A kill here runs no more code: the mark must already be on the drive.
             self.assertEqual(self.marks(), ['nextcloud-neko-20261124-110719-INCOMPLETE.txt'])
             mark = self.home / self.marks()[0]
-            self.assertIn('stopped part-way', mark.read_text())
+            self.assertIn('stopped half way', mark.read_text())
             self.assertIn(f'sudo rm -r "{self.target}"', mark.read_text())
         self.assertEqual(self.marks(), [])
 

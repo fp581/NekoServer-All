@@ -933,9 +933,7 @@ class ReadOnlyCheckTests(unittest.TestCase):
             with self.subTest(action=action):
                 self.calls.clear()
                 self.still_at = '/srv/other-folder\n'
-                with self.assertRaisesRegex(
-                    RuntimeError, 'still connected at /srv/other-folder, so it was NOT checked'
-                ):
+                with self.assertRaisesRegex(RuntimeError, 'still open at /srv/other-folder, so it was NOT checked'):
                     self.check([typed], action=action)
                 self.assertNotIn('e2fsck', self.order())
                 self.assertNotIn('apps', self.order())

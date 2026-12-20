@@ -228,16 +228,17 @@ class AcceptedAndPresentTests(TempCase):
         self.assertEqual(
             checked.kept_off_note(),
             (
-                "4 files (for example p/a.jpg, p/b.jpg, p/c.jpg) are not on this USB drive: its filesystem (exFAT) "
-                "can't store their names. They are safe on the HDD: restore them from the HDD's weekly copy."
+                "4 files (for example p/a.jpg, p/b.jpg, p/c.jpg) are not on this USB drive, because its filesystem "
+                "(exFAT) can't store their names. They are safe on the media drive. Restore them from the media "
+                "drive's weekly copy."
             ),
         )
         checked.kept_off = ['p/a.jpg']
         self.assertEqual(
             checked.kept_off_note(),
             (
-                "1 file (for example p/a.jpg) is not on this USB drive: its filesystem (exFAT) can't store their "
-                "names. They are safe on the HDD: restore them from the HDD's weekly copy."
+                "1 file (for example p/a.jpg) is not on this USB drive, because its filesystem (exFAT) can't store "
+                "their names. They are safe on the media drive. Restore them from the media drive's weekly copy."
             ),
         )
 
@@ -458,7 +459,7 @@ class NewestVersionTests(TempCase):
         self.assertEqual(
             said,
             [
-                '1 file had more than one version; you get its newest one:',
+                '1 file had more than one version. You get its newest one:',
                 '  p/b.jpg: version from Oct 20 (3 versions on the backup)',
             ],
         )
