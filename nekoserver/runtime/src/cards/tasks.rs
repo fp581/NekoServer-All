@@ -340,8 +340,22 @@ fn take_back(place: &Place, cfg: &Value, task: &Task) -> std::result::Result<Str
     Ok(words)
 }
 
-/// The rebuilt catalogue in place of the empty one (and its journal files).
+/// The rebuilt catalogue in place of the empty one (and its journal files). Under the lock
+/// of the catalogue's own set, which a card set up on the page holds while it is enrolled
+/// (made now when the catalogue has none, so the page waits for the same lock), the
+/// catalogue is looked at again just before it is replaced: the cards took long to read,
+/// and one enrolled meanwhile must never be forgotten.
 fn put_in_place(place: &Place, store: &Store) -> Result<()> {
+    let (own, _) = place
+        .open()?
+        .start_set(super::fact("set_name"))
+        .map_err(super::card_error)?;
+    let _own = SetLock::take(&place.folder, &own).map_err(super::card_error)?;
+    if own_set_has_cards(place) {
+        return Err(common::Error::new(
+            "A card of this server's own set was set up meanwhile on the page, so nothing was taken back. The cards of the earlier set are as they were",
+        ));
+    }
     let target = place.catalogue();
     let fresh = place.folder.join("catalogue-taken-back.tmp");
     let _ = std::fs::remove_file(&fresh);
@@ -469,6 +483,33 @@ mod tests {
             ..CardError::new(Kind::Io, "read")
         };
         assert!(read_failed(1, &io, "reading").contains("taken out"));
+    }
+
+    /// A card set up on the page while the older cards were read: the catalogue that
+    /// knows it is never replaced by the rebuilt one.
+    #[test]
+    fn a_card_enrolled_meanwhile_keeps_the_catalogue() {
+        let s = crate::cardset::testkit::Scratch::new("tasks-enrolled-meanwhile");
+        let place = Place {
+            folder: s.dir("cards"),
+        };
+        let rebuilt = Store::in_memory().unwrap();
+        let (card, _) = crate::cardset::testkit::card(&s, 1);
+        let identity = drives::identity_at(&card).unwrap().unwrap();
+        let mut own = place.open().unwrap();
+        own.start_set("Our set").unwrap();
+        own.saw_volume(&identity, 1 << 30, "2026-12-20T10:00:00Z")
+            .unwrap();
+        drop(own);
+        let refused = put_in_place(&place, &rebuilt).unwrap_err().to_string();
+        assert!(refused.contains("set up meanwhile"), "{refused}");
+        assert_eq!(place.open().unwrap().volumes().unwrap().len(), 1);
+        // With no card of its own, the rebuilt catalogue takes its place.
+        let empty = Place {
+            folder: s.dir("empty"),
+        };
+        empty.open().unwrap();
+        put_in_place(&empty, &rebuilt).unwrap();
     }
 
     #[test]

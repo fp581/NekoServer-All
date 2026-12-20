@@ -282,6 +282,20 @@ pub fn enrol(
         .start_set(super::fact("set_name"))
         .map_err(super::card_error)?;
     let _set = SetLock::take(&place.folder, &set_id).map_err(super::card_error)?;
+    // Read again under the set's lock: "Take these cards back" may have put a rebuilt
+    // catalogue in place of the one opened above, and a card written into that one would
+    // be known nowhere.
+    let mut store = place.open()?;
+    if store
+        .backup_set()
+        .map_err(super::card_error)?
+        .map(|(id, _)| id)
+        != Some(set_id.clone())
+    {
+        return Ok(refuse(
+            "The cards of an earlier set were taken back meanwhile: look again.",
+        ));
+    }
     let next = store
         .volumes()
         .map_err(super::card_error)?
