@@ -9,6 +9,7 @@ deleted, and the result names it. After the commit point the kind's folders at t
 were the apps' own (the switch found them empty), so an undo then takes all they hold, as before."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import contextlib
 import json
 import os
 import shutil
@@ -21,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import migrate  # noqa: E402
 import storage_jobs  # noqa: E402
+from tests import foreign_files  # noqa: E402
 from tests.test_storage_jobs import ID, Jobs, copy, copy_deleting, last_result, saved_journal  # noqa: E402
 
 FILMS = {'library/tv/show.mkv': 'show', 'library/downloads/a.part': 'dl', 'library/downloads/music/s.flac': 'song'}
@@ -518,6 +520,191 @@ class CutWhileUndoingTests(Owned):
         self.assertEqual((self.d3 / 'library/downloads/a.part').read_text(), 'dl')
         self.assertEqual((self.d3 / 'library/tv/show.mkv').read_text(), 'show')
         self.assertEqual(last_result(self.root)['state'], 'resumed')
+
+
+class EveryUndoStepTests(Jobs):
+    """Each drive job, with the owner's things where its undo works, stopped at every rename and
+    every delete it makes (inside its rename loops and inside the delete of its new copy too) by
+    a failure, or by the power going off and then the start's repair (an undo done again after
+    a partial one): nothing of the owner's is touched, the files are where the settings say, and
+    whatever of the job's is left at the new place is named in the result."""
+
+    STEPS = foreign_files.Steps((os, 'rename'), (os, 'unlink'), (os, 'rmdir'))
+    FILMS = {
+        'library/tv/show.mkv': 'show',
+        'library/tv/Show/s01.mkv': 'episode',
+        'library/downloads/a.part': 'a',
+        'library/downloads/b.part': 'b',
+    }
+
+    def setUp(self):
+        super().setUp()
+        self.d3 = self.root / 'drives/d3'
+        for patch in (
+            mock.patch.object(migrate, 'copy', copy_deleting),
+            mock.patch.object(storage_jobs, 'run'),
+            # Hundreds of runs: what reaches the disk when is not what these tests are about.
+            mock.patch.object(os, 'fsync', lambda fd: None),
+            mock.patch.object(storage_jobs, 'sync_drives', lambda *folders: None),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def scene(self, job):
+        """A fresh world: the films on media, or, for a move back, moved to d3 with their old copy
+        on media. The music's downloads, in the films' downloads folder at the job's new place, make
+        the job move the films' downloads in one by one."""
+        for name in ('media', 'drives/d3', 'state', 'run', 'outside'):
+            shutil.rmtree(self.root / name, ignore_errors=True)
+            (self.root / name).mkdir(parents=True)
+        self.config = json.loads(json.dumps(self.config))
+        self.config['locations'] = {'movies': 'media', 'music': 'd3' if job == 'move' else 'media'}
+        self.files(self.root / 'media', **self.FILMS)
+        music = self.d3 if job == 'move' else self.root / 'media'
+        self.files(music, **{'library/downloads/music/s.flac': 'song'})
+        for path in self.settings:
+            path.write_text(json.dumps(self.config))
+        if job == 'back':
+            self.assertEqual(self.run_job('move', kind='movies', to='d3'), 0)
+            self.config = self.saved()
+        self.new = self.root / 'media' if job == 'back' else self.d3
+        self.old = self.d3 if job == 'back' else self.root / 'media'
+        self.where = self.config['locations']['movies']
+        self.before = foreign_files.tree_hash(self.old)
+        self.sentinel = foreign_files.Sentinel(self, self.root / 'outside')
+        self.planted = False
+        return self.sentinel
+
+    def job(self, job, plant, when):
+        """The job run once, the owner planting `plant(new place)` at `when`: "copy" (during the last
+        copy), "rename" (after the job moved a.part into place) or "commit" (between the switch and a
+        commit that fails)."""
+        rename, commit = os.rename, storage_jobs.Job.commit
+
+        def once():
+            if not self.planted:
+                self.planted = True
+                plant(self.new)
+
+        def copied(source, target, final=False, **kwargs):
+            copy_deleting(source, target, final=final, **kwargs)
+            if final and when == 'copy':
+                once()
+
+        def renamed(source, target, *args, **kwargs):
+            rename(source, target, *args, **kwargs)
+            if when == 'rename' and Path(target) == self.new / 'library/downloads/a.part':
+                once()
+
+        def committed(job_, *args, **kwargs):
+            if when != 'commit':
+                return commit(job_, *args, **kwargs)
+            once()
+            raise OSError('Read-only file system')
+
+        request = {'kind': 'movies', **({'to': 'd3'} if job == 'move' else {'copy': ID})}
+        with (
+            mock.patch.object(migrate, 'copy', copied),
+            mock.patch.object(os, 'rename', renamed),
+            mock.patch.object(storage_jobs.Job, 'commit', committed),
+        ):
+            storage_jobs.run_request(
+                dict(self.request(job, **request), id='1' * 16),
+                self.config,
+                self.settings,
+                self.root / 'state',
+                self.root / 'run',
+                out=lambda *_: None,
+            )
+
+    def resume(self):
+        storage_jobs.resume(self.config, self.settings, self.root / 'state', self.root / 'run', out=lambda *_: None)
+
+    def retry(self):
+        """ "Try again" while the journal waits, then: the job undone, its files where they were, and
+        anything of the job's still at the new place named."""
+        if saved_journal(self.root):
+            self.run_job('retry')
+        self.assertIsNone(saved_journal(self.root))
+        self.assertEqual(self.saved()['locations']['movies'], self.where)
+        for rel, text in self.FILMS.items():
+            self.assertEqual((self.where_files() / rel).read_text(), text, rel)
+        message = last_result(self.root)['message']
+        foreign_files.assert_unchanged_when_said(self, message, self.before, foreign_files.tree_hash(self.old))
+        owners = {str(path) for path in self.sentinel.items}
+        for path in self.new.rglob('*'):
+            if path.is_dir() or str(path) in owners or path.name == 's.flac' or 'nekoserver-old-' in str(path):
+                continue
+            self.assertTrue(
+                any(str(above) in message for above in (path, *path.parents) if above != self.new),
+                f'{path} of the job is left at the new place, unnamed: {message}',
+            )
+
+    def where_files(self):
+        return self.old if self.where == 'd3' else self.root / 'media'
+
+    def every_step(self, job, plant, when):
+        foreign_files.every_step(
+            self,
+            self.STEPS,
+            lambda: self.scene(job),
+            lambda: self.job(job, plant, when),
+            self.retry,
+            self.resume,
+        )
+
+    def same_name(self, new):
+        self.sentinel.plant([new / 'library/tv'], colliding=['show.mkv'])
+
+    def between_renames(self, new):
+        self.sentinel.plant([new / 'library/downloads'], colliding=['b.part'], mine=lambda folder: True)
+
+    def deep_inside(self, new):
+        self.sentinel.plant([new / 'library/tv/Show'])
+
+    def test_a_move_with_an_owners_file_of_the_same_name_at_the_new_place(self):
+        self.every_step('move', self.same_name, 'copy')
+
+    def test_a_move_with_an_owners_file_appearing_between_two_renames(self):
+        self.every_step('move', self.between_renames, 'rename')
+
+    def test_a_move_with_an_owners_file_deep_in_a_folder_already_put_in_place(self):
+        self.every_step('move', self.deep_inside, 'commit')
+
+    def test_a_move_back_with_an_owners_file_of_the_same_name_at_the_new_place(self):
+        self.every_step('back', self.same_name, 'copy')
+
+    def test_a_move_back_with_an_owners_file_appearing_between_two_renames(self):
+        self.every_step('back', self.between_renames, 'rename')
+
+    def test_a_move_back_with_an_owners_file_deep_in_a_folder_already_put_in_place(self):
+        self.every_step('back', self.deep_inside, 'commit')
+
+    def cut(self, step, run):
+        with self.STEPS.failing_at(step, foreign_files.PowerCut()), contextlib.suppress(foreign_files.PowerCut):
+            run()
+
+    def test_an_undo_cut_off_twice_still_leaves_the_owners_file_of_the_same_name(self):
+        """The power going off at any step of the undo, and again at any step of the undo done
+        again at the start: the third time it ends, and the owner's file is still there."""
+
+        def run():
+            self.job('move', self.same_name, 'copy')
+
+        self.scene('move')
+        for first in range(self.STEPS.count(run)):
+            self.scene('move')
+            self.cut(first, run)
+            if (saved_journal(self.root) or {}).get('phase') != 'switch':
+                continue  # the job ended, or was cut before its switch: nothing of a switch to undo
+            for second in range(self.STEPS.count(self.resume)):
+                with self.subTest(first=first, second=second):
+                    self.scene('move')
+                    self.cut(first, run)
+                    self.cut(second, self.resume)
+                    self.resume()
+                    self.retry()
+                    self.sentinel.assert_untouched()
 
 
 if __name__ == '__main__':

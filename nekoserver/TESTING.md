@@ -139,7 +139,10 @@ outside, the same way for every job:
   cut there followed by the start's repair, lets the owner add files, then tries the job again.
 
 It is used today for `migrate.py`'s drive move (`tests/test_migrate_own_copy.py`), the Drives
-page's move (`tests/test_storage_jobs_owned.py`) and setup's NAS check. A new job that deletes,
+page's move (`tests/test_storage_jobs_owned.py`), the undo of a move and a move back
+(`tests/test_storage_undo_owned.py`) and setup's NAS check. Steps over `os.rename`, `os.unlink`
+and `os.rmdir` stop a job in the middle of a rename loop or of a folder's delete, not only
+between its own functions. A new job that deletes,
 or a change to one, gets such a test.
 
 ## The fourteen user journeys

@@ -184,7 +184,8 @@ def every_step(test, steps, scene, run, retry, resume=None, owner_adds=None, mod
     planted may have been touched. `retry` and `resume` may assert more of their own."""
     if resume is None:
         modes = tuple(m for m in modes if m != 'power cut')
-    total = steps.count(lambda: (scene(), run()))
+    scene()  # its own steps (clearing the last world away) are not the job's
+    total = steps.count(run)
     test.assertGreater(total, 0, 'the job took no step that can fail')
     for n in range(total):
         for mode in modes:

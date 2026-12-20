@@ -142,10 +142,6 @@ class OwnedTests(Jobs):
         self.assertIsNone(saved_journal(self.root))
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 @unittest.skipUnless(shutil.which('rsync'), 'rsync is not installed')
 class EveryStepTests(Jobs):
     """A move stopped at any step (a failure, or the power going off, then the start's
@@ -200,3 +196,7 @@ class EveryStepTests(Jobs):
             (storage_jobs, 'retire_folders'),
         )
         foreign_files.every_step(self, steps, self.scene, self.move, self.again, self.power_back, self.owner_adds)
+
+
+if __name__ == '__main__':
+    unittest.main()
