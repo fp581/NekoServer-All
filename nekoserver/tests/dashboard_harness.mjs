@@ -1182,12 +1182,12 @@ SPECIAL.nestRestoreFlow = async ({ cards, steps, answer = { ok: true, message: '
     } else if (what === 'redraw') {
       card = app.nestRestoreCard(cards[value]);
     } else if (what === 'restore') {
-      await press(buttonNamed(card, 'Restore'));
+      await press(buttonNamed(card, 'Restore into the new folder'));
       await settle();
       card = app.nestRestoreCard(cards[cards.length - 1]); // drawn again after the answer
     }
   }
-  const restore = buttonNamed(card, 'Restore');
+  const restore = buttonNamed(card, 'Restore into the new folder');
   return {
     words: shown(card),
     off: restore ? restore.disabled === true : null,

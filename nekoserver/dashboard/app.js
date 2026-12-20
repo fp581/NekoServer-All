@@ -2828,14 +2828,24 @@ function cardsSummary(set) {
   }
   return lines;
 }
+/* A card's state other than in use (archive format 1, cardset/store.rs VolumeState), in
+ * words a family can read. */
+const CARD_STATES = {
+  unavailable: 'cannot be read now',
+  lost: 'marked as lost',
+  retired: 'no longer written to',
+  damaged: 'damaged',
+  identity_conflict: 'another card has the same name: keep only one of them plugged in'
+};
 /* One card of the set, in a line. */
 function cardLine(c) {
+  const st = text(c.state);
   return joined([
     'Card ' + c.number,
     c.plugged ? 'in now' : 'not in',
     plural(count(c.files), 'file'),
     c.full ? 'full' : '',
-    c.state && c.state !== 'in_use' ? c.state.replaceAll('_', ' ') : ''
+    st && st !== 'in_use' ? text(CARD_STATES[st], st.replaceAll('_', ' ')) : ''
   ]);
 }
 /* What the page offers for one drive plugged in: a card of the set, one that can become
@@ -3749,7 +3759,7 @@ function nestRestoreCard(c) {
     hold(chosen());
   });
   const go = button(
-    'Restore',
+    'Restore into the new folder',
     () => {
       const point = chosen();
       if (!point) {
@@ -10737,7 +10747,8 @@ function oldCopyRow(k, busy, signed) {
     whyNot = oldCopyWhyNot(copy),
     // Why a move back would be refused (on the drive the files are on now, or on a drive
     // that is away): not offered then (storage_jobs.py back_problem, copy_away).
-    backWhyNot = text(copy.back_why_not) || null;
+    backWhyNot = text(copy.back_why_not) || null,
+    kindWords = text(k.words).toLowerCase();
   row.append(
     el(
       'p',
@@ -10750,6 +10761,16 @@ function oldCopyRow(k, busy, signed) {
         ', from ' +
         ago(copy.at) +
         '.'
+    )
+  );
+  row.append(
+    hint(
+      'This is where your ' +
+        kindWords +
+        (kindWords === 'music' ? ' was' : ' were') +
+        ' before the last move. NekoServer keeps it until you delete it, so you can move ' +
+        (kindWords === 'music' ? 'it' : 'them') +
+        ' back.'
     )
   );
   if (signed) {

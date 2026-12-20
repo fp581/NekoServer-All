@@ -49,6 +49,9 @@ Fixes for what an outside review of rc.12 found, and one found in the soak test.
 
 ### Clearer words on the dashboard
 - The Backup cards button "Take these cards back" is now "Use these cards again", with a line above it that says what the cards are ("These cards were made by this server before it was set up again"); its window asks "Use these cards again?" and its button says "Use these cards". It now names the set and the cards it showed, so other cards plugged in since are refused with words that ask to look again, and it can no longer be started twice by a double press. Cards of two different sets plugged in at once are not offered together.
+- The Backup cards page now says a card's state in plain words ("cannot be read now", "no longer written to", "another card has the same name: keep only one of them plugged in") instead of words such as "identity conflict".
+- The Drives page says what an old copy is under it: where your files were before the last move, kept until you delete it so you can move them back.
+- The Family Nest Restore card's button now says where the files go: "Restore into the new folder".
 
 ### Found in the soak test
 - The Updates page now uses the settle days you chose for its "installs from" dates, and shows when NekoServer upgrades by itself are switched off: setup now gives the dashboard both settings.

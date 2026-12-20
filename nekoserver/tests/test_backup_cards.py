@@ -258,6 +258,17 @@ class PageTests(unittest.TestCase):
         )
         self.assertEqual(said[2]['said'], 'Card 1 of your set.')
 
+    def test_a_card_s_state_is_said_in_plain_words(self):
+        def line(state):
+            return {'number': 3, 'plugged': False, 'files': 5, 'state': state}
+
+        said = page(*[('cardLine', line(s)) for s in ('identity_conflict', 'unavailable', 'retired', 'lost')])
+        self.assertNotIn('identity conflict', said[0])
+        self.assertIn('another card has the same name', said[0])
+        self.assertIn('cannot be read now', said[1])
+        self.assertIn('no longer written to', said[2])
+        self.assertIn('marked as lost', said[3])
+
     def test_use_these_cards_again_names_the_set_and_the_cards_shown(self):
         # The server takes back only the set and the cards the page showed (cards/tasks.rs
         # not_as_shown): the request names them.

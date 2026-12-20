@@ -334,8 +334,12 @@ The nest, not the family member's server, removes old restore points: the family
 
 ### On the same server
 
-**Restore files** → **Show the restore points**, choose one, tick the **Folders to
-restore**, and choose **Into this new folder**. Restored files always go to a new or empty
+**Restore files** → **Show the restore points**, choose one, then under **What to restore**
+keep **Only the folders ticked below** and tick the folders (or choose **Everything in this
+restore point**), choose **Into this new folder**, and press **Restore into the new
+folder**. What you choose stays chosen while the page refreshes; when the nest's tidy-up
+removes the restore point you chose, the card says so and waits for you to choose another.
+Restored files always go to a new or empty
 folder, so nothing on the server is overwritten. Every file is checked as it is written.
 The new folder is open to every user of the server; each file in it keeps its own owner
 and permissions, as it had when it was backed up.
