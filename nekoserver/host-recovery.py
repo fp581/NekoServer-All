@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Verify a host/user snapshot or restore it into a NEW, isolated directory.
+"""Check a backup of this PC's system and user settings, or restore it into a NEW folder of its own.
 
-This ad hoc tool never starts containers or writes to live OS, user or Samba paths.
+This tool never starts an app and never writes to the settings your server uses now (system, users, shared folders).
 """
 
 import sys

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Verify a media snapshot or restore it into a NEW, isolated directory.
+"""Check an app snapshot, or restore it into a NEW folder of its own.
 
-This ad hoc tool never starts containers or writes to live application paths.
+This tool never starts an app and never writes where your apps keep their files now.
 """
 
 import sys
