@@ -1342,6 +1342,30 @@ class DriveFolderTests(unittest.TestCase):
                          {'change': 'target', 'kind': 'tv', 'target': 'tv', 'full': True})  # fmt: skip
         self.assertRegex(request['id'], r'^[0-9a-f]{16}$')
 
+    def test_two_kinds_switched_in_one_timer_run_end_in_one_answer_with_the_worst_state(self):
+        """Films end "partial" (Radarr not told), then shows "done": each run writes the one
+        answer the page reads, so the films' trouble must not be written over."""
+        said = {
+            'movies': ('partial', 'Not every app could be told about the extra room.', ['root_folders']),
+            'tv': ('done', 'New shows are saved in the extra room now.', []),
+        }
+        with tempfile.TemporaryDirectory() as folder:
+
+            def ran(settings, request, also, quiet=False):
+                asked = json.loads(Path(request).read_text())
+                state, message, failed = said[asked['kind']]
+                answer = {'id': asked['id'], 'asked': asked, 'state': state, 'message': message, 'failed': failed}
+                media_locations.write_result(folder, {**answer, 'notes': [], 'log': []})
+                return 0
+
+            due = lambda config: [('movies', 'movies'), ('tv', 'tv')]  # noqa: E731
+            media_locations.overflow(self.pc.kept, None, folder, due=due, run_change=ran)
+            answer = json.loads((Path(folder) / media_locations.FACTS['result']).read_text())
+        self.assertEqual(answer['state'], 'partial')
+        self.assertIn('Films: Not every app could be told about the extra room.', answer['message'])
+        self.assertIn('Shows: New shows are saved in the extra room now.', answer['message'])
+        self.assertEqual(answer['failed'], ['root_folders'])
+
     def test_a_change_waits_for_an_unfinished_update_or_drives_job_and_so_does_the_timer(self):
         """A change restarts the media apps and writes into their settings: never while an
         app update waits to be undone, or a Drives change stopped part-way. The timer's

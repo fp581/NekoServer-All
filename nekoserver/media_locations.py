@@ -57,6 +57,7 @@ from neko_common import (
     findmnt,
     held_lock_reason,
     hold_operation,
+    json_object,
     media_group,
     media_services,
     music_library,
@@ -775,12 +776,40 @@ def overflow(settings_path, also=None, folder=FOLDER, due=overflow_due, run_chan
     except (RuntimeError, OSError, ValueError, KeyError) as exc:
         print(f'Media folders: extra room not looked at ({exc})')
         return
+    answers = []
     for kind, slot in waiting:
         request = Path(folder) / FACTS.get('overflow_request', 'overflow-request.json')
         asked = {'change': 'target', 'id': os.urandom(8).hex(), 'kind': kind, 'target': slot, 'full': True}
         Path(folder).mkdir(mode=0o700, parents=True, exist_ok=True)
         atomic_json(request, asked)
         (run_change or run)(settings_path, str(request), also, quiet=True)
+        answer = json_object(Path(folder) / FACTS['result'])
+        if answer.get('id') == asked['id']:  # a quiet refusal writes none
+            answers.append((kind, answer))
+    if len(answers) > 1:
+        write_result(folder, one_answer(answers))
+
+
+# How bad a change's end is, worst first: the timer's one answer for several kinds takes the worst.
+STATES = ('failed', 'refused', 'partial', 'done')
+
+
+def one_answer(answers):
+    """One answer for a timer run that switched several kinds ([(kind, its answer)]): each
+    run wrote the one answer the page reads over the one before, so a kind that ended badly
+    would never be said. The worst state, and each kind's own words."""
+    words = {kind: said.capitalize() for kind, _group, said in existing_page.KINDS}
+    worst = min((a for _, a in answers), key=lambda a: STATES.index(a['state']) if a.get('state') in STATES else 0)
+    return {
+        **answers[-1][1],  # the page's view of the folders, as the last run left it
+        'id': worst.get('id'),
+        'asked': worst.get('asked'),
+        'state': worst.get('state'),
+        'message': ' '.join(f'{words.get(kind, kind)}: {a.get("message", "")}' for kind, a in answers),
+        'notes': [note for _, a in answers for note in a.get('notes') or []],
+        'failed': sorted({step for _, a in answers for step in a.get('failed') or []}),
+        'log': [line for _, a in answers for line in a.get('log') or []][-40:],
+    }
 
 
 DO = {'add': add, 'remove': remove, 'target': target, 'make': make}
