@@ -43,20 +43,30 @@ class ReplacementDiskTests(base.Jobs):
         shown = storage_jobs.describe(dict(world(self.disk), named={}))[0]
         return {k: shown[k] for k in ('by_id', 'serial', 'size_bytes')}
 
-    def test_a_disk_a_mirror_could_take_becomes_an_extra_drive_only_with_the_owners_tick(self):
+    def test_a_disk_a_mirror_could_take_is_erased_for_an_extra_drive_only_with_the_owners_tick(self):
         self.arrays.append(pool(self.root / 'media'))
-        self.assertEqual(self.run_job('use', how='take_over', disk=self.asked()), 1)
-        said = last_result(self.root)['message']
-        self.assertIn('Add the replacement drive', said)
-        self.assertIn('Nothing was changed', said)
-        self.assertNotIn('d4', self.config['storage'])
-        self.assertEqual(self.run_job('use', how='take_over', disk=self.asked(), extra_ok=True), 0)
-        self.assertIn('d4', self.saved()['storage'])
+        erase = dict(how='erase', disk=self.asked(), confirm=storage_jobs.confirm_words(self.row()))
+        with mock.patch.object(storage_jobs, 'erase', side_effect=storage_jobs.Refused('x', 'Erased here.')) as erased:
+            self.assertEqual(self.run_job('use', **erase), 1)
+            said = last_result(self.root)['message']
+            self.assertIn('Add the replacement drive', said)
+            self.assertIn('Nothing was changed', said)
+            erased.assert_not_called()
+            self.run_job('use', **erase, extra_ok=True)
+            erased.assert_called_once()
+        # Taken over as it is, it keeps its files: never pointed at the mirror's erase.
+        self.assertEqual(self.run_job('use', how='take_over', disk=self.asked()), 0)
+
+    def row(self):
+        return storage_jobs.describe(dict(world(self.disk), named={}))[0]
 
     def test_a_mirror_being_rebuilt_already_or_too_big_does_not_hold_the_disk(self):
         self.arrays.append(pool(self.root / 'media', rebuilding=True))
         self.arrays.append(dict(pool(self.root / 'media'), id='btrfs-big', min_bytes=10**15))
-        self.assertEqual(self.run_job('use', how='take_over', disk=self.asked()), 0)
+        erase = dict(how='erase', disk=self.asked(), confirm=storage_jobs.confirm_words(self.row()))
+        with mock.patch.object(storage_jobs, 'erase', side_effect=storage_jobs.Refused('x', 'Erased here.')):
+            self.run_job('use', **erase)
+        self.assertIn('Erased here.', last_result(self.root)['message'])
 
 
 class MoveTests(base.Jobs):

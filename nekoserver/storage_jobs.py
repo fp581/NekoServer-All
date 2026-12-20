@@ -1454,9 +1454,11 @@ def use(job):
     """Job A "use": a disk not in use becomes the next extra drive, taken over as it is or
     erased first; mounted at /mnt/nekoserver-drives/<name> by setup run again."""
     row = chosen_disk(job, FACTS['min_bytes'])
-    if mirror_needing(row) and job.request.get('extra_ok') is not True:
-        # The page offers this disk on the mirror's card too: made an Extra drive, it leaves
-        # the mirror on one drive.
+    erasing = job.request['how'] != 'take_over'
+    if erasing and mirror_needing(row) and job.request.get('extra_ok') is not True:
+        # The page offers this disk on the mirror's card too: erased for an Extra drive, it
+        # leaves the mirror on one drive. A disk taken over keeps its files: never pointed
+        # at the mirror's erase.
         raise Stop(
             'A mirror on this server has lost a drive, and this disk could replace it. To rebuild the mirror, press '
             'Use this one beside this disk under Add the replacement drive on the mirror\'s card. To make it an Extra '
