@@ -29,6 +29,7 @@ mod nest;
 mod nextcloud_nightly;
 mod notify;
 mod openrgb;
+mod origin;
 mod os_policy;
 mod preferences;
 mod serve;

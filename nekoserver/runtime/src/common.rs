@@ -799,20 +799,21 @@ pub fn complete_snapshots(root: &Path) -> Result<Vec<(AgeKey, String)>> {
 /// Delete the oldest complete snapshots in `root`, keeping the newest `keep` (0 keeps
 /// all). Hidden `.partial` stages and anything else are left alone. `newest` (the one
 /// just published, even if a clock jump made its name sort first) and `protected` (one
-/// that still holds files later runs left out) are never deleted; `protected` is kept on
-/// top of `keep`. Returns the removed names.
+/// that still holds files later runs left out; those from before the drive was replaced,
+/// origin.rs) are never deleted; `protected` ones are kept on top of `keep`. Returns the
+/// removed names.
 pub fn prune_snapshots(
     root: &Path,
     keep: u64,
     newest: Option<&str>,
-    protected: Option<&str>,
+    protected: &[String],
 ) -> Result<Vec<String>> {
     if keep == 0 || !root.is_dir() {
         return Ok(vec![]);
     }
     let found: Vec<(AgeKey, String)> = complete_snapshots(root)?
         .into_iter()
-        .filter(|(_, name)| Some(name.as_str()) != newest && Some(name.as_str()) != protected)
+        .filter(|(_, name)| Some(name.as_str()) != newest && !protected.contains(name))
         .collect();
     let ahead: Vec<&str> = found
         .iter()
@@ -2935,7 +2936,7 @@ mod lock_tests {
             ["snapshot-100-1", "snapshot-200-1", "snapshot-300-1"]
         );
         assert_eq!(
-            prune_snapshots(&root, 2, Some("snapshot-300-1"), None).unwrap(),
+            prune_snapshots(&root, 2, Some("snapshot-300-1"), &[]).unwrap(),
             ["snapshot-100-1"]
         );
         let mut left: Vec<String> = fs::read_dir(&root)

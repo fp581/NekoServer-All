@@ -3,7 +3,7 @@
 use crate::{
     backup,
     common::{self, Error, Result},
-    nextcloud_nightly, Args, VERSION,
+    nextcloud_nightly, origin, Args, VERSION,
 };
 use serde_json::{json, Value};
 use std::{
@@ -885,8 +885,13 @@ fn snapshot(
             .sum::<u128>()
             + common::RESERVE;
         let drive = backup::backups_drive(&settings);
-        let removed =
-            backup::make_room(&root, needed, &|have| short_of_space(&drive, have, needed))?;
+        // Those from before the apps drive was replaced are never removed (origin.rs).
+        let held = origin::Held::new("apps", origin::apps(data)?, data);
+        let kept = held.snapshots_reported(&root)?;
+        let removed = backup::make_room(&root, needed, &kept, &|have| {
+            short_of_space(&drive, have, needed)
+        })
+        .map_err(|short| held.taking_room(short, &root, &kept))?;
         // From here a failure comes after older snapshots may have been removed for room:
         // it says so (`failed_after_room`), not only why it failed.
         let made = (|| -> Result<(u64, Option<String>)> {
@@ -898,7 +903,7 @@ fn snapshot(
             // away since the first listing makes this snapshot inconsistent.
             unchanged_since_listing(data, names, &devices, &files, &skipped)?;
             verify_staged(payload, &files)?;
-            let manifest = json!({"format":"neko-media-snapshot-v1","version":VERSION,"created_at":common::now(),"containers":containers,"files":files,"skipped":skipped,"storage":common::json(cfgpath,64000)["storage"]});
+            let manifest = json!({"format":"neko-media-snapshot-v1","version":VERSION,"created_at":common::now(),"containers":containers,"files":files,"skipped":skipped,"storage":common::json(cfgpath,64000)["storage"],"origin":held.stamp()});
             // 1 to 7, or the earlier count setup marked; a count that is neither
             // removes nothing and is reported.
             let settings = common::json(cfgpath, 64000);
@@ -914,7 +919,7 @@ fn snapshot(
                 || backup::guard(cfgpath, data, media),
                 &manifest,
                 keep,
-                None,
+                &kept,
             )?;
             Ok((keep, refused))
         })();
@@ -1583,7 +1588,7 @@ mod tests {
                 fs::write(root.join(name).join("manifest.json"), b"{}").unwrap();
             }
         }
-        let removed = common::prune_snapshots(&root, 2, None, None).unwrap();
+        let removed = common::prune_snapshots(&root, 2, None, &[]).unwrap();
         assert_eq!(removed, ["snapshot-50-1", "snapshot-100-1"]);
         let mut left: Vec<String> = fs::read_dir(&root)
             .unwrap()
@@ -1601,7 +1606,7 @@ mod tests {
                 "snapshot-900-1"
             ]
         );
-        assert!(common::prune_snapshots(&root, 0, None, None)
+        assert!(common::prune_snapshots(&root, 0, None, &[])
             .unwrap()
             .is_empty());
         fs::remove_dir_all(root).unwrap();
@@ -1614,7 +1619,7 @@ mod tests {
             dir(&root.join(name));
             fs::write(root.join(name).join("manifest.json"), b"{}").unwrap();
         }
-        let removed = common::prune_snapshots(&root, 1, Some("snapshot-1000-7"), None).unwrap();
+        let removed = common::prune_snapshots(&root, 1, Some("snapshot-1000-7"), &[]).unwrap();
         assert_eq!(removed, ["snapshot-99999999999999999-1"]);
         assert!(root.join("snapshot-1000-7/manifest.json").is_file());
         fs::remove_dir_all(root).unwrap();
@@ -1634,7 +1639,7 @@ mod tests {
             dir(&root.join(name));
             fs::write(root.join(name).join("manifest.json"), b"{}").unwrap();
         }
-        let removed = common::prune_snapshots(&root, 3, Some("snapshot-400-1"), None).unwrap();
+        let removed = common::prune_snapshots(&root, 3, Some("snapshot-400-1"), &[]).unwrap();
         assert_eq!(removed, ["snapshot-99999999999999999-1", "snapshot-100-1"]);
         assert!(root.join("snapshot-200-1").is_dir() && root.join("snapshot-300-1").is_dir());
         fs::remove_dir_all(root).unwrap();

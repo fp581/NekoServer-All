@@ -2,7 +2,7 @@
 use crate::{
     app_snapshot, backup,
     common::{self, Error, Result},
-    Args, VERSION,
+    origin, Args, VERSION,
 };
 use serde_json::{json, Value};
 use std::{
@@ -605,9 +605,11 @@ fn host_manifest(
     };
     json!({"format":"neko-host-snapshot-v1","version":VERSION,"created_at":common::now(),"files":files,"sources":cfg["host_backup"]["sources"],"missing_optional":missing,"left_out":left_out,"skipped":skipped,"smb_was_active":active,"links_are_inert":true,"application_consistency":consistency})
 }
-/// How many snapshots are kept, and the one that is never retired: a run that left
-/// Steam out keeps the last complete snapshot, which has it.
-fn host_keep(cfg: &Value, root: &Path, left_out: &[String]) -> (u64, Option<String>) {
+/// How many snapshots are kept, and those that are never retired: the ones from before
+/// Linux was installed again (`held`, origin.rs: a new Linux has no Steam saves or Samba
+/// accounts yet, so its backups must never push out the old ones), and, when this run
+/// left Steam out, the last complete snapshot, which has it.
+fn host_keep(cfg: &Value, root: &Path, left_out: &[String], held: &[String]) -> (u64, Vec<String>) {
     // 1 to 7, or the older count setup recorded under "earlier"; any other count
     // removes nothing, and the journal says so.
     let (keep, refused) = backup::keep_count(
@@ -618,11 +620,10 @@ fn host_keep(cfg: &Value, root: &Path, left_out: &[String]) -> (u64, Option<Stri
     if let Some(why) = refused {
         println!("Host snapshot: {why}");
     }
-    let protected = if left_out.is_empty() {
-        None
-    } else {
-        newest_complete(root)
-    };
+    let mut protected = held.to_vec();
+    if !left_out.is_empty() {
+        protected.extend(newest_complete(root));
+    }
     (keep, protected)
 }
 fn snapshot(
@@ -658,7 +659,9 @@ fn snapshot(
         let _hdd = common::expect_drive(media)?;
         let (mut files, missing, skipped) = inventory(selected)?;
         let root = host_root(media)?;
-        room_for(cfg, &root, &files)?;
+        let held = origin::Held::new("host", origin::system()?, data);
+        let kept = held.snapshots_reported(&root)?;
+        room_for(cfg, &root, &files).map_err(|short| held.taking_room(short, &root, &kept))?;
         let stage = backup::stage_snapshot(&root)?;
         copy_files(&mut files, selected, &stage.payload)?;
         unchanged_while_copied(&files, &missing, selected)?;
@@ -666,8 +669,9 @@ fn snapshot(
         if samba {
             probe_absent(&["pgrep", "-x", "smbd|winbindd|nmbd|samba"])?;
         }
-        let manifest = host_manifest(cfg, &files, (&missing, &skipped, &left_out), active);
-        let (keep, protected) = host_keep(cfg, &root, &left_out);
+        let mut manifest = host_manifest(cfg, &files, (&missing, &skipped, &left_out), active);
+        manifest["origin"] = held.stamp();
+        let (keep, protected) = host_keep(cfg, &root, &left_out, &kept);
         backup::publish_snapshot(
             &root,
             &stage,
@@ -675,7 +679,7 @@ fn snapshot(
             || backup::guard(cfgpath, data, media),
             &manifest,
             keep,
-            protected.as_deref(),
+            &protected,
         )?;
         println!("{}", written(&stage.name, &files, &root, &left_out));
         Ok(())
@@ -900,7 +904,7 @@ mod tests {
         snap("snapshot-300-1", &["source1"]);
         // Keep 2: 300 (just made) and 200, plus 100 because it is the only one with Steam.
         let removed =
-            common::prune_snapshots(&root, 2, Some("snapshot-300-1"), Some("snapshot-100-1"))
+            common::prune_snapshots(&root, 2, Some("snapshot-300-1"), &["snapshot-100-1".into()])
                 .unwrap();
         assert!(removed.is_empty());
         snap("snapshot-400-1", &["source1"]);
@@ -908,14 +912,14 @@ mod tests {
             &root,
             2,
             Some("snapshot-400-1"),
-            newest_complete(&root).as_deref(),
+            &Vec::from_iter(newest_complete(&root)),
         )
         .unwrap();
         assert_eq!(removed, ["snapshot-200-1"]);
         assert!(root.join("snapshot-100-1").exists());
         // A complete run again: the old one goes as usual.
         snap("snapshot-500-1", &[]);
-        let removed = common::prune_snapshots(&root, 2, Some("snapshot-500-1"), None).unwrap();
+        let removed = common::prune_snapshots(&root, 2, Some("snapshot-500-1"), &[]).unwrap();
         assert_eq!(removed, ["snapshot-100-1", "snapshot-300-1"]);
         fs::remove_dir_all(root).unwrap();
     }
@@ -1031,12 +1035,21 @@ mod split_helpers {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         // Steam copied: nothing is spared.
-        assert_eq!(host_keep(&cfg, &root, &[]), (3, None));
+        assert_eq!(host_keep(&cfg, &root, &[], &[]), (3, vec![]));
         // Steam left out: the newest complete snapshot (none here yet) is spared.
-        assert_eq!(host_keep(&cfg, &root, &steam), (3, newest_complete(&root)));
+        assert_eq!(
+            host_keep(&cfg, &root, &steam, &[]),
+            (3, Vec::from_iter(newest_complete(&root)))
+        );
         // A count that is neither 1 to 7 nor an earlier one: nothing removed.
         let odd = json!({"host_backup": {"keep_snapshots": 9}});
-        assert_eq!(host_keep(&odd, &root, &[]).0, 0);
+        assert_eq!(host_keep(&odd, &root, &[], &[]).0, 0);
+        // A new Linux has no Steam saves: the snapshots from before it (origin.rs) are
+        // kept whatever this run left out, with the newest complete one when Steam is.
+        let before = vec!["snapshot-1-1".to_string()];
+        assert_eq!(host_keep(&cfg, &root, &[], &before), (3, before.clone()));
+        let with_steam = [before.clone(), Vec::from_iter(newest_complete(&root))].concat();
+        assert_eq!(host_keep(&cfg, &root, &steam, &before).1, with_steam);
         fs::remove_dir_all(root).unwrap();
     }
     #[test]

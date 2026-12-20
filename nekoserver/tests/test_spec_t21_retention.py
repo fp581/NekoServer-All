@@ -125,7 +125,7 @@ class RetentionTests(unittest.TestCase):
         )
         # Each count has its own setting; the app backup's is not borrowed anywhere.
         # The settings backup reads its own count in host_keep, which its snapshot calls.
-        self.assertIn('host_keep(cfg, &root, &left_out)', self.functions[('host_snapshot', 'snapshot')])
+        self.assertIn('host_keep(cfg, &root, &left_out, &kept)', self.functions[('host_snapshot', 'snapshot')])
         self.assertIn('["host_backup"]["keep_snapshots"]', self.functions[('host_snapshot', 'host_keep')])
         self.assertIn('["maintenance"]["keep_snapshots"]', self.functions[('maintenance', 'keep_snapshots')])
 

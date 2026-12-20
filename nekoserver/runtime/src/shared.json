@@ -108,6 +108,11 @@
     "password_lists": 3,
     "database_copies": 4
   },
+  "old_backups": {
+    "_about": "Backups made before the apps drive was replaced or Linux installed again are kept until the owner restores that kind from them or says they may go (origin.rs). The record of each kind, in this folder on the apps drive, lists the origins whose backups may go; the runtime, the control service and the recovery menu's restores (backup_origin.py) write it.",
+    "folder": "installer/old-backups",
+    "kinds": ["apps", "nextcloud", "immich", "passwords", "host"]
+  },
   "left_out": {
     "_about": "The list the weekly copy keeps on an exFAT USB drive of the photos it left out because exFAT can't store their names (backup.rs mirror_on). They are safe on the HDD: a restore from the USB drive (recovery_wizard.py) says so, and never calls them missing copies to repair.",
     "file": ".neko-left-out.json",
