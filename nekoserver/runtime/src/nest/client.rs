@@ -1013,7 +1013,8 @@ pub fn original_places(paths: &[String]) -> Result<(Vec<String>, Vec<String>)> {
 }
 
 /// One restic restore of `includes` from `snapshot` into `target`, each file checked as
-/// it is written: restic's last status or summary line.
+/// it is written: restic's last status or summary line. `beat` is called at each of
+/// restic's progress lines, while it is at work.
 fn restore_into(
     restic: &Restic,
     invite: &Invite,
@@ -1021,6 +1022,7 @@ fn restore_into(
     target: &Path,
     includes: &[String],
     overwrite: &str,
+    beat: &mut dyn FnMut(),
 ) -> Result<Value> {
     // The new folder opens for everyone, like the folders restic restores inside it: each
     // file keeps its own owner and mode, so a private file stays private.
@@ -1052,6 +1054,7 @@ fn restore_into(
     // No time limit: hundreds of GB over a home upload take days, and a restore stopped
     // part-way starts over in a new folder, so a limit would stop it every time.
     let done = restic.stream(&args, Duration::MAX, &mut |line| {
+        beat();
         if let Ok(v) = serde_json::from_str::<Value>(line) {
             if v["message_type"] == "status" || v["message_type"] == "summary" {
                 last = v;
@@ -1070,12 +1073,39 @@ fn restore_into(
     Ok(last)
 }
 
+/// A file's device, inode number and status change time: which file it is, whatever its
+/// name, and that nothing changed it since (a new file that reuses a deleted file's inode
+/// number has a later time).
+type FileId = (u64, u64, i64);
+
+/// The files under `path` that plain_files_only would change (device files, and files with
+/// the set-user-ID or set-group-ID bit), as they are before a restore writes there: they
+/// are the owner's, so they stay as they are. Links are not followed.
+fn special_files(path: &Path, found: &mut Vec<FileId>) {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return;
+    };
+    let kind = meta.file_type();
+    if kind.is_dir() {
+        for entry in std::fs::read_dir(path).into_iter().flatten().flatten() {
+            special_files(&entry.path(), found);
+        }
+    } else if kind.is_block_device()
+        || kind.is_char_device()
+        || (kind.is_file() && meta.mode() & 0o6000 != 0)
+    {
+        found.push((meta.dev(), meta.ino(), meta.ctime()));
+    }
+}
+
 /// Takes the set-user-ID and set-group-ID bits off each file under `path` and removes its
-/// device files. restic, running as root, gives each file the owner and mode its snapshot
+/// device files, but for those in `spare` (there before the restore: the owner's).
+/// restic, running as root, gives each file the owner and mode its snapshot
 /// names, and the snapshot comes from the nest, so a program in it must never run as its
 /// owner, nor a device file open a disk. Each folder is opened without following links,
 /// so a link put in place meanwhile never leads the walk anywhere else.
-fn plain_files_only(path: &Path) -> Result<()> {
+fn plain_files_only(path: &Path, spare: &[FileId]) -> Result<()> {
     use std::fs::{OpenOptions, Permissions};
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -1083,6 +1113,9 @@ fn plain_files_only(path: &Path) -> Result<()> {
         return Ok(());
     };
     let kind = meta.file_type();
+    if !kind.is_dir() && spare.contains(&(meta.dev(), meta.ino(), meta.ctime())) {
+        return Ok(());
+    }
     let open = |flags| {
         OpenOptions::new()
             .read(true)
@@ -1095,7 +1128,7 @@ fn plain_files_only(path: &Path) -> Result<()> {
         let folder = open(libc::O_DIRECTORY)?;
         let inside = PathBuf::from(format!("/proc/self/fd/{}", folder.as_raw_fd()));
         for entry in std::fs::read_dir(&inside)? {
-            plain_files_only(&inside.join(entry?.file_name()))?;
+            plain_files_only(&inside.join(entry?.file_name()), spare)?;
         }
     } else if kind.is_file() && meta.mode() & 0o6000 != 0 {
         let file = open(0)?;
@@ -1153,13 +1186,14 @@ fn restore_groups(
     target: &Path,
     groups: [(Vec<String>, &str); 2],
     everything: bool,
+    beat: &mut dyn FnMut(),
 ) -> (u64, Result<()>) {
     let mut bytes = 0;
     for (group, overwrite) in groups {
         if group.is_empty() && !(everything && overwrite == "never") {
             continue;
         }
-        match restore_into(restic, invite, snapshot, target, &group, overwrite) {
+        match restore_into(restic, invite, snapshot, target, &group, overwrite, beat) {
             Ok(last) => bytes += last["bytes_restored"].as_u64().unwrap_or(0),
             Err(e) => return (bytes, Err(e)),
         }
@@ -1179,12 +1213,19 @@ pub fn restore(place: &Place) -> Result<()> {
     let mut state = json!({"state": "running", "snapshot": snapshot, "target": request["target"], "original": request["original"] == true, "started_at": super::now(), "message": "Restoring."});
     let result_path = place.client_file("restore.json");
     // Setup's restore into the folders' own places keeps, until it completes, the folders
-    // it found missing or empty at its first try. A try cut off left the file restic was
-    // writing half written: tried again, those folders hold only what the restore wrote,
-    // so files there that differ from the backup are written again. Folders that held
-    // files already (a drive that survived) keep them: they may be newer than the backup.
+    // it found missing or empty at its first try ("filled"). A try cut off left the file
+    // restic was writing half written: tried again, those folders hold only what the
+    // restore wrote, so files there that differ from the backup are written again. Folders
+    // that held files already (a drive that survived) keep them: they may be newer than
+    // the backup. It also keeps the programs and device files those held ("spare"), which
+    // stay as they are, and when a try last wrote ("seen"), so a folder changed after that
+    // by someone else ("changed") is never written over.
     let unfinished = place.client_file("restore-original.json");
     let again = request["original"] == true && unfinished.exists();
+    let mut mark = match again {
+        true => read(&unfinished),
+        false => json!({}),
+    };
     write(&result_path, &state)?;
     let outcome = (|| -> Result<Value> {
         if snapshot.is_empty() || !snapshot.bytes().all(|c| c.is_ascii_hexdigit()) {
@@ -1203,18 +1244,29 @@ pub fn restore(place: &Place) -> Result<()> {
         // names, and one that names none restores nothing.
         let everything = paths.is_empty() && request["original"] != true;
         let (mut not_here, mut left_out) = (String::new(), Vec::new());
-        let filled = read(&unfinished)["filled"].clone();
-        let cut_off =
-            |p: &String| again && filled.as_array().is_some_and(|f| f.contains(&json!(p)));
+        if again {
+            changed_since_cut_off(&mut mark);
+            write(&unfinished, &mark)?;
+        }
+        let listed = |key: &str| mark[key].as_array().cloned().unwrap_or_default();
+        let (filled, changed) = (listed("filled"), listed("changed"));
+        let cut_off = |p: &String| again && filled.contains(&json!(p));
+        let rewrite = |p: &String| cut_off(p) && !changed.contains(&json!(p));
         let (target, place_words) = if request["original"] == true {
             (paths, left_out) = original_places(&paths)?;
             not_here = not_here_words(&left_out, cut_off);
+            not_here += &changed_words(&paths, |p| cut_off(p) && !rewrite(p));
             if !again {
                 let filled: Vec<&String> = paths
                     .iter()
                     .filter(|p| holds_no_files(Path::new(p)))
                     .collect();
-                write(&unfinished, &json!({"filled": filled}))?;
+                let mut spare = Vec::new();
+                for path in paths.iter().filter(|p| !filled.contains(p)) {
+                    special_files(Path::new(path), &mut spare);
+                }
+                mark = json!({"filled": filled, "spare": spare, "seen": super::now()});
+                write(&unfinished, &mark)?;
             }
             let words = if paths.is_empty() {
                 "none of its folders".to_string()
@@ -1235,14 +1287,26 @@ pub fn restore(place: &Place) -> Result<()> {
             false => vec![target.clone()],
         };
         let (written_again, kept): (Vec<String>, Vec<String>) =
-            paths.into_iter().partition(cut_off);
+            paths.into_iter().partition(rewrite);
         let rewrites = !written_again.is_empty();
         let groups = [(kept, "never"), (written_again, "if-changed")];
-        let (bytes, ended) =
-            restore_groups(&restic, &invite, &snapshot, &target, groups, everything);
+        // While restic writes, setup's restore notes now and then that it is still at work,
+        // so a try after this one tells its files from those put there later.
+        let mut last_beat = super::now();
+        let mut beat = || {
+            if request["original"] == true && super::now() >= last_beat + 60 {
+                last_beat = super::now();
+                mark["seen"] = json!(last_beat);
+                let _ = write(&unfinished, &mark);
+            }
+        };
+        let (bytes, ended) = restore_groups(
+            &restic, &invite, &snapshot, &target, groups, everything, &mut beat,
+        );
         // Also after a restore that stopped: the files it wrote stay.
+        let spare: Vec<FileId> = serde_json::from_value(mark["spare"].clone()).unwrap_or_default();
         for folder in written {
-            plain_files_only(&folder)?;
+            plain_files_only(&folder, &spare)?;
         }
         ended?;
         Ok(
@@ -1270,6 +1334,62 @@ pub fn restore(place: &Place) -> Result<()> {
         }
     }
     write(&result_path, &state)
+}
+
+/// How long after a try's last note that it was at work (`seen`) its own writes may still
+/// be dated: restic --json reports progress many times a second, but the note is written
+/// at most once a minute, and restic may finish a file it had begun a while later.
+const SEEN_SLACK: u64 = 300;
+
+/// Adds to `mark["changed"]` each folder of `mark["filled"]` where something changed after
+/// the cut-off try last wrote (`mark["seen"]`, with SEEN_SLACK): a file put there or
+/// changed. Such a folder is no longer only what the restore wrote, so it is never written
+/// over again. With no note of when (an older release's try), every folder holding a file
+/// counts as changed.
+fn changed_since_cut_off(mark: &mut Value) {
+    let seen = mark["seen"].as_u64().map_or(0, |seen| seen + SEEN_SLACK);
+    let mut changed: Vec<Value> = mark["changed"].as_array().cloned().unwrap_or_default();
+    for folder in mark["filled"].as_array().into_iter().flatten() {
+        let Some(path) = folder.as_str() else {
+            continue;
+        };
+        if !changed.contains(folder) && changed_after(Path::new(path), seen) {
+            changed.push(folder.clone());
+        }
+    }
+    mark["changed"] = json!(changed);
+}
+
+/// Whether a file under `path` (a folder's own times do not count: setup may make or
+/// set up folders between tries) changed after `seen`, in seconds since 1970: its status
+/// change time, which a restore cannot set back. Links are not followed.
+fn changed_after(path: &Path, seen: u64) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    match meta.is_dir() {
+        true => std::fs::read_dir(path)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|entry| changed_after(&entry.path(), seen)),
+        false => meta.ctime() > seen as i64,
+    }
+}
+
+/// What setup's restore into the folders' own places says of the folders the cut-off try
+/// was filling where something changed since (`changed`): nothing when there are none.
+fn changed_words(paths: &[String], changed: impl Fn(&String) -> bool) -> String {
+    let late: Vec<&str> = paths
+        .iter()
+        .filter(|p| changed(p))
+        .map(String::as_str)
+        .collect();
+    match late.is_empty() {
+        true => String::new(),
+        false => format!(" {} changed after the earlier try was cut off, so nothing there was written over: a file that try was writing there may be half written. To be sure, restore those folders from the dashboard's Family Nest page into a new folder too, and compare.", late.join(", ")),
+    }
 }
 
 /// What setup's restore into the folders' own places says of the folders it left out
@@ -1734,6 +1854,111 @@ mod tests {
         assert_eq!(ended["state"], "completed");
         assert!(ended["message"].as_str().unwrap().contains("written again"));
         assert!(!place.client_file("restore-original.json").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A program that was in a folder on a drive that survived, before setup's restore
+    /// into place, keeps its mode: only what the restore wrote is made plain.
+    #[test]
+    fn a_restore_into_place_leaves_the_files_that_were_there_as_they_were() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, place, _) = paired_place("restore-theirs-kept");
+        let documents = root.join("documents");
+        std::fs::create_dir_all(&documents).unwrap();
+        let tool = documents.join("tool");
+        std::fs::write(&tool, "").unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o4755)).unwrap();
+        let restic = root.join("no-restic");
+        std::fs::write(
+            &restic,
+            format!(
+                "#!/bin/sh\ncase \"$*\" in *restore*) touch {d}/restored && chmod 4755 {d}/restored;; esac\n",
+                d = documents.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let request = json!({"snapshot": "ab12", "paths": [documents], "original": true});
+        write(&place.client_file("restore-request.json"), &request).unwrap();
+        restore(&place).unwrap();
+        assert_eq!(
+            read(&place.client_file("restore.json"))["state"],
+            "completed"
+        );
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode(&tool), 0o4755);
+        assert_eq!(mode(&documents.join("restored")), 0o755);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A folder the cut-off try was filling, where something changed after that try: the
+    /// next try writes nothing over it, and says that a file there may be half written.
+    #[test]
+    fn a_restore_tried_again_never_writes_over_files_put_there_since() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, place, _) = paired_place("restore-again-owner");
+        let restic = root.join("no-restic");
+        std::fs::write(
+            &restic,
+            format!(
+                "#!/bin/sh\necho \"$@\" >> {}/args\nexit 1\n",
+                root.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (photos, music) = (root.join("photos"), root.join("music"));
+        std::fs::create_dir_all(&photos).unwrap();
+        std::fs::create_dir_all(&music).unwrap();
+        let paths = json!([photos.display().to_string(), music.display().to_string()]);
+        let request = json!({"snapshot": "ab12", "paths": paths, "original": true});
+        write(&place.client_file("restore-request.json"), &request).unwrap();
+        restore(&place).unwrap();
+        // Ten minutes later the owner puts a photo of their own in the folder.
+        let unfinished = place.client_file("restore-original.json");
+        let mut mark = read(&unfinished);
+        mark["seen"] = json!(super::super::now() - 600);
+        write(&unfinished, &mark).unwrap();
+        std::fs::write(photos.join("mine.jpg"), "the owner's").unwrap();
+        std::fs::write(
+            &restic,
+            format!("#!/bin/sh\necho \"$@\" >> {}/args\n", root.display()),
+        )
+        .unwrap();
+        std::fs::remove_file(root.join("args")).unwrap();
+        restore(&place).unwrap();
+        let tried = std::fs::read_to_string(root.join("args")).unwrap();
+        let line = |overwrite: &str| {
+            tried
+                .lines()
+                .find(|l| l.contains(overwrite))
+                .map(str::to_string)
+        };
+        assert!(
+            line("never").unwrap().contains(&*photos.to_string_lossy()),
+            "{tried}"
+        );
+        assert!(
+            line("if-changed")
+                .unwrap()
+                .contains(&*music.to_string_lossy()),
+            "{tried}"
+        );
+        assert!(
+            !line("if-changed")
+                .unwrap()
+                .contains(&*photos.to_string_lossy()),
+            "{tried}"
+        );
+        let message = read(&place.client_file("restore.json"))["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(
+            message.contains(&format!("{} changed after", photos.display())),
+            "{message}"
+        );
+        assert!(message.contains("half written"), "{message}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

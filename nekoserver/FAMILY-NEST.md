@@ -387,6 +387,9 @@ the nest reachable (shared with your new server's Tailscale account, step 2 abov
    start; run `sudo bash install.sh` again and it asks again, to restore into the same
    places. What was restored so far is kept. In a folder that was missing or held no files
    (only empty folders or lost+found) before the first try, a file it cut off part-way is written again; a folder that held files keeps them.
+   A file you put into such a folder after the cut-off try is never written over: that
+   folder is then restored like one that held files, and setup says a file there may be
+   half written, so you can restore it into a new folder too and compare.
 6. Backups go on to the same slot, with the same folders, once the restore has completed.
    Until then they wait, and **Back up now** too: the Family Nest page and the alerts say
    so. Run `sudo bash install.sh` to finish the restore, or answer No to it there.
@@ -436,7 +439,8 @@ Recovery Kit**, pair, then **Restore files**.
   system's own may be chosen, folders readable by root only included, and a restore writes
   the files back as root, with the owners and permissions the backup holds, except that no
   restored program runs as its owner (its set-user-ID and set-group-ID bits are taken off)
-  and device files are left out. Keep the PIN as private as the server's admin password.
+  and device files are left out. Files that were in a folder before the restore wrote
+  there are left exactly as they were. Keep the PIN as private as the server's admin password.
 - The nest's Tailscale machines and the backup service follow their makers' releases
   (`tailscale/tailscale:stable`, `restic/rest-server:latest`) on the weekly update nights,
   after the settle days. Each update is checked before it is kept: the machines must still
