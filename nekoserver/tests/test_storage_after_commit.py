@@ -263,3 +263,55 @@ class UndoWithTheNewDriveAway(AfterCommit):
         self.plug_in('d3')
         storage_jobs.waiting_work(self.config, self.root / 'state', out=lambda *_: None)
         self.assertEqual((self.root / 'media/library/tv/saved-right-after.mkv').read_text(), 'from the phone')
+
+
+class UndoAfterTheSwitch(AfterCommit):
+    """Setup refuses the new place after the switch: the move is undone. What is at the new place
+    is copied back to the old one, and the new copy is deleted only when everything in it is
+    provably at the old place too."""
+
+    def refused(self, written=None, during_undo=None):
+        def setup(job):
+            if job.config['locations'].get('movies') == 'd3':
+                self.files(self.d3, **(written or {}))
+                raise RuntimeError('the media step failed')
+
+        real = storage_jobs.take_out_of_place
+
+        def take_out(job, *args):
+            if during_undo:
+                during_undo()
+            return real(job, *args)
+
+        with (
+            mock.patch.object(storage_jobs, 'setup_again', setup),
+            mock.patch.object(storage_jobs, 'refused_place', return_value=True),
+            mock.patch.object(storage_jobs, 'take_out_of_place', take_out),
+        ):
+            self.assertEqual(self.run_job('move', kind='movies', to='d3'), 1)
+        return last_result(self.root)['message']
+
+    def test_what_the_apps_wrote_is_copied_back_and_the_new_copy_goes(self):
+        message = self.refused({'library/tv/uploaded-during-setup.mkv': 'family video'})
+        self.assertEqual((self.root / 'media/library/tv/uploaded-during-setup.mkv').read_text(), 'family video')
+        self.assertFalse(list(self.d3.glob('nekoserver-new-*')))
+        self.assertIn('Nothing was changed', message)
+
+    def test_a_save_between_the_copy_back_and_the_delete_is_kept_and_named(self):
+        def samba_save():
+            self.files(self.d3, **{'library/tv/saved-over-samba.mkv': 'only here'})
+
+        message = self.refused(during_undo=samba_save)
+        found = list(self.root.rglob('saved-over-samba.mkv'))
+        self.assertEqual(len(found), 1, 'the save was deleted')
+        kept = next(self.d3.glob('nekoserver-new-*'))
+        self.assertIn(str(kept), message)
+        self.assertNotIn('Nothing was changed', message)
+
+    def test_a_file_that_differs_at_the_old_place_is_kept_beside(self):
+        self.refused({'library/tv/show.mkv': 'edited at the new place'})
+        tv = self.root / 'media/library/tv'
+        self.assertEqual((tv / 'show.mkv').read_text(), 'edited at the new place')
+        self.assertEqual(
+            (tv / ('show.mkv' + storage_jobs.KEPT.format(id=self.request('move')['id']))).read_text(), 'show'
+        )

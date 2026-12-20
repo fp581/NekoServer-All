@@ -473,6 +473,9 @@ def media_overflow_units(data, settings=None):
 # or finished by the second as the computer starts, before Docker.
 
 
+RESUME_BEFORE_SHARES = ('smb.service', 'smbd.service', 'nmb.service', 'nmbd.service')
+
+
 def storage_units(data, settings=None):
     """The Drives page's two units: this release's storage_jobs.py, given the settings kept
     with it and the file setup was run from (both written when a job changes them)."""
@@ -489,7 +492,10 @@ def storage_units(data, settings=None):
         + f'{run} run {configs} --request {request}\n',
         facts['resume']: '[Unit]\nDescription=NekoServer finish or undo a drives change a power cut stopped\n'
         + f'RequiresMountsFor={data}\nAfter=local-fs.target nekoserver-mirror-start.service\n'
-        + 'Before=docker.service\nConditionPathExists='
+        # Before every writer NekoServer starts: the apps (Docker) and the shared folders
+        # (Samba, named smb on Arch and Fedora, smbd on Debian and Ubuntu). A save over a share
+        # at the new place before an undo there has run is then never possible.
+        + f'Before=docker.service {" ".join(RESUME_BEFORE_SHARES)}\nConditionPathExists='
         + str(Path(facts['state']) / facts['journal'])
         + '\n[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=30min\n'
         + f'{run} resume {configs}\n'

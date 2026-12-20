@@ -2529,11 +2529,11 @@ def unswitch(job, kind, here, stopped, why):
             unswitch_files(job, kind, here)
         else:
             # Undone at the start already, before Docker (resume): only what an app wrote in a
-            # new folder since (one its record still named) is added, nothing deleted.
+            # new folder since (one its record still named) is added, nothing deleted or lost.
             for old, new, skip in zip(paths(job.config, kind, here), paths(job.config, kind, to), kind_skips(kind)):
                 if new.is_dir() and not os.path.ismount(new) and own_entries(new, skip):
                     old.mkdir(parents=True, exist_ok=True)
-                    migrate.copy(new, old, out=job.out, **copy_skip(skip))
+                    migrate.copy(new, old, out=job.out, keep=KEPT.format(id=job.id), **copy_skip(skip))
         try:
             setup_again(job)
         except Exception as error:  # noqa: BLE001
@@ -2634,13 +2634,14 @@ def unswitch_files(job, kind, here):
         wait_for(job.state, bring_back_waits(job, kind, to))
         job.journal('unswitch', True, copied_back=True, left_on=to)
     if not job.undo().get('copied_back'):
-        # A copy back cut off is done again from the new place, still whole; once undo_move
-        # below has begun to empty it, never again: its last pass would delete at the old
-        # place everything the new place no longer has.
+        # Added to the old place, which may hold what is in no other place (a file saved there
+        # after the last copy), so nothing there is deleted and a file there that is replaced
+        # is kept beside. Done again from the new place while it is still whole; once undo_move
+        # below has begun to empty it, never again.
         for old, new, skip in zip(paths(job.config, kind, here), paths(job.config, kind, to), kind_skips(kind)):
             if new.is_dir() and not os.path.ismount(new):
                 old.mkdir(parents=True, exist_ok=True)
-                migrate.copy(new, old, final=True, out=job.out, **copy_skip(skip))
+                migrate.copy(new, old, out=job.out, keep=KEPT.format(id=job.id), **copy_skip(skip))
         sync_drives(root_of(job.config, here))
         job.journal('unswitch', True, copied_back=True)
     apply_change(job.config, job.undo()['change'])
@@ -2689,12 +2690,16 @@ def undo_move(job):
         left, changed = take_out_of_place(job, kind, to, staging, placed)
         if proven is None:
             left, changed = [], left + changed  # nothing there is provably anyone's
-        # The staging copy is deleted only when it holds exactly what the switch recorded: a
-        # file written into it while it was put back is not provably the job's.
-        keep = job.action == 'move' and not committed
-        keep = keep and not (
-            copy_as_placed(job, kind, to, staging, placed) if proven else copy_like_old_place(job, kind, staging)
-        )
+        # The staging copy is deleted only when all of it is provably somewhere else: before the
+        # commit point, when it holds exactly what the switch recorded (a file written into it
+        # while it was put back is not provably the job's); after it (an unswitch, which copied
+        # the new place back first), when every file in it is at the old place as it is here.
+        if committed:
+            keep = job.action == 'move' and phase == 'unswitch' and bool(not_copied_back(job, kind, here, staging))
+        else:
+            keep = job.action == 'move' and not (
+                copy_as_placed(job, kind, to, staging, placed) if proven else copy_like_old_place(job, kind, staging)
+            )
         # Said once everything is back in the staging copy and before any of it is deleted:
         # take_back knows what is the job's only while the staging copy is whole, so an undo
         # done again after a power cut in the delete below never takes anything back again.
@@ -2774,6 +2779,44 @@ def put_there(entry, copy_, names):
         return False
 
 
+def not_copied_back(job, kind, here, staging):
+    """The files (and links) in the staging copy that the old place `here` does not have as they
+    are here (kind, size, time to the second, a link's target): what an undo after the commit
+    point would lose if it deleted the staging copy (something written at the new place after
+    the copy back, a Samba save say). The old place away: all of it."""
+    if not here or away(job.config, here):
+        return [str(staging)]
+    missing = []
+    for copy_, old, skip in zip(
+        paths(job.config, kind, here, staging), paths(job.config, kind, here), kind_skips(kind)
+    ):
+        for top, folders, files in os.walk(copy_):
+            if top == os.fspath(copy_):
+                folders[:] = [name for name in folders if name not in skip]
+            for name in files + [f for f in folders if os.path.islink(os.path.join(top, f))]:
+                path = os.path.join(top, name)
+                if not same_entry(path, old / os.path.relpath(path, copy_)):
+                    missing.append(path)
+    return missing
+
+
+def same_entry(path, other):
+    """Whether `other` is what `path` is: a file of the same size and time (to the second, as a
+    copy keeps it), or a link to the same place."""
+    import stat
+
+    try:
+        a, b = os.lstat(path), os.lstat(other)
+    except OSError:
+        return False
+    if stat.S_ISLNK(a.st_mode) or stat.S_ISLNK(b.st_mode):
+        return stat.S_ISLNK(a.st_mode) == stat.S_ISLNK(b.st_mode) and os.readlink(path) == os.readlink(other)
+    return stat.S_IFMT(a.st_mode) == stat.S_IFMT(b.st_mode) and (a.st_size, int(a.st_mtime)) == (
+        b.st_size,
+        int(b.st_mtime),
+    )
+
+
 def copy_as_placed(job, kind, to, staging, placed):
     """Whether the staging copy holds nothing but what the switch recorded, each entry as it
     was (put_there's test from the other side): only then is all of it the job's."""
@@ -2807,6 +2850,13 @@ KEPT_WORDS = (
 )
 
 
+UNSWITCH_KEPT_WORDS = (
+    ' What the apps wrote at the new place was copied back. Something there could not be found at the old place '
+    'afterwards (written while the move was being undone, say), so what was at the new place is kept in {kept}: '
+    'look there, keep what you need, then delete it.'
+)
+
+
 def undone_words(job, words):
     """`words` of a job that ended, with what its undo left at the new place (left_words); when
     an undo before the commit point kept its new copy, the promise that nothing was changed
@@ -2816,6 +2866,8 @@ def undone_words(job, words):
     if (undo.get('kept') or undo.get('changed')) and not saved.get('committed'):
         said = 'Your files are still where they were, and the settings were not changed.'
         words = PROMISE.sub(said, words) + (KEPT_WORDS.format(kept=undo['kept']) if undo.get('kept') else '')
+    elif undo.get('kept') and saved.get('phase') == 'unswitch':
+        words = PROMISE.sub('', words).rstrip() + UNSWITCH_KEPT_WORDS.format(kept=undo['kept'])
     return words + left_words(job)
 
 

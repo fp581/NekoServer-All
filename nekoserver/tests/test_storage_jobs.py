@@ -794,7 +794,8 @@ class UnitTests(unittest.TestCase):
         self.assertIn('TimeoutStartSec=infinity', job)
         self.assertNotIn('[Install]', job)
         resume = units['nekoserver-storage-resume.service']
-        self.assertIn('Before=docker.service\n', resume)
+        # Before the apps and the shared folders: nothing writes at a new place before an undo there.
+        self.assertIn('Before=docker.service smb.service smbd.service nmb.service nmbd.service\n', resume)
         self.assertIn('ConditionPathExists=/etc/nekoserver-backups/storage/journal.json\n', resume)
         self.assertIn('storage_jobs.py resume --config', resume)
         self.assertIn('WantedBy=multi-user.target', resume)
