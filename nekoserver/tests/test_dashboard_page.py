@@ -1265,8 +1265,8 @@ class CatCompanionTests(unittest.TestCase):
             ),
         )
         self.assertIsNone(terminal['action'])
-        self.assertIn('Run  sudo bash install.sh  in a terminal on the server.', terminal['lines'])
-        self.assertIn('Use the Downloads through a VPN card on Your apps.', vpn['lines'])
+        self.assertIn('To finish it, run setup again in a terminal on the server: sudo bash install.sh', terminal['lines'])
+        self.assertIn('To finish it, use the Downloads through a VPN card on Your apps.', vpn['lines'])
         self.assertEqual(vpn['action'], {'kind': 'open', 'label': 'Open Your apps', 'href': '#apps', 'disabled': False})
 
     def test_no_part_outside_the_add_list_can_show_an_add_or_try_again_button(self):
@@ -1332,7 +1332,7 @@ class CatCompanionTests(unittest.TestCase):
         self.assertEqual(needs_you['lines'], ['Steam on your TV: Sign in to Steam on the TV'])
         self.assertTrue(needs_you['guide'].endswith('TV-SETUP.md'))
         self.assertIn('Press Try again', stopped['lines'][0])
-        self.assertEqual(failed['heading'], 'Adding Nextcloud did not finish')
+        self.assertEqual(failed['heading'], 'Adding Nextcloud failed')
         self.assertIsNone(none)
         source = (ROOT / 'dashboard/app.js').read_text()
         self.assertIn("appAction('app-add'", source)

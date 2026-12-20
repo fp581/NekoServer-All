@@ -11698,19 +11698,19 @@ const ADD = { choices: {}, asked: null };
 const ADD_BADGES = {
   installed: ['pass', 'Installed'],
   needs_you: ['needs_setup', 'Needs you'],
-  unfinished: ['needs_setup', 'Not finished'],
+  unfinished: ['needs_setup', 'Stopped half way'],
   addable: ['neutral', 'Not added'],
   card: ['neutral', 'Not added'],
   terminal: ['neutral', 'Added in setup'],
-  needs_first: ['neutral', 'Not yet'],
+  needs_first: ['neutral', 'Not yet available'],
   not_here: ['neutral', 'Not on this server']
 };
 const TAILSCALE_SIGN_IN =
-  'This server is not signed in to Tailscale. On the server, run  sudo tailscale up  and open the link it prints.';
+  'Your server is not signed in to Tailscale. To sign it in, run  sudo tailscale up  on the server and open the link it prints.';
 /* Said on a part's Add while the reading has the "Available RAM is low" alert (collect.rs
  * memory-pressure): an add on a server already short of memory can stall it for long. */
 const SHORT_OF_MEMORY =
-  'This server is short of memory now (the "Available RAM is low" alert): adding an app now can stall the server for a long time and the add fail. Free some memory first (Processes shows what uses it), or restart the PC.';
+  'Your server is short of memory right now (the "Available RAM is low" alert). Adding an app now can freeze the server for a long time, and the add can fail. Free some memory first, or restart the computer. Processes shows what uses the memory.';
 /* What one part's card says and offers: its badge, the lines under it and its button (Add,
  * Try again, or the card on Your apps that adds it), or none. `s`: the reading (the
  * download VPN's own switch, and Tailscale's sign-in); `busy`: an add is at work. */
@@ -11719,7 +11719,7 @@ function addCard(item, s = {}, busy = false) {
   if (item.id === 'download_vpn' && s.download_vpn?.on === true) {
     state = 'installed';
   }
-  const [badgeState, label] = ADD_BADGES[state] || ['neutral', 'Not known yet'];
+  const [badgeState, label] = ADD_BADGES[state] || ['neutral', 'Unknown yet'];
   const lines = [text(item.explanation)];
   if (text(item.small)) lines.push(text(item.small));
   if (text(item.requires) && state !== 'installed') lines.push('Needs: ' + text(item.requires));
@@ -11753,27 +11753,27 @@ function addOffer(item, state, busy) {
     action = add(true);
   } else if (state === 'unfinished') {
     lines.push(
-      'It is switched on, but its setup did not finish' + (text(item.reason) ? ': ' + text(item.reason) : '.')
+      'It is switched on, but its setup stopped half way' + (text(item.reason) ? ': ' + text(item.reason) : '.')
     );
     // Its own way when this page does not add it.
     if (added) {
       action = add(true);
     } else if (text(item.way) === 'card') {
-      lines.push('Use the ' + text(item.title, 'its') + ' card on Your apps.');
+      lines.push('To finish it, use the ' + text(item.title, 'its') + ' card on Your apps.');
       action = yourApps;
     } else {
-      lines.push('Run  sudo bash install.sh  in a terminal on the server.');
+      lines.push('To finish it, run setup again in a terminal on the server: sudo bash install.sh');
     }
   } else if (state === 'not_here') {
-    lines.push('It can’t be added on this server: ' + text(item.reason, 'this PC can’t have it') + '.');
+    lines.push('You can’t add it on this server: ' + text(item.reason, 'this computer can’t run it') + '.');
   } else if (state === 'terminal') {
-    lines.push(text(item.why, 'Setup asks for something only you can give, so it is added in a terminal.'));
-    lines.push('Run  sudo bash install.sh  on the server and switch it on on the first page.');
+    lines.push(text(item.why, 'Setup needs something only you can give, so you add it in a terminal.'));
+    lines.push('To add it, run  sudo bash install.sh  on the server and switch it on on the first page.');
   } else if (state === 'card') {
     lines.push(text(item.why));
     action = yourApps;
   } else if (state === 'needs_first') {
-    lines.push('Comes once this is on: ' + text(item.reason) + '.');
+    lines.push('You can add it once this is on: ' + text(item.reason) + '.');
   } else if (state === 'addable') {
     action = add(false);
   }
@@ -11821,13 +11821,13 @@ function addProgress(job) {
   } else if (status === 'needs_you') {
     shown.heading = title + ' still needs you';
   } else if (status === 'fail') {
-    shown.heading = 'Adding ' + title + ' did not finish';
+    shown.heading = 'Adding ' + title + ' failed';
   } else if (status === 'refused') {
     shown.heading = title + ' was not added';
   } else if (status === 'stopped') {
-    shown.heading = 'Adding ' + title + ' stopped part-way';
+    shown.heading = 'Adding ' + title + ' stopped half way';
     shown.lines = [
-      'The server restarted, or the add was stopped, while setup ran. Press Try again on its card: setup carries on where it stopped.'
+      'The server restarted, or someone stopped the add, while setup was running. Press Try again on its card, and setup carries on where it stopped.'
     ];
   } else {
     return null;
@@ -11849,7 +11849,11 @@ function addProgressBox(job) {
     box.append(
       el('p', '', p.step),
       bar,
-      el('p', 'section-note', 'It goes on if you close this page. The server checks how far it is about once a minute.')
+      el(
+        'p',
+        'section-note',
+        'It carries on if you close this page. This page shows how far it is about once a minute.'
+      )
     );
   }
   for (const line of p.lines) box.append(el('p', '', line));
@@ -11868,8 +11872,8 @@ function confirmAdd(item, option) {
     confirmDialog(
       'ADD APPS',
       'Add ' + title + '?',
-      'Setup installs it with your saved settings and connects it to your other apps, the same way it set up the others. It takes from a few minutes to half an hour, and your apps may restart meanwhile. You can close this page while it runs.',
-      'Add',
+      'Setup installs it with your saved settings and connects it to your other apps, the same way it set up the others. It takes from a few minutes to half an hour, and your apps may restart while it runs. You can close this page in the meantime.',
+      'Add ' + title,
       () =>
         appAction('app-add', { item: item.id, option: !!option }, 'Adding ' + title + '…', () => {
           ADD.asked = state.status?.generated_at ?? null;
@@ -11939,7 +11943,7 @@ function renderAddApps() {
   if (!s.add_apps) {
     put('add-apps', [
       empty(
-        'The list is not known now: the apps drive is away, or setup has not run with this release yet. Run  sudo bash install.sh  on the server once.'
+        'NekoServer cannot show the list right now. Either the apps drive is not connected, or setup has not run since this update. Run setup once on the server: sudo bash install.sh'
       )
     ]);
     return;
