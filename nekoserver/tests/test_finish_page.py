@@ -60,13 +60,13 @@ class FinishPageTests(unittest.TestCase):
         self.assertIn('How things stand: Not finished yet. What is left is listed below.', lines)
         self.assertIn(
             '  Jellyfin. Installed: done. Login verified: done. Opens: done. Tried by you: not tried yet (your library is '
-            'empty: add a video or a song you own, or leave this test for later).',
+            'empty. Add a video or a song you own, or leave this test for later).',
             lines,
         )
         # An app without a test has no "tried" at all; a failed and a waiting state say why.
         self.assertIn(
             "  Sonarr. Installed: done. Login verified: needs fixing (NekoServer couldn't sign in with the saved credentials). Opens: "
-            'waiting (it is still starting; look again in a minute).',
+            'waiting (it is still starting, so look again in a minute).',
             lines,
         )
         self.assertIn(
@@ -79,7 +79,7 @@ class FinishPageTests(unittest.TestCase):
         lines = wizard.states_lines(SUMMARY)
         self.assertIn('You can try these whenever you like; nothing waits for them:', lines)
         self.assertIn(
-            '  - Play a video in Jellyfin: not tried yet (your library is empty: add a video or a song you own, or '
+            '  - Play a video in Jellyfin: not tried yet (your library is empty. Add a video or a song you own, or '
             'leave this test for later)',
             lines,
         )
@@ -97,7 +97,7 @@ class FinishPageTests(unittest.TestCase):
         self.assertEqual(
             (wizard.OUTCOMES['ready'], wizard.OUTCOMES['ready_unscheduled'], wizard.OUTCOMES['attention']),
             (
-                'Installation complete. Scheduled backups and updates are enabled.',
+                'Installation complete. Your backups and updates now run on their own.',
                 'NekoServer is ready.',
                 'Setup needs attention.',
             ),

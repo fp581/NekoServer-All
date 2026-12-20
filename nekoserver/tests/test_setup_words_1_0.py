@@ -288,8 +288,8 @@ class FinishHeadlineTests(unittest.TestCase):
         heading, more, lines = self.heading(
             a_summary('ready', backups, {'maintenance': 'success', 'app_backup': 'success'})
         )
-        self.assertEqual(heading, 'Installation complete. Scheduled backups and updates are enabled.')
-        self.assertEqual(more, 'Review the checks below to see what has been verified and what you can still try.')
+        self.assertEqual(heading, 'Installation complete. Your backups and updates now run on their own.')
+        self.assertEqual(more, 'The checks below show what NekoServer has tested and what you can still try.')
         self.assertEqual(lines[1:3], ['How things stand: ' + heading, more])
 
     def test_ready_without_them_keeps_the_plain_headline(self):
@@ -348,11 +348,11 @@ class LastLinesTests(unittest.TestCase):
     def test_scheduled_says_installation_complete(self):
         text = self.screen({'maintenance': {'status': 'success'}, 'app_backup': {'status': 'success'}})
         self.assertIn(said_as_one(wizard.NEXT_DONE), text)
-        self.assertIn('Installation complete. Scheduled backups and updates are enabled', text)
+        self.assertIn('Installation complete. The nightly backups', text)
 
     def test_done_without_the_schedules_does_not_claim_them(self):
         text = self.screen({'storage': {'status': 'success'}})
-        self.assertNotIn('Scheduled backups and updates are enabled', text)
+        self.assertNotIn('Installation complete', text)
         self.assertIn(said_as_one(wizard.NEXT_DONE_UNSCHEDULED), text)
 
 

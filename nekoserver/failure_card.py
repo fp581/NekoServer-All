@@ -16,7 +16,7 @@ MOST_NAMED = 3  # steps named in a line before "and 4 more"
 SHORT = 220  # the reason in the "What failed" line; the whole of it is in the details
 RUN_AGAIN = 'sudo bash install.sh'
 CAN_DO = 'What you can do'  # two of the card's headings
-SAFE_TO_RETRY = 'Is it safe to retry'
+SAFE_TO_RETRY = 'Is it safe to try again'
 # Fixes whose steps must be done before a retry can work: until then it fails the same way.
 FIRST = frozenset(('no_internet', 'package_lock', 'docker_down', 'disk_full', 'drive_missing'))
 OWN_CODE = 'unexpected problem in its own code'
@@ -77,7 +77,7 @@ def still_works(name, states, waiting, plan, title, optional):
         for step in plan
         if step != name and step not in waiting and (states.get(step) or {}).get('status') in (None, 'pending')
     ]
-    parts = ['This part is optional: the rest of the server does not need it.'] if optional else []
+    parts = ['This part is optional. The rest of your server does not need it.'] if optional else []
     # A count, not their names: "System check, Tailscale, Drives on the NAS and 29 more"
     # tells a person nothing (and can name a part their server does not have).
     if len(done) == 1:
@@ -97,28 +97,28 @@ def you_can_do(reason, fix, tried_out, waits=False):
     if waits and not tried_out and not fix:
         return [
             CAN_DO,
-            f'Do it now, here. Or leave it: run  {RUN_AGAIN}  again whenever you like, and setup comes back to it.',
+            f'Do it now, here. Or leave it for later: setup comes back to it whenever you run  {RUN_AGAIN}  again.',
         ]
     if tried_out:
         return [
             CAN_DO,
-            f'It was tried {tried_out} times and still does not finish, so setup does not offer it again now. '
-            f'Run  {RUN_AGAIN}  again later: it tries only what did not finish.',
+            f'Setup tried it {tried_out} times and it still does not finish, so setup stops offering it for now. '
+            f'Run  {RUN_AGAIN}  again later. It tries only what did not finish.',
         ]
     if fix:
-        return [CAN_DO, f'What usually fixes it: {fix["title"]}. Do the steps below, then retry.']
+        return [CAN_DO, f'What usually fixes it: {fix["title"]}. Do the steps below, then try again.']
     if OWN_CODE in str(reason):
         return [
             CAN_DO,
-            'Retry once. If it stops here again, send the setup log (named in the details) with a bug report.',
+            'Try it again once. If it stops here again, send the setup log with a bug report. The details name the log.',
         ]
     return [
         CAN_DO,
         # Words true wherever the card is shown: at a terminal setup asks "Retry this step
         # now?" right under it, which "offers to retry it once the other steps are done"
         # would contradict; in the window the retry comes once the others are done.
-        f'Setup asks whether to retry it. Or retry later: run  {RUN_AGAIN}  again '
-        'and it tries only what did not finish. The details say what the step reported.',
+        f'Setup asks whether to try it again. Or try later: run  {RUN_AGAIN}  again, '
+        'and setup tries only what did not finish. The details say what the step reported.',
     ]
 
 
@@ -126,7 +126,7 @@ def safe_to_retry(reason, fix, waiting, tried_out):
     if NOT_BEFORE in str(reason):
         return [
             SAFE_TO_RETRY,
-            'It is safe, but it cannot work before the time named in the details: a retry before then fails the '
+            'It is safe, but it cannot work before the time named in the details. Trying earlier fails the '
             'same way. Everything that is done stays done.',
         ]
     if tried_out:
@@ -137,7 +137,7 @@ def safe_to_retry(reason, fix, waiting, tried_out):
         runs = 'only this step and the one step waiting for it'
     else:
         runs = f'only this step and the {len(waiting)} steps waiting for it'
-    words = f'Yes. A retry runs {runs}; what is done stays done.'
+    words = f'Yes. Trying again runs {runs}. What is done stays done.'
     if fix and fix['id'] in FIRST:
         words += ' Do what usually fixes it first, or it fails the same way.'
     return [SAFE_TO_RETRY, words]

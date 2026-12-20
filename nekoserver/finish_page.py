@@ -33,7 +33,10 @@ def test_shown(test):
 # Each address of an app, apart: (its key in the summary, its state, its label).
 ADDRESSES = (('home_url', 'home', 'At home'), ('remote_url', 'remote', 'Away, with Tailscale'))
 # What opening an address from this server can tell, and what it cannot.
-REACH_NOTE = 'Checked from this server only: whether a phone or another computer reaches it is not checked from here.'
+REACH_NOTE = (
+    'NekoServer checked these addresses from this server only. '
+    'It cannot tell from here whether a phone or another computer reaches them.'
+)
 # Phones and TVs: the apps there are signed in by the person, with the login on demand.
 DEVICES_SAID = 'Phones and TVs: you sign in there yourself. Show login gives you the login when you need it.'
 
@@ -87,17 +90,17 @@ def app_shown(config, app, tests):
 # What is left to do, by the action finish_states names for it, in plain words.
 TODO_SAID = {
     'finish_step': (
-        'This waits for something only you can do. Try it again here, or run setup again later: '
-        'it asks you for what it needs.'
+        'This waits for something only you can do. Try it again here, or run setup again later. '
+        'Setup then asks you for what it needs.'
     ),
     'retry_step': 'Try this step again. If it still does not finish, the reason says what to look at first.',
     'restart_app': 'Restart the app on the dashboard, then look again in a minute.',
     'enter_login': "Run setup again: it asks you for this app's login and checks it.",
-    'run_backup': 'It runs by itself at its usual time. To run it now, run setup again: its first checkup makes a backup.',
+    'run_backup': 'It runs by itself at its usual time. To run it now, run setup again. Its first checkup makes a backup.',
     'open_backups': "The dashboard's Backups page says what went wrong.",
     'check_again': (
         'Setup could not check whether the app is running, because Docker (the program that runs the apps) '
-        'did not answer. Wait a few minutes, then run setup again: it checks the apps again and keeps everything done.'
+        'did not answer. Wait a few minutes, then run setup again. It checks the apps again, and what is done stays done.'
     ),
 }
 
@@ -127,11 +130,11 @@ def later_shown(config):
     data = {'data_mount': str(wizard.data_folder(config))}
     return [
         (
-            f'To run setup again later, in the NekoServer folder ({wizard.ROOT}) type: sudo bash install.sh. '
-            'It keeps everything that is done and goes on with what is left.'
+            f'To run setup again later, open a terminal in the NekoServer folder ({wizard.ROOT}) and type: '
+            'sudo bash install.sh. What is done stays done, and setup goes on with what is left.'
         ),
         # Show login first: the command is for when this window is closed.
-        'To see a password: press Show login on this page. Once this window is closed, type this in a '
+        'To see a password, press Show login on this page. After you close this window, type this in a '
         'terminal on this PC, with the app\'s name in place of <app>: ' + guided_setup.login_command(data),
     ]
 
@@ -142,9 +145,9 @@ def dashboard_shown(config, pin_set):
     if not port:
         return None
     pin = (
-        'A dashboard PIN is set: with it you can restart apps and change fans and lights from the dashboard.'
+        'Your dashboard has a PIN. With it, you can restart apps and change fans and lights from the dashboard.'
         if pin_set
-        else 'No dashboard PIN is set: phones can only look. Run setup again to choose one.'
+        else 'Your dashboard has no PIN yet, so phones can only look. To choose one, run setup again.'
     )
     return {'url': f'http://127.0.0.1:{port}', 'pin': pin}
 
