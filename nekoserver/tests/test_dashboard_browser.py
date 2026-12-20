@@ -505,15 +505,15 @@ class DrivesInBrowserTests(unittest.TestCase):
                     photos, music = answer['cards']
                     self.assertEqual(photos['badge'], 'Media and backups drive')
                     self.assertIn(
-                        'Same drive as its backup: that backup protects against a mistake, not against losing '
-                        'that drive. Only the weekly copy on the USB drive is on another drive.',
+                        'Its backup is on this same drive. That backup protects you from a mistake, but not from '
+                        'losing the drive. Only the weekly copy on the USB drive is on a different drive.',
                         photos['hints'],
                     )
                     self.assertEqual(music['badge'], 'Apps drive')
                     self.assertIn(
                         'Your music would then be backed up on the drive it is on.', answer['before']['words']
                     )
-                    self.assertEqual(answer['before']['tick'], 'I understand: the backup would be on the same drive.')
+                    self.assertEqual(answer['before']['tick'], 'I understand that the backup will be on the same drive.')
                     self.assertIs(answer['before']['off'], True, '"Move here" waits for the tick')
                     self.assertIs(answer['on'], True)
                     sent = [r for r in self.control.asked if r.get('op') == 'app_data_move']
@@ -619,7 +619,7 @@ class DrivesStuckInBrowserTests(DrivesInBrowserTests):
                     (answer,) = self.browse(('drivesStuck', {'width': width, 'look': look}))
                     self.assertEqual(answer['errors'], [])
                     shown = answer['shown']
-                    self.assertEqual(shown['title'], 'Not finished')
+                    self.assertEqual(shown['title'], 'Stopped half way')
                     self.assertEqual(
                         shown['needs'], ['Media and backups drive: connected', 'Extra drive d3: not connected']
                     )

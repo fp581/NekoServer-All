@@ -6523,7 +6523,7 @@ async function saveOutput(card) {
       card.target.kind === 'group' ? 'Saved. Every fan in the group follows it now.' : 'Saved. The fan follows it now.'
     );
   } else if (ok) {
-    toast('Saved, but you changed it while saving: press Save again to keep your latest change.');
+    toast('Saved, but you changed it while it was saving. Press Save again to keep your latest change.');
   }
   card.refreshButtons();
 }
@@ -6625,8 +6625,8 @@ function groupDialog(groupId = null) {
       'p',
       '',
       groupId
-        ? 'An output you take out keeps the speed it has now, so it can be set on its own again.'
-        : 'Fans in a group share one setting: one curve or speed for all of them. The group starts with the curve or speed of the first output you choose that has one, and you can change it after.'
+        ? 'An output you take out keeps its current speed, and you can then set it on its own.'
+        : 'Fans in a group share one setting: one curve or speed for all of them. The group starts with the setting of the first output you choose that has one. You can change it afterwards.'
     ),
     label,
     choices,
@@ -6637,7 +6637,7 @@ function groupDialog(groupId = null) {
 }
 async function ungroup(groupId) {
   if (await change('fan-group', { group: groupId, delete: true })) {
-    toast('Group removed. Each fan keeps its speed, and can be set on its own again.');
+    toast('Group removed. Each fan keeps its current speed, and you can set it on its own again.');
   }
 }
 /* Where a card's setting can be copied: every other output not in a group, and every
@@ -6747,7 +6747,7 @@ function renameDialog(kind, id, current, fallback) {
     void load('control');
   });
   openDialog('FANS', kind === 'fan' ? 'Name this fan' : 'Name this output', [
-    el('p', '', 'Leave it empty to use the name the board gives it (' + fallback + ').'),
+    el('p', '', 'Leave it empty to use the motherboard’s own name for it (' + fallback + ').'),
     form,
     said
   ]);
@@ -6896,7 +6896,7 @@ function outputCard(target, c) {
 const OUTPUT_STATES = {
   controlled: ['running', 'NekoServer'],
   auto: ['neutral', 'Motherboard'],
-  stuck: ['warning', 'Not handed back']
+  stuck: ['warning', 'Motherboard won’t take it back']
 };
 /* A group's badge: the most serious of its outputs' states. */
 function groupState(modes) {
@@ -6956,7 +6956,8 @@ function updateGroupCard(card, fans, inventory, names, parts) {
   const notes = [...new Set(outs.map(o => text(object(fans.state?.[o.id]).note)).filter(Boolean))];
   const unknown = outs.some(o => !linkedFans(fans.settings?.[o.id], inventory).length);
   parts.note.textContent =
-    notes.join(' ') || (unknown ? 'Which fans some outputs drive is unknown: use Detect fans.' : '');
+    notes.join(' ') ||
+    (unknown ? 'NekoServer doesn’t know yet which fans some outputs drive. Use Detect fans to find out.' : '');
   const key = outs.map(o => o.id + '=' + text(fans.settings?.[o.id]?.name)).join('|');
   if (parts.members.dataset.key !== key) {
     parts.members.dataset.key = key;
@@ -6989,7 +6990,10 @@ function updateOutputCard(card, fans, inventory, names, parts, saved) {
   parts.badgeNode.textContent = label;
   const linked = linkedFans(saved, inventory);
   parts.now.textContent = 'Now ' + memberLine(out, fans, inventory, names);
-  parts.note.textContent = text(live.note, linked.length ? '' : 'Which fan this drives is unknown: use Detect fans.');
+  parts.note.textContent = text(
+    live.note,
+    linked.length ? '' : 'NekoServer doesn’t know yet which fan this drives. Use Detect fans to find out.'
+  );
 }
 
 /* ---------- detect ---------- */
@@ -6998,12 +7002,12 @@ function startDetect() {
     el(
       'p',
       '',
-      'NekoServer sets every fan to full speed, then slows one output at a time to see which fan follows. It takes about 10 seconds per output and the computer will be loud.'
+      'NekoServer sets every fan to full speed, then slows one output at a time to see which fan follows. It takes about 10 seconds per output, and the computer is loud while it runs.'
     ),
     el(
       'p',
       '',
-      'It stops by itself if anything gets hot, and you can stop it at any time. The motherboard takes over again afterwards.'
+      'It stops by itself if anything gets hot, and you can stop it at any time. Afterwards, the motherboard takes over again.'
     ),
     button(
       'Start detecting',
@@ -7088,7 +7092,7 @@ function renderOutputs(c) {
         ? [...cooling.outputs.values()].map(card => card.root)
         : [
             empty(
-              'No fan outputs found that Linux can control. Many boards need a sensor driver (see Help, “Fans don’t change”).'
+              'NekoServer found no fan outputs that Linux can control. Many motherboards need a sensor driver first (see Help, “Fans don’t change”).'
             )
           ]
     );
@@ -7113,7 +7117,7 @@ function fanRows(c) {
       speed: rpm(f.value),
       on: output
         ? 'On ' + outputName(output, fans.settings?.[output.id])
-        : 'Not linked to an output yet: use Detect fans'
+        : 'Not linked to an output yet. Use Detect fans'
     };
   });
 }
@@ -7309,17 +7313,17 @@ const LIGHT_STATES = {
   none_reported: [
     'unknown',
     'None found',
-    'OpenRGB is running but found no lighting. Memory and motherboard lights may need a restart after setup (see Help, “Lights don’t change”).'
+    'OpenRGB is running but found no lights. Memory and motherboard lights may need the computer to restart once after setup (see Help, “Lights don’t change”).'
   ],
   disabled: [
     'neutral',
     'Switched off',
-    'RGB lighting is switched off in setup ("rgb": false), so NekoServer leaves your lights alone.'
+    'RGB lighting is switched off in setup, so NekoServer leaves your lights alone. (Setting: "rgb": false.)'
   ],
   not_running: [
     'warning',
     'OpenRGB off',
-    'OpenRGB is not running, so lighting can’t be changed. Help shows the command to check it.'
+    'OpenRGB is not running, so you can’t change the lights. Help shows the command to check it.'
   ]
 };
 function renderLights(c) {
@@ -7361,7 +7365,7 @@ function renderCooling() {
     put('fan-detect', []);
     put('fan-outputs', [
       empty(
-        'Fan control is switched off in setup ("fan_control": false), so the motherboard runs every fan. Turn it on there and run setup again to set curves here.'
+        'Fan control is switched off in setup, so the motherboard runs every fan. To set curves here, switch it on in setup and run setup again. (Setting: "fan_control": false.)'
       )
     ]);
     cooling.outputsKey = cooling.fansKey = '';
@@ -7462,7 +7466,7 @@ function renderProcesses() {
   $('process-prev').disabled = state.processPage === 0;
   $('process-next').disabled = state.processPage >= pages - 1;
   $('process-note').textContent =
-    '100% processor = one full core, so busy programs can go above 100%. ' +
+    '100% processor means one full core, so busy programs can go above 100%. ' +
     MENU_HOW +
     ' a program to restart its app or close a desktop app.' +
     (p.truncated ? ' Only the 5000 busiest are listed.' : '');
@@ -7509,10 +7513,10 @@ function restartItem(id) {
     action = actionFor('app:' + id);
   const why = firstOf(
     [
-      [!state.control || state.controlError, 'App controls aren’t reachable right now (the control service)'],
-      [state.control?.apps?.available === false, 'App controls are off on this server: run setup again'],
+      [!state.control || state.controlError, 'NekoServer can’t reach the app controls right now (the control service)'],
+      [state.control?.apps?.available === false, 'App controls are switched off on this server. Run setup again'],
       [action?.state === 'running', 'Restarting now…'],
-      [busy, 'Wait: ' + busy + ' is running. Restarting now could disturb it.']
+      [busy, 'Wait until ' + busy + ' has finished. Restarting now could disturb it.']
     ],
     ''
   );
@@ -7527,7 +7531,7 @@ function appMenu(app) {
   const st = appState(app);
   const restart =
     st === 'not_set_up'
-      ? { label: 'Restart app', detail: 'Not set up yet: run setup again first', disabled: true }
+      ? { label: 'Restart app', detail: 'Not set up yet. Run setup again first', disabled: true }
       : restartItem(app.id);
   return { title: appSpec(app.id, app).name, subtitle: LABELS[st] || 'Status unknown', items: [restart] };
 }
@@ -7540,7 +7544,7 @@ function desktopMenu(r, name) {
     !name.toLowerCase().includes(label.toLowerCase());
   const what = inside ? label + ' and everything started from it' : 'it';
   return {
-    title: inside ? name + ' · part of ' + label : label,
+    title: inside ? name + ' · belongs to ' + label : label,
     subtitle: 'Opened on the desktop',
     items: [
       {
@@ -7550,7 +7554,7 @@ function desktopMenu(r, name) {
       },
       {
         label: inside ? 'Force close ' + label + '…' : 'Force close…',
-        detail: 'Stops ' + what + ' at once: unsaved work is lost',
+        detail: 'Stops ' + what + ' at once. Unsaved work is lost',
         danger: true,
         run: () => confirmForce(r, label)
       }
@@ -7569,24 +7573,24 @@ function processMenu(r) {
         ? [
             {
               label: 'Protected',
-              detail: app + '’s ' + (r.service === 'redis' ? 'cache' : 'database') + ' never stops on its own',
+              detail: 'You can’t stop ' + app + '’s ' + (r.service === 'redis' ? 'cache' : 'database') + ' on its own',
               disabled: true
             }
           ]
         : [];
     return {
       title: name,
-      subtitle: 'Part of ' + app,
+      subtitle: 'Belongs to ' + app,
       items: [...items, { ...restartItem(r.app), label: 'Restart ' + app }]
     };
   }
   return {
     title: name,
-    subtitle: 'Part of the server',
+    subtitle: 'Belongs to the server',
     items: [
       {
         label: 'Protected',
-        detail: 'The system, backups and NekoServer itself aren’t stopped from here',
+        detail: 'You can’t stop the system, backups or NekoServer itself from here',
         disabled: true
       }
     ]
@@ -7673,14 +7677,16 @@ function signedIn() {
   return state.control?.access?.signed_in === true;
 }
 const APP_PIN =
-  'Changes to your apps and to NekoServer (a restart, an update, an upgrade) need your PIN on every device, the server too.';
+  'To change your apps or NekoServer (a restart, an update, an upgrade), you need your PIN on every device, the server too.';
 function withPin(then) {
   if (signedIn()) {
     then();
     return;
   }
   if (state.control?.access?.pin_set === false) {
-    toast('App controls need a PIN. Run setup again in a terminal on the server to choose one.');
+    toast(
+      'App controls need a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server.'
+    );
     return;
   }
   unlockDialog(then, 'APP CONTROLS', APP_PIN);
@@ -7726,9 +7732,9 @@ function confirmRestart(id, name) {
       'Restart ' + name + '?',
       'People using ' +
         name +
-        ' are disconnected for a minute or so.' +
+        ' lose their connection for a minute or so.' +
         (['immich', 'nextcloud'].includes(id) ? ' Its database keeps running.' : '') +
-        ' The dashboard shows when it answers again.',
+        ' This dashboard shows when it is back.',
       'Restart ' + name,
       () => appAction('app-restart', { app: id }, 'Restarting ' + name + '…')
     )
@@ -7740,7 +7746,7 @@ function closeDesktop(r, force) {
     appAction(
       force ? 'desktop-force' : 'desktop-close',
       { pid: r.pid, start: r.start },
-      (force ? 'Force closing ' : 'Stopping ') + label + '…'
+      (force ? 'Force closing ' : 'Closing ') + label + '…'
     )
   );
 }
@@ -7750,10 +7756,10 @@ function confirmClose(r, label) {
   confirmDialog(
     'CLOSE APP',
     'Close ' + label + '?',
-    'It is asked to quit. Some apps save first or ask, but others quit straight away: anything not saved in ' +
+    'NekoServer asks it to quit. Some apps save first or ask you, but others quit straight away. Anything not saved in ' +
       label +
       ' may be lost. If you can, save your work in it on the server first.',
-    'Close',
+    'Close ' + label,
     () => closeDesktop(r, false),
     true
   );
@@ -7762,10 +7768,10 @@ function confirmForce(r, label) {
   confirmDialog(
     'FORCE CLOSE',
     'Force close ' + label + '?',
-    'It stops at once, without the chance to save: anything not saved in ' +
+    'It stops at once, with no chance to save. Anything not saved in ' +
       label +
       ' is lost. Try Close app first if you haven’t.',
-    'Force close',
+    'Force close ' + label,
     () => closeDesktop(r, true),
     true
   );
@@ -7806,7 +7812,7 @@ function driveBadge(disk, old) {
   if (disk.status === 'mounted') {
     return badge('pass', 'Connected');
   }
-  return badge('fail', disk.status === 'wrong_drive' ? 'Wrong drive' : 'Missing');
+  return badge('fail', disk.status === 'wrong_drive' ? 'Wrong drive' : 'Not connected');
 }
 /* How this PC's connection to the network storage box is (status.network_storage). */
 const NAS_STATES = {
@@ -7840,7 +7846,7 @@ function smartLine(smart) {
   const temperature = numeric(smart.temperature) ? ' · ' + smart.temperature + ' °C' : '';
   const checked = smart.checked_at ? ' · checked ' + ago(smart.checked_at) : '';
   if (smart.status === 'nas') {
-    return el('p', '', 'Health: watched by the network storage box (keep its own alerts on)');
+    return el('p', '', 'Health: the network storage box watches this (keep its own alerts on)');
   }
   const fine = smart.status === 'pass' || smart.status === 'unknown';
   return el(
@@ -7855,9 +7861,11 @@ function arrayLine(a) {
   return el('p', a.status === 'healthy' ? '' : 'reason', text(a.name, 'Drive array') + ': ' + label + progress);
 }
 function memberRow(m) {
-  const errors = count(m.errors) > 0 ? ' · ' + m.errors + ' corrected read errors' : '';
+  const errors = count(m.errors) > 0 ? ' · ' + m.errors + ' read errors fixed' : '';
   const smart = object(m.smart);
-  const health = ['fail', 'warning'].includes(smart.status) ? ' · ' + text(smart.reason, 'health needs a look') : '';
+  const health = ['fail', 'warning'].includes(smart.status)
+    ? ' · ' + text(smart.reason, 'its health needs a look')
+    : '';
   const row = el('div', 'row');
   row.append(
     el('span', 'mono', text(m.device, 'drive') + errors + health),
@@ -7906,12 +7914,14 @@ function driveCard(disk, old, arrays) {
   if (disk.read_only === true) {
     card.append(
       hint(
-        'It does not take writes: Linux turned it read-only after errors. The apps that write there are stopped. ' +
-          'Check it with  sudo bash install.sh --recover  ("Check or repair a drive", then "Check a drive that stopped taking new files").'
+        'This drive no longer accepts new files: Linux made it read-only after errors. The apps that save files there are stopped. ' +
+          'To check it, run  sudo bash install.sh --recover  and choose "Check or repair a drive", then "Check a drive that stopped taking new files".'
       )
     );
   } else if (disk.waiting === true) {
-    card.append(hint('The NAS does not answer; reads and writes to this drive wait for it (up to ten minutes).'));
+    card.append(
+      hint('The NAS does not answer. Anything reading or saving files on this drive waits for it, up to ten minutes.')
+    );
   }
   for (const a of list(arrays).filter(a => words(a.holds).includes(disk.id))) {
     card.append(arrayLine(a));
@@ -7927,7 +7937,7 @@ function staysRunning(unit) {
 /* Starting at boot and working now are separate: a failed or stopped service is never green. */
 function startupBadge(u) {
   if (u.active === 'failed') {
-    return badge('fail', u.enabled ? 'Failed (starts at boot)' : 'Failed');
+    return badge('fail', u.enabled ? 'Failed (starts with the server)' : 'Failed');
   }
   // Services that run all the time (collect.rs stays_running): stopped means down.
   if (staysRunning(text(u.unit)) && u.active === 'inactive') {
@@ -7955,17 +7965,17 @@ function startupRow(u) {
 }
 const MONITOR_RESULTS = {
   pass: 'The last check-in worked.',
-  fail: 'The last attempt failed.',
-  stale: 'No recent result.'
+  fail: 'The last check-in failed.',
+  stale: 'No check-in lately.'
 };
 function monitorMessage(v) {
   const timer = object(v.timer);
   return firstOf(
     [
       [!timer.installed, 'Not set up. This is optional.'],
-      [!timer.active && timer.known !== false, 'Its schedule is off.']
+      [!timer.active && timer.known !== false, 'It is switched off.']
     ],
-    MONITOR_RESULTS[v.status] || 'Set up; waiting for its first result.'
+    MONITOR_RESULTS[v.status] || 'Set up. Waiting for its first check-in.'
   );
 }
 /* The badge of a check-in service: its last result, but "Not set up" or "Off" once its
@@ -7996,12 +8006,12 @@ function monitorCard(title, value, guide, old) {
 }
 function readinessNote(media) {
   const notes = {
-    disabled: () => 'Detailed app checks are off (the monthly update still checks apps).',
+    disabled: () => 'Detailed app checks are switched off. The monthly update still checks your apps.',
     current: () =>
       'Detailed app checks · ' + (numeric(media.age_seconds) ? ago(nowSeconds() - media.age_seconds) : 'time unknown'),
-    stale: () => 'Detailed app checks are overdue.'
+    stale: () => 'The detailed app checks are overdue.'
   };
-  return (notes[media.status] || (() => 'No detailed app check yet.'))();
+  return (notes[media.status] || (() => 'No detailed app check has run yet.'))();
 }
 function readinessRow(check, trusted) {
   const row = el('div', 'row');
@@ -8068,9 +8078,9 @@ function confirmUpdateNow(app, name, version, sig) {
       'Update ' + name + ' to ' + version + ' now?',
       'NekoServer first takes a snapshot of ' +
         name +
-        ', then updates it and checks it works (signing in too). If anything fails, the update is undone. ' +
+        ', then updates it and checks that it works, signing in included. If anything fails, NekoServer undoes the update. ' +
         name +
-        ' is offline for a few minutes. It goes on if you close this page.',
+        ' is offline for a few minutes. The update carries on if you close this page.',
       'Update ' + name,
       () => appAction('update-run', { app, sig }, 'Updating ' + name + '…')
     )
@@ -8084,10 +8094,10 @@ function waitingWhen(w, waiting, now = nowSeconds()) {
     return 'installs at the next update night (you chose it)';
   }
   if (waiting.some(o => o.approved)) {
-    return 'not installed by itself (you chose another version for the next update night)';
+    return 'does not install by itself (you chose another version for the next update night)';
   }
   if (w.major) {
-    return 'a new major version: installed only when you choose it (read What changed first)';
+    return 'a new major version: it installs only when you choose it (read What changed first)';
   }
   if (!(numeric(w.installs_from) && w.installs_from <= now)) {
     return 'installs from ' + day(w.installs_from);
@@ -8112,7 +8122,7 @@ function waitingRow(app, name, w, waiting = [w]) {
     actions.append(
       button('Install at the next update night', () =>
         withPin(() =>
-          appAction('update-now', { app, sig: text(w.sig) }, name + ' is installed at the next update night')
+          appAction('update-now', { app, sig: text(w.sig) }, name + ' will install at the next update night')
         )
       )
     );
@@ -8133,7 +8143,7 @@ function lastUpdate(last) {
   const said = {
     installed: 'last update installed ',
     undone: 'last update undone ',
-    unfinished: 'last update not finished yet, started '
+    unfinished: 'last update stopped half way, started '
   }[last.result];
   return said ? said + ago(last.at) : '';
 }
@@ -8171,7 +8181,7 @@ function updateCard(u) {
   }
   const waiting = list(u.waiting);
   card.append(
-    ...(waiting.length ? waiting.map(w => waitingRow(app, name, w, waiting)) : [el('p', '', 'No update listed.')])
+    ...(waiting.length ? waiting.map(w => waitingRow(app, name, w, waiting)) : [el('p', '', 'No update waiting.')])
   );
   return card;
 }
@@ -8184,7 +8194,7 @@ function appsTab(s) {
     'section-note',
     'NekoServer looks for new versions every day. Each one waits ' +
       (numeric(found.settle_days) ? found.settle_days : 7) +
-      ' days (time for a bad release to be reported; to skip one, choose a newer version below), and is then installed on the weekly update night: one app at a time, a snapshot first, the app checked afterwards, and undone if it fails. Bigger version jumps wait for you.'
+      ' days, so there is time for a bad release to be reported. To skip the wait, choose a newer version below. Then it installs on the weekly update night, one app at a time. NekoServer takes a snapshot first, checks the app afterwards, and undoes the update if it fails. Bigger version jumps wait for you.'
   );
   const actions = el('div', 'update-actions');
   actions.append(
@@ -8198,7 +8208,7 @@ function appsTab(s) {
   );
   const cards = found.apps.length
     ? found.apps.map(updateCard)
-    : [empty('No app versions are listed yet. Select Check for updates to look now.')];
+    : [empty('No app versions are listed yet. Press Check for updates to look now.')];
   const grid = el('div', 'card-grid two');
   grid.append(...cards);
   return [intro, actions, status, ...(s.updates.length ? [updatesBox(s.updates)] : []), grid];
@@ -8210,8 +8220,8 @@ function confirmUpgrade(tag) {
       'Upgrade NekoServer to ' + tag + '?',
       'NekoServer downloads ' +
         tag +
-        ' and runs setup with your saved settings. It uses the verified prebuilt runtime when available, or builds it locally. Your apps may restart. Linux package updates are handled separately. If verification fails, NekoServer attempts to restore your previous release. You can close this page while it runs.',
-      'Upgrade',
+        ' and runs setup with your saved settings. It uses the checked, ready-made background program when there is one, or builds it on your server. Your apps may restart. Linux’s own package updates are not part of this. If the check afterwards fails, NekoServer tries to put your previous release back. You can close this page while it runs.',
+      'Upgrade NekoServer',
       () =>
         appAction('upgrade-nekoserver', { tag }, 'Upgrading NekoServer to ' + tag + '…', () => {
           state.upgradeAsked = state.status?.generated_at ?? null;
@@ -8281,7 +8291,7 @@ function recommendedSourcesCard(s) {
       '',
       'This version of NekoServer recommends ' +
         said +
-        '. Prowlarr does not have them yet. Add them? The sites that Cloudflare guards are opened through Byparr. Your own sources stay as they are.'
+        '. Prowlarr does not have them yet. Do you want to add them? Sites that Cloudflare guards open through Byparr. Your own sources stay as they are.'
     )
   );
   const answered = () => {
@@ -8291,12 +8301,12 @@ function recommendedSourcesCard(s) {
   const actions = el('div', 'update-actions');
   actions.append(
     button(
-      'Add them',
+      'Add the sources',
       () => withPin(() => appAction('update-sources', { answer: 'yes' }, 'Adding them to Prowlarr…', answered)),
       'button small'
     ),
     button('No thanks', () =>
-      withPin(() => appAction('update-sources', { answer: 'no' }, 'Prowlarr is left as it is.', answered))
+      withPin(() => appAction('update-sources', { answer: 'no' }, 'Prowlarr stays as it is.', answered))
     )
   );
   card.append(actions);
@@ -8324,8 +8334,8 @@ function betaChoice(r) {
     confirmDialog(
       'NEKOSERVER UPDATES',
       'Join the beta?',
-      "Betas get new features first (2.0.0 brings Family Nest: backups at a family member's server) and they will have bugs. " +
-        'This server is then offered each beta here, as well as the stable releases, and the update night installs one as it does any release when automatic upgrades are on. ' +
+      "Betas get new features first (2.0.0 brings Family Nest: backups at a family member's server), and they will have bugs. " +
+        'This page then offers you each beta as well as the stable releases. When automatic upgrades are on, the update night installs a beta like any other release. ' +
         'You can leave the beta here at any time.',
       'Join the beta',
       () => withPin(() => chooseChannel('beta'))
@@ -8334,7 +8344,7 @@ function betaChoice(r) {
     confirmDialog(
       'NEKOSERVER UPDATES',
       'Leave the beta?',
-      'Only stable releases are offered from now on. This server stays on the release it runs now until a newer stable release comes out.',
+      'From now on, you are offered only stable releases. Your server stays on the release it runs now until a newer stable release comes out.',
       'Leave the beta',
       () => withPin(() => chooseChannel('stable'))
     );
@@ -8379,7 +8389,7 @@ function nekoserverTab(s) {
       el(
         'p',
         'section-note',
-        'Upgraded from this dashboard. Before running setup from your local checkout, make sure it matches the release on this server. For a stable server, update a checkout of main with git pull.'
+        'You upgraded from this dashboard, so the NekoServer folder you downloaded may still hold the old release. Before you run setup from it, make sure it matches the release on this server. For a stable server, update a copy of main with git pull.'
       )
     );
   }
@@ -8393,7 +8403,7 @@ function nekoserverTab(s) {
       el(
         'p',
         'callout',
-        'The upgrade did not go in, and putting the previous release back did not pass either. Nothing finishes it by itself: on the server, run  sudo bash install.sh  in ' +
+        'The upgrade failed, and putting the previous release back failed too. Nothing fixes this by itself. On the server, run  sudo bash install.sh  in ' +
           text(upgrade.previous, 'the previous release’s folder') +
           '. App updates and the monthly check wait until then.'
       )
@@ -8404,7 +8414,7 @@ function nekoserverTab(s) {
       el(
         'p',
         'callout',
-        'The upgrade did not go in, and putting the previous release back waits for you: ' +
+        'The upgrade failed, and putting the previous release back is waiting for you: ' +
           text(job?.reason, 'the last upgrade above says what to do.')
       )
     );
@@ -8413,7 +8423,7 @@ function nekoserverTab(s) {
       el(
         'p',
         'callout',
-        'An upgrade is at work (or one that was cut off is being put right). App updates and the monthly check wait for it.'
+        'An upgrade is running, or NekoServer is fixing one that stopped half way. App updates and the monthly check wait for it.'
       )
     );
     const progress = upgradeProgress(r.upgrade_progress);
@@ -8435,7 +8445,7 @@ function nekoserverTab(s) {
         el(
           'p',
           'section-note',
-          'The last try at this release did not go in, so it is not installed by itself; the last upgrade above says why. Press Upgrade NekoServer to try again.'
+          'The last try at this release failed, so it does not install by itself. The last upgrade above says why. Press Upgrade NekoServer to try again.'
         )
       );
     } else if (r.auto_upgrade && numeric(next.first_seen) && numeric(r.settle_days)) {
@@ -8467,7 +8477,9 @@ function nekoserverTab(s) {
       el(
         'p',
         '',
-        numeric(r.checked_at) ? 'No newer release is listed for this channel.' : 'No release check has completed yet.'
+        numeric(r.checked_at)
+          ? 'There is no newer release on this channel.'
+          : 'NekoServer has not finished a release check yet.'
       )
     );
   }
@@ -8482,7 +8494,7 @@ function nekoserverTab(s) {
     el(
       'p',
       'section-note',
-      'An upgrade never updates the system packages: on Arch, a release that needs a new package stops and asks you to run  sudo bash install.sh  in a terminal (that updates the system first).'
+      'An upgrade never updates Linux’s own packages. On Arch, a release that needs a new package stops and asks you to run  sudo bash install.sh  in a terminal, which updates the system first.'
     )
   );
   return nodes;
@@ -8491,7 +8503,7 @@ function systemUpdateRow(u) {
   const row = el('div', 'row');
   const notes = [
     u.security ? 'security fix' : '',
-    u.reboot ? 'needs a restart of the computer' : '',
+    u.reboot ? 'needs the computer to restart' : '',
     ...words(u.restarts).map(r => 'restarts ' + text(r))
   ];
   row.append(
@@ -8515,42 +8527,42 @@ function systemUpdatesNote(sys) {
   const recovery =
     sys?.rolling && monthly && sys?.boot_snapshots
       ? ' OS recovery backup: that snapshot, taken before each monthly system update. After a bad update, start the computer from it in the boot menu.'
-      : ' OS recovery backup: none made by NekoServer yet. The nightly host backup keeps the system settings NekoServer manages, not the whole system disk.';
+      : ' OS recovery backup: NekoServer has not made one yet. The nightly host backup saves the system settings NekoServer manages, not the whole system drive.';
   return (
     installs +
-    ' The app snapshots cannot undo a Linux, kernel or Docker upgrade, and a major distribution upgrade (a new Ubuntu release, say) is a separate job. Running  sudo bash install.sh  also installs what NekoServer needs: on Arch that updates the whole system.' +
+    ' The app snapshots cannot undo a Linux, kernel or Docker upgrade. A move to a new Linux release (a new Ubuntu, say) is a separate step you do yourself. Running  sudo bash install.sh  also installs what NekoServer needs, and on Arch that updates the whole system.' +
     recovery
   );
 }
 /* What NekoServer installs of a Linux that updates only as a whole. */
 function rollingUpdatesNote(monthly) {
   const rolling =
-    'This Linux updates only as a whole, so there are no security updates alone for the weekly update night.';
+    'This Linux only updates as a whole, so it has no separate security updates for the weekly update night.';
   if (monthly)
     return (
       rolling +
-      ' NekoServer installs all system updates on the monthly night (the 1st), once that night’s own work went well, and only after a snapshot of the system disk that the boot menu can start (snapper with grub-btrfs and its grub-btrfsd service on, limine-snapper-sync and its service on, or openSUSE’s own). Without one, it leaves them for you.'
+      ' NekoServer installs all system updates on the monthly night (the 1st), after the rest of that night’s work went well. It does so only after taking a snapshot of the system drive that the boot menu can start. Without such a snapshot, it leaves the updates to you. (The snapshot needs snapper with grub-btrfs and its grub-btrfsd service on, limine-snapper-sync and its service on, or openSUSE’s own.)'
     );
   return (
     rolling +
-    ' The monthly system updates are switched off in setup ("system_updates_monthly": false), so NekoServer does not install system updates. Update the system yourself.'
+    ' You switched off the monthly system updates in setup, so NekoServer does not install system updates. Update the system yourself. (Setting: "system_updates_monthly": false.)'
   );
 }
 /* What NekoServer installs of CentOS Stream, which publishes no security notices. */
 function centosUpdatesNote(monthly) {
   if (monthly)
-    return 'CentOS Stream publishes no security notices, so NekoServer installs all its system updates, security fixes included, on the monthly night (the 1st), once that night’s own work went well.';
-  return 'CentOS Stream publishes no security notices, so there are no security updates alone for the weekly update night, and the monthly system updates are switched off in setup ("system_updates_monthly": false). Update the system yourself.';
+    return 'CentOS Stream publishes no security notices. So NekoServer installs all its system updates, security fixes included, on the monthly night (the 1st), after the rest of that night’s work went well.';
+  return 'CentOS Stream publishes no security notices, so it has no separate security updates for the weekly update night. You switched off the monthly system updates in setup. Update the system yourself. (Setting: "system_updates_monthly": false.)';
 }
 /* What NekoServer installs on the weekly and monthly update nights of any other Linux. */
 function updateNightsNote(weekly, monthly) {
   if (weekly && monthly)
-    return 'NekoServer installs the security updates on the weekly update night and all system updates on the monthly night (the 1st), each once that night’s own work went well.';
+    return 'NekoServer installs security updates on the weekly update night, and all system updates on the monthly night (the 1st). Each time, it waits until the rest of that night’s work went well.';
   if (weekly)
-    return 'NekoServer installs the security updates on the weekly update night, once that night’s own work went well. The other system updates are switched off in setup ("system_updates_monthly": false): install those yourself.';
+    return 'NekoServer installs security updates on the weekly update night, after the rest of that night’s work went well. You switched off the other system updates in setup, so install those yourself. (Setting: "system_updates_monthly": false.)';
   if (monthly)
-    return 'NekoServer installs all system updates on the monthly night (the 1st), once that night’s own work went well. The weekly security updates are switched off in setup ("security_updates": false).';
-  return 'NekoServer does not install system updates: both are switched off in setup ("security_updates" and "system_updates_monthly": false). Update the system yourself.';
+    return 'NekoServer installs all system updates on the monthly night (the 1st), after the rest of that night’s work went well. You switched off the weekly security updates in setup. (Setting: "security_updates": false.)';
+  return 'NekoServer does not install system updates, because you switched both kinds off in setup. Update the system yourself. (Settings: "security_updates" and "system_updates_monthly": false.)';
 }
 function systemTab(s) {
   const sys = s.system_updates;
@@ -8570,9 +8582,11 @@ function systemTab(s) {
   if (sys.restart === 'required') {
     nodes.push(el('p', 'callout', 'The computer needs a restart: ' + reasons + '.'));
   } else if (sys.restart === 'unknown' && numeric(sys.checked_at)) {
-    nodes.push(el('p', 'section-note', 'Whether the computer needs a restart is not known: ' + reasons + '.'));
+    nodes.push(
+      el('p', 'section-note', 'NekoServer cannot tell whether the computer needs a restart: ' + reasons + '.')
+    );
   } else if (sys.restart === 'not_required' && reasons) {
-    nodes.push(el('p', 'section-note', 'No restart needed, as far as could be checked: ' + reasons + '.'));
+    nodes.push(el('p', 'section-note', 'No restart needed, as far as NekoServer can tell: ' + reasons + '.'));
   }
   if (sys.unsupported) {
     nodes.push(el('p', 'callout', text(sys.unsupported) + '.'));
@@ -8588,7 +8602,7 @@ function systemTab(s) {
     rows.append(...list(sys.updates).map(systemUpdateRow));
     nodes.push(rows);
   } else if (sys.note) {
-    nodes.push(el('p', '', 'The waiting updates are not known: ' + text(sys.note) + '.'));
+    nodes.push(el('p', '', 'NekoServer cannot tell which updates are waiting: ' + text(sys.note) + '.'));
   }
   nodes.push(el('p', 'section-note', systemUpdatesNote(sys)));
   return nodes;
@@ -8621,7 +8635,7 @@ function renderHealth() {
     held = new Set(s.storage.map(d => d.id));
   const apart = arrays.filter(a => !words(a.holds).some(id => held.has(id)));
   const driveCards = s.storage.map(disk => driveCard(disk, old, arrays)).concat(apart.map(a => arrayCard(a, old)));
-  put('drives', driveCards.length ? driveCards : [empty('No drives reported.')]);
+  put('drives', driveCards.length ? driveCards : [empty('No drives found.')]);
   put(
     'startup',
     s.startup.length ? s.startup.map(startupRow) : [empty('The startup check runs with the next reading.')]
@@ -8657,9 +8671,9 @@ function installer(recover = false) {
 const GUIDES = {
   general: {
     title: 'Find out what needs attention',
-    intro: 'Start with the first urgent item. Keep your files as they are while you look.',
+    intro: 'Start with the first urgent item. Leave your files as they are while you look.',
     steps: [
-      'Check whether a backup or monthly update is running: short app downtime during those is normal.',
+      'Check whether a backup or the monthly update is running. Apps being down for a short while during those is normal.',
       'Open Server health for missing drives, full storage or stopped apps.',
       'If readings are old, follow “Readings are old or missing” in Help.'
     ],
@@ -8667,18 +8681,18 @@ const GUIDES = {
   },
   collector: {
     title: 'Dashboard readings are old or missing',
-    intro: 'The page can open even when the reading service has stopped.',
+    intro: 'This page can still open when the service that takes the readings has stopped.',
     steps: [
       'On the server, open a terminal window.',
-      'Check the reading service and its schedule with the commands below.',
-      'Make sure the app SSD is connected, then run setup again if it still fails.'
+      'Check that service and its schedule with the commands below.',
+      'Make sure the apps drive is connected. If it still fails, run setup again.'
     ],
     unit: 'nekoserver-dashboard-collect.service',
     extra: 'systemctl status nekoserver-dashboard-collect.timer --no-pager'
   },
   dashboard: {
     title: 'Restart the dashboard',
-    intro: 'Live readings come from the dashboard service itself. Restarting it is safe.',
+    intro: 'Live readings come from the dashboard service itself. You can safely restart it.',
     steps: ['On the server, open a terminal window.', 'Run the restart command below, then reload this page.'],
     unit: 'nekoserver-dashboard.service',
     extra: 'sudo systemctl restart nekoserver-dashboard.service'
@@ -8687,10 +8701,10 @@ const GUIDES = {
     title: 'An app is stopped or not responding',
     intro: 'First check whether a backup or monthly update explains it.',
     steps: [
-      'Open Backups and look for a running job. Let it finish.',
+      'Open Backups and look for a task that is running. Let it finish.',
       'Try the app again. On a phone, turn on Tailscale.',
       'On Your apps, right-click the app (on a phone, tap ⋯ on it) and choose Restart app. Its database keeps running.',
-      'Still stuck? Look at Docker on the server, or run setup again: it restarts what should be running.'
+      'Still stuck? Look at Docker on the server, or run setup again. Setup starts again whatever should be running.'
     ],
     unit: 'docker.service',
     extra: 'sudo docker ps -a',
@@ -8699,12 +8713,12 @@ const GUIDES = {
   vpn: {
     title: 'Downloads stopped: the download VPN is not connected',
     intro:
-      'While the VPN is down, qBittorrent sends nothing (the kill switch), so nothing is downloaded from your home address.',
+      'While the VPN is down, qBittorrent sends nothing at all (the kill switch). So nothing downloads from your home address.',
     steps: [
-      'Open Your apps and look at the Downloads through a VPN card: it says what the server knows.',
-      'Check that your VPN plan is still active and allows torrents: free plans usually forbid them.',
-      'Download a fresh WireGuard or OpenVPN file from your provider and give it on that card: servers and keys change.',
-      'To download without the VPN for now, press Switch off on that card.'
+      'Open Your apps and look at the Downloads through a VPN card. It says what the server knows.',
+      'Check that your VPN plan is still active and allows torrents. Free plans usually forbid them.',
+      'Servers and keys change, so download a fresh WireGuard or OpenVPN file from your provider and add it on that card.',
+      'To download without the VPN for now, press Switch VPN off on that card.'
     ],
     unit: 'docker.service',
     extra: 'sudo docker logs --tail 50 neko-qbittorrent-gluetun-1'
@@ -8713,39 +8727,39 @@ const GUIDES = {
   streaming: {
     title: 'Give streaming in Jellyfin its TMDB key',
     intro:
-      'Jellyfin looks up films and shows the server doesn’t have on TMDB. Without a key they keep loading and never play. The key is free.',
+      'Jellyfin looks up films and shows that your server doesn’t have on TMDB. Without a key, they keep loading and never play. The key is free.',
     steps: [
       'On themoviedb.org, make a free account and sign in.',
       'Open Settings, then API, and copy the API Key (32 letters and digits).',
-      'Open Your apps: paste it in the card “Streaming in Jellyfin needs a TMDB key” and press Save.',
+      'Open Your apps, paste it in the card “Streaming in Jellyfin needs a TMDB key”, and press Save.',
       'After a minute, search in Jellyfin for a film you don’t have.'
     ],
     unit: 'nekoserver-streaming-key.service'
   },
   startup: {
     title: 'Get a service running again',
-    intro: 'A part of the server has stopped with an error, or won’t start when the computer is switched on.',
+    intro: 'One of your server’s services stopped with an error, or won’t start when the computer is switched on.',
     steps: [
-      'Read its log with the commands below: the last lines usually say why.',
-      'Run setup again: it switches every NekoServer part back on and starts it.',
-      'Or start just that part with “sudo systemctl enable --now <name>” (the name is shown under it).'
+      'Read its log with the commands below. The last lines usually say why.',
+      'Run setup again. It switches every NekoServer service back on and starts it.',
+      'Or start just that service with “sudo systemctl enable --now <name>”. Its name is shown under it.'
     ],
     unit: null,
     setup: true
   },
   backup: {
     title: 'Check a backup',
-    intro: 'Keep the copies you have. One failed run doesn’t mean older backups are bad.',
+    intro: 'Don’t delete the copies you have. One failed run doesn’t mean older backups are bad.',
     steps: [
-      'Check the reason shown, free space, and that the backup drive is connected.',
+      'Check the reason shown and the free space, and that the backup drive is connected.',
       'Look at the log below. For damaged or missing files, use the repair guide.',
-      'Fix the cause, then let the next scheduled run go (or run setup again).'
+      'Fix the cause, then wait for the next scheduled run, or run setup again.'
     ],
     unit: null
   },
   recovery: {
     title: 'Get your files back',
-    intro: 'The recovery helper restores into a separate folder first, so nothing is overwritten.',
+    intro: 'The recovery helper restores into a separate folder first, so it overwrites nothing.',
     steps: [
       'Connect the backup drive you want to use.',
       'On the server, open a terminal window and start the recovery helper below.',
@@ -8756,17 +8770,18 @@ const GUIDES = {
   },
   integrity: {
     title: 'Repair a damaged or missing copy',
-    intro: 'A checksum warning needs a copy that still matches. Never delete the other copies.',
+    intro:
+      'When a backup copy no longer matches its fingerprint (checksum), you need a copy that still matches. Never delete the other copies.',
     steps: [
       'Connect the USB backup drive if you have one, so both copies are checked.',
       'Start the recovery helper below and choose “Check or repair a drive”, then “Fix damaged backup copies”.',
-      'If no copy matches any more, the helper asks whether to keep it as it is for now or accept that this saved copy is lost (it is kept aside in neko-damaged). Until you decide, the monthly snapshot and updates wait.'
+      'If no copy matches any more, the helper asks what to do. You can leave it as it is for now, or accept that this saved copy is lost (the helper then moves it to the folder neko-damaged). Until you decide, the monthly snapshot and updates wait.'
     ],
     recover: true
   },
   storage: {
     title: 'Check a drive or free up space',
-    intro: 'Make sure the right drive is connected. A folder at the old place doesn’t mean the drive is there.',
+    intro: 'Make sure the right drive is connected. A folder at the usual place doesn’t mean the drive is there.',
     steps: [
       'On the server, list the drives with the commands below.',
       'Compare sizes with the drives chosen during setup. Never format a drive to fix this.',
@@ -8778,49 +8793,49 @@ const GUIDES = {
    * drive come first. */
   health: {
     title: 'A drive is wearing out or failing',
-    intro: 'A drive whose health check warns can stop working any day. Act while it still works.',
+    intro: 'When a drive’s health check warns, the drive can stop working any day. Act while it still works.',
     steps: [
-      'Open Backups and check that every backup shows a recent good copy. Plug in the USB drive if it is away.',
-      'Get a new drive at least as big. Connect it next to the old one and make its filesystem (NekoServer never formats a drive).',
-      'For the app SSD or the media HDD, in the NekoServer folder, run the first command below: it lists where each drive can move. Then move it with the second (STORAGE.md, “Moving to a bigger drive”). The old drive is not changed.',
-      'For the system disk (OS SSD), follow RECOVERY.md, “Replace the OS and reattach the existing store”.'
+      'Open Backups and check that every backup shows a recent good copy. Plug in the USB drive if it is not connected.',
+      'Get a new drive at least as big. Connect it next to the old one and format it yourself, because NekoServer never formats a drive.',
+      'For the apps drive or the media drive, run the first command below in the NekoServer folder. It lists where each drive can move. Then move it with the second command (STORAGE.md, “Moving to a bigger drive”). The old drive stays as it is.',
+      'For the system drive, follow RECOVERY.md, “Replace the OS and reattach the existing store”.'
     ],
     extra: 'sudo python3 migrate.py list\nsudo python3 migrate.py move --drive media_hdd --to <UUID>'
   },
   acceptance: {
     title: 'Check that everything really works',
-    intro: '“Running”, “backed up” and “restore tested” are three different things.',
+    intro: '“Running”, “backed up” and “tested bringing files back” are three different things.',
     steps: [
       'Play something in each app, and try your phone if you use one.',
-      'Run the checker below; it saves a report.',
-      'Try a test restore with the recovery helper, then record it with the second command (--manual).'
+      'Run the checker below. It saves a report.',
+      'Test bringing files back with the recovery helper, then note that you did it with the second command (--manual).'
     ],
     acceptance: true
   },
   remote: {
     title: 'Open your apps on a phone or tablet',
-    intro: 'A phone’s “localhost” is the phone itself, so apps open through Tailscale instead.',
+    intro: 'On a phone, “localhost” means the phone itself, so your apps open through Tailscale instead.',
     steps: [
       'Install Tailscale on your phone or tablet and sign in to the same account as the server.',
-      'Open this dashboard at its Tailscale address (setup showed it), then use the app links here.',
+      'Open this dashboard at its Tailscale address (setup showed it to you), then use the app links here.',
       'Management apps only open on the server itself.'
     ]
   },
   heartbeat: {
     title: 'Outside heartbeat',
-    intro: 'An outside service notices when the whole server goes quiet. Optional.',
+    intro: 'An outside service notices when your whole server goes quiet. This is optional.',
     steps: [
-      'Set it up with setup: run  sudo bash install.sh  on the server and switch on “Warn me if the server stops checking in” (HEARTBEAT.md has the steps). The monitor must run somewhere other than this server.',
+      'To set it up, run  sudo bash install.sh  on the server and switch on “Warn me if the server stops checking in”. HEARTBEAT.md has the steps. The outside service must run somewhere other than this server.',
       'Check the heartbeat service below.',
-      'Test it once: you should get an alert when it stops, and another when it’s back.'
+      'Test it once. You should get an alert when it stops, and another when it is back.'
     ],
     unit: 'nekoserver-heartbeat.service'
   },
   notifications: {
     title: 'Phone notifications',
-    intro: 'Background notifications and this page’s browser alerts are different things.',
+    intro: 'Phone notifications and this page’s browser alerts are two different things.',
     steps: [
-      'Set up background notifications with setup: run  sudo bash install.sh  on the server and switch on “Send alerts to my phone” on its first page (NOTIFICATIONS.md has the steps on the phone).',
+      'To set up phone notifications, run  sudo bash install.sh  on the server and switch on “Send alerts to my phone” on its first page. NOTIFICATIONS.md has the steps for the phone.',
       'Check the service below. Keep private addresses out of screenshots.',
       'Browser alerts only work while this page is open.'
     ],
@@ -8829,44 +8844,45 @@ const GUIDES = {
   updates: {
     title: 'App updates & the monthly check',
     intro:
-      'Every day NekoServer looks for new app versions. Each waits a few days, then is installed on the weekly update night, one app at a time, with a snapshot of it first. On the 1st, the monthly check compares every backup copy and tests that a snapshot restores; it updates nothing.',
+      'Every day, NekoServer looks for new app versions. Each one waits a few days, then installs on the weekly update night, one app at a time, after a snapshot of that app. On the 1st, the monthly check compares every backup copy and tests that a snapshot restores. It updates nothing.',
     steps: [
-      'The Updates page shows each app’s version, what is waiting and when it installs. “Update now” and “Install at the next update night” use the same safe steps: snapshot, update, checks, undo on failure.',
-      'An app is offline for a few minutes while it updates. An update that fails is undone: the app runs its previous version, and it is tried again next week.',
-      'If an update was interrupted, let it finish before changing anything else: NekoServer finishes it by itself.',
-      'If the same app is undone every week (a big update can keep it busy for longer), setup can give apps more time to start: “health_wait_seconds” under “maintenance”, up to 1800.',
+      'The Updates page shows each app’s version, what is waiting and when it installs. “Update now” and “Install at the next update night” take the same safe steps: a snapshot, the update, checks, and an undo if it fails.',
+      'An app is offline for a few minutes while it updates. If an update fails, NekoServer undoes it. The app then runs its previous version, and NekoServer tries again next week.',
+      'If an update stopped half way, NekoServer finishes it by itself. Let it finish before you change anything else.',
+      'If the same app’s update is undone every week, a big update may keep it busy for longer. Setup can give apps more time to start: “health_wait_seconds” under “maintenance”, up to 1800.',
       'Big version jumps wait for you to approve them.',
-      'The log of the update night: the command below. The daily check: nekoserver-update-check.service; the monthly check: nekoserver-maintenance.service.'
+      'The command below shows the log of the update night. The daily check is nekoserver-update-check.service, and the monthly check is nekoserver-maintenance.service.'
     ],
     unit: 'nekoserver-updates.service'
   },
   setup: {
     title: 'Finish setting up',
     intro:
-      'Setup stopped before it set up every app. The apps not set up yet are not broken: they simply aren’t there yet.',
+      'Setup stopped before it set up every app. The apps it has not set up yet are not broken. They are just not there yet.',
     steps: [
       'On the server, open a terminal in the NekoServer folder you downloaded.',
       'Run  sudo bash install.sh  again. It carries on where it stopped and says what still needs you.',
-      'Come back here: each app appears as it is set up.'
+      'Come back here. Each app appears once setup has set it up.'
     ]
   },
   fans: {
     title: 'Fans not found or not changing',
-    intro: 'NekoServer can only set fans that Linux can control. Laptops and some boards keep fans to themselves.',
+    intro:
+      'NekoServer can only set fans that Linux can control. Laptops and some motherboards control their fans themselves.',
     steps: [
       'Check the control service with the commands below.',
-      'No outputs listed? Install the sensors package of your Linux (“lm_sensors” on Arch, Fedora and RHEL, “lm-sensors” on Debian and Ubuntu, “sensors” on openSUSE), run “sudo sensors-detect”, accept its suggestions, then restart. DASHBOARD.md, “A sensor is missing”, has the command for each.',
-      'Fans plugged into a hub or a case controller may only be visible to that device’s own app.'
+      'No fan outputs listed? Install your Linux’s sensors package, run “sudo sensors-detect”, accept its suggestions, and restart. The package is “lm_sensors” on Arch, Fedora and RHEL, “lm-sensors” on Debian and Ubuntu, and “sensors” on openSUSE. DASHBOARD.md, “A sensor is missing”, has the command for each.',
+      'Fans plugged into a hub or a case controller may only show up in that device’s own app.'
     ],
     unit: 'nekoserver-control.service'
   },
   lights: {
     title: 'Lights not found or not changing',
-    intro: 'Lighting goes through OpenRGB, which setup installs and starts by itself.',
+    intro: 'NekoServer controls lights through OpenRGB, which setup installs and starts by itself.',
     steps: [
       'Check the OpenRGB service with the commands below.',
-      'Memory and motherboard lights need the i2c driver setup switches on: restart the computer once after setup.',
-      'Some devices aren’t supported by OpenRGB yet: its website lists the ones that are.'
+      'Memory and motherboard lights need the i2c driver, which setup switches on. Restart the computer once after setup.',
+      'OpenRGB doesn’t support every device yet. Its website lists the ones it does.'
     ],
     unit: 'nekoserver-openrgb.service'
   },
@@ -8875,9 +8891,9 @@ const GUIDES = {
     title: 'The server is slow',
     intro: 'Usually one app is busy for a while, and that is normal. Processes shows which one.',
     steps: [
-      'Open Processes and sort by processor, then by memory: the top lines are what keeps the server busy.',
-      'Normal for a while: Immich looking at new photos (its machine learning), Jellyfin converting a video for a device, and the backups and the monthly check at night (Backups shows a job that runs). Let it finish.',
-      'Memory nearly full on Hardware? With less than 8 GB, apps slow down or are stopped when they need more: close desktop apps you don’t use, or add memory.',
+      'Open Processes and sort by processor, then by memory. The top lines show what keeps the server busy.',
+      'Some things are normal for a while: Immich looking at new photos (its machine learning), Jellyfin converting a video for a device, and the backups and the monthly check at night. Backups shows a task that is running. Let it finish.',
+      'Memory nearly full on Hardware? With less than 8 GB, apps slow down, or Linux stops them when they need more. Close desktop apps you don’t use, or add memory.',
       'One app at the top for hours, with nothing to do? On Processes or Your apps, right-click it (on a phone, tap ⋯) and choose Restart app. Its database keeps running.',
       'With the assistant set up, Ask Neko what a reading means.'
     ]
@@ -8886,9 +8902,9 @@ const GUIDES = {
     title: 'Why a sensor is missing',
     intro: 'The dashboard finds every sensor Linux reports, automatically.',
     steps: [
-      'Some motherboards need a driver: for many boards, install the sensors package of your Linux (“lm_sensors” on Arch, Fedora and RHEL, “lm-sensors” on Debian and Ubuntu, “sensors” on openSUSE) and run “sudo sensors-detect”, then restart. DASHBOARD.md, “A sensor is missing”, has the command for each.',
+      'Some motherboards need a driver. For many boards, install your Linux’s sensors package, run “sudo sensors-detect”, then restart. The package is “lm_sensors” on Arch, Fedora and RHEL, “lm-sensors” on Debian and Ubuntu, and “sensors” on openSUSE. DASHBOARD.md, “A sensor is missing”, has the command for each.',
       'Virtual machines usually have no sensors.',
-      'NVIDIA graphics need the NVIDIA driver; its readings update once a minute.'
+      'NVIDIA graphics need the NVIDIA driver. Their readings update once a minute.'
     ],
     extra: '/usr/local/lib/nekoserver-dashboard/v{version}/nekoserver-runtime hardware'
   }
@@ -8911,7 +8927,7 @@ async function copy(value) {
   toast(
     (await copied(value))
       ? 'Copied. Paste it into a terminal on the server.'
-      : 'Couldn’t copy: select the command and copy it by hand.'
+      : 'Couldn’t copy it. Select the command and copy it by hand.'
   );
 }
 function commandBox(command) {
@@ -8963,7 +8979,9 @@ function guideCommands(guide, unit) {
       run
         ? commandBox(run)
         : note('In the saved NekoServer folder, run: sudo python3 acceptance.py --profile full --save'),
-      note('To record a test you did yourself (such as a test restore), add --manual: it asks about each one.')
+      note(
+        'To add a test you did yourself, such as a test of bringing files back, add --manual. It asks you about each one.'
+      )
     );
     if (run) {
       nodes.push(commandBox(run + ' --manual'));
@@ -8971,7 +8989,7 @@ function guideCommands(guide, unit) {
   }
   const setup = guide.setup ? installer() : null;
   if (setup) {
-    nodes.push(note('Run setup again (it may restart apps):'), commandBox(setup));
+    nodes.push(note('Run setup again (it may restart your apps):'), commandBox(setup));
   }
   return nodes;
 }
@@ -8988,19 +9006,19 @@ function showGuide(id, requestedUnit) {
     el('p', '', guide.intro),
     steps,
     ...guideCommands(guide, unit),
-    note('Commands only run when you paste them into a terminal on the server. This page never changes anything.')
+    note('These commands only run when you paste them into a terminal on the server. This page never changes anything.')
   ]);
 }
 const HELP_CARDS = [
   ['collector', 'Readings are old or missing', 'Check the service that collects them.'],
   ['dashboard', 'Live readings stopped', 'Restart the dashboard safely.'],
   ['recovery', 'Get files back', 'Restore a backup into a separate folder.'],
-  ['apps', 'An app needs a hand', 'Stopped apps, downtime and setup.'],
+  ['apps', 'An app needs help', 'Stopped apps, downtime and setup.'],
   ['remote', 'Use it on your phone', 'Tailscale, app links and logins.'],
   ['sensors', 'A sensor is missing', 'Why, and how to add one.'],
   ['fans', 'Fans don’t change', 'Find your fans and check fan control.'],
   ['lights', 'Lights don’t change', 'Check OpenRGB and the i2c driver.'],
-  ['acceptance', 'Check it really works', 'Playback, backups and a test restore.'],
+  ['acceptance', 'Check it really works', 'Playback, backups and a test of bringing files back.'],
   ['updates', 'About updates', 'Weekly app updates, the monthly check, big versions.'],
   ['slow', 'The server is slow', 'What keeps it busy, and what is normal.']
 ];
@@ -9037,7 +9055,7 @@ const INSTALL_STEPS = [
   [ua => /Android/.test(ua), 'On Android: open the browser menu (⋮) and choose “Install app” or “Add to Home screen”.'],
   [
     ua => /Firefox/.test(ua),
-    'Firefox can’t install sites as apps. On the server, open “NekoServer Dashboard” from the app menu: it opens in its own window. Elsewhere, bookmark this page or use Chrome, Edge or Safari to install it.'
+    'Firefox can’t install sites as apps. On the server, open “NekoServer Dashboard” from the app menu, and it opens in its own window. On other devices, bookmark this page, or install it with Chrome, Edge or Safari.'
   ]
 ];
 async function installNow() {
@@ -9050,7 +9068,7 @@ function installHelp() {
   const box = el('div', 'install'),
     ua = navigator.userAgent;
   if (matchMedia('(display-mode: standalone)').matches || navigator.standalone === true) {
-    box.append(el('p', '', 'You’re using the NekoServer app. ✓'));
+    box.append(el('p', '', 'You’re using the NekoServer app.'));
     return box;
   }
   if (state.installPrompt) {
@@ -9071,7 +9089,9 @@ function installHelp() {
     );
   }
   if (!window.isSecureContext) {
-    box.append(hint('Installing needs the secure Tailscale address (https://…) or this computer’s own address.'));
+    box.append(
+      hint('To install it, open the dashboard at its secure Tailscale address (https://…), or on this computer itself.')
+    );
   }
   return box;
 }
@@ -9098,7 +9118,7 @@ function hardwareCounts() {
 function diagnostics() {
   const s = state.status;
   if (!s) {
-    toast('Wait for the first reading.');
+    toast('Wait for the first reading, then try again.');
     return;
   }
   // A deliberate allowlist: counts and versions, never the whole snapshot.
@@ -9131,7 +9151,7 @@ function diagnostics() {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  toast('Summary downloaded. Read it before sharing.');
+  toast('Summary downloaded. Read it before you share it.');
 }
 
 /* ---------- settings ---------- */
@@ -9390,15 +9410,15 @@ async function keepPreferences(keys) {
 /* Who the choice is remembered for, in a sentence. */
 function themesRemembered() {
   if (!PREFS.asked) {
-    return 'Remembered in this browser.';
+    return 'Your theme is saved in this browser.';
   }
   if (PREFS.kept && PREFS.who === 'this server') {
-    return 'Remembered for the browser on the server itself.';
+    return 'Your theme is saved for the browser on the server itself.';
   }
   if (PREFS.kept && PREFS.who) {
-    return 'Remembered for ' + PREFS.who + ', on every device you open the dashboard on through Tailscale.';
+    return 'Your theme is saved for ' + PREFS.who + ', on every device where you open the dashboard through Tailscale.';
   }
-  return 'Remembered in this browser only: on the home network the dashboard does not know who you are. Open it through Tailscale and your theme follows you to every device.';
+  return 'Your theme is saved in this browser only, because on the home network the dashboard does not know who you are. Open it through Tailscale, and your theme follows you to every device.';
 }
 /* `from`: the control pressed (a picture's id, the checkbox's), which is drawn anew with
  * the page: the keyboard stays on it. */
@@ -9490,7 +9510,7 @@ function renderThemes() {
   // As things are when it is pressed, not when the page was drawn: the theme may have been
   // changed in Settings or with the switch at the top since (the page then put the old one back).
   box.addEventListener('change', () => chooseTheme(look(), box.checked ? 'system' : shownTheme(), box.id));
-  follow.append(box, el('span', '', 'Light or dark as this device is set'));
+  follow.append(box, el('span', '', 'Light or dark, the same as this device'));
   put('themes-list', cards);
   put('themes-more', [follow, hint(themesRemembered()), hint('Text size and the cat’s motion are in Settings (⚙).')]);
 }
@@ -9530,11 +9550,11 @@ async function toggleAlerts() {
   }
   const permission = await Notification.requestPermission().catch(() => 'denied');
   if (permission !== 'granted') {
-    toast('Alerts were not allowed.');
+    toast('The browser did not allow alerts. You can allow them in its site settings.');
     return;
   }
   saveStore('notify', true);
-  toast('Alerts on while this page is open.');
+  toast('Alerts are on while this page is open.');
   preferences();
 }
 function alertsOn() {
@@ -9607,7 +9627,7 @@ function notify() {
     notified.add(issue.id);
     try {
       new Notification('NekoServer · ' + issue.title, {
-        body: 'Open the dashboard for what to do.',
+        body: 'Open the dashboard to see what to do.',
         tag: 'neko-' + issue.id
       });
     } catch {
@@ -9674,7 +9694,7 @@ const MEDIA = {
 const MEDIA_POLL = 2000; // how often the page looks while a change is at work
 const MEDIA_KIND = { movies: 'Films', tv: 'Shows', music: 'Music' };
 const MEDIA_ROLE = { in_place: 'Used where it is', new_files: 'For new downloads only' };
-const MEDIA_KEPT = 'The files in it are not touched: nothing is deleted, moved or changed.';
+const MEDIA_KEPT = 'Nothing in the folder is deleted, moved or changed.';
 function mediaKinds(answer = MEDIA.answer) {
   return list(object(object(answer).result).kinds).filter(k => Object.hasOwn(MEDIA_KIND, k.kind));
 }
@@ -9691,7 +9711,7 @@ function mediaOutcome(answer) {
       [r.state === 'done', ['pass', 'Done', text(r.message)]],
       // Saved, but a step after it did not finish: What to do next names it (nothing is undone).
       [r.state === 'partial', ['warning', 'Partly done', text(r.message)]],
-      [r.state === 'refused', ['warning', 'Not changed', text(r.message)]],
+      [r.state === 'refused', ['warning', 'Nothing changed', text(r.message)]],
       [r.state === 'failed', ['fail', 'Something went wrong', text(r.message)]]
     ],
     null
@@ -9756,14 +9776,17 @@ async function mediaChange(body, starting) {
   await mediaState();
   return answer;
 }
-const MEDIA_PIN = 'Your media folders are changed as the server’s administrator, so it needs your PIN on every device.';
+const MEDIA_PIN =
+  'Changing your media folders needs the server’s administrator rights, so NekoServer asks for your PIN on every device.';
 function mediaLook() {
   MEDIA.asked = true;
   void mediaChange({ change: 'look' });
 }
 function mediaUnlock() {
   if (state.control?.access?.pin_set === false) {
-    toast('Media folders need a PIN. Run setup again in a terminal on the server to choose one.');
+    toast(
+      'Your media folders need a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server.'
+    );
     return;
   }
   unlockDialog(mediaLook, 'MEDIA FOLDERS', MEDIA_PIN);
@@ -9776,16 +9799,16 @@ function mediaFolderRow(kind, f) {
     info.append(el('p', 'media-target', 'New downloads go here'));
   }
   if (f.made) {
-    info.append(el('p', '', 'Made by NekoServer on Extra drive ' + f.made));
+    info.append(el('p', '', 'NekoServer made this folder on Extra drive ' + f.made));
   }
   if (f.when_full) {
-    info.append(el('p', 'media-target', 'Extra room: new downloads go here once the drive they go to now is full'));
+    info.append(el('p', 'media-target', 'Extra room: new downloads go here once their current drive is full'));
   }
   if (f.backup_said) {
     info.append(el('p', '', 'Backup: ' + text(f.backup_said)));
   }
   if (!f.ready) {
-    info.append(longText('reason', text(f.reason, 'Not there now.')));
+    info.append(longText('reason', text(f.reason, 'This folder cannot be reached right now.')));
   }
   const actions = el('div', 'update-actions');
   if (kind.downloads && f.use === 'in_place' && !f.new_files) {
@@ -9799,8 +9822,8 @@ function mediaFolderRow(kind, f) {
       )
     );
   }
-  const away = button('Take away', () => confirmTakeAway(kind, f));
-  away.setAttribute('aria-label', 'Take away ' + f.path);
+  const away = button('Disconnect folder', () => confirmTakeAway(kind, f));
+  away.setAttribute('aria-label', 'Disconnect ' + f.path);
   actions.append(away);
   info.append(actions);
   row.append(info, badge(f.ready ? 'pass' : 'warning', f.ready ? 'Ready' : 'Not ready'));
@@ -9809,13 +9832,13 @@ function mediaFolderRow(kind, f) {
 function confirmTakeAway(kind, f) {
   confirmDialog(
     'MEDIA FOLDERS',
-    'Take away ' + f.path + '?',
-    'It is disconnected from your ' +
+    'Disconnect ' + f.path + '?',
+    'Your apps stop showing the ' +
       kind.words +
-      ': the apps stop showing what is in it. ' +
+      ' in this folder. ' +
       MEDIA_KEPT +
-      ' An app that has a file open there keeps it until it restarts; the page says so if a restart is needed.',
-    'Take it away',
+      ' An app that has a file from it open keeps that file until the app restarts. This page tells you if a restart is needed.',
+    'Disconnect folder',
     () =>
       void mediaChange(
         { change: 'remove', kind: kind.kind, slot: f.slot, path: f.path },
@@ -9836,7 +9859,7 @@ function mediaKindCard(kind) {
     const back = button('Send new downloads here', () =>
       mediaChange(
         { change: 'target', kind: kind.kind, target: 'library' },
-        'New ' + kind.words + ' go to the library from now on…'
+        'Sending new ' + kind.words + ' to the library from now on…'
       )
     );
     back.setAttribute('aria-label', 'Send new ' + kind.words + ' to the NekoServer library');
@@ -9851,7 +9874,7 @@ function mediaKindCard(kind) {
     card.append(hint('Waiting to be copied into the library: ' + path));
   }
   if (!kind.downloads) {
-    card.append(hint('This server does not download new ' + kind.words + ', so there is no place to choose for them.'));
+    card.append(hint('This server does not download new ' + kind.words + ', so you have no place to choose for them.'));
   }
   return card;
 }
@@ -9932,8 +9955,8 @@ function renderMediaLocked() {
   put('media-folders', [
     hint(
       pin === false
-        ? 'Media folders need a PIN. Run setup again in a terminal on the server to choose one.'
-        : 'Your media folders are shown and changed with your PIN, on every device (the server too).'
+        ? 'Your media folders need a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server.'
+        : 'Unlock with your PIN to see and change your media folders. NekoServer asks for it on every device, the server too.'
     ),
     pin === false ? el('span') : button('Unlock media folders', mediaUnlock, 'button small')
   ]);
@@ -9953,11 +9976,11 @@ function renderMedia() {
     const box = el('div', 'callout media-outcome');
     box.setAttribute('role', 'status');
     box.append(
-      cardHeading('Your folders could not be looked at now', badge('warning', 'Not looked at')),
+      cardHeading('NekoServer cannot look at your folders right now', badge('warning', 'Not looked at')),
       longText('', controlMessage(refused))
     );
     if (kinds.length) {
-      box.append(longText('hint', 'What is shown below is from the last look, and may have changed since.'));
+      box.append(longText('hint', 'What you see below is from the last look, and may have changed since.'));
     }
     nodes.unshift(box);
   }
@@ -9966,10 +9989,10 @@ function renderMedia() {
       empty(
         firstOf(
           [
-            [refused, 'Your folders are shown here once the server can look at them. Then press Look again.'],
+            [refused, 'Your folders appear here once the server can look at them. When it can, press Look again.'],
             [MEDIA.answer?.working || !MEDIA.answer, 'Looking at your folders…']
           ],
-          'This server plays no films, shows or music.'
+          'This server does not play films, shows or music.'
         )
       )
     );
@@ -10077,9 +10100,9 @@ function mediaWays(kind) {
     'All your ' +
       all +
       (all === 'music' ? ' is' : ' are') +
-      ' copied to this drive, and the apps use ' +
+      ' copied to this drive, and from then on the apps use ' +
       (all === 'music' ? 'it' : 'them') +
-      ' there from then on. The apps pause for the last step and start again by themselves. The copy on the old drive stays until you delete it on the Drives page, so nothing is lost if you change your mind.'
+      ' there. The apps pause for the last step and start again by themselves. The old copy stays on the old drive until you delete it on the Drives page, so you lose nothing if you change your mind.'
   ];
   if (!kind.downloads) {
     return [
@@ -10090,7 +10113,7 @@ function mediaWays(kind) {
           words +
           ' on this drive, and the apps play what you put in it. This server does not download new ' +
           words +
-          ', so nothing is saved there by itself.'
+          ', so nothing new appears there by itself.'
       ],
       replace
     ];
@@ -10101,14 +10124,14 @@ function mediaWays(kind) {
       'Add as extra room',
       'New ' +
         words +
-        ' keep being saved on the drive they are saved on now until it is nearly full (less than 10 GB free). From then on they are saved on this drive, by themselves. Nothing is moved: what you have stays where it is and keeps playing.'
+        ' keep going to their current drive until it is nearly full (less than 10 GB free). From then on, they go to this drive by themselves. Nothing is moved: what you have stays where it is and keeps playing.'
     ],
     [
       'continue',
       'Continue on this drive',
       'New ' +
         words +
-        ' are saved on this drive from now on. Everything you already have stays on the old drive and keeps playing: nothing is copied or moved.'
+        ' are saved on this drive from now on. Everything you already have stays on the old drive and keeps playing. Nothing is copied or moved.'
     ],
     replace
   ];
@@ -10121,12 +10144,12 @@ function mediaReplace(kind, drive) {
   const k = list(state.status?.data_kinds).find(x => x.kind === moved);
   const t = list(k?.targets).find(x => x.to === drive);
   if (!k || !t) {
-    toast('That drive cannot take them now. The Drives page says why, under Move to….');
+    toast('That drive cannot take them right now. The Drives page says why, under Move to….');
     location.hash = '#drives';
     return;
   }
   if (!t.ok) {
-    toast(text(t.why_not, 'That drive cannot take them now.'));
+    toast(text(t.why_not, 'That drive cannot take them right now.'));
     return;
   }
   if (besideTick(t)) {
@@ -10138,7 +10161,7 @@ function mediaReplace(kind, drive) {
     'REPLACE THE OLD DRIVE',
     'Move all your ' + words + ' to the ' + text(t.words, drive) + '?',
     moveWords(words, storageJob().result) +
-      ' The copy on the ' +
+      ' The old copy on the ' +
       text(k.place_words, 'old drive') +
       ' stays there until you delete it.',
     'Move everything',
@@ -10179,7 +10202,7 @@ function mediaAskedDrive(kinds, f, fresh = true) {
     return 'Looking at what that drive can be used for…';
   }
   Object.assign(f, { how: 'in_place', asked: '' });
-  return 'That drive can take no new folder for films, shows or music now: it has one of each already, or it is not connected. Its folders are in the lists above.';
+  return 'That drive cannot take a new folder for films, shows or music right now. Either it has one of each already, or it is not connected. Its folders are in the lists above.';
 }
 /* Whether the folders were looked at since a drive's own button was pressed. */
 function mediaLookedSince() {
@@ -10203,7 +10226,7 @@ function mediaForm(kinds) {
   }
   kindSelect.value = f.kind;
   kindField.append(kindSelect);
-  const pathField = el('label', 'field', 'The folder, as this server sees it'),
+  const pathField = el('label', 'field', 'The folder’s path on this server'),
     path = el('input');
   Object.assign(path, { type: 'text', id: 'media-path', value: f.path, autocomplete: 'off', spellcheck: false });
   path.placeholder = '/mnt/nas/films';
@@ -10309,17 +10332,17 @@ function mediaForm(kinds) {
     const where = drives.find(d => d.drive === f.drive);
     note.textContent = firstOf(
       [
-        [copying, 'Its files are copied into the NekoServer library; your folder is kept as it is.'],
+        [copying, 'NekoServer copies its files into the NekoServer library. Your folder stays as it is.'],
         [!kind.downloads && !made, 'This server does not download new ' + kind.words + '.'],
         // The server's words (shared.json media_folders.full), as setup says them.
         [!kind.room, text(kind.full)],
-        [replacing, 'Nothing is changed until you have seen what moves and pressed Move everything.'],
+        [replacing, 'Nothing changes until you have seen what moves and pressed Move everything.'],
         [
           made,
-          'NekoServer makes ' + text(where?.path, 'a folder') + ' for the apps. Nothing else on the drive is changed.'
+          'NekoServer makes ' + text(where?.path, 'a folder') + ' for the apps. Nothing else on the drive changes.'
         ]
       ],
-      'Nothing in the folder is copied, moved or changed: the apps read it where it is.'
+      'Nothing in the folder is copied, moved or changed. The apps read it where it is.'
     );
   };
   const choices = [
@@ -10370,7 +10393,7 @@ function mediaForm(kinds) {
       return;
     }
     if (!f.path.trim()) {
-      toast('Type the folder first, or pick one.');
+      toast('Type the folder’s path first, or pick a folder.');
       path.focus();
       return;
     }
@@ -10428,8 +10451,8 @@ function mediaBackupField(asked) {
     el(
       'p',
       'hint',
-      'Asked only for music on a NAS, or in a new folder on an Extra drive; another folder on a drive of this PC ' +
-        'is not backed up by NekoServer.'
+      'NekoServer asks this only for music on a NAS, or in a new folder on an Extra drive. It does not back up ' +
+        'other folders on this computer’s drives.'
     )
   );
   return box;
@@ -10469,7 +10492,7 @@ function browseFolders(answer, here) {
       firstOf(
         [
           // Only part of a very big folder is read: its folders may be in the rest.
-          [here && answer.more, 'No folders among the first names looked at.'],
+          [here && answer.more, 'No folders among the first names NekoServer looked at.'],
           [here, 'No folders in it.']
         ],
         'No drive or shared folder is connected under /mnt, /media or /srv.'
@@ -10505,7 +10528,7 @@ async function mediaBrowse(path) {
   const here = text(answer.path);
   const nodes = [...browseTop(answer, here, box), browseFolders(answer, here)];
   if (answer.more) {
-    nodes.push(hint('There are more: type the rest of the path in the box.'));
+    nodes.push(hint('There are more folders than shown. Type the rest of the path in the box.'));
   }
   box.replaceChildren(...nodes);
   (box.querySelector('#media-use') || box.querySelector('button'))?.focus();
@@ -10532,11 +10555,14 @@ const DRIVES = {
 };
 const DRIVES_POLL = 2000; // how often the page looks while a change is at work
 const DRIVES_AGAIN = 60000; // and otherwise, while the page is open
-const DRIVES_PIN = 'Your drives are changed as the server’s administrator, so it needs your PIN on every device.';
+const DRIVES_PIN =
+  'Changing your drives needs the server’s administrator rights, so NekoServer asks for your PIN on every device.';
 // Photos and Nextcloud files have one place each (the plan's part C): moved, never split.
 const ONE_PLACE = {
-  photos: 'Photos stay in one place. Use Move to… to put them on a bigger drive.',
-  cloud: 'Nextcloud files stay in one place. Use Move to… to put them on a bigger drive.'
+  photos:
+    'Your photos are always stored together on one drive. To give them more room, use Move to… to put them all on a bigger drive.',
+  cloud:
+    'Your Nextcloud files are always stored together on one drive. To give them more room, use Move to… to put them all on a bigger drive.'
 };
 /* The words a person types to confirm, compared as the server compares them: case and
  * runs of spaces do not count. */
@@ -10567,31 +10593,34 @@ function driveOutcome(job) {
     return ['starting', 'Working on it…', text(j.step_words)];
   }
   if (j.unfinished && r.state === 'failed') {
-    return ['fail', 'Not finished', text(r.message)];
+    return ['fail', 'Stopped half way', text(r.message)];
   }
   if (j.unfinished) {
     return [
       'warning',
-      'Not finished yet',
-      text(r.message, 'A change was cut off. It is finished or put back at the next start, or now with Try again.')
+      'Stopped half way',
+      text(
+        r.message,
+        'A change to your drives stopped half way. NekoServer finishes it, or puts things back, when the server next starts. You can also press Try again now.'
+      )
     ];
   }
   // Said once: the job's own words name the power cut for most ends, so it is added only
   // when they do not.
   const cut =
-    r.power_cut === true && !text(r.message).includes('The power went off') ? ' The power went off during it.' : '';
+    r.power_cut === true && !text(r.message).includes('The power went off') ? ' The power went off while it ran.' : '';
   return firstOf(
     [
       [!j.result, null],
       [r.state === 'done', ['pass', 'Done', text(r.message)]],
-      [r.state === 'problem', ['warning', 'Done, with a problem', text(r.message)]],
+      [r.state === 'problem', ['warning', 'Done, but with a problem', text(r.message)]],
       [r.state === 'resumed', ['pass', 'Finished after a restart', text(r.message) + cut]],
       [r.state === 'undone', ['warning', 'Put back as it was', text(r.message) + cut]],
       [r.state === 'failed', ['fail', 'Not done', text(r.message)]],
       // Its result file is damaged or too big (storage.rs): the server's words say where it is.
-      [r.state === 'unreadable', ['warning', 'Not known', text(r.message)]],
+      [r.state === 'unreadable', ['warning', 'Result unknown', text(r.message)]],
       // A run that ended without saying how: never "working" for ever.
-      [r.state === 'working', ['fail', 'Not done', 'It stopped before it had finished. Nothing else was changed.']]
+      [r.state === 'working', ['fail', 'Not done', 'It stopped before it finished. Nothing else changed.']]
     ],
     null
   );
@@ -10700,7 +10729,9 @@ async function drivesChange(op, body, starting) {
 }
 function drivesUnlock() {
   if (state.control?.access?.pin_set === false) {
-    toast('Drives need a PIN. Run setup again in a terminal on the server to choose one.');
+    toast(
+      'Changing your drives needs a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server.'
+    );
     return;
   }
   unlockDialog(() => void drivesState(), 'DRIVES', DRIVES_PIN);
@@ -10730,12 +10761,12 @@ function eraseDialog(row, title, action, send, said = [], tick = null) {
         fs.label ? '“' + fs.label + '”' : '',
         numeric(fs.used_bytes) ? bytes(fs.used_bytes) + ' used' : ''
       ])
-    : 'None that this server can read';
+    : 'None this server can read';
   for (const [term, value] of [
     ['Model', text(row.model, 'Not known')],
     ['Serial', text(row.serial, 'Not known')],
     ['Size', bytes(row.size_bytes)],
-    ['On it', text(row.on_it, 'Nothing')],
+    ['What is on it', text(row.on_it, 'Nothing')],
     ['Filesystem', fsWords]
   ]) {
     facts.append(el('dt', '', term), el('dd', '', value));
@@ -10744,7 +10775,7 @@ function eraseDialog(row, title, action, send, said = [], tick = null) {
     'ERASE A DRIVE',
     title,
     [
-      el('p', '', 'Everything on this disk is erased, and it cannot be undone. Check that this is the disk you mean:'),
+      el('p', '', 'This erases everything on this disk, and you cannot undo it. Check that this is the right disk:'),
       facts,
       ...said.map(line => el('p', '', line))
     ],
@@ -10842,7 +10873,7 @@ function useDisk(row) {
     confirmDialog(
       'DRIVES',
       'Use ' + text(row.model, 'this disk') + '?',
-      'It becomes an Extra drive, connected at every start. Nothing on it is erased: its files stay as they are.',
+      'NekoServer adds it as an Extra drive and connects it every time the server starts. Nothing on it is erased, and its files stay as they are.',
       'Use this drive',
       () => void drivesChange('drive-use', { ...body, how: 'take_over' }, 'Connecting the drive…')
     );
@@ -10866,7 +10897,7 @@ function useDisk(row) {
       ),
     forMirror
       ? [
-          'A mirror on this server has lost a drive, and this disk could replace it. To rebuild the mirror, press Erase and use as the replacement beside this disk, under Add the replacement drive on the mirror’s card.'
+          'One of your mirrors has lost a drive, and this disk could replace it. To rebuild the mirror instead, press Erase and use as the replacement beside this disk, under Add the replacement drive on the mirror’s card.'
         ]
       : [],
     forMirror ? 'I want this disk as an Extra drive, not for the mirror.' : null
@@ -10884,7 +10915,7 @@ function useDriveForMedia(drive) {
 }
 function releaseDisk(d) {
   const question = 'Stop using ' + text(d.drive_words, 'this drive') + '?',
-    said = 'It is disconnected and no longer connected at every start. Nothing on it is erased.',
+    said = 'NekoServer disconnects it and no longer connects it when the server starts. Nothing on it is erased.',
     send = ticked => void drivesChange('drive-release', { drive: d.drive, ...ticked }, 'Disconnecting the drive…');
   // An old copy on a drive that is away (the look's old_copy_words): the server goes on
   // only with the tick that it then forgets that old copy (storage_jobs.py release).
@@ -10893,7 +10924,7 @@ function releaseDisk(d) {
       'DRIVES',
       question,
       [text(d.old_copy_words), said],
-      'I understand: NekoServer forgets the old copy on this drive.',
+      'I understand that NekoServer will forget the old copy on this drive.',
       'Stop using this drive',
       () => send({ old_copy_ok: true })
     );
@@ -10929,7 +10960,7 @@ function awayDriveCard(row, busy) {
     el(
       'p',
       '',
-      'This drive is not connected. Plug it in and press Look again, and it is used as before. If you no longer have it, stop using it here: NekoServer then forgets it, and nothing on the drive is changed.'
+      'This drive is not connected. Plug it in and press Look again, and NekoServer uses it as before. If you no longer have it, press Stop using this drive. NekoServer then forgets it and changes nothing on the drive.'
     )
   );
   if (row.can_release) {
@@ -10951,7 +10982,7 @@ function diskActions(d, row, busy) {
   const nodes = [],
     actions = el('div', 'update-actions');
   if (!row) {
-    nodes.push(hint('Connected since the last look. Press Look again to see what it can be used for.'));
+    nodes.push(hint('NekoServer has not looked at this disk yet. Press Look again to see how you can use it.'));
     return nodes;
   }
   if (row.offer === 'take_over' || row.offer === 'erase') {
@@ -10968,13 +10999,13 @@ function diskActions(d, row, busy) {
       nodes.push(
         hint(
           text(row.on_it).startsWith('Nothing')
-            ? 'This disk is blank. NekoServer prepares it before it is used.'
-            : 'NekoServer cannot use it as it is (' + text(row.on_it, 'nothing readable on it') + ').'
+            ? 'This disk is blank. NekoServer prepares it before using it.'
+            : 'NekoServer cannot use this disk as it is (' + text(row.on_it, 'nothing readable on it') + ').'
         )
       );
     }
   } else if (row.refused && d.role === 'none') {
-    nodes.push(hint(text(object(row.refused).words, 'It cannot be used now.')));
+    nodes.push(hint(text(object(row.refused).words, 'You cannot use this disk right now.')));
   }
   if (d.role === 'extra') {
     extraDriveActions(d, row, busy, actions, nodes);
@@ -11004,7 +11035,7 @@ function driveDiskCard(d, look, busy, signed) {
   }
   const array = list(state.status?.arrays).find(a => a.id === d.array);
   if (array) {
-    card.append(el('p', '', 'Part of ' + arrayShown(array)));
+    card.append(el('p', '', 'One of the drives in ' + arrayShown(array)));
   }
   if (signed && look) {
     card.append(
@@ -11027,12 +11058,10 @@ function isOrAre(words) {
 function moveWords(words, result) {
   const n = object(result).paused_seconds;
   const said =
-    'Your ' +
+    'NekoServer copies your ' +
     words +
-    ' ' +
-    isOrAre(words) +
-    ' copied while the apps keep running. For the last step all apps pause and start again by themselves.';
-  return Number.isInteger(n) && n >= 0 ? said + ' Last time that took ' + plural(n, 'second') + '.' : said;
+    ' while your apps keep running. For the last step, all apps pause and then start again by themselves.';
+  return Number.isInteger(n) && n >= 0 ? said + ' Last time, that pause took ' + plural(n, 'second') + '.' : said;
 }
 function moveDialog(k, busy) {
   const targets = list(k.targets);
@@ -11041,7 +11070,7 @@ function moveDialog(k, busy) {
       'p',
       '',
       moveWords(text(k.words, 'data').toLowerCase(), storageJob().result) +
-        ' The copy on the ' +
+        ' The old copy on the ' +
         text(k.place_words, 'drive') +
         ' stays there until you delete it.'
     )
@@ -11052,7 +11081,7 @@ function moveDialog(k, busy) {
     const info = el('div');
     info.append(el('h3', '', text(t.words, t.to)));
     if (!t.ok) {
-      info.append(el('p', 'reason', text(t.why_not, 'It cannot take them.')));
+      info.append(el('p', 'reason', text(t.why_not, 'This drive cannot take them.')));
     }
     if (t.mirror_words) {
       info.append(hint(text(t.mirror_words))); // a mirror that lost a drive: its rebuild is slower
@@ -11095,14 +11124,20 @@ function moveBackWords(k, copy) {
   if (away) {
     return (
       away +
-      ' So the old copy is used again as it is: what was added or changed in your ' +
+      ' So NekoServer uses the old copy as it is. Anything added or changed in your ' +
       kind +
-      ' after the move is not in it. That stays on the ' +
+      ' since the move is not in it. Those changes stay on the ' +
       text(object(k).place_words, 'drive') +
-      ', if it comes back.'
+      ', in case it is plugged in again.'
     );
   }
-  return 'The old copy is used again, with what changed since copied over first. The copy where they are now stays there until you delete it.';
+  return (
+    'NekoServer first copies over what changed since the move, then uses the old copy again. The copy where your ' +
+    kind +
+    ' ' +
+    isOrAre(kind) +
+    ' now stays there until you delete it.'
+  );
 }
 function moveBack(k, copy) {
   const question = 'Move your ' + text(k.words).toLowerCase() + ' back to the ' + text(copy.place_words, 'drive') + '?';
@@ -11142,7 +11177,7 @@ function moveInstead(k, t) {
     'Move your ' + kind + ' to the ' + text(t.words, t.to) + '?',
     [
       moveWords(kind, storageJob().result),
-      'They are copied into a new folder there, which changes nothing in the old copy on that drive.'
+      'NekoServer copies them into a new folder there. The old copy on that drive stays as it is.'
     ],
     insteadLabel(k, t),
     () => void drivesChange('data-move', { kind: k.kind, to: t.to }, 'Moving your ' + kind + '…')
@@ -11159,17 +11194,17 @@ function deleteOld(k, copy) {
       el(
         'p',
         '',
-        'The old copy on the ' +
+        'This deletes the old copy on the ' +
           text(copy.place_words, 'drive') +
           ' (' +
           bytes(copy.bytes) +
-          ') is deleted, and it cannot be undone. Your ' +
+          '), and you cannot undo it. Your ' +
           text(k.words).toLowerCase() +
           ' on the ' +
           text(k.place_words, 'drive') +
-          ' ' +
-          isOrAre(text(k.words).toLowerCase()) +
-          ' not touched.'
+          (isOrAre(text(k.words).toLowerCase()) === 'is' ? ' stays' : ' stay') +
+          ' as ' +
+          (isOrAre(text(k.words).toLowerCase()) === 'is' ? 'it is.' : 'they are.')
       ),
       // Files the apps wrote after a move back that a power cut undid (storage_jobs.py
       // NEWER_WORDS): they may be nowhere else, so a tick first.
@@ -11180,7 +11215,7 @@ function deleteOld(k, copy) {
     (confirm, pin) =>
       drivesSent('data-delete-old', { kind: k.kind, copy: copy.copy, confirm, pin }, 'Deleting the old copy…'),
     'button danger',
-    copy.newer_words ? 'I have kept what I need from this old copy.' : null
+    copy.newer_words ? 'I have saved what I need from this old copy.' : null
   );
 }
 /* Why the old copy may not be deleted now (the drive with the files now is away, or they
@@ -11216,7 +11251,7 @@ function oldCopyRow(k, busy, signed) {
       'This is where your ' +
         kindWords +
         (kindWords === 'music' ? ' was' : ' were') +
-        ' before the last move. NekoServer keeps it until you delete it' +
+        ' before the last move. NekoServer leaves it there until you delete it' +
         (backWhyNot ? '.' : ', so you can move ' + (kindWords === 'music' ? 'it' : 'them') + ' back.')
     )
   );
@@ -11256,15 +11291,15 @@ function oldCopyRow(k, busy, signed) {
 function keptCard(row, busy) {
   const card = el('article', 'card drive-kept');
   card.append(
-    cardHeading('Kept on the ' + text(row.place_words, 'drive'), badge('warning', 'Kept')),
+    cardHeading('Set aside on the ' + text(row.place_words, 'drive'), badge('warning', 'Set aside')),
     el('p', '', text(row.words)),
     el('p', '', bytes(row.bytes))
   );
   if (words(row.names).length) {
-    card.append(el('p', '', 'What it is: ' + words(row.names).join(', ')));
+    card.append(el('p', '', 'What is in it: ' + words(row.names).join(', ')));
   }
   card.append(hint(text(row.where_words)));
-  const gone = button('Delete what was kept', () => deleteKept(row), 'button small danger');
+  const gone = button(KEPT_DELETE, () => deleteKept(row), 'button small danger');
   gone.disabled = busy || !!text(row.delete_why_not);
   const actions = el('div', 'update-actions');
   actions.append(gone);
@@ -11274,31 +11309,32 @@ function keptCard(row, busy) {
   }
   return card;
 }
+const KEPT_DELETE = 'Delete set-aside files';
 function deleteKept(row) {
   typedDialog(
-    'DELETE WHAT WAS KEPT',
-    'Delete what NekoServer kept on the ' + text(row.place_words, 'drive') + '?',
+    'DELETE SET-ASIDE FILES',
+    'Delete the set-aside files on the ' + text(row.place_words, 'drive') + '?',
     [
       el('p', '', text(row.words)),
       el('p', '', text(row.where_words)),
-      el('p', '', bytes(row.bytes) + ' is deleted, and it cannot be undone.')
+      el('p', '', 'This deletes ' + bytes(row.bytes) + ', and you cannot undo it.')
     ],
     text(row.delete_words),
-    'Delete what was kept',
+    KEPT_DELETE,
     (confirm, pin) =>
-      drivesSent('data-delete-old', { kind: row.kind, copy: row.id, confirm, pin }, 'Deleting what was kept…'),
+      drivesSent('data-delete-old', { kind: row.kind, copy: row.id, confirm, pin }, 'Deleting the set-aside files…'),
     'button danger',
-    'I have looked at it and kept what I need.'
+    'I have looked at them and saved what I need.'
   );
 }
 /* Where a kind is, as its card says it: [state, label, words or null]. A kind backed up on
  * the drive it is on says so, in the backups page's words (storage_jobs.py beside_now); the
  * badge names the drive only, so it fits a phone (a badge does not wrap). */
 const SAME_DRIVE_WORDS =
-  'Same drive as its backup: that backup protects against a mistake, not against losing that drive.';
+  'Its backup is on this same drive. That backup protects you from a mistake, but not from losing the drive.';
 // The weekly USB copy holds the photos, not the music (backup_plan.offline_row).
 const SAME_DRIVE_LAST = {
-  photos: ' Only the weekly copy on the USB drive is on another drive.',
+  photos: ' Only the weekly copy on the USB drive is on a different drive.',
   music: ' Music is not in the weekly USB copy.'
 };
 function kindPlace(k) {
@@ -11328,7 +11364,7 @@ function besideDialog(k, t) {
 /* A window whose button works only once the tick under its words says the backup on the
  * same drive is understood. */
 function besideTickDialog(title, heading, said, label, go) {
-  tickDialog(title, heading, said, 'I understand: the backup would be on the same drive.', label, go);
+  tickDialog(title, heading, said, 'I understand that the backup will be on the same drive.', label, go);
 }
 /* A window whose button (`label`, then `go`) works only once the tick (`tickWords`) under
  * its words (`said`, one paragraph each) is ticked. */
@@ -11363,7 +11399,9 @@ function kindCard(k, busy, signed, outcome) {
     el(
       'p',
       '',
-      numeric(k.bytes) ? bytes(k.bytes) + ', measured ' + ago(k.measured_at) : 'Size: measured at the next look'
+      numeric(k.bytes)
+        ? bytes(k.bytes) + ', measured ' + ago(k.measured_at)
+        : 'Size: measured the next time NekoServer looks'
     )
   );
   if (ONE_PLACE[k.kind]) {
@@ -11384,7 +11422,9 @@ function kindCard(k, busy, signed, outcome) {
     card.append(actions);
     if (move.disabled && !busy) {
       card.append(
-        hint(list(k.targets).length ? 'No other drive has room for them now.' : 'No other drive to move them to.')
+        hint(
+          list(k.targets).length ? 'No other drive has room for them now.' : 'There is no other drive to move them to.'
+        )
       );
     }
   }
@@ -11420,7 +11460,7 @@ function mirrorCard(a, look, busy) {
     const info = el('div');
     info.append(el('h3', '', diskLine(row)));
     if (!o.ok) {
-      info.append(el('p', 'reason', text(o.words, 'It cannot be used for this mirror.')));
+      info.append(el('p', 'reason', text(o.words, 'This disk cannot replace the lost drive.')));
     }
     line.append(info);
     if (o.ok) {
@@ -11447,7 +11487,7 @@ function mirrorCard(a, look, busy) {
     card.append(line);
   }
   if (!usable.length) {
-    card.append(hint('Connect a drive at least as big as the one that was lost, then press Look again.'));
+    card.append(hint('Plug in a drive at least as big as the lost one, then press Look again.'));
   }
   return card;
 }
@@ -11471,7 +11511,7 @@ function drivesOutcomeBox(job) {
   }
   if (job.working) {
     box.append(...drivesProgress(object(job.progress)));
-    box.append(hint('You can close this page: the change goes on, and the page shows how it ends.'));
+    box.append(hint('You can close this page. The change carries on, and this page shows how it ended.'));
   } else if (r.advice && level !== 'pass') {
     box.append(el('h4', '', 'What to do'), longText('', text(r.advice)));
   }
@@ -11490,7 +11530,7 @@ function stuckNeeds(stuck) {
   const needs = list(object(stuck).needs);
   return {
     lines: needs.map(
-      n => text(n.words, n.place) + ': ' + (n.away ? text(AWAY_SAID[n.away], 'not there') : 'connected')
+      n => text(n.words, n.place) + ': ' + (n.away ? text(AWAY_SAID[n.away], 'not connected') : 'connected')
     ),
     away: needs.filter(n => n.away).map(n => text(n.words, n.place)),
     named: needs.length > 0
@@ -11502,7 +11542,7 @@ function stuckBox(job) {
   if (needs.lines.length) {
     const drives = el('ul', 'drive-needs');
     drives.append(...needs.lines.map(line => el('li', '', line)));
-    nodes.push(el('h4', '', 'The drives it needs'), drives);
+    nodes.push(el('h4', '', 'Drives this change needs'), drives);
   }
   const actions = el('div', 'update-actions');
   const again = button('Try again', () => finishStuck('data-retry'), 'button small');
@@ -11518,7 +11558,7 @@ function stuckBox(job) {
       hint(
         'Plug ' +
           needs.away.join(' and ') +
-          ' back in (the same drive), then press Try again. Finish without that drive: only for a drive you have lost for good. What is done stays, and the rest is said.'
+          ' back in (the same drive), then press Try again. Use Finish without that drive only if you have lost that drive for good. What is done so far stays, and NekoServer tells you what is left.'
       )
     );
   }
@@ -11526,15 +11566,15 @@ function stuckBox(job) {
 }
 const FINISH = {
   'data-retry': [
-    'Try again?',
-    'The change is finished now, as at a start: all apps pause for it and start again by themselves.',
+    'Try the change again?',
+    'NekoServer finishes the change now, the same way it does when the server starts. All apps pause while it runs and start again by themselves.',
     'Try again',
     'button',
     'Trying again…'
   ],
   'data-give-up': [
     'Finish without that drive?',
-    'Only for a drive you have lost for good. The change is finished without the drive that is away. Before its last step it is undone; after it, the settings stay as the change left them, and what needs that drive is done when it is back.',
+    'Do this only if you have lost that drive for good. NekoServer ends the change without the missing drive. If the change stopped before its last step, NekoServer undoes it. If it got past that step, your settings stay as the change left them, and whatever needs the missing drive happens when it is plugged in again.',
     'Finish without that drive',
     'button danger',
     'Finishing without that drive…'
@@ -11542,15 +11582,16 @@ const FINISH = {
 };
 /* The same request for a job that names no drive (a mirror added, a drive used or let go):
  * nothing is away, so neither the button nor the words are about a lost drive. */
-const LET_GO = 'The change is let go: what is done stays, and the result says what is left.';
-const LET_GO_LABEL = 'Let this change go';
+const LET_GO =
+  'NekoServer stops trying to finish this change. If it stopped before its last step, NekoServer undoes it and everything is as it was before. If it got further, NekoServer tidies up what it can. Either way, this page then says what happened and what is left to do.';
+const LET_GO_LABEL = 'Cancel this change';
 function stuckWords(op, named) {
   return op === 'data-give-up' && !named ? LET_GO : FINISH[op][1];
 }
 function finishStuck(op, named = true) {
   const unnamed = op === 'data-give-up' && !named;
   const [title, , action, look, starting] = unnamed
-      ? ['Let this change go?', '', LET_GO_LABEL, 'button danger', 'Letting the change go…']
+      ? ['Cancel this change?', '', LET_GO_LABEL, 'button danger', 'Cancelling the change…']
       : FINISH[op],
     words = stuckWords(op, named);
   typedDialog('DRIVES', title, [el('p', '', words)], null, action, (_, pin) => drivesSent(op, { pin }, starting), look);
@@ -11578,8 +11619,8 @@ function drivesLocked() {
   return [
     hint(
       pin === false
-        ? 'Drives need a PIN. Run setup again in a terminal on the server to choose one.'
-        : 'Your drives are shown here. Changing them needs your PIN, on every device (the server too).'
+        ? 'Changing your drives needs a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server.'
+        : 'Your drives are listed below. To change them, unlock with your PIN. NekoServer asks for it on every device, the server too.'
     ),
     pin === false ? el('span') : button('Unlock drives', drivesUnlock, 'button small')
   ];
@@ -11615,7 +11656,7 @@ function drivesTop(signed, look, job) {
   }
   const nodes = drivesOutcomeBox(job);
   if (DRIVES.refused) {
-    nodes.push(longText('reason', 'Your disks could not be looked at now. ' + controlMessage(DRIVES.refused)));
+    nodes.push(longText('reason', 'NekoServer cannot look at your disks right now. ' + controlMessage(DRIVES.refused)));
   } else if (!look || DRIVES.looking) {
     nodes.push(hint(DRIVES.answer ? 'Looking at your disks…' : 'Asking the server…'));
   }
@@ -11639,7 +11680,7 @@ function renderDrives() {
   if (signed && mirrors.length) {
     nodes.push(drivesGrid(mirrors, a => mirrorCard(a, look || {}, busy), 'A mirror lost a drive', ''));
   }
-  nodes.push(drivesGrid(list(s.disks), d => driveDiskCard(d, look, busy, signed), 'Disks', 'No disks reported yet.'));
+  nodes.push(drivesGrid(list(s.disks), d => driveDiskCard(d, look, busy, signed), 'Disks', 'No disks found yet.'));
   const away = list(look?.away).filter(row => typeof object(row).drive === 'string');
   if (away.length) {
     nodes.push(drivesGrid(away, row => awayDriveCard(row, busy), 'Not connected', ''));
@@ -11651,13 +11692,13 @@ function renderDrives() {
     drivesGrid(
       list(s.data_kinds),
       k => kindCard(k, busy, signed, k.kind === lastKind ? outcome : null),
-      'Where your data is',
-      'Nothing reported yet.'
+      'Where your files are stored',
+      'Nothing found yet.'
     )
   );
   const kept = list(look?.kept).filter(row => typeof object(row).id === 'string');
   if (kept.length) {
-    nodes.push(drivesGrid(kept, row => keptCard(row, busy), 'Kept aside by NekoServer', ''));
+    nodes.push(drivesGrid(kept, row => keptCard(row, busy), 'Set-aside files', ''));
   }
   if (signed) {
     const again = button('Look again', () => void drivesLookNow(), 'button small secondary');
@@ -11677,19 +11718,19 @@ const ADD = { choices: {}, asked: null };
 const ADD_BADGES = {
   installed: ['pass', 'Installed'],
   needs_you: ['needs_setup', 'Needs you'],
-  unfinished: ['needs_setup', 'Not finished'],
+  unfinished: ['needs_setup', 'Stopped half way'],
   addable: ['neutral', 'Not added'],
   card: ['neutral', 'Not added'],
   terminal: ['neutral', 'Added in setup'],
-  needs_first: ['neutral', 'Not yet'],
+  needs_first: ['neutral', 'Not yet available'],
   not_here: ['neutral', 'Not on this server']
 };
 const TAILSCALE_SIGN_IN =
-  'This server is not signed in to Tailscale. On the server, run  sudo tailscale up  and open the link it prints.';
+  'Your server is not signed in to Tailscale. To sign it in, run  sudo tailscale up  on the server and open the link it prints.';
 /* Said on a part's Add while the reading has the "Available RAM is low" alert (collect.rs
  * memory-pressure): an add on a server already short of memory can stall it for long. */
 const SHORT_OF_MEMORY =
-  'This server is short of memory now (the "Available RAM is low" alert): adding an app now can stall the server for a long time and the add fail. Free some memory first (Processes shows what uses it), or restart the PC.';
+  'Your server is short of memory right now (the "Available RAM is low" alert). Adding an app now can freeze the server for a long time, and the add can fail. Free some memory first, or restart the computer. Processes shows what uses the memory.';
 /* What one part's card says and offers: its badge, the lines under it and its button (Add,
  * Try again, or the card on Your apps that adds it), or none. `s`: the reading (the
  * download VPN's own switch, and Tailscale's sign-in); `busy`: an add is at work. */
@@ -11698,7 +11739,7 @@ function addCard(item, s = {}, busy = false) {
   if (item.id === 'download_vpn' && s.download_vpn?.on === true) {
     state = 'installed';
   }
-  const [badgeState, label] = ADD_BADGES[state] || ['neutral', 'Not known yet'];
+  const [badgeState, label] = ADD_BADGES[state] || ['neutral', 'Unknown yet'];
   const lines = [text(item.explanation)];
   if (text(item.small)) lines.push(text(item.small));
   if (text(item.requires) && state !== 'installed') lines.push('Needs: ' + text(item.requires));
@@ -11732,27 +11773,27 @@ function addOffer(item, state, busy) {
     action = add(true);
   } else if (state === 'unfinished') {
     lines.push(
-      'It is switched on, but its setup did not finish' + (text(item.reason) ? ': ' + text(item.reason) : '.')
+      'It is switched on, but its setup stopped half way' + (text(item.reason) ? ': ' + text(item.reason) : '.')
     );
     // Its own way when this page does not add it.
     if (added) {
       action = add(true);
     } else if (text(item.way) === 'card') {
-      lines.push('Use the ' + text(item.title, 'its') + ' card on Your apps.');
+      lines.push('To finish it, use the ' + text(item.title, 'its') + ' card on Your apps.');
       action = yourApps;
     } else {
-      lines.push('Run  sudo bash install.sh  in a terminal on the server.');
+      lines.push('To finish it, run setup again in a terminal on the server: sudo bash install.sh');
     }
   } else if (state === 'not_here') {
-    lines.push('It can’t be added on this server: ' + text(item.reason, 'this PC can’t have it') + '.');
+    lines.push('You can’t add it on this server: ' + text(item.reason, 'this computer can’t run it') + '.');
   } else if (state === 'terminal') {
-    lines.push(text(item.why, 'Setup asks for something only you can give, so it is added in a terminal.'));
-    lines.push('Run  sudo bash install.sh  on the server and switch it on on the first page.');
+    lines.push(text(item.why, 'Setup needs something only you can give, so you add it in a terminal.'));
+    lines.push('To add it, run  sudo bash install.sh  on the server and switch it on on the first page.');
   } else if (state === 'card') {
     lines.push(text(item.why));
     action = yourApps;
   } else if (state === 'needs_first') {
-    lines.push('Comes once this is on: ' + text(item.reason) + '.');
+    lines.push('You can add it once this is on: ' + text(item.reason) + '.');
   } else if (state === 'addable') {
     action = add(false);
   }
@@ -11800,13 +11841,13 @@ function addProgress(job) {
   } else if (status === 'needs_you') {
     shown.heading = title + ' still needs you';
   } else if (status === 'fail') {
-    shown.heading = 'Adding ' + title + ' did not finish';
+    shown.heading = 'Adding ' + title + ' failed';
   } else if (status === 'refused') {
     shown.heading = title + ' was not added';
   } else if (status === 'stopped') {
-    shown.heading = 'Adding ' + title + ' stopped part-way';
+    shown.heading = 'Adding ' + title + ' stopped half way';
     shown.lines = [
-      'The server restarted, or the add was stopped, while setup ran. Press Try again on its card: setup carries on where it stopped.'
+      'The server restarted, or someone stopped the add, while setup was running. Press Try again on its card, and setup carries on where it stopped.'
     ];
   } else {
     return null;
@@ -11828,7 +11869,11 @@ function addProgressBox(job) {
     box.append(
       el('p', '', p.step),
       bar,
-      el('p', 'section-note', 'It goes on if you close this page. The server checks how far it is about once a minute.')
+      el(
+        'p',
+        'section-note',
+        'It carries on if you close this page. This page shows how far it is about once a minute.'
+      )
     );
   }
   for (const line of p.lines) box.append(el('p', '', line));
@@ -11847,8 +11892,8 @@ function confirmAdd(item, option) {
     confirmDialog(
       'ADD APPS',
       'Add ' + title + '?',
-      'Setup installs it with your saved settings and connects it to your other apps, the same way it set up the others. It takes from a few minutes to half an hour, and your apps may restart meanwhile. You can close this page while it runs.',
-      'Add',
+      'Setup installs it with your saved settings and connects it to your other apps, the same way it set up the others. It takes from a few minutes to half an hour, and your apps may restart while it runs. You can close this page in the meantime.',
+      'Add ' + title,
       () =>
         appAction('app-add', { item: item.id, option: !!option }, 'Adding ' + title + '…', () => {
           ADD.asked = state.status?.generated_at ?? null;
@@ -11918,7 +11963,7 @@ function renderAddApps() {
   if (!s.add_apps) {
     put('add-apps', [
       empty(
-        'The list is not known now: the apps drive is away, or setup has not run with this release yet. Run  sudo bash install.sh  on the server once.'
+        'NekoServer cannot show the list right now. Either the apps drive is not connected, or setup has not run since this update. Run setup once on the server: sudo bash install.sh'
       )
     ]);
     return;

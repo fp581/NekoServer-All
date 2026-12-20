@@ -1071,7 +1071,7 @@ SPECIAL.addRetry = async ({ item, s }) => {
   const tick = find(card, n => n.tag === 'input' && n.type === 'checkbox');
   const pressed = find(card, n => n.tag === 'button' && ['Add', 'Try again'].includes(n.textContent));
   await pressed.clicked();
-  await buttonNamed(byId('dialog-content'), 'Add').clicked();
+  await buttonNamed(byId('dialog-content'), 'Add ' + item.title).clicked();
   await settle();
   return { ticked: tick ? tick.checked : null, sent: sent.filter(([path]) => path === '/api/control/app-add') };
 };
