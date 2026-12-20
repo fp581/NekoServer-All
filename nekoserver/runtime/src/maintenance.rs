@@ -28,10 +28,26 @@ fn checked(args: &[&str], seconds: u64) -> Result<String> {
     }
     Ok(output)
 }
+/// How long a Docker command may take, and the snapshot's file archives (`tar`).
+const DOCKER_LIMIT: u64 = 1800;
+const ARCHIVE_LIMIT: u64 = 6 * 3600;
+/// The speed (bytes a second) saving or loading the apps' images is given time for: half
+/// the slowest seen, 3.8 MB/s on a busy media drive in the soak test, where 8.2 GB of
+/// images needed 36 minutes and were stopped at the 30 every Docker command had.
+const SLOW_IMAGES: u64 = 2_000_000;
+/// How long saving or loading `bytes` of the apps' images may take: SLOW_IMAGES, at least
+/// any Docker command's limit and at most the file archives' (a real hang, with the apps
+/// stopped, never lasts longer than one of those would).
+fn images_limit(bytes: u64) -> u64 {
+    (bytes / SLOW_IMAGES).clamp(DOCKER_LIMIT, ARCHIVE_LIMIT)
+}
 fn docker(args: &[&str]) -> Result<String> {
+    docker_within(args, DOCKER_LIMIT)
+}
+fn docker_within(args: &[&str], seconds: u64) -> Result<String> {
     let mut all = vec!["docker", "--host", "unix:///var/run/docker.sock"];
     all.extend_from_slice(args);
-    checked(&all, 1800)
+    checked(&all, seconds)
 }
 fn compose(file: &Path, project: &str, args: &[&str]) -> Result<String> {
     let file = file.to_string_lossy();
@@ -1170,7 +1186,7 @@ pub(crate) fn tar(root: &Path, paths: &[String], output: &Path, exclude: &[&str]
     } else {
         args.extend(paths.iter().map(String::as_str));
     }
-    checked(&args, 21600)?;
+    checked(&args, ARCHIVE_LIMIT)?;
     fs::File::open(Path::new(output.as_ref()))?.sync_all()?;
     Ok(())
 }
@@ -2516,7 +2532,11 @@ fn start_old_apps(cfg: &Value, journal: &Value, snapshot: &Path) -> Result<()> {
         &journal["models"],
         snapshot,
         &|id| docker(&["image", "inspect", id]).is_ok(),
-        &|archive| docker(&["load", "--input", archive]).map(|_| ()),
+        // The way back: a size that cannot be read gets the longest limit.
+        &|archive| {
+            let bytes = fs::metadata(archive).map_or(u64::MAX, |m| m.len());
+            docker_within(&["load", "--input", archive], images_limit(bytes)).map(drop)
+        },
     )?;
     let apps = journal["models"].as_object().unwrap();
     // Every app is started, and every one looked at, before a failure is said: stopping at
@@ -4877,7 +4897,16 @@ fn write_snapshot(
     let image_name = image_archive.to_string_lossy();
     let mut image_args = vec!["image", "save", "--output", &image_name];
     image_args.extend(images.iter().map(String::as_str));
-    docker(&image_args)?;
+    let mut size_args = vec!["image", "inspect", "--format", "{{.Size}}"];
+    size_args.extend(images.iter().map(String::as_str));
+    // Sizes Docker cannot give: the save then fails at once anyway.
+    let bytes = docker(&size_args).map_or(0, |sizes| {
+        sizes
+            .lines()
+            .filter_map(|l| l.trim().parse::<u64>().ok())
+            .sum()
+    });
+    docker_within(&image_args, images_limit(bytes))?;
     fs::File::open(&image_archive)?.sync_all()?;
     let kind = if snapshot
         .parent()
@@ -11090,6 +11119,22 @@ pub(crate) mod tests {
         assert!(undone_night(&failed(2), 2));
         assert!(!undone_night(&failed(2), 1));
         assert!(!undone_night(&failed(1), 0));
+    }
+    /// Saving and loading the apps' images get time for their size: the 8.2 GB the soak
+    /// test saved at 3.8 MB/s took 36 minutes, past the 30 every Docker command had.
+    #[test]
+    fn saving_and_loading_the_images_get_time_for_their_size() {
+        let soak = 8_200_000_000 / 3_800_000;
+        assert!(images_limit(8_200_000_000) > soak * 3 / 2);
+        assert_eq!(images_limit(500_000_000), DOCKER_LIMIT);
+        assert_eq!(images_limit(u64::MAX), ARCHIVE_LIMIT);
+        let source = include_str!("maintenance.rs");
+        for step in [
+            r#"docker_within(&image_args, images_limit("#,
+            r#"docker_within(&["load", "--input", archive], images_limit("#,
+        ] {
+            assert!(source.contains(step), "{step}");
+        }
     }
     #[test]
     fn only_damage_on_the_usb_drive_stops_the_monthly_run() {

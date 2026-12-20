@@ -40,6 +40,7 @@ Fixes for what an outside review of rc.12 found, and one found in the soak test.
 
 ### Found in the soak test
 - The Updates page now uses the settle days you chose for its "installs from" dates, and shows when NekoServer upgrades by itself are switched off: setup now gives the dashboard both settings.
+- **The monthly check no longer fails on a slow or busy media drive while it saves the apps' images.** Saving them (8.2 GB in the soak test, at 3.8 MB a second) had the same 30 minutes as every Docker command, while the file archives beside them had 6 hours. Saving the images, and loading them again when an update is undone, now get time for their size, between 30 minutes and 6 hours.
 
 ## v2.0.0-rc.12
 

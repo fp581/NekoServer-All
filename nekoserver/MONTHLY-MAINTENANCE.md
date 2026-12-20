@@ -103,7 +103,7 @@ The monthly snapshot is the software side of the server, taken just before updat
 - Selected media app configuration/state and Compose definitions (no movies, shows, music or downloads).
 - Immich's and Nextcloud's cleanly stopped PostgreSQL data, application configuration and deployment files.
 - The app password list, encrypted (see below).
-- The exact old Docker images, in images.tar, so image IDs can be restored without relying on old registry tags still existing.
+- The exact old Docker images, in images.tar, so image IDs can be restored without relying on old registry tags still existing. Saving them, and loading them again on the way back, is given time for their size (as if the drive managed only 2 MB a second, at least 30 minutes and at most 6 hours, the limit of the snapshot's file archives), so a slow or busy media drive no longer stops the check at the 30 minutes every other Docker command gets.
 - SHA-256 archive checksums, storage identities and private resolved Compose models for recovery.
 
 It does **not** contain the Immich photo library or Nextcloud files. Updates change the databases, not your photos or files, so rollback does not need them, and they already have their own add-only weekly copies: photos/videos on the HDD and USB drive, Nextcloud user files on the USB drive (see STORAGE.md). To rebuild Immich or Nextcloud after losing a drive, restore the database/app state from a monthly snapshot and the photos or files from those weekly copies.
