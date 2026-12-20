@@ -297,11 +297,11 @@ class StoppedTests(Marked):
 
 
 class CutMoveTests(Marked):
-    def cut(self, phase, kind='movies', to='d3', here='media', job='move', **fields):
+    def cut(self, phase, kind='movies', to='d3', here='media', job='move', placed=None, **fields):
         staging = self.root / ('drives/d3' if to == 'd3' else to) / f'nekoserver-new-{kind}-{ID}'
         saved = self.job(job, kind=kind, to=to, **fields)
         saved.started = 123.0
-        saved.journal(phase, False, staging=str(staging), here=here, to=to)
+        saved.journal(phase, False, staging=str(staging), here=here, to=to, placed=placed)
         return staging
 
     def test_without_a_journal_the_start_does_nothing(self):
@@ -319,10 +319,11 @@ class CutMoveTests(Marked):
         self.assertEqual(last_result(self.root)['started_at'], 123.0)
 
     def test_a_cut_switch_takes_back_only_the_folders_that_were_switched(self):
-        # library/tv and library/downloads were switched; library/movies never was.
+        # library/tv and library/downloads were switched (the journal says what it put there);
+        # library/movies never was.
         self.files(self.root / 'drives/d3/library', **{'tv/s01.mkv': 'tv', 'downloads/a.part': 'dl'})
         self.files(self.root / 'media/library', **{'tv/s01.mkv': 'tv', 'downloads/a.part': 'dl'})
-        staging = self.cut('switch')
+        staging = self.cut('switch', placed=[None, ['s01.mkv'], ['a.part']])
         self.assertEqual(self.resume(), 0)
         self.assertFalse((self.root / 'drives/d3/library/tv').exists())
         self.assertFalse((self.root / 'drives/d3/library/downloads').exists())

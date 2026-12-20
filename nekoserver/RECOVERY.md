@@ -233,7 +233,7 @@ Files the dashboard's Drives page moved to an Extra drive stay on it when the SS
 - Nextcloud's files: `cloud/files`;
 - the backups: `backups` (the nightly app and host backups, the photo and Nextcloud copies, Immich's database copies), and the weekly photo archive in `photos/archive`.
 
-An old copy a move left (`nekoserver-old-<kind>-<id>`) stays on the drive it is on until **Delete the old copy** on the Drives page. A copy kept after a power cut (`nekoserver-new-<kind>-<id>`, named in the job's result) stays until you delete it yourself.
+An old copy a move left (`nekoserver-old-<kind>-<id>`) stays on the drive it is on until **Delete the old copy** on the Drives page. A copy kept after a power cut (`nekoserver-new-<kind>-<id>`, named in the job's result) stays until you delete it yourself. A move that is undone takes away only what it put at the new place itself: anything else it finds there (a file someone saved there while the copy ran) is left where it is, and the job's result names it.
 
 **A new SSD or HDD.** Put in the new drive and run `sudo bash install.sh` as the row above says. Nothing needs editing, even with a `my-config.json` from before the move: setup reads where the data is from `/etc/nekoserver-os/places.json` on the system disk and says so in one line ("This server's data was moved from the dashboard; using its current places: ..."). It asks for the new drive as before, mounts the Extra drives again and, when the backups were moved to one, makes them reachable at `/mnt/nekoserver-media/backups` again. With the backups on an Extra drive, a lost HDD does not take them: the recovery menu finds them there.
 

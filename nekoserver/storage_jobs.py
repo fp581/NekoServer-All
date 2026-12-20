@@ -650,24 +650,29 @@ def move_folder(source, target, skip=()):
     """A kind's folder moved on one drive: one rename, or, when another kind's folder is in
     it or at the target (`skip`), its own entries one by one, the other kind's left where it
     is. Done again after a power cut, it goes on with what is left."""
-    import stat
-
     source, target = Path(source), Path(target)
     if not skip or (not target.exists() and not any((source / name).exists() for name in skip)):
         os.rename(source, target)
         return
     if not target.exists():
-        held = source.stat()
-        target.mkdir()
-        os.chmod(target, stat.S_IMODE(held.st_mode))
-        if os.geteuid() == 0:
-            os.chown(target, held.st_uid, held.st_gid, follow_symlinks=False)
+        made_like(target, source)
     for entry in own_entries(source, skip):
         if (target / entry.name).exists() or (target / entry.name).is_symlink():
             raise RuntimeError(f'{target / entry.name} is in the way: it is there already.')
         os.rename(entry, target / entry.name)
     if not any(source.iterdir()):
         source.rmdir()
+
+
+def made_like(folder, like):
+    """A new folder with the mode and owner of the folder `like`."""
+    import stat
+
+    held = like.stat()
+    folder.mkdir()
+    os.chmod(folder, stat.S_IMODE(held.st_mode))
+    if os.geteuid() == 0:
+        os.chown(folder, held.st_uid, held.st_gid, follow_symlinks=False)
 
 
 def places(config):
@@ -1659,8 +1664,14 @@ def switch_data(job, kind, here, to, sources, staged, size):
 
 def put_in_place(job, kind, here, to, staged):
     """The switch: the new copy moved to its place and the settings written (the commit
-    point). The old folders stay where they are until setup has run again."""
-    job.journal('switch', False)
+    point). The old folders stay where they are until setup has run again. What it puts in
+    place (the names in each new folder; None where there is none) is in the journal before
+    anything is moved: an undo takes away that and nothing else found there (take_back)."""
+    placed = [
+        sorted(entry.name for entry in own_entries(copy_, skip)) if copy_.is_dir() else None
+        for copy_, skip in zip(staged, kind_skips(kind))
+    ]
+    job.journal('switch', False, placed=placed)
     job.progress('switch')
     need(job, *job_places(job))
     if kind == 'backups' and here != 'media':
@@ -2147,8 +2158,10 @@ def unretire(job, kind, here):
 
 
 def undo_move(job):
-    """Before the commit point: the new copy taken out of the apps' places again and
-    deleted; the old folders were never touched."""
+    """The new copy taken out of the apps' places again and deleted; the old folders were
+    never touched. Before the commit point only what the switch put in place goes (its
+    journal's "placed"); what else is found there is left, and kept in the journal ("left")
+    for the words that say how the job ended (left_words)."""
     journal = read_state(JOURNAL, job.state) or {}
     saved, switching = journal.get('undo', {}), journal.get('phase') in ('switch', 'unswitch', 'lost')
     staging = Path(saved.get('staging', ''))
@@ -2156,8 +2169,14 @@ def undo_move(job):
     # Nothing on a new place that is away: what was copied there stays in its
     # nekoserver-new- folder, which no app uses.
     there = not (to and away(job.config, to))
-    if to and switching and there:
-        take_out_of_place(job, kind, to, staging)
+    if to and there:
+        # After the commit point (an unswitch, a lost switch) the kind's folders at the new
+        # place were the apps' own: the switch found them empty, so all they hold is the kind's.
+        placed = None if journal.get('committed') else saved.get('placed') or []
+        left = take_out_of_place(job, kind, to, staging, placed)
+        if left:
+            kept = list(dict.fromkeys([*job.undo().get('left', []), *left]))
+            job.journal(journal.get('phase'), bool(journal.get('committed')), left=kept)
     if kind == 'backups' and here not in (None, 'media') and switching:
         rebind_backups(job.config, job.out)
     if there and job.action == 'move' and staging.name.startswith('nekoserver-new-') and staging.is_dir():
@@ -2166,13 +2185,57 @@ def undo_move(job):
         restore_back_copy(job, journal)
 
 
-def take_out_of_place(job, kind, to, staging):
-    """The new copy taken out of the apps' places again, into its staging folder."""
-    for copy_, target, skip in zip(paths(job.config, kind, to, staging), paths(job.config, kind, to), kind_skips(kind)):
-        ours = own_entries(target, skip) if skip else not copy_.exists()
-        if target.exists() and not os.path.ismount(target) and ours:
-            copy_.parent.mkdir(parents=True, exist_ok=True)
-            move_folder(target, copy_, skip)
+def take_out_of_place(job, kind, to, staging, placed):
+    """The new copy taken out of the apps' places again, into its staging folder: in each
+    of the kind's folders the names the switch put there (`placed`, one list per folder,
+    None where it put none), or, `placed` None, all the kind's there. Returns what was left."""
+    left = []
+    folders = zip(paths(job.config, kind, to, staging), paths(job.config, kind, to), kind_skips(kind))
+    for n, (copy_, target, skip) in enumerate(folders):
+        names = None if placed is None else (placed[n] if n < len(placed) else None)
+        if placed is not None and names is None:
+            continue  # the switch put nothing in this folder: whatever is there is not the job's
+        if target.is_dir() and not target.is_symlink() and not os.path.ismount(target):
+            left += take_back(target, copy_, names, skip)
+    return left
+
+
+def take_back(target, copy_, names, skip):
+    """The entries `names` the switch moved from `copy_` into `target` (None: every entry of
+    the kind's there) moved back. An entry is the switch's only while its name is in
+    `names` and `copy_` no longer has it: renames move, never copy, so one found beside a
+    name still in `copy_` is someone else's. Anything else stays where it is, and the folder
+    with it; the paths of what stayed are returned (worked out from the folders each time,
+    so an undo done again after a power cut still finds them)."""
+    entries = own_entries(target, skip)
+    mine = [e for e in entries if (names is None or e.name in names) and not os.path.lexists(copy_ / e.name)]
+    left = [str(e) for e in entries if e not in mine]
+    if not left and not copy_.exists() and not any(os.path.lexists(target / name) for name in skip):
+        # The folder the switch renamed into place, given its name in the copy back whole.
+        copy_.parent.mkdir(parents=True, exist_ok=True)
+        os.rename(target, copy_)
+        return []
+    if mine:
+        copy_.parent.mkdir(parents=True, exist_ok=True)
+        if not copy_.exists():
+            made_like(copy_, target)
+        for entry in mine:
+            os.rename(entry, copy_ / entry.name)
+        if not any(target.iterdir()):
+            target.rmdir()
+    return left
+
+
+def left_words(job):
+    """What an undo left at the new place because the job did not put it there, said after
+    "Nothing was changed" (which stays true: the job never touched it); '' when nothing."""
+    left = job.undo().get('left') or []
+    if not left:
+        return ''
+    return (
+        ' NekoServer did not move or delete what it found at the new place that it had not put there: '
+        f'{", ".join(left)}.'
+    )
 
 
 def drop_staging(job, staging, lost):
@@ -2489,7 +2552,7 @@ def give_up(job, stuck):
             return
         if not stuck.get('committed'):
             undo_cut_off(cut, stuck)
-            words = 'The job was given up and undone: everything is as it was before it.'
+            words = 'The job was given up and undone: everything is as it was before it.' + left_words(cut)
         elif cut.action in ('move', 'back'):
             words = move_given_up(cut, stuck)
         elif cut.action == 'delete_old':
@@ -2591,7 +2654,7 @@ def worked(job):
     except Stop as stop:
         saved = read_state(JOURNAL, job.state) or {}
         state = stopped_state(saved)
-        job.result(state, str(stop), stop.advice)
+        job.result(state, str(stop) + left_words(job), stop.advice)
         job.done()
         return 1
     except Refused as refused:
@@ -2605,7 +2668,7 @@ def worked(job):
             stopped_by(job, saved, str(gone))
             job.result('failed', f'{gone} The job is finished at the next start, without it if it is still away.')
             return 1
-        job.result('failed', f'{gone} Nothing was changed.', gone.advice)
+        job.result('failed', f'{gone} Nothing was changed.{left_words(job)}', gone.advice)
         job.done()
         return 1
     except Exception as error:  # noqa: BLE001
@@ -2619,7 +2682,7 @@ def worked(job):
         if (saved or {}).get('phase') in ('erase', 'partition', 'format', 'add'):
             job.result('failed', f'The job stopped: {error}. The disk was erased already: erase it again to use it.')
         else:
-            job.result('failed', f'The job stopped: {error}. Nothing was changed.')
+            job.result('failed', f'The job stopped: {error}. Nothing was changed.{left_words(job)}')
         job.done()
         return 1
     looked_again(job)
@@ -2664,7 +2727,7 @@ def resume(config, settings_files, state=None, folder=None, out=print, hand_off=
 
         return mirror_result(job, mirror_add.resume(saved, mirror_context(job)), power_cut=True)
     if not saved.get('committed') and not undo_cut_off(job, saved):
-        job.result('undone', UNDONE_WORDS.get(job.action, UNDONE_WORDS['move']), power_cut=True)
+        job.result('undone', UNDONE_WORDS.get(job.action, UNDONE_WORDS['move']) + left_words(job), power_cut=True)
         job.done()
         return 0
     saved = committed_before_docker(job, saved)
@@ -2769,6 +2832,7 @@ def without_drive(job, saved, gone):
         undo_cut_off(job, saved)
         kept = undo.get('staging') if job.action == 'move' and to in gone else None
         also = f' What was copied so far stays in {kept}: delete it once the drive is back.' if kept else ''
+        also += left_words(job)
         job.result('undone', f'The power went off during the job. {words} Nothing was changed.{also}', power_cut=True)
         job.done()
         return None
@@ -2932,7 +2996,7 @@ def finish_held(job, saved):
     except Stop as stop:
         state = stopped_state(read_state(JOURNAL, job.state) or saved)
         looked_again(job)
-        job.result(state, str(stop), stop.advice, power_cut=not saved.get('stopped'))
+        job.result(state, str(stop) + left_words(job), stop.advice, power_cut=not saved.get('stopped'))
         job.done()
         return 1
     except Exception as error:  # noqa: BLE001

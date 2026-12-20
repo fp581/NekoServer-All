@@ -1,0 +1,255 @@
+"""An undone move takes away only what the move itself put at the new place.
+
+Before its commit point a move (or a move back) that is refused, fails or is cut off by the power
+puts the new place back as it was. It knows what is its own from its journal: the names in each
+new folder, written before the switch moves any of them into place. Anything else found there
+(a file someone made while the copy ran, a folder with the same name as one of the kind's) was
+not put there by the job: it is left where it is, never moved into the staging folder that is
+deleted, and the result names it. After the commit point the kind's folders at the new place
+were the apps' own (the switch found them empty), so an undo then takes all they hold, as before."""
+
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import json
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import migrate  # noqa: E402
+import storage_jobs  # noqa: E402
+from tests.test_storage_jobs import ID, Jobs, copy, last_result, saved_journal  # noqa: E402
+
+FILMS = {'library/tv/show.mkv': 'show', 'library/downloads/a.part': 'dl', 'library/downloads/music/s.flac': 'song'}
+
+
+class PowerCut(BaseException):
+    """The job's process gone in the middle: nothing after it runs, not even its undo."""
+
+
+class UndoOwnedTests(Jobs):
+    def setUp(self):
+        super().setUp()
+        self.config['locations'] = {'movies': 'media', 'music': 'media'}
+        self.files(self.root / 'media', **FILMS)
+        self.d3 = self.root / 'drives/d3'
+
+    def copy_then(self, make):
+        """migrate.copy that, at its last copy, lets someone else write at the new place."""
+
+        def copied(source, target, final=False, **kwargs):
+            copy(source, target, final=final, **kwargs)
+            if final:
+                make()
+
+        return mock.patch.object(migrate, 'copy', copied)
+
+    def theirs(self, rel, text='theirs'):
+        return lambda: self.files(self.d3, **{rel: text})
+
+    def cut_at(self, name):
+        """The power goes off when storage_jobs.`name` is called; the job never undoes itself."""
+
+        def gone(*_args, **_kwargs):
+            raise PowerCut
+
+        return [
+            mock.patch.object(storage_jobs, name, gone),
+            mock.patch.object(storage_jobs, 'undo_move', gone),
+        ]
+
+    def resume(self):
+        with mock.patch.object(storage_jobs, 'run', mock.Mock()):
+            return storage_jobs.resume(self.config, self.settings, self.root / 'state', self.root / 'run')
+
+    def assert_films_still_on_media(self):
+        for rel, text in FILMS.items():
+            self.assertEqual((self.root / 'media' / rel).read_text(), text, rel)
+        self.assertEqual(json.loads(self.settings[0].read_text())['locations']['movies'], 'media')
+
+    def test_a_file_made_in_the_new_downloads_folder_while_the_copy_ran_stays_when_the_move_is_refused(self):
+        (self.d3 / 'library/downloads').mkdir(parents=True)
+        for path in self.settings:
+            path.write_text(json.dumps(self.config))
+        with self.copy_then(self.theirs('library/downloads/theirs.txt')):
+            self.assertEqual(self.run_job('move', kind='movies', to='d3'), 1)
+        self.assertEqual((self.d3 / 'library/downloads/theirs.txt').read_text(), 'theirs')
+        self.assertIn('is in the way', last_result(self.root)['message'])
+        self.assertFalse((self.d3 / f'nekoserver-new-movies-{ID}').exists())
+        self.assert_films_still_on_media()
+
+    def test_a_folder_with_the_name_of_a_kinds_folder_made_while_the_copy_ran_stays(self):
+        # The films have no library/movies of their own: the job never copies one, so one found
+        # at the new place is someone else's.
+        for path in self.settings:
+            path.write_text(json.dumps(self.config))
+        with self.copy_then(self.theirs('library/movies/theirs.mkv')):
+            self.assertEqual(self.run_job('move', kind='movies', to='d3'), 1)
+        self.assertEqual((self.d3 / 'library/movies/theirs.mkv').read_text(), 'theirs')
+        self.assert_films_still_on_media()
+
+    def test_a_file_made_in_a_folder_already_put_in_place_stays_and_is_named(self):
+        for path in self.settings:
+            path.write_text(json.dumps(self.config))
+
+        def made_then_failed(job, *args, **kwargs):
+            self.files(self.d3, **{'library/tv/theirs.mkv': 'theirs'})
+            raise OSError('Read-only file system')
+
+        with mock.patch.object(storage_jobs.Job, 'commit', made_then_failed):
+            self.assertEqual(self.run_job('move', kind='movies', to='d3'), 1)
+        self.assertEqual((self.d3 / 'library/tv/theirs.mkv').read_text(), 'theirs')
+        self.assertFalse((self.d3 / 'library/tv/show.mkv').exists(), 'the new copy went back out of the way')
+        self.assertFalse((self.d3 / 'library/downloads/a.part').exists())
+        message = last_result(self.root)['message']
+        self.assertIn('Nothing was changed.', message)
+        self.assertIn(str(self.d3 / 'library/tv/theirs.mkv'), message)
+        self.assertFalse((self.d3 / f'nekoserver-new-movies-{ID}').exists())
+        self.assert_films_still_on_media()
+
+    def test_after_a_power_cut_in_the_switch_the_resume_leaves_what_someone_else_made(self):
+        (self.d3 / 'library/downloads').mkdir(parents=True)
+        for path in self.settings:
+            path.write_text(json.dumps(self.config))
+        patches = self.cut_at('gone_or_empty')
+        for patch in patches:
+            patch.start()
+        try:
+            with self.copy_then(self.theirs('library/downloads/theirs.txt')), self.assertRaises(PowerCut):
+                self.run_job('move', kind='movies', to='d3')
+        finally:
+            for patch in patches:
+                patch.stop()
+        self.assertEqual(saved_journal(self.root)['phase'], 'switch')
+        self.assertEqual(self.resume(), 0)
+        self.assertEqual((self.d3 / 'library/downloads/theirs.txt').read_text(), 'theirs')
+        self.assertEqual(last_result(self.root)['state'], 'undone')
+        self.assertFalse((self.d3 / f'nekoserver-new-movies-{ID}').exists())
+        self.assert_films_still_on_media()
+
+    def test_after_a_power_cut_once_the_copy_was_in_place_the_resume_takes_only_it_away(self):
+        for path in self.settings:
+            path.write_text(json.dumps(self.config))
+        patches = self.cut_at('sync_drives')
+        for patch in patches:
+            patch.start()
+        try:
+            with self.assertRaises(PowerCut):
+                self.run_job('move', kind='movies', to='d3')
+        finally:
+            for patch in patches:
+                patch.stop()
+        # The new copy is in place; someone writes beside it before the start.
+        self.assertEqual((self.d3 / 'library/tv/show.mkv').read_text(), 'show')
+        self.files(self.d3, **{'library/tv/theirs.mkv': 'theirs', 'library/downloads/theirs.part': 'p'})
+        self.assertEqual(self.resume(), 0)
+        self.assertEqual((self.d3 / 'library/tv/theirs.mkv').read_text(), 'theirs')
+        self.assertEqual((self.d3 / 'library/downloads/theirs.part').read_text(), 'p')
+        self.assertFalse((self.d3 / 'library/tv/show.mkv').exists())
+        self.assertFalse((self.d3 / 'library/downloads/a.part').exists())
+        result = last_result(self.root)
+        self.assertEqual(result['state'], 'undone')
+        self.assertIn(str(self.d3 / 'library/tv/theirs.mkv'), result['message'])
+        self.assertFalse((self.d3 / f'nekoserver-new-movies-{ID}').exists())
+        self.assert_films_still_on_media()
+
+    def test_a_move_put_back_with_nothing_of_anyone_else_there_leaves_no_trace(self):
+        for path in self.settings:
+            path.write_text(json.dumps(self.config))
+        with mock.patch.object(storage_jobs.Job, 'commit', side_effect=OSError('Read-only file system')):
+            self.assertEqual(self.run_job('move', kind='movies', to='d3'), 1)
+        self.assertEqual(
+            last_result(self.root)['message'], 'The job stopped: Read-only file system. Nothing was changed.'
+        )
+        self.assertEqual(sorted(p.name for p in self.d3.iterdir()), ['library'])
+        self.assertEqual([p for p in (self.d3 / 'library').rglob('*') if not p.is_dir()], [])
+        self.assert_films_still_on_media()
+
+    def test_the_switch_writes_what_it_puts_in_place_before_it_moves_any(self):
+        for path in self.settings:
+            path.write_text(json.dumps(self.config))
+        seen = []
+        move_folder = storage_jobs.move_folder
+
+        def moving(source, target, skip=()):
+            seen.append((saved_journal(self.root)['undo'].get('placed'), Path(target).name))
+            return move_folder(source, target, skip)
+
+        with mock.patch.object(storage_jobs, 'move_folder', moving):
+            self.assertEqual(self.run_job('move', kind='movies', to='d3'), 0)
+        # library/movies, library/tv, library/downloads: no films of their own, the show, the
+        # films' download (the music's downloads are never the films').
+        self.assertEqual(seen[0][0], [None, ['show.mkv'], ['a.part']])
+        self.assertEqual([name for _, name in seen[:2]], ['tv', 'downloads'])  # then the old ones retired
+        self.assertEqual((self.d3 / 'library/tv/show.mkv').read_text(), 'show')
+        self.assertEqual((self.root / 'media/library/downloads/music/s.flac').read_text(), 'song')
+
+    def test_a_move_back_refused_for_a_file_made_meanwhile_keeps_it_and_its_old_copy(self):
+        for path in self.settings:
+            path.write_text(json.dumps(self.config))
+        self.assertEqual(self.run_job('move', kind='movies', to='d3'), 0)
+        self.config = self.saved()
+        old = self.root / f'media/nekoserver-old-movies-{ID}'
+
+        def made():
+            self.files(self.root / 'media', **{'library/downloads/theirs.part': 'theirs'})
+
+        request = dict(self.request('back', kind='movies', copy=ID), id='1' * 16)
+        with self.copy_then(made):
+            storage_jobs.run_request(request, self.config, self.settings, self.root / 'state', self.root / 'run')
+        self.assertEqual(last_result(self.root)['state'], 'undone')
+        self.assertEqual((self.root / 'media/library/downloads/theirs.part').read_text(), 'theirs')
+        self.assertFalse((old / 'library/downloads/theirs.part').exists())
+        self.assertEqual((old / 'library/tv/show.mkv').read_text(), 'show')
+        self.assertEqual((self.d3 / 'library/tv/show.mkv').read_text(), 'show')
+        self.assertEqual(self.saved()['locations']['movies'], 'd3')
+
+    def test_a_move_back_undone_after_its_copy_was_in_place_gives_the_old_copy_back_whole(self):
+        for path in self.settings:
+            path.write_text(json.dumps(self.config))
+        self.assertEqual(self.run_job('move', kind='movies', to='d3'), 0)
+        self.config = self.saved()
+        old = self.root / f'media/nekoserver-old-movies-{ID}'
+        mode = (old / 'library/tv').stat().st_mode
+        request = dict(self.request('back', kind='movies', copy=ID), id='1' * 16)
+        with mock.patch.object(storage_jobs.Job, 'commit', side_effect=OSError('Read-only file system')):
+            storage_jobs.run_request(request, self.config, self.settings, self.root / 'state', self.root / 'run')
+        self.assertEqual(
+            last_result(self.root)['message'], 'The job stopped: Read-only file system. Nothing was changed.'
+        )
+        self.assertEqual((old / 'library/tv/show.mkv').read_text(), 'show')
+        self.assertEqual((old / 'library/downloads/a.part').read_text(), 'dl')
+        self.assertEqual((old / 'library/tv').stat().st_mode, mode)
+        self.assertFalse((self.root / 'media/library/tv').exists())
+        self.assertFalse((self.root / 'media/library/downloads/a.part').exists())
+        self.assertEqual((self.root / 'media/library/downloads/music/s.flac').read_text(), 'song')
+        self.assertEqual(self.saved()['locations']['movies'], 'd3')
+
+    def test_an_undo_after_setup_refused_the_new_place_still_takes_back_what_the_apps_wrote_there(self):
+        for path in self.settings:
+            path.write_text(json.dumps(self.config))
+
+        def refused(job):
+            # The apps ran at the new place before setup stopped: what they wrote is theirs.
+            # (Setup is run again for the old place by the undo: it writes nothing there.)
+            if job.config['locations']['movies'] == 'd3':
+                self.files(self.d3, **{'library/tv/new.mkv': 'new', 'library/movies/film.mkv': 'film'})
+                raise RuntimeError('Immich refused')
+
+        with (
+            mock.patch.object(storage_jobs, 'setup_again', refused),
+            mock.patch.object(storage_jobs, 'refused_place', return_value=True),
+        ):
+            self.assertEqual(self.run_job('move', kind='movies', to='d3'), 1)
+        self.assertEqual(last_result(self.root)['state'], 'failed')
+        self.assertEqual((self.root / 'media/library/tv/new.mkv').read_text(), 'new')
+        self.assertEqual((self.root / 'media/library/movies/film.mkv').read_text(), 'film')
+        self.assertFalse((self.d3 / 'library/tv').exists())
+        self.assertFalse((self.d3 / 'library/movies').exists())
+        self.assertFalse((self.d3 / f'nekoserver-new-movies-{ID}').exists())
+        self.assert_films_still_on_media()
+
+
+if __name__ == '__main__':
+    unittest.main()
