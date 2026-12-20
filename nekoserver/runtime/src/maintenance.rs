@@ -6482,8 +6482,8 @@ fn why_installed(update_now: bool, found: &Value) -> &'static str {
 }
 /// Where the way back of `app`'s update `run` set aside what the app saved after the
 /// update began (`<name>.neko-failed-<run>`, see put_back), and until when it stays: the
-/// update snapshot it belongs to goes (prune_updates), and it with it, once two later
-/// updates of the app are installed or another update of it is undone. Said, so you know
+/// update snapshot it belongs to goes (prune_updates), and it with it, once at least two
+/// later updates of the app are installed or another update of it is undone. Said, so you know
 /// it is there and for how long; None when nothing was set aside.
 fn set_aside(data: &Path, app: &str, run: &str) -> Option<String> {
     let copies = failed_copies(data, run).ok()?;
@@ -6499,7 +6499,7 @@ fn set_aside(data: &Path, app: &str, run: &str) -> Option<String> {
         ),
     };
     Some(format!(
-        "what {app} saved after the update began is kept in {}{more} until two later updates of {app} are installed or another of its updates is undone",
+        "what {app} saved after the update began is kept in {}{more} until it is tidied away with its update's snapshot: once at least two later updates of {app} are installed, or another update of it is undone",
         shown.display()
     ))
 }
@@ -11103,7 +11103,7 @@ pub(crate) mod tests {
         fs::create_dir_all(data.join(format!("compose/jellyfin.neko-failed-{run}"))).unwrap();
         let aside = set_aside(&data, "jellyfin", run).unwrap();
         let folder = data.join(format!("appdata/jellyfin.neko-failed-{run}"));
-        assert_eq!(aside, format!("what jellyfin saved after the update began is kept in {} (and 1 other folder beside it) until two later updates of jellyfin are installed or another of its updates is undone", folder.display()));
+        assert_eq!(aside, format!("what jellyfin saved after the update began is kept in {} (and 1 other folder beside it) until it is tidied away with its update's snapshot: once at least two later updates of jellyfin are installed, or another update of it is undone", folder.display()));
         let said = not_installed(
             "jellyfin",
             "10.11",
