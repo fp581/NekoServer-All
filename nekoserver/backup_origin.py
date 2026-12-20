@@ -32,7 +32,10 @@ def read(path, limit=2_000_000):
 
 
 def apps_now(config):
-    """(id, since) of the apps drive, or None when no backup job has written it yet."""
+    """(id, since) of the apps drive, or None when no backup job has written it yet (or the
+    settings name no apps drive)."""
+    if not config.get('data_mount'):
+        return None
     saved = read(Path(config['data_mount']) / APPS_RECORD, 4096)
     found = saved.get('id')
     if saved.get('format') != 'neko-origin-v1' or not isinstance(found, str) or len(found) != 32:
