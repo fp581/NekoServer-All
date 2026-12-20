@@ -642,7 +642,7 @@ class DashboardPageTests(unittest.TestCase):
         self.assertEqual((rows[1]['own'], rows[1]['board']), ('Rear exhaust', 'Fan 2'))
 
 
-HDD_AWAY = 'The Media HDD is missing, so this backup can’t run until it is back.'
+HDD_AWAY = 'The Media HDD is not connected, so this backup can’t run until it is back.'
 
 
 def hdd_missing():
@@ -658,8 +658,8 @@ def hdd_missing():
             {
                 'id': 'mount:media_hdd',
                 'level': 'critical',
-                'title': 'Media HDD unavailable',
-                'detail': 'Reconnect it. Stopped until it is back: Jellyfin, Immich, Nextcloud.',
+                'title': 'Media HDD is not connected',
+                'detail': 'Connect it again. Stopped until it is back: Jellyfin, Immich, Nextcloud.',
             }
         ],
         applications=[{'id': app, 'name': name, 'state': 'exited', 'held': True} for app, name in names.items()],
@@ -688,7 +688,7 @@ class UserPanelFindingsTests(unittest.TestCase):
     def test_a_job_you_start_yourself_is_not_said_to_run_again_by_itself(self):
         # With a drive missing, the upgrade's card does not use the backups' words ("so this
         # backup can't run", "Runs again once the drive is back"): an upgrade is started by you.
-        away = 'The Media HDD is missing, so NekoServer can’t be upgraded until it is back.'
+        away = 'The Media HDD is not connected, so NekoServer can’t be upgraded until it is back.'
         upgrade, nightly = page(
             ('blockedNext', {'id': 'upgrade', 'scheduled': False, 'blocked': away}),
             ('blockedNext', {'id': 'archive', 'blocked': HDD_AWAY}),
@@ -1087,7 +1087,7 @@ class CatCompanionTests(unittest.TestCase):
             {'id': 'seerr', 'name': 'Seerr', 'state': 'exited', 'held': False},
         ]
         held['alerts'] = [
-            {'id': 'nas:hold', 'level': 'critical', 'title': 'The apps are held', 'detail': 'Stopped: Jellyfin.'}
+            {'id': 'nas:hold', 'level': 'critical', 'title': 'The apps are stopped', 'detail': 'Stopped apps: Jellyfin.'}
         ]
         issues = page(('collectIssues', held))[0]
         self.assertEqual([i['id'] for i in issues], ['nas:hold', 'app:seerr'])

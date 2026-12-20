@@ -13,8 +13,9 @@ from test_dashboard_page import page
 A = 'a' * 32
 B = 'b' * 32
 WORDS = (
-    '4 backups from before the apps drive was replaced (3.0 GB) are kept, beside the new ones, until you '
-    'restore from them or say they may go. They take room on the backup drives; nothing removes them before then.'
+    '4 backups from before the apps drive was replaced (3.0 GB) are still stored next to the new ones. They stay '
+    'until you restore from them or choose to delete them. They take room on the backup drives, and nothing '
+    'deletes them before then.'
 )
 REFUSED = 'Which old backups? Reload the page and try again. Nothing was changed.'
 
