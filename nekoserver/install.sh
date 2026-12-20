@@ -374,7 +374,7 @@ if "$apply"; then
   # A drive move at work (or cut off) runs setup itself, with NEKOSERVER_KEEP_SYSTEM; a
   # setup started by hand meanwhile could start apps on a drive half switched.
   if [[ -e /etc/nekoserver-backups/migrate.json && -z "${NEKOSERVER_KEEP_SYSTEM:-}" ]]; then
-    echo "A drive move is not finished (/etc/nekoserver-backups/migrate.json). Finish it with  sudo python3 migrate.py resume  (it runs setup itself)." >&2
+    echo "A drive move stopped half way (/etc/nekoserver-backups/migrate.json). Finish it with  sudo python3 migrate.py resume  (it runs setup itself)." >&2
     exit 1
   fi
   # The same for a NekoServer upgrade at work (runtime/src/shared.json recovery.upgrade
@@ -388,7 +388,7 @@ if "$apply"; then
   # (upgrade.settle_after_setup), so it must not stop here.
   if ! "$recover" && [[ -e /etc/nekoserver-backups/upgrade.json && -z "${NEKOSERVER_KEEP_SYSTEM:-}" ]] &&
     ! flock -n /run/nekoserver-operation.lock true; then
-    echo 'A NekoServer upgrade is at work (the Updates page of the dashboard shows how far it is). Let it finish, then run  sudo bash install.sh  again.' >&2
+    echo 'A NekoServer upgrade is running (the Updates page of the dashboard shows how far it is). Let it finish, then run  sudo bash install.sh  again.' >&2
     exit 1
   fi
   if ! "$recover" && [[ -e /etc/nekoserver-backups/maintenance-resume.json ]]; then
@@ -444,7 +444,7 @@ if "$apply"; then
       echo 'Make sure at least 5 GB is free there before the update.' >&2
     elif ((system_free < 5120)); then
       echo "The system disk has only $((system_free / 1024)) GB free. The system update and the packages" >&2
-      echo 'need at least 5 GB there (your apps and files go on the SSD and HDD instead).' >&2
+      echo 'need at least 5 GB there (your apps and files go on the apps drive and the media drive instead).' >&2
       echo "Free some space (for example: $clean_hint), then run  sudo bash install.sh  again." >&2
       exit 1
     fi
