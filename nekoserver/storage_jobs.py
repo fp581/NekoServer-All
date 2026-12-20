@@ -1046,7 +1046,7 @@ def unproven_words(config, found, why):
     )
 
 
-def delete_problem(config, kind):
+def delete_problem(config, kind, what='the old copy'):
     """Why an old copy of `kind` must not be deleted now, or None: the drive with the files
     of that kind now is away, or their folders there cannot be read. The old copy may then
     be the only copy within reach (that drive may never come back), so it is kept."""
@@ -1054,7 +1054,7 @@ def delete_problem(config, kind):
     them = f'the only copy of {verb(kind, "them")} you can reach'
     gone = away(config, here)
     if gone:
-        return f'{gone} Your {KIND_WORDS[kind]} {verb(kind, "are")} on it, so the old copy may be {them}.'
+        return f'{gone} Your {KIND_WORDS[kind]} {verb(kind, "are")} on it, so {what} may be {them}.'
     for folder in paths(config, kind, here):
         try:
             os.listdir(folder)
@@ -1063,7 +1063,7 @@ def delete_problem(config, kind):
         except OSError as error:
             return (
                 f'Your {KIND_WORDS[kind]} on {place_words(here)} cannot be read now ({error.strerror or error}), '
-                f'so the old copy may be {them}.'
+                f'so {what} may be {them}.'
             )
     return None
 
@@ -1315,7 +1315,7 @@ def kept_rows(config, state, measure=du):
                 'the server and delete what you do not need yourself.'
             )
         # As for an old copy: with the files of that kind out of reach, it may be all there is.
-        why_not = why_not or delete_problem(config, kind)
+        why_not = why_not or delete_problem(config, kind, 'what NekoServer kept')
         rows.append(
             {
                 'id': kept_id(entry, now),
@@ -2119,6 +2119,10 @@ def held_words(config, kind, to, folder, skip):
     )
     if kept:
         said += f' An earlier move kept its new copy on that drive too: {listed(kept, len(kept))}.'
+    said += (
+        ' If it is something NekoServer kept when it undid a move, the Drives page lists it under Kept aside by '
+        'NekoServer, where you can delete it.'
+    )
     return said + ' Nothing was changed.'
 
 
@@ -2165,15 +2169,17 @@ def copy_all(job, sources, targets_, size, final):
                 raise Stop(
                     full_words(job.config, drive, size, f'the copy of your {KIND_WORDS[job.request["kind"]]}')
                     + ' Nothing was changed.',
-                    FULL_ADVICE,
+                    FULL_ADVICE + (BACK_AGAIN if job.action == 'back' else ' Then try again.'),
                 ) from stopped
             raise
 
 
 # What a full drive leaves the owner to do (the Drives page offers the deletes it names).
-FULL_ADVICE = (
-    'Make room on that drive (an old copy, or files NekoServer kept aside, can be deleted on this page), then try '
-    'again.'
+FULL_ADVICE = 'Make room on that drive (an old copy, or files NekoServer kept aside, can be deleted on this page).'
+# What a Move back that stopped leaves: its old copy may no longer be one Move back goes into.
+BACK_AGAIN = (
+    ' Then press Look again: the page offers Move back again only if the old copy is still exactly as its move left '
+    'it, and otherwise Move to… for that drive.'
 )
 
 
@@ -2218,7 +2224,8 @@ def switch_data(job, kind, here, to, sources, staged, size):
                 raise Stop(
                     f'The copy of your {KIND_WORDS[kind]} on {place_words(to)} is not the same as the original. '
                     'Nothing was changed; the apps are running as before.',
-                    f'Check {place_words(to)} (its cable), then try again.',
+                    f'Check {place_words(to)} (its cable).'
+                    + (BACK_AGAIN if job.action == 'back' else ' Then try again.'),
                 )
         put_in_place(job, kind, here, to, staged)
     except BaseException as error:
@@ -3441,7 +3448,7 @@ def delete_kept(job, entry, now):
     import shutil
 
     kind = entry['kind']
-    problem = delete_problem(job.config, kind)
+    problem = delete_problem(job.config, kind, 'what NekoServer kept')
     if problem:
         raise Stop(f'{problem} Nothing was deleted.', PLUG_IN.format(drive=place_words(place_of(job.config, kind))))
     if entry.get('print') is None or now != entry['print']:
@@ -3923,7 +3930,11 @@ def worked(job):
         if (saved or {}).get('phase') in ('erase', 'partition', 'format', 'add'):
             job.result('failed', f'The job stopped: {error}. The disk was erased already: erase it again to use it.')
         else:
-            job.result('failed', undone_words(job, f'The job stopped: {str(error).rstrip(".")}. Nothing was changed.'))
+            job.result(
+                'failed',
+                undone_words(job, f'The job stopped: {str(error).rstrip(".")}. Nothing was changed.'),
+                'Press Look again to see where your files are now.' + (BACK_AGAIN if job.action == 'back' else ''),
+            )
         job.done()
         return 1
     looked_again(job)
@@ -4225,9 +4236,9 @@ def finish_cut_move(job, saved):
     # over never deletes, and what it can not add stays at the old place (in the old copy), so
     # the finish goes on whatever it says.
     if not away(job.config, here) and not job.undo().get('retiring'):
-        problem = carry_over(job, kind, here, saved['undo']['to'])
-        if problem:
-            job.journal('start', True, carry_failed=problem)
+        # Said each time: a pass after a later cut that adds everything takes back what an
+        # earlier one could not add.
+        job.journal('start', True, carry_failed=carry_over(job, kind, here, saved['undo']['to']))
     finish_move(job, kind, here, stopped)
 
 
@@ -4312,11 +4323,12 @@ def carried_words(job):
     kind, here = job.request.get('kind'), undo.get('here')
     if undo.get('carry_failed'):
         old = root_of(job.config, here) / OLD_NAME.format(kind=kind, id=job.id)
+        where = f'in the old copy {old}' if old.is_dir() else 'where it was'
         return (
             f' What was written at the old place after the last copy could not all be added at the new place '
             f'({undo["carry_failed"].rstrip(".")}): {named}. Nothing of it is lost: it stays on {place_words(here)}, '
-            f'in the old copy {old}. Look there for what you need (Move back is not offered for that old copy, as it '
-            'holds files that are in no other place).'
+            f'{where}. Look there for what you need (Move back is not offered for that old copy, as it holds files '
+            'that are in no other place).'
         )
     said = (
         ' What was written at the old place after the last copy was added at the new place too, without deleting '

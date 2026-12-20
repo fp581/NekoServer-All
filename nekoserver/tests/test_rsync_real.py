@@ -121,17 +121,18 @@ class EveryCommandLine(RealRsync):
     def test_only_the_names_listed_are_copied_and_the_list_file_is_removed(self):
         make(self.source, {'Up (2009)/Up.mkv': 'film', 'Cars [2006]/Cars.mkv': 'film', 'left.mkv': 'x'})
         made = []
-        real = migrate.names_file
+        real = tempfile.mkstemp
 
-        def names_file(names):
-            held = real(names)
-            made.append(held)
+        def mkstemp(*args, **named):
+            held = real(*args, **named)
+            made.append(held[1])
             return held
 
-        with mock.patch.object(migrate, 'names_file', names_file):
+        with mock.patch.object(tempfile, 'mkstemp', mkstemp):
             self.copy(only=['Up (2009)', 'Cars [2006]'])
         self.assertEqual(sorted(tree(self.target)), ['Cars [2006]/Cars.mkv', 'Up (2009)/Up.mkv'])
-        self.assertEqual(list(Path(tempfile.gettempdir()).glob('nekoserver-names-*')), [])
+        self.assertEqual(len(made), 1)
+        self.assertFalse(os.path.exists(made[0]), 'the list of names is removed after the copy')
 
     def test_an_empty_list_copies_nothing(self):
         make(self.source, {'a.mkv': 'x'})

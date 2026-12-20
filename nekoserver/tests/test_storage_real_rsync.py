@@ -317,6 +317,20 @@ class UndoAfterTheSwitch(RealRsync):
         rows = storage_jobs.kept_rows(self.config, self.root / 'state', measure=lambda _p: 1)
         self.assertIn(str(kept), [r['path'] for r in rows])
 
+    def test_a_kept_new_copy_is_not_deleted_while_the_files_now_are_out_of_reach(self):
+        self.files(self.root / 'media', **{'library/movies/Up (2009)/Up.mkv': 'x'})
+        with self.full_rsync(into=str(self.root / 'media/library')):
+            self.refused({'library/movies/Big [4K]/big.mkv': 'a recording far longer than ten bytes'})
+        [kept] = list(self.d3.glob('nekoserver-new-*'))
+        self.unplug('media')
+        [row] = [
+            r for r in storage_jobs.kept_rows(self.config, self.root / 'state', lambda _p: 1) if r['path'] == str(kept)
+        ]
+        self.assertIn('the only copy', row['delete_why_not'])
+        self.assertEqual(self.job('delete_old', ID2, kind='movies', copy=row['id'], confirm=row['delete_words']), 1)
+        self.assertIn('Nothing was deleted', last_result(self.root)['message'])
+        self.assertTrue(kept.is_dir())
+
     def test_what_the_apps_wrote_on_a_drive_that_went_away_comes_back_with_it(self):
         self.files(self.root / 'media', **FILMS)
         self.refused({f'library/movies/{ODD_NAMES[3]}/extra [en].srt': 'subtitles written on d3'}, unplug=True)
@@ -412,6 +426,36 @@ class DeletingWhatWasKept(RealRsync):
         self.assertFalse(Path(row['path']).exists())
         self.assertFalse(list(self.d3.glob('nekoserver-deleting-*')))
         self.assertTrue((self.d3 / 'library/downloads/a [1]/f.part').exists(), 'the films are not touched')
+
+
+class KeptRecord(RealRsync):
+    def test_kept_files_on_a_drive_that_is_away_stay_listed(self):
+        self.files(self.root / 'media', **{'library/downloads/a [1]/f.part': 'old'})
+        self.cut_in_setup()
+        self.files(self.root / 'media', **{'library/downloads/a [1]/f.part': 'newer at the old place'})
+        self.assertEqual(self.finish(), 0)
+        self.unplug('d3')
+        self.assertEqual(self.job('move', ID2, kind='music', to='d3'), 1)  # any job's end tidies the record
+        self.plug_in('d3')
+        self.assertEqual(len(storage_jobs.kept_rows(self.config, self.root / 'state', lambda _p: 1)), 1)
+
+    def test_a_kept_folder_a_power_cut_stopped_in_its_pass_is_still_listed(self):
+        self.files(self.root / 'media', **{'library/downloads/a [1]/f.part': 'old'})
+        self.cut_in_setup()
+        self.files(self.root / 'media', **{'library/downloads/a [1]/f.part': 'newer at the old place'})
+
+        def cut(source, target, keep_in=None, **named):
+            (Path(keep_in) / 'f.part').write_text('moved here before the cut')
+            raise PowerCut
+
+        with mock.patch.object(migrate, 'copy', cut), self.assertRaises(PowerCut):
+            self.finish()
+        self.assertEqual(self.resume(), 0)
+        self.assertEqual(self.finish(), 0)
+        rows = storage_jobs.kept_rows(self.config, self.root / 'state', lambda _p: 1)
+        first = [r for r in rows if r['path'].endswith('-1')]
+        self.assertEqual(len(first), 1)
+        self.assertIsNone(first[0]['delete_why_not'], 'its fingerprint was taken once no pass wrote in it')
 
 
 class EveryCommandWasReal(RealRsync):
