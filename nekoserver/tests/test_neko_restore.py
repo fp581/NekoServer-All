@@ -214,7 +214,7 @@ class WhereACardMustBeTests(unittest.TestCase):
         self.assertEqual(code, 2)
         # Every place a card may be is named, /run/media too: Fedora, Arch and openSUSE
         # desktops mount a card there by themselves.
-        self.assertIn('is not where a card is mounted. Mount the card under /media, /run/media or /mnt', said)
+        self.assertIn('is not where a card is open. Open the card under /media, /run/media or /mnt', said)
         self.assertRegex(said, r'/mnt \(a desktop does that by itself\), or run this tool from the card(?!\w)')
 
     def test_a_link_out_of_those_places_is_refused(self):
@@ -223,7 +223,7 @@ class WhereACardMustBeTests(unittest.TestCase):
         link.symlink_to(outside.top)
         code, said = self.info(link)
         self.assertEqual(code, 2)
-        self.assertIn(str(outside.top) + ' is not where a card is mounted', said)
+        self.assertIn(str(outside.top) + ' is not where a card is open', said)
 
 
 class ListAndVerifyTests(Base):

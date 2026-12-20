@@ -386,7 +386,7 @@ class Card:
         top = card_folder(named)
         if top is None:
             raise Unusable(
-                '%s is not where a card is mounted. Mount the card under /media, /run/media or /mnt (a '
+                '%s is not where a card is open. Open the card under /media, /run/media or /mnt (a '
                 'desktop does that by itself), or run this tool from the card' % show(named)
             )
         try:
@@ -1166,8 +1166,8 @@ def restore(card, records, destination, rename=False, overwrite=(), progress=Non
     if inside(dest_fd, card.top):
         os.close(dest_fd)
         raise Unusable(
-            '%s is on the card itself. Restore onto another drive: the card is your backup, and '
-            'is kept as it is' % show(destination)
+            '%s is on the card itself. Restore onto another drive. The card is your backup, and '
+            'it stays as it is' % show(destination)
         )
     report = []
     choices = Choices(rename, frozenset(overwrite), progress, Listing())
@@ -1267,7 +1267,7 @@ def where(card, text, say=print):
     for name, why in refused:
         say('inventory %s refused: %s' % (name, why))
     if not found:
-        say('This card has no usable inventory: only its own files are known (use list).')
+        say('This card has no usable list of the whole backup. Only its own files are known (use list).')
         if inv is not None:
             os.close(inv)
         return 1
@@ -1446,7 +1446,7 @@ def main(argv=None, say=print):
     parser = argparse.ArgumentParser(prog='neko-restore', description=__doc__.split('\n\n')[0])
     parser.add_argument(
         '--card',
-        help='the card: its top folder or its NekoBackup folder, mounted under /media, /run/media or /mnt '
+        help='the card: its top folder or its NekoBackup folder, open under /media, /run/media or /mnt '
         '(without --card: the card this tool is on)',
     )
     sub = parser.add_subparsers(dest='command', required=True)
@@ -1460,7 +1460,7 @@ def main(argv=None, say=print):
     p.add_argument('--search', help='only paths that contain this text (upper and lower case alike)')
     p.add_argument('--record', action='append', help='only this record ID (may be repeated)')
     p.add_argument('--rename', action='store_true', help='a file whose place is taken goes under _renamed/')
-    p.add_argument('--overwrite', action='append', help='overwrite this one file (its original path); may be repeated')
+    p.add_argument('--overwrite', action='append', help='overwrite this one file (its original path). May be repeated')
     p.add_argument('--progress', help='a file that remembers what was restored (for several cards, or after a stop)')
     p.add_argument('--report', help='write the restore report (JSON) into this new file')
     p = sub.add_parser('where', help='which card held a file, from this card\'s inventory')
@@ -1481,7 +1481,7 @@ def main(argv=None, say=print):
         say(str(e))
         return 2
     except KeyboardInterrupt:
-        say('Stopped. Files restored so far are complete; a file that was being written was removed.')
+        say('Stopped. The files restored so far are complete. A file that was being written was deleted.')
         return 1
 
 
