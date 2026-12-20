@@ -2464,7 +2464,16 @@ def undo_move(job):
         # Said once everything is back in the staging copy and before any of it is deleted:
         # take_back knows what is the job's only while the staging copy is whole, so an undo
         # done again after a power cut in the delete below never takes anything back again.
-        job.journal(phase, committed, taken_back=True, left=left, changed=changed, keep_copy=keep)
+        job.journal(
+            phase,
+            committed,
+            taken_back=True,
+            left=left[:SHOWN],
+            left_count=len(left),
+            changed=changed[:SHOWN],
+            changed_count=len(changed),
+            keep_copy=keep,
+        )
     if kind == 'backups' and here not in (None, 'media') and switching:
         rebind_backups(job.config, job.out)
     if there and job.action == 'move' and staging.name.startswith('nekoserver-new-') and staging.is_dir():
@@ -2500,7 +2509,7 @@ def take_back(target, copy_, names, skip):
     cut off before it said them finds them again)."""
     entries = own_entries(target, skip)
     mine = [e for e in entries if put_there(e, copy_, names)]
-    left = [str(e) for e in entries if e not in mine]
+    left = sorted(str(e) for e in entries if e not in mine)
     if not left and not copy_.exists() and not any(os.path.lexists(target / name) for name in skip):
         # The folder the switch renamed into place, given its name in the copy back whole.
         copy_.parent.mkdir(parents=True, exist_ok=True)
@@ -2593,23 +2602,35 @@ def copy_like_old_place(job, kind, staging):
     return True
 
 
+# How many of the paths an undo left are named: the page reads at most 200,000 bytes of a
+# result (storage.rs), and a whole downloads folder could be more.
+SHOWN = 20
+
+
+def listed(paths_, count):
+    """The paths, and how many more there are: "a, b and 1,240 more"."""
+    more = (count or len(paths_)) - len(paths_)
+    return ', '.join(paths_) + (f' and {more:,} more' if more > 0 else '')
+
+
 def left_words(job):
     """What an undo left at the new place, said after how the job ended: what the job did not put
     there ("Nothing was changed" stays true: the job never touched it), and what it put there
     that was written in or changed since (undone_words then puts the promise right); '' when
     nothing."""
-    left, changed = job.undo().get('left') or [], job.undo().get('changed') or []
+    undo = job.undo()
+    left, changed = undo.get('left') or [], undo.get('changed') or []
     said = ''
     if left:
         said += (
             ' NekoServer did not move or delete what it found at the new place that it had not put there: '
-            f'{", ".join(left)}.'
+            f'{listed(left, undo.get("left_count"))}.'
         )
     if changed:
         said += (
             ' NekoServer could not be sure that these at the new place hold only what it had put there (something '
-            f'may have been written in them or changed since), so it left them as they are: {", ".join(changed)}. '
-            'Look there, keep what you need, and delete the rest.'
+            'may have been written in them or changed since), so it left them as they are: '
+            f'{listed(changed, undo.get("changed_count"))}. Look there, keep what you need, and delete the rest.'
         )
     return said
 

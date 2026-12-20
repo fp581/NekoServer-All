@@ -86,6 +86,18 @@ class UndoOwnedTests(Owned):
         self.assertFalse((self.d3 / f'nekoserver-new-movies-{ID}').exists())
         self.assert_films_still_on_media()
 
+    def test_an_undo_that_left_many_things_names_the_first_twenty_and_counts_the_rest(self):
+        many = {f'library/tv/theirs-{n:02}.mkv': 'theirs' for n in range(25)}
+        self.write_settings()
+        with self.copy_then(lambda: self.files(self.d3, **many)):
+            self.assertEqual(self.run_job('move', kind='movies', to='d3'), 1)
+        message = last_result(self.root)['message']
+        self.assertIn(str(self.d3 / 'library/tv/theirs-19.mkv'), message)
+        self.assertNotIn('theirs-20.mkv', message)
+        self.assertIn(' and 5 more.', message)
+        self.assertEqual(len(list((self.d3 / 'library/tv').iterdir())), 25)
+        self.assert_films_still_on_media()
+
     def test_a_folder_with_the_name_of_a_kinds_folder_made_while_the_copy_ran_stays(self):
         # The films have no library/movies of their own: the job never copies one, so one found
         # at the new place is someone else's.
