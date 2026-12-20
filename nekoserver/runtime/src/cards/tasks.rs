@@ -1,10 +1,10 @@
 //! The Backup cards page's two longer tasks, run by the card job's own service so
 //! that they hold the backups' lock and go on when the page is closed:
 //!
-//! - "Take these cards back": the server's own set has no card (the app SSD was replaced,
+//! - "Use these cards again": the server's own set has no card (the app SSD was replaced,
 //!   or NekoServer set up again) and cards of an older set are plugged in. The catalogue
 //!   is rebuilt from them (cardset::rebuild) and takes their set; the run then writes on.
-//!   A card is never taken back without the person's click.
+//!   A card is never used again without the person's click.
 //! - "Check this card": every copy on a card of the set read again (cardset::recheck). A
 //!   damaged copy is marked, and the next run copies that file again.
 //!
@@ -63,8 +63,8 @@ pub struct Older {
     pub expect: Expect,
 }
 
-/// Why the older cards plugged in now are not the ones the page showed when "Take these
-/// cards back" was pressed: the set (`set`) and the card numbers (`numbers`) it sends. A
+/// Why the older cards plugged in now are not the ones the page showed when "Use these
+/// cards again" was pressed: the set (`set`) and the card numbers (`numbers`) it sends. A
 /// card of the same set put in meanwhile, or another set, is never taken in unseen. None
 /// when they are the same.
 pub fn not_as_shown(olders: &[Older], request: &Value) -> Option<&'static str> {
@@ -79,7 +79,7 @@ pub fn not_as_shown(olders: &[Older], request: &Value) -> Option<&'static str> {
     shown.sort_unstable();
     let set = olders.first().map(|o| o.identity.backup_set_id.as_str());
     (set.is_none() || request["set"].as_str() != set || shown != numbers).then_some(
-        "The cards plugged in are not the ones this page showed: look again, check the list, then press Take these cards back.",
+        "The cards plugged in are not the ones this page showed: look again, check the list, then press Use these cards again.",
     )
 }
 
@@ -238,7 +238,7 @@ fn refuse(message: &str) -> Value {
 
 /// The job's part: the page's request, done before the nightly run. Ok(true) when the job
 /// has nothing more to do (a check, or a task that failed); Ok(false) when the run goes
-/// on (no request, or cards taken back).
+/// on (no request, or cards in use again).
 pub fn from_page(
     place: &Place,
     cfg: &Value,
@@ -311,11 +311,11 @@ fn take_back(
     }
     let olders = older_cards(place, &plugged, cfg);
     let Some(first) = olders.first() else {
-        return Err("No card of an earlier set is plugged in (and mounted): put the cards in, then press Take these cards back again.".into());
+        return Err("No card of an earlier set is plugged in (and mounted): put the cards in, then press Use these cards again.".into());
     };
     let set_id = first.identity.backup_set_id.clone();
     if olders.iter().any(|o| o.identity.backup_set_id != set_id) {
-        return Err("Cards of two different sets are plugged in: leave in only the cards of one set, then press Take these cards back again.".into());
+        return Err("Cards of two different sets are plugged in: leave in only the cards of one set, then press Use these cards again.".into());
     }
     // Checked again here: cards may have been put in or taken out since the page asked.
     if let Some(why) = not_as_shown(&olders, request) {
@@ -328,7 +328,11 @@ fn take_back(
         let n = o.identity.sequence_number;
         vols.push(Volume::attach(&o.mount, &o.expect).map_err(|e| read_failed(n, &e, "reading"))?);
     }
-    task.progress(0, olders.len() as u64, "Reading the cards…");
+    task.progress(
+        0,
+        olders.len() as u64,
+        "Reading the cards to use them again…",
+    );
     // Rebuilt apart, and put in place only once every card was read: a card taken out
     // half-way leaves the server as it was.
     let mut store = Store::in_memory().map_err(|e| e.what)?;
@@ -354,8 +358,9 @@ fn take_back(
     );
     let files: usize = report.imported.values().sum();
     let mut words = format!(
-        "{} taken back: {} on {} {} known again. The next run writes on (tonight, or now with Write to the card now).",
+        "{} {} in use again: {} on {} {} known again. The next run writes on (tonight, or now with Write to the card now).",
         cards_words(&numbers),
+        if numbers.len() == 1 { "is" } else { "are" },
         common::plural(files as u64, "file", "files"),
         if numbers.len() == 1 { "it" } else { "them" },
         if files == 1 { "is" } else { "are" }
@@ -382,7 +387,7 @@ fn put_in_place(place: &Place, store: &Store) -> Result<()> {
     let _own = SetLock::take(&place.folder, &own).map_err(super::card_error)?;
     if own_set_has_cards(place) {
         return Err(common::Error::new(
-            "A card of this server's own set was set up meanwhile on the page, so nothing was taken back. The cards of the earlier set are as they were",
+            "A card of this server's own set was set up meanwhile on the page, so these cards were not put in use again. The cards of the earlier set are as they were",
         ));
     }
     let target = place.catalogue();
@@ -541,7 +546,7 @@ mod tests {
         put_in_place(&empty, &rebuilt).unwrap();
     }
 
-    /// Only the set and the cards the page showed are taken back.
+    /// Only the set and the cards the page showed are used again.
     #[test]
     fn only_the_cards_the_page_showed_are_taken_back() {
         let s = crate::cardset::testkit::Scratch::new("tasks-as-shown");

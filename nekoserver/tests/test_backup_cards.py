@@ -581,7 +581,7 @@ class CardTasksInBrowserTests(unittest.TestCase):
             with self.subTest(look=look):
                 self.setUp()
                 StandInControl.drives = OLDER_CARDS
-                taken = 'Cards 1 and 2 taken back: 52 files are known again; the next run writes on.'
+                taken = 'Cards 1 and 2 are in use again: 52 files on them are known again. The next run writes on.'
                 StandInControl.after_start = [
                     a_task('take_back', True, 10, 52),
                     a_task('take_back', False, 52, 52, True, taken),

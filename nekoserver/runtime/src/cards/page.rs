@@ -127,7 +127,7 @@ pub fn judge(drive: &Drive, mount: &Path, cfg: &Value, set: Option<&(String, Str
                 .map(|day| format!(" made on {day}"))
                 .unwrap_or_default();
             return Verdict::Refused(format!(
-                "This is card {} of a backup set{made}, not of this server's set (a set from before NekoServer was set up again, or from another server): NekoServer leaves it as it is. While this server has no card of its own yet, Take these cards back makes the cards of that set its own again. Its files can also be restored without the server, with the tool on the card (CARD-RECOVERY.md).",
+                "This is card {} of a backup set{made}, not of this server's set (a set from before NekoServer was set up again, or from another server): NekoServer leaves it as it is. While this server has no card of its own yet, Use these cards again makes the cards of that set its own again. Its files can also be restored without the server, with the tool on the card (CARD-RECOVERY.md).",
                 id.sequence_number
             ));
         }
@@ -201,7 +201,7 @@ pub fn list(place: &Place, cfg: &Value, plugged: &[Drive]) -> Result<Value> {
     )
 }
 
-/// "Take these cards back": the cards of an earlier set plugged in, taken back by the
+/// "Use these cards again": the cards of an earlier set plugged in, made this server's own by the
 /// card job (cards::tasks), which the page then follows. Only the set and the cards the
 /// page showed (`request`'s "set" and "numbers"): checked here, and again by the job.
 pub fn take_back(place: &Place, cfg: &Value, plugged: &[Drive], request: &Value) -> Result<Value> {
@@ -211,7 +211,7 @@ pub fn take_back(place: &Place, cfg: &Value, plugged: &[Drive], request: &Value)
     };
     let set = &first.identity.backup_set_id;
     if older.iter().any(|o| &o.identity.backup_set_id != set) {
-        return Ok(refuse("Cards of two different sets are plugged in: leave in only the cards of one set, then press Take these cards back again."));
+        return Ok(refuse("Cards of two different sets are plugged in: leave in only the cards of one set, then press Use these cards again."));
     }
     if let Some(why) = tasks::not_as_shown(&older, request) {
         return Ok(refuse(why));
@@ -288,7 +288,7 @@ pub fn enrol(
         .start_set(super::fact("set_name"))
         .map_err(super::card_error)?;
     let _set = SetLock::take(&place.folder, &set_id).map_err(super::card_error)?;
-    // Read again under the set's lock: "Take these cards back" may have put a rebuilt
+    // Read again under the set's lock: "Use these cards again" may have put a rebuilt
     // catalogue in place of the one opened above, and a card written into that one would
     // be known nowhere.
     let mut store = place.open()?;
@@ -299,7 +299,7 @@ pub fn enrol(
         != Some(set_id.clone())
     {
         return Ok(refuse(
-            "The cards of an earlier set were taken back meanwhile: look again.",
+            "The cards of an earlier set were put in use again meanwhile: look again.",
         ));
     }
     let next = store
