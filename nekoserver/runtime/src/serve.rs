@@ -394,7 +394,7 @@ const ADD_FIELDS: [&str; 2] = ["item", "option"];
 /// Kit's USB key and passphrase, and the nest's tidy-up. A field left out here never
 /// reaches the page from a real browser, even though the page's own tests (which call it
 /// directly) pass; the test every_field_the_nest_page_reads_is_passed_on guards this.
-const NEST_FIELDS: [&str; 38] = [
+const NEST_FIELDS: [&str; 39] = [
     "name",
     "quota_gb",
     "login",
@@ -421,6 +421,8 @@ const NEST_FIELDS: [&str; 38] = [
     "path",
     // Which nest this home's request is for, or "new".
     "nest",
+    // Where the owner keeps the Recovery Kit when not on a USB key (nest/page.rs kit_kept).
+    "how",
     // The family library (nest/library.rs): a family member, their Tailscale login,
     // what they may see and how much they may stream and ask for; the owner's filter of
     // the titles, and the titles marked.
@@ -1089,6 +1091,7 @@ const CONTROL_OPS: &[(&str, &str)] = &[
     ("nest-browse", "nest_browse"),
     ("nest-forget", "nest_forget"),
     ("nest-start-new-backups", "nest_start_new_backups"),
+    ("nest-kit-kept", "nest_kit_kept"),
     // The family library (nest/library.rs).
     ("nest-library", "nest_library"),
     ("nest-library-sign-in", "nest_library_sign_in"),

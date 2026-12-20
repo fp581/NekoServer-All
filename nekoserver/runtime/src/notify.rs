@@ -78,6 +78,7 @@ fn label(id: &str) -> Option<String> {
             // nest:<what>:<nest> (collect.rs nest_backup_alerts): this home's own backups.
             "backup" if nest => "Family Nest: this home's backups to a nest need you",
             "dated" if nest => "Family Nest: restore points of this home dated in the future",
+            "kit" if nest => "Family Nest: no up-to-date Recovery Kit is kept",
             // nest:<what>:<slot id> (collect.rs nest_alerts): a slot kept here, said
             // without the person's name.
             "late" if slot => "Family Nest: a family member's backups have stopped",

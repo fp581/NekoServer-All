@@ -3386,6 +3386,37 @@ fn nest_alert_id(nest: &Value) -> &str {
         id => id,
     }
 }
+/// A nest with no Recovery Kit kept for it (kit.json, nest/page.rs): none saved on a USB
+/// key nor said to be kept on paper or in a password manager, or only one from before
+/// this server paired again with another slot, which opens only that old slot. Said a
+/// day after pairing, so pairing and saving the kit at one sitting raises nothing.
+fn kit_alert(out: &mut Alerts, nest: &Value, who: &str, now: u64) {
+    let kit = &nest["kit"];
+    if kit["saved_at"].is_u64() || kit["kept_elsewhere_at"].is_u64() {
+        return;
+    }
+    let paired = nest["paired_at"].as_f64().unwrap_or(now as f64);
+    if (now as f64) - paired < 86_400.0 {
+        return;
+    }
+    let (title, detail) = if kit["outdated_at"].is_u64() {
+        (
+            format!("The Recovery Kit saved for {who} is from before you paired again"),
+            format!("It opens only the slot this server backed up to before, not the one its backups go to now. If this server is lost, a new server needs the new kit to get your backups back from {who}. Save it again on the Family Nest page: on a USB key, or on paper or in a password manager (then say so there)."),
+        )
+    } else {
+        (
+            format!("No Recovery Kit is saved for {who}"),
+            format!("If this server is lost, a new server needs the Recovery Kit to get your backups back from {who}; without it nobody can. Save it on a USB key on the Family Nest page, or keep it on paper or in a password manager and say so there."),
+        )
+    };
+    out.add(
+        format!("nest:kit:{}", nest_alert_id(nest)),
+        "warning",
+        title,
+        &detail,
+    );
+}
 /// This home's backups to a nest that failed, or have not worked for the nest's limit
 /// (3 days): said on Needs attention and to the phone, not only on the Family Nest page.
 fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
@@ -3409,6 +3440,7 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
                 ),
             );
         }
+        kit_alert(out, nest, who, now);
         // The nest holds restore points from before this server was paired with it, and the
         // backups wait (nest::client::pairing): said alone, never as "no folders chosen",
         // which would lead the owner to start the backups that push them out.
@@ -4627,7 +4659,8 @@ pub fn run(a: &Args) -> Result<()> {
                             "no_folders": crate::nest::client::folders(&settings).is_empty(),
                             "missing_folders": status["missing_folders"],
                             "future": future_points(&points),
-                            "old_points": crate::nest::client::pairing(&one)}))
+                            "old_points": crate::nest::client::pairing(&one),
+                            "kit": crate::nest::read(&one.client_file("kit.json"))}))
                     })
                     .collect::<Vec<_>>());
             }
@@ -9423,9 +9456,9 @@ mod split_tests {
             {"id": "n2", "from": "Dana", "state": "failed", "message": "The nest refused this home's login.", "last_success": 9 * day},
             {"id": "n3", "from": "", "state": "waiting_retry", "last_success": 5 * day,
                 "message": crate::nest::client::RESTORE_AT_WORK},
-            {"id": "n4", "from": "Ari", "state": "idle", "paired_at": (8 * day) as f64, "no_folders": true},
+            {"id": "n4", "from": "Ari", "state": "idle", "paired_at": (8 * day) as f64, "no_folders": true, "kit": {"saved_at": 1}},
             {"id": "n5", "from": "Bo", "state": "idle", "paired_at": (10 * day - 60) as f64},
-            {"id": "n6", "from": "Cy", "state": "uploading", "paired_at": (8 * day) as f64},
+            {"id": "n6", "from": "Cy", "state": "uploading", "paired_at": (8 * day) as f64, "kit": {"kept_elsewhere_at": 1}},
             {"id": "n7", "from": "Ana", "state": "completed", "last_success": 9 * day,
                 "missing_folders": ["/srv/usb/Photos"]},
             {"id": "n8", "from": "Eve", "state": "failed", "last_success": 9 * day,
@@ -9475,6 +9508,31 @@ mod split_tests {
         );
     }
 
+    /// A nest with no Recovery Kit saved for it, or only one from before a new pairing, is
+    /// said a day after pairing; a kit on a USB key, or one the owner says they keep on
+    /// paper or in a password manager, is not.
+    #[test]
+    fn a_nest_without_a_recovery_kit_is_said() {
+        let day = 86_400;
+        let nest = |id: &str, kit: Value, paired: u64| json!({"id": id, "from": "Gran", "state": "completed",
+            "last_success": 10 * day, "paired_at": paired as f64, "kit": kit});
+        let s = json!({"generated_at": (10 * day) as f64, "nest": {"backups": [
+            nest("", json!({}), 8 * day),
+            nest("n2", json!({"outdated_at": 3 * day}), 8 * day),
+            nest("n3", json!({"saved_at": 9 * day}), 8 * day),
+            nest("n4", json!({"kept_elsewhere_at": 9 * day, "how": "paper"}), 8 * day),
+            nest("n5", json!({}), 10 * day - 60)]}});
+        let mut out = Alerts::default();
+        nest_backup_alerts(&mut out, &s);
+        let said: Vec<_> = out.0.iter().map(|a| (text(&a["id"]), text(&a["title"]))).collect();
+        assert_eq!(said, [
+            ("nest:kit:first", "No Recovery Kit is saved for Gran"),
+            ("nest:kit:n2", "The Recovery Kit saved for Gran is from before you paired again"),
+        ]);
+        assert!(text(&out.0[0]["detail"]).contains("paper or in a password manager"));
+        assert!(crate::notify::label_of("nest:kit:first").is_some());
+    }
+
     /// A rebuilt server whose nest holds restore points from before its pairing: one alert
     /// that says to restore or to choose Start new backups, never "choose your folders".
     #[test]
@@ -9482,7 +9540,7 @@ mod split_tests {
         let day = 86_400;
         let s = json!({"generated_at": (10 * day) as f64, "nest": {"backups": [
             {"id": "", "from": "Grandma", "state": "failed", "message": crate::nest::client::OLD_POINTS_HELD,
-                "paired_at": (8 * day) as f64, "no_folders": true,
+                "paired_at": (8 * day) as f64, "no_folders": true, "kit": {"saved_at": 1},
                 "old_points": {"old_points": "held", "found": {"count": 14, "newest": "2026-11-30T02:00:00Z"}}}]}});
         let mut out = Alerts::default();
         nest_backup_alerts(&mut out, &s);

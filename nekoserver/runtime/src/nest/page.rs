@@ -86,6 +86,7 @@ pub fn answer(cfg: &Value, op: &str, request: &Value) -> Value {
         "nest_kit_drives" => kit_drives(cfg),
         "nest_kit_save" => kit_save(&place, cfg, request),
         "nest_kit_text" => kit_text(&place),
+        "nest_kit_kept" => kit_kept(&place, request),
         "nest_machine_sign_in" => machine_sign_in(&place),
         "nest_browse" => browse(&place, request),
         "nest_forget" => forget(&place),
@@ -404,7 +405,7 @@ fn invite_once(place: &Place, request: &Value) -> Result<Value> {
     }
     match host::take_invite(place, slot) {
         Some(text) => Ok(json!({"ok": true, "invite": text})),
-        None => Err(Error::new("This slot's invite was shown already, and is not kept. Remove the slot and make a new one to give a new invite")),
+        None => Err(Error::new("This slot's invite was shown already, and is not kept. A new invite needs a new slot, and removing this slot deletes every backup kept in it for that family: first ask whether they still have the invite or their Recovery Kit")),
     }
 }
 
@@ -567,6 +568,13 @@ fn paired_with(place: &Place, text: &str) -> Result<()> {
     // from the old nest that did not finish, belong to another slot. The same slot's invite
     // or Recovery Kit pasted again keeps them.
     if !same_slot {
+        // A kit kept for the old slot opens only that one: noted, so Needs attention says
+        // the kit is from before the new pairing, not that none was ever kept.
+        let kit = read(&place.client_file("kit.json"));
+        let kept_at = kit["saved_at"]
+            .as_u64()
+            .or(kit["kept_elsewhere_at"].as_u64())
+            .or(kit["outdated_at"].as_u64());
         for old in [
             "status.json",
             "check.json",
@@ -576,6 +584,9 @@ fn paired_with(place: &Place, text: &str) -> Result<()> {
             "kit.json",
         ] {
             let _ = std::fs::remove_file(place.client_file(old));
+        }
+        if let Some(at) = kept_at {
+            write(&place.client_file("kit.json"), &json!({"outdated_at": at}))?;
         }
         // Whether this slot holds restore points from before is asked once the nest is
         // reached: until then no backup goes to it (client::pairing).
@@ -852,10 +863,13 @@ pub fn kit_requested(place: &Place) -> Result<()> {
     let _ = std::fs::remove_file(&path);
     let result = match kit_saved(place, &asked) {
         Ok((saved, label)) => {
-            write(
-                &place.client_file("kit.json"),
-                &json!({"saved_at": super::now(), "label": label}),
-            )?;
+            let mut kit = read(&place.client_file("kit.json"));
+            if let Some(fields) = kit.as_object_mut() {
+                fields.remove("outdated_at");
+            }
+            kit["saved_at"] = json!(super::now());
+            kit["label"] = json!(label);
+            write(&place.client_file("kit.json"), &kit)?;
             let name = |path: &Path| {
                 path.file_name()
                     .unwrap_or_default()
@@ -925,6 +939,25 @@ fn mounted_for_kit(drive: &crate::cards::drives::Drive) -> Result<PathBuf> {
             Err(Error::new("The USB key could not be opened. Is it formatted (FAT, exFAT or ext4)? Try another USB key"))
         }
     }
+}
+
+/// "I keep the kit on paper" (or in a password manager): recorded with the day, so Needs
+/// attention no longer says no kit is kept. A USB save beside it is kept; a new pairing
+/// with another slot makes it outdated (paired_with).
+fn kit_kept(place: &Place, request: &Value) -> Result<Value> {
+    client::paired(place).ok_or_else(|| Error::new("Pair this server with a family nest first"))?;
+    let how = match request["how"].as_str() {
+        Some(how @ ("paper" | "password_manager")) => how,
+        _ => return Err(Error::new("Say where you keep the kit: on paper, or in a password manager")),
+    };
+    let mut kit = read(&place.client_file("kit.json"));
+    if let Some(fields) = kit.as_object_mut() {
+        fields.remove("outdated_at");
+    }
+    kit["kept_elsewhere_at"] = json!(super::now());
+    kit["how"] = json!(how);
+    write(&place.client_file("kit.json"), &kit)?;
+    Ok(ok("Noted. Keep it away from this server, where only you can find it."))
 }
 
 /// The Recovery Kit as text, for a password manager or paper.
@@ -1103,7 +1136,7 @@ mod tests {
         std::fs::create_dir_all(p.client()).unwrap();
         write(
             &p.client_file("kit.json"),
-            &json!({"saved_at": "2026-12-01"}),
+            &json!({"saved_at": 1}),
         )
         .unwrap();
         let invite = crate::nest::invite::tests::sample().to_text();
@@ -1123,7 +1156,8 @@ mod tests {
         write(&p.client_file("restore-original.json"), &json!({})).unwrap();
         paired_with(&p, &invite).unwrap();
         drop(held);
-        assert!(!p.client_file("kit.json").exists());
+        // The kit of the old slot is noted as from before this pairing.
+        assert_eq!(read(&p.client_file("kit.json")), json!({"outdated_at": 1}));
         assert!(!p.client_file("restore-original.json").exists());
         // The same invite or Recovery Kit pasted again keeps the history and the kit.
         write(
@@ -1139,6 +1173,25 @@ mod tests {
         paired_with(&p, &invite).unwrap();
         assert!(p.client_file("kit.json").exists());
         assert_eq!(read(&p.client_file("status.json"))["last_success"]["at"], 5);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// "I keep it on paper" is recorded with its day and ends the note of a kit from before
+    /// the pairing; anything but paper or a password manager is refused.
+    #[test]
+    fn a_kit_kept_on_paper_is_recorded() {
+        let root = crate::testkit::temp_dir().join(format!("neko-kit-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let p = place(&root);
+        std::fs::create_dir_all(p.client()).unwrap();
+        assert!(kit_kept(&p, &json!({"how": "paper"})).is_err()); // not paired
+        paired_with(&p, &crate::nest::invite::tests::sample().to_text()).unwrap();
+        write(&p.client_file("kit.json"), &json!({"outdated_at": 5})).unwrap();
+        assert!(kit_kept(&p, &json!({"how": "drawer"})).is_err());
+        kit_kept(&p, &json!({"how": "password_manager"})).unwrap();
+        let kit = read(&p.client_file("kit.json"));
+        assert!(kit["kept_elsewhere_at"].is_u64() && kit.get("outdated_at").is_none());
+        assert_eq!(kit["how"], "password_manager");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
