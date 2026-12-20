@@ -41,14 +41,14 @@ impl From<std::io::Error> for Error {
         // drive), instead of only "No space left on device (os error 28)".
         if matches!(e.raw_os_error(), Some(libc::ENOSPC) | Some(libc::EDQUOT)) {
             return Self(format!(
-                "{DRIVE_FULL} ({e}): make room on it, or move to a bigger drive"
+                "{DRIVE_FULL} ({e}). Free up space on it, or move to a bigger drive"
             ));
         }
         Self(format!("Filesystem or process operation failed: {e}"))
     }
 }
 /// How the error of a full drive begins (see From<std::io::Error>).
-const DRIVE_FULL: &str = "The drive it was writing to is full";
+const DRIVE_FULL: &str = "The drive NekoServer was saving to is full";
 /// Whether `e` says that the drive written to is full.
 pub fn drive_full(e: &Error) -> bool {
     e.0.starts_with(DRIVE_FULL)
@@ -73,13 +73,13 @@ pub fn at(e: std::io::Error, path: &Path) -> Error {
 pub fn not_started(e: std::io::Error, program: &str) -> Error {
     if e.kind() == std::io::ErrorKind::NotFound {
         return Error(format!(
-            "The program {program} is not installed, so it could not be started ({e}). Run  sudo bash install.sh  again: it installs what NekoServer needs"
+            "The program {program} is not installed, so it could not start ({e}). Run setup again: it installs what NekoServer needs. The command is: sudo bash install.sh"
         ));
     }
-    Error(format!("The program {program} could not be started: {e}"))
+    Error(format!("The program {program} could not start: {e}"))
 }
 /// What to do about a settings file of NekoServer's own that is missing or damaged.
-const WRITE_ANEW: &str = "Run  sudo bash install.sh  again: it writes the file anew";
+const WRITE_ANEW: &str = "Run setup again to write a new one. The command is: sudo bash install.sh";
 /// A settings file setup wrote is there (`whose`: "The heartbeat's"): its details, or
 /// that it is missing, by name, with what to do.
 pub fn settings_there(path: &Path, whose: &str) -> Result<fs::Metadata> {
@@ -96,7 +96,7 @@ pub fn settings_json(path: &Path, whose: &str, limit: usize) -> Result<Value> {
     settings_there(path, whose)?;
     serde_json::from_slice(&bytes(path, limit)?).map_err(|e| {
         Error(format!(
-            "{whose} settings file {} is not valid JSON ({e}): it was changed by hand or is damaged. {WRITE_ANEW}",
+            "{whose} settings file {} cannot be read ({e}). Someone changed it by hand, or it is damaged. {WRITE_ANEW}",
             path.display()
         ))
     })
@@ -294,7 +294,7 @@ pub fn on_drive(path: &Path) -> Result<()> {
     for (root, dev) in drives {
         if path.starts_with(&root) && !fs::metadata(&root).is_ok_and(|m| m.dev() == dev) {
             return Err(Error(format!(
-                "The drive mounted at {} is gone (disconnected, or it failed) partway through the backup, so the backup stopped; nothing was written onto the system disk instead. Reconnect the drive and run the backup again",
+                "The drive at {} went away during the backup: it was unplugged, or it failed. The backup stopped, and nothing was saved on the system drive instead. Connect the drive again, then run the backup again",
                 root.display()
             )));
         }
@@ -1209,13 +1209,13 @@ pub fn lock(path: &Path) -> Result<File> {
     if !f.metadata()?.is_file() {
         // Not another job, and never waited for: something else is where the lock goes.
         return Err(Error::new(&format!(
-            "{} is not an ordinary file, so it cannot be used as a job's lock: something else was put in its place",
+            "{} is not an ordinary file, so it cannot be used as a task's lock. Something else was put in its place",
             path.display()
         )));
     }
     if f.try_lock().is_err() {
         return Err(Error::new(&format!(
-            "{LOCK_BUSY}: {} is at work, and only one of these jobs runs at a time. This one did not start; it runs at its next time, or start it again once the other has finished",
+            "{LOCK_BUSY}: {} is running, and only one of these tasks runs at a time. This one did not start. It runs at its next time, or you can start it again when the other is done",
             holder(path)
         )));
     }
@@ -1224,7 +1224,7 @@ pub fn lock(path: &Path) -> Result<File> {
 /// How `lock` begins what it says when another job holds the lock. Any other failure
 /// (the drive turned read-only, say) is not another job, and waiting hours for it would
 /// help nothing.
-const LOCK_BUSY: &str = "Another job is running";
+const LOCK_BUSY: &str = "Another task is running";
 fn busy(e: &Error) -> bool {
     e.to_string().starts_with(LOCK_BUSY)
 }
@@ -1250,7 +1250,7 @@ fn holder(path: &Path) -> String {
         })
         .unwrap_or_else(|| ANOTHER_JOB.to_string())
 }
-const ANOTHER_JOB: &str = "another NekoServer job";
+const ANOTHER_JOB: &str = "another NekoServer task";
 /// A NekoServer job named in words from its command line (`nekoserver-runtime
 /// music-backup --config ...`, or one of setup's Python programs); None for any other
 /// program.
@@ -1261,13 +1261,13 @@ fn job_in_words(command: &[&str]) -> Option<String> {
         return Some(match job {
             "maintenance" | "maintenance-resume" => "the monthly update".to_string(),
             "update-apps" => "an app update".to_string(),
-            "update-check" => "the daily look for new app versions".to_string(),
+            "update-check" => "the daily check for new app versions".to_string(),
             "preservation" => "the nightly photo backup".to_string(),
             "weekly" => "the weekly USB copy".to_string(),
             "music-backup" => "the music backup".to_string(),
             "app-snapshot" | "app-resume" => "the app backup".to_string(),
             "host-snapshot" | "host-resume" => "the system backup".to_string(),
-            "drive-return" => "the start of the apps after a drive came back".to_string(),
+            "drive-return" => "starting the apps after a drive came back".to_string(),
             "" => ANOTHER_JOB.to_string(),
             other => format!("{ANOTHER_JOB} ({other})"),
         });
@@ -1282,7 +1282,7 @@ fn job_in_words(command: &[&str]) -> Option<String> {
 /// What a job says once when it starts to wait for the lock at `path`.
 fn waiting_line(who: &str, max: Duration) -> String {
     format!(
-        "Waiting for {who} to finish: only one of these jobs runs at a time. This one starts by itself as soon as the other is done (it waits up to {})",
+        "Waiting for {who} to finish. Only one of these tasks runs at a time. This one starts by itself as soon as the other is done. It waits up to {}",
         plural(max.as_secs().div_ceil(60), "minute", "minutes")
     )
 }
@@ -1300,7 +1300,7 @@ fn still_held(path: &Path, max: Duration) -> Error {
         .map(|first| first.to_uppercase().chain(who).collect::<String>())
         .unwrap_or_default();
     Error::new(&format!(
-        "{who} {WAITED_OUT} {}, so this job did not start (the other one holds {}). It runs at its next time; if the other job never ends, restart the PC",
+        "{who} {WAITED_OUT} {}, so this task did not start. The other one holds {}. This task runs at its next time. If the other one never ends, restart your server",
         plural(max.as_secs() / 60, "minute", "minutes"),
         path.display()
     ))
@@ -1423,10 +1423,10 @@ fn lock_wait_giving_way(
         if start.elapsed() >= limit {
             return Err(match holder {
                 Holder::Setup => Error::new(&format!(
-                    "{POSTPONED} (sudo bash install.sh holds the backups' lock, perhaps waiting at a question); this run did not fail and runs again at its next time"
+                    "{POSTPONED}, perhaps waiting for an answer to a question. This run did not fail: it runs again at its next time. Setup is the command sudo bash install.sh"
                 )),
                 Holder::Work => Error::new(&format!(
-                    "{POSTPONED_FOR_WORK} (the Drives, Media folders or Updates page shows it); this run did not fail and runs again at its next time"
+                    "{POSTPONED_FOR_WORK}. The Drives, Media folders or Updates page shows it. This run did not fail: it runs again at its next time"
                 )),
                 Holder::Other => still_held(path, max),
             });
@@ -1803,7 +1803,7 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
         if patient && late {
             stop_patiently(&mut child, pid);
             return Err(Error::new(&format!(
-                "{program} was still at work after {} minutes, NekoServer's time limit for it, so it was asked to stop and let finish the step it was on",
+                "{program} was still running after {} minutes, NekoServer's time limit for it. It was asked to stop after finishing the step it was on",
                 timeout / 60
             )));
         }
@@ -2628,7 +2628,7 @@ mod lock_tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.starts_with("dnf was still at work after 0 minutes"),
+            error.starts_with("dnf was still running after 0 minutes"),
             "{error}"
         );
         let _ = (fs::remove_file(&note), fs::remove_file(&listening));
@@ -2813,7 +2813,7 @@ mod lock_tests {
             // folder on the system disk): nothing is made or published below it.
             let _held = expect_device(&mount, dev + 1).unwrap();
             let error = directory(&mount.join("backups/more"), 0o755).unwrap_err();
-            assert!(error.to_string().contains("is gone"), "{error}");
+            assert!(error.to_string().contains("went away"), "{error}");
             assert!(atomic(&mount.join("backups/note2.txt"), b"x", 0o600).is_err());
             fs::write(mount.join("backups/temp"), b"x").unwrap();
             assert!(publish(&mount.join("backups/temp"), &mount.join("backups/done")).is_err());
@@ -2857,7 +2857,7 @@ mod lock_tests {
             let held = expect_device(&root, dev + 1).unwrap();
             let said = held.unless_gone(raw()).unwrap_err().to_string();
             assert!(
-                said.contains("is gone (disconnected, or it failed)"),
+                said.contains("went away during the backup: it was unplugged, or it failed"),
                 "{said}"
             );
         }
@@ -2892,11 +2892,11 @@ mod lock_tests {
         for full in [libc::ENOSPC, libc::EDQUOT] {
             let error = Error::from(std::io::Error::from_raw_os_error(full)).to_string();
             assert!(
-                error.starts_with("The drive it was writing to is full ("),
+                error.starts_with("The drive NekoServer was saving to is full ("),
                 "{error}"
             );
             assert!(
-                error.contains("make room on it, or move to a bigger drive"),
+                error.contains("Free up space on it, or move to a bigger drive"),
                 "{error}"
             );
         }
@@ -3074,7 +3074,8 @@ mod lock_tests {
             json_from(&gone, 100).unwrap_err().to_string(),
         ] {
             assert!(
-                said.contains(&shown) && said.contains("is not valid JSON ("),
+                said.contains(&shown)
+                    && (said.contains("is not valid JSON (") || said.contains("cannot be read (")),
                 "{said}"
             );
             assert!(said.contains("line 1"), "{said}");
@@ -3115,7 +3116,7 @@ mod lock_tests {
         assert!(busy(&Error::new(&said)), "{said}");
         assert!(!said.contains("unsafe lock"), "{said}");
         assert!(
-            said.contains("only one of these jobs runs at a time"),
+            said.contains("only one of these tasks runs at a time"),
             "{said}"
         );
         assert!(said.contains("did not start"), "{said}");
@@ -3146,10 +3147,10 @@ mod lock_tests {
             .unwrap()
             .contains("recover.py"));
         assert_eq!(job(&["sleep", "30"]), None);
-        assert_eq!(job(&[runtime]).unwrap(), "another NekoServer job");
+        assert_eq!(job(&[runtime]).unwrap(), "another NekoServer task");
         assert_eq!(
             job(&[runtime, "notify"]).unwrap(),
-            "another NekoServer job (notify)"
+            "another NekoServer task (notify)"
         );
         // A real holder: another process with a job's command line holds the lock.
         // (python3 holds it itself: a lock taken by the flock command is listed under
