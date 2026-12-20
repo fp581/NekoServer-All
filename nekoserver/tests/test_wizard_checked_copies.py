@@ -265,9 +265,9 @@ class SummaryTests(TempCase):
                 'Checksums matched for 0 files. Not restored (1 file): you accepted them as lost when fixing '
                 'damaged backup copies. NOT restored (2 files), because this backup has them damaged (1) or no '
                 'longer has them (1). Get them from the HDD, if it has them. '
-                f'{wizard.FIX_COPIES} fixes damaged or missing ones from a copy that still matches. The damaged '
-                f'copies are kept as they are in {destination}/damaged-as-is (they may still open in part; '
-                f'nothing checked them). Their names are in {destination}/NOT-RESTORED.txt.'
+                f'{wizard.FIX_COPIES} fixes damaged or missing ones from a copy that still matches. NekoServer '
+                f'saved the damaged copies as they are in {destination}/damaged-as-is. They may still partly open, '
+                f'but nothing checked them. Their names are in {destination}/NOT-RESTORED.txt.'
             ),
         )
         self.assertEqual(

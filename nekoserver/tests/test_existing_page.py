@@ -212,7 +212,7 @@ class PageTests(unittest.TestCase):
             ['Use the files where they are (nothing is copied)', 'Copy them into the NekoServer library'],
         )
         self.assertEqual(questions.Q['existing_new_files']['title'], 'Save new {what} here too?')
-        self.assertIn('Your existing files are not moved', questions.Q['existing_new_files']['hint'])
+        self.assertIn('The files already there stay where they are', questions.Q['existing_new_files']['hint'])
         self.assertEqual((asked['yes'], asked['no']), ('Yes, I have some', 'No, start empty'))
         self.assertIn('not its network address', questions.Q['existing_folder']['hint'])
         self.assertEqual(questions.Q['existing_folder']['skip_label'], 'I have none')

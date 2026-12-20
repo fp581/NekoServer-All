@@ -14,7 +14,7 @@ account_store.py
     {BACKUP_NAME} (at least {least} characters; it is not shown while you type):
     The same once more:
 backup_origin.py
-    Type yes to let them go:
+    Type yes to allow deleting them:
 backup_secrets.py
     Backup password:
     Same backup password again:

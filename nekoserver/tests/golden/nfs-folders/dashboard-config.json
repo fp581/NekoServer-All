@@ -363,7 +363,7 @@
         "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/BACKUP-CARDS.md"
       }
     ],
-    "remove": "To remove an app or an extra, run setup again in a terminal on the server (sudo bash install.sh) and switch it off on its first page. Its data is kept."
+    "remove": "To remove an app or an extra, run setup again in a terminal on the server (sudo bash install.sh) and switch it off on its first page. Its data stays saved."
   },
   "timezone": {
     "zone": "UTC",

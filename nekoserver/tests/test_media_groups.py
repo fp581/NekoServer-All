@@ -210,7 +210,7 @@ class QuestionTests(unittest.TestCase):
                     self.assertIn(f'Install {name}?', question)
                 ctx.persist_config.assert_called_once()
         said = '\n'.join(shown)
-        self.assertIn('each can be left out', said)
+        self.assertIn('you can leave out any of them', said)
         self.assertIn('never deletes anything', said)
 
     def test_a_group_chosen_in_the_window_is_not_asked_again(self):
