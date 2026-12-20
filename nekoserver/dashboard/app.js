@@ -210,7 +210,7 @@ const LABELS = {
   pass: 'Passed',
   fail: 'Failed',
   critical: 'Urgent',
-  warning: 'Review',
+  warning: 'Needs a look',
   unknown: 'Not checked yet',
   needs_setup: 'Setup needed',
   stale: 'Overdue',
@@ -230,7 +230,7 @@ const LABELS = {
   disabled: 'Checks off',
   complete: 'All checked',
   pending: 'Not finished',
-  outdated: 'Needs recheck',
+  outdated: 'Out of date',
   not_set_up: 'Not set up yet'
 };
 const ROUTES = {
@@ -5690,7 +5690,7 @@ function renderHardware() {
     'cpu-cores',
     cores.length
       ? cores.map((value, index) => coreCell(value, index))
-      : [empty('Core readings appear after the second sample.')]
+      : [empty('Core readings appear after the second reading.')]
   );
   const networks = list(live.network);
   put('network', networks.length ? networks.map(networkCard) : [empty('No network card reported.')]);
@@ -5735,7 +5735,7 @@ function fanCard(f) {
     fanName(f),
     spinning ? rpm(f.value) : 'Stopped',
     text(f.chip),
-    hint(spinning ? 'Spinning' : 'Not spinning (can be normal at low temperature)')
+    hint(spinning ? 'Spinning' : 'Not spinning. This can be normal when it is cool.')
   );
 }
 function dutyCard(d) {
@@ -5787,12 +5787,14 @@ function renderSensors() {
     'temperatures',
     groups.length
       ? groups.map(g => temperatureGroup(g, temps))
-      : [empty('No temperature sensors reported. A virtual machine or missing driver can hide them (see Help).')]
+      : [empty('No temperature sensors found. A virtual machine or a missing driver can hide them. Help says more.')]
   );
   const fans = [...of('fan').map(fanCard), ...of('fan_duty').map(dutyCard)];
   put(
     'fans',
-    fans.length ? fans : [empty('No fan sensors reported. Many cases connect fans so only the motherboard sees them.')]
+    fans.length
+      ? fans
+      : [empty('No fan sensors found. Many computer cases wire their fans so only the motherboard sees them.')]
   );
   const power = of('power').map(p =>
     stat(text(p.group) + ' · ' + text(p.label), p.value.toFixed(1) + ' W', text(p.chip))
@@ -5948,7 +5950,7 @@ function canChange() {
 function unlockDialog(
   then = null,
   eyebrow = 'FANS & LIGHTS',
-  why = 'Enter the PIN chosen during setup. It is only needed on phones, tablets and other computers.'
+  why = 'Enter the PIN you chose during setup. You need it only on phones, tablets and other computers.'
 ) {
   const form = el('form', 'unlock'),
     input = el('input');
@@ -5984,7 +5986,7 @@ function unlockDialog(
     }
     setControlToken(text(answer.token));
     $('dialog').close();
-    toast('Unlocked on this device until you close it or 12 hours pass.');
+    toast('Unlocked on this device until you close the page, or for 12 hours.');
     await load('control');
     then?.();
   });
@@ -6016,19 +6018,21 @@ function lockAgain() {
 }
 function accessRow(access) {
   if (access.local) {
-    return [hint('You are on the server itself, so fan and light changes need no PIN.')];
+    return [hint('You are on your server itself, so fan and light changes need no PIN.')];
   }
   if (access.unlocked) {
-    return [hint('Unlocked on this device.'), button('Lock', lockAgain)];
+    return [hint('Unlocked on this device.'), button('Lock changes', lockAgain)];
   }
   if (access.pin_set) {
     return [
-      hint('Looking is open to everyone on your Tailscale. Changes from this device need your PIN.'),
+      hint('Anyone on your Tailscale can look. To change anything from this device, you need your PIN.'),
       button('Unlock changes', unlockDialog, 'button small')
     ];
   }
   return [
-    hint('Changes are only possible on the server itself. Run setup again to choose a PIN for phones and tablets.')
+    hint(
+      'You can make changes only on your server itself. To use phones and tablets too, run setup again and choose a PIN.'
+    )
   ];
 }
 
