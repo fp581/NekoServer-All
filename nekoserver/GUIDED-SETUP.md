@@ -207,7 +207,7 @@ These three steps ask a few questions of their own. Answer in the window or in t
 **Download sources (the media apps).** Setup may ask which download sources to add. Prowlarr calls them indexers.
 
 - **Don't know what to choose? Press Enter.** That adds the recommended ones, which are already ticked. With nothing ticked, Enter skips the question. You can add or remove sources later in Prowlarr.
-- **In the window**, Prowlarr's whole catalogue is one list that scrolls, with a search box and a tick box on every row. Each row says whether the source is public or needs an account, its language, and whether it is for torrents or Usenet. Tick as many as you like and press **Add the selected ones**.
+- **In the window**, Prowlarr's whole catalogue is one list that scrolls, with a search box and a tick box on every row. Each row says whether the source is public or needs an account, its language, and whether it is for torrents or Usenet. Tick as many as you like and press **Add the ticked ones**.
 - **In the terminal**, filter the list by name if you like, then type the numbers together: `1 4 7`, or a range such as `1-5`. `r` chooses the recommended ones.
 - **Sources that need no account are added at once.** Each one that needs a login or a key gets a small form of its own (the login is typed hidden). **Skip for now** leaves that one out; the others are not affected.
 - **A source Prowlarr refuses** is shown with Prowlarr's reason and **Retry this step**, which asks for its values again. A mistyped key is the usual cause. The others are added all the same.
