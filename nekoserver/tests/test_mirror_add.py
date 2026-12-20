@@ -440,6 +440,21 @@ class Btrfs(unittest.TestCase):
         self.assertEqual(stand.phases, [('erase', False), ('add', False), ('rebuild', True)])
         self.assertEqual(stand.journals[2][2]['member'], 'ata-NEW_S9')
 
+    def test_a_replacement_lets_go_of_the_operation_lock_once_committed_before_its_hours_of_copying(self):
+        stand = Stand(
+            '/nonexistent',
+            self.dev,
+            answers=self.answers(**shows(HEALED), **{'btrfs replace status': [(0, 'Never started\n'), FINISHED]}),
+        )
+        stand.ctx.let_go = lambda: stand.asked.append(f'let go after {stand.phases[-1]}')
+        self.assertEqual(mirror_add.run_job(POOL, stand.ctx)['state'], 'done')
+        asked = stand.asked
+        start = asked.index('btrfs replace start 2 /dev/sdc /mnt/nekoserver-media')
+        let_go = asked.index("let go after ('rebuild', True)")
+        waited = [n for n, a in enumerate(asked) if a.startswith('btrfs replace status')]
+        self.assertLess(start, let_go)
+        self.assertLess(let_go, waited[-1])
+
     def test_a_replace_that_cannot_be_followed_lets_go_and_names_the_balance(self):
         """Btrfs goes on copying by itself with the apps running: no journal holds them,
         and the words say what to run once it is done."""

@@ -2508,8 +2508,33 @@ def mirror_context(job):
         # The mirror's drive is checked before the erase, the add and a cut-off finish.
         # Always given, so a Context without it fails loudly.
         'away': lambda folder: mirror_drive_away(job.config, folder),
+        'let_go': lambda: let_go_of_operation(job),
     }
     return mirror_add.Context(**named)
+
+
+# Held by the run that follows a Btrfs rebuild once it has let go of the operation lock.
+MIRROR_LOCK = 'mirror.lock'
+
+
+def let_go_of_operation(job):
+    """A Btrfs rebuild from its commit point on (btrfs replace start took the drive; the
+    committed journal tracks it): the operation lock is let go for the hours of the copy and
+    the balance. The nightly backups, the USB copy and the monthly check give way to that
+    lock, so they would be put off exactly while the pool has no second copy. The journal
+    still keeps upgrades, drive moves, Update now and other Drives jobs waiting
+    (migrate.unfinished_job, the runtime's waits_for), and the mirror's own lock keeps a
+    second run (Try again, a start) from following the same rebuild meanwhile."""
+    from neko_common import ensure_directory, hold_operation
+
+    if getattr(job, 'following', None) is None:
+        ensure_directory(job.folder, 0o700)
+        job.following = hold_operation(job.folder / MIRROR_LOCK)
+        if job.following is None:
+            return  # another run follows it already: this one keeps the operation lock
+    held = getattr(job, 'held', None)
+    if held is not None:
+        held.close()
 
 
 def mirror_drive_away(config, folder):
@@ -2598,6 +2623,7 @@ def run_request(request, config, settings_files, state=None, folder=None, out=pr
     if held is None:
         job.result('failed', FACTS.get('busy', ANOTHER_JOB), TRY_LATER)
         return 1
+    job.held = held  # a Btrfs rebuild lets go of it once committed (let_go_of_operation)
     with held:
         import migrate
 
@@ -2684,8 +2710,9 @@ def retry(job):
                 saved['undo']['stopped'] = list(dict.fromkeys([*(saved['undo'].get('stopped') or []), *stopped]))
                 write_state(JOURNAL, saved, job.state)
                 handed = True
-            config = job.config
-            return finish_held(Job(saved['request'], config, job.settings_files, job.state, job.folder, job.out), saved)
+            cut = Job(saved['request'], job.config, job.settings_files, job.state, job.folder, job.out)
+            cut.held = held
+            return finish_held(cut, saved)
         finally:
             if not (handed and (read_state(JOURNAL, job.state) or {}).get('committed')):
                 migrate.start_again(stopped, out=job.out)
@@ -2871,6 +2898,8 @@ def mirror_result(job, fields, power_cut=False):
     for the next start, which finishes the copy and mirrors what was written meanwhile."""
     job.result(fields['state'], fields['message'], fields.get('advice'), fields.get('power_cut', power_cut))
     (job.folder / PROGRESS).unlink(missing_ok=True)
+    if getattr(job, 'following', None) is not None:
+        job.following.close()
     return 0 if fields['state'] in ('done', 'resumed') else 1
 
 
@@ -3151,6 +3180,7 @@ def finish(config, settings_files, state=None, folder=None, out=print, sleep=tim
     for _ in range(FINISH_LOCK_TRIES):
         held = hold_operation(OPERATION_LOCK)
         if held is not None:
+            job.held = held
             with held:
                 return finish_held(job, saved)
         sleep(10)
@@ -3194,7 +3224,13 @@ def finish_mirror(job, saved):
     """A Btrfs replacement a power cut stopped: Btrfs goes on with it by itself; it is
     waited for here (after the start, never holding it up) and the balance run."""
     import mirror_add
+    from neko_common import ensure_directory, hold_operation
 
+    ensure_directory(job.folder, 0o700)
+    job.following = hold_operation(job.folder / MIRROR_LOCK)
+    if job.following is None:
+        job.out('Another run follows the copy onto the new drive already; this one leaves it to that run.')
+        return 1
     fields = mirror_add.finish(saved, mirror_context(job))
     state = 'resumed' if fields['state'] == 'done' else fields['state']
     return mirror_result(job, {**fields, 'state': state}, power_cut=True)

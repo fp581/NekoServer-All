@@ -214,3 +214,42 @@ class MirrorGiveUpTests(Jobs):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class MirrorLockTests(Jobs):
+    """A Btrfs rebuild followed after a restart lets go of the operation lock while Btrfs
+    copies: the nightly backups give way to that lock, and would be put off for hours exactly
+    while the pool has no second copy. A second run never follows the same rebuild."""
+
+    def test_a_btrfs_rebuild_lets_go_of_the_operation_lock_while_it_waits_for_btrfs(self):
+        import mirror_add
+
+        mirror_journal(self.root, 'btrfs-0123abcd-4567')
+        cut = saved_journal(self.root)
+        cut['undo']['runs'] = 0  # its first start after the cut
+        storage_jobs.write_state('journal.json', cut, self.root / 'state')
+        seen = {}
+        array = {'kind': 'btrfs', 'id': 'btrfs-0123abcd-4567', 'mount': str(self.root / 'media'), 'devid': 2}
+
+        def waited(array, member, ctx):
+            free = neko_common.hold_operation(self.root / 'operation.lock')
+            seen['the operation lock is free'] = free is not None
+            if free is not None:
+                free.close()
+            second = storage_jobs.finish(
+                self.config, self.settings, self.root / 'state', self.root / 'run', sleep=lambda _s: None
+            )
+            seen['a second run leaves it'] = second == 1 and saved_journal(self.root) is not None
+            return {'state': 'done', 'message': 'The new drive is in the pool.', 'advice': None}
+
+        with (
+            mock.patch.object(mirror_add, 'find', lambda *args: array),
+            mock.patch.object(mirror_add, 'finish_btrfs', waited),
+        ):
+            self.assertEqual(
+                storage_jobs.finish(self.config, self.settings, self.root / 'state', self.root / 'run'),
+                0,
+                last_result(self.root),
+            )
+        self.assertEqual(seen, {'the operation lock is free': True, 'a second run leaves it': True})
+        self.assertEqual(last_result(self.root)['state'], 'resumed')

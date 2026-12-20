@@ -17,6 +17,8 @@ partition table of its own: the drive is checked and laid out there, by the one 
   the Drives page shows the pool rebuilding, and its words name the balance to run). A
   power cut during either: the next start (or Try again) follows it on, with the apps
   running; a start that finds the pool not open keeps the journal, HOLD_RUNS starts at most.
+  While it follows the copy and the balance (hours), it does not hold the operation lock, so
+  the nightly backups are not put off exactly while the pool has no second copy.
 
 Commands are lists, never a shell. Tests give `run` and the /sys folder: no disk is touched.
 """
@@ -398,6 +400,7 @@ def add(array, target, member, ctx):
             'advice': (said.strip().splitlines() or [''])[-1][:300] or None,
         }
     ctx.journal('rebuild', committed=True, undo={'array': array['id'], 'member': member})
+    ctx.let_go()
     return finish_btrfs(array, member, ctx)
 
 
@@ -583,6 +586,7 @@ def finish(journal, ctx):
             'message': 'The pool is not open, so the copy onto the new drive cannot be finished now. Press "Try again" on the Drives page; if the pool still does not open, see RECOVERY.md, "A drive of a Btrfs pool failed".',
             'advice': None,
         }
+    ctx.let_go()
     return finish_btrfs(array, undo.get('member'), ctx)
 
 
@@ -614,8 +618,12 @@ class Context:
         dev='/dev',
         sleep=time.sleep,
         away=None,
+        let_go=None,
     ):
         self.run = run
+        # `let_go()`: called once a Btrfs rebuild is committed, before its hours of waiting;
+        # storage_jobs lets go of the operation lock then (let_go_of_operation).
+        self.let_go = let_go or (lambda: None)
         # `away(folder)`: None when the drive mounted at `folder` is there and the one
         # the settings name, else what is wrong ("missing", "other"); storage_jobs gives
         # neko_common.drive_away. Without one, nothing is checked.
