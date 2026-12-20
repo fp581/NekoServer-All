@@ -28,6 +28,7 @@ class Kind:
     restore_format: str
     roots: tuple = ()  # allowed first path parts; empty = sourceN
     links: bool = False  # symlinks are stored as inert text files
+    aside: str = ''  # the folder beside the snapshots where one may be set aside as hard links
     report: dict = field(default_factory=dict)
     restored_message: str = ''
     failed_message: str = ''
@@ -45,6 +46,8 @@ APPS = Kind(
     format='neko-media-snapshot-v1',
     restore_format='neko-media-restore-v1',
     roots=('appdata', 'compose', 'installer'),
+    # The weekly USB copy reads the newest nightly app backup from here (usb_app_settings.rs).
+    aside='.usb-copy',
     report={'containers_started': False, 'application_startup_verified': False},
     restored_message='Files restored into a new folder. Your apps were not changed or restarted.',
     failed_message='Snapshot verification or restoration failed. Live app data was not changed.',
@@ -104,6 +107,20 @@ def check_metadata(row):
     # since nightly app snapshots can hold them and refusing would make it unrestorable.
 
 
+def only_set_aside(kind, snapshot, rel, metadata):
+    """The number of names a snapshot file may have: 1, its own. A file with another name
+    could be changed through that name after it was checked, so it is refused; the one
+    other name allowed is the same file set aside for the weekly USB copy (`kind.aside`
+    beside the snapshot, the same path in it), which the server made and only reads."""
+    if not kind.aside:
+        return 1
+    try:
+        aside = safe_path(snapshot.parent / kind.aside / 'payload' / rel).lstat()
+    except (OSError, RuntimeError):
+        return 1
+    return 2 if (aside.st_dev, aside.st_ino) == (metadata.st_dev, metadata.st_ino) else 1
+
+
 def check_row(kind, snapshot, row, inventory):
     if not isinstance(row, dict):
         raise RuntimeError('Invalid inventory entry')
@@ -118,7 +135,7 @@ def check_row(kind, snapshot, row, inventory):
             raise RuntimeError('Snapshot directory missing')
     elif (
         not path.is_file()
-        or metadata.st_nlink != 1
+        or metadata.st_nlink != only_set_aside(kind, snapshot, rel, metadata)
         or metadata.st_size != row['size']
         or sha256_file(path) != row.get('sha256')
     ):

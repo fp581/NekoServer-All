@@ -49,6 +49,9 @@ Fixes for what an outside review of rc.12 found, and one found in the soak test.
 - **The hourly favourite shows job no longer fails while a backup or the monthly check has Jellyfin stopped.** It now skips quietly then, as the streaming sync does, and looks again the next hour; when Jellyfin is truly not answering, it still fails.
 - Docker no longer warns at every start of an app that a security option is written the old way: NekoServer now writes `no-new-privileges=true` (apps set up by earlier releases are still accepted as they are).
 
+### Found by review rounds of rc.12
+- **The newest nightly app backup no longer reads as damaged while the weekly USB copy is reading it.** The recovery menu's "App settings, from a nightly backup" and `app-recovery.py verify` refused it with "Snapshot file checksum or size mismatch" for as long as the USB copy held it set aside; the backup was sound all along.
+
 ## v2.0.0-rc.12
 
 The last round of bug hunting by reading the code (round 18), what running the release on real test machines found, and a security review of the whole project (round 19). The monthly check now passes on servers with Prowlarr and qBittorrent, and it is run for real on every change. Two things change how updates behave: the parts beside the apps (the Tailscale machines of Family Nest and the family library, the backup service, the assistant's engine and the download VPN) now follow their makers' releases, checked and undone like an app's update, and a new major version of any app waits until you choose it. Immich stays on version 3 for now. No other new features.

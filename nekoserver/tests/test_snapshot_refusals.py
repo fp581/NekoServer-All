@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -148,6 +149,32 @@ class VerifyTests(unittest.TestCase):
         make(self.snap, sr.APPS, {'appdata/a': b'1'})
         os.link(self.snap / 'payload/appdata/a', self.snap / 'second-name')
         self.assertEqual(self.refused(), 'Snapshot file checksum or size mismatch')
+
+    def test_the_weekly_usb_copys_set_aside_is_no_second_name(self):
+        """While the weekly USB copy seals the newest nightly app backup, it holds that
+        snapshot set aside in `.usb-copy` beside it, as hard links (usb_app_settings.rs,
+        set_aside, `cp --archive --link`): the backup is sound and must verify."""
+        make(self.snap, sr.APPS, {'appdata/jellyfin/jellyfin.db': b'jellyfin database bytes'})
+        aside = self.snap.parent / '.usb-copy'
+        db = 'payload/appdata/jellyfin/jellyfin.db'
+        subprocess.run(['cp', '--archive', '--link', '--', str(self.snap), str(aside)], check=True)
+        self.assertEqual(sr.verify(sr.APPS, self.snap)['format'], sr.APPS.format)
+        # A third name beside the set-aside one is still refused.
+        os.link(self.snap / db, self.snap.parent / 'third-name')
+        self.assertEqual(self.refused(), 'Snapshot file checksum or size mismatch')
+        # So is a second name when the set-aside file there is another file.
+        (aside / db).unlink()
+        (aside / db).write_bytes(b'jellyfin database bytes')
+        self.assertEqual(self.refused(), 'Snapshot file checksum or size mismatch')
+
+    def test_a_host_snapshot_is_never_set_aside(self):
+        """Only the nightly app backups are set aside for the USB copy: a second name of a
+        host snapshot's file under `.usb-copy` is a second name like any other."""
+        make(self.snap, sr.HOST, {'source0/smbpasswd': b'samba'})
+        subprocess.run(
+            ['cp', '--archive', '--link', '--', str(self.snap), str(self.snap.parent / '.usb-copy')], check=True
+        )
+        self.assertEqual(self.refused(sr.HOST), 'Snapshot file checksum or size mismatch')
 
     def test_a_file_on_the_drive_not_in_the_list_is_refused(self):
         make(self.snap, sr.APPS, {'appdata/a': b'1'})
