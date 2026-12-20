@@ -27,6 +27,14 @@
     "notifications": "/etc/nekoserver-notifications/config.json",
     "heartbeat": "/etc/nekoserver-heartbeat/config.json"
   },
+  "secrets": {
+    "_about": "Where NekoServer keeps the secrets it saves on the app SSD (THREAT-MODEL.md, \"Where passwords and keys live\"): the folders in `folders`, root's only. Ask Neko reads everything in them to take each secret out of what the model sees (assist.rs known_secrets), so a secret kept there later is taken out without being named anywhere else; a test (assist.rs secrets_are_kept_where_neko_reads) fails when shared.json puts one somewhere else. In `accounts`, setup's store of the logins (account_store.py), that is each app's username and password and every value under \"others\", the server's own secrets chosen with them (the dashboard PIN, the shared folders' password). In any other JSON file, the text values whose name says secret; in a file of one line (a key, the download VPN's login), the line; in any other file, each line name=value whose name says secret (a WireGuard file's keys). Family Nest's private folder is `folder` under \"nest\", then private. The alert addresses' files are under \"private_settings\".",
+    "folders": [
+      "secrets",
+      "nest/private"
+    ],
+    "accounts": "secrets/accounts/credentials.json"
+  },
   "nas_watch": {
     "state": "/run/nekoserver-nas-watch.json",
     "lock": "/run/nekoserver-nas-watch.lock",

@@ -295,9 +295,11 @@ static SECRET_NAME: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new
     regex::Regex::new(r"(?i)(pass|secret|key|token|salt|api)").unwrap()
 });
 
-/// NekoServer's own secrets, to take out of anything the model sees: every saved app
-/// password and login, every secret value in an app's private Compose .env, and the
-/// addresses with a key in them (the phone alerts' topic and token, the outage monitor).
+/// NekoServer's own secrets, to take out of anything the model sees: everything kept in
+/// its secrets folders (the app logins, the dashboard PIN, the shared folders' password,
+/// the download VPN's login, the keys it keeps, a Family Nest's pairing), every secret
+/// value in an app's private Compose .env, and the addresses with a key in them (the
+/// phone alerts' topic and token, the outage monitor).
 pub fn known_secrets(cfg: &Value, data: &Path) -> Vec<String> {
     let private = ["notifications", "heartbeat"].map(|k| common::shared("private_settings", k));
     known_secrets_with(cfg, data, &private.map(Path::new))
@@ -305,7 +307,15 @@ pub fn known_secrets(cfg: &Value, data: &Path) -> Vec<String> {
 
 fn known_secrets_with(cfg: &Value, data: &Path, private: &[&Path]) -> Vec<String> {
     let mut found = vec![];
-    let logins = common::json(&data.join("secrets/accounts/credentials.json"), 128_000);
+    // Every file in the folders where secrets are kept, not a list of the secrets: one
+    // kept there later is taken out too, without anyone having to name it here.
+    for folder in common::shared_list(&["secrets", "folders"]) {
+        saved_secrets(&data.join(folder), SECRETS_DEPTH, &mut found);
+    }
+    // The logins' store names its secrets by what they are for, not by a name that says
+    // secret: each app's login, and every one of the server's own secrets beside them
+    // (the dashboard PIN, the shared folders' password, and any added there later).
+    let logins = common::json(&data.join(common::shared("secrets", "accounts")), 128_000);
     for entry in logins["apps"].as_object().into_iter().flatten() {
         for key in ["password", "username"] {
             if let Some(v) = entry.1[key].as_str() {
@@ -313,22 +323,15 @@ fn known_secrets_with(cfg: &Value, data: &Path, private: &[&Path]) -> Vec<String
             }
         }
     }
+    let others = logins["others"].as_object().into_iter().flatten();
+    found.extend(others.filter_map(|(_, v)| v.as_str()).map(str::to_string));
     for env in std::fs::read_dir(data.join("compose"))
         .into_iter()
         .flatten()
         .flatten()
     {
         let text = std::fs::read_to_string(env.path().join(".env")).unwrap_or_default();
-        for line in text.lines() {
-            // Only the values whose name says secret: the rest (DB_USERNAME=postgres, the
-            // folders, the timezone, the image version) are what a log line names and a
-            // person needs to read.
-            if let Some((key, value)) = line.split_once('=') {
-                if SECRET_NAME.is_match(key) {
-                    found.push(value.trim().trim_matches('"').to_string());
-                }
-            }
-        }
+        found.extend(secret_lines(&text));
     }
     for (section, key) in [
         ("notifications", "endpoint"),
@@ -352,6 +355,67 @@ fn known_secrets_with(cfg: &Value, data: &Path, private: &[&Path]) -> Vec<String
     }
     found.retain(|v| v.chars().count() >= 6);
     found
+}
+
+/// How many folders down the secrets folders are read (the logins' store is one down),
+/// and the largest file read there: a secret is short, a bigger file is something else.
+const SECRETS_DEPTH: usize = 3;
+const SECRET_FILE_BYTES: usize = 64_000;
+
+/// The secrets in the files of `folder` and of the folders in it, `depth` levels down: in
+/// a JSON file the text values whose name says secret, in a file of one line the line (a
+/// key, the VPN's login), in any other file each line name=value whose name says secret
+/// (a WireGuard file's keys). Links are not followed.
+fn saved_secrets(folder: &Path, depth: usize, found: &mut Vec<String>) {
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let (path, Ok(kind)) = (entry.path(), entry.file_type()) else {
+            continue;
+        };
+        if kind.is_dir() && depth > 0 {
+            saved_secrets(&path, depth - 1, found);
+        }
+        if !kind.is_file() {
+            continue;
+        }
+        let Ok(bytes) = common::bytes(&path, SECRET_FILE_BYTES) else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+        match serde_json::from_str::<Value>(&text) {
+            // Only an object or a list: a key of digits alone reads as a JSON number.
+            Ok(value) if value.is_object() || value.is_array() => named_secrets(&value, found),
+            _ if lines.len() == 1 => found.push(lines[0].trim().to_string()),
+            _ => found.extend(secret_lines(&text)),
+        }
+    }
+}
+
+/// The text values in `value`, at any depth, whose name says secret.
+fn named_secrets(value: &Value, found: &mut Vec<String>) {
+    match value {
+        Value::Object(fields) => {
+            for (name, v) in fields {
+                match v.as_str() {
+                    Some(text) if SECRET_NAME.is_match(name) => found.push(text.to_string()),
+                    _ => named_secrets(v, found),
+                }
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|v| named_secrets(v, found)),
+        _ => {}
+    }
+}
+
+/// The values of the lines name=value in `text` whose name says secret. Only those: the
+/// rest (DB_USERNAME=postgres, the folders, the timezone, the image version, a WireGuard
+/// file's address) are what a log line names and a person needs to read.
+fn secret_lines(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| line.split_once('='))
+        .filter(|(name, _)| SECRET_NAME.is_match(name))
+        .map(|(_, value)| value.trim().trim_matches('"').to_string())
+        .collect()
 }
 
 /* ---------- what the model is given ---------- */
@@ -1972,6 +2036,138 @@ pub(crate) mod tests {
             "{said}"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Every secret NekoServer saves as text is taken out by its value wherever it shows
+    /// up (a question, a log line), also where no rule would know it for one: the app
+    /// logins, the server's own secrets kept beside them (the dashboard PIN, the shared
+    /// folders' password, and one added there later), the download VPN's login and file,
+    /// the keys NekoServer keeps for Jellyfin and TMDB, a file put in the secrets folder
+    /// later, and a Family Nest's pairing. Each file is where the code that keeps it puts
+    /// it (shared.json). The values have no shape a rule would catch on its own.
+    #[test]
+    fn every_saved_secret_is_taken_out_by_its_value() {
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-assist-saved-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let write = |place: &str, text: &str| {
+            let path = root.join(place);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let in_folder = |section: &str, key: &str| {
+            format!(
+                "{}/{}",
+                common::shared(section, "folder"),
+                common::shared(section, key)
+            )
+        };
+        let pass = ["pass", "word"].concat();
+        let mut login =
+            json!({"username": "neko_ab12cd", "state": "verified", "allow_create": true});
+        login[&pass] = json!("Pw-from-the-store");
+        write(
+            "secrets/accounts/credentials.json",
+            &json!({"format": 1, "mode": "per-app", "apps": {"jellyfin": login},
+                "others": {"dashboard_pin": "48151623", "shared_folders": "LemonTreeHarbour",
+                           "added_later": "QuietMeadowLane"}})
+            .to_string(),
+        );
+        write(&in_folder("download_vpn", "user"), "vpnuser-kestrel\n");
+        write(&in_folder("download_vpn", "password"), "OrchidValley-pw\n");
+        write(
+            &in_folder("download_vpn", "wireguard"),
+            "[Interface]\nPrivateKey = WgPrivateKeyWithoutDigits+abc=\nAddress = 10.2.0.2/32\n",
+        );
+        write(
+            "secrets/jellyfin-readiness.key",
+            "abcdefabcdefabcdefabcdefabcdef12\n",
+        );
+        write(
+            &in_folder("streaming_key", "file"),
+            "fedcbafedcbafedcbafedcbafedcba34\n",
+        );
+        write("secrets/added-later/token", "SilverBirchRoad\n");
+        let mut pairing = json!({"address": "100.64.0.7", "host_name": "grandma", "port": 8765,
+            "user": "slot-ab12", "key": "NestRepositoryKey-xyz", "quota_gb": 100, "from": "Grandma's house"});
+        pairing[&pass] = json!("NestSlotPassword-xyz");
+        write(
+            &format!("{}/private/client.json", common::shared("nest", "folder")),
+            &pairing.to_string(),
+        );
+        let known = known_secrets_with(&json!({}), &root, &[]);
+        let missed: Vec<&str> = [
+            ("an app's password", "Pw-from-the-store"),
+            ("an app's login", "neko_ab12cd"),
+            ("the dashboard PIN", "48151623"),
+            ("the shared folders' password", "LemonTreeHarbour"),
+            ("a server secret added later", "QuietMeadowLane"),
+            ("the download VPN's user", "vpnuser-kestrel"),
+            ("the download VPN's password", "OrchidValley-pw"),
+            ("the WireGuard file's key", "WgPrivateKeyWithoutDigits+abc="),
+            (
+                "Jellyfin's key for NekoServer",
+                "abcdefabcdefabcdefabcdefabcdef12",
+            ),
+            ("the TMDB key", "fedcbafedcbafedcbafedcbafedcba34"),
+            ("a secret file added later", "SilverBirchRoad"),
+            ("a Family Nest's password", "NestSlotPassword-xyz"),
+            ("a Family Nest's repository key", "NestRepositoryKey-xyz"),
+        ]
+        .into_iter()
+        .filter(|(_, value)| redact(&format!("it said {value} here"), &known).contains(value))
+        .map(|(what, _)| what)
+        .collect();
+        assert!(missed.is_empty(), "reached the model: {missed:?}");
+        assert!(known.iter().all(|k| !k.contains("10.2.0.2")), "{known:?}");
+        // What is beside them and is no secret stays readable.
+        let line = "verified per-app slot for Grandma's house at 100.64.0.7, Address = 10.2.0.2/32";
+        assert_eq!(redact(line, &known), line);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Ask Neko takes out what is in the secrets folders (known_secrets reads them whole),
+    /// so every place shared.json keeps a secret on the app SSD must lie in one of them:
+    /// the logins' store, the download VPN's folder, the TMDB key's (now and before) and
+    /// Family Nest's private folder, and any other place it names in a folder called
+    /// secrets or private. A secret kept somewhere else would reach the model: it fails here.
+    #[test]
+    fn secrets_are_kept_where_neko_reads() {
+        fn texts(v: &Value, out: &mut Vec<String>) {
+            match v {
+                Value::String(s) => out.push(s.clone()),
+                Value::Object(m) => m.values().for_each(|v| texts(v, out)),
+                Value::Array(a) => a.iter().for_each(|v| texts(v, out)),
+                _ => {}
+            }
+        }
+        let mut places: Vec<String> = [
+            common::shared("secrets", "accounts"),
+            common::shared("download_vpn", "folder"),
+            common::shared("streaming_key", "folder"),
+            common::shared("streaming_key", "old"),
+        ]
+        .map(str::to_string)
+        .into();
+        places.push(format!("{}/private", common::shared("nest", "folder")));
+        let mut all = vec![];
+        texts(&common::SHARED, &mut all);
+        places.extend(all.into_iter().filter(|t| {
+            !t.starts_with('/')
+                && !t.contains(' ')
+                && t.split('/')
+                    .any(|part| part == "secrets" || part == "private")
+        }));
+        let folders = common::shared_list(&["secrets", "folders"]);
+        for place in &places {
+            assert!(
+                folders
+                    .iter()
+                    .any(|f| place == f || place.starts_with(&format!("{f}/"))),
+                "{place} keeps a secret where Ask Neko does not read: add its folder to \"folders\" under \"secrets\" in shared.json"
+            );
+        }
+        assert!(places.len() > 5, "{places:?}");
     }
 
     #[test]

@@ -4,7 +4,7 @@ import contextlib
 import getpass
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import secrets
 import stat
@@ -15,6 +15,7 @@ import questions
 from neko_common import (
     nextcloud_enabled,
     APPS as CATALOG,
+    SHARED,
     atomic_json,
     atomic_write,
     ensure_directory,
@@ -37,11 +38,15 @@ APPS = {
         ),
     )
 }
-CREDENTIALS = 'credentials.json'  # the private store of every login, in the accounts folder on the SSD
+# The private store of every login, on the SSD. Its place is shared.json's, so that Ask Neko
+# (assist.rs known_secrets) reads the same file to keep each login out of what its model sees.
+STORE = PurePosixPath(SHARED['secrets']['accounts'])
+CREDENTIALS = STORE.name
 EMAIL_LOGINS = {'immich', 'seerr'}
 STATES = {'planned', 'started', 'verified', 'needs_setup'}
 # Secrets of the server itself, chosen on the accounts page with the app logins:
-# made for you, or typed, and shown again with "Show login". {key: what it is}.
+# made for you, or typed, and shown again with "Show login". {key: what it is}. Ask Neko
+# keeps every value under "others" out of what its model sees, a new one too.
 # smbpasswd -s reads each line into 255 bytes: a longer password is cut, the two halves
 # differ, and it says only "Mismatch - password unchanged" (tried with Samba 4.19).
 SAMBA_LONGEST = 254
@@ -76,7 +81,7 @@ OUTSIDE = 'Account storage must lie on the app SSD'
 
 
 def folder(config):
-    return safe_path(Path(config['data_mount']) / 'secrets' / 'accounts')
+    return safe_path(Path(config['data_mount']) / STORE.parent)
 
 
 def check_parent(root):
