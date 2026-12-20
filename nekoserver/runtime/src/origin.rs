@@ -90,7 +90,7 @@ pub(crate) fn apps(data: &Path) -> Result<Origin> {
     let _ = fs::remove_file(&temp);
     if placed.is_err() {
         return apps_written(data).ok_or_else(|| {
-            Error::new("the apps drive's record of which drive it is could not be written")
+            Error::new("your server could not write the note on the apps drive that says which drive it is")
         });
     }
     Ok(made)
@@ -114,7 +114,7 @@ pub(crate) fn system_at(machine_id: &Path) -> Result<Origin> {
     let id = String::from_utf8_lossy(&text).trim().to_string();
     if id.len() < 16 {
         return Err(Error::new(&format!(
-            "{} holds no machine id, so the host backup cannot tell this Linux install from another",
+            "The host backup cannot tell this Linux install apart from another one, because {} has no machine ID",
             machine_id.display()
         )));
     }
@@ -239,7 +239,7 @@ impl Held {
             .map(|name| crate::backup::tree_bytes(&folder.join(name)))
             .sum();
         Error::new(&format!(
-            "{short}. Part of the room is taken by the backups from before: {}",
+            "{short}. The backups from before take part of the room: {}",
             self.kept_words(held.len(), bytes)
         ))
     }
@@ -251,7 +251,7 @@ impl Held {
             _ => "before the apps drive was replaced",
         };
         format!(
-            "{} from {before} ({}) {} kept until you restore from them or say on the dashboard's Backups page that they may go",
+            "{} from {before} ({}) {} saved until you restore from them, or until you say on the dashboard's Backups page that they can be deleted",
             common::plural(count, "backup", "backups"),
             crate::usb_app_settings::size_said(bytes),
             if count == 1 { "is" } else { "are" },
@@ -568,7 +568,7 @@ pub(crate) mod tests {
             "{short}"
         );
         assert!(
-            short.contains("are kept until you restore from them"),
+            short.contains("are saved until you restore from them"),
             "{short}"
         );
         assert_eq!(

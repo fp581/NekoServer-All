@@ -131,7 +131,7 @@ impl Ledger {
             let read: Contents = serde_json::from_reader(reader).map_err(|e| {
                 if e.is_io() {
                     Error::new(&format!(
-                        "The checksum list {} could not be read: {e}",
+                        "Your server could not read the list of checksums {}: {e}",
                         path.display()
                     ))
                 } else {
@@ -346,7 +346,7 @@ impl Ledger {
 fn damaged(path: &Path) -> Error {
     let shown = path.display();
     Error::new(&format!(
-        "The checksum list {shown} is damaged and can't be read. Move it aside with  sudo mv {shown} {shown}.unreadable  and the next backup starts a new one"
+        "The list of checksums your backups are checked against is damaged, and your server cannot read it. Rename it, and the next backup starts a new list. The command: sudo mv {shown} {shown}.unreadable"
     ))
 }
 /// The `retired` part of a ledger: {path: {sha256, retired_at, why, ...}}. Like the
@@ -467,7 +467,7 @@ fn take_lock(path: &Path) -> Result<File> {
             }
             Err(_) => {
                 return Err(Error::new(
-                    "The checksum ledger is in use by another NekoServer job",
+                    "Another NekoServer task is using the list of checksums. Try again when it is done.",
                 ))
             }
         }
