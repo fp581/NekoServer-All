@@ -102,6 +102,7 @@ FIXES = (
         'matches': (
             r'\(UUID [^)]+\) is not connected',
             r'Drive UUID \S+ not found',
+            r'The drive with ID \S+ is not connected',
             r'Drive check failed: .* nothing is mounted there',
             r'External drive missing',
         ),

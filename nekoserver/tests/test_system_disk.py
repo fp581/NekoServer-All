@@ -164,7 +164,7 @@ class MountTests(unittest.TestCase):
 
     def test_a_drive_of_its_own_is_still_refused_as_a_folder(self):
         self.mounted('/films')
-        with self.assertRaisesRegex(RuntimeError, 'Only the folder /films of the drive is mounted'):
+        with self.assertRaisesRegex(RuntimeError, 'Only the folder /films of the drive is open'):
             storage.mount_and_check('root-0001', '/srv/nekoserver', None, 'ext4')
 
     def test_a_later_check_must_find_the_same_folder(self):
@@ -172,7 +172,7 @@ class MountTests(unittest.TestCase):
         record = role(APPS, APPS)
         self.assertEqual(storage.subvolume_of(record), APPS)
         self.assertEqual(storage.mount_and_check('root-0001', '/srv/nekoserver', APPS, 'ext4', folder=APPS), APPS)
-        with self.assertRaisesRegex(RuntimeError, 'a restart would mount a different tree'):
+        with self.assertRaisesRegex(RuntimeError, 'After a restart, a different part of the drive would open'):
             storage.mount_and_check('root-0001', '/srv/nekoserver', '/@' + APPS, 'ext4', folder=APPS)
         with self.assertRaisesRegex(RuntimeError, 'storage subvolume must be the folder findmnt shows'):
             storage.subvolume_of({**record, 'subvolume': 'apps folder'})

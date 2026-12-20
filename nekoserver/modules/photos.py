@@ -344,8 +344,8 @@ def switch_off(ctx, folder, run=subprocess.run, journal=None):
         ctx.log(IMMICH_LEFT_OUT)
     else:
         ctx.log(
-            'Immich switched off: its containers were removed. Its photos, database and settings are kept on the SSD; '
-            'set "deploy_immich": true under "photos" and run setup again to bring it back.'
+            'Immich switched off: its containers were removed. Its photos, database and settings stay on the apps drive. '
+            'To bring it back, set "deploy_immich": true under "photos" and run setup again.'
         )
 
 

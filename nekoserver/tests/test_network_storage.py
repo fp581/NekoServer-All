@@ -309,7 +309,7 @@ class ConnectionTests(unittest.TestCase):
                 nas.listed_disks(ctx, PORTAL, [IQN])
         self.assertEqual(
             str(caught.exception),
-            'LUN 1 could not be inspected (lsblk failed on /dev/sdc: exit status 32); nothing was changed. '
+            'LUN 1 could not be inspected (lsblk failed on /dev/sdc: exit status 32). Nothing was changed. '
             'Run setup again.',
         )
         self.assertFalse(any('empty' in line for line in logs))
@@ -505,7 +505,7 @@ class StepTests(unittest.TestCase):
             mock.patch.object(nas, 'wait_online_unit', return_value=None),
             mock.patch.object(nas, 'connected') as connected,
         ):
-            with self.assertRaisesRegex(RuntimeError, 'cannot wait for the network.*Nothing was mounted'):
+            with self.assertRaisesRegex(RuntimeError, 'cannot wait for the network.*Nothing was opened'):
                 nas.run(ctx)
         connected.assert_not_called()
 

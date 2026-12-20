@@ -652,7 +652,7 @@ def not_started(failed):
     reasons = ' | '.join(failed)
     if 'run setup again' not in reasons:
         reasons += '. Fix that, then run setup again'
-    return f'Some apps did not start. {reasons} (the apps that started are kept)'
+    return f'Some apps did not start. {reasons} (the apps that started keep running)'
 
 
 # The place in the apps where the person's own folders are seen (existing_media.CONTAINER).

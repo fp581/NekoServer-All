@@ -794,7 +794,7 @@ def replaceable_line(lines, mountpoint, mine, connected, notes, replaced_by, wri
     theirs = '\n'.join('    ' + lines[i].strip() for i, _ in matches)
     raise RuntimeError(
         f'/etc/fstab already has a line for {mountpoint}, which NekoServer did not write for {written_for}:\n'
-        f'{theirs}\n{why}Take that line out of /etc/fstab, unmount what is mounted there (sudo umount <folder>), '
+        f'{theirs}\n{why}Take that line out of /etc/fstab, close what is open there (sudo umount <folder>), '
         'and run  sudo bash install.sh  again.'
     )
 
@@ -1021,7 +1021,7 @@ def role_spec(config, key, mount_key):
     if not shared_folder(record, key) and fstype not in ('ext4', 'xfs', 'btrfs'):
         raise RuntimeError(f'storage.{key}.fstype must be ext4, xfs or btrfs')
     if not Path(target).is_absolute() or str(Path(target)) in ('/', '/mnt', '/srv', '/home', '/var'):
-        raise RuntimeError(f'Unsafe mount location: {target}')
+        raise RuntimeError(f'Setup never opens a drive at {target}: that folder is not safe for it')
     if Path(target).is_symlink():
         raise RuntimeError(f'Mount path must not be symlink: {target}')
     return key, uuid, fstype, target, subvolume_of(record)
@@ -1119,7 +1119,9 @@ def remember_subvolumes(config, run=subprocess.run):
 def validate_device(uuid, fstype):
     source = Path(BY_UUID + uuid)
     if not source.exists():
-        raise RuntimeError(f'Drive UUID {uuid} not found; connect the disk and use lsblk -f')
+        raise RuntimeError(
+            f'The drive with ID {uuid} is not connected. Plug it in (lsblk -f lists the drives this PC sees)'
+        )
     actual_type = call(['blkid', '-s', 'TYPE', '-o', 'value', str(source)])
     if actual_type != fstype:
         raise RuntimeError(f'Filesystem mismatch for {uuid}: actual={actual_type}, configured={fstype}')
@@ -1286,9 +1288,9 @@ def existing_line(lines, uuid, mountpoint, entry, resolve=uuid_of, connected=dri
         theirs = '\n'.join('    ' + lines[i].strip() for i, _ in matches)
         raise RuntimeError(
             f'/etc/fstab already has a line for this drive (UUID {uuid}) or for {mountpoint}, '
-            f'which NekoServer did not write:\n{theirs}\nNekoServer mounts the drive itself at '
+            f'which NekoServer did not write:\n{theirs}\nNekoServer opens the drive itself at '
             f'{mountpoint} (with options that let the PC start even when the drive is missing). '
-            f'Take that line out of /etc/fstab, unmount the drive if it is mounted there '
+            f'Take that line out of /etc/fstab, close the drive if it is open there '
             f'(sudo umount <folder>), and run  sudo bash install.sh  again.'
         )
     return index
@@ -1329,7 +1331,7 @@ def open_shared_folder(target):
         os.listdir(target)
     except OSError as exc:
         raise RuntimeError(
-            f'The shared folder for {target} could not be mounted ({exc.strerror}): check that the NAS is on '
+            f'The shared folder for {target} could not be opened ({exc.strerror}). Check that the NAS is on '
             'and still shares it with this PC, then run setup again'
         ) from None
 
@@ -1532,7 +1534,7 @@ def with_block(text, begin, end, lines):
         elif not inside:
             kept.append(line)
     if inside:
-        raise RuntimeError(f'/etc/fstab has "{begin}" without its end line; look at the file before setup changes it')
+        raise RuntimeError(f'/etc/fstab has "{begin}" without its end line. Look at the file before setup changes it')
     body = '\n'.join(kept).rstrip('\n') + '\n'
     return body + ''.join(line + '\n' for line in ([begin, *lines, end] if lines else []))
 
@@ -1760,14 +1762,14 @@ def never_over_files(binds):
     for app, _source, target, drive in binds:
         if app == 'backups' and not on_its_drive(target, drive) and has_files(target):
             raise RuntimeError(
-                f'Your backups are still in {target}, and the settings put them on {drive}. Moving them is a job of '
-                'the dashboard (Drives page), which copies them first; take "backups" out of "locations" in '
+                f'Your backups are still in {target}, and the settings put them on {drive}. Moving them is a task of '
+                'the dashboard (Drives page), which copies them first. Take "backups" out of "locations" in '
                 'my-config.json and run setup again. Nothing was changed.'
             )
         if not on_its_drive(target, drive) and has_files(target):
             raise RuntimeError(
                 f'{app} already keeps its settings on the drive of the apps ({target}), and the settings place it '
-                'on another drive. Moving an app that is set up is a job of its own, with the app stopped; take its '
+                'on another drive. Moving an app that is set up is a task of its own, with the app stopped. Take its '
                 'group out of "install" in my-config.json and run setup again. Nothing was changed.'
             )
 
@@ -2326,8 +2328,8 @@ def place_checked(target, uuid, fstype, a_folder):
             only_a_folder(target, fstype, mounted_subvolume(target))
     elif Path(target).exists() and not clear_leftovers(Path(target)):
         raise RuntimeError(
-            f'Refusing mount over nonempty directory {target}: there are files in that folder (on the system '
-            'disk), and NekoServer never removes files. Move them elsewhere, or pick another drive, and run '
+            f'Setup does not open a drive over {target}: there are files in that folder (on the system '
+            'drive), and NekoServer never removes files. Move them elsewhere, or pick another drive, and run '
             'setup again'
         )
 
@@ -2540,7 +2542,7 @@ def drives_folder_open(specs, log, top=None, like=None):
         top.mkdir()
     seen = top.lstat()
     if not stat.S_ISDIR(seen.st_mode):
-        raise RuntimeError(f'{top} must be a folder (NekoServer mounts its Extra drives in it)')
+        raise RuntimeError(f'{top} must be a folder (NekoServer opens its Extra drives in it)')
     root = os.geteuid() == 0
     if stat.S_IMODE(seen.st_mode) == wanted and (not root or (seen.st_uid, seen.st_gid) == owner):
         return
@@ -2608,9 +2610,9 @@ def only_a_folder(target, fstype, inside):
     whole drive instead. Setup stops and says so."""
     if fstype != 'btrfs' and inside:
         raise RuntimeError(
-            f'Only the folder {inside} of the drive is mounted at {target}, not the whole drive. '
-            f'Unmount it (sudo umount {target}, and take out its line in /etc/fstab if you added one), '
-            'then run  sudo bash install.sh  again: setup mounts the whole drive there itself'
+            f'Only the folder {inside} of the drive is open at {target}, not the whole drive. '
+            f'Close it (sudo umount {target}, and take out its line in /etc/fstab if you added one), '
+            'then run  sudo bash install.sh  again. Setup then opens the whole drive there itself'
         )
 
 
@@ -2663,7 +2665,7 @@ def mounted_now(target, uuid, fstype, log):
     except subprocess.TimeoutExpired:
         if findmnt('TARGET', target) is None:  # the kernel may still have finished it
             raise RuntimeError(
-                f'Mounting {target} took longer than {MOUNT_WAIT // 60} minutes; check the drive '
+                f'Opening {target} took longer than {MOUNT_WAIT // 60} minutes. Check the drive '
                 '(sudo dmesg shows what it is doing) and run setup again'
             ) from None
 
@@ -2701,8 +2703,8 @@ def mount_and_check(uuid, target, subvolume, fstype='btrfs', log=None, folder=No
         only_a_folder(target, fstype, found)
     if subvolume is not None and found != subvolume:
         raise RuntimeError(
-            f'{target} is mounted with Btrfs subvolume {found or "(default)"}, but the settings say '
-            f'{subvolume}; a restart would mount a different tree'
+            f'{target} is open with Btrfs subvolume {found or "(default)"}, but the settings say '
+            f'{subvolume}. After a restart, a different part of the drive would open there'
         )
     return found
 
@@ -2989,7 +2991,7 @@ def same_place(context, what, words, chosen, kept):
         raise RuntimeError(
             f'The settings put {words} on {DRIVE_WORDS[chosen]}, but they are on {DRIVE_WORDS[kept[0]]}: the app '
             f'would start with an empty folder. Put "locations": {{"{what}": "{kept[0]}"}} back in my-config.json '
-            '(moving them is a job of its own, with the apps stopped), then run setup again. Nothing was changed.'
+            '(moving them is a task of its own, with the apps stopped), then run setup again. Nothing was changed.'
         )
     if len(kept) > 1:
         other = DRIVE_WORDS['media' if chosen == 'ssd' else 'ssd']
