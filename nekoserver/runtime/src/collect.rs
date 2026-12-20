@@ -4378,7 +4378,7 @@ fn old_backup_alerts(out: &mut Alerts, s: &Value) {
         "backups:old-kept".into(),
         "warning",
         "Your backups from before the drive change are still stored".into(),
-        &format!("{} When you no longer need them, press \"Old backups may go\" on the Backups page. Or run this in the NekoServer folder: sudo python3 backup_origin.py --release. To restore from them first, use the recovery menu: sudo bash install.sh --recover. Its lists mark them as from before the drive change.", text(&held["words"])),
+        &format!("{} When you no longer need them, press Delete old backups on the Backups page. Or run this in the NekoServer folder: sudo python3 backup_origin.py --release. To restore from them first, use the recovery menu: sudo bash install.sh --recover. Its lists mark them as from before the drive change.", text(&held["words"])),
     );
 }
 fn vpn_alerts(out: &mut Alerts, s: &Value) {
@@ -5966,7 +5966,7 @@ mod old_backups_tests {
         let mut out = Alerts::default();
         old_backup_alerts(&mut out, &json!({"old_backups": seen}));
         assert_eq!(out.0.len(), 1);
-        assert!(text(&out.0[0]["detail"]).contains("Old backups may go"));
+        assert!(text(&out.0[0]["detail"]).contains("Delete old backups"));
         // While the SSD is away nothing is read.
         assert_eq!(old_backups(&cfg, false)["count"], 0);
         crate::origin::release(&data, "apps", std::slice::from_ref(&old)).unwrap();
