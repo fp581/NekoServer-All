@@ -141,7 +141,15 @@ const DETAILED = new Set([
   'nestRestoreAfterPick',
   'nestTypedSave',
   'libraryMarkMany',
-  'unlockRanOut'
+  'unlockRanOut',
+  // Someone who changes their mind, a list that changes under them, answers out of order,
+  // a button pressed twice (nestRestoreFlow ... drivesFlow below).
+  'nestRestoreFlow',
+  'cardsTakeBack',
+  'lateAnswers',
+  'loadAgain',
+  'nestSlotSaves',
+  'drivesFlow'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -199,7 +207,15 @@ const ASK_PAGE = [
   // A dialog whose unlock ran out while it was open (unlockRanOut below).
   'enrolDialog',
   'renameDialog',
-  'loading'
+  'loading',
+  // The flows below (nestRestoreFlow ... drivesFlow).
+  'renderCards',
+  'lookAtNest',
+  'drivesState',
+  'DRIVES',
+  'renderDrives',
+  'mediaBrowse',
+  'load'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -456,6 +472,13 @@ function keptPage() {
       },
       focus() {
         /* nothing to move */
+      },
+      // By tag name only ('input'), which is all the page asks of it.
+      querySelectorAll(tag) {
+        const found = [];
+        const walk = n => n.children.forEach(child => (child.tag === tag && found.push(child), walk(child)));
+        walk(node);
+        return found;
       }
     };
     return node;
@@ -488,6 +511,8 @@ function find(node, wanted) {
   return null;
 }
 const buttonNamed = (node, label) => find(node, n => n.tag === 'button' && n.textContent === label);
+/* A press as a browser makes it: a button that is off does nothing. */
+const press = (node, ...given) => (node.disabled === true ? undefined : node.clicked(...given));
 /* The server: `answer(op or path, body)` gives each reply; every request is noted. */
 function server(answer) {
   const sent = [];
@@ -821,7 +846,7 @@ SPECIAL.nestPair = async ({ c, invite }) => {
   const sent = server(() => ({ ok: true }));
   const card = app.nestPairCard(c);
   find(card, n => n.tag === 'textarea').value = invite;
-  await find(card, n => n.tag === 'button').clicked();
+  await press(find(card, n => n.tag === 'button'));
   await settle();
   return { words: shown(card), sent: sent.filter(([path]) => path !== '/api/control/nest-state') };
 };
@@ -1039,7 +1064,7 @@ SPECIAL.unlockRanOut = async which => {
   const byId = keptPage();
   // The page's look at the control service after a change is left out: it would draw
   // the whole page, which this stand-in does not have.
-  app.loading.control = true;
+  app.loading.control = new Promise(() => {}); // a reading on its way that never answers
   let refused = false;
   const sent = server(path => {
     if (path === '/api/control/unlock') return { ok: true, token: 't' };
@@ -1065,7 +1090,7 @@ SPECIAL.unlockRanOut = async which => {
     await submit(unlock);
     await settle();
   }
-  app.loading.control = false;
+  delete app.loading.control;
   return { asked, sent: sent.map(([path]) => path) };
 };
 
@@ -1081,6 +1106,277 @@ SPECIAL.updateCard = u => {
   keptPage();
   return shown(app.updateCard(u));
 };
+
+/* ---- someone who changes their mind, a list that changes under them ---- */
+/* An answer of the server that comes only when `release` is called (answers out of order). */
+function heldFetch() {
+  const held = [];
+  globalThis.fetch = (path, options = {}) =>
+    new Promise(resolve => {
+      held.push({
+        path,
+        body: options.body ? JSON.parse(options.body) : null,
+        answer: reply =>
+          resolve({
+            ok: true,
+            status: 200,
+            headers: { get: () => null },
+            json: async () => reply,
+            text: async () => JSON.stringify(reply)
+          })
+      });
+    });
+  return held;
+}
+const inputOfValue = (node, type, value) => find(node, n => n.tag === 'input' && n.type === type && n.value === value);
+
+/* A nest's Restore card for cards[0], then `steps` one after the other:
+   ['untick', path] / ['tick', path]   a folder's tick
+   ['choose', id]                      a restore point chosen
+   ['everything'] / ['folders']        the whole restore point, or only the folders ticked
+   ['type', folder]                    the new folder typed
+   ['redraw', i]                       the card drawn again from cards[i] (the page's look every 3 s)
+   ['restore']                         Restore pressed
+   The server answers a restore with `answer`. Returns the card's words, whether Restore is
+   off, what the restores sent, and the last message. */
+SPECIAL.nestRestoreFlow = async ({ cards, steps, answer = { ok: true, message: 'Restoring.' } }) => {
+  const byId = keptPage();
+  Object.assign(app.NEST, { restorePick: {}, restoreDraft: {}, said: {}, answer: null });
+  const sent = server(path => (path === '/api/control/nest-restore' ? answer : { ok: false, error: 'E47' }));
+  let card = app.nestRestoreCard(cards[0]);
+  const box = (type, value) => inputOfValue(card, type, value);
+  for (const [what, value] of steps) {
+    if (what === 'untick' || what === 'tick') {
+      const tick = box('checkbox', value);
+      tick.checked = what === 'tick';
+      tick.clicked?.(); // a tick the page reads only when Restore is pressed has no listener
+    } else if (what === 'choose') {
+      const pick = find(card, n => n.tag === 'select');
+      pick.value = value;
+      pick.clicked();
+    } else if (what === 'everything' || what === 'folders') {
+      const radio = box('radio', what);
+      if (!radio) throw new Error('The card offers no choice "' + what + '":\n' + shown(card));
+      radio.checked = true;
+      radio.clicked();
+    } else if (what === 'type') {
+      const target = find(card, n => n.tag === 'input' && n.type === 'text');
+      target.value = value;
+      target.clicked?.();
+    } else if (what === 'redraw') {
+      card = app.nestRestoreCard(cards[value]);
+    } else if (what === 'restore') {
+      await press(buttonNamed(card, 'Restore'));
+      await settle();
+      card = app.nestRestoreCard(cards[cards.length - 1]); // drawn again after the answer
+    }
+  }
+  const restore = buttonNamed(card, 'Restore');
+  return {
+    words: shown(card),
+    off: restore ? restore.disabled === true : null,
+    sent: sent.filter(([path]) => path === '/api/control/nest-restore').map(([, body]) => body),
+    said: byId('toast').textContent
+  };
+};
+
+/* The Backup cards page with `drives` plugged in (cards-list's rows): "Use these cards again"
+   pressed and confirmed (`twice`: confirmed twice while the first answer is held). The server
+   answers the request with `answer`, and the look after it with `after` (else `drives`). */
+SPECIAL.cardsTakeBack = async ({ drives, answer, twice = false, after = null }) => {
+  const byId = keptPage();
+  app.state.route = 'cards';
+  app.state.status = { cards: { enabled: true, set: { cards: [] } } };
+  app.state.cardsLook = { ok: true, drives, next_number: 1, task: null };
+  let release = () => undefined;
+  const held = new Promise(resolve => {
+    release = resolve;
+  });
+  const sent = server(path => {
+    if (path === '/api/control/cards-take-back') return twice ? held.then(() => answer) : answer;
+    return { ok: true, drives: after ?? drives, next_number: 1, task: null };
+  });
+  app.renderCards();
+  const before = shown(byId('cards-drives'));
+  const open = buttonNamed(byId('cards-drives'), 'Use these cards again');
+  if (!open) return { before, offered: false, sent: [] };
+  press(open);
+  const title = byId('dialog-title').textContent,
+    dialog = shown(byId('dialog-content'));
+  const go = buttonNamed(byId('dialog-content'), 'Use these cards');
+  const pressed = [press(go)];
+  if (twice) {
+    pressed.push(press(go));
+    release();
+  }
+  await Promise.all(pressed);
+  await settle();
+  return {
+    before,
+    offered: true,
+    title,
+    dialog,
+    sent: sent.filter(([path]) => path === '/api/control/cards-take-back').map(([, body]) => body),
+    said: byId('toast').textContent,
+    after: shown(byId('cards-drives'))
+  };
+};
+
+/* Two looks of one page asked one after the other, the second answered first: what the page
+   then keeps (1: the older answer, 2: the newer). which: 'nest', 'drives', 'media' or
+   'browse' (the media folder picker opened in /mnt/1, then in /mnt/2). */
+SPECIAL.lateAnswers = async which => {
+  keptPage();
+  app.state.route = 'home';
+  app.state.status = { nest: { enabled: true } };
+  Object.assign(app.NEST, { libraryAsked: true, asked: true, timer: 0 });
+  Object.assign(app.DRIVES, { lookTried: true, looking: 0, lookedFor: '' });
+  app.MEDIA.box = Object.assign(document.createElement('div'), { isConnected: true });
+  const held = heldFetch();
+  const runs = {
+    nest: [() => app.lookAtNest(true), n => ({ ok: true, client: null, host: null, n }), () => app.NEST.answer?.n],
+    drives: [
+      () => app.drivesState(),
+      n => ({ ok: true, looked_at: 1, look: { n }, storage_job: {} }),
+      () => app.DRIVES.answer?.look?.n
+    ],
+    media: [
+      () => app.mediaState(),
+      n => ({ ok: true, working: false, result: { state: 'done', n, kinds: [] } }),
+      () => app.MEDIA.answer?.result?.n
+    ],
+    browse: [
+      n => app.mediaBrowse('/mnt/' + n),
+      n => ({ ok: true, path: '/mnt/' + n, folders: [] }),
+      () => app.MEDIA.browse?.path
+    ]
+  };
+  const [ask, reply, kept] = runs[which];
+  const asked = [ask(1), ask(2)];
+  const [older, newer] = held.slice(0, 2);
+  newer.answer(reply(2));
+  await settle();
+  older.answer(reply(1));
+  await settle();
+  await Promise.all(asked);
+  return kept();
+};
+
+/* A reading of the control service asked for while one is on its way (after a change, or an
+   unlock): how many were sent before and after the first one answered. */
+SPECIAL.loadAgain = async () => {
+  globalThis.document = stub(); // the page is drawn into nothing here
+  app.state.status = null;
+  app.state.route = 'help';
+  const held = heldFetch();
+  const asked = [app.load('control'), app.load('control')];
+  await ticks(5);
+  const before = held.length;
+  held[0].answer({ access: {} });
+  await settle();
+  const after = held.length;
+  held.slice(1).forEach(h => h.answer({ access: {} }));
+  await settle();
+  await Promise.all(asked);
+  return [before, after];
+};
+
+/* Save pressed on slot A, on slot B while A is on its way, then on A again with other numbers
+   and with the same ones: the slots and days each request carried, in the order sent. */
+SPECIAL.nestSlotSaves = async () => {
+  keptPage();
+  const held = heldFetch();
+  const save = (slot, daily) => app.nestAsk('nest-retention', { slot, daily, weekly: 4, monthly: 6 });
+  const asked = [save('a', 7), save('b', 7), save('a', 9), save('a', 9)];
+  await ticks(5);
+  while (held.some(h => !h.done)) {
+    for (const h of held.filter(h => !h.done)) {
+      h.done = true;
+      h.answer({ ok: false, error: 'E47', message: 'Not now.' });
+    }
+    await settle();
+  }
+  await Promise.all(asked);
+  return held.map(h => [h.body.slot, h.body.daily]);
+};
+
+/* The Drives page drawn from `status` (/api/status) and `answer` (storage-state), signed in,
+   then `steps` one after the other:
+   ['press', words]       the button with these words (in the window, when one is open)
+   ['tick', words]        the tick whose words start so
+   ['type', id, value]    a box of the window, by its id (drive-confirm, drive-pin)
+   ['submit']             the window's form sent
+   ['answer', answer]     what storage-state answers from now on (the page's look changed)
+   ['redraw']             the page drawn again
+   `reply`: what the server answers a change. Returns what was sent (not the page's own
+   looks), the page's and the window's words, each button with whether it is off, the
+   window's title and the last message. */
+SPECIAL.drivesFlow = async ({ status, answer, steps = [], reply = { ok: true, message: 'Started.' } }) => {
+  const byId = keptPage();
+  app.state.route = 'drives';
+  app.state.status = status;
+  app.state.controlError = null;
+  app.state.control = { access: { signed_in: true, pin_set: true } };
+  let looked = answer;
+  Object.assign(app.DRIVES, {
+    answer,
+    asked: Date.now(),
+    looking: 0,
+    lookTried: true,
+    lookedFor: '',
+    refused: null
+  });
+  const sent = server(path =>
+    path === '/api/control/storage-state' ? looked : path === '/api/control/storage-look' ? { ok: true } : reply
+  );
+  app.renderDrives();
+  const dialog = byId('dialog');
+  const where = () => (dialog.open ? byId('dialog-content') : byId('drives-page'));
+  for (const [what, value, more] of steps) {
+    if (what === 'press') {
+      const pressed = buttonNamed(where(), value);
+      if (!pressed) throw new Error('No button ' + value + ' in:\n' + shown(where()));
+      await press(pressed);
+    } else if (what === 'tick') {
+      const label = find(where(), n => n.tag === 'label' && text(n.textContent).startsWith(value));
+      const tick = label.children[0];
+      tick.checked = true;
+      tick.clicked();
+    } else if (what === 'type') {
+      const box = find(where(), n => n.id === value);
+      box.value = more;
+      box.clicked();
+    } else if (what === 'submit') {
+      const form = find(where(), n => n.tag === 'form');
+      const go = find(form, n => n.tag === 'button' && n.type === 'submit');
+      if (go?.disabled !== true) await form.clicked({ preventDefault() {} }); // Enter on a form whose button is off sends nothing
+    } else if (what === 'answer') {
+      looked = value;
+    } else if (what === 'redraw') {
+      app.renderDrives();
+    }
+    await settle();
+  }
+  const buttons = node => {
+    const found = [];
+    const walk = n => {
+      if (n.tag === 'button') found.push([n.textContent, n.disabled === true]);
+      n.children.forEach(walk);
+    };
+    walk(node);
+    return found;
+  };
+  return {
+    sent: sent.filter(([path]) => !['/api/control/storage-state', '/api/control/storage-look'].includes(path)),
+    page: shown(byId('drives-page')),
+    window: dialog.open ? shown(byId('dialog-content')) : null,
+    title: dialog.open ? byId('dialog-title').textContent : null,
+    buttons: buttons(byId('drives-page')),
+    windowButtons: dialog.open ? buttons(byId('dialog-content')) : [],
+    said: byId('toast').textContent
+  };
+};
+const text = v => (typeof v === 'string' ? v : '');
 
 /* One call after the other: the ones above each bring their own page and server. */
 function called([name, argument]) {

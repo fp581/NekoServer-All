@@ -409,3 +409,158 @@ class EachNestTests(unittest.TestCase):
 
         [shown] = page(('nestRestorePick', {'first': nest('', 'a1', 'a2'), 'second': nest('n2', 'b1'), 'choose': 'a2'}))
         self.assertEqual(shown, ['a2', 'b1'])
+
+
+def restore_nest(*point_ids, restore=None, id_=''):
+    """A nest as nest-state gives it, with these restore points listed (each holds two folders)."""
+    points = [
+        {'id': p, 'time': f'2026-12-1{i}T08:00:00Z', 'paths': ['/srv/Photos', '/srv/Documents']}
+        for i, p in enumerate(point_ids)
+    ]
+    return {'id': id_, 'restore': restore or {}, 'snapshots': {'snapshots': points}}
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class RestoreChoiceTests(unittest.TestCase):
+    """The Restore card keeps what the person chose while the page is drawn again (every 3
+    seconds during an upload), never turns "all ticked" into the whole restore point, and
+    never swaps a restore point that went for another one (the audit's C1 and C2)."""
+
+    def flow(self, cards, steps, **more):
+        [answer] = page(('nestRestoreFlow', {'cards': cards, 'steps': steps, **more}))
+        return answer
+
+    def test_a_folder_unticked_stays_unticked_after_the_page_is_drawn_again(self):
+        nest = restore_nest('a1', 'a2')
+        answer = self.flow([nest, nest], [['untick', '/srv/Documents'], ['redraw', 1], ['restore']])
+        self.assertEqual([body['paths'] for body in answer['sent']], [['/srv/Photos']])
+        self.assertNotIn('everything', answer['sent'][0])
+
+    def test_every_folder_ticked_names_them_and_is_never_the_whole_restore_point(self):
+        nest = restore_nest('a1')
+        answer = self.flow([nest], [['restore']])
+        self.assertEqual(
+            answer['sent'],
+            [
+                {
+                    'snapshot': 'a1',
+                    'target': answer['sent'][0]['target'],
+                    'paths': ['/srv/Photos', '/srv/Documents'],
+                    'nest': '',
+                }
+            ],
+        )
+
+    def test_the_whole_restore_point_is_sent_only_when_chosen(self):
+        nest = restore_nest('a1')
+        answer = self.flow([nest, nest], [['everything'], ['redraw', 1], ['restore']])
+        [body] = answer['sent']
+        self.assertEqual((body['paths'], body['everything']), ([], True))
+        # Chosen, then changed back: the folders again.
+        answer = self.flow([nest], [['everything'], ['folders'], ['untick', '/srv/Photos'], ['restore']])
+        self.assertEqual([b['paths'] for b in answer['sent']], [['/srv/Documents']])
+
+    def test_the_folder_typed_stays_after_the_page_is_drawn_again(self):
+        nest = restore_nest('a1')
+        answer = self.flow([nest, nest], [['type', '/srv/Back from Gran'], ['redraw', 1], ['restore']])
+        self.assertEqual(answer['sent'][0]['target'], '/srv/Back from Gran')
+
+    def test_the_choice_of_one_point_is_not_taken_to_another(self):
+        # Change your mind: a folder unticked on a2, then a1 chosen: a1 starts with every folder.
+        nest = restore_nest('a1', 'a2')
+        answer = self.flow([nest], [['choose', 'a2'], ['untick', '/srv/Photos'], ['choose', 'a1'], ['restore']])
+        self.assertEqual(
+            [(b['snapshot'], b['paths']) for b in answer['sent']], [('a1', ['/srv/Photos', '/srv/Documents'])]
+        )
+
+    def test_a_restore_point_the_nest_removed_is_said_and_restore_waits_for_another(self):
+        before, after = restore_nest('a1', 'a2'), restore_nest('a2')
+        answer = self.flow([before, after], [['choose', 'a1'], ['redraw', 1], ['restore']])
+        self.assertEqual(answer['sent'], [])
+        self.assertTrue(answer['off'])
+        self.assertIn('is no longer at the nest', answer['words'])
+        # Another one chosen: Restore works again, with that one.
+        answer = self.flow([before, after], [['choose', 'a1'], ['redraw', 1], ['choose', 'a2'], ['restore']])
+        self.assertEqual([b['snapshot'] for b in answer['sent']], ['a2'])
+
+    def test_a_restore_point_gone_at_the_nest_is_said_in_the_nest_s_words(self):
+        gone = 'That restore point is no longer at the nest: the nest’s tidy-up removed it. Look again and choose another restore point'
+        nest = restore_nest('a1')
+        answer = self.flow([nest], [['restore']], answer={'ok': False, 'error': 'E21', 'message': gone})
+        self.assertIn(gone, answer['said'])
+        self.assertIn(gone, answer['words'])
+
+    def test_nothing_ticked_sends_nothing(self):
+        nest = restore_nest('a1')
+        answer = self.flow([nest], [['untick', '/srv/Photos'], ['untick', '/srv/Documents'], ['restore']])
+        self.assertEqual(answer['sent'], [])
+        self.assertIn('Tick at least one folder', answer['said'])
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class NestWhileRestoringTests(unittest.TestCase):
+    def test_stop_backing_up_and_pairing_again_wait_for_a_restore_from_that_nest(self):
+        running = {'state': 'running', 'message': 'Restoring 40%'}
+        pair, idle = page(
+            (
+                'nestPair',
+                {'c': {'paired': True, 'id': '', 'nest': {'from': 'Gran'}, 'restore': running}, 'invite': 'NEST1-x'},
+            ),
+            ('nestPair', {'c': {'paired': True, 'id': '', 'nest': {'from': 'Gran'}}, 'invite': 'NEST1-x'}),
+        )
+        self.assertEqual(pair['sent'], [])
+        self.assertIn('A restore from this nest is running', pair['words'])
+        self.assertEqual(len(idle['sent']), 1)
+        app = (Path(__file__).resolve().parents[1] / 'dashboard' / 'app.js').read_text()
+        forget = app[app.index('function nestForgetCard(') :]
+        self.assertIn("object(m.restore).state === 'running'", forget[: forget.index('\n}\n')])
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class DryRunTests(unittest.TestCase):
+    """ "The next tidy-up removes exactly these" only for the keep numbers saved now and a dry
+    run less than 6 hours old (host.rs current_preview acts on it only then)."""
+
+    def card(self, retention, preview):
+        host = {'late_after': 3 * 86400}
+        slot = {
+            'id': 's1',
+            'name': 'Amy',
+            'usage': {'used': 1e9, 'total': 2e9},
+            'retention': retention,
+            'preview': preview,
+        }
+        return page(('nestSlot', {'host': host, 'slot': slot}))[0]
+
+    def preview(self, policy, age):
+        removed = [{'time': '2026-11-01T02:00:00Z', 'short_id': 'old1'}]
+        return {'at': time.time() - age, 'policy': policy, 'keep': [], 'remove': removed, 'future': []}
+
+    def test_a_dry_run_for_the_numbers_saved_now_says_exactly_these(self):
+        shown = self.card(
+            {'daily': 7, 'weekly': 4, 'monthly': 6}, self.preview({'daily': 7, 'weekly': 4, 'monthly': 6}, 60)
+        )
+        self.assertIn('removes exactly these', shown)
+        # The server's own defaults for a slot with no numbers saved (host.rs DEFAULT_RETENTION).
+        shown = self.card(None, self.preview({'daily': 7, 'weekly': 4, 'monthly': 6}, 60))
+        self.assertIn('removes exactly these', shown)
+
+    def test_a_dry_run_for_other_numbers_or_hours_old_is_said_to_be_out_of_date(self):
+        for retention, age in (
+            ({'daily': 3, 'weekly': 4, 'monthly': 6}, 60),
+            ({'daily': 7, 'weekly': 4, 'monthly': 6}, 7 * 3600),
+        ):
+            with self.subTest(retention=retention, age=age):
+                shown = self.card(retention, self.preview({'daily': 7, 'weekly': 4, 'monthly': 6}, age))
+                self.assertNotIn("exactly these", shown)
+                self.assertIn('out of date', shown)
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class SlotSaveTests(unittest.TestCase):
+    def test_a_save_on_one_slot_is_not_dropped_while_another_slot_saves(self):
+        [sent] = page(('nestSlotSaves', {}))
+        # Slot b goes at once; slot a's new numbers go once its first save has answered; the
+        # same numbers pressed again are one request.
+        self.assertEqual(sorted(map(tuple, sent)), [('a', 7), ('a', 9), ('b', 7)])
+        self.assertLess(sent.index(['b', 7]), sent.index(['a', 9]))

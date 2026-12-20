@@ -38,6 +38,11 @@ Fixes for what an outside review of rc.12 found, and one found in the soak test.
 - Setup's check that a shared folder on a NAS can be written to no longer removes a folder that was already there under its check folder's name; it says so and leaves it.
 - When setup removes an older release's copy from the apps drive to save room, the settings that copy kept (the oldest of them from before Linux was reinstalled) are first copied into the copy of the release in use.
 - Setup's Nextcloud restore clears what an earlier, cut-off try left only when that holds nothing it had set aside; otherwise it says where those files are and changes nothing.
+- **The Family Nest Restore card keeps the folders you unticked, and the folder you typed, while the page refreshes.** It refreshes every few seconds during an upload, and each time it ticked every folder again, so Restore brought back the whole restore point. Restoring the whole restore point is now a choice of its own on the card, Everything in this restore point; all folders ticked is never read as it.
+- When the restore point you chose on the Restore card is removed by the nest's tidy-up, the card says so and Restore waits until you choose another one. It used to switch to the newest restore point without a word.
+- The Family Nest page says "The next tidy-up removes exactly these" only while that is true: once the keep numbers are changed, or after 6 hours, it says the list is out of date. Its button is now called Show what the next tidy-up removes.
+- Save on one Family Nest slot is no longer dropped while another slot is saving, and Save pressed again with other numbers is sent once the first has answered.
+- Stop backing up to a nest, and Pair with the new invite, are switched off on the Family Nest page while a restore from that nest runs, and the page says why.
 
 ### Found in the soak test
 - The Updates page now uses the settle days you chose for its "installs from" dates, and shows when NekoServer upgrades by itself are switched off: setup now gives the dashboard both settings.

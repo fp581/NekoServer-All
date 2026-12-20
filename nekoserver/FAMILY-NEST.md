@@ -319,9 +319,11 @@ The nest, not the family member's server, removes old restore points: the family
   the same day is removed at the next tidy-up.
 - The newest backup holding each folder is kept too, as long as the rule keeps any backup
   that old: a folder on a drive plugged in only now and then keeps its last copy.
-- **Dry run: what would be removed?** lists exactly the restore points the next tidy-up
-  removes. The tidy-up removes those and nothing else; a backup that arrives after the dry
-  run is never removed by it.
+- **Show what the next tidy-up removes** (a dry run) lists exactly the restore points the
+  next tidy-up removes. The tidy-up removes those and nothing else; a backup that arrives
+  after that look is never removed by it. Once the keep numbers are changed, or the look is
+  more than 6 hours old, the page says it is out of date instead of listing it (the tidy-up
+  then looks again for itself).
 - The tidy-up runs once a day at the **Tidy-up time** (13:00 by default: family backups
   run at night), never while a backup is coming in. **Tidy up now** runs it at once.
 - Before freeing the room, it checks the slot has room to do it. If not, it removes the

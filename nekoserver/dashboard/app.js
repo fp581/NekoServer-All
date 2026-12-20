@@ -3099,13 +3099,18 @@ const NEST = {
   invite: null, // {slot, text}: a new slot's invite, shown once
   kit: null, // the Recovery Kit as text, once "Show" was pressed
   keys: null, // the USB keys plugged in, once looked for
-  restorePick: {}, // nest: the restore point chosen there
+  // What the person chose on a nest's Restore card, kept while the page is drawn again
+  // (every 3 seconds during an upload): a redraw ticked every folder again, and all ticked
+  // was sent as the whole restore point.
+  restorePick: {}, // nest: {id, time} of the restore point chosen there
+  restoreDraft: {}, // 'nest point': {unticked: [folders], everything: chosen, target: typed or null}
+  said: {}, // 'op nest': the server's words when it refused that request, until one is taken
   previewing: {}, // slot: when its dry run was asked for (seconds), until it is there
   // Until when (ms) the page keeps looking after a button that starts a job. The job
   // writes "uploading" a moment after it starts, so a single look right after the press
   // would still see the last backup's "Backed up" and stop looking for the whole upload.
   followUntil: 0,
-  asking: new Set(), // requests on their way (nestAsk)
+  asking: new Map(), // key: {body, next} of each request on its way (nestAsk)
   // The family library (docs/family-sharing-design.md idea 6): asked once the host side is shown and
   // after each of its changes, not every few seconds (it asks Jellyfin and Navidrome).
   library: null, // the last nest-library answer's "library"
@@ -3201,6 +3206,21 @@ function nestMoreCard() {
 function nestForgetCard(m) {
   const card = el('article', 'card');
   const who = text(object(m.nest).from, 'this nest');
+  const stop = button(
+    'Stop backing up to ' + who,
+    () =>
+      confirmDialog(
+        'FAMILY NEST',
+        'Stop backing up to ' + who + '?',
+        'Your backups there stay until its owner removes your slot. Your other nests go on as before.',
+        'Stop backing up',
+        () => void askFor(m, 'nest-forget'),
+        true
+      ),
+    'button small secondary'
+  );
+  // The nest's service refuses it while a restore from this nest runs (page.rs forget).
+  stop.disabled = object(m.restore).state === 'running';
   card.append(
     el(
       'p',
@@ -3209,44 +3229,50 @@ function nestForgetCard(m) {
         who +
         '? Your backups there stay until its owner removes your slot; your other nests go on as before.'
     ),
-    button(
-      'Stop backing up to ' + who,
-      () =>
-        confirmDialog(
-          'FAMILY NEST',
-          'Stop backing up to ' + who + '?',
-          'Your backups there stay until its owner removes your slot. Your other nests go on as before.',
-          'Stop backing up',
-          () => void askFor(m, 'nest-forget'),
-          true
-        ),
-      'button small secondary'
-    )
+    stop,
+    ...(stop.disabled ? [hint(NEST_RESTORING)] : [])
   );
   return card;
 }
+/* Why a nest can not be let go or paired again now (the service says the same). */
+const NEST_RESTORING = 'A restore from this nest is running. Try again once it has finished.';
 /* nestAsk for a card of one nest this home backs up to: the request says which ("" the
    first; docs/family-sharing-design.md idea 5). */
 function askFor(c, op, body = {}, after = null) {
   return nestAsk(op, { ...body, nest: text(c.id) }, after);
 }
+/* Which nest, family member or slot a request is for: the key of nestAsk's one at a time. */
+function nestAskKey(op, body) {
+  return op + ' ' + text(body.nest ?? body.member ?? body.slot);
+}
 async function nestAsk(op, body = {}, after = null, look = null) {
   // One at a time: a double click on Show the invite read it twice, and the second said
   // "shown already ... remove the slot", frightening for an invite that was just shown.
-  // Each nest this home backs up to has its own, and each family member: Back up now on
-  // a second nest, or Save for a second member, still goes.
-  const key = op + ' ' + text(body.nest ?? body.member);
-  if (NEST.asking.has(key)) {
+  // Each nest this home backs up to has its own, each family member and each slot: Back up
+  // now on a second nest, or Save on a second slot, still goes. The same press again is
+  // dropped; a different one (Save with other numbers) goes once the first has answered.
+  const key = nestAskKey(op, body),
+    sent = JSON.stringify(body);
+  const busy = NEST.asking.get(key);
+  if (busy) {
+    if (busy.body !== sent) {
+      busy.next = [op, body, after, look];
+    }
     return false;
   }
-  NEST.asking.add(key);
+  const asking = { body: sent, next: null };
+  NEST.asking.set(key, asking);
   let answer;
   try {
     answer = await postControl(op, body);
   } finally {
     NEST.asking.delete(key);
+    if (asking.next) {
+      void nestAsk(...asking.next);
+    }
   }
   if (answer.ok) {
+    delete NEST.said[key];
     if (answer.message) {
       toast(answer.message);
     }
@@ -3263,7 +3289,11 @@ async function nestAsk(op, body = {}, after = null, look = null) {
     unlockDialog(() => nestAsk(op, body, after, look), 'FAMILY NEST', NEST_PIN);
     return false;
   }
-  toast(controlMessage(answer));
+  // Said on the card too (a restore point the nest removed meanwhile, say): a message
+  // fades after a few seconds.
+  NEST.said[key] = controlMessage(answer);
+  toast(NEST.said[key]);
+  renderNest();
   return false;
 }
 function field(label, input, help = '') {
@@ -3324,14 +3354,14 @@ function nestPairCard(c = {}) {
   box.rows = 3;
   box.placeholder = 'NEST1-…';
   box.setAttribute('aria-label', 'Invite or Recovery Kit');
-  card.append(
-    box,
-    button(
-      c.paired ? 'Pair with the new invite' : 'Pair with this nest',
-      () => void askFor(c, 'nest-pair', { invite: box.value }),
-      'button'
-    )
+  const pair = button(
+    c.paired ? 'Pair with the new invite' : 'Pair with this nest',
+    () => void askFor(c, 'nest-pair', { invite: box.value }),
+    'button'
   );
+  // Pairing again replaces what a restore from this nest is reading (page.rs paired_with).
+  pair.disabled = object(c.restore).state === 'running';
+  card.append(box, pair, ...(pair.disabled ? [hint(NEST_RESTORING)] : []));
   return card;
 }
 function nestStatusLines(status) {
@@ -3576,60 +3606,143 @@ function nestRestoreCard(c) {
     card.append(el('p', '', 'Restored files go into a new folder, so nothing on this server is overwritten.'), look);
     return card;
   }
+  const nest = text(c.id),
+    picked = NEST.restorePick[nest];
+  // A restore point chosen here that the nest no longer lists (its tidy-up removed it): said,
+  // and Restore waits for another one to be chosen, never the newest in its place.
+  const gone = picked && !points.some(p => p.id === picked.id) ? picked : null;
   const pick = el('select');
+  if (gone) {
+    const none = el('option', '', 'Choose a restore point');
+    none.value = '';
+    pick.append(none);
+  }
   for (const p of points) {
     const option = el('option', '', new Date(p.time).toLocaleString() + ' · ' + words(p.paths).join(', '));
     option.value = p.id;
     pick.append(option);
   }
-  // One chosen before stays chosen while that nest still lists it.
-  pick.value = (points.find(p => p.id === NEST.restorePick[text(c.id)]) || points[0]).id;
-  const chosen = () => points.find(p => p.id === pick.value) || points[0];
-  const target = inputOf('text', restoreTarget(chosen(), restore.target));
-  const only = el('div', 'checks');
-  const drawFolders = () => {
-    only.replaceChildren(
-      ...words(chosen().paths).map(path => {
-        const box = inputOf('checkbox', path);
-        box.checked = true;
-        const label = el('label', 'check', path);
-        label.prepend(box);
-        return label;
-      })
-    );
+  pick.value = gone ? '' : text(picked?.id, points[0].id);
+  const chosen = () => points.find(p => p.id === pick.value) || null;
+  const goneSaid = el(
+    'p',
+    'reason',
+    gone
+      ? 'The restore point you chose (' +
+          new Date(gone.time).toLocaleString() +
+          ') is no longer at the nest: its tidy-up removed it. Choose another restore point.'
+      : ''
+  );
+  goneSaid.hidden = !gone;
+  const refused = NEST.said['nest-restore ' + nest];
+  // What is chosen for each restore point, kept for it; anything chosen holds the point.
+  const draftOf = point =>
+    (NEST.restoreDraft[nest + ' ' + point.id] ??= { unticked: [], everything: false, target: null });
+  const hold = point => {
+    NEST.restorePick[nest] = { id: point.id, time: point.time };
   };
-  drawFolders();
-  // "Bring back one file" is drawn again for the point now chosen: what it listed for the
-  // point chosen before is not shown under this one.
-  let browse = nestBrowseBox(c, chosen, target);
-  pick.addEventListener('change', () => {
-    NEST.restorePick[text(c.id)] = pick.value;
-    target.value = restoreTarget(chosen(), restore.target);
-    drawFolders();
-    const again = nestBrowseBox(c, chosen, target);
-    browse.replaceWith(again);
-    browse = again;
+  const radio = (value, words) => {
+    const input = inputOf('radio', value, { name: 'nest-restore-what-' + nest });
+    const label = el('label', 'check', words);
+    label.prepend(input);
+    return [input, label];
+  };
+  const [folders, foldersLabel] = radio('folders', 'Only the folders ticked below');
+  const [everything, everythingLabel] = radio('everything', 'Everything in this restore point');
+  const what = el('div', 'checks');
+  what.append(foldersLabel, everythingLabel);
+  const only = el('div', 'checks');
+  const target = inputOf('text', '');
+  const choice = el('div');
+  choice.append(el('p', '', 'What to restore'), what, only, field('Into this new folder', target));
+  let boxes = [];
+  const drawChoice = () => {
+    const point = chosen();
+    choice.hidden = !point;
+    if (!point) {
+      return;
+    }
+    const draft = draftOf(point);
+    folders.checked = !draft.everything;
+    everything.checked = draft.everything;
+    boxes = words(point.paths).map(path => {
+      const box = inputOf('checkbox', path);
+      box.checked = !draft.unticked.includes(path);
+      box.disabled = draft.everything;
+      box.addEventListener('change', () => {
+        draft.unticked = box.checked ? draft.unticked.filter(p => p !== path) : [...draft.unticked, path];
+        hold(point);
+      });
+      const label = el('label', 'check', path);
+      label.prepend(box);
+      return label;
+    });
+    only.replaceChildren(...boxes);
+    target.value = draft.target ?? restoreTarget(point, restore.target);
+  };
+  const choose = whole => {
+    const point = chosen();
+    draftOf(point).everything = whole;
+    hold(point);
+    drawChoice();
+  };
+  folders.addEventListener('change', () => choose(false));
+  everything.addEventListener('change', () => choose(true));
+  target.addEventListener('input', () => {
+    draftOf(chosen()).target = target.value;
+    hold(chosen());
   });
   const go = button(
     'Restore',
     () => {
-      const boxes = [...only.querySelectorAll('input')];
-      // No folder ticked sent [], which restores everything: said, not sent.
-      if (!boxes.some(b => b.checked)) {
-        toast('Tick at least one folder to restore.');
+      const point = chosen();
+      if (!point) {
+        toast('Choose a restore point first.');
         return;
       }
-      const paths = boxes.every(b => b.checked) ? [] : boxes.filter(b => b.checked).map(b => b.value);
-      void askFor(c, 'nest-restore', { snapshot: pick.value, target: target.value, paths });
+      const draft = draftOf(point);
+      const paths = words(point.paths).filter(p => !draft.unticked.includes(p));
+      // The whole restore point only when it was chosen, never because every folder is
+      // ticked; and never an empty list, which the server refuses.
+      if (!draft.everything && !paths.length) {
+        toast('Tick at least one folder to restore, or choose Everything in this restore point.');
+        return;
+      }
+      const asked = { snapshot: point.id, target: target.value };
+      void askFor(
+        c,
+        'nest-restore',
+        draft.everything ? { ...asked, paths: [], everything: true } : { ...asked, paths }
+      );
     },
     'button small'
   );
-  go.disabled = restore.state === 'running';
+  const offer = () => {
+    go.disabled = restore.state === 'running' || !chosen();
+  };
+  drawChoice();
+  offer();
+  // "Bring back one file" is drawn again for the point now chosen: what it listed for the
+  // point chosen before is not shown under this one.
+  const browseFor = () => (chosen() ? nestBrowseBox(c, chosen, target) : el('div'));
+  let browse = browseFor();
+  pick.addEventListener('change', () => {
+    const point = chosen();
+    if (point) {
+      hold(point);
+    }
+    goneSaid.hidden = !gone || Boolean(point);
+    drawChoice();
+    offer();
+    const again = browseFor();
+    browse.replaceWith(again);
+    browse = again;
+  });
   card.append(
+    ...(refused ? [el('p', 'reason', refused)] : []),
     field('Restore point', pick),
-    el('p', '', 'Folders to restore'),
-    only,
-    field('Into this new folder', target),
+    goneSaid,
+    choice,
     go,
     look,
     browse
@@ -3694,7 +3807,7 @@ function nestBrowseEntry(c, chosen, seen, target, entry, into) {
     button(
       'Bring back',
       () => {
-        const asked = bringBackRequest(chosen().id, seen, target.value, entry);
+        const asked = bringBackRequest(text(chosen()?.id), seen, target.value, entry);
         if (asked) {
           void askFor(c, 'nest-restore', asked);
         } else {
@@ -3901,7 +4014,17 @@ function nestNewSlotCard(h) {
   );
   return card;
 }
-function nestPreview(preview) {
+/* The keep numbers a slot's tidy-up uses now: the ones saved, else the server's own
+   (host.rs DEFAULT_RETENTION and retention). */
+function slotRetention(slot) {
+  const r = object(slot.retention);
+  const n = (v, d) => (Number.isInteger(v) && v >= 0 ? Math.min(v, 1000) : d);
+  return { daily: n(r.daily, 7), weekly: n(r.weekly, 4), monthly: n(r.monthly, 6) };
+}
+// A dry run the tidy-up acts on: for the keep numbers saved now, and this recent (host.rs
+// PREVIEW_KEPT). Any other is made again by the tidy-up, so its list is no promise.
+const PREVIEW_KEPT = 6 * 3600;
+function nestPreview(preview, slot = {}) {
   const p = object(preview);
   if (p.error) {
     return [el('p', 'reason', p.error)];
@@ -3909,16 +4032,28 @@ function nestPreview(preview) {
   if (!numeric(p.at)) {
     return [];
   }
+  const now = slotRetention(slot),
+    made = object(p.policy);
+  const current = ['daily', 'weekly', 'monthly'].every(k => made[k] === now[k]) && nowSeconds() - p.at < PREVIEW_KEPT;
+  if (!current) {
+    return [
+      hint(
+        'The last look at what the tidy-up removes (' +
+          ago(p.at) +
+          ') is out of date: the keep numbers changed since, or it is more than 6 hours old. Press Show what the next tidy-up removes for a new one.'
+      )
+    ];
+  }
   const remove = list(p.remove);
   const nodes = [
     el(
       'p',
       '',
-      'Dry run ' +
+      'Looked ' +
         ago(p.at) +
-        ': keeps ' +
+        ': the next tidy-up keeps ' +
         plural(list(p.keep).length, 'backup') +
-        ', removes ' +
+        ' and removes ' +
         plural(remove.length, 'backup') +
         '.'
     )
@@ -3928,7 +4063,7 @@ function nestPreview(preview) {
     for (const s of remove) {
       items.append(el('li', '', new Date(s.time).toLocaleString() + ' · ' + text(s.short_id)));
     }
-    nodes.push(items, hint('The next tidy-up removes exactly these, and nothing that arrives after this dry run.'));
+    nodes.push(items, hint('The next tidy-up removes exactly these, and no backup that arrives after this look.'));
   }
   return nodes;
 }
@@ -4050,14 +4185,14 @@ function nestSlotCard(h, slot) {
       'button small secondary'
     ),
     button(
-      'Dry run: what would be removed?',
+      'Show what the next tidy-up removes',
       () => {
         NEST.previewing[slot.id] = nowSeconds() - 1;
         void nestAsk('nest-preview', { slot: slot.id });
       },
       'button small secondary'
     ),
-    ...nestPreview(slot.preview)
+    ...nestPreview(slot.preview, slot)
   );
   const done = object(slot.maintenance);
   if (done.result) {
@@ -4851,7 +4986,8 @@ function renderNest() {
     NEST.keys,
     NEST.library,
     NEST.added,
-    NEST.found
+    NEST.found,
+    NEST.said
   ]);
   if (drawn === NEST.drawn) {
     return;
@@ -5347,6 +5483,9 @@ function forgetNest() {
   NEST.kit = null;
   NEST.invite = null;
   NEST.keys = null;
+  NEST.said = {};
+  NEST.restorePick = {};
+  NEST.restoreDraft = {};
   NEST.drawn = null;
 }
 function lockAgain() {
