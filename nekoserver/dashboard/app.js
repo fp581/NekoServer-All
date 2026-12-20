@@ -7806,7 +7806,7 @@ function driveBadge(disk, old) {
   if (disk.status === 'mounted') {
     return badge('pass', 'Connected');
   }
-  return badge('fail', disk.status === 'wrong_drive' ? 'Wrong drive' : 'Missing');
+  return badge('fail', disk.status === 'wrong_drive' ? 'Wrong drive' : 'Not connected');
 }
 /* How this PC's connection to the network storage box is (status.network_storage). */
 const NAS_STATES = {
@@ -7840,7 +7840,7 @@ function smartLine(smart) {
   const temperature = numeric(smart.temperature) ? ' · ' + smart.temperature + ' °C' : '';
   const checked = smart.checked_at ? ' · checked ' + ago(smart.checked_at) : '';
   if (smart.status === 'nas') {
-    return el('p', '', 'Health: watched by the network storage box (keep its own alerts on)');
+    return el('p', '', 'Health: the network storage box watches this (keep its own alerts on)');
   }
   const fine = smart.status === 'pass' || smart.status === 'unknown';
   return el(
@@ -7855,9 +7855,11 @@ function arrayLine(a) {
   return el('p', a.status === 'healthy' ? '' : 'reason', text(a.name, 'Drive array') + ': ' + label + progress);
 }
 function memberRow(m) {
-  const errors = count(m.errors) > 0 ? ' · ' + m.errors + ' corrected read errors' : '';
+  const errors = count(m.errors) > 0 ? ' · ' + m.errors + ' read errors fixed' : '';
   const smart = object(m.smart);
-  const health = ['fail', 'warning'].includes(smart.status) ? ' · ' + text(smart.reason, 'health needs a look') : '';
+  const health = ['fail', 'warning'].includes(smart.status)
+    ? ' · ' + text(smart.reason, 'its health needs a look')
+    : '';
   const row = el('div', 'row');
   row.append(
     el('span', 'mono', text(m.device, 'drive') + errors + health),
@@ -7906,12 +7908,14 @@ function driveCard(disk, old, arrays) {
   if (disk.read_only === true) {
     card.append(
       hint(
-        'It does not take writes: Linux turned it read-only after errors. The apps that write there are stopped. ' +
-          'Check it with  sudo bash install.sh --recover  ("Check or repair a drive", then "Check a drive that stopped taking new files").'
+        'This drive no longer accepts new files: Linux made it read-only after errors. The apps that save files there are stopped. ' +
+          'To check it, run  sudo bash install.sh --recover  and choose "Check or repair a drive", then "Check a drive that stopped taking new files".'
       )
     );
   } else if (disk.waiting === true) {
-    card.append(hint('The NAS does not answer; reads and writes to this drive wait for it (up to ten minutes).'));
+    card.append(
+      hint('The NAS does not answer. Anything reading or saving files on this drive waits for it, up to ten minutes.')
+    );
   }
   for (const a of list(arrays).filter(a => words(a.holds).includes(disk.id))) {
     card.append(arrayLine(a));
@@ -7927,7 +7931,7 @@ function staysRunning(unit) {
 /* Starting at boot and working now are separate: a failed or stopped service is never green. */
 function startupBadge(u) {
   if (u.active === 'failed') {
-    return badge('fail', u.enabled ? 'Failed (starts at boot)' : 'Failed');
+    return badge('fail', u.enabled ? 'Failed (starts with the server)' : 'Failed');
   }
   // Services that run all the time (collect.rs stays_running): stopped means down.
   if (staysRunning(text(u.unit)) && u.active === 'inactive') {
@@ -7955,17 +7959,17 @@ function startupRow(u) {
 }
 const MONITOR_RESULTS = {
   pass: 'The last check-in worked.',
-  fail: 'The last attempt failed.',
-  stale: 'No recent result.'
+  fail: 'The last check-in failed.',
+  stale: 'No check-in lately.'
 };
 function monitorMessage(v) {
   const timer = object(v.timer);
   return firstOf(
     [
       [!timer.installed, 'Not set up. This is optional.'],
-      [!timer.active && timer.known !== false, 'Its schedule is off.']
+      [!timer.active && timer.known !== false, 'It is switched off.']
     ],
-    MONITOR_RESULTS[v.status] || 'Set up; waiting for its first result.'
+    MONITOR_RESULTS[v.status] || 'Set up. Waiting for its first check-in.'
   );
 }
 /* The badge of a check-in service: its last result, but "Not set up" or "Off" once its
@@ -7996,12 +8000,12 @@ function monitorCard(title, value, guide, old) {
 }
 function readinessNote(media) {
   const notes = {
-    disabled: () => 'Detailed app checks are off (the monthly update still checks apps).',
+    disabled: () => 'Detailed app checks are switched off. The monthly update still checks your apps.',
     current: () =>
       'Detailed app checks · ' + (numeric(media.age_seconds) ? ago(nowSeconds() - media.age_seconds) : 'time unknown'),
-    stale: () => 'Detailed app checks are overdue.'
+    stale: () => 'The detailed app checks are overdue.'
   };
-  return (notes[media.status] || (() => 'No detailed app check yet.'))();
+  return (notes[media.status] || (() => 'No detailed app check has run yet.'))();
 }
 function readinessRow(check, trusted) {
   const row = el('div', 'row');
@@ -8625,7 +8629,7 @@ function renderHealth() {
     held = new Set(s.storage.map(d => d.id));
   const apart = arrays.filter(a => !words(a.holds).some(id => held.has(id)));
   const driveCards = s.storage.map(disk => driveCard(disk, old, arrays)).concat(apart.map(a => arrayCard(a, old)));
-  put('drives', driveCards.length ? driveCards : [empty('No drives reported.')]);
+  put('drives', driveCards.length ? driveCards : [empty('No drives found.')]);
   put(
     'startup',
     s.startup.length ? s.startup.map(startupRow) : [empty('The startup check runs with the next reading.')]
@@ -8661,9 +8665,9 @@ function installer(recover = false) {
 const GUIDES = {
   general: {
     title: 'Find out what needs attention',
-    intro: 'Start with the first urgent item. Keep your files as they are while you look.',
+    intro: 'Start with the first urgent item. Leave your files as they are while you look.',
     steps: [
-      'Check whether a backup or monthly update is running: short app downtime during those is normal.',
+      'Check whether a backup or the monthly update is running. Apps being down for a short while during those is normal.',
       'Open Server health for missing drives, full storage or stopped apps.',
       'If readings are old, follow “Readings are old or missing” in Help.'
     ],
@@ -8671,18 +8675,18 @@ const GUIDES = {
   },
   collector: {
     title: 'Dashboard readings are old or missing',
-    intro: 'The page can open even when the reading service has stopped.',
+    intro: 'This page can still open when the service that takes the readings has stopped.',
     steps: [
       'On the server, open a terminal window.',
-      'Check the reading service and its schedule with the commands below.',
-      'Make sure the app SSD is connected, then run setup again if it still fails.'
+      'Check that service and its schedule with the commands below.',
+      'Make sure the app SSD is connected. If it still fails, run setup again.'
     ],
     unit: 'nekoserver-dashboard-collect.service',
     extra: 'systemctl status nekoserver-dashboard-collect.timer --no-pager'
   },
   dashboard: {
     title: 'Restart the dashboard',
-    intro: 'Live readings come from the dashboard service itself. Restarting it is safe.',
+    intro: 'Live readings come from the dashboard service itself. You can safely restart it.',
     steps: ['On the server, open a terminal window.', 'Run the restart command below, then reload this page.'],
     unit: 'nekoserver-dashboard.service',
     extra: 'sudo systemctl restart nekoserver-dashboard.service'
@@ -8691,10 +8695,10 @@ const GUIDES = {
     title: 'An app is stopped or not responding',
     intro: 'First check whether a backup or monthly update explains it.',
     steps: [
-      'Open Backups and look for a running job. Let it finish.',
+      'Open Backups and look for a task that is running. Let it finish.',
       'Try the app again. On a phone, turn on Tailscale.',
       'On Your apps, right-click the app (on a phone, tap ⋯ on it) and choose Restart app. Its database keeps running.',
-      'Still stuck? Look at Docker on the server, or run setup again: it restarts what should be running.'
+      'Still stuck? Look at Docker on the server, or run setup again. Setup starts again whatever should be running.'
     ],
     unit: 'docker.service',
     extra: 'sudo docker ps -a',
@@ -8703,11 +8707,11 @@ const GUIDES = {
   vpn: {
     title: 'Downloads stopped: the download VPN is not connected',
     intro:
-      'While the VPN is down, qBittorrent sends nothing (the kill switch), so nothing is downloaded from your home address.',
+      'While the VPN is down, qBittorrent sends nothing at all (the kill switch). So nothing downloads from your home address.',
     steps: [
-      'Open Your apps and look at the Downloads through a VPN card: it says what the server knows.',
-      'Check that your VPN plan is still active and allows torrents: free plans usually forbid them.',
-      'Download a fresh WireGuard or OpenVPN file from your provider and give it on that card: servers and keys change.',
+      'Open Your apps and look at the Downloads through a VPN card. It says what the server knows.',
+      'Check that your VPN plan is still active and allows torrents. Free plans usually forbid them.',
+      'Servers and keys change, so download a fresh WireGuard or OpenVPN file from your provider and add it on that card.',
       'To download without the VPN for now, press Switch off on that card.'
     ],
     unit: 'docker.service',
@@ -8717,39 +8721,39 @@ const GUIDES = {
   streaming: {
     title: 'Give streaming in Jellyfin its TMDB key',
     intro:
-      'Jellyfin looks up films and shows the server doesn’t have on TMDB. Without a key they keep loading and never play. The key is free.',
+      'Jellyfin looks up films and shows that your server doesn’t have on TMDB. Without a key, they keep loading and never play. The key is free.',
     steps: [
       'On themoviedb.org, make a free account and sign in.',
       'Open Settings, then API, and copy the API Key (32 letters and digits).',
-      'Open Your apps: paste it in the card “Streaming in Jellyfin needs a TMDB key” and press Save.',
+      'Open Your apps, paste it in the card “Streaming in Jellyfin needs a TMDB key”, and press Save.',
       'After a minute, search in Jellyfin for a film you don’t have.'
     ],
     unit: 'nekoserver-streaming-key.service'
   },
   startup: {
     title: 'Get a service running again',
-    intro: 'A part of the server has stopped with an error, or won’t start when the computer is switched on.',
+    intro: 'One of your server’s services stopped with an error, or won’t start when the computer is switched on.',
     steps: [
-      'Read its log with the commands below: the last lines usually say why.',
-      'Run setup again: it switches every NekoServer part back on and starts it.',
-      'Or start just that part with “sudo systemctl enable --now <name>” (the name is shown under it).'
+      'Read its log with the commands below. The last lines usually say why.',
+      'Run setup again. It switches every NekoServer service back on and starts it.',
+      'Or start just that service with “sudo systemctl enable --now <name>”. Its name is shown under it.'
     ],
     unit: null,
     setup: true
   },
   backup: {
     title: 'Check a backup',
-    intro: 'Keep the copies you have. One failed run doesn’t mean older backups are bad.',
+    intro: 'Don’t delete the copies you have. One failed run doesn’t mean older backups are bad.',
     steps: [
-      'Check the reason shown, free space, and that the backup drive is connected.',
+      'Check the reason shown and the free space, and that the backup drive is connected.',
       'Look at the log below. For damaged or missing files, use the repair guide.',
-      'Fix the cause, then let the next scheduled run go (or run setup again).'
+      'Fix the cause, then wait for the next scheduled run, or run setup again.'
     ],
     unit: null
   },
   recovery: {
     title: 'Get your files back',
-    intro: 'The recovery helper restores into a separate folder first, so nothing is overwritten.',
+    intro: 'The recovery helper restores into a separate folder first, so it overwrites nothing.',
     steps: [
       'Connect the backup drive you want to use.',
       'On the server, open a terminal window and start the recovery helper below.',
@@ -8760,17 +8764,17 @@ const GUIDES = {
   },
   integrity: {
     title: 'Repair a damaged or missing copy',
-    intro: 'A checksum warning needs a copy that still matches. Never delete the other copies.',
+    intro: 'To fix a checksum warning, you need a copy that still matches. Never delete the other copies.',
     steps: [
       'Connect the USB backup drive if you have one, so both copies are checked.',
       'Start the recovery helper below and choose “Check or repair a drive”, then “Fix damaged backup copies”.',
-      'If no copy matches any more, the helper asks whether to keep it as it is for now or accept that this saved copy is lost (it is kept aside in neko-damaged). Until you decide, the monthly snapshot and updates wait.'
+      'If no copy matches any more, the helper asks what to do. You can leave it as it is for now, or accept that this saved copy is lost (the helper then moves it to the folder neko-damaged). Until you decide, the monthly snapshot and updates wait.'
     ],
     recover: true
   },
   storage: {
     title: 'Check a drive or free up space',
-    intro: 'Make sure the right drive is connected. A folder at the old place doesn’t mean the drive is there.',
+    intro: 'Make sure the right drive is connected. A folder at the usual place doesn’t mean the drive is there.',
     steps: [
       'On the server, list the drives with the commands below.',
       'Compare sizes with the drives chosen during setup. Never format a drive to fix this.',
@@ -8782,11 +8786,11 @@ const GUIDES = {
    * drive come first. */
   health: {
     title: 'A drive is wearing out or failing',
-    intro: 'A drive whose health check warns can stop working any day. Act while it still works.',
+    intro: 'When a drive’s health check warns, the drive can stop working any day. Act while it still works.',
     steps: [
-      'Open Backups and check that every backup shows a recent good copy. Plug in the USB drive if it is away.',
-      'Get a new drive at least as big. Connect it next to the old one and make its filesystem (NekoServer never formats a drive).',
-      'For the app SSD or the media HDD, in the NekoServer folder, run the first command below: it lists where each drive can move. Then move it with the second (STORAGE.md, “Moving to a bigger drive”). The old drive is not changed.',
+      'Open Backups and check that every backup shows a recent good copy. Plug in the USB drive if it is not connected.',
+      'Get a new drive at least as big. Connect it next to the old one and format it yourself, because NekoServer never formats a drive.',
+      'For the app SSD or the media HDD, run the first command below in the NekoServer folder. It lists where each drive can move. Then move it with the second command (STORAGE.md, “Moving to a bigger drive”). The old drive stays as it is.',
       'For the system disk (OS SSD), follow RECOVERY.md, “Replace the OS and reattach the existing store”.'
     ],
     extra: 'sudo python3 migrate.py list\nsudo python3 migrate.py move --drive media_hdd --to <UUID>'
@@ -8796,35 +8800,35 @@ const GUIDES = {
     intro: '“Running”, “backed up” and “restore tested” are three different things.',
     steps: [
       'Play something in each app, and try your phone if you use one.',
-      'Run the checker below; it saves a report.',
-      'Try a test restore with the recovery helper, then record it with the second command (--manual).'
+      'Run the checker below. It saves a report.',
+      'Try a test restore with the recovery helper, then note that you did it with the second command (--manual).'
     ],
     acceptance: true
   },
   remote: {
     title: 'Open your apps on a phone or tablet',
-    intro: 'A phone’s “localhost” is the phone itself, so apps open through Tailscale instead.',
+    intro: 'On a phone, “localhost” means the phone itself, so your apps open through Tailscale instead.',
     steps: [
       'Install Tailscale on your phone or tablet and sign in to the same account as the server.',
-      'Open this dashboard at its Tailscale address (setup showed it), then use the app links here.',
+      'Open this dashboard at its Tailscale address (setup showed it to you), then use the app links here.',
       'Management apps only open on the server itself.'
     ]
   },
   heartbeat: {
     title: 'Outside heartbeat',
-    intro: 'An outside service notices when the whole server goes quiet. Optional.',
+    intro: 'An outside service notices when your whole server goes quiet. This is optional.',
     steps: [
-      'Set it up with setup: run  sudo bash install.sh  on the server and switch on “Warn me if the server stops checking in” (HEARTBEAT.md has the steps). The monitor must run somewhere other than this server.',
+      'To set it up, run  sudo bash install.sh  on the server and switch on “Warn me if the server stops checking in”. HEARTBEAT.md has the steps. The outside service must run somewhere other than this server.',
       'Check the heartbeat service below.',
-      'Test it once: you should get an alert when it stops, and another when it’s back.'
+      'Test it once. You should get an alert when it stops, and another when it is back.'
     ],
     unit: 'nekoserver-heartbeat.service'
   },
   notifications: {
     title: 'Phone notifications',
-    intro: 'Background notifications and this page’s browser alerts are different things.',
+    intro: 'Phone notifications and this page’s browser alerts are two different things.',
     steps: [
-      'Set up background notifications with setup: run  sudo bash install.sh  on the server and switch on “Send alerts to my phone” on its first page (NOTIFICATIONS.md has the steps on the phone).',
+      'To set up phone notifications, run  sudo bash install.sh  on the server and switch on “Send alerts to my phone” on its first page. NOTIFICATIONS.md has the steps for the phone.',
       'Check the service below. Keep private addresses out of screenshots.',
       'Browser alerts only work while this page is open.'
     ],
@@ -8833,44 +8837,45 @@ const GUIDES = {
   updates: {
     title: 'App updates & the monthly check',
     intro:
-      'Every day NekoServer looks for new app versions. Each waits a few days, then is installed on the weekly update night, one app at a time, with a snapshot of it first. On the 1st, the monthly check compares every backup copy and tests that a snapshot restores; it updates nothing.',
+      'Every day, NekoServer looks for new app versions. Each one waits a few days, then installs on the weekly update night, one app at a time, after a snapshot of that app. On the 1st, the monthly check compares every backup copy and tests that a snapshot restores. It updates nothing.',
     steps: [
-      'The Updates page shows each app’s version, what is waiting and when it installs. “Update now” and “Install at the next update night” use the same safe steps: snapshot, update, checks, undo on failure.',
-      'An app is offline for a few minutes while it updates. An update that fails is undone: the app runs its previous version, and it is tried again next week.',
-      'If an update was interrupted, let it finish before changing anything else: NekoServer finishes it by itself.',
-      'If the same app is undone every week (a big update can keep it busy for longer), setup can give apps more time to start: “health_wait_seconds” under “maintenance”, up to 1800.',
+      'The Updates page shows each app’s version, what is waiting and when it installs. “Update now” and “Install at the next update night” take the same safe steps: a snapshot, the update, checks, and an undo if it fails.',
+      'An app is offline for a few minutes while it updates. If an update fails, NekoServer undoes it. The app then runs its previous version, and NekoServer tries again next week.',
+      'If an update stopped half way, NekoServer finishes it by itself. Let it finish before you change anything else.',
+      'If the same app’s update is undone every week, a big update may keep it busy for longer. Setup can give apps more time to start: “health_wait_seconds” under “maintenance”, up to 1800.',
       'Big version jumps wait for you to approve them.',
-      'The log of the update night: the command below. The daily check: nekoserver-update-check.service; the monthly check: nekoserver-maintenance.service.'
+      'The command below shows the log of the update night. The daily check is nekoserver-update-check.service, and the monthly check is nekoserver-maintenance.service.'
     ],
     unit: 'nekoserver-updates.service'
   },
   setup: {
     title: 'Finish setting up',
     intro:
-      'Setup stopped before it set up every app. The apps not set up yet are not broken: they simply aren’t there yet.',
+      'Setup stopped before it set up every app. The apps it has not set up yet are not broken. They are just not there yet.',
     steps: [
       'On the server, open a terminal in the NekoServer folder you downloaded.',
       'Run  sudo bash install.sh  again. It carries on where it stopped and says what still needs you.',
-      'Come back here: each app appears as it is set up.'
+      'Come back here. Each app appears once setup has set it up.'
     ]
   },
   fans: {
     title: 'Fans not found or not changing',
-    intro: 'NekoServer can only set fans that Linux can control. Laptops and some boards keep fans to themselves.',
+    intro:
+      'NekoServer can only set fans that Linux can control. Laptops and some motherboards control their fans themselves.',
     steps: [
       'Check the control service with the commands below.',
-      'No outputs listed? Install the sensors package of your Linux (“lm_sensors” on Arch, Fedora and RHEL, “lm-sensors” on Debian and Ubuntu, “sensors” on openSUSE), run “sudo sensors-detect”, accept its suggestions, then restart. DASHBOARD.md, “A sensor is missing”, has the command for each.',
-      'Fans plugged into a hub or a case controller may only be visible to that device’s own app.'
+      'No fan outputs listed? Install your Linux’s sensors package, run “sudo sensors-detect”, accept its suggestions, and restart. The package is “lm_sensors” on Arch, Fedora and RHEL, “lm-sensors” on Debian and Ubuntu, and “sensors” on openSUSE. DASHBOARD.md, “A sensor is missing”, has the command for each.',
+      'Fans plugged into a hub or a case controller may only show up in that device’s own app.'
     ],
     unit: 'nekoserver-control.service'
   },
   lights: {
     title: 'Lights not found or not changing',
-    intro: 'Lighting goes through OpenRGB, which setup installs and starts by itself.',
+    intro: 'NekoServer controls lights through OpenRGB, which setup installs and starts by itself.',
     steps: [
       'Check the OpenRGB service with the commands below.',
-      'Memory and motherboard lights need the i2c driver setup switches on: restart the computer once after setup.',
-      'Some devices aren’t supported by OpenRGB yet: its website lists the ones that are.'
+      'Memory and motherboard lights need the i2c driver, which setup switches on. Restart the computer once after setup.',
+      'OpenRGB doesn’t support every device yet. Its website lists the ones it does.'
     ],
     unit: 'nekoserver-openrgb.service'
   },
@@ -8879,9 +8884,9 @@ const GUIDES = {
     title: 'The server is slow',
     intro: 'Usually one app is busy for a while, and that is normal. Processes shows which one.',
     steps: [
-      'Open Processes and sort by processor, then by memory: the top lines are what keeps the server busy.',
-      'Normal for a while: Immich looking at new photos (its machine learning), Jellyfin converting a video for a device, and the backups and the monthly check at night (Backups shows a job that runs). Let it finish.',
-      'Memory nearly full on Hardware? With less than 8 GB, apps slow down or are stopped when they need more: close desktop apps you don’t use, or add memory.',
+      'Open Processes and sort by processor, then by memory. The top lines show what keeps the server busy.',
+      'Some things are normal for a while: Immich looking at new photos (its machine learning), Jellyfin converting a video for a device, and the backups and the monthly check at night. Backups shows a task that is running. Let it finish.',
+      'Memory nearly full on Hardware? With less than 8 GB, apps slow down, or Linux stops them when they need more. Close desktop apps you don’t use, or add memory.',
       'One app at the top for hours, with nothing to do? On Processes or Your apps, right-click it (on a phone, tap ⋯) and choose Restart app. Its database keeps running.',
       'With the assistant set up, Ask Neko what a reading means.'
     ]
@@ -8890,9 +8895,9 @@ const GUIDES = {
     title: 'Why a sensor is missing',
     intro: 'The dashboard finds every sensor Linux reports, automatically.',
     steps: [
-      'Some motherboards need a driver: for many boards, install the sensors package of your Linux (“lm_sensors” on Arch, Fedora and RHEL, “lm-sensors” on Debian and Ubuntu, “sensors” on openSUSE) and run “sudo sensors-detect”, then restart. DASHBOARD.md, “A sensor is missing”, has the command for each.',
+      'Some motherboards need a driver. For many boards, install your Linux’s sensors package, run “sudo sensors-detect”, then restart. The package is “lm_sensors” on Arch, Fedora and RHEL, “lm-sensors” on Debian and Ubuntu, and “sensors” on openSUSE. DASHBOARD.md, “A sensor is missing”, has the command for each.',
       'Virtual machines usually have no sensors.',
-      'NVIDIA graphics need the NVIDIA driver; its readings update once a minute.'
+      'NVIDIA graphics need the NVIDIA driver. Their readings update once a minute.'
     ],
     extra: '/usr/local/lib/nekoserver-dashboard/v{version}/nekoserver-runtime hardware'
   }
@@ -8915,7 +8920,7 @@ async function copy(value) {
   toast(
     (await copied(value))
       ? 'Copied. Paste it into a terminal on the server.'
-      : 'Couldn’t copy: select the command and copy it by hand.'
+      : 'Couldn’t copy it. Select the command and copy it by hand.'
   );
 }
 function commandBox(command) {
@@ -8967,7 +8972,7 @@ function guideCommands(guide, unit) {
       run
         ? commandBox(run)
         : note('In the saved NekoServer folder, run: sudo python3 acceptance.py --profile full --save'),
-      note('To record a test you did yourself (such as a test restore), add --manual: it asks about each one.')
+      note('To add a test you did yourself, such as a test restore, add --manual. It asks you about each one.')
     );
     if (run) {
       nodes.push(commandBox(run + ' --manual'));
@@ -8975,7 +8980,7 @@ function guideCommands(guide, unit) {
   }
   const setup = guide.setup ? installer() : null;
   if (setup) {
-    nodes.push(note('Run setup again (it may restart apps):'), commandBox(setup));
+    nodes.push(note('Run setup again (it may restart your apps):'), commandBox(setup));
   }
   return nodes;
 }
@@ -8992,14 +8997,14 @@ function showGuide(id, requestedUnit) {
     el('p', '', guide.intro),
     steps,
     ...guideCommands(guide, unit),
-    note('Commands only run when you paste them into a terminal on the server. This page never changes anything.')
+    note('These commands only run when you paste them into a terminal on the server. This page never changes anything.')
   ]);
 }
 const HELP_CARDS = [
   ['collector', 'Readings are old or missing', 'Check the service that collects them.'],
   ['dashboard', 'Live readings stopped', 'Restart the dashboard safely.'],
   ['recovery', 'Get files back', 'Restore a backup into a separate folder.'],
-  ['apps', 'An app needs a hand', 'Stopped apps, downtime and setup.'],
+  ['apps', 'An app needs help', 'Stopped apps, downtime and setup.'],
   ['remote', 'Use it on your phone', 'Tailscale, app links and logins.'],
   ['sensors', 'A sensor is missing', 'Why, and how to add one.'],
   ['fans', 'Fans don’t change', 'Find your fans and check fan control.'],
@@ -9041,7 +9046,7 @@ const INSTALL_STEPS = [
   [ua => /Android/.test(ua), 'On Android: open the browser menu (⋮) and choose “Install app” or “Add to Home screen”.'],
   [
     ua => /Firefox/.test(ua),
-    'Firefox can’t install sites as apps. On the server, open “NekoServer Dashboard” from the app menu: it opens in its own window. Elsewhere, bookmark this page or use Chrome, Edge or Safari to install it.'
+    'Firefox can’t install sites as apps. On the server, open “NekoServer Dashboard” from the app menu, and it opens in its own window. On other devices, bookmark this page, or install it with Chrome, Edge or Safari.'
   ]
 ];
 async function installNow() {
