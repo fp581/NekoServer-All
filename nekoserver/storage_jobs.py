@@ -2109,8 +2109,8 @@ def rebind_backups(config, out=print):
 
 def retire_old(job, kind, here):
     """The old folders renamed into one old copy, out of every app's way. Said in the journal
-    first: a finish done again after a power cut then never copies the old place over the new
-    one (finish_cut_move), as a folder that holds another kind's stays there emptied."""
+    first: a finish done again after a power cut then carries nothing over from the old place
+    (finish_cut_move), as there is nothing left there to carry."""
     if not job.undo().get('retiring'):
         job.journal('start', True, retiring=True)
     if away(job.config, here):
@@ -2656,8 +2656,8 @@ def unswitch_files(job, kind, here):
     if not job.undo().get('copied_back'):
         # Added to the old place, which may hold what is in no other place (a file saved there
         # after the last copy), so nothing there is deleted and a file there that is replaced
-        # is kept beside. Done again from the new place while it is still whole; once undo_move
-        # below has begun to empty it, never again.
+        # is kept beside. Not made again once done (copied_back): it only adds, so doing it again
+        # after a power cut would lose nothing, but there is nothing more to add.
         for old, new, skip in zip(paths(job.config, kind, here), paths(job.config, kind, to), kind_skips(kind)):
             if new.is_dir() and not os.path.ismount(new):
                 old.mkdir(parents=True, exist_ok=True)
@@ -3811,8 +3811,9 @@ def finish_cut_off(job, saved):
 
 def finish_cut_move(job, saved):
     """A move or a "back" cut off after its switch: finished (what was written at the old
-    place meanwhile copied again, then setup, the old folders retired, the apps started),
-    or, cut off while it was being undone (unswitch), undone."""
+    place after the last copy added at the new place, never deleting there: carry_over; then
+    setup, the old folders retired, the apps started), or, cut off while it was being undone
+    (unswitch), undone."""
     import migrate
 
     kind, here = job.request.get('kind'), saved['undo']['here']
@@ -3832,6 +3833,8 @@ def finish_cut_move(job, saved):
 
     try:
         stopped = list(dict.fromkeys([*earlier, *migrate.stop_writers(out=job.out, note=note, own=left_alone())]))
+        # Once the old folders started to be retired there is nothing left to carry over (and
+        # carry_over only adds, so a carry over of a half-retired place would lose nothing).
         if not away(job.config, here) and not job.undo().get('retiring'):
             carry_over(job, kind, here, saved['undo']['to'])
     except Stop:
