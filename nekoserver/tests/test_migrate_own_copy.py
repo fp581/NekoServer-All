@@ -84,7 +84,7 @@ class OwnCopyTests(unittest.TestCase):
                 self.journal, 'media_hdd', OLD, NEW, (self.old, self.new, 'the new HDD'), self.said.append
             )
         except (RuntimeError, OSError) as exc:
-            return migrate.stopped_safely(exc, 'media HDD', self.journal, self.new, self.said.append)
+            return migrate.stopped_safely(exc, 'media drive', self.journal, self.new, self.said.append)
         return 0
 
     def power_back(self):
@@ -127,11 +127,11 @@ class OwnCopyTests(unittest.TestCase):
         self.power_back()
         self.assertEqual(self.attempt(), 1)
         said = self.said[-1]
-        self.assertIn('the new HDD is not empty: it holds films, notes.txt, owner-', said)
-        self.assertIn('Nothing on it was changed', said)
+        self.assertIn('the new HDD is not empty. It holds films, notes.txt, owner-', said)
+        self.assertIn('Nothing on the drive was changed', said)
         self.assertIn('empty it', said)
         # The note proves a copy of this same move was cut off: the refusal says what that leaves.
-        self.assertIn('stopped part-way', said)
+        self.assertIn('stopped half way', said)
         self.assertIn(f'sudo ls {self.old}', said)
         self.assertTrue((self.new / 'films/movie.mkv').exists())
 
@@ -139,7 +139,7 @@ class OwnCopyTests(unittest.TestCase):
         self.scene()
         ssd = migrate.copy_note(self.journal, 'data_ssd')
         ssd.write_text(json.dumps({'drive': 'data_ssd', 'old': 'ssd-1', 'new': 'X-1', 'contents': 'abc'}))
-        self.assertEqual(self.attempt(), 0)  # the media HDD's move
+        self.assertEqual(self.attempt(), 0)  # the media drive's move
         self.assertEqual(json.loads(ssd.read_text())['drive'], 'data_ssd')
         self.assertEqual(json.loads(migrate.copy_note(self.journal, 'media_hdd').read_text())['drive'], 'media_hdd')
 

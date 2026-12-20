@@ -811,7 +811,9 @@ class OutOfTheWayTests(unittest.TestCase):
                 mock.patch.object(migrate, 'MAINTENANCE_JOURNAL', Path(tmp) / 'no-maintenance.json'),
             ):
                 why = migrate.nothing_at_work(lock=Path(tmp) / 'setup.lock')
-        self.assertEqual(why, 'A change on the Drives page is not finished yet (restart the computer)')
+        self.assertEqual(
+            why, 'A change on the Drives page is not finished yet (if it stopped half way, restart your server)'
+        )
 
     def test_a_whole_drive_move_from_another_release_than_the_server_runs_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -823,7 +825,7 @@ class OutOfTheWayTests(unittest.TestCase):
                 mock.patch('upgrade.installed_units', return_value=[unit]),
             ):
                 why = migrate.nothing_at_work(lock=Path(tmp) / 'setup.lock')
-        self.assertIn('the server runs another release (nekoserver-dashboard.service names it)', why)
+        self.assertIn('your server runs another version (nekoserver-dashboard.service shows it)', why)
 
 
 class WhatTheToolReadsTests(unittest.TestCase):

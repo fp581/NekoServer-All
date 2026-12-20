@@ -114,7 +114,7 @@ class DamagedRecordTests(unittest.TestCase):
         ):
             said = migrate.drive_not_back(saved)
             self.assertEqual((ran, looked), ([], []))  # no command saw it
-            self.assertIn('the record of the drive move is damaged', said)
+            self.assertIn("NekoServer's note of the drive move is damaged", said)
             self.assertIn('the apps were not started', said)
             migrate.drive_not_back({**saved, 'mount': '/mnt/nekoserver-media'})
         self.assertEqual(ran, [['mount', '--', '/mnt/nekoserver-media']])
@@ -183,8 +183,8 @@ class TargetTests(unittest.TestCase):
         self.assertNotIn('newbig-0001', [t[0] for t in found])
         self.assertNotIn('lun-0001', [t[0] for t in found])
         said = ' '.join(left_out)
-        self.assertIn('/dev/sdc1: the USB backup drive', said)
-        self.assertIn('/dev/sdg1: a disk on the NAS', said)
+        self.assertIn('/dev/sdc1: this is the USB backup drive', said)
+        self.assertIn('/dev/sdg1: this disk is on the NAS', said)
         # The media drive may move to the NAS.
         found, _ = migrate.targets(config, 'media_hdd', rows, used=500 * GB)
         self.assertIn('lun-0001', [t[0] for t in found])
@@ -203,8 +203,8 @@ class TargetTests(unittest.TestCase):
         found, left_out = migrate.targets(CONFIG, 'media_hdd', ROWS, used=3000 * GB)
         self.assertEqual([t[0] for t in found], ['newbig-0001'])
         said = ' '.join(left_out)
-        self.assertIn('/dev/sdd1: 2000 GB is less than the 3150 GB needed', said)
-        self.assertIn('/dev/sde1: mounted at /media/usb', said)
+        self.assertIn('/dev/sdd1: it is 2000 GB, but 3150 GB is needed', said)
+        self.assertIn('/dev/sde1: it is open at /media/usb', said)
         # Never the system disk, the old drive's own disk, the other drive's, nor vfat.
         for name in ('nvme0n1p2', 'sdb2', 'sda1', 'sdf1'):
             self.assertNotIn(name, said)
@@ -219,7 +219,7 @@ class TargetTests(unittest.TestCase):
             mock.patch.object(migrate, 'used_bytes', side_effect=FileNotFoundError(2, 'No such file or directory')),
         ):
             self.assertEqual(migrate.list_targets('x', said.append), 0)
-        self.assertIn('is it mounted?', said[0])
+        self.assertIn('NekoServer cannot read its folder', said[0])
         found, _ = migrate.targets(CONFIG, 'media_hdd', ROWS, used=1500 * GB)
         self.assertEqual([t[0] for t in found], ['newbig-0001', 'newsmall-0001'])
 
@@ -253,7 +253,7 @@ class StopTests(unittest.TestCase):
     def test_a_backup_at_work_stops_the_move_instead_of_being_cut_off(self):
         self.units['activating'] = ['nekoserver-app-backup.service']  # a oneshot job running
         waits = []
-        with self.assertRaisesRegex(RuntimeError, 'nekoserver-app-backup.service is at work'):
+        with self.assertRaisesRegex(RuntimeError, 'nekoserver-app-backup.service is still running'):
             migrate.stop_writers(self.journal, out=lambda line: None, sleep=waits.append)
         self.assertNotIn(['systemctl', 'stop', 'nekoserver-app-backup.service'], self.calls)
         # The timers it stopped are noted, so they start again.
@@ -271,7 +271,7 @@ class StopTests(unittest.TestCase):
 
         stopped = migrate.stop_writers(self.journal, out=said.append, sleep=backup_ends)
         self.assertEqual(stopped, ['nekoserver-app-backup.timer', 'nekoserver-dashboard.service'])
-        self.assertIn('Waiting for nekoserver-app-backup.service to finish', said[0])
+        self.assertIn('Waiting up to a few minutes for nekoserver-app-backup.service to finish', said[0])
 
     def test_a_service_that_writes_no_data_is_stopped_not_waited_for(self):
         # The dashboard's collector, or a LAN gateway waiting for its address, never holds a
@@ -295,7 +295,7 @@ class StopTests(unittest.TestCase):
             return real(argv, *args, **kwargs)
 
         with mock.patch.object(migrate, 'run', run):
-            with self.assertRaisesRegex(RuntimeError, 'These did not stop: nekoserver-photo-backup.timer'):
+            with self.assertRaisesRegex(RuntimeError, 'These services did not stop: nekoserver-photo-backup.timer'):
                 migrate.stop_writers(self.journal)
         self.assertNotIn(['systemctl', 'stop', 'nekoserver-dashboard.service'], self.calls)
         self.assertEqual(
@@ -552,7 +552,7 @@ class MoveTests(unittest.TestCase):
         with mock.patch.object(migrate, 'differences', return_value=['films/a.mkv']):
             self.move()
         said = '\n'.join(map(str, self.said))
-        self.assertIn('1 file differs after the copy (the first: films/a.mkv)', said)
+        self.assertIn('after the copy, 1 file is not the same on both drives (the first: films/a.mkv)', said)
 
     def test_a_good_copy_switches_to_the_new_drive_and_keeps_the_old_one(self):
         with mock.patch.object(migrate, 'differences', return_value=[]):
@@ -597,7 +597,7 @@ class MoveTests(unittest.TestCase):
         self.mounted[str(self.staging)] = ('someone-else', 'ext4', '')
 
         def in_use(uuid, fstype, staging):
-            raise RuntimeError(f'{staging} is in use already; unmount it first')
+            raise RuntimeError(f'another drive is already open at {staging}, so close it first (sudo umount {staging})')
 
         with mock.patch.object(migrate, 'mount_staging', side_effect=in_use):
             self.assertEqual(self.move(), 1)
@@ -611,7 +611,7 @@ class MoveTests(unittest.TestCase):
         code = migrate.resume(self.settings, self.said.append, self.journal, self.staging, self.fstab)
         self.assertEqual(code, 2)
         self.assertTrue(self.journal.exists())
-        self.assertIn('can not be read', self.said[-1])
+        self.assertIn('NekoServer cannot read its note of the drive move', self.said[-1])
         self.journal.unlink()
         self.assertEqual(migrate.resume(self.settings, self.said.append, self.journal, self.staging, self.fstab), 0)
 
@@ -623,7 +623,7 @@ class MoveTests(unittest.TestCase):
         self.assertIn(('start', ('docker.service', 'nekoserver-app-backup.timer')), self.calls)
         self.assertNotIn(('setup',), self.calls)
         self.assertFalse(self.journal.exists())
-        self.assertIn('the old drive, unchanged', self.said[-1])
+        self.assertIn('still the old drive, unchanged', self.said[-1])
 
     def test_a_restart_before_the_switch_changes_nothing_and_after_it_finishes_it(self):
         migrate.record(self.journal, phase='copying', stopped=['docker.service'], drive='media_hdd')
@@ -668,7 +668,7 @@ class MoveTests(unittest.TestCase):
         ):
             self.assertEqual(self.move(), 1)
         self.assertNotIn(('copy', True), self.calls)
-        self.assertIn('no longer the one mounted', self.said[-1])
+        self.assertIn('no longer the drive open at', self.said[-1])
         self.assertIn(('start', ('docker.service',)), self.calls)
         self.assertIn('UUID=hdd-0001', self.fstab.read_text())
         # Another drive mounted there instead: the same.
@@ -728,7 +728,7 @@ class MoveTests(unittest.TestCase):
         old = {'uuid': 'hdd-0001', 'fstype': 'ext4', 'network': {'transport': 'iscsi', 'wwn': '0x6001405aaaa'}}
         with mock.patch.object(migrate, 'run', run):
             self.assertIsNone(migrate.other_nas_disk('/mnt/nekoserver-media', old))
-            self.assertIn("can't be told apart", migrate.other_nas_disk('/mnt/plain', old))
+            self.assertIn("can't tell apart", migrate.other_nas_disk('/mnt/plain', old))
             self.assertIsNone(migrate.other_nas_disk('/mnt/plain', {'uuid': 'x', 'fstype': 'ext4'}))  # not on a NAS
 
     def test_stopping_that_fails_part_way_starts_again_what_it_stopped(self):
@@ -799,7 +799,7 @@ class MoveTests(unittest.TestCase):
         self.assertEqual(saved['uuid'], 'newbig-0001')
         self.assertNotIn('folder', saved)
         # The old place is a folder of the disk Linux runs from: never "disconnect it".
-        self.assertIn(f'Its old folder on the disk Linux runs from ({folder}) was not changed', self.said[-1])
+        self.assertIn(f'Its old folder on the system drive ({folder}) was not changed', self.said[-1])
         self.assertNotIn('disconnect', self.said[-1])
         # Back again: setup's own bind line, not a UUID= line with that folder as a subvolume.
         with (
@@ -831,7 +831,7 @@ class MoveTests(unittest.TestCase):
         )
         self.mounted['/mnt/nekoserver-media'] = ('one-00001', 'ext4', '/nekoserver/media')
         self.assertEqual(self.move(), 2)
-        self.assertIn('cannot take apart yet; nothing was changed', self.said[-1])
+        self.assertIn('this move cannot separate them yet. Nothing was changed', self.said[-1])
         self.assertFalse([c for c in self.calls if c[0] in ('copy', 'stop')])
 
     def test_going_back_needs_the_old_drive_connected(self):
@@ -839,7 +839,7 @@ class MoveTests(unittest.TestCase):
             self.assertEqual(self.move(), 0)
         with mock.patch.object(migrate, 'connected_uuids', return_value={'newbig-0001'}):
             self.assertEqual(migrate.back(self.settings, self.said.append, self.journal, self.staging, self.fstab), 2)
-        self.assertIn('The old media HDD (hdd-0001) is not connected', self.said[-1])
+        self.assertIn('The old media drive (hdd-0001) is not connected', self.said[-1])
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / 'abcd-1234').touch()
             self.assertEqual(migrate.connected_uuids(tmp), {'abcd-1234'})
@@ -860,7 +860,7 @@ class MoveTests(unittest.TestCase):
         with mock.patch.object(migrate, 'active', lambda units: [u for u in units if u == 'docker.service']):
             self.assertEqual(migrate.resume(self.settings, self.said.append, self.journal, self.staging, self.fstab), 1)
         self.assertIn('UUID=hdd-0001', self.fstab.read_text())  # never switched
-        self.assertIn("copy may not be up to date. Start the move again", self.said[-1])
+        self.assertIn('the copy on the new drive may not be up to date. Start the move again', self.said[-1])
         self.assertFalse(self.journal.exists())
         # A record without the boot and the time (from an older version) can't tell whether
         # the apps ran again since, so it starts over too.
@@ -938,8 +938,8 @@ class MoveTests(unittest.TestCase):
         with mock.patch.object(migrate, 'copy', copied):
             self.assertEqual(self.move(), 1)
         self.assertIn(('start', ('docker.service', 'nekoserver-app-backup.timer')), self.calls)
-        self.assertIn('The move stopped: it was stopped with Ctrl+C', self.said[-1])
-        self.assertIn('the apps run as before', self.said[-1])
+        self.assertIn('The move stopped: Ctrl+C was pressed', self.said[-1])
+        self.assertIn('your apps run as before', self.said[-1])
         self.assertFalse(self.journal.exists())
 
     def test_ctrl_c_is_ignored_while_the_drive_is_switched(self):
@@ -972,8 +972,8 @@ class MoveTests(unittest.TestCase):
         ):
             self.assertEqual(self.move(), 1)
         self.assertIn(('start', ('docker.service', 'nekoserver-app-backup.timer')), self.calls)
-        self.assertIn('/mnt/nekoserver-media could not be unmounted, so nothing was switched', self.said[-1])
-        self.assertIn('the apps run as before', self.said[-1])
+        self.assertIn('could not close the drive at /mnt/nekoserver-media, so nothing was switched', self.said[-1])
+        self.assertIn('your apps run as before', self.said[-1])
         self.assertNotIn('newbig-0001', self.fstab.read_text())
         self.assertFalse(self.journal.exists())
 
@@ -997,7 +997,7 @@ class MoveTests(unittest.TestCase):
         self.assertLess(
             self.calls.index(('mount', '/mnt/nekoserver-media')), self.calls.index(('start', ('docker.service',)))
         )
-        self.assertIn('The media HDD is the old drive, unchanged', self.said[-1])
+        self.assertIn('The media drive is still the old drive, unchanged', self.said[-1])
         # The old drive can't be mounted (unplugged meanwhile): the apps are not started,
         # and the record stays for resume.
         self.calls.clear()
@@ -1024,8 +1024,8 @@ class MoveTests(unittest.TestCase):
             stopped=['docker.service'],
         )
         self.assertEqual(migrate.resume(self.settings, self.said.append, self.journal, self.staging, self.fstab), 1)
-        self.assertIn('Going back stopped', self.said[-1])
-        self.assertIn('The media HDD is still the drive it was moved to, unchanged', self.said[-1])
+        self.assertIn('Going back to the old drive stopped', self.said[-1])
+        self.assertIn('The media drive is still the drive it was moved to, unchanged', self.said[-1])
 
     def test_an_fstab_line_the_switch_could_not_rewrite_stops_the_move_before_anything_changes(self):
         """A drive's line written as /dev/disk/by-uuid/... is accepted, or refused before
@@ -1036,7 +1036,8 @@ class MoveTests(unittest.TestCase):
         with mock.patch.object(migrate, 'differences', return_value=[]):
             self.assertEqual(self.move(), 2)
         self.assertEqual(self.calls, [])
-        self.assertIn('exactly one line that mounts /mnt/nekoserver-media, starting with UUID=hdd-0001', self.said[-1])
+        self.assertIn('exactly one line in', self.said[-1])
+        self.assertIn('that opens /mnt/nekoserver-media and starts with UUID=hdd-0001', self.said[-1])
         self.assertFalse(self.journal.exists())
 
     def test_apps_that_ran_and_were_stopped_again_still_mean_starting_over(self):
@@ -1114,7 +1115,7 @@ class MoveTests(unittest.TestCase):
         migrate.copy_note(self.journal, 'media_hdd').write_text(json.dumps(note))
         self.mounted[str(self.staging)] = ('newbig-0001', 'ext4', '')  # mounted again
         self.assertEqual(self.move(), 1)
-        self.assertIn('is not empty: it holds from-the-first-move', self.said[-1])
+        self.assertIn('is not empty. It holds from-the-first-move', self.said[-1])
         note['contents'] = migrate.contents(self.staging)
         migrate.copy_note(self.journal, 'media_hdd').write_text(json.dumps(note))
         self.mounted[str(self.staging)] = ('newbig-0001', 'ext4', '')
@@ -1155,7 +1156,7 @@ class MoveTests(unittest.TestCase):
 
         # Both moved: it asks which, and changes nothing.
         self.assertEqual(go_back(), 2)
-        self.assertIn('Both drives were moved: say which one goes back', self.said[-1])
+        self.assertIn('Both drives were moved. Say which one goes back', self.said[-1])
         self.assertFalse(self.journal.exists())
         # --drive media_hdd: the HDD, never the SSD (the first in the settings).
         go_back('media_hdd')
@@ -1265,7 +1266,9 @@ class MoveTests(unittest.TestCase):
             mock.patch.object(migrate, 'run', wrong_mount),
         ):
             self.assertEqual(self.move(), 2)
-        self.assertIn('did not mount the new drive newbig-0001 (it shows hdd-0001)', self.said[-1])
+        self.assertIn(
+            'The new drive newbig-0001 did not open at /mnt/nekoserver-media (it shows hdd-0001)', self.said[-1]
+        )
         self.assertNotIn(('setup',), self.calls)
         self.assertEqual(migrate.read(self.journal)['phase'], 'switching')
 
@@ -1278,7 +1281,7 @@ class MoveTests(unittest.TestCase):
         # Resume carries on on the new drive: it never says the old one is in use.
         self.start_fails = set()
         self.assertEqual(migrate.resume(self.settings, self.said.append, self.journal, self.staging, self.fstab), 0)
-        self.assertNotIn('the old drive, unchanged', ' '.join(self.said))
+        self.assertNotIn('still the old drive, unchanged', ' '.join(self.said))
         self.assertIn('the new drive', self.said[-1])
         self.assertFalse(self.journal.exists())
         # An older record ("restart_failed" after the switch) is told apart by the drive mounted.
@@ -1319,7 +1322,7 @@ class MoveTests(unittest.TestCase):
             migrate.record(self.journal, phase='copying')
             said = []
             self.assertEqual(upgrade.upgrade('v99.0.0', self.settings, said.append, journal=self.dir / 'u.json'), 2)
-            self.assertIn('A move to another drive is not finished', said[-1])
+            self.assertIn('A move to a new drive is not finished', said[-1])
             with open(self.dir / 'operation.lock', 'a') as held:
                 fcntl.flock(held, fcntl.LOCK_EX)
                 self.assertEqual(upgrade.upgrade('v99.0.0', self.settings, said.append), 2)

@@ -1373,7 +1373,7 @@ class DriveFolderTests(unittest.TestCase):
         self.assertEqual(self.make(downloads=False, when_full=True)['state'], 'done')
         before = self.pc.settings()
         restarts = [c for c in self.pc.calls() if c.startswith('docker compose')]
-        words = 'A change on the Drives page is not finished yet (restart the computer)'
+        words = 'A change on the Drives page is not finished yet (if it stopped half way, restart your server)'
         with mock.patch.object(migrate, 'unfinished_job', return_value=words):
             answer = self.pc.ask(change='add', kind='movies', path=str(self.pc.films), how='in_place', downloads=True)
             self.assertEqual(answer['state'], 'refused')

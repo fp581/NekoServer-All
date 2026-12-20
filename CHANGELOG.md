@@ -126,6 +126,7 @@ After upgrading, the next setup run recreates the app containers once (a setting
 - The Drives page says what an old copy is under it: where your files were before the last move, kept until you delete it so you can move them back.
 - The Family Nest Restore card's button now says where the files go: "Restore into the new folder".
 - More buttons say what they do: on the Drives page "Use this one" is now "Erase and use as the replacement", "Move back" names the kind and the drive ("Move photos back to Extra drive d3"), and "Give it up" is "Finish without that drive" (only for a drive you have lost for good; "Let this change go" for a change that names no drive). On the Family Nest page "Remove the slot" is "Delete <name>'s backups and the space kept for them", the badge "Not mounted" is "Its drive is not connected", "Make the slot" is "Make room for their backups", "Tidy up now" is "Remove old backups now" (with "When old backups are removed" for its time), "Pair with this nest" and "Pair with the new invite" are "Connect to this nest" and "Use the new invite", and "Bring back" is "Bring back a copy". The documents and the server's messages use the new names, and taking backup cards back says "Using these cards again".
+- The terminal tool that moves a whole drive to a new one (`sudo python3 migrate.py`) now talks the way the dashboard does: "apps drive" and "media drive" instead of "application SSD" and "media HDD", "stopped half way" instead of "cut off", short sentences, and the command to run last, after the plain words.
 
 ## v2.0.0-rc.12
 

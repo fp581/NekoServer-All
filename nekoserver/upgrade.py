@@ -144,7 +144,10 @@ def nothing_at_work(lock=SETUP_LOCK, journal=JOURNAL, maintenance=None, recovery
     if monthly and Path(maintenance or MAINTENANCE_JOURNAL).exists():
         return UNFINISHED_MONTHLY
     if Path(MIGRATE_JOURNAL).exists():
-        return 'A move to another drive is not finished yet (sudo python3 migrate.py resume)'
+        return (
+            'A move to a new drive is not finished yet (if it stopped half way, finish it with: '
+            'sudo python3 migrate.py resume)'
+        )
     if (storage_jobs.STATE / storage_jobs.JOURNAL).exists():
         return 'A change on the Drives page is not finished yet (Try again there, or Finish without that drive for a drive lost for good, or restart the computer)'
     return held_lock_reason(
