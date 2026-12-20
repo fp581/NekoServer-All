@@ -102,6 +102,8 @@ class DashboardFilesTests(unittest.TestCase):
             'mirror': 'drives',
             # The Downloads through a VPN card on Your apps.
             'download': 'apps',
+            # The Backups page's "Old backups may go".
+            'old': 'old backups',
         }
         self.assertEqual({page.split('-')[0] for page in ops}, set(words))
         guide = (ROOT / 'DASHBOARD.md').read_text()
