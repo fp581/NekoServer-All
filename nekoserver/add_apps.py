@@ -614,6 +614,9 @@ def added(item, choice, files, config, row, out, setup):
     # that add, the steps are as that run left them, and the snapshot is taken anew.
     earlier = last_report(config)
     row['failed_by'] = failed_by(config, earlier)
+    # A step this item's own add left failing is never "as it was before": another app's
+    # add in between (which failed_by does not blame) must not make a Try again forgive it.
+    own_failures = {s for s, who in row['failed_by'].items() if isinstance(who, list) and item in who}
     earlier = earlier.get('earlier') or {} if earlier.get('status') == 'refused' else earlier
     records = upgrade.step_records(config)
     if (
@@ -622,12 +625,13 @@ def added(item, choice, files, config, row, out, setup):
         and 'before' in earlier
         and stands(config, earlier)
     ):
-        row['before'] = earlier['before']
+        before = earlier['before']
     else:
         # Only the steps outcome() forgives when they are as they were: the connecting
         # ones and the logins. The collector's last_add forgives the same ones by this.
         kept = [s for s in row['steps'] if s in records and (s in connecting(item) or s == 'accounts')]
-        row['before'] = {s: {k: records[s].get(k) for k in ('status', 'reason')} for s in kept}
+        before = {s: {k: records[s].get(k) for k in ('status', 'reason')} for s in kept}
+    row['before'] = {s: was for s, was in before.items() if s not in own_failures}
     write_report(config, row)
     save_switch([settings, also], item, choice, out)
     log_file = fresh_log(config)

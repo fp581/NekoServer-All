@@ -588,6 +588,36 @@ class AddRunTests(unittest.TestCase):
         self.assertFalse(any('phone' in line for line in row['said']))
         self.assertEqual(self.report()['before'], {'gateway_tailnet': phone})
 
+    def test_a_step_an_items_own_add_left_failing_is_not_forgiven_after_another_add(self):
+        # Photos' add leaves its home address failing; Nextcloud is added (that failure was
+        # there before, so not Nextcloud's doing); Try again on Photos still fails it.
+        state = self.data / 'installer/state'
+        state.mkdir(parents=True)
+        for item in ('media_photos', 'nextcloud'):
+            for app in add_apps.item_apps(explanations.EXTRA_BY_ID[item]):
+                (self.data / 'compose' / app).mkdir(parents=True, exist_ok=True)
+                (self.data / 'compose' / app / 'compose.yaml').write_text('services: {}\n')
+        (state / 'state.json').write_text(json.dumps({'gateway_lan': {'status': 'success'}}))
+        failing = {'status': 'failed', 'reason': 'Caddy did not start'}
+
+        def add(item, step):
+            def setup(project, settings, account, log_file, profile):
+                records = json.loads((state / 'state.json').read_text())
+                (state / 'state.json').write_text(
+                    json.dumps({**records, step: {'status': 'success'}, 'gateway_lan': failing})
+                )
+                Path(log_file).write_text('[2026-12-04T10:00:00+00:00] Finished: 1 of 2 steps done\n')
+                return 0
+
+            with mock.patch.object(add_apps, 'profile_for', return_value=('full', [step, 'gateway_lan'])):
+                return add_apps.add(item, None, self.settings, out=lambda _: None, setup=setup)['status']
+
+        self.assertEqual(add('media_photos', 'photos'), 'fail')
+        self.assertEqual(add('nextcloud', 'nextcloud'), 'pass')
+        self.assertEqual(add('media_photos', 'photos'), 'fail')
+        # Nor by the collector once setup runs again: "before" never holds that step.
+        self.assertNotIn('gateway_lan', self.report()['before'])
+
     def test_a_try_again_after_a_report_without_before_takes_it_from_the_records(self):
         # A report from an earlier release, or from an add that stopped before it kept its
         # "before": the phone's setup that waited already is still not the add's doing.
