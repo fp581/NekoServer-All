@@ -136,7 +136,8 @@ pub fn checked(op: &str, request: &Value) -> std::result::Result<Value, &'static
     // "beside_ok" for a move, or a move back, that backs a kind up on its own drive
     // (storage_jobs.py beside_ticked); "old_copy_ok" for releasing a drive that is away
     // and holds an old copy (release); "extra_ok" for erasing a disk a mirror could take
-    // (use).
+    // (use); "saved_ok" for deleting an old copy or set-aside files that may hold the only
+    // copy of a file (delete_old).
     let tick = |asked: &mut Value, name: &str| {
         if request[name] == true {
             asked[name] = json!(true);
@@ -184,6 +185,9 @@ pub fn checked(op: &str, request: &Value) -> std::result::Result<Value, &'static
             kind(&mut asked)?;
             copy(&mut asked)?;
             confirm(&mut asked)?;
+            // The window's tick that what may be the only copy of a file was saved: the job
+            // checks it itself (storage_jobs.py delete_old, delete_kept).
+            tick(&mut asked, "saved_ok");
         }
         _ => {
             let array = request["array"]
@@ -419,8 +423,11 @@ pub(crate) fn stuck_in(cfg: &Value, journal: &Value, table: &str, by_uuid: &Path
                 "away": away_in(cfg, place, table, by_uuid)})
         })
         .collect();
+    // tried_again: a Try again did not finish it, so Cancel this change is offered even
+    // with every drive there (storage_jobs.py give_up, stuck_advice).
     json!({"job": journal["job"], "kind": journal["request"]["kind"],
-        "committed": journal["committed"] == true, "needs": needs})
+        "committed": journal["committed"] == true, "needs": needs,
+        "tried_again": journal["tried_again"] == true})
 }
 /// Why the drive `place` is away: "missing" (nothing mounted at its folder, or no such
 /// drive), "other" (another filesystem there), None when it is there.
@@ -503,18 +510,20 @@ pub fn data_kinds(cfg: &Value, look: &Value) -> Vec<Value> {
                 .as_str()
                 .filter(|p| place(&json!(p)).is_some())
                 .unwrap_or(fallback);
-            let old = look["old_copies"]
+            // Every old copy of the kind, the newest first: each has its own row and Delete.
+            let mut old: Vec<Value> = look["old_copies"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .filter(|c| c["kind"] == kind)
-                .max_by(|a, b| {
-                    a["at"]
-                        .as_f64()
-                        .unwrap_or(0.0)
-                        .total_cmp(&b["at"].as_f64().unwrap_or(0.0))
-                })
-                .cloned();
+                .cloned()
+                .collect();
+            old.sort_by(|a, b| {
+                b["at"]
+                    .as_f64()
+                    .unwrap_or(0.0)
+                    .total_cmp(&a["at"].as_f64().unwrap_or(0.0))
+            });
             let size = &look["sizes"][kind];
             json!({
                 "kind": kind,
@@ -523,7 +532,7 @@ pub fn data_kinds(cfg: &Value, look: &Value) -> Vec<Value> {
                 "place_words": crate::drives::drive_words(place),
                 "bytes": size["bytes"].as_u64(),
                 "measured_at": size["at"].as_f64(),
-                "old_copy": old,
+                "old_copies": old,
                 "targets": look["targets"][kind].as_array().cloned().unwrap_or_default(),
                 // Backed up on the drive it is on (the last look; the backups page's "same drive").
                 "same_drive": look["same_drive"].as_array().is_some_and(|k| k.iter().any(|v| v.as_str() == Some(kind))),
@@ -726,6 +735,13 @@ mod tests {
         }
         let copy = json!({"kind": "music", "copy": "0123456789abcdef", "confirm": "delete music"});
         assert!(checked("app_data_delete_old", &copy).is_ok());
+        // The tick that what may be the only copy of a file was saved goes on; only true.
+        for (tick, passed) in [(json!(true), true), (json!(1), false)] {
+            let mut ticked = copy.clone();
+            ticked["saved_ok"] = tick;
+            let asked = checked("app_data_delete_old", &ticked).unwrap();
+            assert_eq!(asked.get("saved_ok").is_some(), passed, "{asked}");
+        }
         assert_eq!(
             checked("app_data_move_back", &copy).unwrap(),
             json!({"job": "back", "kind": "music", "copy": "0123456789abcdef"})
@@ -848,7 +864,12 @@ mod tests {
             stuck,
             json!({"job": "move", "kind": "photos", "committed": true, "needs": [
                 {"place": "media", "words": "Media and backups drive", "away": null},
-                {"place": "d3", "words": "Extra drive d3", "away": "other"}]})
+                {"place": "d3", "words": "Extra drive d3", "away": "other"}], "tried_again": false})
+        );
+        let tried = json!({"job": "move", "tried_again": true, "undo": {}});
+        assert_eq!(
+            stuck_in(&cfg, &tried, &table, &by_uuid)["tried_again"],
+            true
         );
         // Leaving a lost drive: only the one it went to.
         let left = json!({"job": "back", "undo": {"here": "d4", "to": "media", "here_away": true}});
@@ -962,7 +983,20 @@ mod tests {
         assert_eq!(row("photos")["place"], "d3");
         assert_eq!(row("photos")["place_words"], "Extra drive d3");
         assert_eq!(row("photos")["bytes"], 7);
-        assert_eq!(row("photos")["old_copy"]["copy"], "b");
+        let copies: Vec<&Value> = row("photos")["old_copies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .collect();
+        assert_eq!(
+            copies
+                .iter()
+                .map(|c| c["copy"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["b", "a"],
+            "every old copy of a kind is listed, the newest first"
+        );
+        assert_eq!(row("movies")["old_copies"], json!([]));
         assert_eq!(row("photos")["targets"][0]["to"], "media");
         assert_eq!(
             row("music")["place"],
