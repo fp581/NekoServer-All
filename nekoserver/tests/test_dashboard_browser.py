@@ -127,7 +127,7 @@ def drives_snapshot():
             'place_words': 'Media and backups drive',
             'bytes': 4e11,
             'measured_at': time.time() - 600,
-            'old_copy': None,
+            'old_copies': [],
             'same_drive': True,
             'targets': [{'to': 'ssd', 'words': 'Apps drive', 'ok': True, 'beside': [], 'beside_words': None}],
         },
@@ -138,7 +138,7 @@ def drives_snapshot():
             'place_words': 'Apps drive',
             'bytes': 3e10,
             'measured_at': time.time() - 600,
-            'old_copy': None,
+            'old_copies': [],
             'same_drive': False,
             'targets': [
                 {
@@ -178,9 +178,9 @@ def drives_to_press():
     music = {
         'kind': 'music', 'words': 'Music', 'place': 'ssd', 'place_words': 'Apps drive', 'bytes': 3e10,
         'measured_at': time.time() - 600, 'same_drive': False, 'targets': [],
-        'old_copy': {'copy': 'nekoserver-old-music-70d5306d30f68726', 'place': 'media',
-                     'place_words': 'Media and backups drive', 'bytes': 3e10, 'at': time.time() - 3600,
-                     'delete_words': 'delete music'},
+        'old_copies': [{'copy': '70d5306d30f68726', 'id': '1a2b3c4d5e6f7081', 'place': 'media',
+                        'place_words': 'Media and backups drive', 'bytes': 3e10, 'at': time.time() - 3600,
+                        'delete_words': 'delete music'}],
     }  # fmt: skip
     status = {
         **snapshot(),
@@ -513,7 +513,9 @@ class DrivesInBrowserTests(unittest.TestCase):
                     self.assertIn(
                         'Your music would then be backed up on the drive it is on.', answer['before']['words']
                     )
-                    self.assertEqual(answer['before']['tick'], 'I understand that the backup will be on the same drive.')
+                    self.assertEqual(
+                        answer['before']['tick'], 'I understand that the backup will be on the same drive.'
+                    )
                     self.assertIs(answer['before']['off'], True, '"Move here" waits for the tick')
                     self.assertIs(answer['on'], True)
                     sent = [r for r in self.control.asked if r.get('op') == 'app_data_move']

@@ -408,7 +408,7 @@ def kind_row(old_copy=None, targets=()):
         'place_words': 'Media and backups drive',
         'bytes': 1e9,
         'measured_at': NOW,
-        'old_copy': old_copy,
+        'old_copies': [] if old_copy is None else [old_copy],
         'targets': list(targets),
         'same_drive': False,
     }
@@ -418,6 +418,7 @@ def an_old_copy(**more):
     return {
         'kind': 'photos',
         'copy': OLD,
+        'id': 'feedfacefeedface',
         'place': 'd3',
         'place_words': 'Extra drive d3',
         'bytes': 2e9,
@@ -558,6 +559,22 @@ class DrivesNewWordsTests(unittest.TestCase):
         self.assertIn(newer, untucked['window'])
         ticked = drives({'data_kinds': [kind_row(copy)]}, steps=[*steps[:-1], ('tick', 'I have saved'), ('submit',)])
         self.assertEqual([route for route, _ in ticked['sent']], ['/api/control/data-delete-old'])
+        # Named by the id that changes with what it holds, with the tick the server checks itself.
+        [[_, body]] = ticked['sent']
+        self.assertEqual((body['copy'], body['saved_ok']), ('feedfacefeedface', True))
+        plain = drives({'data_kinds': [kind_row(an_old_copy())]}, steps=steps)
+        [[_, body]] = plain['sent']
+        self.assertEqual(body['copy'], 'feedfacefeedface')
+        self.assertNotIn('saved_ok', body)
+
+    def test_every_old_copy_of_a_kind_has_its_own_row_and_delete(self):
+        rows = [an_old_copy(), an_old_copy(copy='fedcba9876543210', id='0011223344556677', place_words='Apps drive')]
+        row = kind_row()
+        row['old_copies'] = rows
+        page = drives({'data_kinds': [row]})
+        self.assertIn('Old copy on the Extra drive d3', page['page'])
+        self.assertIn('Old copy on the Apps drive', page['page'])
+        self.assertEqual(page['page'].count('Delete the old copy'), 2)
 
     def test_each_reason_s_newer_words_are_said_before_delete_and_before_move_back(self):
         import storage_jobs
@@ -619,7 +636,7 @@ class DrivesNewWordsTests(unittest.TestCase):
         typed = [('type', 'drive-confirm', 'delete kept photos'), ('type', 'drive-pin', '1234')]
         steps = [('press', KEPT_DELETE), *typed, ('tick', 'I have looked'), ('submit',), ('submit',), ('release',)]
         done = drives(look={'kept': [row]}, steps=steps, held=True)
-        body = {'kind': 'photos', 'copy': row['id'], 'confirm': 'delete kept photos', 'pin': '1234'}
+        body = {'kind': 'photos', 'copy': row['id'], 'confirm': 'delete kept photos', 'pin': '1234', 'saved_ok': True}
         self.assertEqual(done['sent'], [['/api/control/data-delete-old', body]])
         untucked = drives(look={'kept': [row]}, steps=[('press', KEPT_DELETE), *typed, ('submit',)])
         self.assertEqual(untucked['sent'], [])
@@ -667,6 +684,27 @@ class DrivesNewWordsTests(unittest.TestCase):
         self.assertIn(['Finish without that drive', True], said['windowButtons'])  # waits for the PIN
         self.assertTrue(said['window'].startswith('Do this only if you have lost that drive for good.'))
 
+    def test_cancel_this_change_comes_once_a_try_again_failed_with_every_drive_here(self):
+        """The fourth review (903): a change that fails the same way every time (an app that never
+        stops) has a way out while every drive is there, once Try again could not finish it."""
+        needs = [{'place': 'd3', 'words': 'Extra drive d3', 'away': None}]
+        for tried, offered in ((False, False), (True, True)):
+            with self.subTest(tried=tried):
+                stuck = {
+                    'working': False,
+                    'unfinished': True,
+                    'result': {'state': 'failed', 'message': 'Not finished.'},
+                    'stuck': {'job': 'move', 'needs': needs, 'tried_again': tried},
+                }
+                answer = {'ok': True, 'looked_at': NOW, 'look': {'disks': [], 'away': []}, 'storage_job': stuck}
+                flow = {'status': {'generated_at': NOW, 'disks': [], 'data_kinds': [], 'arrays': []},
+                        'answer': answer, 'steps': [['press', 'Cancel this change']] if offered else []}  # fmt: skip
+                [said] = page(('drivesFlow', flow))
+                self.assertEqual('Cancel this change' in said['page'], offered)
+                self.assertNotIn('Finish without that drive', said['page'])
+                if offered:
+                    self.assertEqual(said['title'], 'Cancel this change?')
+
     def test_the_page_and_the_job_send_a_mirror_s_disk_to_the_same_button(self):
         import storage_jobs
 
@@ -678,7 +716,9 @@ class DrivesNewWordsTests(unittest.TestCase):
         self.assertIn("'Erase and use as the replacement'", page_source)
 
     def test_a_result_that_cannot_be_read_is_said_as_a_warning_with_its_words(self):
-        said = 'Your server cannot tell how the last change to your drives ended, because its note is damaged or too big.'
+        said = (
+            'Your server cannot tell how the last change to your drives ended, because its note is damaged or too big.'
+        )
         [outcome] = page(
             ('driveOutcome', {'working': False, 'result': {'state': 'unreadable', 'path': '/run/x', 'message': said}})
         )

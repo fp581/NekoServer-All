@@ -11266,7 +11266,12 @@ function deleteOld(k, copy) {
     text(copy.delete_words),
     'Delete the old copy',
     (confirm, pin) =>
-      drivesSent('data-delete-old', { kind: k.kind, copy: copy.copy, confirm, pin }, 'Deleting the old copy…'),
+      drivesSent(
+        'data-delete-old',
+        // Named by the id that changes with what it holds, with the tick the server checks too.
+        { kind: k.kind, copy: copy.id, confirm, pin, ...(copy.newer_words ? { saved_ok: true } : {}) },
+        'Deleting the old copy…'
+      ),
     'button danger',
     copy.newer_words ? 'I have saved what I need from this old copy.' : null
   );
@@ -11277,9 +11282,8 @@ function deleteOld(k, copy) {
 function oldCopyWhyNot(copy) {
   return text(object(copy).delete_why_not) || null;
 }
-function oldCopyRow(k, busy, signed) {
-  const copy = object(k.old_copy),
-    row = el('div', 'drive-old'),
+function oldCopyRow(k, copy, busy, signed) {
+  const row = el('div', 'drive-old'),
     whyNot = oldCopyWhyNot(copy),
     // Why a move back would be refused (on the drive the files are on now, or on a drive
     // that is away): not offered then (storage_jobs.py back_problem, copy_away).
@@ -11375,7 +11379,11 @@ function deleteKept(row) {
     text(row.delete_words),
     KEPT_DELETE,
     (confirm, pin) =>
-      drivesSent('data-delete-old', { kind: row.kind, copy: row.id, confirm, pin }, 'Deleting the set-aside files…'),
+      drivesSent(
+        'data-delete-old',
+        { kind: row.kind, copy: row.id, confirm, pin, saved_ok: true },
+        'Deleting the set-aside files…'
+      ),
     'button danger',
     'I have looked at them and saved what I need.'
   );
@@ -11463,8 +11471,9 @@ function kindCard(k, busy, signed, outcome) {
   if (outcome) {
     card.append(el('p', outcome[0] === 'fail' ? 'reason' : 'drive-last', 'Last change: ' + outcome[1]));
   }
-  if (k.old_copy) {
-    card.append(oldCopyRow(k, busy, signed));
+  // Every old copy of the kind, the newest first (storage.rs data_kinds), each with its own buttons.
+  for (const copy of list(k.old_copies)) {
+    card.append(oldCopyRow(k, object(copy), busy, signed));
   }
   if (signed) {
     const move = button('Move to…', () => moveDialog(k, busy), 'button small');
@@ -11601,9 +11610,13 @@ function stuckBox(job) {
   const again = button('Try again', () => finishStuck('data-retry'), 'button small');
   again.disabled = needs.away.length > 0;
   actions.append(again);
-  if (needs.away.length || !needs.named) {
-    const label = needs.named ? FINISH['data-give-up'][2] : LET_GO_LABEL;
-    actions.append(button(label, () => finishStuck('data-give-up', needs.named), 'button small danger'));
+  // Cancel this change also once a Try again could not finish it with every drive there
+  // (storage_jobs.py give_up, stuck_advice).
+  const tried = object(job.stuck).tried_again === true;
+  if (needs.away.length || !needs.named || tried) {
+    const away = needs.away.length > 0;
+    const label = away ? FINISH['data-give-up'][2] : LET_GO_LABEL;
+    actions.append(button(label, () => finishStuck('data-give-up', away), 'button small danger'));
   }
   nodes.push(actions);
   if (needs.away.length) {
