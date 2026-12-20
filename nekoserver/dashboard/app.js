@@ -7544,7 +7544,7 @@ function desktopMenu(r, name) {
     !name.toLowerCase().includes(label.toLowerCase());
   const what = inside ? label + ' and everything started from it' : 'it';
   return {
-    title: inside ? name + ' · part of ' + label : label,
+    title: inside ? name + ' · belongs to ' + label : label,
     subtitle: 'Opened on the desktop',
     items: [
       {
@@ -8527,7 +8527,7 @@ function systemUpdatesNote(sys) {
   const recovery =
     sys?.rolling && monthly && sys?.boot_snapshots
       ? ' OS recovery backup: that snapshot, taken before each monthly system update. After a bad update, start the computer from it in the boot menu.'
-      : ' OS recovery backup: NekoServer has not made one yet. The nightly host backup saves the system settings NekoServer manages, not the whole system disk.';
+      : ' OS recovery backup: NekoServer has not made one yet. The nightly host backup saves the system settings NekoServer manages, not the whole system drive.';
   return (
     installs +
     ' The app snapshots cannot undo a Linux, kernel or Docker upgrade. A move to a new Linux release (a new Ubuntu, say) is a separate step you do yourself. Running  sudo bash install.sh  also installs what NekoServer needs, and on Arch that updates the whole system.' +
@@ -8541,7 +8541,7 @@ function rollingUpdatesNote(monthly) {
   if (monthly)
     return (
       rolling +
-      ' NekoServer installs all system updates on the monthly night (the 1st), after the rest of that night’s work went well. It does so only after taking a snapshot of the system disk that the boot menu can start. Without such a snapshot, it leaves the updates to you. (The snapshot needs snapper with grub-btrfs and its grub-btrfsd service on, limine-snapper-sync and its service on, or openSUSE’s own.)'
+      ' NekoServer installs all system updates on the monthly night (the 1st), after the rest of that night’s work went well. It does so only after taking a snapshot of the system drive that the boot menu can start. Without such a snapshot, it leaves the updates to you. (The snapshot needs snapper with grub-btrfs and its grub-btrfsd service on, limine-snapper-sync and its service on, or openSUSE’s own.)'
     );
   return (
     rolling +
@@ -8685,7 +8685,7 @@ const GUIDES = {
     steps: [
       'On the server, open a terminal window.',
       'Check that service and its schedule with the commands below.',
-      'Make sure the app SSD is connected. If it still fails, run setup again.'
+      'Make sure the apps drive is connected. If it still fails, run setup again.'
     ],
     unit: 'nekoserver-dashboard-collect.service',
     extra: 'systemctl status nekoserver-dashboard-collect.timer --no-pager'
@@ -8770,7 +8770,8 @@ const GUIDES = {
   },
   integrity: {
     title: 'Repair a damaged or missing copy',
-    intro: 'To fix a checksum warning, you need a copy that still matches. Never delete the other copies.',
+    intro:
+      'When a backup copy no longer matches its fingerprint (checksum), you need a copy that still matches. Never delete the other copies.',
     steps: [
       'Connect the USB backup drive if you have one, so both copies are checked.',
       'Start the recovery helper below and choose “Check or repair a drive”, then “Fix damaged backup copies”.',
@@ -8796,18 +8797,18 @@ const GUIDES = {
     steps: [
       'Open Backups and check that every backup shows a recent good copy. Plug in the USB drive if it is not connected.',
       'Get a new drive at least as big. Connect it next to the old one and format it yourself, because NekoServer never formats a drive.',
-      'For the app SSD or the media HDD, run the first command below in the NekoServer folder. It lists where each drive can move. Then move it with the second command (STORAGE.md, “Moving to a bigger drive”). The old drive stays as it is.',
-      'For the system disk (OS SSD), follow RECOVERY.md, “Replace the OS and reattach the existing store”.'
+      'For the apps drive or the media drive, run the first command below in the NekoServer folder. It lists where each drive can move. Then move it with the second command (STORAGE.md, “Moving to a bigger drive”). The old drive stays as it is.',
+      'For the system drive, follow RECOVERY.md, “Replace the OS and reattach the existing store”.'
     ],
     extra: 'sudo python3 migrate.py list\nsudo python3 migrate.py move --drive media_hdd --to <UUID>'
   },
   acceptance: {
     title: 'Check that everything really works',
-    intro: '“Running”, “backed up” and “restore tested” are three different things.',
+    intro: '“Running”, “backed up” and “tested bringing files back” are three different things.',
     steps: [
       'Play something in each app, and try your phone if you use one.',
       'Run the checker below. It saves a report.',
-      'Try a test restore with the recovery helper, then note that you did it with the second command (--manual).'
+      'Test bringing files back with the recovery helper, then note that you did it with the second command (--manual).'
     ],
     acceptance: true
   },
@@ -8978,7 +8979,9 @@ function guideCommands(guide, unit) {
       run
         ? commandBox(run)
         : note('In the saved NekoServer folder, run: sudo python3 acceptance.py --profile full --save'),
-      note('To add a test you did yourself, such as a test restore, add --manual. It asks you about each one.')
+      note(
+        'To add a test you did yourself, such as a test of bringing files back, add --manual. It asks you about each one.'
+      )
     );
     if (run) {
       nodes.push(commandBox(run + ' --manual'));
@@ -9015,7 +9018,7 @@ const HELP_CARDS = [
   ['sensors', 'A sensor is missing', 'Why, and how to add one.'],
   ['fans', 'Fans don’t change', 'Find your fans and check fan control.'],
   ['lights', 'Lights don’t change', 'Check OpenRGB and the i2c driver.'],
-  ['acceptance', 'Check it really works', 'Playback, backups and a test restore.'],
+  ['acceptance', 'Check it really works', 'Playback, backups and a test of bringing files back.'],
   ['updates', 'About updates', 'Weekly app updates, the monthly check, big versions.'],
   ['slow', 'The server is slow', 'What keeps it busy, and what is normal.']
 ];

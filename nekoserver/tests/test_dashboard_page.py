@@ -66,7 +66,7 @@ class DashboardPageTests(unittest.TestCase):
         )
         self.assertTrue(rolling.startswith('This Linux only updates as a whole'))
         self.assertNotIn('installs security updates', rolling)
-        self.assertIn('snapshot of the system disk', rolling)
+        self.assertIn('snapshot of the system drive', rolling)
         self.assertIn('does not install system updates', rolling_off)
         # The boot-menu snapshot is the way back after a bad system update, and is said.
         self.assertIn('OS recovery backup: that snapshot, taken before each monthly', rolling)

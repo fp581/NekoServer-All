@@ -179,7 +179,7 @@
             </div>
             <a href="#attention" class="text-link" data-only="home">View all →</a>
           </header>
-          <div id="attention-list"><p class="empty">Waiting for a health snapshot.</p></div>
+          <div id="attention-list"><p class="empty">Waiting for the first health check.</p></div>
         </section>
 
         <section class="panel ask" data-page="ask">
@@ -248,7 +248,7 @@
             <div>
               <span class="eyebrow">A LITTLE PEACE OF MIND</span>
               <h2>Backups &amp; protection</h2>
-              <p>Last good copies, next runs and whether a restore was tried.</p>
+              <p>Your newest good copies, the next runs, and whether bringing files back was tested.</p>
             </div>
             <button class="button small secondary" type="button" data-guide="recovery">How to recover</button>
           </header>
@@ -369,7 +369,7 @@
             <div>
               <span class="eyebrow">WHAT'S RUNNING</span>
               <h2>Processes</h2>
-              <p>Programs running on the server, including inside your apps. Only names are shown.</p>
+              <p>Programs running on the server, including inside your apps. This page shows only their names.</p>
             </div>
             <span class="badge neutral" id="process-count">Waiting</span>
           </header>
@@ -449,9 +449,12 @@
         <section class="panel" data-page="updates">
           <header class="section-head with-cat" data-cat="updates">
             <div>
-              <span class="eyebrow">KEPT SAFE BEFORE IT CHANGES</span>
+              <span class="eyebrow">A SNAPSHOT BEFORE EVERY CHANGE</span>
               <h2>Updates</h2>
-              <p>Every app update takes a snapshot first, checks the app afterwards, and is undone if it fails.</p>
+              <p>
+                Before every app update, NekoServer takes a snapshot. It checks the app afterwards and undoes the update
+                if it fails.
+              </p>
             </div>
           </header>
           <div class="update-tabs" role="tablist" aria-label="What to update">
@@ -486,7 +489,7 @@
               <span class="eyebrow">WHERE YOUR FILMS, SHOWS AND MUSIC LIVE</span>
               <h2>Media folders</h2>
               <p>
-                Connect more folders, take one away, and choose where new downloads go. Your files are never deleted.
+                Connect more folders, disconnect one, and choose where new downloads go. Your files are never deleted.
               </p>
             </div>
           </header>
@@ -511,11 +514,11 @@
         <section class="panel" data-page="drives">
           <header class="section-head">
             <div>
-              <span class="eyebrow">WHERE EVERYTHING IS KEPT</span>
+              <span class="eyebrow">WHERE EVERYTHING IS STORED</span>
               <h2>Drives</h2>
               <p>
-                Every disk in this server, what it holds, and where each kind of data is kept. Nothing is erased or
-                deleted without your PIN and a typed confirm.
+                Every disk in this server, what is on it, and where each kind of file is stored. Nothing is erased or
+                deleted until you type a confirmation and your PIN.
               </p>
             </div>
           </header>
@@ -526,11 +529,11 @@
         <section class="panel" data-page="cards">
           <header class="section-head">
             <div>
-              <span class="eyebrow">A COPY YOU KEEP ELSEWHERE</span>
+              <span class="eyebrow">A COPY YOU KEEP SOMEWHERE ELSE</span>
               <h2>Backup cards</h2>
               <p>
                 SD cards and USB sticks that hold a copy of your photos and documents. Plug one in, and NekoServer adds
-                what is new each night; keep the cards somewhere else, away from the server.
+                what is new each night. Store the cards somewhere else, away from the server.
               </p>
             </div>
           </header>
@@ -546,8 +549,8 @@
               <span class="eyebrow">BACKUPS WITH FAMILY</span>
               <h2>Family Nest</h2>
               <p>
-                This home's folders, backed up every night to a family member's NekoServer in another house, over
-                Tailscale; and room here for theirs. Everything on this page needs your PIN.
+                Back up this home's folders every night to a family member's NekoServer in another house, over
+                Tailscale, and give them a space here for theirs. Everything on this page needs your PIN.
               </p>
             </div>
           </header>
@@ -585,8 +588,8 @@
           <div class="callout">
             <strong>Sharing a problem?</strong>
             <p>
-              Download a short summary with versions and status counts only: no file paths, addresses or passwords. Read
-              it before sharing.
+              Download a short summary with only versions and status counts. It has no file paths, addresses or
+              passwords. Read it before you share it.
             </p>
             <button class="button secondary" type="button" id="export">Download summary</button>
           </div>
