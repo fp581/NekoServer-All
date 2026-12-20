@@ -2511,7 +2511,10 @@ const RESTORE_NAMES = {
 const RESTORE_HOW =
   ' Try one with the recovery menu (sudo bash install.sh --recover; RECOVERY.md), look at what came back, then record it: in the NekoServer folder, sudo python3 acceptance.py --profile full --save --manual, and answer yes for that test.';
 /* Restore confidence for the backups this server actually makes: each kind of data
- * needs its own witnessed restore test, and "Yes" only once every one has passed. */
+ * needs its own witnessed restore test, and "Yes" only once every one has passed. Each
+ * test's answer is the collector's (collect.rs restore_said, setup's finishing page's own
+ * rule over that page's answer and the acceptance checklist's): "seen" is tested,
+ * "not_working" failed, "later" or nothing not yet. */
 function restoreTried(s) {
   const needed = [
     ...new Set(
@@ -2524,17 +2527,23 @@ function restoreTried(s) {
   if (!needed.length) {
     return { result: ['unknown', 'Nothing to test'], words: 'No backup that can be restore-tested is set up yet.' };
   }
-  const trusted = !['unknown', 'outdated'].includes(s.acceptance.status);
-  const passed = new Set(
-    trusted
-      ? list(s.acceptance.manual_checks)
-          .filter(c => c.status === 'pass')
-          .map(c => c.id)
-      : []
-  );
-  const tested = needed.filter(id => passed.has(id)),
-    untested = needed.filter(id => !passed.has(id));
+  const said = s.restore_said && typeof s.restore_said === 'object' ? s.restore_said : {};
+  const tested = needed.filter(id => said[id] === 'seen'),
+    failed = needed.filter(id => said[id] === 'not_working'),
+    untested = needed.filter(id => !['seen', 'not_working'].includes(said[id]));
   const names = ids => ids.map(id => RESTORE_NAMES[id]).join(', ');
+  if (failed.length) {
+    return {
+      result: ['fail', 'Did not work'],
+      words:
+        'A restore test did not work: ' +
+        names(failed) +
+        '. Find out why before you rely on those backups (the guide helps), then try the restore again.' +
+        (tested.length ? ' Tested: ' + names(tested) + '.' : '') +
+        (untested.length ? ' Not yet: ' + names(untested) + '.' : '') +
+        RESTORE_HOW
+    };
+  }
   if (!untested.length) {
     return { result: ['pass', 'Yes'], words: 'Tested and recorded: ' + names(tested) + '.' };
   }

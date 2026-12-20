@@ -18,8 +18,10 @@ sys.path.insert(0, str(ROOT))
 NODE = shutil.which('node')
 
 
-def restore_tried(backups, passed):
-    """Run the dashboard's own restoreTried on a status with these rows."""
+def restore_tried(backups, passed, said=None):
+    """Run the dashboard's own restoreTried on a status with these rows, each test in
+    `passed` said "seen" by the collector (collect.rs restore_said) and the others as in
+    `said`. The acceptance checklist's own status says nothing: it is "unknown" here."""
     app = (ROOT / 'dashboard/app.js').read_text()
     helpers = '\n'.join(re.search(rf'^const {name} = .*$', app, re.MULTILINE).group(0) for name in ('list', 'values'))
     names = re.search(r'^const RESTORE_NAMES = \{.*?\};', app, re.MULTILINE | re.DOTALL).group(0)
@@ -27,7 +29,8 @@ def restore_tried(backups, passed):
     func = re.search(r'^function restoreTried\(s\) \{.*?^\}', app, re.MULTILINE | re.DOTALL).group(0)
     status = {
         'backups': backups,
-        'acceptance': {'status': 'pending', 'manual_checks': [{'id': i, 'status': 'pass'} for i in passed]},
+        'acceptance': {'status': 'unknown', 'manual_checks': []},
+        'restore_said': {**{i: 'seen' for i in passed}, **(said or {})},
     }
     script = f'{helpers}\n{names}\n{how}\n{func}\nconsole.log(JSON.stringify(restoreTried({json.dumps(status)})));'
     return json.loads(subprocess.run([NODE, '-e', script], capture_output=True, text=True, check=True).stdout)
@@ -78,6 +81,19 @@ class RestoreTriedTests(unittest.TestCase):
         self.assertEqual(partly['result'], ['warning', '1 of 2'])
         self.assertIn('Not yet: Nextcloud files', partly['words'])
         self.assertEqual(restore_tried(backups, ['independent_restore', 'cloud_restore'])['result'], ['pass', 'Yes'])
+
+    def test_a_restore_that_did_not_work_shows_as_failed_and_says_so(self):
+        backups = [row('archive', ['independent_restore']), row('applications', ['app_restore'])]
+        result = restore_tried(backups, ['independent_restore'], {'app_restore': 'not_working'})
+        self.assertEqual(result['result'][0], 'fail')
+        self.assertIn('did not work: apps', result['words'])
+        self.assertIn('Tested: photos', result['words'])
+
+    def test_later_or_nothing_said_is_not_tested_yet(self):
+        backups = [row('archive', ['independent_restore'])]
+        for said in ({'independent_restore': 'later'}, {'independent_restore': None}, {}):
+            with self.subTest(said=said):
+                self.assertEqual(restore_tried(backups, [], said)['result'][0], 'needs_setup')
 
     def test_every_restore_test_is_on_the_checklist(self):
         import acceptance
