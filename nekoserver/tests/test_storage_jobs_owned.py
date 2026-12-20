@@ -144,3 +144,59 @@ class OwnedTests(Jobs):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+@unittest.skipUnless(shutil.which('rsync'), 'rsync is not installed')
+class EveryStepTests(Jobs):
+    """A move stopped at any step (a failure, or the power going off, then the start's
+    repair), the owner adding files at both places, then tried again: nothing of the
+    owner's is touched."""
+
+    def scene(self):
+        for name in ('media', 'drives/d3', 'state', 'run', 'outside'):
+            shutil.rmtree(self.root / name, ignore_errors=True)
+            (self.root / name).mkdir(parents=True)
+        for path in self.settings:
+            path.unlink(missing_ok=True)
+        self.config['locations'] = {'movies': 'media', 'music': 'media'}
+        self.files(self.root / 'media', **{'library/tv/show.mkv': 'show', 'library/downloads/a.part': 'dl'})
+        sentinel = foreign_files.Sentinel(self, self.root / 'outside')
+        self.owner_adds(sentinel)
+        return sentinel
+
+    def owner_adds(self, sentinel):
+        # Beside the films' folders (not in them: those the move takes), at both places.
+        sentinel.plant([self.root / 'media/library', self.root / 'drives/d3'], mine=self.jobs_own)
+
+    @staticmethod
+    def jobs_own(folder):
+        """Folders the job makes under its own names, or the films' own: not the owner's to use."""
+        return folder.name.startswith('nekoserver-') or folder.name in ('tv', 'downloads', 'movies')
+
+    def move(self):
+        with mock.patch.object(migrate, 'copy', REAL_COPY):
+            self.run_job('move', kind='movies', to='d3')
+
+    def power_back(self):
+        with mock.patch.object(storage_jobs, 'run', mock.Mock()), mock.patch.object(migrate, 'copy', REAL_COPY):
+            storage_jobs.resume(self.config, self.settings, self.root / 'state', self.root / 'run')
+
+    def again(self):
+        with mock.patch.object(storage_jobs, 'run', mock.Mock()), mock.patch.object(migrate, 'copy', REAL_COPY):
+            saved = saved_journal(self.root)
+            if saved and saved.get('committed'):
+                storage_jobs.finish(self.config, self.settings, self.root / 'state', self.root / 'run')
+            elif saved:
+                self.run_job('retry')
+            else:
+                self.run_job('move', kind='movies', to='d3')
+
+    def test_the_owners_files_survive_a_move_stopped_at_any_step_and_tried_again(self):
+        steps = foreign_files.Steps(
+            (migrate, 'copy'),
+            (storage_jobs, 'put_in_place'),
+            (storage_jobs, 'move_folder'),
+            (storage_jobs, 'setup_again'),
+            (storage_jobs, 'retire_folders'),
+        )
+        foreign_files.every_step(self, steps, self.scene, self.move, self.again, self.power_back, self.owner_adds)

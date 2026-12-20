@@ -66,13 +66,15 @@ class Sentinel:
         self.target.write_text('the target of an owner\'s link: never followed, never changed')
         self.target_seen = _seen(self.target)
 
-    def plant(self, roots, colliding=()):
+    def plant(self, roots, colliding=(), mine=lambda folder: False):
         """Plant the owner's things at the top of each of `roots` and one level down (in
-        each folder already there), and `colliding` (names, made as folders holding a file)
-        at the top of the first root. Returns the paths planted."""
+        each folder already there but those `mine(folder)` says are the job's own), and
+        `colliding` (names, made as folders holding a file) at the top of the first root.
+        Returns the paths planted."""
         planted = []
         for root in map(Path, roots):
-            below = [p for p in sorted(root.iterdir()) if p.is_dir() and not p.is_symlink()] if root.is_dir() else []
+            found = sorted(root.iterdir()) if root.is_dir() else []
+            below = [p for p in found if p.is_dir() and not p.is_symlink() and not mine(p)]
             for folder in (root, *below):
                 planted += self._plant_in(folder)
         for name in colliding:
