@@ -4187,13 +4187,13 @@ fn nas_hold_alert(out: &mut Alerts, s: &Value, held: &[&str], named: bool) {
         let stopped = if named || held.is_empty() {
             String::new()
         } else {
-            format!(" Stopped apps: {}.", held.join(", "))
+            format!(" Paused apps: {}.", held.join(", "))
         };
         out.add(
             "nas:hold".into(),
             "critical",
-            "The apps are stopped: a drive on the network storage box stopped taking writes".into(),
-            &format!("They are stopped so nothing is written to a failing drive.{stopped} They start again by themselves once every drive on the NAS takes writes. Until then, you cannot restart them by hand. If the drive was repaired and they stay stopped, this command shows why: journalctl -u {}", common::shared("nas_watch", "service")),
+            "Your apps are paused: a drive on the network storage box stopped saving files".into(),
+            &format!("They are paused so nothing is saved to a failing drive.{stopped} They start again by themselves once every drive on the NAS saves files again. Until then, you cannot restart them by hand. If the drive was repaired and they stay stopped, this command shows why: journalctl -u {}", common::shared("nas_watch", "service")),
         );
     }
 }
@@ -8194,7 +8194,7 @@ mod user_panel_tests {
         assert_eq!(shown[0]["level"], "critical");
         let detail = text(&shown[0]["detail"]);
         assert!(
-            detail.contains("Stopped apps: Jellyfin, Immich."),
+            detail.contains("Paused apps: Jellyfin, Immich."),
             "{detail}"
         );
         assert!(detail.contains("nekoserver-nas-watch.service"), "{detail}");
@@ -9201,7 +9201,7 @@ mod behaviour_pins {
         "critical", "critical", "critical", "warning", "warning", "warning", "critical", "warning",
         "warning", "warning",
     ];
-    const PINNED_WORDS: &str = "84ef7705a6c9afcb7f49de587cce1b494feb0985bd308201034e80d13c8fc6de";
+    const PINNED_WORDS: &str = "58c773fec9bd89723d053ccb04f75744d0c01bc559604a50a053e6b7f17ce44e";
 }
 /// Tests of the short functions split out of `applications` and `backups`.
 #[cfg(test)]

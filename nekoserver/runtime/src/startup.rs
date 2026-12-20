@@ -285,7 +285,7 @@ fn held_back(cfg: &serde_json::Value, held: bool) -> Option<String> {
         .any(|key| cfg["storage"][*key]["network"].is_object());
     (held && on_a_nas).then(|| {
         format!(
-            "The apps are stopped for now, because a drive on the network storage box does not take new files. The NAS check starts them by itself once every drive does. (Its log: journalctl -u {})",
+            "Your apps are paused, because a drive on the network storage box stopped saving files. The NAS check starts them again by itself once every drive saves files again. (Its log: journalctl -u {})",
             common::shared("nas_watch", "service")
         )
     })

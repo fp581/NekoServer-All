@@ -1087,7 +1087,7 @@ class CatCompanionTests(unittest.TestCase):
             {'id': 'seerr', 'name': 'Seerr', 'state': 'exited', 'held': False},
         ]
         held['alerts'] = [
-            {'id': 'nas:hold', 'level': 'critical', 'title': 'The apps are stopped', 'detail': 'Stopped apps: Jellyfin.'}
+            {'id': 'nas:hold', 'level': 'critical', 'title': 'Your apps are paused', 'detail': 'Paused apps: Jellyfin.'}
         ]
         issues = page(('collectIssues', held))[0]
         self.assertEqual([i['id'] for i in issues], ['nas:hold', 'app:seerr'])

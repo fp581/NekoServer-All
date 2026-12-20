@@ -103,7 +103,7 @@ pub fn answer(cfg: &Value, op: &str, request: &Value) -> Value {
         "nest_library_remove" => library::remove(&place, &cfg["library"], cfg, request),
         "nest_library_find" => library::find(&place, &cfg["library"], request),
         "nest_library_mark" => library::mark(&place, &cfg["library"], request),
-        _ => return refuse("This request is not supported"),
+        _ => return refuse("This request is not supported. Reload the page and try again."),
     };
     done.unwrap_or_else(|e| refuse(&e.to_string()))
 }
@@ -385,7 +385,11 @@ fn slot_change(place: &Place, request: &Value) -> Result<Value> {
         Some("remove") => return Err(Error::new(
             "Type the space's name to confirm. Its backups are deleted, and that cannot be undone",
         )),
-        _ => return Err(Error::new("This request is not supported")),
+        _ => {
+            return Err(Error::new(
+                "This request is not supported. Reload the page and try again.",
+            ))
+        }
     };
     if read(&place.host_file("slot-result.json"))["state"] == "running" {
         return Err(Error::new(
@@ -447,7 +451,7 @@ fn retention(place: &Place, request: &Value) -> Result<Value> {
     // A dry run for the old numbers no longer says what will happen.
     let _ = std::fs::remove_file(place.host_file(&format!("preview-{wanted}.json")));
     Ok(ok(
-        "Saved. Press Show what the next tidy-up removes to see which backups these numbers keep.",
+        "Saved. Press Show what the next clean-up deletes to see which backups these numbers keep.",
     ))
 }
 

@@ -17,7 +17,12 @@ pub(crate) fn label_of(id: &str) -> Option<String> {
 fn label(id: &str) -> Option<String> {
     match id {
         "monitoring-stale" => return Some("Your server's health readings are out of date".into()),
-        "nas:hold" => return Some("Your apps are paused: a NAS drive stopped saving files".into()),
+        "nas:hold" => {
+            return Some(
+                "Your apps are paused: a drive on the network storage box stopped saving files"
+                    .into(),
+            )
+        }
         "memory-pressure" => return Some("Your server is low on memory".into()),
         "temperature" => return Some("Your server's processor is too hot".into()),
         "media-stale" => {

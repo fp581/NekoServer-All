@@ -43,7 +43,7 @@ pub fn answer(config: Option<&Path>, tool: &Path, op: &str, request: &Value) -> 
             drives::plugged_in().and_then(|d| take_back(&place, &cfg, &d, request))
         }
         "cards_check" => check(&place, &cfg, request),
-        _ => return refuse("Request not supported"),
+        _ => return refuse("This request is not supported. Reload the page and try again."),
     };
     done.unwrap_or_else(|e| refuse(&e.to_string()))
 }
