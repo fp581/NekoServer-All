@@ -2857,6 +2857,46 @@ fn remove_unarchived_in(hdd: &Path) {
         }
     }
 }
+/// What a `docker image save` stopped part-way left in this run's own folder `snapshot`
+/// (the docker client writes to `.tmp-images.tar<random>` and renames it when done): GBs
+/// nothing reads.
+fn remove_partial_save(snapshot: &Path) {
+    for entry in fs::read_dir(snapshot).into_iter().flatten().flatten() {
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".tmp-images.tar")
+        {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+/// A failed or cut-off monthly check's own run folder (its `journal` names it), once its
+/// apps run again: when it never got its manifest, nothing can ever be restored from it,
+/// and the data and images archived so far (7.4 GB in the soak test) would stay on the
+/// media drive for weeks, until newer snapshots pushed it out. Only the folder this run
+/// made is removed: the journal names it, it is in the monthly folder on `media`, and its
+/// name is the run's own id.
+fn remove_unrestorable(journal: &Value, media: &Path) {
+    let (Some(run), Some(snapshot)) = (journal["run"].as_str(), journal["snapshot"].as_str())
+    else {
+        return;
+    };
+    let snapshot = Path::new(snapshot);
+    if journal["kind"] != "audit"
+        || snapshot != media.join(MONTHLY_FOLDER).join(run)
+        || fs::symlink_metadata(snapshot.join("manifest.json")).is_ok()
+        || !snapshot.is_dir()
+    {
+        return;
+    }
+    match remove_run(snapshot) {
+        Ok(()) => println!(
+            "Monthly snapshot {run}: removed, as it stopped before it could be restored from"
+        ),
+        Err(e) => println!("Monthly snapshot {run}: its unfinished folder was kept ({e})"),
+    }
+}
 fn write_override(cfg: &Value, name: &str, model: &Value) -> Result<()> {
     write_pins(Path::new(string(cfg, "data_mount")?), name, model)
 }
@@ -4906,7 +4946,10 @@ fn write_snapshot(
             .filter_map(|l| l.trim().parse::<u64>().ok())
             .sum()
     });
-    docker_within(&image_args, images_limit(bytes))?;
+    if let Err(e) = docker_within(&image_args, images_limit(bytes)) {
+        remove_partial_save(snapshot);
+        return Err(e);
+    }
     fs::File::open(&image_archive)?.sync_all()?;
     let kind = if snapshot
         .parent()
@@ -5132,6 +5175,10 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
                 false,
                 &journal["notes"],
             )?;
+        // A monthly check cut off before its manifest, whose apps run again now.
+        if let (true, Ok(media)) = (ours("audit"), string(&cfg, "media_mount")) {
+            remove_unrestorable(&journal, Path::new(media));
+        }
         // A monthly check cut off after its commit passed: the month's system updates
         // start now, while the night lasts, as they do at the end of a run. Cut off before
         // it passed, they are not installed, and that is said.
@@ -5206,6 +5253,9 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
             Err(e) => return Err(Error::new(&format!("{failure}; then: {e}"))),
         };
         tidy_after_failure(&cfg);
+        if let Ok(media) = string(&cfg, "media_mount") {
+            remove_unrestorable(&journal, Path::new(media));
+        }
         if installed {
             // The check passed and its apps are now open again: a success, with what it
             // left out (the journal keeps its notes).
@@ -11444,6 +11494,52 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert!(previous_images(&media, "200-1", "immich").contains(&id('e')));
+        let _ = fs::remove_dir_all(media.parent().unwrap());
+    }
+    /// A monthly check that failed while it saved the images (the docker client's own
+    /// `.tmp-images.tar…` left beside data.tar): its folder can never be restored from, and
+    /// is removed once its apps run again. The clean-up of folders with nothing archived
+    /// keeps it, and so did everything else until newer snapshots pushed it out.
+    #[test]
+    fn a_failed_monthly_runs_own_unrestorable_folder_is_removed() {
+        let media = scratch("unrestorable").join("hdd");
+        let run = "1765000000000000-4242";
+        let folder = media.join(MONTHLY_FOLDER).join(run);
+        let make = |dir: &Path| {
+            common::directory(dir, 0o700).unwrap();
+            fs::write(dir.join("data.tar"), b"x").unwrap();
+            fs::write(dir.join(".tmp-images.tar1234"), b"x").unwrap();
+        };
+        make(&folder);
+        // A save stopped part-way: only the docker client's own file goes.
+        remove_partial_save(&folder);
+        assert!(!folder.join(".tmp-images.tar1234").exists());
+        assert!(folder.join("data.tar").exists());
+        let journal = json!({"run": run, "kind": "audit", "snapshot": folder});
+        remove_unarchived(&media);
+        assert!(folder.exists());
+        // Not this run's, or another kind's, or restorable: kept.
+        let other = media.join(MONTHLY_FOLDER).join("1765000000000001-4243");
+        make(&other);
+        let named_other = json!({"run": run, "kind": "audit", "snapshot": other});
+        remove_unrestorable(&named_other, &media);
+        assert!(other.exists());
+        remove_unrestorable(
+            &json!({"run": run, "kind": "update", "snapshot": folder}),
+            &media,
+        );
+        assert!(folder.exists());
+        fs::write(folder.join("manifest.json"), b"{}").unwrap();
+        remove_unrestorable(&journal, &media);
+        assert!(folder.exists());
+        fs::remove_file(folder.join("manifest.json")).unwrap();
+        remove_unrestorable(&journal, &media);
+        assert!(!folder.exists());
+        // Called once the failed run's apps run again.
+        let source = include_str!("maintenance.rs");
+        let run_body = &source[source.find("pub fn run(a: &Args, recover: bool)").unwrap()..];
+        let tidied = run_body.find("tidy_after_failure(&cfg);").unwrap();
+        assert!(run_body[tidied..tidied + 200].contains("remove_unrestorable(&journal"));
         let _ = fs::remove_dir_all(media.parent().unwrap());
     }
     #[test]
