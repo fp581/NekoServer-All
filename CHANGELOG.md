@@ -28,6 +28,7 @@ Fixes for what an outside review of rc.12 found, and one found in the soak test.
 - **A disk that could replace a mirror's lost drive is no longer made an Extra drive without a word.** Use this drive or Erase and prepare on it now points to the mirror's card first, and goes on only with your tick. A move onto or off a mirror that has lost a drive, or is being rebuilt, says it makes the rebuild slower.
 - **Try again on an app no longer says "is added" while the step its own add left failing still fails.** Adding another app in between (whose add was not blamed for that failure) made the Try again treat the failure as one that was there before it.
 - **When films and shows both switch to their extra room in the same run, the Media folders page says how each ended.** A films switch that was not finished (Radarr not told) was written over by the shows' "done", so you were never told.
+- **Setup no longer says "Ready" when its last checks of the apps could not run at all.** It then judged by the setup steps alone. Now it says "not finished yet", in the terminal and the window, and to run setup again in a few minutes.
 
 ### Found in the soak test
 - The Updates page now uses the settle days you chose for its "installs from" dates, and shows when NekoServer upgrades by itself are switched off: setup now gives the dashboard both settings.

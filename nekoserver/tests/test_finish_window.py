@@ -398,7 +398,7 @@ class TryAgainTests(unittest.TestCase):
             read_json=mock.Mock(return_value={'data_mount': '/x'}),
             state_file=mock.Mock(),
             first_checkup_now=mock.Mock(return_value={'verdict': 'ok'}),
-            read_states=mock.Mock(),
+            read_states=mock.Mock(return_value=(None, None)),
             planned=mock.Mock(return_value=([],)),
             finishing_screen=mock.Mock(return_value=True),
         ):
@@ -491,7 +491,7 @@ class TunnelWindowTests(unittest.TestCase):
                 read_json=mock.Mock(return_value={}),
                 state_file=mock.Mock(),
                 first_checkup_now=mock.Mock(return_value=None),
-                read_states=mock.Mock(),
+                read_states=mock.Mock(return_value=(None, None)),
                 planned=mock.Mock(return_value=([],)),
                 finishing_screen=mock.Mock(return_value=True),
                 judge=mock.Mock(return_value={'outcome': 'ready'}),

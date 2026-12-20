@@ -767,12 +767,13 @@ OUTCOME_BADGE = {
 }
 
 
-def judge(left, checkup, summary):
+def judge(left, checkup, summary, unchecked=None):
     """The one outcome of a run, which the terminal's headline, the window's heading, its
     badge and its label all say: {'outcome': ready | pending | attention, 'optional': how
     many optional extras did not finish}. `left`: the steps by how they ended
     (step_groups); `checkup`: the first checkup's verdict (None: it did not run);
-    `summary`: what finish_states found, or None.
+    `summary`: what finish_states found, or None; `unchecked`: why it could not look
+    (read_states), which leaves the run pending at best.
 
     Ready only when every step that is needed finished, the first checkup found nothing
     and what finish_states checked passed. A needed step that failed, or a failed
@@ -781,7 +782,7 @@ def judge(left, checkup, summary):
     judged = (summary or {}).get('outcome')
     if not left['plan'] or left['broken'] or checkup is False or judged == 'attention':
         outcome = 'attention'
-    elif left['waiting'] or left['blocked'] or judged == 'pending':
+    elif left['waiting'] or left['blocked'] or judged == 'pending' or unchecked:
         outcome = 'pending'
     else:
         outcome = 'ready'
@@ -1058,32 +1059,41 @@ def states_lines(summary, judged=None):
     return lines
 
 
+# Said when the final checks of the apps could not run: the run is "not finished yet".
+UNCHECKED = (
+    'Setup could not finish its last checks of the apps ({why}), so it does not call NekoServer ready yet. '
+    'Wait a few minutes, then run  sudo bash install.sh  again: it checks them then.'
+)
+
+
 def read_states(config, plan, since=None):
-    """What finish_states finds on this server, or None when it cannot be read (the page
-    then says nothing rather than guess). `since`: when this run began."""
+    """(what finish_states finds on this server, why it could not look). (None, None) where
+    no app was ever installed: nothing to check. (None, the words) when the checks stopped:
+    the outcome is then never "ready", as nothing says the apps work. `since`: when this
+    run began."""
     import finish_states
 
+    # Nothing to ask where no app was ever installed (Docker's folder is not on the app
+    # drive): the checks would only wait for programs that are not there.
     try:
-        # Nothing to ask where no app was ever installed (Docker's folder is not on the app
-        # drive): the checks would only wait for programs that are not there.
         if not (data_folder(config) / 'docker-engine').is_dir():
-            return None
-        return finish_states.summary(finish_states.collect(config, plan, since=since))
-    except (OSError, RuntimeError, ValueError, KeyError, TypeError):
-        return None
+            return None, None
+        return finish_states.summary(finish_states.collect(config, plan, since=since)), None
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+        return None, UNCHECKED.format(why=str(exc)[:200] or type(exc).__name__)
 
 
-def finishing_screen(config, states, page=None, output=print, checkup=None, ran=(), summary=None):
+def finishing_screen(config, states, page=None, output=print, checkup=None, ran=(), summary=None, unchecked=None):
     """The summary shown at the end. Returns True when nothing is left to do. `ran`: the
     steps the installer ran this time (its plan, with the steps the others need), so the
     count is the one the log and the window give. `summary`: what finish_states found
-    (read_states), shown as each app's states; left out when it could not be read."""
+    (read_states), shown as each app's states; `unchecked`: why it could not look, said."""
     data = data_folder(config)
     left = step_groups(config, states, ran)
     plan, states, by_status = left['plan'], left['states'], left['by_status']
     optional, blocked = left['optional'], left['blocked']
     complete = finished(plan, {'waiting': by_status['waiting'], 'broken': by_status['broken'] + blocked}, checkup)
-    judged = judge(left, checkup, summary)
+    judged = judge(left, checkup, summary, unchecked)
     total = len(plan) - len(by_status['unavailable'])
     line = '=' * 64
     output('\n' + line)
@@ -1106,6 +1116,8 @@ def finishing_screen(config, states, page=None, output=print, checkup=None, ran=
     if summary:
         for text in states_lines(summary, judged):
             output(text)
+    if unchecked:
+        output('\n' + unchecked)
     show_end(config, data, plan, states, page, output)
     output('\nWhat next:')
     steps_done = not (by_status['broken'] or by_status['waiting'] or blocked)
@@ -1583,11 +1595,11 @@ def finish_once(code, path, default_state, output, window, ran, checked):
         lines.append(str(line))
         output(line)
 
-    summary = read_states(config, planned(config, states, steps)[0], since)
-    complete = finishing_screen(config, states, page, shown, checkup, steps, summary)
+    summary, unchecked = read_states(config, planned(config, states, steps)[0], since)
+    complete = finishing_screen(config, states, page, shown, checkup, steps, summary, unchecked)
     if window is None:
         return (0 if complete and finished_all else 1), None
-    judged = judge(step_groups(config, states, steps), checkup, summary)
+    judged = judge(step_groups(config, states, steps), checkup, summary, unchecked)
     # The window shows the same summary; give it a moment to fetch it.
     heading = next((text.strip() for text in lines[1:2]), '')  # under the first ruled line
     shown_page = window_finish_page(config, summary, judged, (states, steps))
