@@ -603,7 +603,7 @@ def made_for_you(config, apps, output=print):
         }
         save(config, value)
         output(
-            f'{APPS[app][0]}: made a login with a strong password (username {username}). It is kept with your '
+            f'{APPS[app][0]}: made a login with a strong password (username {username}). It is saved with your '
             'other app logins (ACCOUNT-SETUP.md says where).'
         )
 
