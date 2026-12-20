@@ -8,6 +8,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 
 ### Found by an outside review of rc.12
 - **A restore test that worked once and failed later now shows as failed** on setup's finishing page: of the answer recorded in the acceptance checklist and the one given on the page, the newer counts, and a failure counts when it is not known which came first. The same goes for the tests you try in the apps.
+- **Setup no longer says "Ready" when Docker stops answering during its last checks**: the apps are then still opened at their addresses, one that does not answer (Jellyfin, say) needs fixing, and the page says that setup could not check the apps and should be run again.
 
 ## v2.0.0-rc.12
 

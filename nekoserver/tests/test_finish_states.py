@@ -196,7 +196,9 @@ class SummaryTests(unittest.TestCase):
             self.assertEqual(result['ready'], state != FAILED, container)
         unread = finish_states.summary(facts(containers=None))
         self.assertEqual(states_of(unread, 'jellyfin')['installed'], NOT_TESTED)
-        self.assertEqual(unread['checked'][DONE], len(finish_states.BACKUPS))
+        # Login and address are still checked; only "installed" is not known.
+        self.assertEqual(unread['checked'][DONE], 2 * len(APPS) + len(finish_states.BACKUPS))
+        self.assertEqual(unread['outcome'], PENDING)
 
     def test_login_and_address_are_states_of_their_own(self):
         result = finish_states.summary(
@@ -587,6 +589,34 @@ class NewestWordTests(unittest.TestCase):
             found.update(steps={'app_backup': 'success'}, off=[])
             restores = {r['id']: r['state'] for r in finish_states.summary(found)['restores']}
             self.assertEqual(restores['app_restore'], FAILED)
+
+
+class CouldNotAskTests(unittest.TestCase):
+    """A check that could not be made is never a passed one: Docker not answering at the
+    end of setup leaves the server not ready, and an app that does not answer at its
+    address still needs attention."""
+
+    def test_docker_silent_and_jellyfin_unreachable_is_not_ready(self):
+        result = finish_states.summary(facts(containers=None, answers={'jellyfin': False}))
+        self.assertEqual((result['outcome'], result['ready']), (ATTENTION, False))
+        self.assertIn('address:jellyfin', {item['id'] for item in result['attention']})
+
+    def test_docker_silent_alone_leaves_the_server_not_ready_yet(self):
+        result = finish_states.summary(facts(containers=None))
+        self.assertEqual(result['outcome'], PENDING)
+        waiting = {item['id']: item for item in result['pending']}
+        self.assertEqual(waiting['installed:jellyfin']['action'], {'do': 'check_again'})
+        self.assertEqual(states_of(result, 'jellyfin')['address'], DONE)
+        # The finishing page says what to do about it, in words.
+        import finish_page
+
+        shown = finish_page.item_shown(waiting['installed:jellyfin'], {'jellyfin': 'Jellyfin'})
+        self.assertIn('run setup again', shown['todo'])
+
+    def test_docker_timing_out_is_not_asked(self):
+        """Docker that times out marks every app unknown: that is no answer, not a fault."""
+        with mock.patch('status_checks.container_records', return_value=(None, [])):
+            self.assertIsNone(finish_states.container_states({**TEMPLATE, 'nextcloud': {'enabled': False}}))
 
 
 if __name__ == '__main__':

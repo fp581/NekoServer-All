@@ -113,7 +113,7 @@ def installed(facts, app):
     if state != 'success':
         return row(FAILED, 'step_did_not_finish', do='retry_step', step=step)
     if facts['containers'] is None:
-        return row(NOT_TESTED, 'docker_did_not_answer')
+        return row(NOT_TESTED, 'docker_did_not_answer', do='check_again')
     container, health = facts['containers'].get(app, ('missing', 'unknown'))
     if container in RUNNING_STATES and health == 'starting':
         return row(WAITING, 'still_starting')
@@ -264,7 +264,9 @@ def app_rows(facts):
     found = []
     for app in facts['apps']:
         is_installed = installed(facts, app['id'])
-        ready = is_installed['state'] == DONE
+        # Docker not answering says nothing about the app itself: it is still signed in to
+        # and opened, so one that does not answer is not hidden as "not installed yet".
+        ready = is_installed['state'] == DONE or is_installed['reason'] == 'docker_did_not_answer'
         states = {
             'installed': is_installed,
             'login': login(facts, app['id'], ready),
@@ -384,7 +386,8 @@ def step_items(facts):
 
 def app_items(apps):
     """(attention, pending) from the apps: one that is not installed or does not answer
-    needs attention; a login NekoServer could not use, or an app still starting, is pending."""
+    needs attention; a login NekoServer could not use, an app still starting, or one
+    whose container could not be checked (Docker did not answer) is pending."""
     attention, pending = [], []
     for app in apps:
         for name in ('installed', 'address', 'login'):
@@ -392,7 +395,11 @@ def app_items(apps):
             item = {'id': f"{name}:{app['id']}", **state}
             if state['state'] == FAILED and name != 'login':
                 attention.append(item)
-            elif state['state'] == FAILED or (state['state'] == WAITING and state['reason'] != 'not_installed_yet'):
+            elif (
+                state['state'] == FAILED
+                or (state['state'] == WAITING and state['reason'] != 'not_installed_yet')
+                or (name == 'installed' and state['state'] == NOT_TESTED)
+            ):
                 pending.append(item)
     return attention, pending
 
