@@ -249,7 +249,7 @@ fn look_alikes(
 }
 fn copy_message(drive: &str, uuid: &str, copies: &[String]) -> String {
     format!(
-        "Two drives look the same (one is probably a copy); unplug the copy and try again. {} carry the same filesystem as the {drive} (UUID {uuid}), so Linux could use either one.",
+        "Two drives look the same, so one is probably a copy of the other. Unplug the copy and try again. {} have the same filesystem as the {drive} (UUID {uuid}), so Linux could use either one.",
         copies.join(" and ")
     )
 }
@@ -261,7 +261,7 @@ pub fn copies(cfg: &Value) -> Result<()> {
 }
 /// `copies` for the drives named in `keys` (data_ssd, media_hdd).
 pub fn copies_of(cfg: &Value, keys: &[&str]) -> Result<()> {
-    for (key, drive) in [("data_ssd", "SSD"), ("media_hdd", "HDD")]
+    for (key, drive) in [("data_ssd", "apps drive"), ("media_hdd", "media drive")]
         .into_iter()
         .filter(|(key, _)| keys.contains(key))
     {
@@ -285,7 +285,7 @@ fn held_back(cfg: &serde_json::Value, held: bool) -> Option<String> {
         .any(|key| cfg["storage"][*key]["network"].is_object());
     (held && on_a_nas).then(|| {
         format!(
-            "The apps are held: a drive on the network storage box does not take writes. The NAS check starts them by itself once every drive does (journalctl -u {})",
+            "The apps are stopped for now, because a drive on the network storage box does not take new files. The NAS check starts them by itself once every drive does. (Its log: journalctl -u {})",
             common::shared("nas_watch", "service")
         )
     })
@@ -454,8 +454,10 @@ mod tests {
         assert_eq!(look_alikes("btrfs", &two, ids(&copy)), two);
         // A device ID that can't be read: nothing is refused.
         assert!(look_alikes("btrfs", &two, ids(&pool[..1])).is_empty());
-        let text = copy_message("HDD", "u-1", &two);
-        assert!(text.contains("Two drives look the same (one is probably a copy); unplug the copy"));
+        let text = copy_message("media drive", "u-1", &two);
+        assert!(text.contains(
+            "Two drives look the same, so one is probably a copy of the other. Unplug the copy"
+        ));
         assert!(text.contains("/dev/sdb1 and /dev/sdc1"));
     }
     #[test]
