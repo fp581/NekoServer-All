@@ -2149,3 +2149,42 @@ class LateAnswerTests(unittest.TestCase):
 
     def test_a_reading_asked_for_while_one_is_on_its_way_follows_it(self):
         self.assertEqual(page(('loadAgain', {})), [[1, 2]])
+
+
+@unittest.skipUnless(NODE, 'node is not installed')
+class UpdatesSettingsTests(unittest.TestCase):
+    """The settle days and the auto-upgrade switch setup now gives the dashboard (529724cf),
+    and an update night's failures that Update now on another app leaves standing."""
+
+    def test_the_nekoserver_tab_says_when_upgrades_by_itself_are_off(self):
+        def reading(auto):
+            available = {'tag': 'v9.0.0', 'first_seen': time.time()}
+            release = {'available': available, 'auto_upgrade': auto, 'settle_days': 14, 'checked_at': time.time()}
+            return status(nekoserver_release=release, backups=[])
+
+        off, on = page(('nekoserverWords', reading(False)), ('nekoserverWords', reading(True)))
+        self.assertIn('upgrades by itself: off', off)
+        self.assertNotIn('Installs by itself', off)
+        self.assertIn('upgrades by itself after 14 days', on)
+        self.assertIn('Installs by itself', on)
+
+    def test_the_apps_tab_says_the_settle_days_chosen(self):
+        [words] = page(('appsTabWords', status(waiting_updates={'settle_days': 14, 'apps': []}, backups=[])))
+        self.assertIn('Each one waits 14 days', words)
+
+    def test_the_nights_other_failures_stay_after_update_now(self):
+        # Update now on Jellyfin after a night where Sonarr's update failed: the report is
+        # done in part with Sonarr's line (maintenance.rs standing_failures), and its alert stays.
+        sonarr = 'Sonarr 4.1: it did not start; undone, sonarr runs its previous version'
+        job = {
+            'id': 'updates',
+            'name': 'Update night',
+            'status': 'partial',
+            'reason': sonarr,
+            'last_success': time.time(),
+        }
+        alert = {'id': 'backup:updates', 'level': 'warning', 'title': 'Update night needs attention', 'detail': sonarr}
+        reading = status(waiting_updates={'settle_days': 7, 'apps': []}, backups=[job], alerts=[alert])
+        words, issues = page(('appsTabWords', reading), ('issueDetails', reading))
+        self.assertIn(sonarr, words)
+        self.assertIn(('job:updates', sonarr), [(i['id'], i['detail']) for i in issues])

@@ -149,7 +149,8 @@ const DETAILED = new Set([
   'lateAnswers',
   'loadAgain',
   'nestSlotSaves',
-  'drivesFlow'
+  'drivesFlow',
+  'appsTabWords'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -216,7 +217,8 @@ const ASK_PAGE = [
   'DRIVES',
   'renderDrives',
   'mediaBrowse',
-  'load'
+  'load',
+  'appsTab'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -1113,6 +1115,12 @@ SPECIAL.streamingKeyCard = status => {
 SPECIAL.updateCard = u => {
   keptPage();
   return shown(app.updateCard(u));
+};
+
+/* The Updates page's Apps tab for a reading: every word it shows. */
+SPECIAL.appsTabWords = s => {
+  keptPage();
+  return app.appsTab(app.validStatus(s)).map(shown).join('\n');
 };
 
 /* ---- someone who changes their mind, a list that changes under them ---- */

@@ -7928,6 +7928,16 @@ function betaChoice(r) {
   );
   return row;
 }
+/* Whether the update night upgrades NekoServer by itself (setup's choice), and after how
+ * long a release has waited; '' when the reading does not say. */
+function autoUpgradeWords(r) {
+  if (r.auto_upgrade === false) {
+    return 'upgrades by itself: off';
+  }
+  return r.auto_upgrade === true && numeric(r.settle_days)
+    ? 'upgrades by itself after ' + plural(r.settle_days, 'day') + ' of waiting'
+    : '';
+}
 function nekoserverTab(s) {
   const r = s.nekoserver_release,
     job = s.backups.find(b => b.id === 'upgrade'),
@@ -7940,6 +7950,7 @@ function nekoserverTab(s) {
       joined([
         'Channel: ' + text(r.channel, 'stable'),
         numeric(r.checked_at) ? 'checked ' + ago(r.checked_at) : 'not checked yet',
+        autoUpgradeWords(r),
         jobLine('last upgrade', job)
       ])
     )
