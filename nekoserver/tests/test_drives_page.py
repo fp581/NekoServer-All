@@ -535,6 +535,41 @@ class DrivesNewWordsTests(unittest.TestCase):
         ticked = drives({'data_kinds': [kind_row(copy)]}, steps=[*steps[:-1], ('tick', 'I have kept'), ('submit',)])
         self.assertEqual([route for route, _ in ticked['sent']], ['/api/control/data-delete-old'])
 
+    def test_each_reason_s_newer_words_are_said_before_delete_and_before_move_back(self):
+        import storage_jobs
+
+        for why, newer in storage_jobs.NEWER_WORDS.items():
+            with self.subTest(why):
+                copy = an_old_copy(newer_words=newer)
+                row = drives({'data_kinds': [kind_row(copy)]})
+                self.assertIn(newer, row['page'])
+                back = drives({'data_kinds': [kind_row(copy)]}, steps=[('press', 'Move back')])
+                self.assertIn(newer, back['window'])
+                gone = drives({'data_kinds': [kind_row(copy)]}, steps=[('press', 'Delete the old copy')])
+                self.assertIn(newer, gone['window'])
+
+    def test_the_move_back_window_says_it_deletes_nothing_in_the_old_copy(self):
+        import storage_jobs
+
+        copy = an_old_copy(merge_words=storage_jobs.MERGE_WORDS)
+        said = drives({'data_kinds': [kind_row(copy)]}, steps=[('press', 'Move back')])
+        self.assertIn(storage_jobs.MERGE_WORDS, said['window'])
+        plain = drives({'data_kinds': [kind_row(an_old_copy(merge_words=None))]}, steps=[('press', 'Move back')])
+        self.assertNotIn('deletes nothing', plain['window'])
+
+    def test_a_long_result_naming_kept_files_is_shortened_with_show_more_not_cut(self):
+        long = (
+            'Put back as it was. The old copy was brought partly up to date before the power went off. '
+            + 'Where a file differed, both were kept: the one from the new drive is named '
+            + 'IMG_0001.nekoserver-kept-0123456789abcdef.jpg. ' * 6
+            + 'What the apps wrote on the new drive stays on it while it is unplugged.'
+        )
+        outcome = page(('driveOutcome', {'working': False, 'result': {'state': 'undone', 'message': long}}))[0]
+        self.assertEqual(outcome[2], long)
+        [short] = page(('shortText', long))
+        self.assertLess(len(short), len(long))
+        self.assertTrue(long.startswith(short.rstrip('…')))
+
     def test_a_result_that_cannot_be_read_is_said_as_a_warning_with_its_words(self):
         said = 'How the last change to your drives ended could not be read: /run/x/result.json is damaged or too big.'
         [outcome] = page(

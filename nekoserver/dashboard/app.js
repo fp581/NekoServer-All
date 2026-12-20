@@ -7713,7 +7713,9 @@ function confirmDialog(eyebrow, title, message, action, run, danger = false) {
   const cancel = button('Cancel', () => $('dialog').close(), 'button secondary');
   const row = el('div', 'dialog-actions');
   row.append(go, cancel);
-  openDialog(eyebrow, title, [el('p', '', message), row]);
+  // One paragraph, or one for each line given.
+  const said = (Array.isArray(message) ? message : [message]).map(line => el('p', '', line));
+  openDialog(eyebrow, title, [...said, row]);
   requestAnimationFrame(() => cancel.focus());
 }
 function confirmRestart(id, name) {
@@ -11109,14 +11111,17 @@ function moveBack(k, copy) {
       { kind: k.kind, copy: copy.copy, ...ticked },
       'Moving your ' + text(k.words).toLowerCase() + ' back…'
     );
+  // What the old copy holds that may be nowhere else (storage_jobs.py newer_words), and
+  // that Move back then deletes nothing in it (merge_words): said before it is pressed.
+  const said = [moveBackWords(k, copy), text(copy.newer_words), text(copy.merge_words)].filter(Boolean);
   // Back onto the drive of its own backup: the same warning and tick as a move there.
   if (besideTick(copy)) {
-    besideTickDialog('DRIVES', question, [moveBackWords(k, copy), text(copy.beside_words)], 'Move back', () =>
+    besideTickDialog('DRIVES', question, [...said, text(copy.beside_words)], 'Move back', () =>
       go({ beside_ok: true })
     );
     return;
   }
-  confirmDialog('DRIVES', question, moveBackWords(k, copy), 'Move back', () => go({}));
+  confirmDialog('DRIVES', question, said, 'Move back', () => go({}));
 }
 function deleteOld(k, copy) {
   typedDialog(
@@ -11188,6 +11193,11 @@ function oldCopyRow(k, busy, signed) {
         ' back.'
     )
   );
+  // Files in it that may be in no other place (storage_jobs.py newer_words), said before
+  // either button is pressed.
+  if (copy.newer_words) {
+    row.append(el('p', 'reason', text(copy.newer_words)));
+  }
   if (signed) {
     const actions = el('div', 'update-actions');
     if (!backWhyNot) {
