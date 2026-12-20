@@ -4,6 +4,21 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+## v2.0.0-rc.13
+
+Fixes for what an outside review of rc.12 found, and one found in the soak test. No new features.
+
+### Found by an outside review of rc.12
+- **A drive move that is undone takes away only what the move itself put at the new place.** Anything else found there (a file someone saved while the copy ran, a folder with the same name as one of the kind's) is left where it is and named in the result, also after a power cut.
+- **An old copy can no longer be deleted while the drive with your files now is not connected** (or they cannot be read): it may be the only copy you can reach. The Drives page does not offer the button then and says why.
+- **Family Nest brings a file back only from the restore point shown:** choosing another restore point no longer leaves the first one's folder list, and its Bring back buttons, on the page.
+- The window before Move back no longer promises to copy over what changed since when the drive your files are on now is not connected; it says the old copy is used as it is.
+- Move back now gives the same warning, and needs the same tick, as a move when it would put your photos or music on the same drive as their backup.
+- A backup whose schedule is off is one alert on Home, not two.
+
+### Found in the soak test
+- The Updates page now uses the settle days you chose for its "installs from" dates, and shows when NekoServer upgrades by itself are switched off: setup now gives the dashboard both settings.
+
 ## v2.0.0-rc.12
 
 The last round of bug hunting by reading the code (round 18), what running the release on real test machines found, and a security review of the whole project (round 19). The monthly check now passes on servers with Prowlarr and qBittorrent, and it is run for real on every change. Two things change how updates behave: the parts beside the apps (the Tailscale machines of Family Nest and the family library, the backup service, the assistant's engine and the download VPN) now follow their makers' releases, checked and undone like an app's update, and a new major version of any app waits until you choose it. Immich stays on version 3 for now. No other new features.
