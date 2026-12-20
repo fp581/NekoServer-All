@@ -1886,7 +1886,7 @@ class ImmichSwitchedOffTests(unittest.TestCase):
         self.assertNotIn('-v', calls[0])  # volumes (the model cache) kept
         self.assertNotIn('--volumes', calls[0])
         self.assertTrue((self.folder / '.env').exists())
-        self.assertIn('kept on the SSD', self.logs[-1])
+        self.assertIn('stay on the apps drive', self.logs[-1])
 
     def test_photos_switched_off_says_what_every_other_app_says(self):
         """With Photos switched off, Immich says what every other app says (run setup again
@@ -1932,7 +1932,7 @@ class ImmichSwitchedOffTests(unittest.TestCase):
         (self.folder / 'compose.yaml').write_text('services: {}\n')
         (self.folder / 'journal.json').write_text('{}')
         run = mock.Mock()
-        with self.assertRaisesRegex(RuntimeError, 'monthly update did not finish'):
+        with self.assertRaisesRegex(RuntimeError, 'monthly update stopped half way'):
             photos.switch_off(self.ctx, self.folder, run, journal=self.folder / 'journal.json')
         run.assert_not_called()
 

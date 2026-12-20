@@ -580,7 +580,7 @@ class ExistingDockerTests(unittest.TestCase):
             with mock.patch.object(
                 docker, 'Path', side_effect=lambda p: default if p == '/var/lib/docker' else Path(p)
             ):
-                with self.assertRaisesRegex(RuntimeError, 'not empty; refusing'):
+                with self.assertRaisesRegex(RuntimeError, 'is not empty. Setup does not take over'):
                     docker.check_existing_docker(ssd / 'docker-engine')
                 (ssd / 'installer').mkdir()
                 (ssd / 'installer/host-checkpoint.json').write_text('{}')
@@ -1722,7 +1722,7 @@ class NextcloudImageTests(unittest.TestCase):
             ):
                 nextcloud.resolve_image('auto')
             self.assertEqual(
-                str(said.exception), 'GitHub did not answer with a stable Nextcloud release; run setup again later'
+                str(said.exception), 'GitHub did not answer with a stable Nextcloud release. Run setup again later'
             )
 
 
