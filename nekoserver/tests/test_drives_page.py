@@ -45,14 +45,14 @@ class DrivesPageTests(unittest.TestCase):
             ('driveOutcome', {'working': False, 'result': None}),
             ('driveOutcome', None),
         )
-        cut = ' The power went off during it.'
+        cut = ' The power went off while it ran.'
         self.assertEqual(
             said,
             [
                 ['starting', 'Working on it…', 'Copying your photos while the apps keep running'],
                 ['pass', 'Done', 'Your photos are on d3.'],
                 ['fail', 'Not done', 'Not enough room.'],
-                ['warning', 'Done, with a problem', 'Moved, but setup failed.'],
+                ['warning', 'Done, but with a problem', 'Moved, but setup failed.'],
                 ['warning', 'Put back as it was', 'Put back.' + cut],
                 ['pass', 'Finished after a restart', 'Moved.' + cut],
                 [
@@ -62,11 +62,11 @@ class DrivesPageTests(unittest.TestCase):
                 ],
                 [
                     'warning',
-                    'Not finished yet',
-                    'A change was cut off. It is finished or put back at the next start, or now with Try again.',
+                    'Stopped half way',
+                    'A change to your drives stopped half way. NekoServer finishes it, or puts things back, when the server next starts. You can also press Try again now.',
                 ],
                 # A run that ended without saying how is never "working" for ever.
-                ['fail', 'Not done', 'It stopped before it had finished. Nothing else was changed.'],
+                ['fail', 'Not done', 'It stopped before it finished. Nothing else changed.'],
                 None,
                 None,
             ],
@@ -223,19 +223,17 @@ class DrivesPageTests(unittest.TestCase):
             ('moveWords', ['films', {'state': 'done', 'paused_seconds': '9'}]),
             ('moveWords', ['music', None]),
         )
-        plain = (
-            'are copied while the apps keep running. For the last step all apps pause and start again by themselves.'
-        )
+        plain = 'while your apps keep running. For the last step, all apps pause and then start again by themselves.'
         self.assertEqual(
             said,
             [
-                f'Your photos {plain}',
-                f'Your photos {plain}',
-                f'Your films {plain} Last time that took 42 seconds.',
-                f'Your films {plain} Last time that took 1 second.',
-                f'Your films {plain}',
-                f'Your films {plain}',
-                'Your music is' + plain[3:],  # not "Your music are"
+                f'NekoServer copies your photos {plain}',
+                f'NekoServer copies your photos {plain}',
+                f'NekoServer copies your films {plain} Last time, that pause took 42 seconds.',
+                f'NekoServer copies your films {plain} Last time, that pause took 1 second.',
+                f'NekoServer copies your films {plain}',
+                f'NekoServer copies your films {plain}',
+                f'NekoServer copies your music {plain}',
             ],
         )
 
@@ -267,9 +265,9 @@ class DrivesPageTests(unittest.TestCase):
         # The badge names the drive only (a badge does not wrap, and would run past a phone's
         # edge).
         self.assertEqual(said[0][:2], ['warning', 'Extra drive d3'])
-        self.assertTrue(said[0][2].startswith('Same drive as its backup: '), said[0][2])
-        self.assertIn('not against losing that drive', said[0][2])
-        self.assertIn('weekly copy on the USB drive is on another drive', said[0][2])
+        self.assertTrue(said[0][2].startswith('Its backup is on this same drive. '), said[0][2])
+        self.assertIn('not from losing the drive', said[0][2])
+        self.assertIn('weekly copy on the USB drive is on a different drive', said[0][2])
         self.assertEqual(said[1], ['pass', 'Extra drive d3', None])
         self.assertEqual(said[2], ['pass', 'Not known', None])
         # The weekly USB copy holds no music.
@@ -297,15 +295,16 @@ class DrivesPageTests(unittest.TestCase):
             },
         )
         self.assertEqual(said[1], {'lines': [], 'away': [], 'named': False})
-        # "Let this change go" for a job that names no drive is not about a lost drive.
+        # "Cancel this change" for a job that names no drive is not about a lost drive.
         lost, let_go, again = page(
             ('stuckWords', ['data-give-up', True]),
             ('stuckWords', ['data-give-up', False]),
             ('stuckWords', ['data-retry', False]),
         )
-        self.assertTrue(lost.startswith('Only for a drive you have lost for good.'), lost)
-        self.assertEqual(let_go, 'The change is let go: what is done stays, and the result says what is left.')
-        self.assertTrue(again.startswith('The change is finished now'), again)
+        self.assertTrue(lost.startswith('Do this only if you have lost that drive for good.'), lost)
+        self.assertTrue(let_go.startswith('NekoServer stops trying to finish this change.'), let_go)
+        self.assertNotIn('drive', let_go)
+        self.assertTrue(again.startswith('NekoServer finishes the change now'), again)
         source = (ROOT / 'dashboard/app.js').read_text()
         self.assertIn("'data-retry'", source)
         self.assertIn("'data-give-up'", source)
@@ -339,11 +338,11 @@ class DrivesPageTests(unittest.TestCase):
             ('moveBackWords', [k, {'copy': 'a', 'place_words': 'Apps drive', 'here_away': None}]),
             ('moveBackWords', [k, {'copy': 'a', 'place_words': 'Apps drive', 'here_away': away}]),
         )
-        self.assertIn('with what changed since copied over first', there)
+        self.assertIn('first copies over what changed since the move', there)
         self.assertTrue(gone.startswith(away), gone)
         self.assertNotIn('copied over', gone)
-        self.assertIn('what was added or changed in your photos after the move is not in it', gone)
-        self.assertIn('stays on the Extra drive d3, if it comes back', gone)
+        self.assertIn('Anything added or changed in your photos since the move is not in it', gone)
+        self.assertIn('stay on the Extra drive d3, in case it is plugged in again', gone)
 
     def test_a_move_back_beside_the_backups_needs_the_same_tick_as_a_move_there(self):
         # The look gives each old copy the "beside" of a move back to its drive
@@ -369,7 +368,7 @@ class DrivesPageTests(unittest.TestCase):
             ),
         )
         self.assertEqual(said[:3], [True, False, False])
-        self.assertEqual(said[3], ['fail', 'Not finished', 'Setup stopped.'])
+        self.assertEqual(said[3], ['fail', 'Stopped half way', 'Setup stopped.'])
         source = (ROOT / 'dashboard/app.js').read_text()
         self.assertIn("'data-retry'", source)
         self.assertIn("'data-give-up'", source)
@@ -396,7 +395,7 @@ class DrivesPageTests(unittest.TestCase):
 OLD = '0123456789abcdef'
 MOVE_BACK = 'Move photos back to Extra drive d3'
 INSTEAD = 'Move photos to Extra drive d3'
-KEPT_DELETE = 'Delete what was kept'
+KEPT_DELETE = 'Delete set-aside files'
 NOW = 1_800_000_000
 
 
@@ -557,7 +556,7 @@ class DrivesNewWordsTests(unittest.TestCase):
         untucked = drives({'data_kinds': [kind_row(copy)]}, steps=steps)
         self.assertEqual(untucked['sent'], [])
         self.assertIn(newer, untucked['window'])
-        ticked = drives({'data_kinds': [kind_row(copy)]}, steps=[*steps[:-1], ('tick', 'I have kept'), ('submit',)])
+        ticked = drives({'data_kinds': [kind_row(copy)]}, steps=[*steps[:-1], ('tick', 'I have saved'), ('submit',)])
         self.assertEqual([route for route, _ in ticked['sent']], ['/api/control/data-delete-old'])
 
     def test_each_reason_s_newer_words_are_said_before_delete_and_before_move_back(self):
@@ -593,7 +592,7 @@ class DrivesNewWordsTests(unittest.TestCase):
         self.assertIn([INSTEAD, False], said['buttons'])
         opened = drives({'data_kinds': [row]}, steps=[('press', INSTEAD)])
         self.assertEqual(opened['title'], 'Move your photos to the Extra drive d3?')
-        self.assertIn('changes nothing in the old copy', opened['window'])
+        self.assertIn('The old copy on that drive stays as it is', opened['window'])
         done = drives({'data_kinds': [row]}, steps=[('press', INSTEAD), ('press', INSTEAD)])
         self.assertEqual(done['sent'], [['/api/control/data-move', {'kind': 'photos', 'to': 'd3'}]])
         # A drive with no room for them: the button is off and says why.
@@ -605,11 +604,11 @@ class DrivesNewWordsTests(unittest.TestCase):
     def test_what_a_job_kept_aside_is_listed_with_its_words_size_and_place(self):
         row = kept_row()
         said = drives(look={'kept': [row]})
-        self.assertIn('Kept aside by NekoServer', said['page'])
+        self.assertIn('Set-aside files', said['page'])
         for words in (row['words'], row['where_words'], '3.0', 'Extra drive d3'):
             self.assertIn(words, said['page'])
         self.assertIn([KEPT_DELETE, False], said['buttons'])
-        self.assertNotIn('Kept aside by NekoServer', drives(look={'kept': []})['page'])
+        self.assertNotIn('Set-aside files', drives(look={'kept': []})['page'])
 
     def test_named_kept_entries_say_their_names(self):
         said = drives(look={'kept': [kept_row(names=['Up (2009)', 'Cars [2006]'])]})
@@ -663,10 +662,10 @@ class DrivesNewWordsTests(unittest.TestCase):
         flow = {'status': {'generated_at': NOW, 'disks': [], 'data_kinds': [], 'arrays': []}, 'answer': answer,
                 'steps': [['press', 'Finish without that drive']]}  # fmt: skip
         [said] = page(('drivesFlow', flow))
-        self.assertIn('only for a drive you have lost for good', said['page'])
+        self.assertIn('only if you have lost that drive for good', said['page'])
         self.assertEqual(said['title'], 'Finish without that drive?')
         self.assertIn(['Finish without that drive', True], said['windowButtons'])  # waits for the PIN
-        self.assertTrue(said['window'].startswith('Only for a drive you have lost for good.'))
+        self.assertTrue(said['window'].startswith('Do this only if you have lost that drive for good.'))
 
     def test_the_page_and_the_job_send_a_mirror_s_disk_to_the_same_button(self):
         import storage_jobs
