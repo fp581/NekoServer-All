@@ -158,10 +158,11 @@ impl Apps {
         self.passes.iter().any(|p| p.app == app)
     }
 
-    /// The logins setup keeps (secrets/accounts), for the administrators' sign-ins.
+    /// The logins setup keeps (shared.json "secrets"/"accounts", account_store.py), for
+    /// the administrators' sign-ins.
     fn saved_login(&self, app: &str) -> Value {
         let saved = common::json(
-            &self.data.join("secrets/accounts/credentials.json"),
+            &self.data.join(common::shared("secrets", "accounts")),
             128_000,
         );
         json!({"username": saved["apps"][app]["username"], "password": saved["apps"][app]["password"]})
@@ -1512,6 +1513,24 @@ mod tests {
         assert!(!said.contains("os error"), "{said}");
         let other = plain("Navidrome", Error::new("HTTP 500")).to_string();
         assert_eq!(other, "Navidrome did not do it (HTTP 500)");
+    }
+
+    #[test]
+    fn the_administrators_login_is_read_where_setup_keeps_it() {
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-library-login-{}", std::process::id()));
+        let store = data.join(common::shared("secrets", "accounts"));
+        std::fs::create_dir_all(store.parent().unwrap()).unwrap();
+        let login = json!({"username": "neko-admin", "password": "p"});
+        std::fs::write(&store, json!({"apps": {"jellyfin": login}}).to_string()).unwrap();
+        let apps = Apps {
+            data: data.clone(),
+            passes: vec![],
+            navidrome: OnceCell::new(),
+            admin: OnceCell::new(),
+        };
+        assert_eq!(apps.saved_login("jellyfin"), login);
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]
