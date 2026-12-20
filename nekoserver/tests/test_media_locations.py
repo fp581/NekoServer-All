@@ -1233,7 +1233,7 @@ class DriveFolderTests(unittest.TestCase):
         import storage_jobs
 
         said = storage_jobs.release_problem(self.pc.settings(), 'd4', [])
-        self.assertIn('Take it out on the Media folders page first', said)
+        self.assertIn('Press Disconnect folder for it on the Media folders page first', said)
         # Asked again: said, nothing changed.
         before = self.pc.settings()
         again = self.make()
