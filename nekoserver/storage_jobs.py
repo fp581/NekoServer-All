@@ -2491,9 +2491,9 @@ def unretire(job, kind, here):
 
 def undo_move(job):
     """The new copy taken out of the apps' places again and deleted; the old folders were
-    never touched. Before the commit point only what the switch put in place goes (its
-    journal's "placed"); what else is found there is left, and kept in the journal ("left")
-    for the words that say how the job ended (left_words)."""
+    never touched. Before the commit point only what the switch put in place goes, as it put
+    it there (placed_record, put_there); what else is found there is left, and kept in the
+    journal ("left", "changed") for the words that say how the job ended (left_words)."""
     journal = read_state(JOURNAL, job.state) or {}
     saved, phase, committed = journal.get('undo', {}), journal.get('phase'), bool(journal.get('committed'))
     switching = phase in ('switch', 'unswitch', 'lost')
