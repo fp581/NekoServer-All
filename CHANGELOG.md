@@ -4,6 +4,11 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+## v2.0.0-rc.13
+
+### Found by an outside review of rc.12
+- **A restore test that worked once and failed later now shows as failed** on setup's finishing page: of the answer recorded in the acceptance checklist and the one given on the page, the newer counts, and a failure counts when it is not known which came first. The same goes for the tests you try in the apps.
+
 ## v2.0.0-rc.12
 
 The last round of bug hunting by reading the code (round 18), what running the release on real test machines found, and a security review of the whole project (round 19). The monthly check now passes on servers with Prowlarr and qBittorrent, and it is run for real on every change. Two things change how updates behave: the parts beside the apps (the Tailscale machines of Family Nest and the family library, the backup service, the assistant's engine and the download VPN) now follow their makers' releases, checked and undone like an app's update, and a new major version of any app waits until you choose it. Immich stays on version 3 for now. No other new features.

@@ -206,21 +206,41 @@ def browser(facts, app):
     return row(NOT_TESTED, 'browser_not_tried_here')
 
 
-def said(facts, test):
-    """What a person said about a test (seen, not_working, later), or None: their own
-    word first, else a yes to it in the TV step, else the same test passed or failed in
-    the acceptance checklist."""
+def said(facts, test, checklist=None):
+    """What a person said about a test (seen, not_working, later), or None. A result given
+    both on this page and in the acceptance checklist (as `checklist`) is the newer of the
+    two, so a test that worked once and failed since is not shown as fine; a failure counts
+    when it is not known which came first. Without a result of their own on this page: a
+    failure in the checklist, else a yes in the TV step, else a pass in the checklist, else
+    "later" (which is no result)."""
     own = facts['person'].get(test)
-    if own in (SEEN, NOT_WORKING, LATER):
+    recorded = {'pass': SEEN, 'fail': NOT_WORKING}.get(facts['witnessed'].get(checklist))
+    if own in (SEEN, NOT_WORKING) and recorded:
+        return newer_word(facts, own, test, recorded, checklist)
+    if own in (SEEN, NOT_WORKING):
         return own
+    if recorded == NOT_WORKING:
+        return NOT_WORKING
     if test in facts.get('tv_confirmed', ()):
         return SEEN  # said "yes" to it in the TV step
-    return {'pass': SEEN, 'fail': NOT_WORKING}.get(facts['witnessed'].get(SAME_AS.get(test)))
+    return recorded or (LATER if own == LATER else None)
+
+
+def newer_word(facts, own, test, recorded, checklist):
+    """The later of two results for one test: this page's (`own`) and the checklist's."""
+    if own == recorded:
+        return own
+    times = facts.get('said_at') or {}
+    own_at = (times.get('person') or {}).get(test)
+    recorded_at = (times.get('checklist') or {}).get(checklist)
+    if own_at is None or recorded_at is None or own_at == recorded_at:
+        return NOT_WORKING
+    return own if own_at > recorded_at else recorded
 
 
 def tried(facts, test, app=None, needs_library=False, usable=True):
     """A person used it and said it worked. Only their word makes it done or failed."""
-    word = said(facts, test)
+    word = said(facts, test, SAME_AS.get(test))
     if word == SEEN:
         return row(DONE)
     if word == NOT_WORKING:
@@ -309,7 +329,8 @@ def restore_rows(facts):
         # A backup step that is switched off finishes too, with nothing to restore from.
         if facts['steps'].get(step) != 'success' or step in facts.get('off', ()):
             continue
-        word = {'pass': SEEN, 'fail': NOT_WORKING}.get(facts['witnessed'].get(test)) or facts['person'].get(test)
+        # The checklist keeps a restore test under its own name (acceptance.restore_tests).
+        word = said(facts, test, test)
         if word == SEEN:
             tried_it = row(DONE)
         elif word == NOT_WORKING:
@@ -560,17 +581,41 @@ def job_statuses(data):
     return found
 
 
-def witnessed_tests(data):
-    """The acceptance checklist's tests a person recorded as passed or failed."""
+def checklist_rows(data):
+    """The acceptance checklist's tests a person recorded as passed or failed, as saved."""
     report = read_object(below(data, 'reports', 'acceptance', 'latest.json'))
     rows = report.get('manual') if isinstance(report.get('manual'), list) else []
-    return {
-        r['id']: r['status']
+    return [
+        r
         for r in rows
         if isinstance(r, dict)
         and isinstance(r.get('id'), str)
         and r.get('status') in ('pass', 'fail')
         and r.get('evidence') == 'user_reported'
+    ]
+
+
+def witnessed_tests(data):
+    """The acceptance checklist's tests a person recorded as passed or failed."""
+    return {r['id']: r['status'] for r in checklist_rows(data)}
+
+
+def a_time(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def said_times(data):
+    """When each answer was given, in the checklist ('checklist') and on this page
+    ('person'), so the newer of two answers to one test counts (newer_word)."""
+    saved = read_object(below(data, *TESTS_FILE)).get('tests')
+    saved = saved if isinstance(saved, dict) else {}
+    return {
+        'checklist': {r['id']: r['confirmed_at'] for r in checklist_rows(data) if a_time(r.get('confirmed_at'))},
+        'person': {
+            str(test): entry['at']
+            for test, entry in saved.items()
+            if isinstance(entry, dict) and a_time(entry.get('at'))
+        },
     }
 
 
@@ -765,6 +810,7 @@ def collect(config, plan, read=None, since=None):
         'jobs': job_statuses(data),
         'witnessed': witnessed_tests(data),
         'person': person_tests(data),
+        'said_at': said_times(data),
         'tv_confirmed': tv_confirmed(data),
     }
 

@@ -522,5 +522,72 @@ class OneListOfOptionalStepsTests(unittest.TestCase):
         self.assertEqual(wizard.OPTIONAL, {'assistant'})
 
 
+class NewestWordTests(unittest.TestCase):
+    """A test answered twice, once in the acceptance checklist and once on this page: the
+    newer answer counts, so a restore that worked once and then failed is never shown as
+    fine. When it is not known which came first, the failure counts."""
+
+    def test_a_newer_failed_restore_beats_an_older_passed_one(self):
+        older_pass = facts(
+            witnessed={'app_restore': 'pass'},
+            person={'app_restore': NOT_WORKING},
+            said_at={'checklist': {'app_restore': 100.0}, 'person': {'app_restore': 200.0}},
+        )
+        result = finish_states.summary(older_pass)
+        self.assertEqual({r['id']: r['state'] for r in result['restores']}['app_restore'], FAILED)
+        self.assertEqual(result['server']['restore']['state'], FAILED)
+        # The other way round: a restore that failed and then worked is done.
+        newer_pass = facts(
+            witnessed={'app_restore': 'pass'},
+            person={'app_restore': NOT_WORKING},
+            said_at={'checklist': {'app_restore': 300.0}, 'person': {'app_restore': 200.0}},
+        )
+        self.assertEqual(
+            {r['id']: r['state'] for r in finish_states.summary(newer_pass)['restores']}['app_restore'], DONE
+        )
+        # Without times the failure counts.
+        unknown = facts(witnessed={'app_restore': 'pass'}, person={'app_restore': NOT_WORKING})
+        self.assertEqual(
+            {r['id']: r['state'] for r in finish_states.summary(unknown)['restores']}['app_restore'], FAILED
+        )
+
+    def test_a_newer_failure_in_the_checklist_beats_an_older_yes_on_this_page(self):
+        result = finish_states.summary(
+            facts(
+                person={'play_video': SEEN},
+                witnessed={'media_workflow': 'fail'},
+                said_at={'person': {'play_video': 100.0}, 'checklist': {'media_workflow': 200.0}},
+            )
+        )
+        self.assertEqual(states_of(result, 'jellyfin')['tried'], FAILED)
+
+    def test_the_times_are_read_from_both_records(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder)
+            config = {**json.loads(json.dumps(TEMPLATE)), 'data_mount': str(data)}
+            (data / 'reports' / 'acceptance').mkdir(parents=True)
+            (data / 'reports' / 'acceptance' / 'latest.json').write_text(
+                json.dumps(
+                    {
+                        'manual': [
+                            {'id': 'app_restore', 'status': 'pass', 'evidence': 'user_reported', 'confirmed_at': 100.0}
+                        ]
+                    }
+                )
+            )
+            finish_states.record_test(config, 'app_restore', NOT_WORKING, now=200.0)
+            read = {
+                'containers': lambda config, apps: {},
+                'logins': lambda config, apps: {},
+                'answers': lambda config, apps: {},
+                'reach': lambda config, apps: {},
+            }
+            found = finish_states.collect(config, PLAN, read)
+            self.assertEqual(found['said_at'], {'checklist': {'app_restore': 100.0}, 'person': {'app_restore': 200.0}})
+            found.update(steps={'app_backup': 'success'}, off=[])
+            restores = {r['id']: r['state'] for r in finish_states.summary(found)['restores']}
+            self.assertEqual(restores['app_restore'], FAILED)
+
+
 if __name__ == '__main__':
     unittest.main()
