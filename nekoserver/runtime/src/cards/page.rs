@@ -216,7 +216,7 @@ pub fn take_back(place: &Place, cfg: &Value, plugged: &[Drive], request: &Value)
     };
     let set = &first.identity.backup_set_id;
     if older.iter().any(|o| &o.identity.backup_set_id != set) {
-        return Ok(refuse("Cards from two different servers or setups are plugged in. Leave in only the cards that belong together, then press Use these cards again."));
+        return Ok(refuse("Two different groups of backup cards are plugged in. Leave in only the cards of one group, then press Use these cards again."));
     }
     if let Some(why) = tasks::not_as_shown(&older, request) {
         return Ok(refuse(why));
@@ -352,12 +352,12 @@ pub fn enrol(
 pub fn write_now(place: &Place, cfg: &Value) -> Result<Value> {
     let Some(store) = place.existing()? else {
         return Ok(refuse(
-            "No backup card is set up yet. Plug in an empty card and choose Use this as card 1.",
+            "No backup card is set up yet. Plug in an empty card and choose Use as backup card 1.",
         ));
     };
     let Some((set_id, _)) = store.backup_set().map_err(super::card_error)? else {
         return Ok(refuse(
-            "No backup card is set up yet. Plug in an empty card and choose Use this as card 1.",
+            "No backup card is set up yet. Plug in an empty card and choose Use as backup card 1.",
         ));
     };
     let cards = drives::cards_of_set(&store, &set_id, &drives::plugged_in()?, cfg);

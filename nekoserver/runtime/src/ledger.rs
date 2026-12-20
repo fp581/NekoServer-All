@@ -563,7 +563,7 @@ pub(crate) mod tests {
             let said = Ledger::read(&root).err().unwrap().to_string();
             let shown = path.display().to_string();
             assert!(
-                said.contains(&format!("sudo mv {shown} {shown}.unreadable ")),
+                said.ends_with(&format!("sudo mv {shown} {shown}.unreadable")),
                 "{said}"
             );
         }

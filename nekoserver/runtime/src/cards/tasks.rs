@@ -315,7 +315,7 @@ fn take_back(
     };
     let set_id = first.identity.backup_set_id.clone();
     if olders.iter().any(|o| o.identity.backup_set_id != set_id) {
-        return Err("Cards from two different servers or setups are plugged in. Leave in only the cards that belong together, then press Use these cards again.".into());
+        return Err("Two different groups of backup cards are plugged in. Leave in only the cards of one group, then press Use these cards again.".into());
     }
     // Checked again here: cards may have been put in or taken out since the page asked.
     if let Some(why) = not_as_shown(&olders, request) {

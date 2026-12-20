@@ -251,7 +251,7 @@ impl Held {
             _ => "before the apps drive was replaced",
         };
         format!(
-            "{} from {before} ({}) {} saved until you restore from them, or until you say on the dashboard's Backups page that they can be deleted",
+            "{} from {before} ({}) {} saved until you restore from them, or until you press Delete old backups on the dashboard's Backups page",
             common::plural(count, "backup", "backups"),
             crate::usb_app_settings::size_said(bytes),
             if count == 1 { "is" } else { "are" },

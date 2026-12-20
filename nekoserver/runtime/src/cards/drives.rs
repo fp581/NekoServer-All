@@ -135,7 +135,7 @@ pub fn refused(drive: &Drive, cfg: &Value) -> Option<String> {
     }
     if !drive.removable {
         return Some(
-            "This drive is built into your server. Backup cards are SD cards or USB sticks that you can take somewhere else."
+            "This drive is built into your server and cannot be removed. Backup cards are SD cards or USB sticks that you can take somewhere else."
                 .into(),
         );
     }
@@ -298,7 +298,7 @@ mod tests {
             removable: false,
             ..found.iter().find(|d| d.path == "/dev/sdd").unwrap().clone()
         };
-        assert!(refused(&fixed, &cfg).unwrap().contains("not removable"));
+        assert!(refused(&fixed, &cfg).unwrap().contains("cannot be removed"));
         assert_eq!(
             refused(&found[3], &json!({})),
             None,
