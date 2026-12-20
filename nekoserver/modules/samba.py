@@ -323,7 +323,7 @@ def check_rewrite(current, mode, settings):
     you confirm with "allow_tailnet_to_lan": true under "networking"."""
     if not current.startswith(MANAGED_HEADER):
         raise RuntimeError(
-            '/etc/samba/nekoserver.conf was not written by NekoServer; review it, move it away and run setup again'
+            '/etc/samba/nekoserver.conf was not written by NekoServer. Look at it, move it away, then run setup again'
         )
     was_tailnet = '   interfaces = lo tailscale0' in current
     if mode == 'lan' and was_tailnet and settings.get('allow_tailnet_to_lan') is not True:
@@ -762,7 +762,7 @@ def unmanaged_config(main, family, log):
         return
     raise RuntimeError(
         '/etc/samba/smb.conf exists and was not written by NekoServer, so it is left alone. '
-        'NekoServer keeps its shares in /etc/samba/nekoserver.conf. If you don\'t use Samba for '
+        'NekoServer stores its shares in /etc/samba/nekoserver.conf. If you don\'t use Samba for '
         'anything else, move your file aside (sudo mv /etc/samba/smb.conf /etc/samba/smb.conf.mine) '
         'and run setup again. To keep your own shares as well, add the line\n'
         '   include = /etc/samba/nekoserver.conf\nto the [global] section of your smb.conf and '

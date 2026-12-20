@@ -189,7 +189,7 @@ def need_pin(ctx, ask=None):
     dashboard = dashboard_step()
     binary = dashboard.runtime_binary()
     if not binary.exists():
-        raise NotHere('Ask Neko lives on the dashboard, which is not set up; set up the dashboard first')
+        raise NotHere('Ask Neko is part of the dashboard, which is not set up yet. Set up the dashboard first')
     if not guided_setup.interactive(ctx):
         raise NotHere(NO_PIN)
     print('\nAsk Neko needs a dashboard PIN; choose one now (the same PIN restarts apps from the dashboard).')
@@ -406,8 +406,8 @@ def check_space(config, model, size, usage=shutil.disk_usage):
     needed = math.ceil(sum(amount for amount, _ in parts) + SPARE_GB)
     if free < needed:
         counted = ', '.join(f'{amount:g} GB for {what}' for amount, what in parts)
-        counted += (', ' if counted else '') + f'{SPARE_GB} GB kept free for everything else'
-        raise NotHere(f'it needs {needed} GB free on the app SSD ({counted}) and there are {free:.0f} GB')
+        counted += (', ' if counted else '') + f'{SPARE_GB} GB left free for everything else'
+        raise NotHere(f'it needs {needed} GB free on the apps drive ({counted}), and there are {free:.0f} GB')
 
 
 # ---- the choice -------------------------------------------------------------------------

@@ -155,7 +155,9 @@ def select_external(config, inventory, input_fn=None, out_fn=print):
     input_fn = input_fn or input  # looked up now: setup's own, or a test's stand-in
     candidates = eligible(config, inventory)
     if len({v['uuid'] for v in candidates}) != len(candidates):
-        raise RuntimeError('Duplicate external filesystem UUID; identify cloned drives first')
+        raise RuntimeError(
+            'Two plugged-in drives have the same ID (UUID), so one was probably copied from the other. Unplug one, or give it a new ID, then try again'
+        )
     if not candidates:
         raise RuntimeError(no_backup_drive(config, inventory))
     import drive_table
@@ -211,7 +213,7 @@ def check_drive(config, uuid, fstype):
     if fstype not in BACKUP_FILESYSTEMS:
         raise RuntimeError('Unexpected backup filesystem')
     if uuid in {config.get('storage', {}).get(key, {}).get('uuid') for key in ('data_ssd', 'media_hdd')}:
-        raise RuntimeError('USB UUID must differ from SSD/HDD')
+        raise RuntimeError('The offline backup drive must be another drive than the apps drive and the media drive')
 
 
 def shared_backup_folder(config):
@@ -230,7 +232,7 @@ def shared_backup_folder(config):
     export = nfs_exports.checked_record(record, '"external_backup_uuid" (and "external_backup_network") under "photos"')
     if export and record['uuid'] == config.get('storage', {}).get('media_hdd', {}).get('uuid'):
         raise RuntimeError(
-            f'The backup drive and the media drive are the same shared folder ({export}): a backup kept with '
+            f'The backup drive and the media drive are the same shared folder ({export}). A backup stored with '
             'what it protects is lost with it. Share a second folder on the NAS for the backup, take "backup" '
             'out of "nfs" under "network_storage" in my-config.json, and run setup again.'
         )

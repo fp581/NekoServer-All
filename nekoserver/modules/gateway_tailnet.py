@@ -302,7 +302,10 @@ def secure_addresses(ctx):
         window=SECURE_ADDRESSES_PAGE,
     ):
         return answering(result)
-    return {'status': 'needs_setup', 'reason': 'Private HTTPS configuration pending; reapply to resume'}
+    return {
+        'status': 'needs_setup',
+        'reason': 'The private HTTPS addresses are not set up yet. Run setup again to finish them',
+    }
 
 
 def phone_done(earlier, links):

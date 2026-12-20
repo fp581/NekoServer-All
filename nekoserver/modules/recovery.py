@@ -151,9 +151,9 @@ def preserve(data, project, config, log=print):
     if differing:
         if not own_untouched(dest):
             raise RuntimeError(
-                f'The copy of NekoServer {VERSION} kept on the SSD differs from this one ({differing[0]}) and is not '
-                f'as NekoServer wrote it (changed since, or without its manifest): if this one is the newer download, '
-                f'move the old copy away (sudo mv {dest} {dest}.old) and run setup again; a copy you changed yourself is kept'
+                f'The copy of NekoServer {VERSION} saved on the apps drive differs from this one ({differing[0]}) and is not '
+                f'as NekoServer wrote it (changed since, or without its manifest). If this one is the newer download, '
+                f'move the old copy away (sudo mv {dest} {dest}.old) and run setup again. A copy you changed yourself stays as it is'
             )
         set_aside(dest, log)
     for rel, payload in payloads.items():

@@ -168,7 +168,7 @@ class AutostartTests(unittest.TestCase):
         self.autostart.chmod(0o755)
         self.run_step(False)
         self.assertEqual(self.autostart.read_text(), theirs)
-        with self.assertRaisesRegex(RuntimeError, 'custom shortcut preserved'):
+        with self.assertRaisesRegex(RuntimeError, 'Setup leaves your shortcut as it is'):
             self.run_step(True)
         self.assertEqual(self.autostart.read_text(), theirs)
 

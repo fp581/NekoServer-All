@@ -877,7 +877,7 @@ def wait_for_restore(folder, log, sleep=time.sleep, clock=time.monotonic, every=
             found = json_object(result)  # it may have ended just now
             if found.get('state') in ('completed', 'failed'):
                 return found
-            return {'state': 'failed', 'message': 'the restore job stopped before it finished'}
+            return {'state': 'failed', 'message': 'the restore stopped before it finished'}
         if clock() - said >= every:
             said = clock()
             log(f'{TITLE}: still restoring ({int((said - started) // 60)} minutes so far)...')
