@@ -116,13 +116,46 @@ pub fn folders(settings: &Value) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-/// Which backup is due now, if any.
+/// What the apps need to come back after a disaster, on the media drive: always backed up
+/// to every nest with the chosen folders (the owner's decision of 2026-12-20), so a
+/// Recovery Kit brings the apps back without anyone knowing to choose these folders.
+/// Setup's restore puts them back in their places on a new server, where setup and the
+/// recovery menu find them. restic encrypts them on their way; the nest's own key could
+/// open them, as it can the chosen folders (THREAT-MODEL.md), but for the password lists,
+/// which stay sealed with the backup password.
+pub const ALWAYS: [(&str, &str); 4] = [
+    ("backups/password-lists", "the list of app passwords, sealed with your backup password"),
+    ("backups/media-applications", "the apps' settings (the nightly app backup)"),
+    ("backups/immich-database", "Immich's database copies (albums, people, faces)"),
+    ("backups/nextcloud-nightly", "Nextcloud's settings, program and database (its nightly backup)"),
+];
+
+/// The folders of ALWAYS this server has, each with what it is: those that are there and
+/// hold something (a media drive not mounted shows only an empty folder).
+pub fn always_included(place: &Place) -> Vec<(PathBuf, &'static str)> {
+    let media = place.settings["media_mount"]
+        .as_str()
+        .or(place.settings["data_mount"].as_str())
+        .unwrap_or("");
+    let Ok(media) = common::mount_path(media) else {
+        return vec![];
+    };
+    ALWAYS
+        .iter()
+        .map(|(folder, what)| (media.join(folder), *what))
+        .filter(|(path, _)| std::fs::read_dir(path).is_ok_and(|mut found| found.next().is_some()))
+        .collect()
+}
+
+/// Which backup is due now, if any. `always`: something of ALWAYS is there to back up,
+/// so a backup is scheduled also with no folder chosen.
 pub fn due(
     settings: &Value,
     status: &Value,
     today: &(String, u32),
     now: u64,
     asked: bool,
+    always: bool,
 ) -> Option<Why> {
     if asked {
         return Some(Why::Asked);
@@ -132,7 +165,8 @@ pub fn due(
     }
     let time = settings["time"].as_str().unwrap_or("02:00");
     let last = status["last_scheduled_day"].as_str().unwrap_or("");
-    (!folders(settings).is_empty() && super::daily_due(time, last, today)).then_some(Why::Scheduled)
+    ((always || !folders(settings).is_empty()) && super::daily_due(time, last, today))
+        .then_some(Why::Scheduled)
 }
 
 /// A backup that says it is at work while nobody holds the lock was cut off (the
@@ -246,7 +280,8 @@ pub fn tick(place: &Place) -> Result<()> {
         }
         write(&place.client_file("status.json"), &status)?;
     }
-    match due(&settings, &status, &super::local_now(), super::now(), asked) {
+    let always = !always_included(place).is_empty();
+    match due(&settings, &status, &super::local_now(), super::now(), asked, always) {
         Some(why) => Backup::new(place, invite, settings, status, lock).run(why),
         None => Ok(()),
     }
@@ -526,6 +561,44 @@ impl<'a> Backup<'a> {
         }
     }
 
+    /// The chosen folders that are there (and those that are not), with what the apps need
+    /// to come back (ALWAYS) after them, but for what a chosen folder holds already. Each
+    /// of ALWAYS is noted with its size for the page (always_included).
+    fn what_to_back_up(&mut self) -> (Vec<PathBuf>, Vec<PathBuf>) {
+        let (mut present, missing) = split_present(&folders(&self.settings));
+        let mut noted = vec![];
+        for (path, what) in always_included(self.place) {
+            noted.push(json!({"path": path, "what": what, "bytes": bytes_here(&path)}));
+            if !present.iter().any(|chosen| path.starts_with(chosen)) {
+                present.push(path);
+            }
+        }
+        self.status["always_included"] = json!(noted);
+        (present, missing)
+    }
+
+    /// When the slot is too small for everything, what the apps need goes first: once a
+    /// backup with the chosen folders did not fit, ALWAYS is backed up on its own, so the
+    /// nest holds a restore point a new server can bring the apps back from. True when it
+    /// was saved.
+    fn always_alone(&mut self, tried: &[PathBuf]) -> Result<bool> {
+        let always: Vec<PathBuf> = always_included(self.place)
+            .into_iter()
+            .map(|(path, _)| path)
+            .filter(|path| tried.contains(path))
+            .collect();
+        if always.is_empty() || always.len() == tried.len() {
+            return Ok(false);
+        }
+        let ended = self.attempt(&always)?;
+        let saved = matches!(ended.kind, Kind::Done | Kind::DoneWithUnreadable)
+            && self.confirmed(&ended.snapshot).unwrap_or(false);
+        if saved {
+            self.status["always_saved"] = json!({"at": super::now(), "snapshot": ended.snapshot});
+        }
+        Ok(saved)
+    }
+
     fn save(&self) -> Result<()> {
         write(&self.place.client_file("status.json"), &self.status)
     }
@@ -552,7 +625,7 @@ impl<'a> Backup<'a> {
             self.say("failed", &format!("{e}. Run  sudo bash install.sh  on this server: setup installs a restic Family Nest can use."))?;
             return Ok(());
         }
-        let (present, missing) = split_present(&folders(&self.settings));
+        let (present, missing) = self.what_to_back_up();
         if present.is_empty() {
             self.status["error_kind"] = json!("folders");
             let words = if missing.is_empty() {
@@ -578,7 +651,7 @@ impl<'a> Backup<'a> {
             let fresh = read(&self.place.client_file("settings.json"));
             if !folders(&fresh).is_empty() {
                 self.settings = fresh;
-                let (now_present, _) = split_present(&folders(&self.settings));
+                let (now_present, _) = self.what_to_back_up();
                 if !now_present.is_empty() {
                     present = now_present;
                 }
@@ -640,7 +713,10 @@ impl<'a> Backup<'a> {
                         return Ok(());
                     }
                 }
-                _ => return self.failed(&ended),
+                _ => {
+                    let alone = ended.kind == Kind::StorageFull && self.always_alone(&present)?;
+                    return self.failed_with(&ended, alone);
+                }
             }
         }
     }
@@ -862,14 +938,20 @@ impl<'a> Backup<'a> {
         Ok(true)
     }
 
-    fn failed(mut self, ended: &Ended) -> Result<()> {
+    fn failed(self, ended: &Ended) -> Result<()> {
+        self.failed_with(ended, false)
+    }
+
+    /// `always_saved`: the slot was full, and what the apps need was saved on its own.
+    fn failed_with(mut self, ended: &Ended, always_saved: bool) -> Result<()> {
         let who = if self.invite.from.is_empty() {
             "the host".to_string()
         } else {
             self.invite.from.clone()
         };
         let words = match ended.kind {
-            Kind::StorageFull => format!("The nest is full: this backup did not fit in the {} GB {who} keeps for you. Your earlier backups are safe and can still be restored. Ask {who} for more room, or back up fewer folders.", self.invite.quota_gb),
+            Kind::StorageFull => format!("The nest is full: this backup did not fit in the {} GB {who} keeps for you. Your earlier backups are safe and can still be restored. {}Ask {who} for more room, or back up fewer folders.", self.invite.quota_gb,
+                if always_saved { "What the apps need to come back was saved on its own, so a new server can still bring them back. " } else { "" }),
             Kind::Credentials => format!("The nest refused this home's login or key. Test the connection, or ask {who} for a new invite."),
             Kind::NoRepository => super::connect::not_found(&who),
             _ => format!("The backup failed: {}", ended.reason),
@@ -1235,6 +1317,27 @@ pub fn original_places(paths: &[String]) -> Result<(Vec<String>, Vec<String>)> {
     Ok((kept, left_out))
 }
 
+/// The media drive's backups folder, made when a restore point brings back what the apps
+/// need (ALWAYS) and the drive is mounted but has no such folder yet (a new drive): without
+/// it those folders would be left out as on a drive this server does not have.
+fn make_backups_folder(place: &Place, paths: &[String]) -> Result<()> {
+    let media = place.settings["media_mount"]
+        .as_str()
+        .or(place.settings["data_mount"].as_str())
+        .unwrap_or("");
+    let Ok(media) = common::mount_path(media) else {
+        return Ok(());
+    };
+    let wanted = paths
+        .iter()
+        .any(|path| ALWAYS.iter().any(|(folder, _)| Path::new(path) == media.join(folder)));
+    let backups = media.join("backups");
+    if wanted && !backups.exists() && common::mounted(&media) {
+        common::directory(&backups, 0o700)?;
+    }
+    Ok(())
+}
+
 /// One restic restore of `includes` from `snapshot` into `target`, each file checked as
 /// it is written: restic's last status or summary line. `beat` is called at each of
 /// restic's progress lines, while it is at work.
@@ -1477,6 +1580,7 @@ pub fn restore(place: &Place) -> Result<()> {
         let cut_off = |p: &String| again && filled.contains(&json!(p));
         let rewrite = |p: &String| cut_off(p) && !changed.contains(&json!(p));
         let (target, place_words) = if request["original"] == true {
+            make_backups_folder(place, &paths)?;
             (paths, left_out) = original_places(&paths)?;
             not_here = not_here_words(&left_out, cut_off);
             let too_big;
@@ -2718,6 +2822,68 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// What the apps need to come back (the password lists, the apps' settings, Immich's
+    /// and Nextcloud's database copies) always goes to the nest, also with no folder
+    /// chosen; a copy kept inside a chosen folder is not named twice.
+    #[test]
+    fn what_the_apps_need_is_always_backed_up() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, place, _) = paired_place("always");
+        let restic = root.join("no-restic");
+        let script = format!("#!/bin/sh\ncase \"$*\" in *version*) echo 'restic 0.18.1';; *backup*) echo \"$@\" >> {}/args; exit 12;; esac\n", root.display());
+        std::fs::write(&restic, script).unwrap();
+        std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for (folder, file) in [("backups/immich-database", "immich-1.sql"), ("backups/password-lists", "list")] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+            std::fs::write(root.join(folder).join(file), "x").unwrap();
+        }
+        std::fs::create_dir_all(root.join("backups/nextcloud-nightly")).unwrap(); // empty: left out
+        write(&place.client_file("settings.json"), &json!({"folders": [], "time": "02:00"})).unwrap();
+        backup_now(&place).unwrap();
+        let args = std::fs::read_to_string(root.join("args")).unwrap();
+        assert!(args.contains(&*root.join("backups/immich-database").to_string_lossy()), "{args}");
+        assert!(args.contains(&*root.join("backups/password-lists").to_string_lossy()), "{args}");
+        assert!(!args.contains("nextcloud-nightly"), "{args}");
+        let status = read(&place.client_file("status.json"));
+        assert_eq!(status["always_included"][0]["bytes"], 1);
+        // Chosen as a folder already: named once.
+        std::fs::remove_file(root.join("args")).unwrap();
+        let backups = root.join("backups").display().to_string();
+        write(&place.client_file("settings.json"), &json!({"folders": [backups], "time": "02:00"})).unwrap();
+        when_free(&place, "backup.lock");
+        backup_now(&place).unwrap();
+        let args = std::fs::read_to_string(root.join("args")).unwrap();
+        assert!(!args.contains("immich-database"), "{args}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A slot too small for everything: once the backup with the chosen folders did not
+    /// fit, what the apps need is saved on its own, and the page says so.
+    #[test]
+    fn a_full_slot_still_takes_what_the_apps_need() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, place, _) = paired_place("always-first");
+        let photos = root.join("photos");
+        std::fs::create_dir_all(&photos).unwrap();
+        std::fs::write(photos.join("a.jpg"), "a photo").unwrap();
+        std::fs::create_dir_all(root.join("backups/immich-database")).unwrap();
+        std::fs::write(root.join("backups/immich-database/immich-1.sql"), "x").unwrap();
+        let restic = root.join("no-restic");
+        let script = format!(
+            "#!/bin/sh\ncase \"$*\" in\n*version*) echo 'restic 0.18.1';;\n*backup*{}*) echo 'Fatal: 507 Insufficient Storage (507)' >&2; exit 1;;\n*backup*) echo '{{\"message_type\":\"summary\",\"snapshot_id\":\"s1\"}}';;\n*snapshots*) echo '[{{\"id\":\"s1\"}}]';;\nesac\n",
+            photos.display()
+        );
+        std::fs::write(&restic, script).unwrap();
+        std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write(&place.client_file("settings.json"), &json!({"folders": [photos], "time": "02:00"})).unwrap();
+        backup_now(&place).unwrap();
+        let status = read(&place.client_file("status.json"));
+        assert_eq!(status["error_kind"], "storage_full");
+        assert_eq!(status["always_saved"]["snapshot"], "s1");
+        assert!(status["message"].as_str().unwrap().contains("saved on its own"), "{status}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn back_up_now_waits_for_a_restore() {
         let (root, place, _) = paired_place("busy");
@@ -2811,25 +2977,30 @@ mod tests {
         let settings = json!({"folders": ["/srv/share/Photos"], "time": "02:00"});
         let none = json!({"last_scheduled_day": "2026-11-30"});
         assert_eq!(
-            due(&settings, &none, &today(), 1000, true),
+            due(&settings, &none, &today(), 1000, true, false),
             Some(Why::Asked)
         );
-        assert_eq!(due(&settings, &none, &today(), 1000, false), None);
+        assert_eq!(due(&settings, &none, &today(), 1000, false, false), None);
         let yesterday = json!({"last_scheduled_day": "2026-11-29"});
         assert_eq!(
-            due(&settings, &yesterday, &today(), 1000, false),
+            due(&settings, &yesterday, &today(), 1000, false, false),
             Some(Why::Scheduled)
         );
         let waiting = json!({"state": "waiting_retry", "next_retry_at": 900, "last_scheduled_day": "2026-11-30"});
         assert_eq!(
-            due(&settings, &waiting, &today(), 1000, false),
+            due(&settings, &waiting, &today(), 1000, false, false),
             Some(Why::Retry)
         );
-        assert_eq!(due(&settings, &waiting, &today(), 800, false), None);
+        assert_eq!(due(&settings, &waiting, &today(), 800, false, false), None);
         // No folders chosen: nothing is scheduled. "off": only when asked.
         assert_eq!(
-            due(&json!({"time": "02:00"}), &yesterday, &today(), 1000, false),
+            due(&json!({"time": "02:00"}), &yesterday, &today(), 1000, false, false),
             None
+        );
+        // ... unless what the apps need is there: it is always backed up.
+        assert_eq!(
+            due(&json!({"time": "02:00"}), &yesterday, &today(), 1000, false, true),
+            Some(Why::Scheduled)
         );
         assert_eq!(
             due(
@@ -2837,7 +3008,7 @@ mod tests {
                 &yesterday,
                 &today(),
                 1000,
-                false
+                false, false
             ),
             None
         );

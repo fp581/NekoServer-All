@@ -3509,6 +3509,9 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
                 message,
             ),
             (true, _, _) => (format!("Backups to {who} failed"), message),
+            // Backups run, but with no folder chosen they carry only what the apps need to
+            // come back (nest::client::ALWAYS), never the photos and files.
+            (false, _, Some(_)) if nothing => (format!("No folders are backed up to {who}"), message),
             (false, _, _) if nothing => (format!("Nothing is being backed up to {who}"), message),
             (false, true, Some(at)) => (
                 format!(
@@ -3532,7 +3535,7 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
             title,
             &match detail.as_str() {
                 _ if nothing && no_folders => {
-                    "No folders are chosen for it. Choose them on the Family Nest page.".to_string()
+                    "No folders are chosen for it: only what the apps need to come back (when this server has it) goes there, not your photos and files. Choose them on the Family Nest page.".to_string()
                 }
                 "" => "The Family Nest page says why, and has Test the connection.".to_string(),
                 said if held => said.to_string(),
@@ -9572,7 +9575,7 @@ mod split_tests {
                 "Nothing is being backed up to Ari",
                 "Backups to Ana leave folders out",
                 "Backups to Eve wait for setup's restore",
-                "Nothing is being backed up to Flo"
+                "No folders are backed up to Flo"
             ]
         );
         assert!(out.0[5]["detail"]
