@@ -8718,7 +8718,7 @@ const GUIDES = {
       'Open Your apps and look at the Downloads through a VPN card. It says what the server knows.',
       'Check that your VPN plan is still active and allows torrents. Free plans usually forbid them.',
       'Servers and keys change, so download a fresh WireGuard or OpenVPN file from your provider and add it on that card.',
-      'To download without the VPN for now, press Switch off on that card.'
+      'To download without the VPN for now, press Switch VPN off on that card.'
     ],
     unit: 'docker.service',
     extra: 'sudo docker logs --tail 50 neko-qbittorrent-gluetun-1'
