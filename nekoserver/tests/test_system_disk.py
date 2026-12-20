@@ -164,7 +164,7 @@ class MountTests(unittest.TestCase):
 
     def test_a_drive_of_its_own_is_still_refused_as_a_folder(self):
         self.mounted('/films')
-        with self.assertRaisesRegex(RuntimeError, 'Only the folder /films of the drive is open'):
+        with self.assertRaisesRegex(RuntimeError, 'Only the folder /films of the drive is mounted'):
             storage.mount_and_check('root-0001', '/srv/nekoserver', None, 'ext4')
 
     def test_a_later_check_must_find_the_same_folder(self):

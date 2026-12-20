@@ -2610,7 +2610,7 @@ def only_a_folder(target, fstype, inside):
     whole drive instead. Setup stops and says so."""
     if fstype != 'btrfs' and inside:
         raise RuntimeError(
-            f'Only the folder {inside} of the drive is open at {target}, not the whole drive. '
+            f'Only the folder {inside} of the drive is mounted (open) at {target}, not the whole drive. '
             f'Close it (sudo umount {target}, and take out its line in /etc/fstab if you added one), '
             'then run  sudo bash install.sh  again. Setup then opens the whole drive there itself'
         )
