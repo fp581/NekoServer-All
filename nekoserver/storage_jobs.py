@@ -3040,13 +3040,26 @@ def mirror_context(job):
         'refused': Refused,
         'journal': lambda phase, committed=False, undo=None: job.journal(phase, committed, **(undo or {})),
         'progress': job.progress,
-        'clear': lambda: (job.state / JOURNAL).unlink(missing_ok=True),
+        'clear': lambda: own_journal_gone(job),
         # The mirror's drive is checked before the erase, the add and a cut-off finish.
         # Always given, so a Context without it fails loudly.
         'away': lambda folder: mirror_drive_away(job.config, folder),
         'let_go': lambda: let_go_of_operation(job),
     }
     return mirror_add.Context(**named)
+
+
+def own_journal_gone(job):
+    """The journal removed only while it is this job's: a run that follows a rebuild without the
+    operation lock must never remove one another job wrote meanwhile."""
+    if (read_state(JOURNAL, job.state) or {}).get('id') == job.id:
+        (job.state / JOURNAL).unlink(missing_ok=True)
+
+
+def another_at_work(job):
+    """Whether the journal is another job's now (one at work, or cut off and waiting)."""
+    saved = read_state(JOURNAL, job.state)
+    return bool(saved) and saved.get('id') != job.id
 
 
 # Held by the run that follows a Btrfs rebuild once it has let go of the operation lock.
@@ -3073,6 +3086,11 @@ def let_go_of_operation(job):
         held.close()
 
 
+MIRROR_FOLLOWED_WORDS = (
+    'The new drive of your mirror is being copied onto right now, and NekoServer is following it. Giving the job '
+    'up would stop nothing: the copy goes on by itself, and the job ends by itself once it has finished. Wait '
+    'until the Drives page shows the mirror healthy. Nothing was changed.'
+)
 MIRROR_BUSY = (
     'The new drive of a mirror is being copied onto. Other changes on the Drives page wait until that has finished.'
 )
@@ -3163,6 +3181,11 @@ def run_request(request, config, settings_files, state=None, folder=None, out=pr
             return 1
         if job.action == 'retry':
             return retry(job)
+        if stuck.get('job') == 'mirror_add' and mirror_followed(job):
+            # Giving up would stop nothing (the rebuild goes on), and its follower, which let
+            # go of the operation lock, would clear a journal that is then another job's.
+            job.result('failed', MIRROR_FOLLOWED_WORDS, TRY_LATER)
+            return 1
         give_up(job, stuck)
         return 1  # a job given up is a job not done: its result says "failed"
     if stuck and mirror_followed(job):
@@ -3448,8 +3471,12 @@ def worked(job):
 def mirror_result(job, fields, power_cut=False):
     """The journal is mirror_add's to clear: a start that finds the pool not open keeps it
     for the next start, which finishes the copy and mirrors what was written meanwhile."""
-    job.result(fields['state'], fields['message'], fields.get('advice'), fields.get('power_cut', power_cut))
-    (job.folder / PROGRESS).unlink(missing_ok=True)
+    if another_at_work(job):
+        # Its result and progress are the page's now: the rebuild's end is not written over them.
+        job.out(f'The mirror job ended ({fields["state"]}): {fields["message"]}')
+    else:
+        job.result(fields['state'], fields['message'], fields.get('advice'), fields.get('power_cut', power_cut))
+        (job.folder / PROGRESS).unlink(missing_ok=True)
     if getattr(job, 'following', None) is not None:
         job.following.close()
     return 0 if fields['state'] in ('done', 'resumed') else 1
@@ -3469,6 +3496,9 @@ def resume(config, settings_files, state=None, folder=None, out=print, hand_off=
         return 0
     job = Job(saved['request'], config, settings_files, state, folder, out)
     job.started = saved.get('started_at', job.started)
+    if saved.get('committed') and incomplete(saved):
+        journal_incomplete(job, saved)
+        return 0
     places, deadline = cut_places(config, saved), time.monotonic() + DRIVE_WAIT_SECONDS
     # A drive mounted with nofail may come up after this unit starts (a USB disk spinning
     # up): it is given setup's device timeout before it counts as away.
@@ -3803,6 +3833,8 @@ def finish(config, settings_files, state=None, folder=None, out=print, sleep=tim
 
 
 def finish_held(job, saved):
+    if incomplete(saved):
+        return journal_incomplete(job, saved)
     job.reapply(saved)
     try:
         if job.action == 'mirror_add':
@@ -3834,6 +3866,45 @@ def finish_held(job, saved):
     job.result('resumed', words, power_cut=power_cut)
     job.done()
     return 0
+
+
+def incomplete(saved):
+    """Whether a move's or a move back's journal lacks what finishing or undoing it needs (its
+    places and its kind): one written from an empty record, say."""
+    undo, request = saved.get('undo') or {}, saved.get('request') or {}
+    return saved.get('job') in ('move', 'back') and not (
+        undo.get('here') and undo.get('to') and request.get('kind') in KINDS
+    )
+
+
+def journal_incomplete(job, saved):
+    """A job whose journal can not be finished from: nothing is moved or deleted to finish it, the
+    apps it stopped are started, the journal goes (it would stop every start the same way), and
+    the result says where the settings put the files. Returns 1: the job was not finished."""
+    import migrate
+
+    failed = migrate.start_again((saved.get('undo') or {}).get('stopped'), job.out)
+    kind = (saved.get('request') or {}).get('kind')
+    words = (
+        'The record of a drive job that was cut off was incomplete, so NekoServer could not finish it; it moved and '
+        'deleted nothing more for it.'
+    )
+    if kind in KIND_WORDS:
+        words += (
+            f' Your {KIND_WORDS[kind]} {verb(kind, "are")} on {place_words(place_of(job.config, kind))}, '
+            'as the settings say.'
+        )
+    words += f' {", ".join(failed)} did not start again.' if failed else ' The apps it had stopped were started again.'
+    job.result(
+        'problem',
+        words,
+        'Look on the Drives page at where your files are, then run setup again (sudo bash install.sh) so every app '
+        'uses the place the settings name. An old copy or a nekoserver-new- folder the job left stays until you '
+        'delete it.',
+        power_cut=not saved.get('stopped'),
+    )
+    job.done()
+    return 1
 
 
 def finish_mirror(job, saved):

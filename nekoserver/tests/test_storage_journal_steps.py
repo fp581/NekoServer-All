@@ -364,14 +364,15 @@ class CutMoveTests(Marked):
 class FinishedAtTheStartTests(Marked):
     def committed(self, job, phase='start', **fields):
         saved = self.job(job, **fields)
-        saved.journal(phase, True, **{k: v for k, v in fields.items() if k in ('drive', 'deleting', 'change')})
+        kept = ('drive', 'deleting', 'change', 'here', 'to')
+        saved.journal(phase, True, **{k: v for k, v in fields.items() if k in kept})
         return saved
 
     def test_committed_moves_ways_back_added_drives_and_mirrors_finish_after_docker(self):
         for job in ('move', 'back', 'use', 'mirror_add'):
             with self.subTest(job=job):
                 self.tools.reset_mock()
-                self.committed(job, kind='photos', to='media', copy=ID)
+                self.committed(job, kind='photos', here='ssd', to='media', copy=ID)
                 self.assertEqual(self.resume(), 0)
                 self.tools.assert_called_once_with(
                     [
