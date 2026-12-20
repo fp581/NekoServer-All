@@ -8,6 +8,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -432,6 +433,30 @@ class CopyTests(unittest.TestCase):
         migrate.copy(self.old, self.new, out=lambda _: None, again=True)
         migrate.copy(self.old, self.new, final=True, out=lambda _: None)
         self.assertEqual(migrate.differences(self.old, self.new), [])
+
+
+class RsyncExitCodeTests(unittest.TestCase):
+    """What copy and differences make of rsync's exit code, with a stand-in for the command run."""
+
+    def ends_with(self, code, stdout='', stderr=''):
+        done = subprocess.CompletedProcess(['rsync'], code, stdout=stdout, stderr=stderr)
+        return mock.patch.object(migrate, 'run', return_value=done)
+
+    def test_files_that_vanished_are_accepted_only_while_the_apps_still_run(self):
+        """Exit code 24 (files vanished while copying) is fine for the first pass, which the last
+        pass follows with the apps stopped; on the last pass nothing comes after to copy them."""
+        with tempfile.TemporaryDirectory() as tmp, self.ends_with(24, stderr='file has vanished: "a.jpg"'):
+            migrate.copy(tmp, tmp, out=lambda _: None)
+            with self.assertRaises(migrate.CopyStopped) as stopped:
+                migrate.copy(tmp, tmp, final=True, out=lambda _: None)
+        self.assertEqual(stopped.exception.code, 24)
+
+    def test_a_comparison_that_fails_never_counts_as_the_same(self):
+        """rsync failing (exit code 23, say) prints no differences: they must not read as none."""
+        with tempfile.TemporaryDirectory() as tmp, self.ends_with(23):
+            differ = migrate.differences(tmp, tmp)
+        self.assertTrue(differ)
+        self.assertIn('rsync exit code 23', differ[0])
 
 
 class MoveTests(unittest.TestCase):
