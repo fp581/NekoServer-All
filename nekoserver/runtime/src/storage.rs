@@ -131,11 +131,14 @@ pub fn checked(op: &str, request: &Value) -> std::result::Result<Value, &'static
         asked["kind"] = json!(kind);
         Ok(())
     };
-    // The tick for a move, or a move back, that backs a kind up on its own drive
-    // (storage_jobs.py beside_ticked): passed on only when it is true.
-    let beside_tick = |asked: &mut Value| {
-        if request["beside_ok"] == true {
-            asked["beside_ok"] = json!(true);
+    // A tick the page sends with its window's words, passed on only when it is true:
+    // "beside_ok" for a move, or a move back, that backs a kind up on its own drive
+    // (storage_jobs.py beside_ticked); "old_copy_ok" for releasing a drive that is away
+    // and holds an old copy (release); "extra_ok" for erasing a disk a mirror could take
+    // (use).
+    let tick = |asked: &mut Value, name: &str| {
+        if request[name] == true {
+            asked[name] = json!(true);
         }
     };
     let copy = |asked: &mut Value| -> std::result::Result<(), &'static str> {
@@ -153,6 +156,7 @@ pub fn checked(op: &str, request: &Value) -> std::result::Result<Value, &'static
             asked["how"] = json!(how);
             if how == "erase" {
                 confirm(&mut asked)?;
+                tick(&mut asked, "extra_ok");
             }
         }
         "release" => {
@@ -161,16 +165,17 @@ pub fn checked(op: &str, request: &Value) -> std::result::Result<Value, &'static
                 .filter(|d| crate::drives::extra(d))
                 .ok_or("Which extra drive?")?;
             asked["drive"] = json!(drive);
+            tick(&mut asked, "old_copy_ok");
         }
         "move" => {
             kind(&mut asked)?;
             asked["to"] = json!(place(&request["to"]).ok_or("Move it to which drive?")?);
-            beside_tick(&mut asked);
+            tick(&mut asked, "beside_ok");
         }
         "back" => {
             kind(&mut asked)?;
             copy(&mut asked)?;
-            beside_tick(&mut asked);
+            tick(&mut asked, "beside_ok");
         }
         "delete_old" => {
             kind(&mut asked)?;
@@ -692,6 +697,24 @@ mod tests {
             .unwrap(),
             json!({"job": "release", "drive": "d3"})
         );
+        // The tick that an away drive's old copy is then forgotten goes on; only true.
+        for (tick, passed) in [(json!(true), true), (json!("yes"), false)] {
+            let asked = checked(
+                "app_drive_release",
+                &json!({"drive": "d3", "old_copy_ok": tick}),
+            )
+            .unwrap();
+            assert_eq!(asked.get("old_copy_ok").is_some(), passed, "{asked}");
+        }
+        // The tick for erasing a disk a mirror could take goes on with an erase; only true.
+        let mut extra = erase();
+        extra["extra_ok"] = json!(true);
+        assert_eq!(checked("app_drive_use", &extra).unwrap()["extra_ok"], true);
+        extra["extra_ok"] = json!(1);
+        assert!(checked("app_drive_use", &extra)
+            .unwrap()
+            .get("extra_ok")
+            .is_none());
         // A kernel name of any length is no stable name, nor one of a known kind only.
         for disk in ["sdcdefghijk", "md127abcdef", "ata-"] {
             let mut wrong = erase();

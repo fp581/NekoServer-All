@@ -351,7 +351,7 @@ fn ask_control(socket: &Path, request: &Value) -> std::result::Result<Value, &'s
 }
 
 /// The Drives page's fields (storage.rs checks each one).
-const STORAGE_FIELDS: [&str; 11] = [
+const STORAGE_FIELDS: [&str; 13] = [
     "disk",
     "serial",
     "size_bytes",
@@ -364,6 +364,11 @@ const STORAGE_FIELDS: [&str; 11] = [
     "array",
     // The move window's tick for a move that backs a kind up on its own drive.
     "beside_ok",
+    // "Stop using this drive" for a drive that is away and holds an old copy: the tick
+    // that NekoServer then forgets that copy.
+    "old_copy_ok",
+    // "Erase and prepare" for a disk a mirror could take: the tick for an Extra drive.
+    "extra_ok",
 ];
 // The Media folders page's fields. "slot": the folder a remove names. "backup": the music
 // backup's answer. "drive": the Extra drive a folder is made on. "when_full": a folder made
@@ -1660,6 +1665,13 @@ pub(crate) mod tests {
         let tick = json!({"kind": "photos", "to": "d3", "beside_ok": true});
         let request = control_request("app_data_move", &tick, &Who::default(), None);
         assert_eq!(request["beside_ok"], true, "{request}");
+        // So do the ticks for an away drive's old copy and for a disk a mirror could take.
+        let tick = json!({"drive": "d3", "old_copy_ok": true});
+        let request = control_request("app_drive_release", &tick, &Who::default(), None);
+        assert_eq!(request["old_copy_ok"], true, "{request}");
+        let tick = json!({"disk": "ata-X_1", "how": "erase", "extra_ok": true});
+        let request = control_request("app_drive_use", &tick, &Who::default(), None);
+        assert_eq!(request["extra_ok"], true, "{request}");
         let request = control_request("app_media_change", &drive, &Who::default(), None);
         assert!(request.get("disk").is_none() && request.get("confirm").is_none());
         let request = control_request("app_restart", &body, &Who::default(), None);
