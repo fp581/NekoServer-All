@@ -153,7 +153,7 @@ class LookTests(unittest.TestCase):
         self.assertIn("return (blankNow && !!row.fs) || (!blankNow && blankThen);", page)
         self.assertTrue(storage_jobs.on_it({'filesystems': [], 'partitions': 0}).startswith('Nothing'))
         self.assertIn("nodes.push(drivesGrid(away, row => awayDriveCard(row, busy), 'Not connected', ''));", page)
-        self.assertIn("releaseDisk({ drive: row.drive, drive_words: name })", page)
+        self.assertIn("releaseDisk({ drive: row.drive, drive_words: name, old_copy_words: row.old_copy_words })", page)
 
     def test_an_extra_drive_may_be_given_up_only_when_nothing_is_on_it(self):
         d3 = disk(children=[part('sdc1', fstype='ext4', uuid='d3-uuid', size=TB4)])
