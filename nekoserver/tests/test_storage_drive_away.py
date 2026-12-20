@@ -266,7 +266,7 @@ class LostDriveBackTests(Jobs):
         self.assertEqual(listing(self.root / 'drives/d3'), before)
         self.assertIsNone(saved_journal(self.root))
         waiting = storage_jobs.waiting(self.root / 'state')
-        self.assertEqual(waiting, [{'job': 'retire', 'kind': 'movies', 'here': 'd3', 'id': ID}])
+        self.assertEqual(waiting, [{'job': 'retire', 'kind': 'movies', 'here': 'd3', 'id': ID, 'returned': True}])
 
     def test_its_old_folders_are_retired_once_the_drive_is_back(self):
         self.moved_to_d3()

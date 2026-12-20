@@ -38,21 +38,50 @@ def saved_journal(root):
     return storage_jobs.read_state('journal.json', Path(root) / 'state')
 
 
-def copy(source, target, final=False, out=print, again=False, skip=()):
-    top = Path(source)
-    shutil.copytree(
-        source,
-        target,
-        dirs_exist_ok=True,
-        ignore=lambda folder, names: [n for n in names if Path(folder) == top and n in skip],
-    )
+def copy(source, target, final=False, out=print, again=False, skip=(), keep=None, newest=False):
+    """migrate.copy as rsync -a does it, without the last pass's delete (copy_deleting): files,
+    folders and links (copied as links, never followed); `keep`: a file at the target that is
+    replaced is kept beside it, renamed, and, `newest`, a newer one there is left as it is."""
+    assert not (keep and final), 'a copy that keeps what is at its target never deletes there'
+    source, target = Path(source), Path(target)
+    target.mkdir(parents=True, exist_ok=True)
+    for path in sorted(source.rglob('*')):
+        rel = path.relative_to(source)
+        if rel.parts[0] in skip:
+            continue
+        there = target / rel
+        folder = path.is_dir() and not path.is_symlink()
+        if os.path.lexists(there):
+            if folder and there.is_dir() and not there.is_symlink():
+                continue
+            if not folder and same_entry(path, there):
+                continue
+            if keep and newest and not there.is_dir() and os.lstat(there).st_mtime > os.lstat(path).st_mtime:
+                continue
+            if keep:
+                os.rename(there, there.with_name(there.name + keep))
+            elif there.is_dir() and not there.is_symlink():
+                shutil.rmtree(there)
+            else:
+                there.unlink()
+        if folder:
+            there.mkdir(parents=True)
+        else:
+            shutil.copy2(path, there, follow_symlinks=False)
 
 
-def copy_deleting(source, target, final=False, out=print, again=False, skip=()):
+def same_entry(path, there):
+    """Whether `there` is already what `path` is (a link to the same place, or the same bytes)."""
+    if path.is_symlink() or there.is_symlink():
+        return path.is_symlink() and there.is_symlink() and os.readlink(path) == os.readlink(there)
+    return there.is_file() and there.read_bytes() == path.read_bytes()
+
+
+def copy_deleting(source, target, final=False, out=print, again=False, skip=(), keep=None, newest=False):
     """migrate.copy as it really is (rsync -a, with --delete on the last pass): the last pass
     also removes from `target` what `source` does not have, `skip` at its top left alone."""
     source, target = Path(source), Path(target)
-    copy(source, target, skip=skip)
+    copy(source, target, skip=skip, keep=keep, newest=newest)
     if not final:
         return
     for path in sorted(target.rglob('*'), key=lambda p: -len(p.parts)):
@@ -97,8 +126,9 @@ class Jobs(unittest.TestCase):
             mock.patch.object(
                 storage_jobs, 'setup_again', lambda job: self.setups.append(json.loads(json.dumps(job.config)))
             ),
-            mock.patch.object(migrate, 'copy', copy),
-            mock.patch.object(migrate, 'differences', return_value=self.differ),
+            # As rsync: the last pass deletes at its target what the source does not have.
+            mock.patch.object(migrate, 'copy', copy_deleting),
+            mock.patch.object(migrate, 'differences', self.compared),
             mock.patch.object(migrate, 'stop_writers', self.stop_writers),
             mock.patch.object(migrate, 'start_again', lambda stopped, out=print: self.started.append(stopped)),
             mock.patch.object(migrate, 'server_check', return_value=None),
@@ -111,6 +141,31 @@ class Jobs(unittest.TestCase):
         ):
             patch.start()
             self.addCleanup(patch.stop)
+
+    def compared(self, source, target, skip=(), kept=False):
+        """migrate.differences as it really is (every file compared; `kept`: what only the target
+        has is no difference), or what a test says differs (self.differ, a bad cable)."""
+        if self.differ:
+            return list(self.differ)
+        found = []
+        for side, other, extra in ((Path(source), Path(target), False), (Path(target), Path(source), True)):
+            if extra and kept:
+                break
+            for path in sorted(side.rglob('*')):
+                rel = path.relative_to(side)
+                if rel.parts[0] in skip or (path.is_dir() and not path.is_symlink()):
+                    continue
+                twin = other / rel
+                if extra:
+                    if not os.path.lexists(twin):
+                        found.append(f'*deleting {rel}')
+                elif not os.path.lexists(twin) or (
+                    os.readlink(twin) != os.readlink(path)
+                    if path.is_symlink()
+                    else twin.is_symlink() or twin.read_bytes() != path.read_bytes()
+                ):
+                    found.append(f'>f {rel}')
+        return found
 
     def mounted(self, folder):
         state = self.unplugged.get(Path(folder))
@@ -770,7 +825,8 @@ class UnitTests(unittest.TestCase):
         self.assertIn('TimeoutStartSec=infinity', job)
         self.assertNotIn('[Install]', job)
         resume = units['nekoserver-storage-resume.service']
-        self.assertIn('Before=docker.service\n', resume)
+        # Before the apps and the shared folders: nothing writes at a new place before an undo there.
+        self.assertIn('Before=docker.service smb.service smbd.service nmb.service nmbd.service\n', resume)
         self.assertIn('ConditionPathExists=/etc/nekoserver-backups/storage/journal.json\n', resume)
         self.assertIn('storage_jobs.py resume --config', resume)
         self.assertIn('WantedBy=multi-user.target', resume)

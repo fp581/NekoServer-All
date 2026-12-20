@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import migrate  # noqa: E402
 import storage_jobs  # noqa: E402
 from tests import foreign_files  # noqa: E402
-from tests.test_storage_jobs import ID, Jobs, copy, copy_deleting, last_result, saved_journal  # noqa: E402
+from tests.test_storage_jobs import ID, Jobs, copy_deleting, last_result, saved_journal  # noqa: E402
 
 FILMS = {'library/tv/show.mkv': 'show', 'library/downloads/a.part': 'dl', 'library/downloads/music/s.flac': 'song'}
 
@@ -43,7 +43,7 @@ class Owned(Jobs):
         """migrate.copy that, at its last copy, lets someone else write at the new place."""
 
         def copied(source, target, final=False, **kwargs):
-            copy(source, target, final=final, **kwargs)
+            copy_deleting(source, target, final=final, **kwargs)
             if final:
                 make()
 
@@ -349,9 +349,10 @@ class UndoOwnedTests(Owned):
         request = dict(self.request('back', kind='movies', copy=ID), id='1' * 16)
         with mock.patch.object(storage_jobs.Job, 'commit', side_effect=OSError('Read-only file system')):
             storage_jobs.run_request(request, self.config, self.settings, self.root / 'state', self.root / 'run')
-        self.assertEqual(
-            last_result(self.root)['message'], 'The job stopped: Read-only file system. Nothing was changed.'
-        )
+        # Its copies went into the old copy before it stopped: that is said, not "Nothing was changed".
+        message = last_result(self.root)['message']
+        self.assertTrue(message.startswith('The job stopped: Read-only file system. The settings were not changed.'))
+        self.assertIn('The old copy on Media and backups drive was being brought up to date', message)
         self.assertEqual((old / 'library/tv/show.mkv').read_text(), 'show')
         self.assertEqual((old / 'library/downloads/a.part').read_text(), 'dl')
         self.assertEqual((old / 'library/tv').stat().st_mode, mode)
@@ -495,7 +496,6 @@ class CutWhileUndoingTests(Owned):
             raise PowerCut
 
         with (
-            mock.patch.object(migrate, 'copy', copy_deleting),
             mock.patch.object(storage_jobs, 'setup_again', refused),
             mock.patch.object(storage_jobs, 'refused_place', return_value=True),
         ):
@@ -511,12 +511,11 @@ class CutWhileUndoingTests(Owned):
     def test_a_power_cut_after_the_old_folders_were_retired_keeps_the_downloads_at_the_new_place(self):
         # The music's downloads stay in the films' old downloads folder when it is retired.
         self.write_settings()
-        with mock.patch.object(migrate, 'copy', copy_deleting):
-            with mock.patch.object(storage_jobs, 'paused', side_effect=PowerCut), self.assertRaises(PowerCut):
-                self.run_job('move', kind='movies', to='d3')
-            self.assertEqual(sorted(p.name for p in (self.root / 'media/library/downloads').iterdir()), ['music'])
-            self.assertEqual(self.resume(), 0)
-            storage_jobs.finish(self.config, self.settings, self.root / 'state', self.root / 'run')
+        with mock.patch.object(storage_jobs, 'paused', side_effect=PowerCut), self.assertRaises(PowerCut):
+            self.run_job('move', kind='movies', to='d3')
+        self.assertEqual(sorted(p.name for p in (self.root / 'media/library/downloads').iterdir()), ['music'])
+        self.assertEqual(self.resume(), 0)
+        storage_jobs.finish(self.config, self.settings, self.root / 'state', self.root / 'run')
         self.assertEqual((self.d3 / 'library/downloads/a.part').read_text(), 'dl')
         self.assertEqual((self.d3 / 'library/tv/show.mkv').read_text(), 'show')
         self.assertEqual(last_result(self.root)['state'], 'resumed')
@@ -541,7 +540,6 @@ class EveryUndoStepTests(Jobs):
         super().setUp()
         self.d3 = self.root / 'drives/d3'
         for patch in (
-            mock.patch.object(migrate, 'copy', copy_deleting),
             mock.patch.object(storage_jobs, 'run'),
             # Hundreds of runs: what reaches the disk when is not what these tests are about.
             mock.patch.object(os, 'fsync', lambda fd: None),

@@ -130,6 +130,9 @@ class OwnCopyTests(unittest.TestCase):
         self.assertIn('the new HDD is not empty: it holds films, notes.txt, owner-', said)
         self.assertIn('Nothing on it was changed', said)
         self.assertIn('empty it', said)
+        # The note proves a copy of this same move was cut off: the refusal says what that leaves.
+        self.assertIn('stopped part-way', said)
+        self.assertIn(f'sudo ls {self.old}', said)
         self.assertTrue((self.new / 'films/movie.mkv').exists())
 
     def test_a_stopped_move_of_one_drive_keeps_its_note_while_another_drive_is_moved(self):

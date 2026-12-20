@@ -332,7 +332,7 @@ def mount_staging(uuid, fstype, staging=STAGING):
     return staging
 
 
-def copy(source, target, final=False, out=print, again=False, skip=()):
+def copy(source, target, final=False, out=print, again=False, skip=(), keep=None, newest=False):
     """One pass of the copy; the last one (`final`, with the apps stopped) also removes
     from the new drive what was deleted on the old one meanwhile, so whatever is in `target`
     must be the caller's own (copy_to_new proves it, see our_copy). `again`: the new drive
@@ -340,10 +340,17 @@ def copy(source, target, final=False, out=print, again=False, skip=()):
     and time: a file the comparison found different (a bad cable, say) keeps its size and
     time, so it would never be copied again and every later attempt would stop on it.
     `skip`: names at the top of `source` that are another kind's folders (a Drives job):
-    neither copied nor deleted at `target`."""
+    neither copied nor deleted at `target`. `keep` (a name ending): `target` may hold files
+    that are in no other place, so nothing there is lost: nothing is deleted, and a file the
+    source's replaces is kept beside it with this ending added to its name. `newest`: a file
+    at `target` newer than the source's is left as it is (the target is the truth)."""
+    if keep and final:
+        raise ValueError('a copy that keeps what is at its target never deletes there')
     argv = [
         *RSYNC,
         *(['--delete'] if final else []),
+        *(['--backup', f'--suffix={keep}'] if keep else []),
+        *(['--update'] if newest else []),
         *(['--checksum'] if again else []),
         *excluded(skip),
         f'{source}/',
@@ -366,12 +373,13 @@ def excluded(skip):
     return [f'--exclude=/{name}' for name in skip]
 
 
-def differences(source, target, skip=()):
-    """Every file compared by checksum: what differs (empty when the copy is exact)."""
+def differences(source, target, skip=(), kept=False):
+    """Every file compared by checksum: what differs (empty when the copy is exact). `kept`:
+    compared as copy(keep=...) leaves it, so what only the target has is no difference."""
     shown = run(
         [
             *RSYNC,
-            '--delete',
+            *([] if kept else ['--delete']),
             '--checksum',
             '--dry-run',
             '--itemize-changes',
@@ -475,11 +483,31 @@ def our_copy(journal, drive, old_uuid, new_uuid, staging):
         return False
 
 
-def not_empty(name, staging):
-    """Why a new drive that holds something the move can not prove its own is refused, and what to do."""
+def copy_cut(journal, drive, old_uuid, new_uuid):
+    """Whether the note says a copy of this same move onto this drive began and never noted what
+    it left (copy_to_new marks the start): a power cut stopped it part-way."""
+    note = json_object(copy_note(journal, drive))
+    return (note.get('drive'), note.get('old'), note.get('new')) == (drive, old_uuid, new_uuid) and bool(
+        note.get('started')
+    )
+
+
+def not_empty(name, staging, cut=None):
+    """Why a new drive that holds something the move can not prove its own is refused, and what to do.
+    `cut`: the old drive's folder, when the note says a copy of this same move onto it was cut off."""
     names = sorted(p.name for p in Path(staging).iterdir() if p.name != 'lost+found')
     shown = names[:5] + ([f'{len(names) - 5} more'] if len(names) > 5 else [])
     held = shown[0] if len(shown) == 1 else ', '.join(shown[:-1]) + ' and ' + shown[-1]
+    if cut:
+        return (
+            f'{name} is not empty: it holds {held}. NekoServer\'s record shows that an earlier try of this same '
+            'move began copying onto it and was stopped part-way (a power cut, say), which leaves a partial copy: '
+            f'folders and files with the same names as those in {cut}. The move cannot prove that nothing else was '
+            'put there since, so it does not go on with it. Nothing on it was changed. To check, compare the names '
+            f'above with  sudo ls {cut} . If you put nothing of your own on this drive since, it is safe to empty it '
+            '(or make a new filesystem on it, for example  sudo mkfs.ext4 /dev/sdX1 ) and start the move again; if '
+            'you did, copy those files somewhere safe first'
+        )
     return (
         f'{name} is not empty: it holds {held}. NekoServer moves only onto an empty drive, or onto the copy an '
         'earlier try of this same move left there untouched, so these may be your files. Nothing on it was changed. '
@@ -917,11 +945,17 @@ def copy_to_new(journal, drive, old, new, places, out):
     mount_staging(new['uuid'], new['fstype'], staging)
     again = not empty(staging)
     if again and not our_copy(journal, drive, old.get('uuid'), new['uuid'], staging):
-        raise RuntimeError(not_empty(name, staging))
+        cut = copy_cut(journal, drive, old.get('uuid'), new['uuid'])
+        raise RuntimeError(not_empty(name, staging, mountpoint if cut else None))
     # Until this try notes what it left (when it stops, see stopped_safely, or once the copy
     # is checked, below), nothing on the drive is provably its own: a power cut meanwhile
     # leaves no note, and a move started again refuses the drive.
-    copy_note(journal, drive).unlink(missing_ok=True)
+    # The note says only that this copy began (no fingerprint, so our_copy never takes it for
+    # the move's own): a refusal after a power cut can then say what the drive holds.
+    ensure_directory(Path(journal).parent, 0o700)
+    atomic_json(
+        copy_note(journal, drive), {'drive': drive, 'old': old.get('uuid'), 'new': new['uuid'], 'started': True}
+    )
     record(journal, phase='copying')
     same_drives(mountpoint, old, staging, new)
     copy(mountpoint, staging, out=out, again=again)
