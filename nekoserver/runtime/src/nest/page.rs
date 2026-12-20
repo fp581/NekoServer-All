@@ -959,7 +959,11 @@ fn kit_kept(place: &Place, request: &Value) -> Result<Value> {
     client::paired(place).ok_or_else(|| Error::new("Pair this server with a family nest first"))?;
     let how = match request["how"].as_str() {
         Some(how @ ("paper" | "password_manager")) => how,
-        _ => return Err(Error::new("Say where you keep the kit: on paper, or in a password manager")),
+        _ => {
+            return Err(Error::new(
+                "Say where you keep the kit: on paper, or in a password manager",
+            ))
+        }
     };
     let mut kit = read(&place.client_file("kit.json"));
     if let Some(fields) = kit.as_object_mut() {
@@ -968,7 +972,9 @@ fn kit_kept(place: &Place, request: &Value) -> Result<Value> {
     kit["kept_elsewhere_at"] = json!(super::now());
     kit["how"] = json!(how);
     write(&place.client_file("kit.json"), &kit)?;
-    Ok(ok("Noted. Keep it away from this server, where only you can find it."))
+    Ok(ok(
+        "Noted. Keep it away from this server, where only you can find it.",
+    ))
 }
 
 /// The Recovery Kit as text, for a password manager or paper.
@@ -1145,11 +1151,7 @@ mod tests {
             .join(format!("target/nest-pair-kit-{}", std::process::id()));
         let p = place(&root);
         std::fs::create_dir_all(p.client()).unwrap();
-        write(
-            &p.client_file("kit.json"),
-            &json!({"saved_at": 1}),
-        )
-        .unwrap();
+        write(&p.client_file("kit.json"), &json!({"saved_at": 1})).unwrap();
         let invite = crate::nest::invite::tests::sample().to_text();
         // Not while a backup to the old nest is at work, except while it waits to try again.
         let held = common::lock(&p.client_file("backup.lock")).unwrap();

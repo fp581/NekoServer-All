@@ -3475,8 +3475,8 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
         let failed = nest["state"] == "failed";
         // Set to "Off" (only when Back up now is pressed): no backup is ever late, and the
         // page shows when the last one was.
-        let stale = nest["schedule_off"] != true
-            && last.is_some_and(|at| crate::nest::host::late(at, now));
+        let stale =
+            nest["schedule_off"] != true && last.is_some_and(|at| crate::nest::host::late(at, now));
         // Nothing is backed up now: no folders are chosen, or none worked in the day after
         // pairing. A first backup still uploading can take longer than a day, and is no fault.
         let no_folders = nest["no_folders"] == true;
@@ -3511,7 +3511,9 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
             (true, _, _) => (format!("Backups to {who} failed"), message),
             // Backups run, but with no folder chosen they carry only what the apps need to
             // come back (nest::client::ALWAYS), never the photos and files.
-            (false, _, Some(_)) if nothing => (format!("No folders are backed up to {who}"), message),
+            (false, _, Some(_)) if nothing => {
+                (format!("No folders are backed up to {who}"), message)
+            }
             (false, _, _) if nothing => (format!("Nothing is being backed up to {who}"), message),
             (false, true, Some(at)) => (
                 format!(
@@ -3601,7 +3603,11 @@ fn nest_alerts(out: &mut Alerts, s: &Value) {
             slot["nest_off"][key]
                 .as_i64()
                 .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
-                .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
+                .map(|t| {
+                    t.with_timezone(&chrono::Local)
+                        .format("%Y-%m-%d %H:%M")
+                        .to_string()
+                })
                 .unwrap_or_default()
         };
         // The cause the nest knows itself comes first (nest::host::late_slots).
@@ -4714,7 +4720,9 @@ pub fn run(a: &Args) -> Result<()> {
                 let tested: Vec<Value> = place
                     .nests()
                     .iter()
-                    .map(|id| crate::nest::read(&place.for_nest(id).client_file("restore-tested.json")))
+                    .map(|id| {
+                        crate::nest::read(&place.for_nest(id).client_file("restore-tested.json"))
+                    })
                     .collect();
                 result["restore_said"]["nest_restore"] = nest_restore_said(&tested);
             }
@@ -9492,7 +9500,11 @@ mod split_tests {
         assert!(detail(0).contains("97.5% full"), "{}", detail(0));
         assert!(!detail(0).contains("switched off"), "{}", detail(0));
         assert!(detail(1).contains("This server was off"), "{}", detail(1));
-        assert!(detail(2).contains("Their server may be switched off"), "{}", detail(2));
+        assert!(
+            detail(2).contains("Their server may be switched off"),
+            "{}",
+            detail(2)
+        );
     }
 
     /// "Restore tried" learns of Family Nest restores from what they did: the newest
@@ -9502,9 +9514,15 @@ mod split_tests {
         assert_eq!(nest_restore_said(&[]), Value::Null);
         let seen = json!({"state": "completed", "at": 5});
         let failed = json!({"state": "failed", "at": 9});
-        assert_eq!(nest_restore_said(&[seen.clone()]), "seen");
-        assert_eq!(nest_restore_said(&[seen.clone(), failed.clone()]), "not_working");
-        assert_eq!(nest_restore_said(&[failed, json!({"state": "completed", "at": 12})]), "seen");
+        assert_eq!(nest_restore_said(std::slice::from_ref(&seen)), "seen");
+        assert_eq!(
+            nest_restore_said(&[seen.clone(), failed.clone()]),
+            "not_working"
+        );
+        assert_eq!(
+            nest_restore_said(&[failed, json!({"state": "completed", "at": 12})]),
+            "seen"
+        );
         assert_eq!(nest_restore_said(&[json!({})]), Value::Null);
     }
 
@@ -9612,8 +9630,10 @@ mod split_tests {
     #[test]
     fn a_nest_without_a_recovery_kit_is_said() {
         let day = 86_400;
-        let nest = |id: &str, kit: Value, paired: u64| json!({"id": id, "from": "Gran", "state": "completed",
-            "last_success": 10 * day, "paired_at": paired as f64, "kit": kit});
+        let nest = |id: &str, kit: Value, paired: u64| {
+            json!({"id": id, "from": "Gran", "state": "completed",
+            "last_success": 10 * day, "paired_at": paired as f64, "kit": kit})
+        };
         let s = json!({"generated_at": (10 * day) as f64, "nest": {"backups": [
             nest("", json!({}), 8 * day),
             nest("n2", json!({"outdated_at": 3 * day}), 8 * day),
@@ -9622,11 +9642,21 @@ mod split_tests {
             nest("n5", json!({}), 10 * day - 60)]}});
         let mut out = Alerts::default();
         nest_backup_alerts(&mut out, &s);
-        let said: Vec<_> = out.0.iter().map(|a| (text(&a["id"]), text(&a["title"]))).collect();
-        assert_eq!(said, [
-            ("nest:kit:first", "No Recovery Kit is saved for Gran"),
-            ("nest:kit:n2", "The Recovery Kit saved for Gran is from before you paired again"),
-        ]);
+        let said: Vec<_> = out
+            .0
+            .iter()
+            .map(|a| (text(&a["id"]), text(&a["title"])))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("nest:kit:first", "No Recovery Kit is saved for Gran"),
+                (
+                    "nest:kit:n2",
+                    "The Recovery Kit saved for Gran is from before you paired again"
+                ),
+            ]
+        );
         assert!(text(&out.0[0]["detail"]).contains("paper or in a password manager"));
         assert!(crate::notify::label_of("nest:kit:first").is_some());
     }
@@ -9643,7 +9673,10 @@ mod split_tests {
         let mut out = Alerts::default();
         nest_backup_alerts(&mut out, &s);
         assert_eq!(out.0.len(), 1);
-        assert_eq!(out.0[0]["title"], "Backups to Grandma wait: it holds backups from before");
+        assert_eq!(
+            out.0[0]["title"],
+            "Backups to Grandma wait: it holds backups from before"
+        );
         let detail = text(&out.0[0]["detail"]);
         assert!(detail.contains("(the newest from 2026-11-30)"), "{detail}");
         assert!(detail.contains("Start new backups"), "{detail}");
@@ -9659,7 +9692,10 @@ mod split_tests {
             {"time": "2027-08-01T02:00:00Z", "future": true}, {"time": "2027-09-01T02:00:00Z", "future": true}]});
         let future = future_points(&listed);
         assert_eq!(future, json!({"count": 2, "newest": "2027-09-01"}));
-        assert_eq!(future_points(&json!({"snapshots": [{"time": "x"}]})), Value::Null);
+        assert_eq!(
+            future_points(&json!({"snapshots": [{"time": "x"}]})),
+            Value::Null
+        );
         let s = json!({"generated_at": 1.0, "nest": {"backups": [{"id": "n2", "from": "Gran", "state": "completed", "last_success": 1, "future": future}],
             "slots": [{"id": "nest-ab12", "name": "Amy", "future": {"count": 2, "newest": "2027-09-01"}}, {"id": "nest-cd34", "name": "Ben", "future": null}]}});
         let mut out = Alerts::default();
@@ -9676,7 +9712,12 @@ mod split_tests {
         assert!(crate::notify::label_of("nest:check:nest-ab12").is_some());
         for alert in &out.0 {
             let detail = text(&alert["detail"]);
-            assert!(detail.starts_with("2 restore points are dated after today (the newest says 2027-09-01)."), "{detail}");
+            assert!(
+                detail.starts_with(
+                    "2 restore points are dated after today (the newest says 2027-09-01)."
+                ),
+                "{detail}"
+            );
             assert!(detail.contains("until they are gone, so that"), "{detail}");
         }
         for id in ids {

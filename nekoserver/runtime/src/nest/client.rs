@@ -124,10 +124,22 @@ pub fn folders(settings: &Value) -> Vec<PathBuf> {
 /// open them, as it can the chosen folders (THREAT-MODEL.md), but for the password lists,
 /// which stay sealed with the backup password.
 pub const ALWAYS: [(&str, &str); 4] = [
-    ("backups/password-lists", "the list of app passwords, sealed with your backup password"),
-    ("backups/media-applications", "the apps' settings (the nightly app backup)"),
-    ("backups/immich-database", "Immich's database copies (albums, people, faces)"),
-    ("backups/nextcloud-nightly", "Nextcloud's settings, program and database (its nightly backup)"),
+    (
+        "backups/password-lists",
+        "the list of app passwords, sealed with your backup password",
+    ),
+    (
+        "backups/media-applications",
+        "the apps' settings (the nightly app backup)",
+    ),
+    (
+        "backups/immich-database",
+        "Immich's database copies (albums, people, faces)",
+    ),
+    (
+        "backups/nextcloud-nightly",
+        "Nextcloud's settings, program and database (its nightly backup)",
+    ),
 ];
 
 /// The folders of ALWAYS this server has, each with what it is: those that are there and
@@ -281,7 +293,14 @@ pub fn tick(place: &Place) -> Result<()> {
         write(&place.client_file("status.json"), &status)?;
     }
     let always = !always_included(place).is_empty();
-    match due(&settings, &status, &super::local_now(), super::now(), asked, always) {
+    match due(
+        &settings,
+        &status,
+        &super::local_now(),
+        super::now(),
+        asked,
+        always,
+    ) {
         Some(why) => Backup::new(place, invite, settings, status, lock).run(why),
         None => Ok(()),
     }
@@ -1328,9 +1347,11 @@ fn make_backups_folder(place: &Place, paths: &[String]) -> Result<()> {
     let Ok(media) = common::mount_path(media) else {
         return Ok(());
     };
-    let wanted = paths
-        .iter()
-        .any(|path| ALWAYS.iter().any(|(folder, _)| Path::new(path) == media.join(folder)));
+    let wanted = paths.iter().any(|path| {
+        ALWAYS
+            .iter()
+            .any(|(folder, _)| Path::new(path) == media.join(folder))
+    });
     let backups = media.join("backups");
     if wanted && !backups.exists() && common::mounted(&media) {
         common::directory(&backups, 0o700)?;
@@ -1845,7 +1866,12 @@ fn room_for(
 
 /// The bytes of the files under each of `paths` in `snapshot` (restic's listing; no file
 /// is read).
-fn sizes_in(restic: &Restic, invite: &Invite, snapshot: &str, paths: &[String]) -> Result<Vec<u64>> {
+fn sizes_in(
+    restic: &Restic,
+    invite: &Invite,
+    snapshot: &str,
+    paths: &[String],
+) -> Result<Vec<u64>> {
     let mut words = vec!["ls", "--json", "--no-lock", "--recursive", snapshot];
     words.extend(paths.iter().map(String::as_str));
     let mut sizes = vec![0u64; paths.len()];
@@ -1883,6 +1909,9 @@ fn bytes_here(path: &Path) -> u64 {
     }
 }
 
+/// A folder left out of setup's restore for want of room, and the bytes it still needs.
+type TooBig = (String, u64);
+
 /// Setup's restore into the folders' own places: the folders whose files fit on their
 /// drive with room to spare (common::RESERVE), and those that do not, with the bytes each
 /// still needs. A new server's disk can be smaller than the old one's, and restic would
@@ -1894,7 +1923,7 @@ fn fitting(
     invite: &Invite,
     snapshot: &str,
     paths: &[String],
-) -> Result<(Vec<String>, Vec<(String, u64)>)> {
+) -> Result<(Vec<String>, Vec<TooBig>)> {
     use std::os::unix::fs::MetadataExt;
     if paths.is_empty() {
         return Ok((vec![], vec![]));
@@ -1926,7 +1955,7 @@ fn fitting(
 
 /// What setup's restore into the folders' own places says of the folders left out for want
 /// of room: nothing when there are none.
-fn no_room_words(too_big: &[(String, u64)]) -> String {
+fn no_room_words(too_big: &[TooBig]) -> String {
     if too_big.is_empty() {
         return String::new();
     }
@@ -2113,7 +2142,10 @@ mod tests {
         start_new_backups(&place).unwrap();
         tick_when_free(&place.for_nest(""));
         assert!(root.join("ran").exists());
-        assert_eq!(read(&place.client_file("pairing.json"))["old_points"], "new_chosen");
+        assert_eq!(
+            read(&place.client_file("pairing.json"))["old_points"],
+            "new_chosen"
+        );
         // A slot holding no restore point from before the pairing holds nothing.
         std::fs::remove_file(root.join("ran")).unwrap();
         write(
@@ -2124,7 +2156,10 @@ mod tests {
         std::fs::write(place.client_file("run-now"), "").unwrap();
         tick_when_free(&place.for_nest(""));
         assert!(root.join("ran").exists());
-        assert_eq!(read(&place.client_file("pairing.json"))["old_points"], "none");
+        assert_eq!(
+            read(&place.client_file("pairing.json"))["old_points"],
+            "none"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2135,18 +2170,46 @@ mod tests {
         let (root, place, _) = paired_place("old-points-restored");
         let held = json!({"at": 5, "old_points": "held", "found": {"count": 1}});
         write(&place.client_file("pairing.json"), &held).unwrap();
-        write(&place.client_file("settings.json"), &json!({"folders": ["/x"], "time": "02:00"})).unwrap();
+        write(
+            &place.client_file("settings.json"),
+            &json!({"folders": ["/x"], "time": "02:00"}),
+        )
+        .unwrap();
         let mut state = json!({"state": "running", "original": true});
-        completed(&place, &mut state, &json!({}), true, &place.client_file("restore-original.json"));
-        assert_eq!(read(&place.client_file("pairing.json"))["old_points"], "restored");
+        completed(
+            &place,
+            &mut state,
+            &json!({}),
+            true,
+            &place.client_file("restore-original.json"),
+        );
+        assert_eq!(
+            read(&place.client_file("pairing.json"))["old_points"],
+            "restored"
+        );
         assert!(backup_held(&place).is_none());
         // Not when a folder was left out: new backups would push out its only copy.
         write(&place.client_file("pairing.json"), &held).unwrap();
-        completed(&place, &mut state, &json!({"left_out": ["/srv/films"]}), true, &place.client_file("restore-original.json"));
+        completed(
+            &place,
+            &mut state,
+            &json!({"left_out": ["/srv/films"]}),
+            true,
+            &place.client_file("restore-original.json"),
+        );
         assert_eq!(backup_held(&place), Some(OLD_POINTS_HELD));
-        assert!(state["message"].as_str().unwrap().contains("Start new backups"));
+        assert!(state["message"]
+            .as_str()
+            .unwrap()
+            .contains("Start new backups"));
         // A restore into a new folder from the page leaves it: the owner chooses.
-        completed(&place, &mut state, &json!({}), false, &place.client_file("restore-original.json"));
+        completed(
+            &place,
+            &mut state,
+            &json!({}),
+            false,
+            &place.client_file("restore-original.json"),
+        );
         assert_eq!(backup_held(&place), Some(OLD_POINTS_HELD));
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -2228,7 +2291,7 @@ mod tests {
             let request = json!({"snapshot": "", "original": original});
             write(&place.client_file("restore-request.json"), &request).unwrap();
             when_free(&place, "restore.lock");
-        restore(&place).unwrap();
+            restore(&place).unwrap();
             let result = read(&place.client_file("restore.json"));
             assert_eq!(result["state"], "failed");
             assert!(
@@ -2330,7 +2393,10 @@ mod tests {
         let restic = root.join("no-restic");
         std::fs::write(
             &restic,
-            format!("#!/bin/sh\n[ \"$1\" = ls ] && exit 0\necho \"$@\" > {}/args\n", root.display()),
+            format!(
+                "#!/bin/sh\n[ \"$1\" = ls ] && exit 0\necho \"$@\" > {}/args\n",
+                root.display()
+            ),
         )
         .unwrap();
         std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -2370,7 +2436,10 @@ mod tests {
         .unwrap();
         std::fs::write(
             &restic,
-            format!("#!/bin/sh\n[ \"$1\" = ls ] && exit 0\necho \"$@\" >> {}/args\n", root.display()),
+            format!(
+                "#!/bin/sh\n[ \"$1\" = ls ] && exit 0\necho \"$@\" >> {}/args\n",
+                root.display()
+            ),
         )
         .unwrap();
         std::fs::remove_file(root.join("args")).unwrap();
@@ -2459,7 +2528,10 @@ mod tests {
         std::fs::write(photos.join("mine.jpg"), "the owner's").unwrap();
         std::fs::write(
             &restic,
-            format!("#!/bin/sh\n[ \"$1\" = ls ] && exit 0\necho \"$@\" >> {}/args\n", root.display()),
+            format!(
+                "#!/bin/sh\n[ \"$1\" = ls ] && exit 0\necho \"$@\" >> {}/args\n",
+                root.display()
+            ),
         )
         .unwrap();
         std::fs::remove_file(root.join("args")).unwrap();
@@ -2507,7 +2579,10 @@ mod tests {
         let restic = root.join("no-restic");
         std::fs::write(
             &restic,
-            format!("#!/bin/sh\n[ \"$1\" = ls ] && exit 0\necho \"$@\" >> {}/args\n", root.display()),
+            format!(
+                "#!/bin/sh\n[ \"$1\" = ls ] && exit 0\necho \"$@\" >> {}/args\n",
+                root.display()
+            ),
         )
         .unwrap();
         std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -2545,7 +2620,12 @@ mod tests {
         let (photos, docs) = (root.join("photos"), root.join("docs"));
         std::fs::create_dir_all(&photos).unwrap();
         std::fs::create_dir_all(&docs).unwrap();
-        let node = |path: &Path, size: u64| format!("{{\"struct_type\":\"node\",\"type\":\"file\",\"path\":\"{}\",\"size\":{size}}}", path.display());
+        let node = |path: &Path, size: u64| {
+            format!(
+                "{{\"struct_type\":\"node\",\"type\":\"file\",\"path\":\"{}\",\"size\":{size}}}",
+                path.display()
+            )
+        };
         let restic = root.join("no-restic");
         std::fs::write(
             &restic,
@@ -2662,7 +2742,10 @@ mod tests {
             .get("files")
             .is_none());
         // It counts as a restore test of this nest.
-        assert_eq!(read(&place.client_file("restore-tested.json"))["state"], "completed");
+        assert_eq!(
+            read(&place.client_file("restore-tested.json"))["state"],
+            "completed"
+        );
         // A backup bigger than the room on the folder's drive is never started.
         std::fs::remove_dir_all(root.join("restored")).unwrap();
         std::fs::remove_file(root.join("args")).unwrap();
@@ -2780,12 +2863,18 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let (root, place, invite) = paired_place("full-usage");
         let restic = root.join("no-restic");
-        std::fs::write(&restic, "#!/bin/sh\ncase \"$*\" in *stats*) echo '{\"total_size\": 470000000000}';; esac\n").unwrap();
+        std::fs::write(
+            &restic,
+            "#!/bin/sh\ncase \"$*\" in *stats*) echo '{\"total_size\": 470000000000}';; esac\n",
+        )
+        .unwrap();
         std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
         let lock = common::lock(&place.client_file("backup.lock")).unwrap();
         let before = json!({"usage": usage_value(100_000_000_000, 500)});
         let full = Ended::stopped(Kind::StorageFull, "507 Insufficient Storage".into());
-        Backup::new(&place, invite, json!({}), before, lock).failed(&full).unwrap();
+        Backup::new(&place, invite, json!({}), before, lock)
+            .failed(&full)
+            .unwrap();
         let usage = read(&place.client_file("status.json"))["usage"].clone();
         assert_eq!(usage["percent"], 94.0);
         assert_eq!(usage["full"], true);
@@ -2813,12 +2902,17 @@ mod tests {
             total_files: 100,
         };
         let before = json!({"last_success": {"at": 5, "snapshot": "good1"}});
-        Backup::new(&place, invite, json!({}), before, lock).saved(&ended).unwrap();
+        Backup::new(&place, invite, json!({}), before, lock)
+            .saved(&ended)
+            .unwrap();
         let status = read(&place.client_file("status.json"));
         assert_eq!(status["state"], "failed");
         assert_eq!(status["error_kind"], "unreadable");
         assert_eq!(status["last_success"]["snapshot"], "good1");
-        assert!(status["message"].as_str().unwrap().contains("500 of 600"), "{status}");
+        assert!(
+            status["message"].as_str().unwrap().contains("500 of 600"),
+            "{status}"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2833,23 +2927,40 @@ mod tests {
         let script = format!("#!/bin/sh\ncase \"$*\" in *version*) echo 'restic 0.18.1';; *backup*) echo \"$@\" >> {}/args; exit 12;; esac\n", root.display());
         std::fs::write(&restic, script).unwrap();
         std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
-        for (folder, file) in [("backups/immich-database", "immich-1.sql"), ("backups/password-lists", "list")] {
+        for (folder, file) in [
+            ("backups/immich-database", "immich-1.sql"),
+            ("backups/password-lists", "list"),
+        ] {
             std::fs::create_dir_all(root.join(folder)).unwrap();
             std::fs::write(root.join(folder).join(file), "x").unwrap();
         }
         std::fs::create_dir_all(root.join("backups/nextcloud-nightly")).unwrap(); // empty: left out
-        write(&place.client_file("settings.json"), &json!({"folders": [], "time": "02:00"})).unwrap();
+        write(
+            &place.client_file("settings.json"),
+            &json!({"folders": [], "time": "02:00"}),
+        )
+        .unwrap();
         backup_now(&place).unwrap();
         let args = std::fs::read_to_string(root.join("args")).unwrap();
-        assert!(args.contains(&*root.join("backups/immich-database").to_string_lossy()), "{args}");
-        assert!(args.contains(&*root.join("backups/password-lists").to_string_lossy()), "{args}");
+        assert!(
+            args.contains(&*root.join("backups/immich-database").to_string_lossy()),
+            "{args}"
+        );
+        assert!(
+            args.contains(&*root.join("backups/password-lists").to_string_lossy()),
+            "{args}"
+        );
         assert!(!args.contains("nextcloud-nightly"), "{args}");
         let status = read(&place.client_file("status.json"));
         assert_eq!(status["always_included"][0]["bytes"], 1);
         // Chosen as a folder already: named once.
         std::fs::remove_file(root.join("args")).unwrap();
         let backups = root.join("backups").display().to_string();
-        write(&place.client_file("settings.json"), &json!({"folders": [backups], "time": "02:00"})).unwrap();
+        write(
+            &place.client_file("settings.json"),
+            &json!({"folders": [backups], "time": "02:00"}),
+        )
+        .unwrap();
         when_free(&place, "backup.lock");
         backup_now(&place).unwrap();
         let args = std::fs::read_to_string(root.join("args")).unwrap();
@@ -2875,12 +2986,22 @@ mod tests {
         );
         std::fs::write(&restic, script).unwrap();
         std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
-        write(&place.client_file("settings.json"), &json!({"folders": [photos], "time": "02:00"})).unwrap();
+        write(
+            &place.client_file("settings.json"),
+            &json!({"folders": [photos], "time": "02:00"}),
+        )
+        .unwrap();
         backup_now(&place).unwrap();
         let status = read(&place.client_file("status.json"));
         assert_eq!(status["error_kind"], "storage_full");
         assert_eq!(status["always_saved"]["snapshot"], "s1");
-        assert!(status["message"].as_str().unwrap().contains("saved on its own"), "{status}");
+        assert!(
+            status["message"]
+                .as_str()
+                .unwrap()
+                .contains("saved on its own"),
+            "{status}"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2994,12 +3115,26 @@ mod tests {
         assert_eq!(due(&settings, &waiting, &today(), 800, false, false), None);
         // No folders chosen: nothing is scheduled. "off": only when asked.
         assert_eq!(
-            due(&json!({"time": "02:00"}), &yesterday, &today(), 1000, false, false),
+            due(
+                &json!({"time": "02:00"}),
+                &yesterday,
+                &today(),
+                1000,
+                false,
+                false
+            ),
             None
         );
         // ... unless what the apps need is there: it is always backed up.
         assert_eq!(
-            due(&json!({"time": "02:00"}), &yesterday, &today(), 1000, false, true),
+            due(
+                &json!({"time": "02:00"}),
+                &yesterday,
+                &today(),
+                1000,
+                false,
+                true
+            ),
             Some(Why::Scheduled)
         );
         assert_eq!(
@@ -3008,7 +3143,8 @@ mod tests {
                 &yesterday,
                 &today(),
                 1000,
-                false, false
+                false,
+                false
             ),
             None
         );

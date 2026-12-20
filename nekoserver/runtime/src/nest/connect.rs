@@ -283,7 +283,10 @@ mod tests {
         let message = said["message"].as_str().unwrap();
         assert!(message.contains("not connected"), "{message}");
         assert!(message.contains("Not mounted"), "{message}");
-        assert!(message.contains("Do not ask Gran to remove the slot"), "{message}");
+        assert!(
+            message.contains("Do not ask Gran to remove the slot"),
+            "{message}"
+        );
         assert!(!message.contains("new invite"), "{message}");
         assert_eq!(said["result"], "slot_not_found");
     }

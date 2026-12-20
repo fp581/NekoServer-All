@@ -810,14 +810,18 @@ pub fn late_slots(place: &Place, now: u64) -> Vec<Value> {
             if !late(since, now) {
                 return None;
             }
-            let mut found = json!({"id": id, "name": slot["name"], "since": since, "never": last.is_none()});
+            let mut found =
+                json!({"id": id, "name": slot["name"], "since": since, "never": last.is_none()});
             // The causes the nest knows itself, so its owner is not sent to ask the family
             // about a full slot, or about days this server was off.
             let used = usage(place, &id);
             if used["nearly_full"] == true {
                 found["full"] = used["percent"].clone();
             }
-            if awake["off_until"].as_u64().is_some_and(|until| until > since) {
+            if awake["off_until"]
+                .as_u64()
+                .is_some_and(|until| until > since)
+            {
                 found["nest_off"] = json!({"from": awake["off_from"], "until": awake["off_until"]});
             }
             Some(found)
@@ -928,7 +932,11 @@ pub fn preview_from(listed: &Value, policy: (u64, u64, u64)) -> Value {
     }
     // The folders served only the rule above: the page, which the person keeping the nest
     // sees, gets each backup's time and ID, not the names of the family's folders.
-    for s in keep.iter_mut().chain(gone.iter_mut()).chain(future.iter_mut()) {
+    for s in keep
+        .iter_mut()
+        .chain(gone.iter_mut())
+        .chain(future.iter_mut())
+    {
         if let Some(fields) = s.as_object_mut() {
             fields.remove("paths");
         }
@@ -1490,7 +1498,8 @@ mod tests {
     fn a_long_gap_between_ticks_is_noted_as_the_nest_being_off() {
         let root = crate::testkit::temp_dir().join(format!("neko-awake-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        let place = Place::from_settings(&json!({"data_mount": root.display().to_string()})).unwrap();
+        let place =
+            Place::from_settings(&json!({"data_mount": root.display().to_string()})).unwrap();
         fs::create_dir_all(place.host()).unwrap();
         let hour = 3600;
         note_awake(&place, 100 * hour).unwrap();
@@ -1500,7 +1509,10 @@ mod tests {
         assert!(read(&place.host_file("awake.json"))["off_until"].is_null());
         note_awake(&place, 150 * hour).unwrap();
         let awake = read(&place.host_file("awake.json"));
-        assert_eq!((awake["off_from"].as_u64(), awake["off_until"].as_u64()), (Some(102 * hour), Some(150 * hour)));
+        assert_eq!(
+            (awake["off_from"].as_u64(), awake["off_until"].as_u64()),
+            (Some(102 * hour), Some(150 * hour))
+        );
         let _ = fs::remove_dir_all(&root);
     }
 

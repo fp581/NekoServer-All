@@ -72,13 +72,36 @@ fn part(record: &Value, parts: u64) -> u64 {
 pub fn result(code: i32, said: &str, n: u64, parts: u64, now: u64) -> Value {
     let following = n % parts + 1;
     let (result, next, message) = if code == 0 {
-        ("ok", following, "The backups read back as they were saved.".to_string())
-    } else if said.contains("repository contains errors") || said.contains("Pack ID does not match") {
-        ("damaged", n, format!("Part of the backups could not be read back as it was saved: {}", restic::reason(said, &[])))
+        (
+            "ok",
+            following,
+            "The backups read back as they were saved.".to_string(),
+        )
+    } else if said.contains("repository contains errors") || said.contains("Pack ID does not match")
+    {
+        (
+            "damaged",
+            n,
+            format!(
+                "Part of the backups could not be read back as it was saved: {}",
+                restic::reason(said, &[])
+            ),
+        )
     } else if code == 130 {
-        ("unfinished", n, "The check stopped at its time limit; this part is read again tomorrow.".to_string())
+        (
+            "unfinished",
+            n,
+            "The check stopped at its time limit; this part is read again tomorrow.".to_string(),
+        )
     } else {
-        ("could_not", n, format!("The check could not run: {}. It tries again tomorrow.", restic::reason(said, &[])))
+        (
+            "could_not",
+            n,
+            format!(
+                "The check could not run: {}. It tries again tomorrow.",
+                restic::reason(said, &[])
+            ),
+        )
     };
     json!({"at": now, "result": result, "part": format!("{n}/{parts}"), "next": next, "parts": parts, "message": message})
 }
@@ -87,7 +110,13 @@ pub fn result(code: i32, said: &str, n: u64, parts: u64, now: u64) -> Value {
 fn check(restic: &Restic, n: u64, parts: u64, now: u64) -> Result<Value> {
     let subset = format!("--read-data-subset={n}/{parts}");
     let done = restic.run(&restic::args(&["check", &subset]), LIMIT)?;
-    Ok(result(done.code, &format!("{}\n{}", done.stdout, done.stderr), n, parts, now))
+    Ok(result(
+        done.code,
+        &format!("{}\n{}", done.stdout, done.stderr),
+        n,
+        parts,
+        now,
+    ))
 }
 
 /// The lowest CPU and disk priority for this job and the restic it starts, so a family
@@ -117,7 +146,11 @@ pub fn run(place: &Place) -> Result<()> {
         };
         let mount = mount_of(place, &id);
         if !common::mounted(&mount) {
-            note(place, &id, json!({"at": super::now(), "result": "could_not", "message": "The slot is not mounted, so it could not be checked. It tries again tomorrow."}))?;
+            note(
+                place,
+                &id,
+                json!({"at": super::now(), "result": "could_not", "message": "The slot is not mounted, so it could not be checked. It tries again tomorrow."}),
+            )?;
             continue;
         }
         if backup_at_work(&mount) {
@@ -129,7 +162,10 @@ pub fn run(place: &Place) -> Result<()> {
         let found = host::maintenance_restic(place, &id)
             .and_then(|restic| check(&restic, part(&record, parts), parts, super::now()))
             .unwrap_or_else(|e| json!({"at": super::now(), "result": "could_not", "message": format!("The check could not run: {e}. It tries again tomorrow.")}));
-        println!("Family Nest: the check of slot {id}: {}", found["message"].as_str().unwrap_or(""));
+        println!(
+            "Family Nest: the check of slot {id}: {}",
+            found["message"].as_str().unwrap_or("")
+        );
         note(place, &id, found)?;
     }
     Ok(())
@@ -156,9 +192,12 @@ pub fn forget(place: &Place, id: &str) -> Result<()> {
 /// Whether a slot's check is due (the tick starts the check job then).
 pub fn any_due(place: &Place) -> bool {
     let all = records(place);
-    host::slots(place)
-        .iter()
-        .any(|slot| due(&all["slots"][slot["id"].as_str().unwrap_or("")], super::now()))
+    host::slots(place).iter().any(|slot| {
+        due(
+            &all["slots"][slot["id"].as_str().unwrap_or("")],
+            super::now(),
+        )
+    })
 }
 
 /// The tick starts the check job once the day's tidy-up is done, when a slot is due.
@@ -198,12 +237,37 @@ mod tests {
     #[test]
     fn each_week_reads_the_next_part_and_damage_is_read_again() {
         let ok = result(0, "no errors were found", 12, 12, 5);
-        assert_eq!((ok["result"].as_str(), ok["next"].as_u64(), ok["part"].as_str()), (Some("ok"), Some(1), Some("12/12")));
-        let damaged = result(1, "error: pack 1a2b: Pack ID does not match\nFatal: repository contains errors", 3, 12, 5);
-        assert_eq!((damaged["result"].as_str(), damaged["next"].as_u64()), (Some("damaged"), Some(3)));
+        assert_eq!(
+            (
+                ok["result"].as_str(),
+                ok["next"].as_u64(),
+                ok["part"].as_str()
+            ),
+            (Some("ok"), Some(1), Some("12/12"))
+        );
+        let damaged = result(
+            1,
+            "error: pack 1a2b: Pack ID does not match\nFatal: repository contains errors",
+            3,
+            12,
+            5,
+        );
+        assert_eq!(
+            (damaged["result"].as_str(), damaged["next"].as_u64()),
+            (Some("damaged"), Some(3))
+        );
         let cut = result(130, "", 4, 12, 5);
-        assert_eq!((cut["result"].as_str(), cut["next"].as_u64()), (Some("unfinished"), Some(4)));
-        let locked = result(11, "Fatal: unable to create lock in backend: repository is already locked", 4, 12, 5);
+        assert_eq!(
+            (cut["result"].as_str(), cut["next"].as_u64()),
+            (Some("unfinished"), Some(4))
+        );
+        let locked = result(
+            11,
+            "Fatal: unable to create lock in backend: repository is already locked",
+            4,
+            12,
+            5,
+        );
         assert_eq!(locked["result"], "could_not");
         // A slot that grew past its old parts keeps within the new ones.
         assert_eq!(part(&json!({"next": 40}), 12), 12);
@@ -213,14 +277,20 @@ mod tests {
     #[test]
     fn the_check_reads_its_part_with_restic() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = crate::testkit::temp_dir().join(format!("neko-slot-check-{}", std::process::id()));
+        let dir =
+            crate::testkit::temp_dir().join(format!("neko-slot-check-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let fake = dir.join("restic");
         let script = format!("#!/bin/sh\necho \"$@\" > {}/args\necho 'Fatal: repository contains errors' >&2\nexit 1\n", dir.display());
         std::fs::write(&fake, script).unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let restic = Restic { program: fake, repository: "/srv/nekoserver-nest/nest-ab12".into(), password: "k".repeat(40), cache: dir.clone() };
+        let restic = Restic {
+            program: fake,
+            repository: "/srv/nekoserver-nest/nest-ab12".into(),
+            password: "k".repeat(40),
+            cache: dir.clone(),
+        };
         let found = check(&restic, 3, 12, 5).unwrap();
         assert_eq!(found["result"], "damaged");
         let args = std::fs::read_to_string(dir.join("args")).unwrap();
