@@ -22,6 +22,7 @@ Fixes for what an outside review of rc.12 found, and one found in the soak test.
 
 ### Found by two audits of rc.12
 - **A drive move started again never deletes files you put on the new drive.** A move that stopped (a backup was at work, say) could take a new drive you had since emptied and filled with your own files for its own earlier copy, and its last pass would delete them. It now goes on with an earlier copy only when the drive holds exactly what that move left there; otherwise it says what is on the drive and refuses. Each drive keeps its own note of such a copy, and a Drives page move never copies into a folder that has its new copy's name already.
+- **Move back to an old copy on the drive your files are on now is refused before anything is done.** It used to stop every app and fail; for films and shows the apps stayed stopped until a restart, the old copy was left under a name the page no longer showed, and the page said nothing was changed. Whenever a move or a move back stops and putting things back fails, the apps are now started again, the page says what happened, and Try again finishes putting things back.
 
 ### Found in the soak test
 - The Updates page now uses the settle days you chose for its "installs from" dates, and shows when NekoServer upgrades by itself are switched off: setup now gives the dashboard both settings.

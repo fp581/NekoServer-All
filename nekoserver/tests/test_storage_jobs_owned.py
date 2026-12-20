@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import migrate  # noqa: E402
 import storage_jobs  # noqa: E402
 from tests import foreign_files  # noqa: E402
-from tests.test_storage_jobs import ID, Jobs, last_result  # noqa: E402
+from tests.test_storage_jobs import ID, Jobs, last_result, saved_journal  # noqa: E402
 
 REAL_COPY = migrate.copy
 
@@ -42,6 +42,51 @@ class OwnedTests(Jobs):
         self.assertIn('is in the way', message)
         foreign_files.assert_unchanged_when_said(self, message, before, foreign_files.tree_hash(self.d3))
         self.assertEqual(self.started, [])
+
+    def old_copy_on_media(self):
+        """Films moved Media -> d3 (old copy O1 on Media), then d3 -> Media; the owner deleted
+        the old copy that second move left on d3. O1 is on the drive the films are on now."""
+        old = self.root / f'media/nekoserver-old-movies-{"f" * 16}'
+        self.files(old, **{'library/tv/show.mkv': 'before'})
+        return old
+
+    def test_move_back_to_an_old_copy_on_the_drive_the_files_are_on_now_is_refused_before_anything(self):
+        old = self.old_copy_on_media()
+        before = foreign_files.tree_hash(self.root / 'media')
+        self.assertEqual(self.run_job('back', kind='movies', copy='f' * 16), 1)
+        result = last_result(self.root)
+        self.assertEqual(result['state'], 'failed')
+        self.assertIn('the drive your films and shows are on now', result['message'])
+        foreign_files.assert_unchanged_when_said(
+            self, result['message'], before, foreign_files.tree_hash(self.root / 'media')
+        )
+        self.assertTrue(old.is_dir(), 'the old copy keeps the name the page shows')
+        self.assertEqual(self.started, [], 'no app was stopped')
+        self.assertIsNotNone(storage_jobs.back_problem(self.config, {'kind': 'movies', 'place': 'media'}))
+        self.assertIsNone(storage_jobs.back_problem(self.config, {'kind': 'movies', 'place': 'd3'}))
+
+    def test_a_move_whose_undo_fails_starts_the_apps_again_and_never_says_nothing_was_changed(self):
+        def undo_fails(job):
+            raise RuntimeError('the new copy could not be taken out of the way')
+
+        self.differ.extend(['library/tv/show.mkv'])  # the comparison fails: the move is undone
+        with mock.patch.object(storage_jobs, 'undo_move', undo_fails):
+            self.assertEqual(self.run_job('move', kind='movies', to='d3'), 1)
+        self.assertEqual(self.started, [['nekoserver-immich.service']], 'the apps run again')
+        result = last_result(self.root)
+        self.assertNotIn('Nothing was changed', result['message'])
+        self.assertIn('could not be taken out of the way', result['message'])
+        self.assertIsNotNone(saved_journal(self.root), 'kept, so Try again or the next start finish the undo')
+        # Try again finishes the undo, and never blames a power cut.
+        self.started.clear()
+        self.assertEqual(self.run_job('retry'), 0)
+        result = last_result(self.root)
+        self.assertEqual(result['state'], 'undone')
+        self.assertIn('Everything is as it was before the job', result['message'])
+        self.assertFalse(result['power_cut'])
+        self.assertFalse((self.d3 / f'nekoserver-new-movies-{ID}').exists())
+        self.assertEqual((self.root / 'media/library/tv/show.mkv').read_text(), 'show')
+        self.assertIsNone(saved_journal(self.root))
 
 
 if __name__ == '__main__':

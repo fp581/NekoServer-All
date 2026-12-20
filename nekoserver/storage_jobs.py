@@ -873,6 +873,21 @@ def delete_problem(config, kind):
     return None
 
 
+def back_problem(config, found):
+    """Why the kind can't go back to the old copy `found`, or None: the copy is on the drive
+    the kind is on now (it was moved back there another way since), so a move back would copy
+    onto the same drive and find its own files in the way. A drive that is away is never
+    compared: a "Move back" from a lost drive is the way out."""
+    kind, to = found['kind'], found['place']
+    here = place_of(config, kind)
+    if to == here or (not away(config, here) and same_drive(root_of(config, to), root_of(config, here))):
+        return (
+            f'This old copy is on {place_words(to)}, the drive your {KIND_WORDS[kind]} {verb(kind, "are")} on now, '
+            f'so there is nowhere to move {verb(kind, "them")} back from. Delete the old copy if you no longer need it.'
+        )
+    return None
+
+
 def looked_again(job):
     """A new look, written before the job says how it ended. The page takes the look that is
     there when it sees the job's end; a look takes a few seconds (it measures each kind), so
@@ -1053,6 +1068,7 @@ def look(config, world=None, measure=du, arrays=None):
             dict(
                 c,
                 delete_why_not=delete_problem(config, c['kind']),
+                back_why_not=back_problem(config, c),
                 here_away=away(config, place_of(config, c['kind'])),
                 # A move back to it that would back a kind up on its own drive: the same
                 # warning and tick as a move there (targets).
@@ -1704,12 +1720,30 @@ def switch_data(job, kind, here, to, sources, staged, size):
                     'Check the new drive (its cable) and try again.',
                 )
         put_in_place(job, kind, here, to, staged)
-    except BaseException:
+    except BaseException as error:
         if not (read_state(JOURNAL, job.state) or {}).get('committed'):
-            undo_move(job)
-            migrate.start_again(job.undo().get('stopped'), job.out)
+            try:
+                undo_move(job)
+            except Exception as undo_error:  # noqa: BLE001
+                raise NotUndone(error, undo_error) from undo_error
+            finally:
+                # Whatever stopped the undo, the apps run again (on the old place: the
+                # settings still name it).
+                migrate.start_again(job.undo().get('stopped'), job.out)
         raise
     finish_move(job, kind, here, stopped)
+
+
+class NotUndone(RuntimeError):
+    """A move or a move back stopped before its commit point, and putting back what it had
+    done stopped too. Its journal stays, so "Try again" or the next start finish the undo;
+    "Nothing was changed" would not be true."""
+
+    def __init__(self, error, undo_error):
+        # The words of the first error up to its own "Nothing was changed", which the
+        # failed undo makes untrue.
+        why = str(error).split(' Nothing was changed')[0].rstrip(' .;')
+        super().__init__(f'The job stopped ({why}), and putting back what it had done stopped too: {undo_error}.')
 
 
 def put_in_place(job, kind, here, to, staged):
@@ -2314,6 +2348,9 @@ def back(job):
     of what changed since (the old copy is the target of the copy)."""
     kind = job.request['kind']
     found = old_copy(job)
+    problem = back_problem(job.config, found)
+    if problem:
+        raise Stop(problem + ' Nothing was changed.')
     here, to = place_of(job.config, kind), found['place']
     need(job, to)
     lost = away(job.config, here)
@@ -2730,6 +2767,19 @@ def worked(job):
         job.result('failed', f'{gone} Nothing was changed.{left_words(job)}', gone.advice)
         job.done()
         return 1
+    except NotUndone as stuck:
+        # The journal stays (with why, for the words of the undo finished later): the page
+        # shows the job as waiting to be finished.
+        stopped_by(job, read_state(JOURNAL, job.state), str(stuck))
+        kind = job.request.get('kind')
+        here = place_words(job.undo().get('here') or place_of(job.config, kind))
+        job.result(
+            'failed',
+            f'{stuck} Your {KIND_WORDS[kind]} {verb(kind, "are")} still on {here}, which the settings still name, '
+            'and the apps were started again.',
+            STUCK_ADVICE,
+        )
+        return 1
     except Exception as error:  # noqa: BLE001
         # Said on the page; the journal decides what the boot does.
         saved = read_state(JOURNAL, job.state)
@@ -2786,7 +2836,10 @@ def resume(config, settings_files, state=None, folder=None, out=print, hand_off=
 
         return mirror_result(job, mirror_add.resume(saved, mirror_context(job)), power_cut=True)
     if not saved.get('committed') and not undo_cut_off(job, saved):
-        job.result('undone', UNDONE_WORDS.get(job.action, UNDONE_WORDS['move']) + left_words(job), power_cut=True)
+        words = UNDONE_WORDS.get(job.action, UNDONE_WORDS['move'])
+        if saved.get('stopped'):
+            words = 'Putting back what the job had done is finished now. Everything is as it was before the job.'
+        job.result('undone', words + left_words(job), power_cut=not saved.get('stopped'))
         job.done()
         return 0
     saved = committed_before_docker(job, saved)
