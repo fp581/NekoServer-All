@@ -110,7 +110,7 @@ class OldBackupsTests(unittest.TestCase):
         source = shutil.os.path.dirname(__file__) + '/../runtime/src/collect.rs'
         with open(source, encoding='utf-8') as f:
             collect = f.read()
-        self.assertIn('press \\"Old backups may go\\" on the Backups page', collect)
+        self.assertIn('press Delete old backups on the Backups page', collect)
         self.assertIn('Old backups may go', backups()['page'] + str(backups()['buttons']))
 
 
