@@ -332,7 +332,7 @@ def mount_staging(uuid, fstype, staging=STAGING):
     return staging
 
 
-def copy(source, target, final=False, out=print, again=False, skip=(), keep=None):
+def copy(source, target, final=False, out=print, again=False, skip=(), keep=None, newest=False):
     """One pass of the copy; the last one (`final`, with the apps stopped) also removes
     from the new drive what was deleted on the old one meanwhile, so whatever is in `target`
     must be the caller's own (copy_to_new proves it, see our_copy). `again`: the new drive
@@ -341,15 +341,16 @@ def copy(source, target, final=False, out=print, again=False, skip=(), keep=None
     time, so it would never be copied again and every later attempt would stop on it.
     `skip`: names at the top of `source` that are another kind's folders (a Drives job):
     neither copied nor deleted at `target`. `keep` (a name ending): `target` may hold files
-    that are in no other place, so nothing there is lost: nothing is deleted, a file there
-    newer than the source's stays as it is, and one the source's replaces is kept beside it
-    with this ending added to its name."""
+    that are in no other place, so nothing there is lost: nothing is deleted, and a file the
+    source's replaces is kept beside it with this ending added to its name. `newest`: a file
+    at `target` newer than the source's is left as it is (the target is the truth)."""
     if keep and final:
         raise ValueError('a copy that keeps what is at its target never deletes there')
     argv = [
         *RSYNC,
         *(['--delete'] if final else []),
-        *(['--update', '--backup', f'--suffix={keep}'] if keep else []),
+        *(['--backup', f'--suffix={keep}'] if keep else []),
+        *(['--update'] if newest else []),
         *(['--checksum'] if again else []),
         *excluded(skip),
         f'{source}/',
@@ -374,12 +375,11 @@ def excluded(skip):
 
 def differences(source, target, skip=(), kept=False):
     """Every file compared by checksum: what differs (empty when the copy is exact). `kept`:
-    compared as copy(keep=...) leaves it, so what only the target has, and a file newer
-    there, are no differences."""
+    compared as copy(keep=...) leaves it, so what only the target has is no difference."""
     shown = run(
         [
             *RSYNC,
-            *(['--update'] if kept else ['--delete']),
+            *([] if kept else ['--delete']),
             '--checksum',
             '--dry-run',
             '--itemize-changes',

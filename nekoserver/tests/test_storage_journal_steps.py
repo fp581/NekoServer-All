@@ -45,10 +45,10 @@ class Marked(Jobs):
             self.marks.append(('result', state))
             return result(job, state, message, advice, power_cut)
 
-        def copied(source, target, final=False, out=print, again=False, skip=(), keep=None):
+        def copied(source, target, final=False, out=print, again=False, skip=(), keep=None, newest=False):
             self.copies.append((str(Path(source).relative_to(self.root)), final, again))
             self.kept.append(keep)
-            copy(source, target, final, out, again, skip, keep)
+            copy(source, target, final, out, again, skip, keep, newest)
 
         def checked(config, before):
             self.checks.append(before)

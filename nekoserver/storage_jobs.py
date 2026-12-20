@@ -928,26 +928,65 @@ def copy_away(config, copy_):
     return f'{gone} {PLUG_IN.format(drive=place_words(copy_["place"]))}' if gone else None
 
 
-# The old copies an undone move back gave back with what the apps had written at the new
-# place since (undo_lost_switch): those files may be in no other place.
+# The old copies that hold files which may be in no other place, and why: one an undone move
+# back gave back with what the apps had written at the new place since (undo_lost_switch), or
+# the folders of a drive that was away while the files were moved back from it, retired when
+# it came back with what the apps had written on it before it went (do_waiting).
 NEWER = 'newer.json'
-NEWER_WORDS = (
-    'This old copy also holds what the apps wrote after the move back, before a power cut undid it (for example '
-    'photos uploaded from a phone). Those files may be in no other place: look in it and keep what you need before '
-    'you delete it.'
-)
+NEWER_WORDS = {
+    'undone': (
+        'This old copy also holds what the apps wrote after the move back, before a power cut undid it (for example '
+        'photos uploaded from a phone). Those files may be in no other place: look in it and keep what you need '
+        'before you delete it.'
+    ),
+    'returned': (
+        'This old copy is what was on this drive when it was connected again, after your files were moved back from '
+        'it while it was away. It holds what the apps wrote on it before it went away (for example films recorded '
+        'since the move), which may be in no other place: look in it and keep what you need before you delete it.'
+    ),
+}
 
 
 def newer_copies(state):
-    return set((read_state(NEWER, state) or {}).get('paths') or [])
+    return set(newer_why(state))
 
 
-def note_newer(state, path, held=True):
-    """The old copy at `path` noted as holding the apps' newer files (`held`), or no longer."""
-    paths_ = newer_copies(state)
-    wanted = paths_ | {path} if held else paths_ - {path}
-    if wanted != paths_:
-        write_state(NEWER, {'paths': sorted(wanted)}, state)
+def newer_why(state):
+    """{path: why} of the old copies noted (an rc.13 note without its why: an undone move back)."""
+    paths_ = (read_state(NEWER, state) or {}).get('paths') or []
+    return dict.fromkeys(paths_, 'undone') if isinstance(paths_, list) else dict(paths_)
+
+
+def newer_words(state, path):
+    """What the page says of the old copy at `path` before it is deleted or moved back to, or None."""
+    why = newer_why(state).get(path) if state else None
+    return NEWER_WORDS.get(why, NEWER_WORDS['undone']) if why else None
+
+
+def note_newer(state, path, held=True, why='undone'):
+    """The old copy at `path` noted as holding files that may be in no other place (`held`, for
+    the reason `why`), or no longer."""
+    noted = newer_why(state)
+    wanted = {**noted, path: why} if held else {p: w for p, w in noted.items() if p != path}
+    if wanted != noted:
+        write_state(NEWER, {'paths': wanted}, state)
+
+
+# The record of what an old copy holds exactly as its move copied it (old-<kind>-<id>.json,
+# one per old copy): its entries with these prints are at the place the files went to as
+# well, so a move back may delete in them what was deleted there since. Anything else in it
+# may be in no other place, and a move back only adds to it (copy_into_old).
+COPY_RECORD = 'old-{kind}-{id}.json'
+MERGE_WORDS = (
+    'This old copy may hold files that are in no other place, so Move back deletes nothing in it: it adds what '
+    'changed since, and where a file differs it keeps both.'
+)
+
+
+def copy_record(state, kind, copy, path):
+    """The record of the old copy at `path`, as {name: print} per kind folder, or None."""
+    record = read_state(COPY_RECORD.format(kind=kind, id=copy), state) or {}
+    return record.get('names') if record.get('path') == str(path) else None
 
 
 def delete_problem(config, kind):
@@ -1200,7 +1239,10 @@ def look(config, world=None, measure=du, arrays=None, state=None):
                 back_why_not=copy_away(config, c) or back_problem(config, c),
                 here_away=away(config, place_of(config, c['kind'])),
                 # Said in the delete window before the words are typed.
-                newer_words=NEWER_WORDS if state and c['path'] in newer_copies(state) else None,
+                newer_words=newer_words(state, c['path']),
+                # Said in the move back window: Move back to it adds and keeps, and deletes
+                # nothing in it (copy_into_old).
+                merge_words=None if state and old_copy_proven(state, c) else MERGE_WORDS,
                 # A move back to it that would back a kind up on its own drive: the same
                 # warning and tick as a move there (targets).
                 **beside_of(config, c['kind'], c['place']),
@@ -1836,14 +1878,29 @@ def copy_all(job, sources, targets_, size, final):
     import migrate
 
     job.progress('last_copy' if final else 'copy', bytes_total=size)
-    for source, target, skip in zip(sources, targets_, kind_skips(job.request['kind'])):
+    loose = job.undo().get('loose') or []
+    for n, (source, target, skip) in enumerate(zip(sources, targets_, kind_skips(job.request['kind']))):
         need(job, *job_places(job))
         if not source.exists():
             continue
         target.mkdir(parents=True, exist_ok=True)
-        migrate.copy(
-            source, target, final=final, out=job.out, again=not final and any(target.iterdir()), **copy_skip(skip)
-        )
+        extra = loose_here(job, target, loose[n] if n < len(loose) else ())
+        again = not final and any(target.iterdir())
+        migrate.copy(source, target, final=final, out=job.out, again=again, **copy_skip((*skip, *extra)))
+        if extra:
+            # What in a move back's old copy may be in no other place (loose_names): added to,
+            # never deleted or replaced.
+            migrate.copy(source, target, out=job.out, keep=KEPT.format(id=job.id), **copy_skip(skip))
+
+
+def loose_here(job, target, names):
+    """The names a pass that deletes leaves alone in `target`: those that may hold files in no
+    other place (loose_names), and, beside them, the files a pass that keeps (copy_all) set
+    aside there when it replaced one."""
+    if not names:
+        return ()
+    ending = KEPT.format(id=job.id)
+    return (*names, *sorted(e.name for e in own_entries(target) if e.name.endswith(ending)))
 
 
 def switch_data(job, kind, here, to, sources, staged, size):
@@ -1862,8 +1919,13 @@ def switch_data(job, kind, here, to, sources, staged, size):
         # there before it finishes.
         job.journal('compare', False, copied=list(map(file_count, staged, kind_skips(kind))))
         job.progress('compare')
-        for source, target, skip in zip(sources, staged, kind_skips(kind)):
-            if source.exists() and migrate.differences(source, target, **copy_skip(skip)):
+        loose = job.undo().get('loose') or []
+        for n, (source, target, skip) in enumerate(zip(sources, staged, kind_skips(kind))):
+            extra = loose_here(job, target, loose[n] if n < len(loose) else ())
+            if source.exists() and (
+                migrate.differences(source, target, **copy_skip((*skip, *extra)))
+                or (extra and migrate.differences(source, target, kept=True, **copy_skip(skip)))
+            ):
                 raise Stop(
                     f'The copy of your {KIND_WORDS[kind]} is not the same as the original. Nothing was changed; '
                     'the apps are running as before.',
@@ -2034,6 +2096,7 @@ def retire_old(job, kind, here):
         wait_for(job.state, retire_waits(job, kind, here))
     else:
         retire_folders(job.config, kind, here, job.id)
+        record_old_copy(job, kind, here)
     staging = Path(job.undo().get('staging', ''))
     if staging.name.startswith('nekoserver-new-') and staging.is_dir():
         # Only its empty folders: what is still in it was never put in place, and may be the
@@ -2050,9 +2113,35 @@ def retire_waits(job, kind, here):
     (what the apps wrote there after the move), retired whole."""
     record = read_state(OWNED.format(id=job.id), job.state) or {}
     entry = {'job': 'retire', 'kind': kind, 'here': here, 'id': job.id}
-    if record.get('id') == job.id and not (job.action == 'back' and job.undo().get('here_away')):
+    if job.action == 'back' and job.undo().get('here_away'):
+        entry['returned'] = True  # noted as holding newer files once retired (do_waiting)
+    elif record.get('id') == job.id:
         entry['names'] = [None if names is None else sorted(names) for names in record.get('placed') or []]
     return entry
+
+
+def record_old_copy(job, kind, here):
+    """The record of the old copy just retired (COPY_RECORD): the entries it holds exactly as
+    the move copied them (the switch's record of the old place, copied_from). Nothing is
+    recorded when that is not known (a move back from a lost drive copied nothing)."""
+    owned = read_state(OWNED.format(id=job.id), job.state) or {}
+    known = owned.get('copied_from') if owned.get('id') == job.id else None
+    if not known:
+        return
+    old = root_of(job.config, here) / OLD_NAME.format(kind=kind, id=job.id)
+    names = [
+        {name: known[n][name] for name in unchanged(folder, skip, known[n])} if known[n] and folder.is_dir() else None
+        for n, (folder, skip) in enumerate(zip(paths(job.config, kind, here, old), kind_skips(kind)))
+        if n < len(known)
+    ]
+    write_state(COPY_RECORD.format(kind=kind, id=job.id), {'path': str(old), 'names': names}, job.state)
+
+
+def old_copy_proven(state, found):
+    """Whether the old copy `found` (old_copies) has its record and is not noted as holding newer
+    files: what the page says before Move back (look's merge_words)."""
+    record = copy_record(state, found['kind'], found['copy'], found['path'])
+    return record is not None and found['path'] not in newer_copies(state)
 
 
 def retire_folders(config, kind, here, id_, names=None):
@@ -2128,7 +2217,7 @@ def waiting_work(config, state=None, out=print):
             if not place or away(config, place):
                 kept.append(entry)
                 continue
-            do_waiting(config, entry, place)
+            do_waiting(config, entry, place, state)
         except (OSError, RuntimeError, KeyError) as error:
             out(f'What waited for {place} could not be done yet: {error}')
             kept.append(entry)
@@ -2138,7 +2227,7 @@ def waiting_work(config, state=None, out=print):
         (Path(state or STATE) / WAITING).unlink(missing_ok=True)
 
 
-def do_waiting(config, entry, place):
+def do_waiting(config, entry, place, state=None):
     """One waiting entry done, its drive `place` there."""
     import shutil
 
@@ -2146,6 +2235,11 @@ def do_waiting(config, entry, place):
 
     if entry.get('job') == 'retire' and place_of(config, entry['kind']) != place:
         retire_folders(config, entry['kind'], place, entry['id'], entry.get('names'))
+        if entry.get('returned'):
+            # What the apps wrote on this drive before it went away: in no other place.
+            old = root_of(config, place) / OLD_NAME.format(kind=entry['kind'], id=entry['id'])
+            if old.is_dir():
+                note_newer(state, str(old), why='returned')
     elif entry.get('job') == 'delete_old':
         gone = Path(entry.get('deleting', ''))
         # Only the folder this job named, on the drive it was on.
@@ -2746,8 +2840,17 @@ def back(job):
         # The old copy is renamed to that name (Linux renames over an empty folder), and an
         # undo deletes what it does not know there.
         raise Stop(f'{staging} is in the way: something has the name of the new copy already. Nothing was changed.')
+    # What in the old copy may be in no other place, known before anything is copied into it.
+    loose = None if lost else loose_names(job, found)
     job.journal(
-        'copy', False, staging=str(staging), here=here, to=to, before=steps_working(job.config), here_away=bool(lost)
+        'copy',
+        False,
+        staging=str(staging),
+        here=here,
+        to=to,
+        before=steps_working(job.config),
+        here_away=bool(lost),
+        loose=loose,
     )
     os.rename(found['path'], staging)
     if lost:
@@ -2763,10 +2866,46 @@ def back(job):
         )
     switch_data(job, kind, here, to, paths(job.config, kind, here), paths(job.config, kind, to, staging), size)
     note_newer(job.state, found['path'], held=False)
+    (job.state / COPY_RECORD.format(kind=kind, id=found['copy'])).unlink(missing_ok=True)
     return (
         f'Your {KIND_WORDS[kind]} {verb(kind, "are")} back on {place_words(to)}. The copy on {place_words(here)} '
-        'stays until you '
-        'delete it.'
+        'stays until you delete it.' + merged_words(job, kind, here, to, loose)
+    )
+
+
+def loose_names(job, found):
+    """For each kind folder of the old copy `found`, the names in it that its record does not show
+    exactly as its move copied them (all of them without a record, or when it is noted as holding
+    newer files): they may hold files that are in no other place, so the move back only adds to
+    them (copy_all)."""
+    kind = found['kind']
+    record = (
+        None if found['path'] in newer_copies(job.state) else copy_record(job.state, kind, found['copy'], found['path'])
+    )
+    record = record or []
+    folders = zip(paths(job.config, kind, found['place'], found['path']), kind_skips(kind))
+    return [
+        sorted(
+            set(e.name for e in own_entries(folder, skip))
+            - set(unchanged(folder, skip, record[n] if n < len(record) else None))
+        )
+        for n, (folder, skip) in enumerate(folders)
+    ]
+
+
+def merged_words(job, kind, here, to, loose):
+    """What a move back into an old copy that may have held files in no other place says: nothing
+    in it was deleted, and how many files that differed are kept beside the new ones; '' when the
+    whole old copy was as its move left it."""
+    if not any(loose or []):
+        return ''
+    ending = KEPT.format(id=job.id)
+    kept = sum(1 for folder in paths(job.config, kind, to) for p in folder.rglob(f'*{ending}') if folder.is_dir())
+    files = f'{kept} file that differed is' if kept == 1 else f'{kept} files that differed are'
+    return (
+        ' The old copy may have held files that are in no other place, so nothing in it was deleted: your '
+        f'{KIND_WORDS[kind]} there now are what the old copy had together with what changed on {place_words(here)} '
+        'since' + (f', and {files} kept beside the new ones, their names ending in {ending}' if kept else '') + '.'
     )
 
 
@@ -2792,6 +2931,7 @@ def delete_old(job):
     os.rename(found['path'], gone)
     shutil.rmtree(gone)
     note_newer(job.state, found['path'], held=False)
+    (job.state / COPY_RECORD.format(kind=found['kind'], id=found['copy'])).unlink(missing_ok=True)
     return f'The old copy of your {KIND_WORDS[found["kind"]]} on {found["place_words"]} is deleted.'
 
 
@@ -3524,7 +3664,7 @@ def carry_over(job, kind, here, to):
         same = unchanged(old, skip, known[n] if n < len(known) else None)
         later = [e.name for e in own_entries(old, skip) if e.name not in same]
         if later:
-            migrate.copy(old, new, out=job.out, skip=(*skip, *same), keep=KEPT.format(id=job.id))
+            migrate.copy(old, new, out=job.out, skip=(*skip, *same), keep=KEPT.format(id=job.id), newest=True)
             added += [str(old / name) for name in later]
     if added:
         job.journal('start', True, carried=added[:SHOWN], carried_count=len(added))

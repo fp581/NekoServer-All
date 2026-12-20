@@ -225,7 +225,7 @@ class LostSwitchTests(Jobs):
                 arrays=[],
                 state=self.root / 'state',
             )
-        self.assertEqual([c['newer_words'] for c in shown['old_copies']], [storage_jobs.NEWER_WORDS])
+        self.assertEqual([c['newer_words'] for c in shown['old_copies']], [storage_jobs.NEWER_WORDS['undone']])
 
     def test_a_move_whose_new_folder_has_fewer_files_than_were_copied_is_undone(self):
         self.files(self.root / 'ssd/photos/immich-library', **{'a.jpg': '1', 'b.jpg': '2', 'c.jpg': '3'})
