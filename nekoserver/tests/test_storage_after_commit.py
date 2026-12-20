@@ -196,3 +196,70 @@ class MoveBackToACopyThatMayBeNewer(AfterCommit):
         self.assertEqual(self.job_with(self.B, 'back', kind='movies', copy=self.A), 0)
         self.assertEqual((self.root / 'media/library/tv/saved-into-the-old-copy.mkv').read_text(), 'only here')
         self.assertIn('nothing in it was deleted', last_result(self.root)['message'])
+
+
+class UndoWithTheNewDriveAway(AfterCommit):
+    """Setup refuses the new place because the new drive dropped off during it, after the apps
+    it started had written there: the move is undone, but nothing can be copied back from a
+    drive that is away."""
+
+    def refused_with_d3_gone(self):
+        def setup(job):
+            if job.config['locations'].get('movies') == 'd3':
+                self.files(self.d3, **{'library/tv/uploaded-during-setup.mkv': 'family video'})
+                self.unplug('d3')
+                raise RuntimeError('the media step failed: d3 is not there')
+
+        with (
+            mock.patch.object(storage_jobs, 'setup_again', setup),
+            mock.patch.object(storage_jobs, 'refused_place', return_value=True),
+        ):
+            self.assertEqual(self.run_job('move', kind='movies', to='d3'), 1)
+        return last_result(self.root)
+
+    def test_the_result_says_what_stays_on_the_drive_that_is_away(self):
+        result = self.refused_with_d3_gone()
+        self.assertEqual(self.saved()['locations']['movies'], 'media')
+        self.assertNotIn('Nothing was changed', result['message'])
+        self.assertIn('What the apps wrote there after the switch stays on Extra drive d3', result['message'])
+        self.assertIsNone(saved_journal(self.root))
+
+    def test_what_the_apps_wrote_comes_back_when_the_drive_does(self):
+        self.refused_with_d3_gone()
+        (self.root / 'media/library/tv/show.mkv').unlink()  # deleted on media since: stays deleted
+        self.plug_in('d3')
+        storage_jobs.waiting_work(self.config, self.root / 'state', out=lambda *_: None)
+        tv = self.root / 'media/library/tv'
+        self.assertEqual((tv / 'uploaded-during-setup.mkv').read_text(), 'family video')
+        self.assertFalse((tv / 'show.mkv').exists(), "the move's own copy brought a deleted film back")
+        # The rest of what the move put on d3 is an old copy the page offers to delete.
+        found = [c for c in storage_jobs.old_copies(self.config, measure=lambda _p: 0) if c['place'] == 'd3']
+        self.assertEqual(len(found), 1)
+        self.assertIn('copied back', storage_jobs.newer_words(self.root / 'state', found[0]['path']))
+        self.assertEqual(storage_jobs.waiting(self.root / 'state'), [])
+        # A later move to d3 is not refused for what the first one left.
+        self.assertEqual(self.run_job('move', kind='movies', to='d3', id='f' * 16), 0, last_result(self.root))
+
+    def test_the_drive_still_away_keeps_the_work_waiting(self):
+        self.refused_with_d3_gone()
+        storage_jobs.waiting_work(self.config, self.root / 'state', out=lambda *_: None)
+        self.assertEqual([e['job'] for e in storage_jobs.waiting(self.root / 'state')], ['bring_back'])
+
+    def test_a_move_undone_because_the_new_drive_went_after_the_switch_brings_its_writes_back(self):
+        real = storage_jobs.Job.commit
+
+        def commit(job, phase, change, **undo):
+            real(job, phase, change, **undo)
+            if phase == 'switch':
+                self.files(self.d3, **{'library/tv/saved-right-after.mkv': 'from the phone'})
+                self.unplug('d3')
+
+        with mock.patch.object(storage_jobs.Job, 'commit', commit):
+            self.run_job('move', kind='movies', to='d3')
+        message = last_result(self.root)['message']
+        self.assertIn('copies it back', message)
+        self.assertNotIn('Nothing was changed', message)
+        self.assertEqual(self.saved()['locations']['movies'], 'media')
+        self.plug_in('d3')
+        storage_jobs.waiting_work(self.config, self.root / 'state', out=lambda *_: None)
+        self.assertEqual((self.root / 'media/library/tv/saved-right-after.mkv').read_text(), 'from the phone')

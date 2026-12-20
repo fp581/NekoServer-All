@@ -939,6 +939,11 @@ NEWER_WORDS = {
         'photos uploaded from a phone). Those files may be in no other place: look in it and keep what you need '
         'before you delete it.'
     ),
+    'brought_back': (
+        'This old copy is what NekoServer had put on this drive for a move that was undone while the drive was away. '
+        'What the apps wrote there after the switch was copied back to your files when the drive was connected '
+        'again (where a file differed, both were kept). Look in it before you delete it.'
+    ),
     'returned': (
         'This old copy is what was on this drive when it was connected again, after your files were moved back from '
         'it while it was away. It holds what the apps wrote on it before it went away (for example films recorded '
@@ -2240,6 +2245,8 @@ def do_waiting(config, entry, place, state=None):
             old = root_of(config, place) / OLD_NAME.format(kind=entry['kind'], id=entry['id'])
             if old.is_dir():
                 note_newer(state, str(old), why='returned')
+    elif entry.get('job') == 'bring_back':
+        bring_back(config, entry, place, state)
     elif entry.get('job') == 'delete_old':
         gone = Path(entry.get('deleting', ''))
         # Only the folder this job named, on the drive it was on.
@@ -2320,13 +2327,18 @@ def undo_lost_switch(job, kind, here):
             # Its old copy now holds what the apps wrote at the new place since the start too.
             staging = Path(job.undo()['staging'])
             note_newer(job.state, str(staging.with_name(OLD_NAME.format(kind=kind, id=job.request['copy']))))
+        if away(job.config, to):
+            # What the apps wrote there after the switch is copied back once it is connected.
+            wait_for(job.state, bring_back_waits(job, kind, to))
         sync_drives(root_of(job.config, here), root_of(job.config, to))
         job.journal('lost', True, lost_undone=True)
 
 
 AWAY_LOST_WORDS = (
     '{gone} So your {kind} {stay} on {here}, as before the move to it. What the apps wrote there after the '
-    'switch stays on {to}.'
+    'switch stays on {to}: when it is connected again, NekoServer copies it back to your {kind} on {here} without '
+    'deleting anything, and the rest of what it had put there becomes an old copy on {to} that you can delete on '
+    'the Drives page.'
 )
 LOST_WORDS = (
     'The power went off just as your {kind} {were} being switched to {to}, and the copy there did not survive '
@@ -2532,12 +2544,73 @@ def unswitch(job, kind, here, stopped, why):
         # so the next start goes on with it before Docker.
         migrate.start_again(list(dict.fromkeys([*(stopped or []), *job.undo().get('stopped_again', [])])), job.out)
         paused(job)
+    said = f'Your {KIND_WORDS[kind]} {verb(kind, "stay")} on {place_words(here)}: setup could not use '
+    said += f'{verb(kind, "them")} on {place_words(to)} ({why}).'
+    if job.undo().get('left_on') == to:
+        said += ' ' + LEFT_ON_WORDS.format(to=place_words(to), here=place_words(here), kind=KIND_WORDS[kind])
+    else:
+        said += ' Nothing was changed.'
     raise Stop(
-        f'Your {KIND_WORDS[kind]} {verb(kind, "stay")} on {place_words(here)}: setup could not use '
-        f'{verb(kind, "them")} on {place_words(to)} '
-        f'({why}). Nothing was changed.' + also,
+        said + also,
         f'Setup\'s log says why: {job.state / f"setup-{job.id}.log"}',
     )
+
+
+LEFT_ON_WORDS = (
+    '{to} is not connected now. What the apps wrote there after the switch stays on {to}: when it is connected '
+    'again, NekoServer copies it back to your {kind} on {here} without deleting anything, and the rest of what it '
+    'had put there becomes an old copy on {to} that you can delete on the Drives page.'
+)
+
+
+def bring_back_waits(job, kind, to):
+    """The waiting entry of a move undone while the drive it went to, `to`, is away: what the apps
+    wrote there after the switch is copied back once it is connected again (bring_back). With
+    the switch's record of what it put there, which is not copied back (it is a copy of what
+    the old place has, and a file deleted there since must not come back)."""
+    record = read_state(OWNED.format(id=job.id), job.state) or {}
+    return {
+        'job': 'bring_back',
+        'kind': kind,
+        'place': to,
+        'id': job.id,
+        'names': record.get('placed') if record.get('id') == job.id else None,
+        'staging': job.undo().get('staging', ''),
+    }
+
+
+def bring_back(config, entry, place, state):
+    """A drive `place` back that a move was undone without (bring_back_waits): what the apps wrote
+    in the kind's folders there after the switch added to the kind where it is now, deleting
+    nothing and leaving a newer file there as it is (one it replaces is kept beside it); then
+    those folders retired into an old copy on `place`, noted for the page (note_newer), and the
+    move's emptied new copy folder taken away. Done again from the start until it ends."""
+    import migrate
+
+    kind, id_ = entry['kind'], entry['id']
+    into = place_of(config, kind)
+    if into == place:
+        return  # the kind is on that drive again (an undo turned round): nothing to bring
+    gone = away(config, into)
+    if gone:
+        raise RuntimeError(gone)
+    names = entry.get('names') or []
+    for n, (source, target, skip) in enumerate(
+        zip(paths(config, kind, place), paths(config, kind, into), kind_skips(kind))
+    ):
+        if not source.is_dir() or os.path.ismount(source):
+            continue
+        own = unchanged(source, skip, names[n] if n < len(names) else None)
+        if any(e.name not in own for e in own_entries(source, skip)):
+            target.mkdir(parents=True, exist_ok=True)
+            migrate.copy(source, target, out=lambda *_: None, keep=KEPT.format(id=id_), newest=True, skip=(*skip, *own))
+    retire_folders(config, kind, place, id_)
+    staging = Path(entry.get('staging') or '')
+    if staging.name.startswith('nekoserver-new-') and staging.is_dir():
+        remove_empty(staging)  # what is still in it was never put in place: it stays
+    old = root_of(config, place) / OLD_NAME.format(kind=kind, id=id_)
+    if old.is_dir():
+        note_newer(state, str(old), why='brought_back')
 
 
 def unswitch_files(job, kind, here):
@@ -2555,12 +2628,17 @@ def unswitch_files(job, kind, here):
         apply_change(forward, [['locations', kind, to]])
         unbind_backups(forward)
     unretire(job, kind, here)
+    if away(job.config, to) and not job.undo().get('copied_back'):
+        # Nothing can be copied back from a drive that is away (it may be why setup failed):
+        # what the apps wrote there is brought back when it is connected again (bring_back).
+        wait_for(job.state, bring_back_waits(job, kind, to))
+        job.journal('unswitch', True, copied_back=True, left_on=to)
     if not job.undo().get('copied_back'):
         # A copy back cut off is done again from the new place, still whole; once undo_move
         # below has begun to empty it, never again: its last pass would delete at the old
         # place everything the new place no longer has.
         for old, new, skip in zip(paths(job.config, kind, here), paths(job.config, kind, to), kind_skips(kind)):
-            if not away(job.config, to) and new.is_dir() and not os.path.ismount(new):
+            if new.is_dir() and not os.path.ismount(new):
                 old.mkdir(parents=True, exist_ok=True)
                 migrate.copy(new, old, final=True, out=job.out, **copy_skip(skip))
         sync_drives(root_of(job.config, here))
