@@ -1162,7 +1162,7 @@ fn done_on(entry: &Value, day: &str) -> bool {
     entry["result"] == "done" && entry["day"] == day
 }
 
-/// "Tidy up now" on the page: under the tidy-up's lock, as the daily one, so it never
+/// "Remove old backups now" on the page: under the tidy-up's lock, as the daily one, so it never
 /// runs beside it, nor beside a slot being removed (which unmounts the slot under it).
 pub fn maintain_now(place: &Place) -> Result<()> {
     let Ok(_lock) = common::lock(&place.host_file("maintenance.lock")) else {
