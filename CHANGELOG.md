@@ -37,6 +37,7 @@ Fixes for what an outside review of rc.12 found, and one found in the soak test.
 - Setup's Nextcloud restore clears what an earlier, cut-off try left only when that holds nothing it had set aside; otherwise it says where those files are and changes nothing.
 - **The update night says "undone, everything runs as before" only when every update that failed that night was undone**, whichever failed first. It used to depend on the order: an update undone followed by one the night ended for (or whose downloaded image was gone) read as undone, and the same two the other way round did not.
 - **When an app's update is undone, the result now says where what the app saved after the update began is kept, and until when.** It was set aside on the SSD and removed months later with its snapshot, without a word.
+- When the record of an unfinished app update cannot be read, the clean-up no longer deletes every work folder, including the private copy of the password files the update's way back needs; it keeps them all and says so in the log.
 - **Update now on one app no longer hides what the update night said failed for the others.** After a night where an app's update failed (or a part was left broken), a successful Update now on another app turned the result to "done" and the alert went away. Those failures now stay in the result, and the result says "done in part", until the next update night.
 
 ### Found in the soak test

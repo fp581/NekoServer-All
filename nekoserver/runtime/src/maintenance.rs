@@ -1271,9 +1271,25 @@ fn restore_sealed_copy(journal: &Value, data: &Path, stage: &Path) -> Result<()>
 }
 /// Remove the work folders of finished runs (all but the run an unfinished update uses).
 fn clear_work(data: &Path) {
-    let active = load(Path::new(*JOURNAL))
-        .ok()
-        .and_then(|j| j["run"].as_str().map(str::to_string));
+    clear_work_beside(data, Path::new(*JOURNAL));
+}
+/// `journal`: the update record. One that is there but cannot be read (or names no run)
+/// may belong to an unfinished update whose rollback needs its work folder (the private
+/// copy of the password files): every folder is then kept, and that is said.
+fn clear_work_beside(data: &Path, journal: &Path) {
+    let active = match fs::symlink_metadata(journal) {
+        Err(_) => None,
+        Ok(_) => match load(journal)
+            .ok()
+            .and_then(|j| j["run"].as_str().map(str::to_string))
+        {
+            Some(run) => Some(run),
+            None => {
+                println!("Monthly maintenance: the update record ({}) could not be read, so every work folder is kept: an unfinished update's way back may need its copy of the password files", journal.display());
+                return;
+            }
+        },
+    };
     let root = data.join("backups/maintenance-work");
     for entry in fs::read_dir(&root).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
@@ -11094,6 +11110,30 @@ pub(crate) mod tests {
         let source = include_str!("maintenance.rs");
         let due = &source[source.find("fn install_due(").unwrap()..];
         assert!(due.contains(".then(|| set_aside(data, &app, run))"));
+        let _ = fs::remove_dir_all(data.parent().unwrap());
+    }
+    /// The work folders hold the private copy of the password files a rollback needs: with
+    /// an update record that cannot be read, none of them is removed, as the one it names
+    /// cannot be told apart. With no record, they all go; with one, all but its own.
+    #[test]
+    fn an_unreadable_update_record_keeps_every_work_folder() {
+        let data = scratch("clear-work").join("ssd");
+        let journal = data.parent().unwrap().join("maintenance.json");
+        let make = || {
+            for run in ["100-1", "200-1"] {
+                fs::create_dir_all(work_dir(&data, run).join("sealed")).unwrap();
+            }
+        };
+        make();
+        fs::write(&journal, b"{ not json").unwrap();
+        clear_work_beside(&data, &journal);
+        assert!(work_dir(&data, "100-1").exists() && work_dir(&data, "200-1").exists());
+        fs::write(&journal, json!({"run": "200-1"}).to_string()).unwrap();
+        clear_work_beside(&data, &journal);
+        assert!(!work_dir(&data, "100-1").exists() && work_dir(&data, "200-1").exists());
+        fs::remove_file(&journal).unwrap();
+        clear_work_beside(&data, &journal);
+        assert!(!work_dir(&data, "200-1").exists());
         let _ = fs::remove_dir_all(data.parent().unwrap());
     }
     #[test]
