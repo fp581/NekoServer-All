@@ -741,7 +741,16 @@ def restore(ctx, backup, ids, app, run, ask_password=None):
     data = Path(ctx.config['data_mount'])
     stage = safe_path(data / STAGING)
     if stage.exists():
-        shutil.rmtree(stage)  # an earlier try cut off: only ever setup's own copy
+        # An earlier try cut off: its restored copies and the empty folders its switch set
+        # aside go. A file set aside (never expected: the restore is offered only while
+        # Nextcloud's folders hold none) is never deleted.
+        aside = [p for p in (stage / 'before').rglob('*') if not p.is_dir()]
+        if aside:
+            raise RuntimeError(
+                f'an earlier restore was cut off and left files it had set aside in {stage / "before"}; nothing was '
+                'changed. Put them back where they were (or remove them if you do not need them), then try again'
+            )
+        shutil.rmtree(stage)
     stage.mkdir(mode=0o700)
     base = None
     made = [folder for folder in (data / 'appdata', data / 'compose') if not folder.exists()]
