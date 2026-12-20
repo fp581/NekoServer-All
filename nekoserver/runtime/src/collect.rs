@@ -8145,7 +8145,7 @@ mod user_panel_tests {
         let detail = text(&shown[0]["detail"]);
         assert!(detail.contains("Stopped: Jellyfin, Immich."), "{detail}");
         assert!(detail.contains("nekoserver-nas-watch.service"), "{detail}");
-        assert!(crate::notify::label_of("nas:hold").is_some_and(|l| l.contains("held")));
+        assert!(crate::notify::label_of("nas:hold").is_some_and(|l| l.contains("paused")));
         // The hold lifted: stopped apps are alerts of their own again.
         s["storage"][0]["held_by_nas_watch"] = json!(false);
         mark_held(&mut s);
@@ -9748,7 +9748,7 @@ mod split_tests {
             .starts_with("The nest refused"));
         assert_eq!(
             crate::notify::label_of("nest:backup:first").unwrap(),
-            "Family Nest: this home's backups to a nest need you"
+            "Family Nest: your backups to a nest need you"
         );
     }
 
