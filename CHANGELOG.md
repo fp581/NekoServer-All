@@ -44,6 +44,9 @@ Fixes for what an outside review of rc.12 found, and one found in the soak test.
 - **A Family Nest restore brings back the whole restore point only when the page asks for everything.** A request that named no folder (for example after the page redrew the list with every box ticked again) was taken as "everything", which could put hundreds of GB on a drive. It is now refused, and so is a restore point that the nest's tidy-up removed since the page listed it, with words that say so instead of a restore from another point.
 - "Take these cards back" takes back only the set and the cards the page showed: a card put in after the list was shown, or another set's, is refused with words that ask to look again.
 
+### Family Nest, after a review of the disaster case
+- Making or removing a slot and the update night's check of the backup service now take turns at the nest's logins file, so neither can lose a family's login or bring back one just removed.
+
 ### Found in the soak test
 - The Updates page now uses the settle days you chose for its "installs from" dates, and shows when NekoServer upgrades by itself are switched off: setup now gives the dashboard both settings.
 

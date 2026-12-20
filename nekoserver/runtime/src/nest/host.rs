@@ -455,13 +455,29 @@ pub fn add_login(host: &Value, id: &str, password: &str) -> Result<()> {
         ));
     }
     htpasswd.push(id.to_string());
+    let _held = logins_lock(host)?;
     tool(&htpasswd, &format!("{password}\n"), 120)
+}
+
+/// Held around every change to the logins file. The slot job (a slot made or removed) and
+/// the update night's check of the backup service (maintenance/parts.rs, its own login
+/// added and removed) each read the whole file and write it back, so two at once could
+/// lose a family's new login or bring back one just removed.
+fn logins_lock(host: &Value) -> Result<Option<fs::File>> {
+    match host["auth_file"].as_str() {
+        Some(auth) => {
+            common::lock_wait(Path::new(&format!("{auth}.lock")), Duration::from_secs(300))
+                .map(Some)
+        }
+        None => Ok(None),
+    }
 }
 
 /// The login `id` taken out of the backup service's logins file (`host`: the settings'
 /// "host").
 pub fn remove_login(host: &Value, id: &str) -> Result<()> {
     if let Some(auth) = host["auth_file"].as_str() {
+        let _held = logins_lock(host)?;
         let auth = Path::new(auth);
         let text = String::from_utf8(common::bytes(auth, 1 << 20)?).unwrap_or_default();
         let kept = without_login(&text, id);
@@ -1203,6 +1219,32 @@ mod tests {
         );
         assert_eq!(without_login(text, "nest-zz"), text);
         assert_eq!(without_login("", "nest-aa"), "");
+    }
+
+    /// The slot job and the update night's check of the backup service each rewrite the
+    /// logins file; one waits for the other, so neither loses the other's change.
+    #[test]
+    fn a_change_to_the_logins_file_waits_for_one_at_work() {
+        let dir = crate::testkit::temp_dir().join(format!("neko-logins-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let auth = dir.join(".htpasswd");
+        fs::write(&auth, "nest-aa:$2y$hash1\nnest-bb:$2y$hash2\n").unwrap();
+        let host = json!({"auth_file": auth.display().to_string()});
+        let held = common::lock(&dir.join(".htpasswd.lock")).unwrap();
+        let changing = {
+            let host = host.clone();
+            std::thread::spawn(move || remove_login(&host, "nest-aa"))
+        };
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(
+            fs::read_to_string(&auth).unwrap(),
+            "nest-aa:$2y$hash1\nnest-bb:$2y$hash2\n"
+        );
+        drop(held);
+        changing.join().unwrap().unwrap();
+        assert_eq!(fs::read_to_string(&auth).unwrap(), "nest-bb:$2y$hash2\n");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
