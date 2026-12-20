@@ -1501,7 +1501,10 @@ class AskNekoPageTests(unittest.TestCase):
             ('askIntro', {'status': ready, 'control': {'access': {'pin_set': True}}}),
             ('askIntro', {'status': ready}),
         )
-        self.assertEqual(said[0], 'Ask Neko needs a dashboard PIN. Run setup again to choose one.')
+        self.assertEqual(
+            said[0],
+            'Ask Neko needs a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server.',
+        )
         self.assertTrue(said[1].startswith('Neko uses qwen3.5:4b'), said[1])
         self.assertTrue(said[2].startswith('Neko uses qwen3.5:4b'), said[2])  # not known yet: no claim
         app = (ROOT / 'dashboard/app.js').read_text()

@@ -121,7 +121,7 @@ function ago(at) {
   }
   const d = nowSeconds() - at;
   if (d < -60) {
-    return 'in the future (check the server clock)';
+    return 'in the future (check your server’s clock)';
   }
   if (d < 60) {
     return 'just now';
@@ -2001,7 +2001,7 @@ function renderApps() {
   $('app-access-note').textContent =
     (LOCAL
       ? 'Apps open on this computer. Favourites and settings are saved in this browser.'
-      : 'Everyday apps open through Tailscale. Management apps open on the server itself.') +
+      : 'Everyday apps open through Tailscale. Management apps open on your server itself.') +
     // Only apps that are set up have the restart menu, so the hint is given only then.
     (shown.some(app => !CATALOG[app.id]?.shortcut && appState(app) !== 'not_set_up')
       ? ' ' + MENU_HOW + ' an app to restart it.'
@@ -2120,7 +2120,8 @@ function askAbout(issue) {
 function gigabytes(limit) {
   return text(limit).replace(/^(\d+)g$/, '$1 GB');
 }
-const ASK_NO_PIN = 'Ask Neko needs a dashboard PIN. Run setup again to choose one.';
+const ASK_NO_PIN =
+  'Ask Neko needs a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server.';
 /* No PIN on this server (removed after setup): asking can never be allowed. */
 function askNeedsPin(control = state.control) {
   return control?.access?.pin_set === false;
@@ -3154,7 +3155,7 @@ function checkDialog(d, number) {
       'NekoServer reads every file on card ' +
         number +
         ' and compares it with what it saved there. Nothing on the card is changed or erased.',
-      'If a file is damaged, the next backup to the cards saves it again on your newest card. A full card can take a while to check. You can close this page meanwhile, but leave the card plugged in until it has finished.'
+      'If a file is damaged, the next copy to the cards saves it again on your newest card. A full card can take a while to check. You can close this page meanwhile, but leave the card plugged in until it has finished.'
     ],
     'Check card ' + number,
     () => startCardsTask('cards-check', { mount: d.mount, number })
