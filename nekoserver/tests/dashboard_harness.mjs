@@ -229,7 +229,8 @@ const ASK_PAGE = [
   'nestBackupCard',
   'nestKitCard',
   'nestSettingsCard',
-  'nestHostCard'
+  'nestHostCard',
+  'nestNewSlotCard'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -954,24 +955,24 @@ SPECIAL.nestTwoAsks = async () => {
 /* A restore point chosen on the first nest's Restore card, then both cards drawn again:
    the point each one shows. */
 /* A nest's Restore card with a folder of one restore point listed, another point chosen:
-   what the card then shows, and what "Bring back" sends, pressed on the card as it is now
+   what the card then shows, and what "Bring back a copy" sends, pressed on the card as it is now
    or (`early`) on the button the card had before the other point was chosen. */
 SPECIAL.nestRestoreAfterPick = async ({ c, choose, early }) => {
   keptPage();
   const sent = server(() => ({ ok: true }));
   const card = app.nestRestoreCard(c);
-  const before = buttonNamed(card, 'Bring back');
+  const before = buttonNamed(card, 'Bring back a copy');
   const pick = find(card, n => n.tag === 'select');
   pick.value = choose;
   pick.clicked();
-  const bring = early ? before : buttonNamed(card, 'Bring back');
+  const bring = early ? before : buttonNamed(card, 'Bring back a copy');
   if (bring) {
     await bring.clicked();
     await settle();
   }
   return {
     words: shown(card),
-    offered: Boolean(buttonNamed(card, 'Bring back')),
+    offered: Boolean(buttonNamed(card, 'Bring back a copy')),
     sent: sent.filter(([path]) => path === '/api/control/nest-restore')
   };
 };

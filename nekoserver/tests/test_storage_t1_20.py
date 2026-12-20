@@ -2,7 +2,7 @@
 dropped from the settings with its mount left must not lend its name (d4) to a new disk,
 or setup fails "Wrong filesystem already mounted at /mnt/nekoserver-drives/d4" at every
 start and every job is refused for good. A finish that cannot succeed is shown with "Try
-again" and "Give it up", and giving up an added drive takes it out of the settings."""
+again" and "Finish without that drive", and giving up an added drive takes it out of the settings."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
@@ -100,7 +100,7 @@ class StuckAddTests(Jobs):
         self.assertEqual(code, 1)
         result = last_result(self.root)
         self.assertIn('Try again', result['advice'])
-        self.assertIn('Give it up', result['advice'])
+        self.assertIn('Finish without that drive', result['advice'])
 
     def test_giving_up_an_added_drive_takes_it_out_of_the_settings(self):
         self.assertEqual(self.run_job('give_up'), 1)
@@ -182,7 +182,7 @@ def mirror_journal(root, array):
 
 
 class MirrorGiveUpTests(Jobs):
-    """A cut-off rebuild whose pool never comes back has only "Give it up"; it is taken
+    """A cut-off rebuild whose pool never comes back has only "Finish without that drive"; it is taken
     (cut_places has no drive for it) and says where to go on."""
 
     def test_a_btrfs_rebuild_given_up_points_to_the_recovery_page(self):

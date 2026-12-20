@@ -368,4 +368,4 @@ class TrueWordsAndWaysOut(AfterCommit):
         old = self.root / f'media/nekoserver-old-movies-{copy}'
         self.assertTrue(old.is_dir())
         self.assertIn(f'put them back into {old}', message)
-        self.assertIn('press Move back again', message)
+        self.assertIn('press the button that moves them back again', message)

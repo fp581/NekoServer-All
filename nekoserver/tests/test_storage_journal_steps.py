@@ -599,7 +599,7 @@ class FinishedAtTheStartTests(Marked):
         self.assertEqual(last_result(self.root)['state'], 'failed')
         self.assertEqual(last_result(self.root)['message'], 'Finishing the job at the start stopped: setup failed')
         self.assertIn('Try again', last_result(self.root)['advice'])
-        self.assertIn('Give it up', last_result(self.root)['advice'])
+        self.assertIn('Finish without that drive', last_result(self.root)['advice'])
         self.assertIsNotNone(saved_journal(self.root))
 
     def test_a_finish_whose_setup_fails_on_a_step_without_the_drive_ends_the_job(self):

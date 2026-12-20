@@ -23,7 +23,9 @@ def restore_tried(backups, passed, said=None, nests=()):
     `passed` said "seen" by the collector (collect.rs restore_said) and the others as in
     `said`. The acceptance checklist's own status says nothing: it is "unknown" here."""
     app = (ROOT / 'dashboard/app.js').read_text()
-    helpers = '\n'.join(re.search(rf'^const {name} = .*$', app, re.MULTILINE).group(0) for name in ('list', 'values', 'object'))
+    helpers = '\n'.join(
+        re.search(rf'^const {name} = .*$', app, re.MULTILINE).group(0) for name in ('list', 'values', 'object')
+    )
     names = re.search(r'^const RESTORE_NAMES = \{.*?\};', app, re.MULTILINE | re.DOTALL).group(0)
     how = '\n'.join(
         re.search(rf'^const {name} =\n.*?;$', app, re.MULTILINE | re.DOTALL).group(0)

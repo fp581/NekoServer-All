@@ -83,7 +83,11 @@ class HeldBackupsTests(unittest.TestCase):
         self.assertEqual(len(said['sent']), 1)
 
     def test_the_hold_ended_under_the_open_dialog_sends_nothing_new_and_says_the_refusal(self):
-        refused = {'ok': False, 'error': 'E47', 'message': 'Backups to this nest are not waiting for older restore points'}
+        refused = {
+            'ok': False,
+            'error': 'E47',
+            'message': 'Backups to this nest are not waiting for older restore points',
+        }
         steps = [
             ('press', 'Start new backups'),
             ('redraw', nest(pairing={**HELD, 'old_points': 'restored'})),
@@ -137,12 +141,16 @@ class KitTests(unittest.TestCase):
                 said = flow('nestKitCard', nest(), [('press', label)], ['nest-kit-kept'])
                 self.assertEqual(said['sent'], [['nest-kit-kept', {'how': how, 'nest': ''}]])
         twice = flow(
-            'nestKitCard', nest(), [('press', 'I keep it on paper'), ('press', 'I keep it on paper')], ['nest-kit-kept'], held=True
+            'nestKitCard',
+            nest(),
+            [('press', 'I keep it on paper'), ('press', 'I keep it on paper')],
+            ['nest-kit-kept'],
+            held=True,
         )
         self.assertEqual(len(twice['sent']), 1)
 
     def test_the_alert_and_the_card_name_the_same_buttons(self):
-        collect = (shutil.os.path.dirname(__file__) + '/../runtime/src/collect.rs')
+        collect = shutil.os.path.dirname(__file__) + '/../runtime/src/collect.rs'
         with open(collect, encoding='utf-8') as f:
             source = f.read()
         self.assertIn('keep it on paper or in a password manager and say so there', source)
@@ -152,8 +160,22 @@ class KitTests(unittest.TestCase):
 class PointsAndUsageTests(unittest.TestCase):
     def test_restore_points_show_their_size_and_whether_they_are_from_before_or_dated_ahead(self):
         points = [
-            {'id': 'a1', 'time': '2026-12-19T02:00:00Z', 'paths': ['/p'], 'files': 1200, 'bytes': 3.2e9, 'since_pairing': True},
-            {'id': 'b2', 'time': '2026-11-02T02:00:00Z', 'paths': ['/p'], 'files': 900, 'bytes': 2e9, 'since_pairing': False},
+            {
+                'id': 'a1',
+                'time': '2026-12-19T02:00:00Z',
+                'paths': ['/p'],
+                'files': 1200,
+                'bytes': 3.2e9,
+                'since_pairing': True,
+            },
+            {
+                'id': 'b2',
+                'time': '2026-11-02T02:00:00Z',
+                'paths': ['/p'],
+                'files': 900,
+                'bytes': 2e9,
+                'since_pairing': False,
+            },
             {'id': 'c3', 'time': '2031-01-01T02:00:00Z', 'paths': ['/p'], 'future': True, 'since_pairing': True},
         ]
         said = flow('nestRestoreCard', nest(snapshots={'snapshots': points}))['page']
@@ -221,16 +243,31 @@ def slot_card(s):
 @unittest.skipUnless(shutil.which('node'), 'needs node')
 class HostSlotTests(unittest.TestCase):
     def test_the_last_check_says_how_far_it_has_read_and_damage_in_its_words(self):
-        ok = {'at': NOW - 3600, 'result': 'ok', 'part': '3/12', 'next': 4, 'parts': 12, 'message': 'The backups read back as they were saved.'}
+        ok = {
+            'at': NOW - 3600,
+            'result': 'ok',
+            'part': '3/12',
+            'next': 4,
+            'parts': 12,
+            'message': 'The backups read back as they were saved.',
+        }
         said = slot_card(slot(check=ok))['page']
         self.assertIn('Last check of these backups', said)
         self.assertIn('Part 3 of 12 was read', said)
-        damaged = {**ok, 'result': 'damaged', 'message': 'Part of the backups could not be read back as it was saved: pack 1 is damaged'}
+        damaged = {
+            **ok,
+            'result': 'damaged',
+            'message': 'Part of the backups could not be read back as it was saved: pack 1 is damaged',
+        }
         said = slot_card(slot(check=damaged))['page']
         self.assertIn('found damage', said)
         self.assertIn(damaged['message'], said)
         self.assertIn('Tell Amy today', said)
-        late = {'at': NOW - 60, 'result': 'unfinished', 'message': 'The check stopped at its time limit; this part is read again tomorrow.'}
+        late = {
+            'at': NOW - 60,
+            'result': 'unfinished',
+            'message': 'The check stopped at its time limit; this part is read again tomorrow.',
+        }
         self.assertIn(late['message'], slot_card(slot(check=late))['page'])
         self.assertNotIn('Last check', slot_card(slot())['page'])
 
@@ -248,9 +285,54 @@ class HostSlotTests(unittest.TestCase):
         self.assertIn('removes nothing from this slot', said)
 
     def test_a_tidy_up_that_removed_nothing_for_them_says_why(self):
-        message = 'Nothing was removed: 1 restore point is of this slot dated in the future (the newest says 2031-01-01).'
+        message = (
+            'Nothing was removed: 1 restore point is of this slot dated in the future (the newest says 2031-01-01).'
+        )
         done = {'result': 'done', 'at': NOW - 60, 'message': message, 'future': {'count': 1, 'newest': '2031-01-01'}}
         self.assertIn(message, slot_card(slot(maintenance=done))['page'])
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class LabelTests(unittest.TestCase):
+    """The labels the owner approved on 2026-12-20: each button says what will happen."""
+
+    def test_the_slot_s_delete_button_names_the_slot_and_still_wants_its_name_typed(self):
+        removing = slot(name='Amy')
+        said = slot_card(removing)
+        label = 'Delete Amy’s backups and the space kept for them'
+        self.assertIn([label, False], said['buttons'])
+        self.assertNotIn('Remove the slot', str(said['buttons']))
+        for guess in (' her ', ' his ', ' her’s', ' his’'):
+            self.assertNotIn(guess, said['page'] + str(said['buttons']))
+        typed = flow(
+            'nestSlotCard',
+            [{'slots': [removing]}, removing],
+            [('press', label)],
+            ['nest-slot-change'],
+            {'ok': False, 'error': 'E47', 'message': 'Type the slot’s name to remove it'},
+        )
+        self.assertEqual(
+            typed['sent'], [['nest-slot-change', {'slot': 'nest-ab12', 'change': 'remove', 'confirm': ''}]]
+        )
+        self.assertIn('Its drive is not connected', slot_card(slot(usage={'mounted': False}))['page'])
+
+    def test_the_nest_s_cards_say_what_their_buttons_do(self):
+        host = {'slots': [], 'maintenance_time': '13:00', 'room_gb': 500}
+        [new, keeper] = [flow('nestNewSlotCard', host), flow('nestHostCard', host)]
+        self.assertIn('Keep a family member’s backups here', new['page'])
+        self.assertIn(['Make room for their backups', False], new['buttons'])
+        self.assertNotIn('New slot', new['page'])
+        self.assertIn('When old backups are removed', keeper['page'])
+        self.assertIn(['Remove old backups now', False], keeper['buttons'])
+        self.assertIn('Removes the backups the keep numbers no longer keep, in every slot.', keeper['page'])
+
+    def test_pairing_says_connect_and_use_the_new_invite(self):
+        [first, again] = page(
+            ('nestPair', {'c': {}, 'invite': 'NEST1-x'}), ('nestPair', {'c': nest(), 'invite': 'NEST1-x'})
+        )
+        self.assertIn('Connect to this nest', first['words'])
+        self.assertIn('Use the new invite', again['words'])
+        self.assertNotIn('Pair with', first['words'] + again['words'])
 
 
 @unittest.skipUnless(shutil.which('node'), 'needs node')

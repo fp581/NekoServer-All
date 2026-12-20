@@ -69,7 +69,9 @@ class OldBackupsTests(unittest.TestCase):
         self.assertIn(WORDS, said['page'])
         self.assertIn('App settings and databases: 3 backups, 2.0\xa0GB', said['page'])
         self.assertIn('Nextcloud files: 1 backup, 1.0\xa0GB', said['page'])
-        self.assertIn('Restore first what you need: once they may go, each backup removes the oldest of them.', said['page'])
+        self.assertIn(
+            'Restore first what you need: once they may go, each backup removes the oldest of them.', said['page']
+        )
         self.assertEqual(said['buttons'], [['Old backups may go', False]])
 
     def test_the_button_asks_for_the_pin_and_sends_exactly_the_origins_shown(self):
@@ -104,7 +106,7 @@ class OldBackupsTests(unittest.TestCase):
         self.assertIn('Server settings and user files: 2 backups', said['page'])
 
     def test_the_alert_names_the_button_the_page_shows(self):
-        source = (shutil.os.path.dirname(__file__) + '/../runtime/src/collect.rs')
+        source = shutil.os.path.dirname(__file__) + '/../runtime/src/collect.rs'
         with open(source, encoding='utf-8') as f:
             collect = f.read()
         self.assertIn('press \\"Old backups may go\\" on the Backups page', collect)

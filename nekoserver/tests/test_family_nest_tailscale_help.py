@@ -123,7 +123,7 @@ class LastBackupTests(unittest.TestCase):
         [card] = page(
             ('nestSlot', {'host': {}, 'slot': {'id': 's1', 'name': 'Amy', 'usage': {'mounted': False}, 'created': 1}})
         )
-        self.assertIn('Not mounted', card)
+        self.assertIn('Its drive is not connected', card)
         self.assertNotIn('In use', card)
         self.assertIn('no backup from Amy can arrive', card)
 
@@ -264,7 +264,10 @@ class BringBackOneFileTests(unittest.TestCase):
 
     def test_a_file_comes_back_into_a_new_folder_of_its_own(self):
         [answer] = page(
-            ('nestBrowse', {'browse': self.LISTED, 'point': self.POINT, 'target': '/srv/r/', 'click': 'Bring back'})
+            (
+                'nestBrowse',
+                {'browse': self.LISTED, 'point': self.POINT, 'target': '/srv/r/', 'click': 'Bring back a copy'},
+            )
         )
         self.assertIn('trip/', answer['words'])
         self.assertIn('a b.jpg · 2.0\xa0KB', answer['words'])  # sizes never wrap

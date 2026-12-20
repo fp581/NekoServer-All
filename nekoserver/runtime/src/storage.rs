@@ -43,7 +43,7 @@ pub(crate) static JOURNAL: std::sync::LazyLock<PathBuf> =
 const ON_ITS_WAY: Duration = Duration::from_secs(60);
 const NOT_STARTED: &str = "The change could not be started, so nothing was changed. Try again; if it keeps failing, restart the server.";
 const STOPPED: &str = "The change stopped before it had finished, and nothing more is changed. Press Look again to see your drives as they are now.";
-const UNFINISHED: &str = "A change to your drives did not finish (the server stopped during it, or a drive it needs is away). Restart the server, or use Try again or Give it up on this page: the change is finished, or put back as it was, before anything else.";
+const UNFINISHED: &str = "A change to your drives did not finish (the server stopped during it, or a drive it needs is away). Restart the server, or use Try again on this page (or Finish without that drive, for a drive you have lost for good): the change is finished, or put back as it was, before anything else.";
 const NOTHING_WAITS: &str = "No change is waiting to be finished.";
 const ASK_DISK: &str = "Choose the drive again from the list (press Look again).";
 
@@ -362,7 +362,7 @@ impl Storage {
         if self.running() || self.waiting() {
             return refuse("E47", fact("busy"));
         }
-        // "Try again" and "Give it up" are for the unfinished change only; every other job
+        // "Try again" and "Finish without that drive" are for the unfinished change only; every other job
         // waits for it, so the unfinished change never locks the page for good.
         let way_on = matches!(asked["job"].as_str(), Some("retry" | "give_up"));
         if self.unfinished() != way_on {
@@ -604,7 +604,7 @@ mod tests {
         assert!(needs_pin("app_drive_use", &erase()));
         assert!(needs_pin("app_data_delete_old", &json!({})));
         assert!(needs_pin("app_mirror_add", &json!({})));
-        // Try again and Give it up: the PIN again, nothing else asked.
+        // Try again and Finish without that drive: the PIN again, nothing else asked.
         for op in ["app_data_retry", "app_data_give_up"] {
             assert!(needs_pin(op, &json!({})), "{op}");
             let asked = checked(op, &json!({"kind": "photos", "to": "d3", "pin": "1"})).unwrap();
@@ -775,11 +775,11 @@ mod tests {
         assert_eq!(cut["error"], "E47");
         let said = cut["message"].as_str().unwrap();
         assert!(
-            said.contains("Try again") && said.contains("Give it up"),
+            said.contains("Try again") && said.contains("Finish without that drive"),
             "{said}"
         );
         assert!(s.job()["unfinished"] == true);
-        // "Try again" and "Give it up" are the way on past it, never a lock for good.
+        // "Try again" and "Finish without that drive" are the way on past it, never a lock for good.
         assert_eq!(
             checked("app_data_retry", &json!({"x": 1})).unwrap(),
             json!({"job": "retry"})

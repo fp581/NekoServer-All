@@ -3655,7 +3655,7 @@ fn nest_alerts(out: &mut Alerts, s: &Value) {
                 format!("nest:late:{}", text(&slot["id"])),
                 "warning",
                 format!("The slot of {name} is not mounted"),
-                "Their backups cannot reach it. Restart the server; if the Family Nest page still says Not mounted, the slot's filesystem may need a check.",
+                "Their backups cannot reach it. Restart the server; if the Family Nest page still says Its drive is not connected, the slot's filesystem may need a check.",
             );
             continue;
         }
@@ -4404,7 +4404,7 @@ fn change_alerts(out: &mut Alerts, s: &Value) {
     let r = &job["result"];
     if job["unfinished"] == true {
         out.add(STORAGE_CHANGE.into(), "warning", "A change on the Drives page is not finished".into(),
-            "It was cut off part-way. Open the Drives page and choose Try again or Give it up. Until then app updates, upgrades and adds wait for it.");
+            "It was cut off part-way. Open the Drives page and choose Try again (or Finish without that drive, for a drive you have lost for good). Until then app updates, upgrades and adds wait for it.");
     } else if matches!(text(&r["state"]), "failed" | "problem" | "undone")
         && recent(&r["finished_at"])
     {

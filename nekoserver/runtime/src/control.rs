@@ -3306,7 +3306,10 @@ mod tests {
         for op in NEST_JOBS {
             let refused = nest_waits(op, &journals).expect(op);
             assert_eq!(refused["error"], "E47", "{op}");
-            assert!(refused["message"].as_str().unwrap().contains("Give it up"));
+            assert!(refused["message"]
+                .as_str()
+                .unwrap()
+                .contains("Finish without that drive"));
         }
         assert!(
             nest_waits("nest_state", &journals).is_none(),
@@ -3437,7 +3440,7 @@ mod tests {
         assert_eq!(answer(&s, &delete)["error"], "E44");
         delete["pin"] = json!("2468");
         assert_eq!(answer(&s, &delete)["error"], "E47");
-        // Try again and Give it up: the PIN again too.
+        // Try again and Finish without that drive: the PIN again too.
         for op in ["app_data_retry", "app_data_give_up"] {
             let mut finish = json!({"op": op, "token": token});
             assert_eq!(answer(&s, &finish)["error"], "E44", "{op}");

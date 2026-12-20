@@ -70,7 +70,7 @@ dashboard's **Family Nest** page, which asks for the dashboard PIN.
    A slot can't be made until the nest is signed in: every invite names this machine.
 2. Under **Family backups kept here**, find the card **Keep a family member's backups here**.
 3. Fill in **Who it is for** (the family member's household name), **Size (GB)**, and optionally
-   **Their Tailscale login (email)**, then **Make the slot**. The room is set aside on the
+   **Their Tailscale login (email)**, then **Make room for their backups**. The room is set aside on the
    media drive at once. **Your household's name, as they will see it** goes into the
    invite and is filled in again for the next slot; an invite already given keeps the
    name it had.
@@ -121,7 +121,7 @@ Machines** link to check.
 ### 3. The family member pairs
 
 1. On the family member's dashboard, **Family Nest**, under **Back up this home to a family nest**,
-   paste the invite into **Invite or Recovery Kit** and press **Pair with this nest**.
+   paste the invite into **Invite or Recovery Kit** and press **Connect to this nest**.
 2. Press **Test the connection**. It tells these apart:
    - **Connected**, and whether **directly** or **through a Tailscale relay** (a relay
      works, only slower).
@@ -139,7 +139,7 @@ Machines** link to check.
      was mistyped, or the slot was removed.
    - **The nest does not have this home's slot right now**: the slot was removed, or the
      drive it is kept on is not connected at the nest. Ask the nest's owner whether their
-     Family Nest page says **Not mounted** for your slot: then the drive needs connecting
+     Family Nest page says **Its drive is not connected** for your slot: then the drive needs connecting
      (or the server a restart), and your backups are still there. The slot must **not**
      be removed and made again: that deletes the backups in it.
 3. Under **What is backed up, and when**, put one folder per line, choose **Every day at**
@@ -151,7 +151,7 @@ Machines** link to check.
 
 A second family member can keep a copy too, in another house: if one nest is switched
 off or lost, the other still has your backups. Under **Back up to one more nest** (once
-the first is paired), paste their invite and press **Pair with this nest too**. Up to 4
+the first is paired), paste their invite and press **Connect to this nest too**. Up to 4
 nests in all.
 
 Each nest has its own cards under **Also backing up to <their name>**: its folders and
@@ -332,7 +332,7 @@ Some failures are not tried again, because waiting changes nothing. They are sho
 | --- | --- |
 | **The nest is full: this backup did not fit in the slot … Your earlier backups are safe.** | Ask the nest's owner for a bigger slot (see [Making a slot bigger, or removing it](#making-a-slot-bigger-or-removing-it)), or back up fewer folders. Nothing already on the nest is touched. When it says what the apps need was saved on its own, a new server can still bring the apps back. |
 | **The nest refused this home's login or key.** | The slot was removed or the invite changed. Ask the nest's owner for a new invite. |
-| **The nest does not have this home's slot right now** | The slot was removed, or its drive is not connected at the nest. Ask the nest's owner whether their page says **Not mounted** for your slot before anything else: a slot made again is empty. |
+| **The nest does not have this home's slot right now** | The slot was removed, or its drive is not connected at the nest. Ask the nest's owner whether their page says **Its drive is not connected** for your slot before anything else: a slot made again is empty. |
 
 The nest measures its slot's whole disk, and says **Nearly full** at 95%. Your server can
 measure only what its restore points use, a little less than the nest's disk shows, so it
@@ -348,14 +348,14 @@ On the nest, under the slot, open **Change size or remove**:
   needs that room plus 2 GB free). A slot is never made smaller. Then tell the family
   member the new size: on their dashboard, under **What is backed up, and when**, they
   enter it as **Size of your slot at the nest**, so their page measures against it.
-- **Remove the slot**: type the slot's name and press **Remove the slot**. Its login
+- **Remove the slot**: type the slot's name and press **Delete <name>'s backups and the space kept for them** (the button shows the slot's own name). Its login
   stops working at once, and the slot with every backup in it is deleted for good. It is
   refused while the daily tidy-up is at work, and while a backup is at work in the slot
   (its login is removed then too, so the backup stops); try again a few minutes later.
   The slot is that family's **off-site copy**, the one that survives a fire or theft at
   their home. **Tell them before you remove it**: NekoServer tells them only when their
   next backup fails, and until they pair with another nest they have no copy away from home.
-  Removing a slot is never the way to fix a slot that is **Not mounted** (its drive away),
+  Removing a slot is never the way to fix a slot whose badge says **Its drive is not connected**,
   nor the way to a new invite while the family has lost theirs: it deletes their backups,
   which may be the only copy they have left. A new invite for an existing slot is planned
   for a later release; until then, see "No Recovery Kit" in RECOVERY.md.
@@ -387,8 +387,8 @@ The nest, not the family member's server, removes old restore points: the family
   after that look is never removed by it. Once the keep numbers are changed, or the look is
   more than 6 hours old, the page says it is out of date instead of listing it (the tidy-up
   then looks again for itself).
-- The tidy-up runs once a day at the **Tidy-up time** (13:00 by default: family backups
-  run at night), never while a backup is coming in. **Tidy up now** runs it at once.
+- The tidy-up runs once a day at the time set under **When old backups are removed** (13:00 by default: family backups
+  run at night), never while a backup is coming in. **Remove old backups now** runs it at once, in every slot.
 - Before freeing the room, it checks the slot has room to do it. If not, it removes the
   restore points and leaves the freeing of room to a later tidy-up, so the slot never
   ends up half done.
@@ -440,7 +440,7 @@ drive: its files would go onto the system disk, under the drive's empty folder.
 
 **Bring back one file.** Under **Bring back one file** on the same card, press **Look
 inside**: the restore point opens at the folder that was backed up. Click a folder to
-go into it (**Up** goes back), and press **Bring back** next to a file. Each file comes
+go into it (**Up** goes back), and press **Bring back a copy** next to a file. Each file comes
 back into a new folder of its own, next to the restore's folder (the file's name added),
 under its full path, so nothing is overwritten. Folders are listed one at a time, so even
 a very big backup opens quickly; a folder with more than 2,000 entries shows the first

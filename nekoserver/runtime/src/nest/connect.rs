@@ -159,7 +159,7 @@ pub fn not_found(who: &str) -> String {
     } else {
         who
     };
-    format!("The nest does not have this home's slot right now: it was removed, or the drive it is kept on is not connected at {who}'s server. Ask {who} whether their Family Nest page says Not mounted for your slot: then their drive needs connecting, or the server a restart, and your backups are still there. Do not ask {who} to remove the slot and make it again: that deletes the backups kept in it.")
+    format!("The nest does not have this home's slot right now: it was removed, or the drive it is kept on is not connected at {who}'s server. Ask {who} whether their Family Nest page says Its drive is not connected for your slot: then their drive needs connecting, or the server a restart, and your backups are still there. Do not ask {who} to remove the slot and make it again: that deletes the backups kept in it.")
 }
 
 /// The page's words for what the steps found. `who` is who keeps the nest.
@@ -282,7 +282,7 @@ mod tests {
         let said = verdict("Gran", Peer::Online, None, true, Some(404), None);
         let message = said["message"].as_str().unwrap();
         assert!(message.contains("not connected"), "{message}");
-        assert!(message.contains("Not mounted"), "{message}");
+        assert!(message.contains("Its drive is not connected"), "{message}");
         assert!(
             message.contains("Do not ask Gran to remove the slot"),
             "{message}"

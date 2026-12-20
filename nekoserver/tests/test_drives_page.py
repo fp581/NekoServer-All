@@ -276,7 +276,7 @@ class DrivesPageTests(unittest.TestCase):
         self.assertIn('Music is not in the weekly USB copy', said[3][2])
 
     def test_a_stuck_job_names_its_drives_and_which_is_away(self):
-        # "Try again" once every drive it needs is there; "Give it up" when one is away (or the
+        # "Try again" once every drive it needs is there; "Finish without that drive" when one is away (or the
         # job names none).
         needs = [
             {'place': 'media', 'words': 'Media and backups drive', 'away': None},
@@ -297,13 +297,13 @@ class DrivesPageTests(unittest.TestCase):
             },
         )
         self.assertEqual(said[1], {'lines': [], 'away': [], 'named': False})
-        # Give it up for a job that names no drive is not about a lost drive.
+        # "Let this change go" for a job that names no drive is not about a lost drive.
         lost, let_go, again = page(
             ('stuckWords', ['data-give-up', True]),
             ('stuckWords', ['data-give-up', False]),
             ('stuckWords', ['data-retry', False]),
         )
-        self.assertIn('Only for a drive that is lost for good.', lost)
+        self.assertTrue(lost.startswith('Only for a drive you have lost for good.'), lost)
         self.assertEqual(let_go, 'The change is let go: what is done stays, and the result says what is left.')
         self.assertTrue(again.startswith('The change is finished now'), again)
         source = (ROOT / 'dashboard/app.js').read_text()
@@ -394,6 +394,7 @@ class DrivesPageTests(unittest.TestCase):
 
 
 OLD = '0123456789abcdef'
+MOVE_BACK = 'Move photos back to Extra drive d3'
 NOW = 1_800_000_000
 
 
@@ -452,7 +453,7 @@ class DrivesNewWordsTests(unittest.TestCase):
             'them back from. Delete the old copy if you no longer need it.'
         )
         said = drives({'data_kinds': [kind_row(an_old_copy(back_why_not=why))]})
-        self.assertNotIn('Move back', [label for label, _ in said['buttons']])
+        self.assertNotIn(MOVE_BACK, [label for label, _ in said['buttons']])
         self.assertIn(why, said['page'])
         self.assertIn(['Delete the old copy', False], said['buttons'])
 
@@ -461,7 +462,7 @@ class DrivesNewWordsTests(unittest.TestCase):
         copy = an_old_copy(drive_away=True, back_why_not=why, delete_why_not=why)
         said = drives({'data_kinds': [kind_row(copy)]})
         self.assertEqual(said['page'].count(why), 1)
-        self.assertNotIn('Move back', [label for label, _ in said['buttons']])
+        self.assertNotIn(MOVE_BACK, [label for label, _ in said['buttons']])
         self.assertIn(['Delete the old copy', True], said['buttons'])
         self.assertIn('not connected', said['page'].split('Old copy on')[1].split('\n')[0])
 
@@ -543,7 +544,7 @@ class DrivesNewWordsTests(unittest.TestCase):
                 copy = an_old_copy(newer_words=newer)
                 row = drives({'data_kinds': [kind_row(copy)]})
                 self.assertIn(newer, row['page'])
-                back = drives({'data_kinds': [kind_row(copy)]}, steps=[('press', 'Move back')])
+                back = drives({'data_kinds': [kind_row(copy)]}, steps=[('press', MOVE_BACK)])
                 self.assertIn(newer, back['window'])
                 gone = drives({'data_kinds': [kind_row(copy)]}, steps=[('press', 'Delete the old copy')])
                 self.assertIn(newer, gone['window'])
@@ -552,9 +553,9 @@ class DrivesNewWordsTests(unittest.TestCase):
         import storage_jobs
 
         copy = an_old_copy(merge_words=storage_jobs.MERGE_WORDS)
-        said = drives({'data_kinds': [kind_row(copy)]}, steps=[('press', 'Move back')])
+        said = drives({'data_kinds': [kind_row(copy)]}, steps=[('press', MOVE_BACK)])
         self.assertIn(storage_jobs.MERGE_WORDS, said['window'])
-        plain = drives({'data_kinds': [kind_row(an_old_copy(merge_words=None))]}, steps=[('press', 'Move back')])
+        plain = drives({'data_kinds': [kind_row(an_old_copy(merge_words=None))]}, steps=[('press', MOVE_BACK)])
         self.assertNotIn('deletes nothing', plain['window'])
 
     def test_a_long_result_naming_kept_files_is_shortened_with_show_more_not_cut(self):
@@ -569,6 +570,39 @@ class DrivesNewWordsTests(unittest.TestCase):
         [short] = page(('shortText', long))
         self.assertLess(len(short), len(long))
         self.assertTrue(long.startswith(short.rstrip('…')))
+
+    def test_move_back_names_the_kind_and_the_drive_in_its_button_and_window(self):
+        said = drives({'data_kinds': [kind_row(an_old_copy())]}, steps=[('press', MOVE_BACK)])
+        self.assertEqual(said['title'], 'Move your photos back to the Extra drive d3?')
+        self.assertIn([MOVE_BACK, False], said['windowButtons'])
+        done = drives({'data_kinds': [kind_row(an_old_copy())]}, steps=[('press', MOVE_BACK), ('press', MOVE_BACK)])
+        self.assertEqual(done['sent'], [['/api/control/data-move-back', {'kind': 'photos', 'copy': OLD}]])
+
+    def test_a_stuck_job_offers_finish_without_that_drive_only_for_a_lost_drive(self):
+        stuck = {
+            'working': False,
+            'unfinished': True,
+            'result': {'state': 'failed', 'message': 'Not finished.'},
+            'stuck': {'job': 'move', 'needs': [{'place': 'd3', 'words': 'Extra drive d3', 'away': 'missing'}]},
+        }
+        answer = {'ok': True, 'looked_at': NOW, 'look': {'disks': [], 'away': []}, 'storage_job': stuck}
+        flow = {'status': {'generated_at': NOW, 'disks': [], 'data_kinds': [], 'arrays': []}, 'answer': answer,
+                'steps': [['press', 'Finish without that drive']]}  # fmt: skip
+        [said] = page(('drivesFlow', flow))
+        self.assertIn('only for a drive you have lost for good', said['page'])
+        self.assertEqual(said['title'], 'Finish without that drive?')
+        self.assertIn(['Finish without that drive', True], said['windowButtons'])  # waits for the PIN
+        self.assertTrue(said['window'].startswith('Only for a drive you have lost for good.'))
+
+    def test_the_page_and_the_job_send_a_mirror_s_disk_to_the_same_button(self):
+        import storage_jobs
+
+        same = 'press Erase and use as the replacement beside this disk, under Add the replacement drive on the mirror'
+        page_source = (ROOT / 'dashboard/app.js').read_text()
+        job_source = ' '.join(Path(storage_jobs.__file__).read_text().replace("'\n            '", '').split())
+        self.assertIn(same, page_source)
+        self.assertIn(same, job_source)
+        self.assertIn("'Erase and use as the replacement'", page_source)
 
     def test_a_result_that_cannot_be_read_is_said_as_a_warning_with_its_words(self):
         said = 'How the last change to your drives ended could not be read: /run/x/result.json is damaged or too big.'

@@ -200,7 +200,7 @@ class AfterALostDriveTests(unittest.TestCase):
 
     def test_a_failed_mirror_drive_is_replaced_from_the_drives_page_first(self):
         page = (ROOT / 'dashboard/app.js').read_text()
-        for button in ('Add the replacement drive', 'Use this one'):
+        for button in ('Add the replacement drive', 'Erase and use as the replacement'):
             self.assertIn(f"'{button}'", page)
         # The card is on the Drives page (renderDrives), not in Server health's drives.
         drives_page = page.split('function renderDrives()')[1].split('\nfunction ')[0]

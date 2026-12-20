@@ -368,7 +368,7 @@ class StandInControl(socketserver.StreamRequestHandler):
 
     STARTED = {
         'cards_check': 'Checking card 2. Leave it in until the check has finished.',
-        'cards_take_back': 'Taking the cards back.',
+        'cards_take_back': 'Using these cards again: reading them…',
     }
     PLUGGED = [
         {'mount': '/run/media/amy/CARD', 'label': 'CARD', 'size': 64e9, 'fstype': 'exfat', 'usable': True},
@@ -592,7 +592,7 @@ class CardTasksInBrowserTests(unittest.TestCase):
                 self.assertEqual(seen['dialog'][:2], ['BACKUP CARDS', 'Use these cards again?'])
                 self.assertIn('cards 1 and 2', seen['dialog'][2])
                 self.assertIn('Only do this with your own cards', seen['dialog'][3])
-                self.assertEqual(seen['toast'], 'Taking the cards back.')
+                self.assertEqual(seen['toast'], 'Using these cards again: reading them…')
                 self.assertEqual(
                     seen['lines'][0],
                     ['Reading the cards so this server can use them again: 10 of 52 files…', False, True],

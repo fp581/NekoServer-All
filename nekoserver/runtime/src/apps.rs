@@ -163,7 +163,7 @@ pub fn unfinished_job(journals: &[&Path]) -> Option<String> {
         ("An Immich snapshot", ON_ITS_OWN),
         ("A NekoServer upgrade", "the Updates page, NekoServer tab, shows how far it is and what to do if it could not finish"),
         ("A move to a new drive", "if it was cut off, finish it with  sudo python3 migrate.py resume"),
-        ("A change on the Drives page", "the Drives page shows how far it is; if it stopped part-way, press Try again or Give it up there"),
+        ("A change on the Drives page", "the Drives page shows how far it is; if it stopped part-way, press Try again there, or Finish without that drive for a drive lost for good"),
     ];
     // A shorter list holds the last of these journals, so each keeps its own words.
     let (path, (job, how)) = journals
@@ -964,7 +964,7 @@ mod tests {
         // drive move or an upgrade whose way back failed.
         fs::write(&files[6], "{}").unwrap();
         assert!(said().starts_with("A change on the Drives page"));
-        assert!(said().contains("Try again or Give it up"));
+        assert!(said().contains("Try again there, or Finish without that drive"));
         fs::write(&files[5], "{}").unwrap();
         assert!(said().contains("sudo python3 migrate.py resume"));
         fs::write(&files[4], "{}").unwrap();

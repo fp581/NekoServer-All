@@ -146,9 +146,7 @@ def nothing_at_work(lock=SETUP_LOCK, journal=JOURNAL, maintenance=None, recovery
     if Path(MIGRATE_JOURNAL).exists():
         return 'A move to another drive is not finished yet (sudo python3 migrate.py resume)'
     if (storage_jobs.STATE / storage_jobs.JOURNAL).exists():
-        return (
-            'A change on the Drives page is not finished yet (Try again or Give it up there, or restart the computer)'
-        )
+        return 'A change on the Drives page is not finished yet (Try again there, or Finish without that drive for a drive lost for good, or restart the computer)'
     return held_lock_reason(
         [
             (lock, 'Setup (sudo bash install.sh) is running'),

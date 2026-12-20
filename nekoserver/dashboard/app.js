@@ -3402,7 +3402,7 @@ function nestMoreCard() {
       'A second family member keeps a copy too, in another house: if one nest is switched off or lost, the other still has your backups. Each nest has its own folders, time and Recovery Kit.'
     ),
     field('Invite', box),
-    button('Pair with this nest too', () => void nestAsk('nest-pair', { invite: box.value, nest: 'new' }), 'button')
+    button('Connect to this nest too', () => void nestAsk('nest-pair', { invite: box.value, nest: 'new' }), 'button')
   );
   return card;
 }
@@ -3534,7 +3534,7 @@ function nestPairCard(c = {}) {
   if (c.paired) {
     const who = text(object(c.nest).from, 'the nest');
     card.append(
-      el('h3', '', 'Pair with a new invite'),
+      el('h3', '', 'Use a new invite from ' + who),
       el(
         'p',
         '',
@@ -3559,7 +3559,7 @@ function nestPairCard(c = {}) {
   box.placeholder = 'NEST1-…';
   box.setAttribute('aria-label', 'Invite or Recovery Kit');
   const pair = button(
-    c.paired ? 'Pair with the new invite' : 'Pair with this nest',
+    c.paired ? 'Use the new invite' : 'Connect to this nest',
     () => void askFor(c, 'nest-pair', { invite: box.value }),
     'button'
   );
@@ -4175,7 +4175,7 @@ function nestBrowseEntry(c, chosen, seen, target, entry, into) {
   row.append(
     el('span', '', text(entry.name) + (numeric(entry.size) ? ' · ' + bytes(entry.size) : '')),
     button(
-      'Bring back',
+      'Bring back a copy',
       () => {
         const asked = bringBackRequest(text(chosen()?.id), seen, target.value, entry);
         if (asked) {
@@ -4384,7 +4384,7 @@ function nestKitCard(c) {
 /* ---- the slots this server keeps ---- */
 function nestNewSlotCard(h) {
   const card = el('article', 'card');
-  card.append(cardHeading('Keep a family member’s backups here', badge('neutral', 'New slot')));
+  card.append(el('h3', '', 'Keep a family member’s backups here'));
   const result = object(h.slot_result);
   if (result.state === 'running') {
     card.append(el('p', '', 'Making or changing a slot…'));
@@ -4412,7 +4412,7 @@ function nestNewSlotCard(h) {
     field('Their Tailscale login (email)', login, 'Used for the Tailscale access rule below. Optional.'),
     field('Your household’s name, as they will see it', household),
     button(
-      'Make the slot',
+      'Make room for their backups',
       () =>
         void nestAsk('nest-slot-create', {
           name: name.value,
@@ -4572,7 +4572,7 @@ function nestSlotCard(h, slot) {
       text(slot.name, slot.id),
       badge(
         away || usage.nearly_full ? 'warning' : 'pass',
-        away ? 'Not mounted' : usage.nearly_full ? 'Nearly full' : 'In use'
+        away ? 'Its drive is not connected' : usage.nearly_full ? 'Nearly full' : 'In use'
       )
     )
   );
@@ -4581,7 +4581,7 @@ function nestSlotCard(h, slot) {
       el(
         'p',
         'reason',
-        'This slot is not mounted, so no backup from ' +
+        'The drive this slot is kept on is not connected, so no backup from ' +
           text(slot.name, 'the family member') +
           ' can arrive. Restart the server, or check the media drive.'
       )
@@ -4607,7 +4607,7 @@ function nestSlotCard(h, slot) {
               who +
               ', or remove this slot and make it again: its backups are lost. Either way, send ' +
               who +
-              " the new slot's invite to paste under Pair with a new invite; until then their backups fail.")
+              " the new slot's invite to paste under Use a new invite; until then their backups fail.")
       )
     );
   }
@@ -4884,12 +4884,12 @@ function nestSlotChange(slot, room) {
       'button small secondary'
     ),
     field(
-      'Type “' + text(slot.name) + '” to remove the slot',
+      'Type “' + text(slot.name) + '” to delete their backups',
       confirm,
       'Removes every backup in it for good, and their login stops working.'
     ),
     button(
-      'Remove the slot',
+      'Delete ' + text(slot.name, slot.id) + '’s backups and the space kept for them',
       () => void nestAsk('nest-slot-change', { slot: slot.id, change: 'remove', confirm: confirm.value.trim() }),
       'button small danger'
     )
@@ -4898,7 +4898,7 @@ function nestSlotChange(slot, room) {
 }
 function nestHostCard(h) {
   const card = el('article', 'card');
-  card.append(cardHeading('Tidy-up time', badge('neutral', 'Daily')));
+  card.append(cardHeading('When old backups are removed', badge('neutral', 'Daily')));
   const time = inputOf('time', text(h.maintenance_time, '13:00'));
   card.append(
     el(
@@ -4912,7 +4912,8 @@ function nestHostCard(h) {
       () => void nestAsk('nest-host-settings', { maintenance_time: time.value }),
       'button small secondary'
     ),
-    button('Tidy up now', () => void nestAsk('nest-maintain'), 'button small secondary')
+    button('Remove old backups now', () => void nestAsk('nest-maintain'), 'button small secondary'),
+    hint('Removes the backups the keep numbers no longer keep, in every slot.')
   );
   if (text(h.address_changed)) {
     card.append(
@@ -10755,7 +10756,7 @@ function eraseDialog(row, title, action, send, said = [], tick = null) {
   );
 }
 /* A dialog that needs words typed and the PIN again before its button works. */
-/* With `wanted` null only the PIN is asked (Try again, Give it up); with `tick` (its words)
+/* With `wanted` null only the PIN is asked (Try again, Finish without that drive); with `tick` (its words)
  * the button also waits for that tick. */
 function typedDialog(
   eyebrow,
@@ -10865,7 +10866,7 @@ function useDisk(row) {
       ),
     forMirror
       ? [
-          'A mirror on this server has lost a drive, and this disk could replace it. To rebuild the mirror, press Use this one beside this disk on the mirror’s card instead.'
+          'A mirror on this server has lost a drive, and this disk could replace it. To rebuild the mirror, press Erase and use as the replacement beside this disk, under Add the replacement drive on the mirror’s card.'
         ]
       : [],
     forMirror ? 'I want this disk as an Extra drive, not for the mirror.' : null
@@ -11116,12 +11117,16 @@ function moveBack(k, copy) {
   const said = [moveBackWords(k, copy), text(copy.newer_words), text(copy.merge_words)].filter(Boolean);
   // Back onto the drive of its own backup: the same warning and tick as a move there.
   if (besideTick(copy)) {
-    besideTickDialog('DRIVES', question, [...said, text(copy.beside_words)], 'Move back', () =>
+    besideTickDialog('DRIVES', question, [...said, text(copy.beside_words)], moveBackLabel(k, copy), () =>
       go({ beside_ok: true })
     );
     return;
   }
-  confirmDialog('DRIVES', question, said, 'Move back', () => go({}));
+  confirmDialog('DRIVES', question, said, moveBackLabel(k, copy), () => go({}));
+}
+/* "Move photos back to Extra drive d3": the button says what moves, and where to. */
+function moveBackLabel(k, copy) {
+  return 'Move ' + text(k.words, 'them').toLowerCase() + ' back to ' + text(copy.place_words, 'the old drive');
 }
 function deleteOld(k, copy) {
   typedDialog(
@@ -11201,7 +11206,7 @@ function oldCopyRow(k, busy, signed) {
   if (signed) {
     const actions = el('div', 'update-actions');
     if (!backWhyNot) {
-      const back = button('Move back', () => moveBack(k, copy));
+      const back = button(moveBackLabel(k, copy), () => moveBack(k, copy));
       back.disabled = busy;
       actions.append(back);
     }
@@ -11350,7 +11355,7 @@ function mirrorCard(a, look, busy) {
     line.append(info);
     if (o.ok) {
       const go = button(
-        'Use this one',
+        'Erase and use as the replacement',
         () =>
           eraseDialog(
             row,
@@ -11376,7 +11381,7 @@ function mirrorCard(a, look, busy) {
   }
   return card;
 }
-/* A change that could not be finished: "Try again" and "Give it up". */
+/* A change that could not be finished: "Try again" and "Finish without that drive". */
 function stuckActions(job) {
   const j = object(job);
   return j.unfinished === true && j.working !== true;
@@ -11409,7 +11414,7 @@ function drivesOutcomeBox(job) {
   return [box];
 }
 /* A job a journal waits with: the drives it needs, "Try again" once they are all
- * there, and "Give it up" when one is away (storage.rs `stuck`). */
+ * there, and "Finish without that drive" when one is away (storage.rs `stuck`). */
 const AWAY_SAID = { missing: 'not connected', other: 'another disk is in its place' };
 function stuckNeeds(stuck) {
   const needs = list(object(stuck).needs);
@@ -11434,7 +11439,8 @@ function stuckBox(job) {
   again.disabled = needs.away.length > 0;
   actions.append(again);
   if (needs.away.length || !needs.named) {
-    actions.append(button('Give it up', () => finishStuck('data-give-up', needs.named), 'button small danger'));
+    const label = needs.named ? FINISH['data-give-up'][2] : LET_GO_LABEL;
+    actions.append(button(label, () => finishStuck('data-give-up', needs.named), 'button small danger'));
   }
   nodes.push(actions);
   if (needs.away.length) {
@@ -11442,7 +11448,7 @@ function stuckBox(job) {
       hint(
         'Plug ' +
           needs.away.join(' and ') +
-          ' back in (the same drive), then press Try again. Lost for good? Give it up: what is done stays, and the rest is said.'
+          ' back in (the same drive), then press Try again. Finish without that drive: only for a drive you have lost for good. What is done stays, and the rest is said.'
       )
     );
   }
@@ -11457,21 +11463,25 @@ const FINISH = {
     'Trying again…'
   ],
   'data-give-up': [
-    'Give it up?',
-    'The change is finished without the drive that is away. Before its last step it is undone; after it, the settings stay as the change left them, and what needs that drive is done when it is back. Only for a drive that is lost for good.',
-    'Give it up',
+    'Finish without that drive?',
+    'Only for a drive you have lost for good. The change is finished without the drive that is away. Before its last step it is undone; after it, the settings stay as the change left them, and what needs that drive is done when it is back.',
+    'Finish without that drive',
     'button danger',
-    'Giving it up…'
+    'Finishing without that drive…'
   ]
 };
-/* Give it up for a job that names no drive (a mirror added, a drive used or let go): nothing
- * is away, so the words are not about a lost drive. */
+/* The same request for a job that names no drive (a mirror added, a drive used or let go):
+ * nothing is away, so neither the button nor the words are about a lost drive. */
 const LET_GO = 'The change is let go: what is done stays, and the result says what is left.';
+const LET_GO_LABEL = 'Let this change go';
 function stuckWords(op, named) {
   return op === 'data-give-up' && !named ? LET_GO : FINISH[op][1];
 }
 function finishStuck(op, named = true) {
-  const [title, , action, look, starting] = FINISH[op],
+  const unnamed = op === 'data-give-up' && !named;
+  const [title, , action, look, starting] = unnamed
+      ? ['Let this change go?', '', LET_GO_LABEL, 'button danger', 'Letting the change go…']
+      : FINISH[op],
     words = stuckWords(op, named);
   typedDialog('DRIVES', title, [el('p', '', words)], null, action, (_, pin) => drivesSent(op, { pin }, starting), look);
 }

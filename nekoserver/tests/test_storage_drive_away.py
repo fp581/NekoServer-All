@@ -423,7 +423,7 @@ class AtTheStartTests(Jobs):
             storage_jobs.resume(self.config, self.settings, self.root / 'state', self.root / 'run', out=print), 1
         )
         self.assertIsNotNone(saved_journal(self.root))
-        self.assertIn('Give it up', last_result(self.root)['advice'])
+        self.assertIn('Finish without that drive', last_result(self.root)['advice'])
         self.assertEqual(self.run_job('move', kind='music', to='ssd'), 1)
         self.assertIn('Try again', last_result(self.root)['advice'])
         self.started.clear()

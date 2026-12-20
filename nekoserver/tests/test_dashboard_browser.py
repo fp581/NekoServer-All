@@ -534,7 +534,7 @@ STUCK_JOB = {
         'message': 'The job is finished when its drives are back. Extra drive d3 is not connected '
         '(nothing is mounted at /mnt/nekoserver-drives/d3).',
         'advice': 'It is finished at the next start, or now with "Try again" (once its drives are back), or '
-        '"Give it up": what is done stays, and the rest is said.',
+        '"Finish without that drive" (only for a drive you have lost for good): what is done stays, and the rest is said.',
     },
     'stuck': {
         'job': 'move',
@@ -573,7 +573,7 @@ class DrivesButtonsInBrowserTests(DrivesInBrowserTests):
                 (answer,) = self.browse(('drivesButtons', {'width': width, 'look': look}))
                 self.assertEqual(answer['errors'], [])
                 for name in ('Use this drive', 'Erase and prepare', 'Use for films, shows or music',
-                             'Stop using this drive', 'Move back', 'Delete the old copy'):  # fmt: skip
+                             'Stop using this drive', 'Move music back to Media and backups drive', 'Delete the old copy'):  # fmt: skip
                     self.assertIn(name, answer['buttons'])
                 self.assertEqual(answer['use'], {'title': 'Use WDC WD5000?', 'typed': False, 'wide': False})
                 self.assertEqual(answer['erase'], {'title': 'Erase Windows disk?', 'typed': True, 'wide': False})
@@ -623,7 +623,7 @@ class DrivesStuckInBrowserTests(DrivesInBrowserTests):
                     self.assertEqual(
                         shown['needs'], ['Media and backups drive: connected', 'Extra drive d3: not connected']
                     )
-                    self.assertEqual(shown['buttons'], [['Try again', True], ['Give it up', False]])
+                    self.assertEqual(shown['buttons'], [['Try again', True], ['Finish without that drive', False]])
                     self.assertFalse(shown['wide'], shown['out'])
                     self.assertEqual(answer['dialog'], {'typed': False, 'focused': 'drive-pin', 'wide': False})
                     sent = [r for r in self.control.asked if r.get('op') == 'app_data_give_up']

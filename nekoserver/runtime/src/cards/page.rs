@@ -219,7 +219,7 @@ pub fn take_back(place: &Place, cfg: &Value, plugged: &[Drive], request: &Value)
     tasks::start(
         place,
         json!({"kind": tasks::TAKE_BACK, "set": request["set"], "numbers": request["numbers"]}),
-        "Taking the cards back: reading them…",
+        "Using these cards again: reading them…",
     )
 }
 

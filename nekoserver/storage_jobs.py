@@ -1532,7 +1532,8 @@ def use(job):
         # at the mirror's erase.
         raise Stop(
             'A mirror on this server has lost a drive, and this disk could replace it. To rebuild the mirror, press '
-            'Use this one beside this disk under Add the replacement drive on the mirror\'s card. To make it an Extra '
+            'Erase and use as the replacement beside this disk, under Add the replacement drive on the mirror\'s card. '
+            'To make it an Extra '
             'drive instead, tick that you want an Extra drive and press the button again. Nothing was changed.'
         )
     name = next_drive(job.config, record=job.record)
@@ -2955,7 +2956,7 @@ def left_words(job):
         old = Path(undo['staging']).with_name(OLD_NAME.format(kind=job.request['kind'], id=job.request.get('copy')))
         said += (
             f' What the old copy held may be among them: to move back to it, first put them back into {old} (each '
-            'in the folder of the same name there), then press Move back again.'
+            'in the folder of the same name there), then press the button that moves them back again.'
         )
     return said
 
@@ -3326,8 +3327,8 @@ ANOTHER_JOB = 'Another job is at work.'
 TRY_LATER = 'Try again later.'
 STUCK_WORDS = 'A job that was cut off is not finished yet.'
 STUCK_ADVICE = (
-    'It is finished at the next start, or now with "Try again" (once its drives are back), or "Give it up": '
-    'what is done stays, and the rest is said.'
+    'It is finished at the next start, or now with "Try again" (once its drives are back), or "Finish without that drive" (only for a '
+    'drive you have lost for good): what is done stays, and the rest is said.'
 )
 
 
