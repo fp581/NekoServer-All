@@ -6347,7 +6347,17 @@ fn install_due(
                     ));
                 } else {
                     undone_now += usize::from(rolled_back(phase));
-                    failed.push(not_installed(&app, &version, &failure, phase, chosen));
+                    let run = journal["run"].as_str().unwrap_or("");
+                    let aside = rolled_back(phase)
+                        .then(|| set_aside(data, &app, run))
+                        .flatten();
+                    failed.push(not_installed(
+                        &app,
+                        &version,
+                        &failure,
+                        (phase, chosen),
+                        aside.as_deref(),
+                    ));
                 }
             }
         }
@@ -6454,13 +6464,37 @@ fn why_installed(update_now: bool, found: &Value) -> &'static str {
         "it has settled"
     }
 }
-/// What the night's report says of an app's update that failed and stands no more.
+/// Where the way back of `app`'s update `run` set aside what the app saved after the
+/// update began (`<name>.neko-failed-<run>`, see put_back), and until when it stays: the
+/// update snapshot it belongs to goes (prune_updates), and it with it, once two later
+/// updates of the app are installed or another update of it is undone. Said, so you know
+/// it is there and for how long; None when nothing was set aside.
+fn set_aside(data: &Path, app: &str, run: &str) -> Option<String> {
+    let copies = failed_copies(data, run).ok()?;
+    let shown = copies
+        .iter()
+        .find(|c| c.parent().is_some_and(|p| p.ends_with("appdata")))
+        .or(copies.first())?;
+    let more = match copies.len() - 1 {
+        0 => String::new(),
+        n => format!(
+            " (and {} beside it)",
+            common::plural(n, "other folder", "other folders")
+        ),
+    };
+    Some(format!(
+        "what {app} saved after the update began is kept in {}{more} until two later updates of {app} are installed or another of its updates is undone",
+        shown.display()
+    ))
+}
+/// What the night's report says of an app's update that failed and stands no more
+/// (`aside`: what its way back set aside, see set_aside).
 fn not_installed(
     app: &str,
     version: &str,
     failure: &Error,
-    phase: Option<&str>,
-    chosen: bool,
+    (phase, chosen): (Option<&str>, bool),
+    aside: Option<&str>,
 ) -> String {
     // Before the install the run changed nothing, and the app is as it was
     // (perhaps not running: the reason says so).
@@ -6476,7 +6510,8 @@ fn not_installed(
     } else {
         "the update is tried again next week"
     };
-    format!("{app} {version}: {failure}; {after} and {next}")
+    let aside = aside.map_or(String::new(), |a| format!("; {a}"));
+    format!("{app} {version}: {failure}; {after} and {next}{aside}")
 }
 /// The update night's outcome from the updates `done` and those `failed`.
 fn night_outcome(done: &[String], failed: &[String]) -> Result<backup::Outcome> {
@@ -11033,13 +11068,39 @@ pub(crate) mod tests {
         let source = include_str!("maintenance.rs");
         assert!(source.contains("note_failed_report(&cfgpath, &data, \"updates\", \"rolled_back\""));
         // Its service ends well, so it is not left among systemd's failed ones.
-        assert!(source.contains("Err(_) if undone.get() => {"));
+        assert!(source.contains("Err(_) if told.undone.get() => {"));
+    }
+    /// An update undone: what the app saved after it began is set aside on the SSD, and
+    /// the night's result says where, and until when it is kept.
+    #[test]
+    fn an_undone_update_says_where_the_apps_newer_files_are_kept() {
+        let data = scratch("set-aside").join("ssd");
+        let run = "1765000000000000-77";
+        assert_eq!(set_aside(&data, "jellyfin", run), None);
+        fs::create_dir_all(data.join(format!("appdata/jellyfin.neko-failed-{run}"))).unwrap();
+        fs::create_dir_all(data.join(format!("compose/jellyfin.neko-failed-{run}"))).unwrap();
+        let aside = set_aside(&data, "jellyfin", run).unwrap();
+        let folder = data.join(format!("appdata/jellyfin.neko-failed-{run}"));
+        assert_eq!(aside, format!("what jellyfin saved after the update began is kept in {} (and 1 other folder beside it) until two later updates of jellyfin are installed or another of its updates is undone", folder.display()));
+        let said = not_installed(
+            "jellyfin",
+            "10.11",
+            &Error::new("jellyfin did not start"),
+            (Some("updating"), false),
+            Some(&aside),
+        );
+        assert!(said.contains("undone, jellyfin runs its previous version and the update is tried again next week; what jellyfin saved"), "{said}");
+        // The night says it of every update undone.
+        let source = include_str!("maintenance.rs");
+        let due = &source[source.find("fn install_due(").unwrap()..];
+        assert!(due.contains(".then(|| set_aside(data, &app, run))"));
+        let _ = fs::remove_dir_all(data.parent().unwrap());
     }
     #[test]
     fn a_chosen_version_refused_before_any_change_stays_chosen() {
         let said = |phase, chosen| {
             let failure = Error::new("not enough room");
-            not_installed("jellyfin", "10.11", &failure, phase, chosen)
+            not_installed("jellyfin", "10.11", &failure, (phase, chosen), None)
         };
         assert!(said(None, true)
             .ends_with("nothing was changed and the update is tried again next week"));
@@ -11052,7 +11113,7 @@ pub(crate) mod tests {
         let dropped = due
             .find("crate::updates::unchoose(data, &app, &sig)?;")
             .unwrap();
-        assert!(dropped < due.find("return Err(left_broken(").unwrap());
+        assert!(dropped < due.find("let broken = left_broken(").unwrap());
         assert!(due[..dropped].contains("if rolled_back(phase) {"));
         // Whether a choice is dropped is read from the chosen versions themselves, as
         // Update now's version never carries the night's "approved" mark.
