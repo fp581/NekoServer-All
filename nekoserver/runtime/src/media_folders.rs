@@ -70,10 +70,10 @@ const LOOK_LIMIT: Duration = Duration::from_secs(5);
 fn busy() -> &'static str {
     fact("busy")
 }
-const NOT_STARTED: &str = "The change could not be started, so nothing was changed. Try again; if it keeps failing, run setup again.";
-const STOPPED: &str = "The change stopped before it had finished (the server restarted, or the change failed). Press Look again to see your folders as they are now; nothing more is changed.";
+const NOT_STARTED: &str = "The change could not start, so nothing was changed. Try again. If it keeps failing, run setup again.";
+const STOPPED: &str = "The change stopped half way, because your server restarted or something went wrong. Nothing more will change. Press Look again to see your folders as they are now.";
 const ASK_PATH: &str =
-    "Type the folder as a full path, starting with / (for example /mnt/nas/films).";
+    "Type the full path of the folder. It starts with /, for example /mnt/nas/films.";
 /// A drive or share that did not answer a look in time (media_locations.py says the same).
 fn away() -> &'static str {
     fact("away")
@@ -260,7 +260,8 @@ pub fn checked(request: &Value) -> std::result::Result<Value, &'static str> {
             .filter(|v| listed(list).contains(v))
             .map(str::to_string)
     };
-    let change = one_of("change", "changes").ok_or("That is not a change this page makes.")?;
+    let change = one_of("change", "changes")
+        .ok_or("This page cannot make that change. Reload the page and try again.")?;
     if change == "look" {
         return Ok(json!({"change": change}));
     }
@@ -272,13 +273,14 @@ pub fn checked(request: &Value) -> std::result::Result<Value, &'static str> {
                 .as_str()
                 .filter(|p| plain_path(p))
                 .ok_or(ASK_PATH)?;
-            let how = one_of("how", "how").ok_or("Use the folder where it is, or copy it?")?;
+            let how = one_of("how", "how")
+                .ok_or("Choose whether to use the folder where it is or to copy it.")?;
             let downloads = request["downloads"]
                 .as_bool()
-                .ok_or("Should new downloads go there?")?;
+                .ok_or("Choose whether new downloads go there.")?;
             if how == "copy" && downloads {
                 return Err(
-                    "A folder that is copied is not connected, so new downloads cannot go there.",
+                    "New downloads cannot go to a folder that is copied, because the copy does not stay connected to it.",
                 );
             }
             asked["path"] = json!(path);
@@ -287,7 +289,7 @@ pub fn checked(request: &Value) -> std::result::Result<Value, &'static str> {
             // Setup's "Back this up too?" for music used where it is (only a NAS's is).
             let backup = &request["backup"];
             if !backup.is_null() && !backup.is_boolean() {
-                return Err("Should the music backup copy it too?");
+                return Err("Choose whether the music backup copies it too.");
             }
             if backup.is_boolean() && kind == "music" && how == "in_place" {
                 asked["backup"] = backup.clone();
@@ -298,7 +300,7 @@ pub fn checked(request: &Value) -> std::result::Result<Value, &'static str> {
             let slot = request["slot"]
                 .as_str()
                 .filter(|s| is_slot(&kind, s))
-                .ok_or("Which folder?")?;
+                .ok_or("Choose which folder this is for, then try again.")?;
             asked["slot"] = json!(slot);
         }
         // "A folder on this Extra drive": the drive by its name (that it
@@ -307,15 +309,15 @@ pub fn checked(request: &Value) -> std::result::Result<Value, &'static str> {
             let drive = request["drive"]
                 .as_str()
                 .filter(|d| drive_name(d))
-                .ok_or("Which Extra drive?")?;
+                .ok_or("Choose which Extra drive to use.")?;
             let downloads = request["downloads"]
                 .as_bool()
-                .ok_or("Should new downloads go there?")?;
+                .ok_or("Choose whether new downloads go there.")?;
             asked["drive"] = json!(drive);
             asked["downloads"] = json!(downloads);
             let backup = &request["backup"];
             if !backup.is_null() && !backup.is_boolean() {
-                return Err("Should the music backup copy it too?");
+                return Err("Choose whether the music backup copies it too.");
             }
             if backup.is_boolean() && kind == "music" {
                 asked["backup"] = backup.clone();
@@ -324,11 +326,11 @@ pub fn checked(request: &Value) -> std::result::Result<Value, &'static str> {
             // they go to now is full, not before; never both that and "from now on".
             let when_full = &request["when_full"];
             if !when_full.is_null() && !when_full.is_boolean() {
-                return Err("How should the drive be used?");
+                return Err("Choose how to use the drive.");
             }
             if when_full == &json!(true) {
                 if downloads {
-                    return Err("Choose one: new downloads go there now, or once the drive they go to is full.");
+                    return Err("Choose one. New downloads go there from now on, or only once the drive they go to now is full.");
                 }
                 asked["when_full"] = json!(true);
             }
@@ -337,7 +339,7 @@ pub fn checked(request: &Value) -> std::result::Result<Value, &'static str> {
             let target = request["target"]
                 .as_str()
                 .filter(|t| *t == "library" || is_slot(&kind, t))
-                .ok_or("Where should new downloads go?")?;
+                .ok_or("Choose where new downloads go.")?;
             asked["target"] = json!(target);
         }
     }
@@ -348,7 +350,7 @@ pub fn checked(request: &Value) -> std::result::Result<Value, &'static str> {
         let shown = request["path"]
             .as_str()
             .filter(|p| plain_path(p))
-            .ok_or("Which folder?")?;
+            .ok_or("Choose which folder this is for, then try again.")?;
         asked["path"] = json!(shown);
     }
     Ok(asked)
@@ -479,20 +481,20 @@ pub fn inside(path: &str, table: &str, cfg: &Value) -> Value {
         let roots = listed("browse_roots").join(", ");
         return refuse(
             "E42",
-            &format!("Pick a folder under {roots}, or type its full path in the box."),
+            &format!("Choose a folder under {roots}, or type its full path in the box."),
         );
     }
     let own = own_folders(cfg);
     if is_own(path, &own) {
         return refuse(
             "E42",
-            "That is one of NekoServer's own folders, which are used already. Choose a folder of yours.",
+            "That is one of NekoServer's own folders, and it is already in use. Choose one of your own folders.",
         );
     }
     if path.split('/').any(is_job_folder) {
         return refuse(
             "E42",
-            "That folder belongs to a move on the Drives page (a copy it keeps or deletes). Choose a folder of yours.",
+            "That folder belongs to a move on the Drives page. It holds a copy that the move keeps or deletes. Choose one of your own folders.",
         );
     }
     let points: Vec<String> = mounts(table).into_iter().map(|(p, _)| p).collect();
@@ -527,13 +529,13 @@ pub fn inside(path: &str, table: &str, cfg: &Value) -> Value {
 fn names_in(path: &Path, limit: usize) -> std::result::Result<(Vec<String>, bool), &'static str> {
     // No link anywhere on the way: a link would lead the look out of the places offered.
     if common::safe(path).is_err() {
-        return Err("That folder is reached through a link, so it is not offered. Pick the folder it leads to.");
+        return Err("That folder is a link to another folder, so it is not offered. Choose the folder it leads to.");
     }
-    let seen = fs::symlink_metadata(path).map_err(|_| "That folder is not there (any more).")?;
+    let seen = fs::symlink_metadata(path).map_err(|_| "That folder is not there any more.")?;
     if !seen.is_dir() {
         return Err("That is not a folder.");
     }
-    let mut listing = fs::read_dir(path).map_err(|_| "That folder cannot be opened.")?;
+    let mut listing = fs::read_dir(path).map_err(|_| "Your server cannot open that folder.")?;
     let mut names = Vec::new();
     // At most ten times the limit are read: a folder of a million files is not listed whole.
     for entry in listing.by_ref().take(limit * 10).flatten() {
@@ -762,10 +764,7 @@ mod tests {
         films["downloads"] = json!(true);
         assert!(checked(&films).unwrap_err().starts_with("Choose one"));
         films["when_full"] = json!("yes");
-        assert_eq!(
-            checked(&films).unwrap_err(),
-            "How should the drive be used?"
-        );
+        assert_eq!(checked(&films).unwrap_err(), "Choose how to use the drive.");
         films["when_full"] = json!(false);
         assert!(checked(&films).unwrap().get("when_full").is_none());
         // The switch the server makes itself when a drive is full is not one the page asks for.

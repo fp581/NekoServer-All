@@ -41,11 +41,11 @@ pub(crate) static JOURNAL: std::sync::LazyLock<PathBuf> =
     std::sync::LazyLock::new(|| Path::new(fact("state")).join(fact("journal")));
 /// A request younger than this whose service has not started yet is still on its way.
 const ON_ITS_WAY: Duration = Duration::from_secs(60);
-const NOT_STARTED: &str = "The change could not be started, so nothing was changed. Try again; if it keeps failing, restart the server.";
-const STOPPED: &str = "The change stopped before it had finished, and nothing more is changed. Press Look again to see your drives as they are now.";
-const UNFINISHED: &str = "A change to your drives did not finish (the server stopped during it, or a drive it needs is away). Restart the server, or use Try again on this page (or Finish without that drive, for a drive you have lost for good): the change is finished, or put back as it was, before anything else.";
-const NOTHING_WAITS: &str = "No change is waiting to be finished.";
-const ASK_DISK: &str = "Choose the drive again from the list (press Look again).";
+const NOT_STARTED: &str = "The change could not start, so nothing was changed. Try again. If it keeps failing, restart your server.";
+const STOPPED: &str = "The change stopped half way. Nothing more will change. Press Look again to see your drives as they are now.";
+const UNFINISHED: &str = "A change to your drives stopped half way. Your server stopped during it, or a drive it needs is not connected. Restart your server, or press Try again on this page. If you have lost that drive for good, press Finish without that drive. Your server finishes the change, or puts it back as it was, before it does anything else.";
+const NOTHING_WAITS: &str = "No change is waiting to finish.";
+const ASK_DISK: &str = "Press Look again, then choose the drive again from the list.";
 
 /// The page's ops (serve.rs names them) and the job each one starts.
 fn job_of(op: &str) -> Option<&'static str> {
@@ -106,7 +106,8 @@ fn hex16(value: &Value) -> Option<&str> {
 /// The request as storage_jobs.py takes it: only the fields the job needs, each one
 /// checked; Err(why) in the person's words. The PIN is never written.
 pub fn checked(op: &str, request: &Value) -> std::result::Result<Value, &'static str> {
-    let job = job_of(op).ok_or("That is not a change this page makes.")?;
+    let job =
+        job_of(op).ok_or("This page cannot make that change. Reload the page and try again.")?;
     let mut asked = json!({"job": job});
     let disk = |asked: &mut Value| -> std::result::Result<(), &'static str> {
         let id = by_id(&request["disk"]).ok_or(ASK_DISK)?;
@@ -120,14 +121,14 @@ pub fn checked(op: &str, request: &Value) -> std::result::Result<Value, &'static
     };
     let confirm = |asked: &mut Value| -> std::result::Result<(), &'static str> {
         asked["confirm"] =
-            json!(words(&request["confirm"], 100).ok_or("Type the words shown, to confirm.")?);
+            json!(words(&request["confirm"], 100).ok_or("To confirm, type the words shown.")?);
         Ok(())
     };
     let kind = |asked: &mut Value| -> std::result::Result<(), &'static str> {
         let kind = request["kind"]
             .as_str()
             .filter(|k| listed("kinds").contains(k))
-            .ok_or("Which of your data?")?;
+            .ok_or("Choose which of your files this is for, then try again.")?;
         asked["kind"] = json!(kind);
         Ok(())
     };
@@ -142,7 +143,9 @@ pub fn checked(op: &str, request: &Value) -> std::result::Result<Value, &'static
         }
     };
     let copy = |asked: &mut Value| -> std::result::Result<(), &'static str> {
-        asked["copy"] = json!(hex16(&request["copy"]).ok_or("Which old copy?")?);
+        asked["copy"] =
+            json!(hex16(&request["copy"])
+                .ok_or("Choose which old copy this is for, then try again.")?);
         Ok(())
     };
     match job {
@@ -152,7 +155,7 @@ pub fn checked(op: &str, request: &Value) -> std::result::Result<Value, &'static
             let how = request["how"]
                 .as_str()
                 .filter(|h| ["take_over", "erase"].contains(h))
-                .ok_or("Use the drive as it is, or erase it?")?;
+                .ok_or("Choose whether to use the drive as it is or to erase it.")?;
             asked["how"] = json!(how);
             if how == "erase" {
                 confirm(&mut asked)?;
@@ -163,13 +166,13 @@ pub fn checked(op: &str, request: &Value) -> std::result::Result<Value, &'static
             let drive = request["drive"]
                 .as_str()
                 .filter(|d| crate::drives::extra(d))
-                .ok_or("Which extra drive?")?;
+                .ok_or("Choose which extra drive this is for, then try again.")?;
             asked["drive"] = json!(drive);
             tick(&mut asked, "old_copy_ok");
         }
         "move" => {
             kind(&mut asked)?;
-            asked["to"] = json!(place(&request["to"]).ok_or("Move it to which drive?")?);
+            asked["to"] = json!(place(&request["to"]).ok_or("Choose the drive to move it to.")?);
             tick(&mut asked, "beside_ok");
         }
         "back" => {
@@ -193,7 +196,7 @@ pub fn checked(op: &str, request: &Value) -> std::result::Result<Value, &'static
                                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
                     })
                 })
-                .ok_or("Which mirror?")?;
+                .ok_or("Choose which mirror this is for, then try again.")?;
             asked["array"] = json!(array);
             disk(&mut asked)?;
             confirm(&mut asked)?;
@@ -275,7 +278,7 @@ impl Storage {
                 "state": "unreadable",
                 "path": path,
                 "message": format!(
-                    "How the last change to your drives ended could not be read: {} is damaged or too big. Press Look again to see where your files are now.",
+                    "Your server cannot tell how the last change to your drives ended, because its note is damaged or too big. Press Look again to see where your files are now. (The note is {}.)",
                     path.display()
                 ),
             }),
