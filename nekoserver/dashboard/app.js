@@ -9674,7 +9674,7 @@ const MEDIA = {
 const MEDIA_POLL = 2000; // how often the page looks while a change is at work
 const MEDIA_KIND = { movies: 'Films', tv: 'Shows', music: 'Music' };
 const MEDIA_ROLE = { in_place: 'Used where it is', new_files: 'For new downloads only' };
-const MEDIA_KEPT = 'The files in it are not touched: nothing is deleted, moved or changed.';
+const MEDIA_KEPT = 'Nothing in the folder is deleted, moved or changed.';
 function mediaKinds(answer = MEDIA.answer) {
   return list(object(object(answer).result).kinds).filter(k => Object.hasOwn(MEDIA_KIND, k.kind));
 }
@@ -9691,7 +9691,7 @@ function mediaOutcome(answer) {
       [r.state === 'done', ['pass', 'Done', text(r.message)]],
       // Saved, but a step after it did not finish: What to do next names it (nothing is undone).
       [r.state === 'partial', ['warning', 'Partly done', text(r.message)]],
-      [r.state === 'refused', ['warning', 'Not changed', text(r.message)]],
+      [r.state === 'refused', ['warning', 'Nothing changed', text(r.message)]],
       [r.state === 'failed', ['fail', 'Something went wrong', text(r.message)]]
     ],
     null
@@ -9756,14 +9756,17 @@ async function mediaChange(body, starting) {
   await mediaState();
   return answer;
 }
-const MEDIA_PIN = 'Your media folders are changed as the server’s administrator, so it needs your PIN on every device.';
+const MEDIA_PIN =
+  'Changing your media folders needs the server’s administrator rights, so NekoServer asks for your PIN on every device.';
 function mediaLook() {
   MEDIA.asked = true;
   void mediaChange({ change: 'look' });
 }
 function mediaUnlock() {
   if (state.control?.access?.pin_set === false) {
-    toast('Media folders need a PIN. Run setup again in a terminal on the server to choose one.');
+    toast(
+      'Your media folders need a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server.'
+    );
     return;
   }
   unlockDialog(mediaLook, 'MEDIA FOLDERS', MEDIA_PIN);
@@ -9776,16 +9779,16 @@ function mediaFolderRow(kind, f) {
     info.append(el('p', 'media-target', 'New downloads go here'));
   }
   if (f.made) {
-    info.append(el('p', '', 'Made by NekoServer on Extra drive ' + f.made));
+    info.append(el('p', '', 'NekoServer made this folder on Extra drive ' + f.made));
   }
   if (f.when_full) {
-    info.append(el('p', 'media-target', 'Extra room: new downloads go here once the drive they go to now is full'));
+    info.append(el('p', 'media-target', 'Extra room: new downloads go here once their current drive is full'));
   }
   if (f.backup_said) {
     info.append(el('p', '', 'Backup: ' + text(f.backup_said)));
   }
   if (!f.ready) {
-    info.append(longText('reason', text(f.reason, 'Not there now.')));
+    info.append(longText('reason', text(f.reason, 'This folder cannot be reached right now.')));
   }
   const actions = el('div', 'update-actions');
   if (kind.downloads && f.use === 'in_place' && !f.new_files) {
@@ -9799,8 +9802,8 @@ function mediaFolderRow(kind, f) {
       )
     );
   }
-  const away = button('Take away', () => confirmTakeAway(kind, f));
-  away.setAttribute('aria-label', 'Take away ' + f.path);
+  const away = button('Disconnect folder', () => confirmTakeAway(kind, f));
+  away.setAttribute('aria-label', 'Disconnect ' + f.path);
   actions.append(away);
   info.append(actions);
   row.append(info, badge(f.ready ? 'pass' : 'warning', f.ready ? 'Ready' : 'Not ready'));
@@ -9809,13 +9812,13 @@ function mediaFolderRow(kind, f) {
 function confirmTakeAway(kind, f) {
   confirmDialog(
     'MEDIA FOLDERS',
-    'Take away ' + f.path + '?',
-    'It is disconnected from your ' +
+    'Disconnect ' + f.path + '?',
+    'Your apps stop showing the ' +
       kind.words +
-      ': the apps stop showing what is in it. ' +
+      ' in this folder. ' +
       MEDIA_KEPT +
-      ' An app that has a file open there keeps it until it restarts; the page says so if a restart is needed.',
-    'Take it away',
+      ' An app that has a file from it open keeps that file until the app restarts. This page tells you if a restart is needed.',
+    'Disconnect folder',
     () =>
       void mediaChange(
         { change: 'remove', kind: kind.kind, slot: f.slot, path: f.path },
@@ -9836,7 +9839,7 @@ function mediaKindCard(kind) {
     const back = button('Send new downloads here', () =>
       mediaChange(
         { change: 'target', kind: kind.kind, target: 'library' },
-        'New ' + kind.words + ' go to the library from now on…'
+        'Sending new ' + kind.words + ' to the library from now on…'
       )
     );
     back.setAttribute('aria-label', 'Send new ' + kind.words + ' to the NekoServer library');
@@ -9851,7 +9854,7 @@ function mediaKindCard(kind) {
     card.append(hint('Waiting to be copied into the library: ' + path));
   }
   if (!kind.downloads) {
-    card.append(hint('This server does not download new ' + kind.words + ', so there is no place to choose for them.'));
+    card.append(hint('This server does not download new ' + kind.words + ', so you have no place to choose for them.'));
   }
   return card;
 }
@@ -9932,8 +9935,8 @@ function renderMediaLocked() {
   put('media-folders', [
     hint(
       pin === false
-        ? 'Media folders need a PIN. Run setup again in a terminal on the server to choose one.'
-        : 'Your media folders are shown and changed with your PIN, on every device (the server too).'
+        ? 'Your media folders need a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server.'
+        : 'Unlock with your PIN to see and change your media folders. NekoServer asks for it on every device, the server too.'
     ),
     pin === false ? el('span') : button('Unlock media folders', mediaUnlock, 'button small')
   ]);
@@ -9953,11 +9956,11 @@ function renderMedia() {
     const box = el('div', 'callout media-outcome');
     box.setAttribute('role', 'status');
     box.append(
-      cardHeading('Your folders could not be looked at now', badge('warning', 'Not looked at')),
+      cardHeading('NekoServer cannot look at your folders right now', badge('warning', 'Not looked at')),
       longText('', controlMessage(refused))
     );
     if (kinds.length) {
-      box.append(longText('hint', 'What is shown below is from the last look, and may have changed since.'));
+      box.append(longText('hint', 'What you see below is from the last look, and may have changed since.'));
     }
     nodes.unshift(box);
   }
@@ -9966,10 +9969,10 @@ function renderMedia() {
       empty(
         firstOf(
           [
-            [refused, 'Your folders are shown here once the server can look at them. Then press Look again.'],
+            [refused, 'Your folders appear here once the server can look at them. When it can, press Look again.'],
             [MEDIA.answer?.working || !MEDIA.answer, 'Looking at your folders…']
           ],
-          'This server plays no films, shows or music.'
+          'This server does not play films, shows or music.'
         )
       )
     );
@@ -10077,9 +10080,9 @@ function mediaWays(kind) {
     'All your ' +
       all +
       (all === 'music' ? ' is' : ' are') +
-      ' copied to this drive, and the apps use ' +
+      ' copied to this drive, and from then on the apps use ' +
       (all === 'music' ? 'it' : 'them') +
-      ' there from then on. The apps pause for the last step and start again by themselves. The copy on the old drive stays until you delete it on the Drives page, so nothing is lost if you change your mind.'
+      ' there. The apps pause for the last step and start again by themselves. The old copy stays on the old drive until you delete it on the Drives page, so you lose nothing if you change your mind.'
   ];
   if (!kind.downloads) {
     return [
@@ -10090,7 +10093,7 @@ function mediaWays(kind) {
           words +
           ' on this drive, and the apps play what you put in it. This server does not download new ' +
           words +
-          ', so nothing is saved there by itself.'
+          ', so nothing new appears there by itself.'
       ],
       replace
     ];
@@ -10101,14 +10104,14 @@ function mediaWays(kind) {
       'Add as extra room',
       'New ' +
         words +
-        ' keep being saved on the drive they are saved on now until it is nearly full (less than 10 GB free). From then on they are saved on this drive, by themselves. Nothing is moved: what you have stays where it is and keeps playing.'
+        ' keep going to their current drive until it is nearly full (less than 10 GB free). From then on, they go to this drive by themselves. Nothing is moved: what you have stays where it is and keeps playing.'
     ],
     [
       'continue',
       'Continue on this drive',
       'New ' +
         words +
-        ' are saved on this drive from now on. Everything you already have stays on the old drive and keeps playing: nothing is copied or moved.'
+        ' are saved on this drive from now on. Everything you already have stays on the old drive and keeps playing. Nothing is copied or moved.'
     ],
     replace
   ];
@@ -10121,12 +10124,12 @@ function mediaReplace(kind, drive) {
   const k = list(state.status?.data_kinds).find(x => x.kind === moved);
   const t = list(k?.targets).find(x => x.to === drive);
   if (!k || !t) {
-    toast('That drive cannot take them now. The Drives page says why, under Move to….');
+    toast('That drive cannot take them right now. The Drives page says why, under Move to….');
     location.hash = '#drives';
     return;
   }
   if (!t.ok) {
-    toast(text(t.why_not, 'That drive cannot take them now.'));
+    toast(text(t.why_not, 'That drive cannot take them right now.'));
     return;
   }
   if (besideTick(t)) {
@@ -10138,7 +10141,7 @@ function mediaReplace(kind, drive) {
     'REPLACE THE OLD DRIVE',
     'Move all your ' + words + ' to the ' + text(t.words, drive) + '?',
     moveWords(words, storageJob().result) +
-      ' The copy on the ' +
+      ' The old copy on the ' +
       text(k.place_words, 'old drive') +
       ' stays there until you delete it.',
     'Move everything',
@@ -10179,7 +10182,7 @@ function mediaAskedDrive(kinds, f, fresh = true) {
     return 'Looking at what that drive can be used for…';
   }
   Object.assign(f, { how: 'in_place', asked: '' });
-  return 'That drive can take no new folder for films, shows or music now: it has one of each already, or it is not connected. Its folders are in the lists above.';
+  return 'That drive cannot take a new folder for films, shows or music right now. Either it has one of each already, or it is not connected. Its folders are in the lists above.';
 }
 /* Whether the folders were looked at since a drive's own button was pressed. */
 function mediaLookedSince() {
@@ -10203,7 +10206,7 @@ function mediaForm(kinds) {
   }
   kindSelect.value = f.kind;
   kindField.append(kindSelect);
-  const pathField = el('label', 'field', 'The folder, as this server sees it'),
+  const pathField = el('label', 'field', 'The folder’s path on this server'),
     path = el('input');
   Object.assign(path, { type: 'text', id: 'media-path', value: f.path, autocomplete: 'off', spellcheck: false });
   path.placeholder = '/mnt/nas/films';
@@ -10309,17 +10312,17 @@ function mediaForm(kinds) {
     const where = drives.find(d => d.drive === f.drive);
     note.textContent = firstOf(
       [
-        [copying, 'Its files are copied into the NekoServer library; your folder is kept as it is.'],
+        [copying, 'NekoServer copies its files into the NekoServer library. Your folder stays as it is.'],
         [!kind.downloads && !made, 'This server does not download new ' + kind.words + '.'],
         // The server's words (shared.json media_folders.full), as setup says them.
         [!kind.room, text(kind.full)],
-        [replacing, 'Nothing is changed until you have seen what moves and pressed Move everything.'],
+        [replacing, 'Nothing changes until you have seen what moves and pressed Move everything.'],
         [
           made,
-          'NekoServer makes ' + text(where?.path, 'a folder') + ' for the apps. Nothing else on the drive is changed.'
+          'NekoServer makes ' + text(where?.path, 'a folder') + ' for the apps. Nothing else on the drive changes.'
         ]
       ],
-      'Nothing in the folder is copied, moved or changed: the apps read it where it is.'
+      'Nothing in the folder is copied, moved or changed. The apps read it where it is.'
     );
   };
   const choices = [
@@ -10370,7 +10373,7 @@ function mediaForm(kinds) {
       return;
     }
     if (!f.path.trim()) {
-      toast('Type the folder first, or pick one.');
+      toast('Type the folder’s path first, or pick a folder.');
       path.focus();
       return;
     }
@@ -10428,8 +10431,8 @@ function mediaBackupField(asked) {
     el(
       'p',
       'hint',
-      'Asked only for music on a NAS, or in a new folder on an Extra drive; another folder on a drive of this PC ' +
-        'is not backed up by NekoServer.'
+      'NekoServer asks this only for music on a NAS, or in a new folder on an Extra drive. It does not back up ' +
+        'other folders on this computer’s drives.'
     )
   );
   return box;
@@ -10469,7 +10472,7 @@ function browseFolders(answer, here) {
       firstOf(
         [
           // Only part of a very big folder is read: its folders may be in the rest.
-          [here && answer.more, 'No folders among the first names looked at.'],
+          [here && answer.more, 'No folders among the first names NekoServer looked at.'],
           [here, 'No folders in it.']
         ],
         'No drive or shared folder is connected under /mnt, /media or /srv.'
@@ -10505,7 +10508,7 @@ async function mediaBrowse(path) {
   const here = text(answer.path);
   const nodes = [...browseTop(answer, here, box), browseFolders(answer, here)];
   if (answer.more) {
-    nodes.push(hint('There are more: type the rest of the path in the box.'));
+    nodes.push(hint('There are more folders than shown. Type the rest of the path in the box.'));
   }
   box.replaceChildren(...nodes);
   (box.querySelector('#media-use') || box.querySelector('button'))?.focus();

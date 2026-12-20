@@ -148,7 +148,7 @@ class DrivesPageTests(unittest.TestCase):
         self.assertEqual((waiting, kept_form['asked']), ('Looking at what that drive can be used for…', 'd4'))
         self.assertEqual((said, left['kind'], left['how'], left['drive'], left['asked']), ('', 'tv', 'made', 'd4', ''))
         self.assertEqual((kept, music['kind'], music['drive']), ('', 'music', 'd4'))
-        self.assertIn('can take no new folder for films, shows or music now', none)
+        self.assertIn('cannot take a new folder for films, shows or music right now', none)
         self.assertEqual((other['how'], other['drive']), ('in_place', 'd4'))
         self.assertEqual((nothing, untouched['kind'], untouched['how']), ('', 'movies', 'in_place'))
         # The button is off while a change of the drives is at work, as the others are.
@@ -178,8 +178,8 @@ class DrivesPageTests(unittest.TestCase):
         self.assertIn('saved on this drive from now on', on)
         self.assertIn('stays on the old drive and keeps playing', on)
         self.assertIn('All your films and shows are copied to this drive', replace)  # kept together
-        self.assertIn('stays until you delete it', replace)
-        self.assertIn('All your music is copied to this drive, and the apps use it there', music[2][2])
+        self.assertIn('stays on the old drive until you delete it', replace)
+        self.assertIn('All your music is copied to this drive, and from then on the apps use it there', music[2][2])
         # A server that downloads none of that kind has no "new ones" to send anywhere.
         self.assertEqual([way for way, _, _ in none], ['own', 'replace'])
         self.assertIn('does not download new shows', none[0][2])

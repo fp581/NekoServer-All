@@ -1804,7 +1804,7 @@ class MediaFoldersPageTests(unittest.TestCase):
             'Used where it is',
             'New downloads go here',
             'Send new downloads here',  # back to the library
-            'Take away',
+            'Disconnect folder',
             'Music',
             'Not ready',
             '/dev/sdd1 is not connected',
@@ -1846,7 +1846,7 @@ class MediaFoldersPageTests(unittest.TestCase):
     def test_a_refusal_and_the_next_steps_are_said_in_the_servers_words(self):
         refused = media_result(state='refused', message='Nothing is mounted at /mnt/nas now.')
         (flow,) = page(('mediaFlow', {'result': refused}))
-        self.assertIn('Not changed', flow['page'])
+        self.assertIn('Nothing changed', flow['page'])
         self.assertIn('Nothing is mounted at /mnt/nas now.', flow['page'])
         steps = media_result(next=['Seerr: Open Seerr, Settings, Services, Radarr, and choose /data/existing/movies'])
         (flow,) = page(('mediaFlow', {'result': steps}))
