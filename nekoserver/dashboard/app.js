@@ -936,7 +936,12 @@ function backupIssues(s, add) {
     const name = text(job.name, 'Backup'),
       unit = jobUnit(job),
       timer = object(job.timer);
-    if (['fail', 'partial', 'stale'].includes(job.status)) {
+    // A timer systemd was too busy to tell about is not known to be off (timer.known).
+    const scheduleOff =
+      !onDemand(job) && timer.known !== false && (timer.installed || numeric(job.last_success)) && !timer.active;
+    // A backup out of date because its schedule is off is one problem: the schedule's alert
+    // says it, with how old the last copy is; a failed run is a problem of its own.
+    if (['fail', 'partial', 'stale'].includes(job.status) && !(scheduleOff && job.status === 'stale')) {
       add(
         'job:' + job.id,
         name + ' · ' + jobLabel(job),
@@ -946,12 +951,12 @@ function backupIssues(s, add) {
         unit
       );
     } // a backup that has not run yet is no problem: Home's "Getting started" says when it will
-    // A timer systemd was too busy to tell about is not known to be off (timer.known).
-    if (!onDemand(job) && timer.known !== false && (timer.installed || numeric(job.last_success)) && !timer.active) {
+    if (scheduleOff) {
       add(
         'timer:' + job.id,
         name + ' schedule is off',
-        'Its schedule is missing or stopped, so no new copies are made.',
+        'Its schedule is missing or stopped, so no new copies are made.' +
+          (job.status === 'stale' && text(job.reason) ? ' ' + text(job.reason) : ''),
         'backup',
         'warning',
         unit

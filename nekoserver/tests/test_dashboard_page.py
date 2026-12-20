@@ -324,6 +324,33 @@ class DashboardPageTests(unittest.TestCase):
         source = (ROOT / 'runtime/src/collect.rs').read_text()
         self.assertIn('row["scheduled"] = json!(false)', source)
 
+    def test_a_stopped_schedule_is_one_alert_not_two(self):
+        """The collector calls a backup whose schedule is off "stale", with the way to switch
+        it back on (collect.rs schedule_stopped): that is one problem, said once. A run that
+        failed is a problem of its own, said beside it."""
+        off = {'installed': True, 'active': False}
+        stale = {
+            'id': 'weekly',
+            'name': 'Weekly',
+            'status': 'stale',
+            'last_success': 1000.0,
+            'reason': 'Run setup again to switch its schedule back on.',
+            'timer': off,
+        }
+        stopped, failed, late = page(
+            ('issueDetails', status(backups=[stale])),
+            ('issueDetails', status(backups=[{**stale, 'status': 'fail', 'reason': 'The disk is full.'}])),
+            ('issueDetails', status(backups=[{**stale, 'timer': {'installed': True, 'active': True}}])),
+        )
+        self.assertEqual([i['id'] for i in stopped], ['timer:weekly'])
+        self.assertEqual(
+            stopped[0]['detail'],
+            'Its schedule is missing or stopped, so no new copies are made. Run setup again to switch its schedule '
+            'back on.',
+        )
+        self.assertEqual(sorted(i['id'] for i in failed), ['job:weekly', 'timer:weekly'])
+        self.assertEqual([i['id'] for i in late], ['job:weekly'])  # overdue with its schedule on
+
     def test_a_timer_systemd_was_too_busy_to_tell_about_is_not_off(self):
         """When systemd answers too slowly, the collector sends the timer as not known
         ("known": false). Home then lists no "schedule is off", Backups stays "All OK" and the card
