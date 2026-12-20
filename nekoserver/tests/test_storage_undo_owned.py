@@ -216,6 +216,60 @@ class UndoOwnedTests(Owned):
         self.assertFalse((self.d3 / f'nekoserver-new-movies-{ID}').exists())
         self.assert_films_still_on_media()
 
+    def cut_by_an_earlier_release(self):
+        """A move cut off once its copy was in place, as rc.12 left it: no record of what its
+        switch put in place."""
+        self.write_settings()
+        patches = self.cut_at('sync_drives')
+        for patch in patches:
+            patch.start()
+        try:
+            with self.assertRaises(PowerCut):
+                self.run_job('move', kind='movies', to='d3')
+        finally:
+            for patch in patches:
+                patch.stop()
+        journal = saved_journal(self.root)
+        journal['undo'].pop('placed')
+        storage_jobs.write_state(
+            'journal.json', {k: v for k, v in journal.items() if k != 'format'}, self.root / 'state'
+        )
+        (self.root / f'state/placed-{ID}.json').unlink()
+
+    def test_a_move_an_earlier_release_cut_in_its_switch_is_undone_and_can_be_made_again(self):
+        self.cut_by_an_earlier_release()
+        self.assertEqual(self.resume(), 0)
+        self.assertEqual(
+            last_result(self.root)['message'], 'The power went off during the job. Everything is as it was before.'
+        )
+        self.assertFalse((self.d3 / 'library/tv').exists())
+        self.assertFalse((self.d3 / 'library/downloads').exists())
+        self.assertFalse((self.d3 / f'nekoserver-new-movies-{ID}').exists())
+        self.assert_films_still_on_media()
+        again = dict(self.request('move', kind='movies', to='d3'), id='2' * 16)
+        storage_jobs.run_request(again, self.config, self.settings, self.root / 'state', self.root / 'run')
+        self.assertEqual(last_result(self.root)['state'], 'done')
+
+    def test_an_earlier_releases_new_copy_that_is_not_like_the_old_place_is_kept(self):
+        self.cut_by_an_earlier_release()
+        self.differ.append('>f+++++++++ theirs.srt')
+        self.assertEqual(self.resume(), 0)
+        staging = self.d3 / f'nekoserver-new-movies-{ID}'
+        self.assertEqual((staging / 'library/tv/show.mkv').read_text(), 'show')
+        message = last_result(self.root)['message']
+        self.assertIn(str(staging), message)
+        self.assertNotIn('Everything is as it was before', message)
+        self.assert_films_still_on_media()
+
+    def test_an_earlier_releases_switch_undone_without_the_old_drive_leaves_the_new_place_and_says_so(self):
+        self.cut_by_an_earlier_release()
+        self.unplug('media')
+        self.assertEqual(self.resume(), 0)
+        self.assertEqual((self.d3 / 'library/tv/show.mkv').read_text(), 'show')
+        message = last_result(self.root)['message']
+        self.assertIn(str(self.d3 / 'library/tv/show.mkv'), message)
+        self.assertNotIn('Nothing was changed', message)
+
     def test_a_move_put_back_with_nothing_of_anyone_else_there_leaves_no_trace(self):
         for path in self.settings:
             path.write_text(json.dumps(self.config))

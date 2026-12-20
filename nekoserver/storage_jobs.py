@@ -1925,11 +1925,25 @@ def entry_print(path):
 
 def placed_record(job, journal):
     """(what the switch put in place, one {name: print} per kind folder and None where it put
-    none; whether each print is known). [] when the journal says no switch began."""
+    none; whether the prints are known). [] when the journal says no switch began. A switch
+    of rc.12, which recorded nothing, put there the names the old place has (its last copy
+    mirrored them with the apps stopped, and nothing has used the old place since); their
+    prints are not known (copy_like_old_place). With that old place away nothing is known:
+    every folder of the kind is given as holding nothing of the job's (proven None)."""
+    undo, kind = journal.get('undo') or {}, job.request['kind']
     record = read_state(OWNED.format(id=job.id), job.state) or {}
-    if journal.get('undo', {}).get('placed') and record.get('id') == job.id:
+    if undo.get('placed') and record.get('id') == job.id:
         return record.get('placed') or [], True
-    return [], True
+    if journal.get('phase') != 'switch':
+        return [], True
+    here = undo.get('here')
+    if not here or away(job.config, here):
+        return [{} for _ in kind_folders(kind)], None
+    olds = paths(job.config, kind, here)
+    return [
+        dict.fromkeys(e.name for e in own_entries(old, skip)) if old.is_dir() else None
+        for old, skip in zip(olds, kind_skips(kind))
+    ], False
 
 
 def backup_binds(config):
@@ -2439,9 +2453,14 @@ def undo_move(job):
         # them since was copied back to the old place (or, a lost switch, is kept: drop_staging).
         placed, proven = (None, True) if committed else placed_record(job, journal)
         left, changed = take_out_of_place(job, kind, to, staging, placed)
+        if proven is None:
+            left, changed = [], left + changed  # nothing there is provably anyone's
         # The staging copy is deleted only when it holds exactly what the switch recorded: a
         # file written into it while it was put back is not provably the job's.
-        keep = not committed and not (proven and copy_as_placed(job, kind, to, staging, placed))
+        keep = job.action == 'move' and not committed
+        keep = keep and not (
+            copy_as_placed(job, kind, to, staging, placed) if proven else copy_like_old_place(job, kind, staging)
+        )
         # Said once everything is back in the staging copy and before any of it is deleted:
         # take_back knows what is the job's only while the staging copy is whole, so an undo
         # done again after a power cut in the delete below never takes anything back again.
@@ -2557,6 +2576,23 @@ def undone_words(job, words):
     return words + left_words(job)
 
 
+def copy_like_old_place(job, kind, staging):
+    """For a switch that recorded nothing (rc.12): whether the staging copy is exactly the old
+    place's folders, compared by checksum as the copy was. Only then is all of it the job's,
+    the old place being untouched since."""
+    import migrate
+
+    here = job.undo().get('here')
+    if not here or away(job.config, here):
+        return False
+    for old, copy_, skip in zip(
+        paths(job.config, kind, here), paths(job.config, kind, here, staging), kind_skips(kind)
+    ):
+        if copy_.exists() and (not old.is_dir() or migrate.differences(old, copy_, **copy_skip(skip))):
+            return False
+    return True
+
+
 def left_words(job):
     """What an undo left at the new place, said after how the job ended: what the job did not put
     there ("Nothing was changed" stays true: the job never touched it), and what it put there
@@ -2571,9 +2607,9 @@ def left_words(job):
         )
     if changed:
         said += (
-            ' NekoServer had put these at the new place, but something was written in them or changed in them '
-            f'since, so they were left there as they are: {", ".join(changed)}. Look there, keep what you need, '
-            'and delete the rest.'
+            ' NekoServer could not be sure that these at the new place hold only what it had put there (something '
+            f'may have been written in them or changed since), so it left them as they are: {", ".join(changed)}. '
+            'Look there, keep what you need, and delete the rest.'
         )
     return said
 
