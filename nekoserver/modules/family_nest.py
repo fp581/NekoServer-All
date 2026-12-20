@@ -690,7 +690,7 @@ def not_restored(ctx, retry, reason):
     """The nest did not answer, said, and the restore is offered again at the next setup run.
     On a `retry` of setup's restore into the folders' own places, setup stops as Ctrl+C stops
     it, before the apps start."""
-    ctx.log(f'{TITLE}: {reason}.')
+    ctx.log(f"{TITLE}: {reason.rstrip('.')}.")
     if retry:
         ctx.log(
             'Setup stops here, so the apps do not start on half-restored folders. Run  sudo bash install.sh  '

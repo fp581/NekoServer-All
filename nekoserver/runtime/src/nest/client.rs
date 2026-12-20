@@ -641,8 +641,8 @@ impl<'a> Backup<'a> {
                 // Still no repository after about four hours: the slot is gone.
                 self.status["error_kind"] = json!("no_repository");
                 self.status["next_retry_at"] = Value::Null;
-                let who = self.invite.from.clone();
-                self.say("failed", &format!("The nest has had no backups for this home for about four hours: the slot was removed, or its drive is not connected at the nest. Ask {who}."))?;
+                let words = super::connect::not_found(&self.invite.from);
+                self.say("failed", &words)?;
                 return Ok(false);
             }
             self.status["error_kind"] = json!("gave_up");
@@ -708,7 +708,7 @@ impl<'a> Backup<'a> {
         let words = match ended.kind {
             Kind::StorageFull => format!("The nest is full: this backup did not fit in the {} GB {who} keeps for you. Your earlier backups are safe and can still be restored. Ask {who} for more room, or back up fewer folders.", self.invite.quota_gb),
             Kind::Credentials => format!("The nest refused this home's login or key. Test the connection, or ask {who} for a new invite."),
-            Kind::NoRepository => format!("The nest has no backups for this home any more. Ask {who} for a new invite."),
+            Kind::NoRepository => super::connect::not_found(&who),
             _ => format!("The backup failed: {}", ended.reason),
         };
         self.status["error_kind"] = json!(ended.kind.name());

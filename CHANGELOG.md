@@ -46,6 +46,7 @@ Fixes for what an outside review of rc.12 found, and one found in the soak test.
 
 ### Family Nest, after a review of the disaster case
 - Making or removing a slot and the update night's check of the backup service now take turns at the nest's logins file, so neither can lose a family's login or bring back one just removed.
+- When the nest has no repository for a home's slot, the connection test, the backup and setup's restore now say that the slot was removed or that its drive is not connected at the nest, ask whether the nest's page says Not mounted, and warn not to make the slot again, which would delete the backups in it. Before, they said the slot was gone and to ask for a new invite.
 
 ### Found in the soak test
 - The Updates page now uses the settle days you chose for its "installs from" dates, and shows when NekoServer upgrades by itself are switched off: setup now gives the dashboard both settings.
