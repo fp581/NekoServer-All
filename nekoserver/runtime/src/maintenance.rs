@@ -5959,7 +5959,18 @@ pub fn update_apps(a: &Args) -> Result<()> {
             return Ok(());
         }
     }
-    let undone = std::cell::Cell::new(false);
+    // Update now on one app leaves standing what the last report said of the others.
+    let standing = match &only {
+        Some((app, _)) => standing_failures(
+            &common::json(
+                &data.join("reports/jobs/updates.json"),
+                common::REPORT_LIMIT,
+            ),
+            app,
+        ),
+        None => Standing::default(),
+    };
+    let told = Told::default();
     let result = backup::execute_with(Some(&data), "updates", &cfgpath, || {
         no_upgrade()?;
         // The waits for the locks above may have used the night up: nothing broke.
@@ -5972,14 +5983,21 @@ pub fn update_apps(a: &Args) -> Result<()> {
             &cfgpath,
             &cfg,
             &data,
-            &undone,
+            &told,
             only.as_ref().map(|(app, sig)| (app.as_str(), sig.as_str())),
+            &standing,
         )
     });
     // An update undone as designed ends well for systemd: its report says it was undone
     // and the apps work, and its service (Update now's too) is not left as failed.
+    // A failed run's report keeps only a reason cut at 300 characters: its failures, one
+    // line each, are kept beside it for the next Update now (standing_failures).
+    let failures = told.failed.take();
+    if result.is_err() && !failures.is_empty() {
+        let _ = backup::note_failed_report(&cfgpath, &data, "updates", "failures", json!(failures));
+    }
     let result = match result {
-        Err(_) if undone.get() => {
+        Err(_) if told.undone.get() => {
             backup::note_failed_report(&cfgpath, &data, "updates", "rolled_back", json!(true))
         }
         other => other,
@@ -6092,13 +6110,57 @@ fn update_now_target(value: &str, apps: &[String]) -> Result<Option<(String, Str
     }
     Ok(Some((app.to_string(), sig.to_string())))
 }
-/// `only`: "Update now" for that one app, with exactly the version chosen.
+/// What install_due tells update_apps besides its outcome: whether the run reads as
+/// "undone, everything runs as before", and its failures, one line each.
+#[derive(Default)]
+struct Told {
+    undone: std::cell::Cell<bool>,
+    failed: std::cell::RefCell<Vec<String>>,
+}
+/// The failures of the last update night (or Update now) about other apps and parts, which
+/// still stand while Update now installs one app, and whether they were all updates undone.
+#[derive(Default)]
+struct Standing {
+    lines: Vec<String>,
+    undone: bool,
+}
+/// What the last run's `report` said failed, except what it said of `app` (Update now on it
+/// supersedes that): a run done in part keeps its failures as `missing`, a failed one in
+/// `failures` (update_apps notes them). A failure without them (a run refused before it
+/// started, or a report written by rc.12) is about no app's update, and is not carried.
+/// Without this, Update now on one app turned a failed night's report to "pass", and the
+/// alert about another app (or a part left broken) went away.
+fn standing_failures(report: &Value, app: &str) -> Standing {
+    let lines = match report["status"].as_str() {
+        Some("partial") => &report["missing"],
+        Some("fail") => &report["failures"],
+        _ => &Value::Null,
+    };
+    let about_app = |line: &str| {
+        line.strip_prefix(app)
+            .is_some_and(|rest| rest.starts_with(' ') || rest.starts_with(':'))
+    };
+    Standing {
+        lines: lines
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|line| !about_app(line))
+            .map(str::to_string)
+            .collect(),
+        undone: report["rolled_back"] == true,
+    }
+}
+/// `only`: "Update now" for that one app, with exactly the version chosen; `standing`: the
+/// failures of the last run it leaves standing.
 fn install_due(
     cfgpath: &Path,
     cfg: &Value,
     data: &Path,
-    undone: &std::cell::Cell<bool>,
+    told: &Told,
     only: Option<(&str, &str)>,
+    standing: &Standing,
 ) -> Result<backup::Outcome> {
     let pending = crate::updates::pending(data);
     let approved = crate::updates::approved(data);
@@ -6154,7 +6216,11 @@ fn install_due(
                 }
                 if let Err(e) = resumed {
                     if !installed {
-                        return Err(left_broken(&app, &failure, &e));
+                        let broken = left_broken(&app, &failure, &e);
+                        failed.push(broken.to_string());
+                        failed.extend(standing.lines.iter().cloned());
+                        told.failed.replace(failed);
+                        return Err(broken);
                     }
                     // The update stands: the resume service opens the app once this run
                     // ends. The other apps wait, as no update starts beside its journal.
@@ -6182,7 +6248,12 @@ fn install_due(
     if only.is_none() {
         undone_now += parts::update(cfg, data, &mut done, &mut failed)?;
     }
-    undone.set(undone_night(&failed, undone_now));
+    if standing.undone {
+        undone_now += standing.lines.len();
+    }
+    failed.extend(standing.lines.iter().cloned());
+    told.undone.set(undone_night(&failed, undone_now));
+    told.failed.replace(failed.clone());
     night_outcome(&done, &failed)
 }
 /// The update of `app` to `found`, ready to install. None, with why added to `failed`,
@@ -7617,7 +7688,7 @@ pub(crate) mod tests {
         let source = include_str!("maintenance.rs");
         let due = &source[source.find("fn install_due(").unwrap()..];
         let due = &due[..due.find("\n}\n").unwrap()];
-        let broken = due.find("return Err(left_broken(").unwrap();
+        let broken = due.find("let broken = left_broken(").unwrap();
         assert!(due[..broken].ends_with("if !installed {\n                        "));
         assert!(due[broken..].contains("done.push(format!(\"{app} {version}\"));"));
         let run = &source[source.find("pub fn run(a: &Args, recover: bool)").unwrap()..];
@@ -9543,17 +9614,66 @@ pub(crate) mod tests {
         crate::updates::save_pending(&data, &found).unwrap();
         // The major's approval was taken back since the check: nothing is installed.
         let cfg = json!({"media_mount": "/mnt/m", "maintenance": {}});
-        let undone = std::cell::Cell::new(false);
         let said = install_due(
             &root.join("config.json"),
             &cfg,
             &data,
-            &undone,
+            &Told::default(),
             Some(("immich", sig)),
+            &Standing::default(),
         )
         .expect_err("Update now that installed nothing must not pass")
         .to_string();
         assert!(said.contains("setup changed it"), "{said}");
+        let _ = fs::remove_dir_all(&root);
+    }
+    /// A failed update night, then Update now on another app: what the night said of the
+    /// other apps and parts stays in the report (and so the alert), and what it said of the
+    /// app Update now installs is left to Update now.
+    #[test]
+    fn update_now_leaves_the_nights_other_failures_standing() {
+        let sonarr = "sonarr 4.1: it did not start; undone, sonarr runs its previous version and the update is tried again next week";
+        let part = "Ollama (Ask Neko) 1.1: its model did not answer; then its previous image failed its check too (Docker refused); the next update check puts it back again";
+        let jellyfin = "jellyfin: the night ended first; it is updated on the next update night";
+        let failed = json!({"status": "fail", "reason": "…", "failures": [sonarr, part, jellyfin]});
+        assert_eq!(standing_failures(&failed, "jellyfin").lines, [sonarr, part]);
+        let partial = json!({"status": "partial", "missing": [sonarr, jellyfin]});
+        assert_eq!(standing_failures(&partial, "sonarr").lines, [jellyfin]);
+        // A refusal, a report from rc.12, a pass: nothing is carried.
+        for report in [
+            json!({"status": "fail", "reason": sonarr}),
+            json!({"status": "pass", "missing": [sonarr]}),
+        ] {
+            assert!(standing_failures(&report, "jellyfin").lines.is_empty());
+        }
+        // Update now that fails keeps them too, and is no "undone" night for them.
+        let root = crate::testkit::temp_dir()
+            .join(format!("neko-update-now-keeps-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let data = root.join("ssd");
+        fs::create_dir_all(&data).unwrap();
+        let told = Told::default();
+        let mut undone = standing_failures(&failed, "jellyfin");
+        undone.undone = true;
+        let said = install_due(
+            &root.join("config.json"),
+            &json!({"media_mount": "/mnt/m", "maintenance": {}}),
+            &data,
+            &told,
+            Some(("jellyfin", "0123abcd")),
+            &undone,
+        )
+        .expect_err("nothing waits for jellyfin")
+        .to_string();
+        assert!(
+            said.contains("not waiting any more") && said.contains("sonarr 4.1"),
+            "{said}"
+        );
+        assert_eq!(told.failed.borrow().len(), 3);
+        assert!(!told.undone.get());
+        // Done in part: the alert stays.
+        let done = night_outcome(&["jellyfin 10.11.3".into()], &[sonarr.into()]).unwrap();
+        assert_eq!(done.partial, Some(json!([sonarr])));
         let _ = fs::remove_dir_all(&root);
     }
     #[test]
@@ -10958,7 +11078,7 @@ pub(crate) mod tests {
         // install_due returns it before it makes the night's verdict, which starts false.
         let source = include_str!("maintenance.rs");
         let body = &source[source.find("fn install_due(").unwrap()..];
-        let broken = body.find("return Err(left_broken(").unwrap();
+        let broken = body.find("return Err(broken);").unwrap();
         assert!(broken < body.find("undone.set(undone_night(").unwrap());
         assert!(!body[..broken].contains("undone.set("));
     }

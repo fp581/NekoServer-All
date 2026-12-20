@@ -35,7 +35,7 @@ One app's failed update does not stop the others. The result then says "done in 
 
 The page has these buttons, each needing the dashboard PIN:
 - **Check for updates** runs the daily check now.
-- **Update now** installs the version shown next to the button (never another one, not even one you chose earlier for the update night), at once, whatever the time of day. It goes through the same steps: snapshot, update, checks, undo on failure. It is never a shortcut that only downloads an image.
+- **Update now** installs the version shown next to the button (never another one, not even one you chose earlier for the update night), at once, whatever the time of day. It goes through the same steps: snapshot, update, checks, undo on failure. It is never a shortcut that only downloads an image. What the last update night said failed for the other apps and parts stays in its result (the Updates page then says "done in part" and lists them), so Update now on one app never hides another app's failed update or a part left broken.
 - **Install at the next update night** skips the settling days for one version, for an urgent fix, say.
 - **What changed** opens the app's own release notes.
 

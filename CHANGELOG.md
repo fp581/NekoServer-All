@@ -36,6 +36,7 @@ Fixes for what an outside review of rc.12 found, and one found in the soak test.
 - When setup removes an older release's copy from the apps drive to save room, the settings that copy kept (the oldest of them from before Linux was reinstalled) are first copied into the copy of the release in use.
 - Setup's Nextcloud restore clears what an earlier, cut-off try left only when that holds nothing it had set aside; otherwise it says where those files are and changes nothing.
 - **The update night says "undone, everything runs as before" only when every update that failed that night was undone**, whichever failed first. It used to depend on the order: an update undone followed by one the night ended for (or whose downloaded image was gone) read as undone, and the same two the other way round did not.
+- **Update now on one app no longer hides what the update night said failed for the others.** After a night where an app's update failed (or a part was left broken), a successful Update now on another app turned the result to "done" and the alert went away. Those failures now stay in the result, and the result says "done in part", until the next update night.
 
 ### Found in the soak test
 - The Updates page now uses the settle days you chose for its "installs from" dates, and shows when NekoServer upgrades by itself are switched off: setup now gives the dashboard both settings.
