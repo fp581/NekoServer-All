@@ -44,6 +44,9 @@ Fixes for what an outside review of rc.12 found, and one found in the soak test.
 - Save on one Family Nest slot is no longer dropped while another slot is saving, and Save pressed again with other numbers is sent once the first has answered.
 - Stop backing up to a nest, and Pair with the new invite, are switched off on the Family Nest page while a restore from that nest runs, and the page says why.
 
+### Clearer words on the dashboard
+- The Backup cards button "Take these cards back" is now "Use these cards again", with a line above it that says what the cards are ("These cards were made by this server before it was set up again"); its window asks "Use these cards again?" and its button says "Use these cards". It now names the set and the cards it showed, so other cards plugged in since are refused with words that ask to look again, and it can no longer be started twice by a double press. Cards of two different sets plugged in at once are not offered together.
+
 ### Found in the soak test
 - The Updates page now uses the settle days you chose for its "installs from" dates, and shows when NekoServer upgrades by itself are switched off: setup now gives the dashboard both settings.
 

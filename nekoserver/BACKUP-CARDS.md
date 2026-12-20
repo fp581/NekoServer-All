@@ -91,14 +91,18 @@ Without the server, the card's own tool does the same check: `verify`
   it never runs at the same time as another backup or the monthly update. Its report is
   `reports/jobs/cards.json` on the SSD; what the server knows of the set is in `cards/` on
   the SSD (a catalogue of which file is on which card, which the cards can rebuild with
-  **Take these cards back**, and the status the dashboard shows). The two buttons' work
+  **Use these cards again**, and the status the dashboard shows). The two buttons' work
   runs in the same service: `cards/request.json` is what the page asked for,
   `cards/task.json` how far it got and how it ended.
 - **The SSD replaced, or NekoServer set up again.** The new catalogue doesn't know the old
   cards: the Backup cards page shows each as *card N of a backup set made on* that date.
-  Plug in the cards of your set (all of them, or as many as you can) and press **Take
-  these cards back** (PIN): the server reads them and makes its catalogue again from what
-  is on them and from the inventory each card holds. The cards are then the set's again:
+  Plug in the cards of your set (all of them, or as many as you can). The page says *These
+  cards were made by this server before it was set up again*; press **Use these cards
+  again** (PIN), check the card numbers in the window and press **Use these cards**: the
+  server reads them and makes its catalogue again from what is on them and from the
+  inventory each card holds. It reads only the set and the cards that window named: when
+  other cards were plugged in or taken out meanwhile, it says so and the page looks again.
+  Cards of two different sets plugged in at once are not offered: leave in only one set's. The cards are then the set's again:
   what is on them is not copied again, and the next run writes on. A card that was not
   plugged in is known from the others' inventories; its files count again once it has
   been plugged in for a run. The button is there only while the server has no card of its

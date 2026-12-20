@@ -230,7 +230,7 @@ class PageTests(unittest.TestCase):
         )
         self.assertEqual(said[0], {'line': 'Checking card 2: 1 of 4 files…', 'running': True, 'failed': False})
         self.assertEqual(said[1]['line'], 'Checking card 2…')
-        self.assertEqual(said[2]['line'], 'Taking the cards back: 10 of 52 files…')
+        self.assertEqual(said[2]['line'], 'Reading the cards so this server can use them again: 10 of 52 files…')
         self.assertEqual(said[3], {'line': 'Card 2 checked: 4 copies fine.', 'running': False, 'failed': False})
         self.assertEqual(said[4], {'line': 'It stopped before the end.', 'running': False, 'failed': True})
         self.assertEqual(said[5:], [None, None])
@@ -257,6 +257,42 @@ class PageTests(unittest.TestCase):
             said[1], {'name': 'OLD · ext4', 'said': 'This card belongs to another backup set.', 'action': None}
         )
         self.assertEqual(said[2]['said'], 'Card 1 of your set.')
+
+    def test_use_these_cards_again_names_the_set_and_the_cards_shown(self):
+        # The server takes back only the set and the cards the page showed (cards/tasks.rs
+        # not_as_shown): the request names them.
+        [answer] = page(('cardsTakeBack', {'drives': OLDER_CARDS, 'answer': {'ok': True, 'message': 'Started.'}}))
+        self.assertIn('These cards were made by this server before it was set up again.', answer['before'])
+        self.assertEqual(answer['title'], 'Use these cards again?')
+        self.assertIn('cards 1 and 2', answer['dialog'])
+        self.assertEqual(answer['sent'], [{'set': 'set-from-before', 'numbers': [1, 2]}])
+
+    def test_use_these_cards_again_pressed_twice_sends_once(self):
+        [answer] = page(
+            ('cardsTakeBack', {'drives': OLDER_CARDS, 'answer': {'ok': True, 'message': 'Started.'}, 'twice': True})
+        )
+        self.assertEqual(len(answer['sent']), 1)
+
+    def test_other_cards_plugged_in_since_are_refused_in_the_servers_words_and_looked_at_again(self):
+        refused = (
+            'The cards plugged in are not the ones this page showed: look again, check the list, '
+            'then press Use these cards again.'
+        )
+        only_one = OLDER_CARDS[:1]
+        [answer] = page(
+            (
+                'cardsTakeBack',
+                {'drives': OLDER_CARDS, 'answer': {'ok': False, 'error': 'E21', 'message': refused}, 'after': only_one},
+            )
+        )
+        self.assertIn(refused, answer['said'])
+        self.assertNotIn('OLD2', answer['after'])  # the list shows what is plugged in now
+
+    def test_cards_of_two_older_sets_are_not_offered_together(self):
+        other = {**OLDER_CARDS[1], 'older_set': {**OLDER_CARDS[1]['older_set'], 'set': 'another-set'}}
+        [answer] = page(('cardsTakeBack', {'drives': [OLDER_CARDS[0], other], 'answer': {'ok': True}}))
+        self.assertFalse(answer['offered'])
+        self.assertIn('two different backup sets', answer['before'])
 
     def test_an_unlock_that_ran_out_while_a_dialog_was_open_asks_the_pin_and_sends_again(self):
         # Use this as card N, and a fan dialog: E43 opens Unlock changes, never a bare code.
@@ -292,7 +328,7 @@ OLDER_CARDS = [
         'fstype': 'exfat',
         'usable': False,
         'why': 'This card belongs to another backup set.',
-        'older_set': {'made': 1700000000, 'number': n},
+        'older_set': {'made': 1700000000, 'number': n, 'set': 'set-from-before'},
     }
     for n in (1, 2)
 ]
@@ -476,7 +512,7 @@ class PageInBrowserTests(unittest.TestCase):
 
 @unittest.skipUnless(playwright_works(), 'no browser here (Node, Playwright, Chromium or a built runtime missing)')
 class CardTasksInBrowserTests(unittest.TestCase):
-    """ "Check this card" and "Take these cards back" in Chromium, in both themes, against
+    """ "Check this card" and "Use these cards again" in Chromium, in both themes, against
     the stand-in: each start, its progress lines, its result, a refusal and the PIN."""
 
     setUpClass = classmethod(PageInBrowserTests.setUpClass.__func__)
@@ -517,7 +553,7 @@ class CardTasksInBrowserTests(unittest.TestCase):
                     seen = self.run_task(look=look, width=width, start='Check this card', go='Check card 2')
                     self.assertIn(['Check this card', True], seen['offered'])
                     self.assertIn(['Write to the card now', True], seen['offered'])
-                    self.assertNotIn('Take these cards back', [b[0] for b in seen['offered']])
+                    self.assertNotIn('Use these cards again', [b[0] for b in seen['offered']])
                     self.assertEqual(seen['dialog'][:2], ['BACKUP CARDS', 'Check card 2?'])
                     self.assertIn('Nothing on the card is changed or erased.', seen['dialog'][2])
                     self.assertEqual(seen['toast'], 'Checking card 2. Leave it in until the check has finished.')
@@ -539,14 +575,17 @@ class CardTasksInBrowserTests(unittest.TestCase):
                     a_task('take_back', True, 10, 52),
                     a_task('take_back', False, 52, 52, True, taken),
                 ]
-                seen = self.run_task(look=look, width=390, start='Take these cards back', go='Take the cards back')
-                self.assertIn(['Take these cards back', True], seen['offered'])
+                seen = self.run_task(look=look, width=390, start='Use these cards again', go='Use these cards')
+                self.assertIn(['Use these cards again', True], seen['offered'])
                 self.assertNotIn('Check this card', [b[0] for b in seen['offered']])
-                self.assertEqual(seen['dialog'][:2], ['BACKUP CARDS', 'Take these cards back?'])
+                self.assertEqual(seen['dialog'][:2], ['BACKUP CARDS', 'Use these cards again?'])
                 self.assertIn('cards 1 and 2', seen['dialog'][2])
                 self.assertIn('Only do this with your own cards', seen['dialog'][3])
                 self.assertEqual(seen['toast'], 'Taking the cards back.')
-                self.assertEqual(seen['lines'][0], ['Taking the cards back: 10 of 52 files…', False, True])
+                self.assertEqual(
+                    seen['lines'][0],
+                    ['Reading the cards so this server can use them again: 10 of 52 files…', False, True],
+                )
                 self.assertEqual(seen['lines'][-1], [taken, False, False])
                 self.assertEqual([r['op'] for r in StandInControl.asked].count('cards_take_back'), 1)
                 self.assertEqual(seen['errors'], [])
@@ -589,12 +628,12 @@ class CardTasksInBrowserTests(unittest.TestCase):
     def test_the_pin_is_asked_for_when_this_device_is_not_signed_in(self):
         StandInControl.drives = OLDER_CARDS
         StandInControl.start = {'ok': False, 'error': 'E43', 'message': 'Enter your PIN to change this'}
-        seen = self.run_task(look='neko', width=1280, start='Take these cards back', go='Take the cards back')
+        seen = self.run_task(look='neko', width=1280, start='Use these cards again', go='Use these cards')
         self.assertEqual(seen['asked'], ['BACKUP CARDS', 'Unlock changes'])
         self.assertEqual(seen['lines'], [])
 
     def test_while_a_task_runs_nothing_else_can_be_started(self):
-        for drives, start in (([OUR_CARD], 'Check this card'), (OLDER_CARDS, 'Take these cards back')):
+        for drives, start in (([OUR_CARD], 'Check this card'), (OLDER_CARDS, 'Use these cards again')):
             with self.subTest(start=start):
                 StandInControl.drives, StandInControl.plan = drives, [self.RUNNING_CHECK[0]]
                 seen = self.run_task(look='neko', width=1280)

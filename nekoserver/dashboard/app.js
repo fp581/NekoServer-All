@@ -2834,10 +2834,11 @@ function driveOffer(d, next) {
           older.number +
           ' of an earlier backup set' +
           (numeric(older.made) ? ' (made on ' + madeOn(older.made) + ')' : '') +
-          '. It can be taken back.'
+          '. This server can use it again.'
       ),
       action: null,
-      older: older.number
+      older: older.number,
+      set: text(older.set)
     };
   }
   if (d.usable === true) {
@@ -2854,15 +2855,16 @@ const CARDS_PIN = 'Choosing, writing and checking backup cards needs your PIN on
 function madeOn(at) {
   return new Date(at * 1000).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
 }
-/* A check or a take-back the server is running, or the last one it ran (cards-list's
- * task): one line, and whether it ended badly. Null when there is none. */
+/* A check, or cards being made this server's again ("Use these cards again", the server's
+ * take_back), running or the last one it ran (cards-list's task): one line, and whether it
+ * ended badly. Null when there is none. */
 function cardsTaskLine(task) {
   if (!task || (task.kind !== 'check' && task.kind !== 'take_back')) {
     return null;
   }
   const check = task.kind === 'check';
   if (task.running === true) {
-    let doing = 'Taking the cards back';
+    let doing = 'Reading the cards so this server can use them again';
     if (check) {
       doing = numeric(task.card) ? 'Checking card ' + task.card : 'Checking card';
     }
@@ -2870,7 +2872,7 @@ function cardsTaskLine(task) {
       numeric(task.total) && task.total > 0 ? ': ' + count(task.done) + ' of ' + plural(task.total, 'file') : '';
     return { line: doing + far + '…', running: true, failed: false };
   }
-  const done = check ? 'The check has finished.' : 'The cards are taken back.';
+  const done = check ? 'The check has finished.' : 'This server uses the cards again.';
   return {
     line: text(task.message, task.ok === false ? 'It stopped before the end.' : done),
     running: false,
@@ -2931,9 +2933,17 @@ async function startCardsTask(op, body) {
   // list shows what is plugged in now.
   await lookForCards(true);
 }
-/* A plain question before a check or a take-back, Cancel first. */
+/* A plain question before a check or cards used again, Cancel first. Its button works
+ * once: a second press while the first is on its way would start it twice. */
 function cardsConfirm(title, words, go, run) {
-  const yes = button(go, run, 'button');
+  const yes = button(
+    go,
+    () => {
+      yes.disabled = true;
+      run();
+    },
+    'button'
+  );
   const cancel = button('Cancel', () => $('dialog').close(), 'button secondary');
   const row = el('div', 'dialog-actions');
   row.append(yes, cancel);
@@ -2953,21 +2963,24 @@ function checkDialog(d, number) {
     () => startCardsTask('cards-check', { mount: d.mount, number })
   );
 }
-function takeBackDialog(numbers) {
+/* "Use these cards again": the cards of the set this server made before it was set up
+ * again. The request names that set and the cards shown (`set`, `numbers`), and the server
+ * refuses when the cards plugged in are not those (cards/tasks.rs not_as_shown). */
+function takeBackDialog(set, numbers) {
   const which =
     numbers.length === 1
       ? 'card ' + numbers[0]
       : 'cards ' + numbers.slice(0, -1).join(', ') + ' and ' + numbers[numbers.length - 1];
   cardsConfirm(
-    'Take these cards back?',
+    'Use these cards again?',
     [
       'NekoServer reads what is on ' +
         which +
         ', so it knows those files are already on a card, and then writes on to them as before. Nothing on the cards is erased.',
       'Only do this with your own cards: a card from someone else’s server would become part of yours.'
     ],
-    'Take the cards back',
-    () => startCardsTask('cards-take-back', {})
+    'Use these cards',
+    () => startCardsTask('cards-take-back', { set, numbers })
   );
 }
 function enrolDialog(d, next) {
@@ -2982,7 +2995,10 @@ function enrolDialog(d, next) {
   label.prepend(tick);
   const go = button(
     'Use this as card ' + next,
-    () => startCardsTask('cards-enrol', { mount: d.mount, number: next, acknowledged: tick.checked }),
+    () => {
+      go.disabled = true; // once: a second press would ask for the card twice
+      void startCardsTask('cards-enrol', { mount: d.mount, number: next, acknowledged: tick.checked });
+    },
     'button'
   );
   const cancel = button('Cancel', () => $('dialog').close(), 'button secondary');
@@ -3010,6 +3026,28 @@ async function writeNow() {
     return;
   }
   toast(controlMessage(answer));
+}
+/* "Use these cards again" for the cards of an earlier set plugged in, with the line that
+ * says what they are; for cards of two sets, what to do instead. */
+function useAgain(older, busy) {
+  if (!older.length) {
+    return [];
+  }
+  const sets = new Set(older.map(offer => offer.set));
+  if (sets.size > 1) {
+    return [
+      hint(
+        'Cards of two different backup sets are plugged in. Leave in only the cards of one set, then press Look again.'
+      )
+    ];
+  }
+  const numbers = older.map(offer => offer.older);
+  const go = keyed(
+    button('Use these cards again', () => takeBackDialog([...sets][0], numbers), 'button small'),
+    'cards-take-back'
+  );
+  go.disabled = busy;
+  return [el('p', '', 'These cards were made by this server before it was set up again.'), go];
 }
 function renderCards() {
   const s = state.status;
@@ -3059,20 +3097,11 @@ function renderCards() {
     }
     return row;
   });
-  const older = offers.filter(([, offer]) => offer.older).map(([, offer]) => offer.older);
-  const takeBack = older.length
-    ? [
-        keyed(
-          button('Take these cards back', () => takeBackDialog(older), 'button small'),
-          'cards-take-back'
-        )
-      ]
-    : [];
-  if (takeBack.length) {
-    takeBack[0].disabled = busy;
-  }
   put('cards-drives', [
-    ...takeBack,
+    ...useAgain(
+      offers.map(([, offer]) => offer).filter(offer => offer.older),
+      busy
+    ),
     ...(look && !found.length ? [empty('No card or USB stick is plugged in and mounted.')] : found),
     keyed(
       button(look ? 'Look again' : 'Look for cards', () => lookForCards(), 'button small secondary'),
