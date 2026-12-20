@@ -159,7 +159,7 @@ pub fn not_found(who: &str) -> String {
     } else {
         who
     };
-    format!("The nest does not have this home's slot right now: it was removed, or the drive it is kept on is not connected at {who}'s server. Ask {who} whether their Family Nest page says Its drive is not connected for your slot: then their drive needs connecting, or the server a restart, and your backups are still there. Do not ask {who} to remove the slot and make it again: that deletes the backups kept in it.")
+    format!("The nest cannot find your space right now. Either it was removed, or its drive is not connected at {who}'s server. Ask {who} if their Family Nest page says \"Its drive is not connected\" for your space. If it does, your backups are still there: their drive needs connecting, or their server a restart. Do not ask {who} to remove your space and make it again: that deletes the backups stored in it.")
 }
 
 /// The page's words for what the steps found. `who` is who keeps the nest.
@@ -184,21 +184,21 @@ pub fn verdict(
         peer
     };
     let (result, message) = match (&peer, port, login, key) {
-        (_, true, Some(200), Some(restic::Kind::Done)) => ("ok", "Connected. Backups can reach the nest.".to_string()),
-        (_, true, Some(200), Some(restic::Kind::Credentials)) => ("invalid_credentials", "The nest took the login, but the repository key in the invite is wrong. Paste the invite again exactly as it was given.".to_string()),
-        (_, true, Some(200), _) => ("service_unreachable", "The nest answered, but its backups could not be opened. Try again in a few minutes.".to_string()),
-        (_, true, Some(401 | 403), _) => ("invalid_credentials", format!("The nest refused this home's login. Ask {who} whether the slot was removed, or for a new invite.")),
+        (_, true, Some(200), Some(restic::Kind::Done)) => ("ok", "Connected. Your backups can reach the nest.".to_string()),
+        (_, true, Some(200), Some(restic::Kind::Credentials)) => ("invalid_credentials", "The nest accepted the login, but the backup key in the invite is wrong. Paste the invite again, exactly as you were given it.".to_string()),
+        (_, true, Some(200), _) => ("service_unreachable", "The nest answered, but your backups there could not be opened. Try again in a few minutes.".to_string()),
+        (_, true, Some(401 | 403), _) => ("invalid_credentials", format!("The nest refused your server's login. Ask {who} if your space was removed, or ask for a new invite.")),
         // rest-server answers 404 alike for a slot removed and for one whose drive is not
         // connected at the nest (its image is not mounted): making the slot again would
         // delete the only copy, so the words ask about the drive first.
         (_, true, Some(404), _) => ("slot_not_found", not_found(who)),
-        (_, true, _, _) => ("service_unreachable", format!("Something answered on the nest's port, but not its backup service. Ask {who} to restart their server.")),
-        (Peer::NoTailscale, false, _, _) => ("offline", "Tailscale is not running on this server. Connect it again (run setup), then test again.".to_string()),
+        (_, true, _, _) => ("service_unreachable", format!("Something answered at the nest, but not its backup service. Ask {who} to restart their server.")),
+        (Peer::NoTailscale, false, _, _) => ("offline", "Tailscale is not running on your server. Run setup again to connect it, then test again.".to_string()),
         // Which of the two Tailscale steps is missing, said plainly (FAMILY-NEST.md): the
         // share (step 1), or the access rule (step 2).
-        (Peer::Unknown, false, _, _) => ("not_shared", format!("Step 1 is missing: {who}'s server is not shared with your Tailscale. Ask {who} to share it with your Tailscale login, then accept the share in your own Tailscale account (Tailscale emails you a link). Then test again.")),
-        (Peer::Offline, false, _, _) => ("offline", format!("The nest is offline: {who}'s server is switched off or not connected to the internet. Backups wait and try again by themselves.")),
-        (Peer::Online, false, _, _) => ("no_access", format!("Step 2 is missing: {who}'s server is in your Tailscale and online, but its backup service does not let this home in. Ask {who} to add the access rule shown on your slot on their dashboard (Tailscale's Access controls), and to check Family Nest is on there. Then test again.")),
+        (Peer::Unknown, false, _, _) => ("not_shared", format!("Step 1 is missing: {who}'s server is not shared with your Tailscale. Ask {who} to share it with your Tailscale login. Then accept the share in your own Tailscale account: Tailscale e-mails you a link. Then test again.")),
+        (Peer::Offline, false, _, _) => ("offline", format!("The nest is offline: {who}'s server is switched off or has no internet. Your backups wait and try again by themselves.")),
+        (Peer::Online, false, _, _) => ("no_access", format!("Step 2 is missing: {who}'s server is in your Tailscale and online, but its backup service does not let your server in. Ask {who} to add the access rule shown for your space on their dashboard to Tailscale's Access controls. Ask them also to check that Family Nest is switched on there. Then test again.")),
     };
     let (connection, relay) = path.unwrap_or_default();
     json!({
@@ -284,7 +284,7 @@ mod tests {
         assert!(message.contains("not connected"), "{message}");
         assert!(message.contains("Its drive is not connected"), "{message}");
         assert!(
-            message.contains("Do not ask Gran to remove the slot"),
+            message.contains("Do not ask Gran to remove your space"),
             "{message}"
         );
         assert!(!message.contains("new invite"), "{message}");

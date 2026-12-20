@@ -99,7 +99,7 @@ pub fn invite_file(place: &Place, slot: &str) -> PathBuf {
 /// restic, opening a slot's repository on this disk with the maintenance key.
 pub fn maintenance_restic(place: &Place, slot: &str) -> Result<Restic> {
     let key = String::from_utf8(common::bytes(&key_of(place, slot), 4096)?)
-        .map_err(|_| Error::new("The slot's maintenance key is damaged"))?;
+        .map_err(|_| Error::new("The key your server uses to look after this space is damaged"))?;
     Ok(Restic {
         program: place.restic.clone(),
         repository: mount_of(place, slot).display().to_string(),
@@ -175,7 +175,7 @@ fn reserve(path: &Path, bytes: u64) -> Result<()> {
             60,
         )?;
     }
-    let length = libc::off_t::try_from(bytes).map_err(|_| Error::new("Slot too large"))?;
+    let length = libc::off_t::try_from(bytes).map_err(|_| Error::new("This space is too large"))?;
     // SAFETY: an open file of ours, and a length that fits off_t.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     match unsafe { libc::posix_fallocate(file.as_raw_fd(), 0, length) } {
@@ -254,7 +254,7 @@ impl SlotRequest {
             household: text("household", 60),
         };
         if request.name.is_empty() {
-            return Err(Error::new("Give the slot a name: who it is for"));
+            return Err(Error::new("Give the space a name: who it is for"));
         }
         if !(SMALLEST_GB..=LARGEST_GB).contains(&request.quota_gb) {
             return Err(Error::new("Choose a size between 1 and 100000 GB"));
@@ -264,7 +264,7 @@ impl SlotRequest {
                 || request.login.contains(char::is_whitespace)
                 || request.login.contains('"'))
         {
-            return Err(Error::new("The family member's Tailscale login is the email address they sign in to Tailscale with"));
+            return Err(Error::new("Enter the family member's Tailscale login: the email address they sign in to Tailscale with"));
         }
         Ok(request)
     }
@@ -286,7 +286,7 @@ pub fn slot_requested(place: &Place) -> Result<()> {
             .and_then(|r| create(place, &r, &super::machine::NEST.status())),
         Some("grow") => grow(place, wanted, request["quota_gb"].as_u64().unwrap_or(0)),
         Some("remove") => remove(place, wanted),
-        Some(_) => Err(Error::new("Unknown change to a slot")),
+        Some(_) => Err(Error::new("This change to a space is not known")),
     };
     let result = match &done {
         Ok(slot) => {
@@ -307,7 +307,7 @@ fn find_slot(place: &Place, id: &str) -> Result<Value> {
     slots(place)
         .into_iter()
         .find(|s| s["id"] == id && !id.is_empty())
-        .ok_or_else(|| Error::new("No such slot"))
+        .ok_or_else(|| Error::new("This space is not on your server any more"))
 }
 
 /// Make the slot `id` bigger, to `quota_gb`, while it stays in use: its image grows on
@@ -318,13 +318,13 @@ pub fn grow(place: &Place, id: &str, quota_gb: u64) -> Result<String> {
     let now_gb = slot["quota_gb"].as_u64().unwrap_or(0);
     if quota_gb <= now_gb || quota_gb > LARGEST_GB {
         return Err(Error::new(&format!(
-            "Choose a size above the slot's {now_gb} GB, up to {LARGEST_GB} GB. A slot is never made smaller"
+            "Choose a size above this space's {now_gb} GB, up to {LARGEST_GB} GB. A space can only grow, never shrink"
         )));
     }
     let mount = mount_of(place, id);
     if !common::mounted(&mount) {
         return Err(Error::new(
-            "The slot is not mounted. Restart the server, or check the media drive",
+            "This space's drive is not connected. Restart your server, or check the media drive",
         ));
     }
     let image = image_of(place, id);
@@ -332,7 +332,7 @@ pub fn grow(place: &Place, id: &str, quota_gb: u64) -> Result<String> {
     let (_, free) = common::room(&place.images)?;
     if free < extra + 2_000_000_000 {
         return Err(Error::new(&format!(
-            "The drive has {} free, not enough for {} more and some room to spare",
+            "The drive has only {} free. It needs {} more, plus some room to spare",
             super::size_words(free),
             super::size_words(extra)
         )));
@@ -343,7 +343,7 @@ pub fn grow(place: &Place, id: &str, quota_gb: u64) -> Result<String> {
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(&image)?;
     let length = libc::off_t::try_from(quota_gb * 1_000_000_000)
-        .map_err(|_| Error::new("Slot too large"))?;
+        .map_err(|_| Error::new("This space is too large"))?;
     // SAFETY: an open file of ours, and a length that fits off_t.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     match unsafe { libc::posix_fallocate(file.as_raw_fd(), 0, length) } {
@@ -366,7 +366,7 @@ pub fn grow(place: &Place, id: &str, quota_gb: u64) -> Result<String> {
     let device = said.lines().next().unwrap_or("").trim().to_string();
     if code != 0 || !device.starts_with("/dev/loop") {
         return Err(Error::new(
-            "The slot's disk image could not be found among the loop devices",
+            "This space's storage file could not be found among the open loop devices",
         ));
     }
     tool(&restic::args(&["losetup", "-c", &device]), "", 120)?;
@@ -397,7 +397,7 @@ pub fn remove(place: &Place, id: &str) -> Result<String> {
     find_slot(place, id)?;
     let Ok(_tidying) = common::lock(&place.host_file("maintenance.lock")) else {
         return Err(Error::new(
-            "The daily tidy-up of old backups, or the weekly check of the backups, is running. Try again when it is done",
+            "The daily clean-up of old backups or the weekly check of the backups is running. Try again when it is done",
         ));
     };
     let mount = mount_of(place, id);
@@ -406,13 +406,13 @@ pub fn remove(place: &Place, id: &str) -> Result<String> {
     // drive for good.
     if images_drive_away(place) && !image_of(place, id).exists() {
         return Err(Error::new(
-            "The media drive that holds this slot is not connected. Connect it, then remove the slot",
+            "The media drive that holds this space is not connected. Connect it, then remove the space",
         ));
     }
     remove_login(&place.settings["host"], id)?;
     if backup_at_work(&mount) {
         return Err(Error::new(
-            "A backup is at work in this slot right now. Its login is removed already, so it stops soon: try again in a few minutes",
+            "A backup is running in this space right now. Its login is already removed, so it stops soon. Try again in a few minutes",
         ));
     }
     common::stage("removing the slot");
@@ -452,7 +452,7 @@ pub fn add_login(host: &Value, id: &str, password: &str) -> Result<()> {
     let mut htpasswd = words(&host["htpasswd"]);
     if htpasswd.is_empty() {
         return Err(Error::new(
-            "The backup service's login tool is not set up. Run setup again",
+            "The backup service's login tool is not set up. Run setup again: sudo bash install.sh",
         ));
     }
     htpasswd.push(id.to_string());
@@ -508,18 +508,18 @@ pub fn images_drive_away(place: &Place) -> bool {
 pub fn create(place: &Place, request: &SlotRequest, machine: &Value) -> Result<String> {
     if !place.host_enabled() {
         return Err(Error::new(
-            "This server does not keep family backups: switch Family Nest on in setup",
+            "Your server does not store family backups. Switch Family Nest on in setup",
         ));
     }
     // Every invite names the nest's own Tailscale machine, which runs only the backup
     // service: sharing it gives the family member that and nothing else of this server.
     let address = machine["address"].as_str().unwrap_or("");
     if machine["state"] != "on" || !invite::tailscale_ipv4(address) {
-        return Err(Error::new("The nest is not signed in to Tailscale and running yet. Sign it in under The nest on Tailscale on this page (or wait a minute while it restarts), then make the slot. Nothing was made"));
+        return Err(Error::new("The nest is not signed in to Tailscale and running yet, so nothing was made. Sign it in under The nest on Tailscale on this page, or wait a minute while it restarts. Then make the space again"));
     }
     if images_drive_away(place) {
         return Err(Error::new(
-            "The media drive is not connected. Connect it (or restart the server), then make the slot",
+            "The media drive is not connected. Connect it or restart your server, then make the space",
         ));
     }
     restic::new_enough(&place.restic)?;
@@ -528,7 +528,7 @@ pub fn create(place: &Place, request: &SlotRequest, machine: &Value) -> Result<S
     let (_, free) = common::room(&place.images)?;
     if free < bytes + 2_000_000_000 {
         return Err(Error::new(&format!(
-            "The drive has {} free, not enough for a {} GB slot and some room to spare. Choose a smaller size",
+            "The drive has only {} free, not enough for a {} GB space plus some room to spare. Choose a smaller size",
             super::size_words(free),
             request.quota_gb
         )));
@@ -586,7 +586,7 @@ fn make(
     let init = restic.run(&restic::args(&["init"]), Duration::from_secs(300))?;
     if init.code != 0 {
         return Err(Error::new(&format!(
-            "restic could not make the repository: {}",
+            "The backup store for this space could not be made. What restic said: {}",
             restic::reason(&init.stderr, &[&maintenance])
         )));
     }
@@ -599,7 +599,7 @@ fn make(
     let added = added?;
     if added.code != 0 {
         return Err(Error::new(&format!(
-            "restic could not add the family key: {}",
+            "The family member's key could not be added. What restic said: {}",
             restic::reason(&added.stderr, &[&maintenance, &family_key])
         )));
     }
@@ -745,7 +745,7 @@ pub fn mount_all(place: &Place, start: bool) -> Result<()> {
     match failed.is_empty() {
         true => Ok(()),
         false => Err(Error::new(&format!(
-            "Some family slots could not be mounted: {}",
+            "Some family members' spaces could not be opened: {}",
             failed.join("; ")
         ))),
     }
@@ -981,7 +981,7 @@ pub fn preview(place: &Place, slot: &Value) -> Result<Value> {
     )?;
     if done.code != 0 {
         return Err(Error::new(&format!(
-            "The dry run failed: {}",
+            "The list of old backups to delete could not be made. What restic said: {}",
             restic::reason(&done.stderr, &[&restic.password])
         )));
     }
@@ -1003,7 +1003,7 @@ pub fn preview_requested(place: &Place) -> Result<()> {
     let slot = slots(place)
         .into_iter()
         .find(|s| s["id"] == wanted)
-        .ok_or_else(|| Error::new("No such slot"))?;
+        .ok_or_else(|| Error::new("This space is not on your server any more"))?;
     if let Err(e) = preview(place, &slot) {
         write(
             &place.host_file(&format!("preview-{wanted}.json")),
@@ -1058,12 +1058,12 @@ pub fn maintain(place: &Place, slot: &Value) -> Result<Value> {
     let mount = mount_of(place, id);
     if !common::mounted(&mount) {
         return Err(Error::new(
-            "The slot is not mounted. Restart the server, or check the media drive",
+            "This space's drive is not connected. Restart your server, or check the media drive",
         ));
     }
     if backup_at_work(&mount) {
         return Ok(
-            json!({"result": "postponed", "at": super::now(), "message": "A backup was at work in this slot, so the tidy-up waits for it to finish."}),
+            json!({"result": "postponed", "at": super::now(), "message": "A backup was running in this space, so the clean-up waits for it to finish."}),
         );
     }
     let shown = current_preview(place, slot)?;
@@ -1084,7 +1084,7 @@ pub fn maintain(place: &Place, slot: &Value) -> Result<Value> {
         let done = restic.run(&forget, Duration::from_secs(1800))?;
         if done.code != 0 {
             return Err(Error::new(&format!(
-                "Old backups could not be removed: {}",
+                "Old backups could not be deleted. What restic said: {}",
                 restic::reason(&done.stderr, &[&restic.password])
             )));
         }
@@ -1096,12 +1096,12 @@ pub fn maintain(place: &Place, slot: &Value) -> Result<Value> {
             prune.extend(extra.iter().map(ToString::to_string));
             let done = restic.run(&prune, Duration::from_secs(12 * 3600))?;
             if done.code != 0 {
-                return Err(Error::new(&format!("The room of old backups could not be freed: {}", restic::reason(&done.stderr, &[&restic.password]))));
+                return Err(Error::new(&format!("Old backups were deleted, but their room could not be freed. What restic said: {}", restic::reason(&done.stderr, &[&restic.password]))));
             }
             let low = !extra.is_empty();
-            (true, low, if low { "Tidied up. The slot was nearly full, so only room nothing used was freed (such as what a backup that did not fit left behind)." } else { "Tidied up." })
+            (true, low, if low { "Done. The space was nearly full, so only unused room was freed, such as what a backup that did not fit left behind." } else { "Done." })
         }
-        None => (false, true, "Old backups were removed, but the slot is too full to free their room safely. Make the slot bigger (Change size)."),
+        None => (false, true, "Old backups were deleted, but the space is too full to free their room safely. Make the space bigger with Change size or remove."),
     };
     let _ = fs::remove_file(place.host_file(&format!("preview-{id}.json")));
     let mut done = json!({"result": "done", "at": super::now(), "removed": ids, "pruned": pruned, "low_space": low_space, "message": message});
@@ -1109,8 +1109,8 @@ pub fn maintain(place: &Place, slot: &Value) -> Result<Value> {
         let count = shown["future"].as_array().map_or(0, Vec::len);
         done["future"] = json!({"count": count, "newest": newest});
         done["message"] = json!(format!(
-            "Nothing was removed: {} of this slot dated in the future (the newest says {newest}). Old backups are not removed from this slot until those are gone, so that no real backup is removed in their place.",
-            common::plural(count as u64, "restore point is", "restore points are")
+            "Nothing was deleted: {} in this space dated in the future (the newest says {newest}). Old backups stay until those are gone, so no real backup is deleted in their place.",
+            common::plural(count as u64, "backup is", "backups are")
         ));
     }
     Ok(done)
@@ -1166,7 +1166,7 @@ fn done_on(entry: &Value, day: &str) -> bool {
 /// runs beside it, nor beside a slot being removed (which unmounts the slot under it).
 pub fn maintain_now(place: &Place) -> Result<()> {
     let Ok(_lock) = common::lock(&place.host_file("maintenance.lock")) else {
-        return Err(Error::new("A tidy-up is running already"));
+        return Err(Error::new("A clean-up of old backups is running already"));
     };
     maintain_all(place, true)
 }
@@ -1291,7 +1291,7 @@ mod tests {
         assert!(slot_requested(&place).is_ok());
         let result = read(&place.host_file("slot-result.json"));
         assert_eq!(result["state"], "failed");
-        assert_eq!(result["message"], "Unknown change to a slot");
+        assert_eq!(result["message"], "This change to a space is not known");
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1597,7 +1597,10 @@ mod tests {
         fs::create_dir_all(mount_of(&place, "nest-ab12").join("locks")).unwrap();
         fs::write(mount_of(&place, "nest-ab12").join("locks/new"), "lock").unwrap();
         let refused = remove(&place, "nest-ab12").unwrap_err().to_string();
-        assert!(refused.starts_with("A backup is at work"), "{refused}");
+        assert!(
+            refused.starts_with("A backup is running in this space"),
+            "{refused}"
+        );
         assert_eq!(fs::read_to_string(&auth).unwrap(), "nest-cd34:$2y$hash2\n");
         assert_eq!(slots(&place).len(), 1);
         let _ = fs::remove_dir_all(&root);
