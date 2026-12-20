@@ -402,7 +402,8 @@ def retire_old(data, log=print, lib=Path('/usr/local/lib'), units=SYSTEMD_UNITS,
         old += [p for p in release_folders(home) if p.name != current and not in_use(p, units)]
     old += retired_bundles(data / 'installer/releases', current, units, proven_release(current, journal))
     old = [p for p in old if p.name.split('.replaced-')[0] not in needed]
-    old = [p for p in old if settings_carried(p, data / 'installer/releases' / current, log)]
+    releases = data / 'installer/releases'
+    old = [p for p in old if p.parent != releases or settings_carried(p, releases / current, log)]
     for folder in old:
         shutil.rmtree(folder, ignore_errors=True)
     if old:
@@ -414,8 +415,8 @@ def settings_carried(folder, kept, log=print):
     """Whether `folder` may go as far as its settings go: a release bundle's settings (its
     config.json and the earlier copies it kept, the oldest of them from before Linux was
     reinstalled) are copied first into the kept copy of the release running now, as
-    modules/recovery.set_aside does, so none is lost. A folder that holds none (a runtime
-    copy) may go; one whose settings could not be copied stays."""
+    modules/recovery.set_aside does, so none is lost. One that holds none may go; one
+    whose settings could not be copied stays."""
     from modules import recovery
 
     if not recovery.settings_files(folder):

@@ -2139,13 +2139,18 @@ class KeptCopyTests(unittest.TestCase):
         # The oldest settings, from before Linux was reinstalled: only that release has them.
         (releases / 'v0.0.1/config.previous-20250101-000000.json').write_text('{"storage": "from before"}\n')
         lib, units = Path(self.tmp.name) / 'lib', Path(self.tmp.name) / 'units'
-        lib.mkdir()
         units.mkdir()
+        # A runtime copy's own config.json is no settings file: it is not carried.
+        runtime = lib / native_runtime.SYSTEM_HOMES[0] / 'v0.0.1'
+        runtime.mkdir(parents=True)
+        (runtime / 'config.json').write_text('{"the dashboard": "its own"}\n')
         removed = native_runtime.retire_old(self.data, self.logged.append, lib=lib, units=units)
         self.assertIn(releases / 'v0.0.1', removed)
+        self.assertIn(runtime, removed)
         kept = [p.read_text() for p in dest.glob('config*.json')]
         self.assertIn('{"storage": "from before"}\n', kept)
         self.assertIn('{"storage": "the same"}\n', kept)
+        self.assertNotIn('{"the dashboard": "its own"}\n', kept)
 
     def test_a_release_bundle_a_service_still_runs_from_is_not_retired(self):
         import native_runtime
