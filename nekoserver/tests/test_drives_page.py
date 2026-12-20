@@ -345,6 +345,19 @@ class DrivesPageTests(unittest.TestCase):
         self.assertIn('what was added or changed in your photos after the move is not in it', gone)
         self.assertIn('stays on the Extra drive d3, if it comes back', gone)
 
+    def test_a_move_back_beside_the_backups_needs_the_same_tick_as_a_move_there(self):
+        # The look gives each old copy the "beside" of a move back to its drive
+        # (storage_jobs.py look); the job refuses the move back without the tick.
+        said = page(
+            ('besideTick', {'copy': 'a', 'beside': ['photos'], 'beside_words': 'Your photos would then be…'}),
+            ('besideTick', {'copy': 'a', 'beside': [], 'beside_words': None}),
+        )
+        self.assertEqual(said, [True, False])
+        source = (ROOT / 'dashboard/app.js').read_text()
+        move_back = source[source.index('function moveBack(') : source.index('function deleteOld(')]
+        self.assertIn('besideTick(copy)', move_back)
+        self.assertIn('go({ beside_ok: true })', move_back)
+
     def test_a_change_that_could_not_be_finished_offers_try_again_and_give_it_up(self):
         said = page(
             ('stuckActions', {'working': False, 'unfinished': True, 'result': {'state': 'failed'}}),

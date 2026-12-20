@@ -131,6 +131,13 @@ pub fn checked(op: &str, request: &Value) -> std::result::Result<Value, &'static
         asked["kind"] = json!(kind);
         Ok(())
     };
+    // The tick for a move, or a move back, that backs a kind up on its own drive
+    // (storage_jobs.py beside_ticked): passed on only when it is true.
+    let beside_tick = |asked: &mut Value| {
+        if request["beside_ok"] == true {
+            asked["beside_ok"] = json!(true);
+        }
+    };
     let copy = |asked: &mut Value| -> std::result::Result<(), &'static str> {
         asked["copy"] = json!(hex16(&request["copy"]).ok_or("Which old copy?")?);
         Ok(())
@@ -158,15 +165,12 @@ pub fn checked(op: &str, request: &Value) -> std::result::Result<Value, &'static
         "move" => {
             kind(&mut asked)?;
             asked["to"] = json!(place(&request["to"]).ok_or("Move it to which drive?")?);
-            // The tick for a move that backs a kind up on its own drive (storage_jobs.py
-            // beside_backups): passed on only when it is true.
-            if request["beside_ok"] == true {
-                asked["beside_ok"] = json!(true);
-            }
+            beside_tick(&mut asked);
         }
         "back" => {
             kind(&mut asked)?;
             copy(&mut asked)?;
+            beside_tick(&mut asked);
         }
         "delete_old" => {
             kind(&mut asked)?;
@@ -632,6 +636,24 @@ mod tests {
             )
             .unwrap(),
             json!({"job": "move", "kind": "photos", "to": "d3"})
+        );
+        // A move back takes the same tick (it may put a kind beside its backups too).
+        let old = "0123456789abcdef";
+        assert_eq!(
+            checked(
+                "app_data_move_back",
+                &json!({"kind": "photos", "copy": old, "beside_ok": true})
+            )
+            .unwrap(),
+            json!({"job": "back", "kind": "photos", "copy": old, "beside_ok": true})
+        );
+        assert_eq!(
+            checked(
+                "app_data_move_back",
+                &json!({"kind": "photos", "copy": old, "beside_ok": 1})
+            )
+            .unwrap(),
+            json!({"job": "back", "kind": "photos", "copy": old})
         );
         for to in ["d2", "d100", "d03", "/mnt/x", "hdd"] {
             assert!(

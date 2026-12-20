@@ -10402,18 +10402,21 @@ function moveBackWords(k, copy) {
   return 'The old copy is used again, with what changed since copied over first. The copy where they are now stays there until you delete it.';
 }
 function moveBack(k, copy) {
-  confirmDialog(
-    'DRIVES',
-    'Move your ' + text(k.words).toLowerCase() + ' back to the ' + text(copy.place_words, 'drive') + '?',
-    moveBackWords(k, copy),
-    'Move back',
-    () =>
-      void drivesChange(
-        'data-move-back',
-        { kind: k.kind, copy: copy.copy },
-        'Moving your ' + text(k.words).toLowerCase() + ' back…'
-      )
-  );
+  const question = 'Move your ' + text(k.words).toLowerCase() + ' back to the ' + text(copy.place_words, 'drive') + '?';
+  const go = ticked =>
+    void drivesChange(
+      'data-move-back',
+      { kind: k.kind, copy: copy.copy, ...ticked },
+      'Moving your ' + text(k.words).toLowerCase() + ' back…'
+    );
+  // Back onto the drive of its own backup: the same warning and tick as a move there.
+  if (besideTick(copy)) {
+    besideTickDialog('DRIVES', question, [moveBackWords(k, copy), text(copy.beside_words)], 'Move back', () =>
+      go({ beside_ok: true })
+    );
+    return;
+  }
+  confirmDialog('DRIVES', question, moveBackWords(k, copy), 'Move back', () => go({}));
 }
 function deleteOld(k, copy) {
   typedDialog(
@@ -10494,32 +10497,40 @@ function besideTick(t) {
   return words(object(t).beside).length > 0;
 }
 function besideDialog(k, t) {
-  const tick = el('input');
-  tick.type = 'checkbox';
-  tick.id = 'drive-beside-ack';
-  const label = el('label', 'field check', 'I understand: the backup would be on the same drive.');
-  label.prepend(tick);
-  const go = button(
+  besideTickDialog(
+    'MOVE ' + text(k.words, 'data').toUpperCase(),
+    'Move to ' + text(t.words, t.to) + '?',
+    [text(t.beside_words)],
     'Move here',
-    () => {
-      $('dialog').close();
+    () =>
       void drivesChange(
         'data-move',
         { kind: k.kind, to: t.to, beside_ok: true },
         'Moving your ' + text(k.words).toLowerCase() + '…'
-      );
+      )
+  );
+}
+/* A window whose button (`label`, then `go`) works only once the tick under its words
+ * (`said`, one paragraph each) says the backup on the same drive is understood. */
+function besideTickDialog(title, heading, said, label, go) {
+  const tick = el('input');
+  tick.type = 'checkbox';
+  tick.id = 'drive-beside-ack';
+  const ack = el('label', 'field check', 'I understand: the backup would be on the same drive.');
+  ack.prepend(tick);
+  const press = button(
+    label,
+    () => {
+      $('dialog').close();
+      go();
     },
     'button small'
   );
-  go.disabled = true;
+  press.disabled = true;
   tick.addEventListener('change', () => {
-    go.disabled = !tick.checked;
+    press.disabled = !tick.checked;
   });
-  openDialog('MOVE ' + text(k.words, 'data').toUpperCase(), 'Move to ' + text(t.words, t.to) + '?', [
-    el('p', '', text(t.beside_words)),
-    label,
-    go
-  ]);
+  openDialog(title, heading, [...said.map(line => el('p', '', line)), ack, press]);
 }
 function kindCard(k, busy, signed, outcome) {
   const card = el('article', 'card drive-kind');

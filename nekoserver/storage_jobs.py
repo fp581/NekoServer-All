@@ -733,18 +733,23 @@ def targets(config, kind, size):
         if to == place_of(config, kind):
             continue
         why = target_problem(config, kind, to, size)
-        beside = beside_backups(config, kind, to) if why is None else []
         found.append(
             {
                 'to': to,
                 'words': place_words(to),
                 'ok': why is None,
                 'why_not': why,
-                'beside': beside,
-                'beside_words': beside_words(config, beside) if beside else None,
+                **(beside_of(config, kind, to) if why is None else {'beside': [], 'beside_words': None}),
             }
         )
     return found
+
+
+def beside_of(config, kind, to):
+    """What the page shows of a move of `kind` to `to` that backs kinds up on their own
+    drive: which (beside_backups) and the words its window says."""
+    beside = beside_backups(config, kind, to)
+    return {'beside': beside, 'beside_words': beside_words(config, beside) if beside else None}
 
 
 # What the backups protect on the drive they go to: the photos (their archive) and the
@@ -1049,6 +1054,9 @@ def look(config, world=None, measure=du, arrays=None):
                 c,
                 delete_why_not=delete_problem(config, c['kind']),
                 here_away=away(config, place_of(config, c['kind'])),
+                # A move back to it that would back a kind up on its own drive: the same
+                # warning and tick as a move there (targets).
+                **beside_of(config, c['kind'], c['place']),
             )
             for c in copies
         ],
@@ -1618,13 +1626,7 @@ def move(job):
     problem = target_problem(job.config, kind, to, size)
     if problem:
         raise Stop(problem + ' Nothing was changed.')
-    beside = beside_backups(job.config, kind, to)
-    if beside and job.request.get('beside_ok') is not True:
-        raise Stop(
-            beside_words(job.config, beside)
-            + f' Tick that you understand in the move window to move {"it" if kind == "music" else "them"} anyway. '
-            + 'Nothing was changed.'
-        )
+    beside_ticked(job, kind, to, 'move window', 'move {them}')
     staging = root_of(job.config, to) / NEW_COPY.format(kind=kind, id=job.id)
     new = paths(job.config, kind, to, staging)
     for folder, skip in zip(paths(job.config, kind, to), kind_skips(kind)):
@@ -1636,6 +1638,18 @@ def move(job):
         f'Your {KIND_WORDS[kind]} {verb(kind, "are")} on {place_words(to)} now. The old copy stays on '
         f'{place_words(here)} until you delete it.'
     )
+
+
+def beside_ticked(job, kind, to, window, doing):
+    """A move (or a move back) that would back a kind up on the drive it is on goes only
+    with the tick its window asks for (`window`, `doing`: the words of what it does), or Stop."""
+    beside = beside_backups(job.config, kind, to)
+    if beside and job.request.get('beside_ok') is not True:
+        raise Stop(
+            beside_words(job.config, beside)
+            + f' Tick that you understand in the {window} to {doing.format(them=verb(kind, "them"))} anyway. '
+            + 'Nothing was changed.'
+        )
 
 
 def steps_working(config):
@@ -2307,6 +2321,8 @@ def back(job):
             f'Not enough room on {place_words(to)}: needs {size_words(room)} more, {size_words(free)} free. '
             'Nothing was changed.'
         )
+    # The same warning and tick as a move to that drive.
+    beside_ticked(job, kind, to, 'move back window', 'move {them} back')
     staging = root_of(job.config, to) / NEW_COPY.format(kind=kind, id=job.id)
     job.journal(
         'copy', False, staging=str(staging), here=here, to=to, before=steps_working(job.config), here_away=bool(lost)
