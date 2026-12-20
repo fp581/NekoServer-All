@@ -333,14 +333,16 @@ impl Storage {
             .one
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // A job at work first: it keeps a journal while it works, which is not a change
+        // that did not finish.
+        if self.running() || self.waiting() {
+            return refuse("E47", fact("busy"));
+        }
         // "Try again" and "Give it up" are for the unfinished change only; every other job
         // waits for it, so the unfinished change never locks the page for good.
         let way_on = matches!(asked["job"].as_str(), Some("retry" | "give_up"));
         if self.unfinished() != way_on {
             return refuse("E47", if way_on { NOTHING_WAITS } else { UNFINISHED });
-        }
-        if self.running() || self.waiting() {
-            return refuse("E47", fact("busy"));
         }
         let Ok(id) = crate::control::random_hex(8) else {
             return refuse("E46", NOT_STARTED);
@@ -755,6 +757,21 @@ mod tests {
             "nothing to try again"
         );
         assert_eq!(s.start("app_storage_look", &json!({}))["ok"], true);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A request while a move runs (its journal is written while it works) is told the
+    /// page is busy, never that a change did not finish and the server needs a restart.
+    #[test]
+    fn a_request_during_a_running_move_is_told_busy() {
+        let (s, systemd, root) = storage("busy");
+        systemd.active.store(true, Ordering::SeqCst);
+        fs::write(root.join("state/journal.json"), "{}").unwrap();
+        for op in ["app_storage_look", "app_data_retry"] {
+            let said = s.start(op, &json!({}));
+            assert_eq!(said["error"], "E47", "{op}");
+            assert_eq!(said["message"], fact("busy"), "{op}");
+        }
         let _ = fs::remove_dir_all(&root);
     }
 
