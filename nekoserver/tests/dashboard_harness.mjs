@@ -614,7 +614,7 @@ SPECIAL.approveFlow = async argument => {
     sig: entry.repair.sig
   };
   // The card as it is now: its Approve button, pressed (when it still has one).
-  const again = buttonNamed(byId('ask-log'), 'Approve');
+  const again = buttonNamed(byId('ask-log'), 'Run this fix');
   if (again) await again.clicked();
   return { first, second: { sent, card: shown(byId('ask-log')), state: entry.repair.state } };
 };
@@ -633,7 +633,7 @@ SPECIAL.bugBoxCopy = async argument => {
   Object.defineProperty(globalThis, 'navigator', { value: clipboard ? { clipboard } : {}, configurable: true });
   const box = app.bugBox('NekoServer x\nQuestion: why?');
   const area = find(box, n => n.tag === 'textarea');
-  await buttonNamed(box, 'Copy').clicked();
+  await buttonNamed(box, 'Copy report').clicked();
   return { lines: shown(box), selected: area.selected, said: byId('toast').textContent };
 };
 // An answer that failed part-way, as the page gets it and shows it. argument: what
@@ -1078,7 +1078,7 @@ SPECIAL.addRetry = async ({ item, s }) => {
 
 /* A dialog whose unlock ran out while it was open: its button pressed (the server refuses
    that first request with E43), then the PIN typed into the dialog that opens.
-   argument: 'enrol' (Use this as card 2) or 'rename' (Name this fan). The dialog then
+   argument: 'enrol' (Use as backup card 2) or 'rename' (Name this fan). The dialog then
    shown, and the requests sent. */
 SPECIAL.unlockRanOut = async which => {
   const byId = keptPage();
@@ -1099,7 +1099,7 @@ SPECIAL.unlockRanOut = async which => {
   const submit = form => form.clicked({ preventDefault() {} });
   if (which === 'enrol') {
     app.enrolDialog({ mount: '/run/media/amy/CARD' }, 2);
-    await buttonNamed(byId('dialog-content'), 'Use this as card 2').clicked();
+    await buttonNamed(byId('dialog-content'), 'Use as backup card 2').clicked();
   } else {
     app.renameDialog('fan', 'f1', 'Old', 'Fan 1');
     await submit(find(byId('dialog-content'), n => n.tag === 'form'));
@@ -1232,7 +1232,7 @@ SPECIAL.cardsTakeBack = async ({ drives, answer, twice = false, after = null }) 
   press(open);
   const title = byId('dialog-title').textContent,
     dialog = shown(byId('dialog-content'));
-  const go = buttonNamed(byId('dialog-content'), 'Use these cards');
+  const go = buttonNamed(byId('dialog-content'), 'Use these cards again');
   const pressed = [press(go)];
   if (twice) {
     pressed.push(press(go));

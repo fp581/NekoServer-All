@@ -121,7 +121,7 @@ function ago(at) {
   }
   const d = nowSeconds() - at;
   if (d < -60) {
-    return 'in the future (check the server clock)';
+    return 'in the future (check your server’s clock)';
   }
   if (d < 60) {
     return 'just now';
@@ -210,7 +210,7 @@ const LABELS = {
   pass: 'Passed',
   fail: 'Failed',
   critical: 'Urgent',
-  warning: 'Review',
+  warning: 'Needs a look',
   unknown: 'Not checked yet',
   needs_setup: 'Setup needed',
   stale: 'Overdue',
@@ -230,7 +230,7 @@ const LABELS = {
   disabled: 'Checks off',
   complete: 'All checked',
   pending: 'Not finished',
-  outdated: 'Needs recheck',
+  outdated: 'Out of date',
   not_set_up: 'Not set up yet'
 };
 const ROUTES = {
@@ -274,42 +274,54 @@ const CONTROL_ROUTES = new Set([
 /* Short, stable error codes. E10-E42 come from the server; E01, E02 and E12 are
  * noticed by this page. DASHBOARD.md lists the same table. */
 const ERRORS = {
-  E01: ['Can’t reach the server', 'Check that the server is on. Away from home, turn on Tailscale on this device.'],
-  E02: ['The server is slow to answer', 'It may be busy (a backup or update). The page keeps trying by itself.'],
-  E10: ['Readings not ready yet', 'The server takes its first readings within a minute of starting.'],
-  E11: ['Readings could not be read', 'Usually fixes itself within a minute. If not, run setup again.'],
-  E12: ['Readings are out of date', 'The reading service stopped. Help shows the command to check it.'],
-  E20: ['Live readings unavailable', 'Hardware readings come back by themselves. If not, restart the dashboard.'],
+  E01: ['Can’t reach your server', 'Check that your server is on. Away from home, turn on Tailscale on this device.'],
+  E02: [
+    'Your server is slow to answer',
+    'It may be busy with a backup or an update. This page keeps trying by itself.'
+  ],
+  E10: ['No readings yet', 'Your server takes its first readings within a minute of starting.'],
+  E11: ['Can’t read the latest readings', 'This usually fixes itself within a minute. If not, run setup again.'],
+  E12: [
+    'The readings are out of date',
+    'The service that takes readings has stopped. Help shows the command to check it.'
+  ],
+  E20: [
+    'No live readings right now',
+    'Hardware readings come back by themselves. If they don’t, restart the dashboard.'
+  ],
   E21: [
     'The control service is not running',
-    'It runs the PIN, fans and lights, and every app change and Ask Neko. Help shows the command to check it.'
+    'It handles the PIN, fans and lights, every app change and Ask Neko. Help shows how to check it.'
   ],
   E40: ['Page not found', 'Use the menu to go back.'],
-  E41: ['Open the dashboard from its own address', 'Use the address setup gave you (this computer or Tailscale).'],
-  E42: ['Request not supported', 'Reload the page.'],
+  E41: [
+    'Open the dashboard from its own address',
+    'Use the address setup gave you, on this computer or through Tailscale.'
+  ],
+  E42: ['This request is not supported', 'Reload the page.'],
   E43: [
     'Enter your PIN to change this',
-    'Fans and lights elsewhere; apps, updates, Ask Neko, media, drives, cards, old backups, Family Nest everywhere.'
+    'Fans, lights on other devices. Apps, updates, Ask Neko, media, drives, cards, old backups, Family Nest on all.'
   ],
   E44: [
     'Wrong PIN',
-    'Check the PIN and try again. Forgot it? DASHBOARD.md, “Your PIN”, says how to find it or choose a new one.'
+    'Check your PIN and try again. Forgot it? DASHBOARD.md, “Your PIN”, says how to find it or pick a new one.'
   ],
   E45: [
-    'Too many tries; wait a while',
-    'Five wrong PINs lock out this device for 5 minutes, then twice as long each time. Other devices count apart.'
+    'Too many wrong PINs',
+    'After five wrong PINs this device waits 5 minutes, then twice as long each time. Each device counts alone.'
   ],
   E46: [
-    'The change could not be saved',
-    'Nothing was changed. The server’s system drive may be full or failing: Help → “Fans don’t change”.'
+    'Your change could not be saved',
+    'Nothing changed. Your server’s system drive may be full or failing. See Help, “Fans don’t change”.'
   ],
   E47: [
-    'Not now: something else is using it',
+    'Not now, your server is busy',
     'A backup, the monthly update or another restart is running. Try again when it has finished.'
   ],
   E48: [
-    'Protected: can’t be stopped from here',
-    'Databases, backups and the system are never stopped here: whole apps restart, desktop apps close.'
+    'This can’t be stopped from here',
+    'Databases, backups and the system never stop from here. Restart the whole app, or close a desktop app.'
   ]
 };
 class CodedError extends Error {
@@ -786,11 +798,11 @@ function alertIssues(s, add) {
     const byJob = id.startsWith('app:') && (allPaused || paused.has(id.slice(4)));
     add(
       id || 'alert-' + s.alerts.indexOf(alert),
-      text(alert.title, 'Server needs attention'),
+      text(alert.title, 'Your server needs attention'),
       byJob
-        ? 'A backup, an update, an add or a drive or media folder change is running, so this may be expected: ' +
-            'it stops the apps for a while, and they start again by themselves when it ends.'
-        : text(alert.detail, 'Open the guide to review it.'),
+        ? 'A backup, an update, an app being added, or a drive or media folder change is running. ' +
+            'It stops your apps for a while, so this may be expected. They start again by themselves when it ends.'
+        : text(alert.detail, 'Open the guide to see what to do.'),
       guideFor(id),
       severity(alert.level === 'critical'),
       unit
@@ -814,7 +826,7 @@ function appIssues(s, add) {
       add(
         'app:' + app.id,
         appSpec(app.id, app).name + ' · ' + (LABELS[st] || 'Status unknown'),
-        'Check the app. Running is not the same as working: try opening it.',
+        'Try opening the app. An app can be running and still not work.',
         'apps',
         severity(['unhealthy', 'exited', 'dead'].includes(st))
       );
@@ -827,7 +839,7 @@ function appIssues(s, add) {
       'setup-unfinished',
       'Setup isn’t finished yet',
       (notSetUp.length === 1 ? names + ' is' : names + ' are') +
-        ' not set up yet. Run setup again on the server: it carries on where it stopped.',
+        ' not set up yet. Run setup again on your server. It carries on where it stopped.',
       'setup'
     );
   }
@@ -850,7 +862,7 @@ function arrayShown(a) {
 function arrayLostIssues(a, shown, reason, add) {
   add(
     'array-lost:' + a.id,
-    shown + (a.status === 'rebuilding' ? ' has one copy fewer' : ' has lost a drive'),
+    shown + (a.status === 'rebuilding' ? ' has one copy fewer than usual' : ' has lost a drive'),
     reason,
     'storage',
     'critical'
@@ -859,7 +871,7 @@ function arrayLostIssues(a, shown, reason, add) {
     add(
       'array-rebuild:' + a.id,
       shown + ' is rebuilding' + (numeric(a.progress) ? ' (' + a.progress + ' % done)' : ''),
-      'Keep the computer on and every drive connected until it finishes.',
+      'Keep your server on and every drive connected until it finishes.',
       'storage'
     );
   }
@@ -873,7 +885,7 @@ function arrayIssues(s, add) {
     } else if (a.status === 'failing' || a.status === 'warning') {
       add(
         'array-errors:' + a.id,
-        shown + (a.status === 'failing' ? ': a drive is failing' : ' needs a look'),
+        shown + (a.status === 'failing' ? ' has a failing drive' : ' needs a look'),
         reason,
         'storage',
         severity(a.status === 'failing')
@@ -889,16 +901,16 @@ function driveIssues(s, add) {
     if (disk.status !== 'mounted') {
       add(
         'mount:' + disk.id,
-        name + ' is not available',
-        'Check the drive is connected. Never format a drive to make this go away.',
+        name + ' is not connected',
+        'Check that the drive is plugged in and switched on. Never format a drive to make this message go away.',
         'storage',
         'critical'
       );
     } else if (disk.read_only === true) {
       add(
         'mount:' + disk.id,
-        name + ' turned read-only',
-        'Linux stopped writing to it after errors; the apps that write there are stopped. Check it with  sudo bash install.sh --recover  ("Check or repair a drive", then "Check a drive that stopped taking new files").',
+        name + ' stopped taking new files',
+        'Linux stopped writing to it after errors. The apps that save files there are stopped. To check the drive, run  sudo bash install.sh --recover  and choose "Check or repair a drive", then "Check a drive that stopped taking new files".',
         'storage',
         'critical'
       );
@@ -906,7 +918,7 @@ function driveIssues(s, add) {
       add(
         'mount:' + disk.id,
         name + ' is waiting for the network storage box',
-        'The NAS does not answer. Check that it is on and on the network.',
+        'Your NAS does not answer. Check that it is switched on and connected to your network.',
         'storage',
         'warning'
       );
@@ -921,8 +933,8 @@ function driveIssues(s, add) {
     if (['fail', 'warning'].includes(smart.status)) {
       add(
         'smart:' + disk.id,
-        name + ' health needs a look',
-        text(smart.reason, 'Review the drive health report.'),
+        'The health check found a problem with ' + name,
+        text(smart.reason, 'Open the drive health report to see what it found.'),
         'health',
         severity(smart.status === 'fail')
       );
@@ -959,7 +971,7 @@ function backupIssues(s, add) {
       add(
         'job:' + job.id,
         name + ' · ' + jobLabel(job),
-        text(job.reason, 'Review the last backup attempt.'),
+        text(job.reason, 'Open the guide to see what happened in the last backup.'),
         guideFor('job:' + job.id),
         severity(job.status === 'fail' && job.usb_away !== true),
         unit
@@ -969,7 +981,7 @@ function backupIssues(s, add) {
       add(
         'timer:' + job.id,
         name + ' schedule is off',
-        'Its schedule is missing or stopped, so no new copies are made.' +
+        'Its schedule is missing or stopped, so no new backups are made.' +
           (job.status === 'stale' && text(job.reason) ? ' ' + text(job.reason) : ''),
         'backup',
         'warning',
@@ -1023,7 +1035,8 @@ function otherIssues(s, add) {
     add(
       'integrity:' + check.id,
       text(check.name, 'Backup copy') + ' has damaged or missing files',
-      plural(integrityBad(check), 'file needs', 'files need') + ' a look. Keep every copy and use the repair guide.',
+      plural(integrityBad(check), 'file needs', 'files need') +
+        ' a look. Don’t delete any copy. Follow the repair guide.',
       'integrity',
       'critical'
     );
@@ -1054,9 +1067,9 @@ function acceptanceIssue(acceptance, add) {
       add(
         'acceptance',
         'Time to recheck your server',
-        'The server check passed ' +
+        'Your server check passed ' +
           ago(acceptance.generated_at) +
-          '. Run it again now and then: apps and settings change.',
+          '. Run it again from time to time, because apps and settings change.',
         'acceptance'
       );
     }
@@ -1068,7 +1081,7 @@ function acceptanceIssue(acceptance, add) {
   add(
     'acceptance',
     'Finish checking your server',
-    'A backup is only proven once a restore has been tried. The checklist walks you through it.',
+    'You only know a backup works once you have tried bringing files back from it. The checklist walks you through it.',
     'acceptance'
   );
 }
@@ -1121,9 +1134,9 @@ function overall(code, s) {
   }
   return firstOf(
     [
-      [code, ['warning', 'Readings not current']],
+      [code, ['warning', 'Readings out of date']],
       [criticalCount(), ['critical', 'Needs attention']],
-      [state.issues.length, ['warning', 'A few things to review']]
+      [state.issues.length, ['warning', 'A few things need a look']]
     ],
     ['pass', 'All good']
   );
@@ -1178,9 +1191,9 @@ function heroStatus() {
     issues = state.issues.length;
   return firstOf(
     [
-      [statusStale() || state.statusError, ['unknown', 'Readings not current']],
+      [statusStale() || state.statusError, ['unknown', 'Readings out of date']],
       [critical, ['critical', critical + ' urgent']],
-      [issues, ['warning', issues + ' to review']]
+      [issues, ['warning', issues + ' need a look']]
     ],
     ['pass', state.status && gettingStarted(state.status).length ? 'Getting started' : 'Everything looks good']
   );
@@ -1208,12 +1221,12 @@ function backupSummary(s) {
   const [starting, due, waiting] = onlyFirstRuns(jobs);
   return firstOf(
     [
-      [jobs.some(j => j.blocked), 'Paused: a drive is missing'],
+      [jobs.some(j => j.blocked), 'Paused until a drive is connected'],
       [jobs.some(j => j.status === 'running'), 'Backup running'],
       [bad, plural(bad, 'needs', 'need') + ' a look'],
-      [jobs.length && jobs.every(j => j.status === 'pass'), 'All recent copies OK'],
-      [starting && noCopyYet(jobs), due ? 'First run ' + localTime(due) : 'First runs to come'],
-      [starting, 'Recent copies OK · ' + waiting + ' still to run']
+      [jobs.length && jobs.every(j => j.status === 'pass'), 'All recent backups worked'],
+      [starting && noCopyYet(jobs), due ? 'First backup ' + localTime(due) : 'First backups still to come'],
+      [starting, 'Recent backups worked · ' + waiting + ' not run yet']
     ],
     'Not all checked yet'
   );
@@ -1273,7 +1286,7 @@ function glanceTemperature(s) {
   return stat(
     'Processor temperature',
     degrees(t),
-    t >= 85 ? 'Running hot: check the fans' : 'Hottest processor sensor',
+    t >= 85 ? 'Running hot. Check the fans.' : 'Hottest processor sensor',
     meter(t, heat(t))
   );
 }
@@ -1449,7 +1462,10 @@ function companionWords(mood, s, issues) {
     return [
       'Checking',
       voice('Welcome home.', 'Waiting for the first readings.'),
-      voice('Neko is waiting for the server’s first readings.', 'The server’s first readings come in a minute.'),
+      voice(
+        'Neko is waiting for your server’s first readings.',
+        'Your server’s first readings arrive within a minute.'
+      ),
       'Help',
       '#help'
     ];
@@ -1472,16 +1488,18 @@ function companionWords(mood, s, issues) {
     curious: [
       'Checking',
       'Waiting for fresh readings.',
-      'The last readings are from ' + ago(s.generated_at) + '. Until new ones arrive, nothing here counts as current.',
+      'The last readings are from ' +
+        ago(s.generated_at) +
+        '. Until new ones arrive, what you see here may be out of date.',
       'What does this mean?',
       '#help-errors'
     ],
     playful: [
-      'Job running',
-      jobs.length === 1 ? jobName(jobs[0]) + ' is running.' : jobs.length + ' jobs are running.',
+      'Busy',
+      jobs.length === 1 ? jobName(jobs[0]) + ' is running.' : jobs.length + ' tasks are running.',
       voice(
-        'Neko is keeping an eye on it. How far it got and how it ends show under Backups.',
-        'How far it got and how it ends show under Backups.'
+        'Neko is keeping an eye on it. Backups shows how far it has got and how it ends.',
+        'Backups shows how far it has got and how it ends.'
       ),
       'Open Backups',
       '#backups'
@@ -1489,12 +1507,12 @@ function companionWords(mood, s, issues) {
     happy: [
       'Finished',
       jobName(finished) + ' finished.',
-      'Its last good copy is from just now.',
+      'Its newest backup is from just now.',
       'Open Backups',
       '#backups'
     ],
     resting: [
-      'Normal operation',
+      'All well',
       voice('Everything has its place.', 'Everything is running.'),
       voice(
         'Nothing needs your attention right now. Neko can take it easy.',
@@ -1704,7 +1722,7 @@ function favoriteButton(id, name) {
         favorites.add(id);
       }
       if (!saveStore('favorites', [...favorites])) {
-        toast('Saved for this visit only: this browser blocks storage.');
+        toast('Saved until you close this page. This browser does not let the dashboard save settings.');
       }
       render();
     },
@@ -1778,7 +1796,7 @@ function appCard(app, old) {
 function noAppsMessage(s) {
   return firstOf(
     [
-      [!s, 'Apps appear when the server sends its first reading.'],
+      [!s, 'Your apps appear when your server sends its first readings.'],
       [state.appFilter === 'favorites', 'No favourites yet. Tap ☆ on an app to add it.']
     ],
     'No matching apps.'
@@ -1804,7 +1822,7 @@ function streamingKeyCard(s) {
     e.preventDefault();
     const key = input.value.trim();
     withPin(() =>
-      appAction('app-streaming-key', { key }, 'Giving the key to streaming in Jellyfin…', () => {
+      appAction('app-streaming-key', { key }, 'Saving the key for streaming in Jellyfin…', () => {
         input.value = '';
         state.streamingKeyGiven = s.generated_at;
         render();
@@ -1816,7 +1834,7 @@ function streamingKeyCard(s) {
     el(
       'p',
       '',
-      "To stream films and shows the server doesn't have, Jellyfin looks them up on TMDB. The key is free: make an account at themoviedb.org, open Settings, API, and copy the API Key."
+      "To stream films and shows that aren't on your server, Jellyfin looks them up on TMDB. The key is free. Make an account at themoviedb.org, open Settings, then API, and copy the API Key."
     )
   );
   // Why the key pasted last was not taken (p2p_stream.py says it).
@@ -1830,22 +1848,22 @@ function streamingKeyCard(s) {
  * file; the server checks the file and keeps it where only the system can read it. */
 const VPN_FILE_MAX = 32 * 1024; // shared.json "download_vpn" "max_file_bytes"
 const VPN_STREAMING =
-  'Streaming in Jellyfin (the P2P Stream plugin) has a torrent engine of its own inside Jellyfin and doesn\'t use this VPN: what it streams still comes from your home address. To stop that, switch streaming off: in Jellyfin, open Dashboard, Plugins, P2P Stream and choose Disable, and set "streaming": false under "onboarding" in my-config.json so setup leaves it off.';
+  'Streaming in Jellyfin (the P2P Stream plugin) has its own torrent engine and does not use this VPN. What it streams still comes from your home address. To stop that, switch streaming off. In Jellyfin, open Dashboard, Plugins, P2P Stream and choose Disable. Then set "streaming": false under "onboarding" in my-config.json, so setup leaves it off.';
 const VPN_FREE_PLANS =
-  'Free VPN plans usually forbid downloads like these (torrents) and are slow: use a paid plan that allows them.';
+  'Free VPN plans usually forbid torrent downloads like these, and they are slow. Use a paid plan that allows them.';
 /* The VPN's state: [badge class, badge word, sentence]. */
 function vpnState(v) {
   const address = text(v.address);
   return firstOf(
     [
-      [v.state === 'unknown', ['unknown', 'Not known', 'Not known while the apps drive is away.']],
-      [v.changing, ['running', 'Changing', 'qBittorrent is being set up again. This takes a minute.']],
+      [v.state === 'unknown', ['unknown', 'Not known', 'Unknown while the apps drive is not connected.']],
+      [v.changing, ['running', 'Changing', 'Setting up qBittorrent again. This takes a minute.']],
       [
         v.not_applied && v.wanted,
         [
           'warning',
           'Not switched on yet',
-          "Switched on, but qBittorrent is not behind the VPN (it is stopped, or still downloads from your home address), or still uses the VPN file before, or Prowlarr's searches do not use it yet. The message below says why. Press Try again once that is fixed."
+          "You switched the VPN on, but it is not in use yet. qBittorrent is stopped, still downloads from your home address or still uses your previous VPN file. Or Prowlarr's searches do not use the VPN yet. The message below says why. Fix that, then press Try again."
         ]
       ],
       [
@@ -1853,7 +1871,7 @@ function vpnState(v) {
         [
           'warning',
           'Not switched off yet',
-          'Switched off, but qBittorrent still runs behind the VPN, or Prowlarr still sends its searches to it. The message below says why. Press Try again once that is fixed.'
+          'You switched the VPN off, but qBittorrent still runs through it, or Prowlarr still sends its searches through it. The message below says why. Fix that, then press Try again.'
         ]
       ],
       [
@@ -1862,28 +1880,27 @@ function vpnState(v) {
           'healthy',
           'Connected',
           address
-            ? 'Outside, downloads come from ' + address + ', not your home address.'
+            ? 'To the outside world, your downloads come from ' + address + ', not your home address.'
             : 'Downloads come from the VPN, not your home address.'
         ]
       ],
       [v.state === 'starting', ['running', 'Connecting', 'The VPN is connecting.']],
       [
         v.state === 'no_answer',
-        [
-          'unknown',
-          'Not known',
-          'Docker did not answer just now, so whether the VPN is connected is looked at again shortly.'
-        ]
+        ['unknown', 'Not known', 'Docker did not answer just now. NekoServer checks the VPN again shortly.']
       ],
       [
         v.state === 'down',
         [
           'critical',
           'Not connected',
-          'The VPN is on but not connected: downloads are stopped until it connects. Nothing goes out from your home address.'
+          'The VPN is on but not connected. Downloads are stopped until it connects, so nothing goes out from your home address.'
         ]
       ],
-      [v.wanted && !v.file, ['warning', 'No file', 'Switched on, but no VPN file is kept yet: add one below.']]
+      [
+        v.wanted && !v.file,
+        ['warning', 'No VPN file', 'The VPN is switched on, but no VPN file is saved yet. Add one below.']
+      ]
     ],
     ['neutral', 'Off', 'qBittorrent downloads from your home address.']
   );
@@ -1908,7 +1925,7 @@ function vpnCard(s) {
     actions = el('div', 'update-actions');
   if (on || v.file) {
     actions.append(
-      button(on ? 'Switch off' : 'Switch on', () =>
+      button(on ? 'Switch VPN off' : 'Switch VPN on', () =>
         withPin(() =>
           appAction(
             'download-vpn',
@@ -1944,7 +1961,7 @@ function vpnFileForm(on) {
     l.append(input);
     return l;
   };
-  const send = el('button', 'button small', on ? 'Use this file' : 'Use this file and switch on');
+  const send = el('button', 'button small', on ? 'Use this file' : 'Use this file and switch VPN on');
   send.type = 'submit';
   form.append(
     field('VPN file from your provider (.conf or .ovpn)', file),
@@ -1960,7 +1977,7 @@ function vpnFileForm(on) {
       return;
     }
     if (chosen.size > VPN_FILE_MAX) {
-      toast('This file is too big for a VPN file. Give the WireGuard or OpenVPN file of one server.');
+      toast('This file is too big to be a VPN file. Choose the WireGuard or OpenVPN file for a single VPN server.');
       return;
     }
     const body = { file: await chosen.text(), switch: 'on' };
@@ -1984,7 +2001,7 @@ function renderApps() {
   $('app-access-note').textContent =
     (LOCAL
       ? 'Apps open on this computer. Favourites and settings are saved in this browser.'
-      : 'Everyday apps open through Tailscale. Management apps open on the server itself.') +
+      : 'Everyday apps open through Tailscale. Management apps open on your server itself.') +
     // Only apps that are set up have the restart menu, so the hint is given only then.
     (shown.some(app => !CATALOG[app.id]?.shortcut && appState(app) !== 'not_set_up')
       ? ' ' + MENU_HOW + ' an app to restart it.'
@@ -2058,7 +2075,7 @@ function issueRow(issue) {
 }
 function renderAttention() {
   if (!state.status) {
-    put('attention-list', [empty('No health snapshot yet.')]);
+    put('attention-list', [empty('No readings from your server yet.')]);
     return;
   }
   const all = state.issues,
@@ -2103,7 +2120,8 @@ function askAbout(issue) {
 function gigabytes(limit) {
   return text(limit).replace(/^(\d+)g$/, '$1 GB');
 }
-const ASK_NO_PIN = 'Ask Neko needs a dashboard PIN (run setup to choose one).';
+const ASK_NO_PIN =
+  'Ask Neko needs a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server.';
 /* No PIN on this server (removed after setup): asking can never be allowed. */
 function askNeedsPin(control = state.control) {
   return control?.access?.pin_set === false;
@@ -2113,10 +2131,10 @@ function askIntro(s = state.status, control = state.control) {
   if (!s) {
     // The first readings are not in yet (a server just started): whether the assistant is
     // set up is not known, so no claim either way.
-    return 'Waiting for the server’s first readings…';
+    return 'Waiting for your server’s first readings…';
   }
   if (!assistantSetUp(s)) {
-    return 'The AI assistant is not set up on this server. Setup offers it when the server has room for it.';
+    return 'The AI assistant is not set up on your server. Setup offers it when your server has enough room for it.';
   }
   if (askNeedsPin(control)) {
     return ASK_NO_PIN;
@@ -2124,11 +2142,11 @@ function askIntro(s = state.status, control = state.control) {
   return (
     'Neko uses ' +
     text(a.model, 'its model') +
-    ', with up to ' +
+    '. It can use up to ' +
     gigabytes(a.memory) +
     ' of memory and ' +
     text(a.cpus, '1') +
-    ' processor cores, after every other app.'
+    ' processor cores, and your other apps always go first.'
   );
 }
 function renderAsk() {
@@ -2205,7 +2223,7 @@ function askEntry(entry) {
   if (entry.error) {
     if (said) {
       // What came before it stopped stays, marked: it is not the whole answer.
-      box.append(el('p', 'hint', 'The answer stops here: it was cut off before it ended.'));
+      box.append(el('p', 'hint', 'The answer stops here. It was cut off before the end.'));
     }
     box.append(el('p', 'ask-error', entry.error));
   }
@@ -2222,7 +2240,7 @@ function repairCard(entry) {
   const r = entry.repair,
     card = el('div', 'ask-repair');
   if (r.state === 'refused') {
-    card.append(el('p', '', 'Neko suggested something it may not do here: ' + r.message));
+    card.append(el('p', '', 'Neko suggested a fix it is not allowed to make here. ' + r.message));
     return card;
   }
   card.append(el('strong', '', 'Neko suggests a fix'), el('p', '', r.does));
@@ -2234,14 +2252,14 @@ function repairCard(entry) {
   }
   if (r.state === 'offered') {
     card.append(
-      button('Approve', () => approveRepair(entry), 'button small'),
+      button('Run this fix', () => approveRepair(entry), 'button small'),
       button('No, thanks', () => {
         r.state = 'declined';
         renderAskLog();
       })
     );
   } else {
-    card.append(el('p', 'hint', r.state === 'declined' ? 'Not done.' : r.message || 'Running…'));
+    card.append(el('p', 'hint', r.state === 'declined' ? 'You chose not to run it.' : r.message || 'Running…'));
   }
   return card;
 }
@@ -2260,18 +2278,18 @@ function bugBox(report) {
     el(
       'p',
       'hint',
-      'This looks like a problem in NekoServer itself. Nothing is sent anywhere: read it, then copy it to report the problem.'
+      'This looks like a problem in NekoServer itself. Nothing is sent anywhere. Read the report, then copy it to report the problem.'
     ),
     el('p', 'hint', REPORT_CARE),
     area,
-    button('Copy', async () => {
+    button('Copy report', async () => {
       if (await copied(report)) {
         toast('Copied.');
         return;
       }
       // The browser cannot copy here, or did not allow it: the report is selected instead.
       area.select();
-      toast('The report is selected: copy it from there.');
+      toast('Your browser could not copy it, so the report is selected. Copy it from there.');
     })
   );
   return box;
@@ -2280,7 +2298,7 @@ function bugBox(report) {
  * device, the server too (the control service wants a PIN session for each). */
 function askUnlock(
   then,
-  why = 'Asking Neko uses the server’s processor, so it needs your PIN on every device, the server too.'
+  why = 'Asking Neko uses your server’s processor, so it needs your PIN on every device, including the server.'
 ) {
   if (askNeedsPin()) {
     toast(ASK_NO_PIN);
@@ -2303,11 +2321,11 @@ function askTooLong(question, s = state.status) {
     length +
     ' characters long. Neko reads only the first ' +
     limit +
-    ', so the rest is left out: shorten it to keep what matters.'
+    '. Shorten it so nothing important is left out.'
   );
 }
 /* Ask pressed with nothing but spaces in the box: said, rather than doing nothing. */
-const ASK_EMPTY = 'Type your question in the box first: it is empty, or holds only spaces.';
+const ASK_EMPTY = 'The box is empty or has only spaces. Type your question first.';
 function askNote() {
   $('ask-note').textContent = askTooLong($('ask-input').value.trim());
 }
@@ -2410,7 +2428,7 @@ async function followAnswer(entry, id) {
     try {
       now = object(await getJson('/api/ask/' + encodeURIComponent(id), 8000, tokenHeader()));
     } catch {
-      entry.error = 'Neko is not available right now: the server could not be reached.';
+      entry.error = 'Neko can’t answer right now, because your server could not be reached.';
       return;
     }
     askProgress(entry, now);
@@ -2445,7 +2463,7 @@ async function approveRepair(entry) {
   const answer = await postControl('assist-run', { action: r.id, sig: r.sig });
   if (answer.error === 'E43') {
     r.state = 'offered';
-    askUnlock(() => approveRepair(entry), 'Approving a fix needs your PIN on every device, the server too.');
+    askUnlock(() => approveRepair(entry), 'Running a fix needs your PIN on every device, including the server.');
     return;
   }
   if (answer.changed === true) {
@@ -2480,10 +2498,10 @@ function watchJobs() {
     if (row && numeric(row.last_attempt) && row.last_attempt >= r.since && row.status !== 'running') {
       r.state = 'done';
       r.message =
-        'Finished: ' +
-        text(row.name, 'the backup') +
-        ' ' +
-        (row.status === 'pass' ? 'worked.' : 'needs a look (' + text(row.reason, row.status) + ').');
+        text(row.name, 'The backup') +
+        (row.status === 'pass'
+          ? ' has finished and worked.'
+          : ' has finished but needs a look (' + text(row.reason, row.status) + ').');
     }
   }
 }
@@ -2502,15 +2520,15 @@ function recentCopies(all) {
   const [starting] = onlyFirstRuns(jobs);
   return firstOf(
     [
-      [jobs.some(j => j.blocked), ['warning', 'Can’t run: drive missing']],
+      [jobs.some(j => j.blocked), ['warning', 'Can’t run, drive not connected']],
       [bad, ['warning', plural(bad, 'needs', 'need') + ' a look']],
       [
         starting && !jobs.some(unscheduled),
-        noCopyYet(jobs) ? ['unknown', 'First runs to come'] : ['pass', 'All OK so far']
+        noCopyYet(jobs) ? ['unknown', 'First backups still to come'] : ['pass', 'Working so far']
       ],
       [unchecked, ['unknown', 'Not all checked']]
     ],
-    ['pass', 'All OK']
+    ['pass', 'All working']
   );
 }
 /* A checksum result counts only with a believable date, and only while it is recent.
@@ -2531,11 +2549,11 @@ function filesIntact(checks) {
   return firstOf(
     [
       [damaged, ['fail', plural(damaged, 'file')]],
-      [checks.some(c => c.blocked), ['warning', 'Can’t check: drive missing']],
+      [checks.some(c => c.blocked), ['warning', 'Can’t check, drive not connected']],
       [checks.some(c => !checkDated(c)), ['unknown', 'No full check yet']],
       [checks.some(checkOverdue), ['stale', 'Check overdue']],
       [unverified, ['unknown', unverified + ' not yet checked']],
-      [checks.length, ['pass', 'Checksums match']]
+      [checks.length, ['pass', 'All files match']]
     ],
     ['unknown', 'No check yet']
   );
@@ -2554,10 +2572,10 @@ const RESTORE_NAMES = {
 /* How a restore test is tried and how it is recorded: a restore done with the recovery
  * menu counts only once it is recorded, until then the page says "Not yet". */
 const RESTORE_HOW =
-  ' Try one with the recovery menu (sudo bash install.sh --recover; RECOVERY.md), look at what came back, then record it: in the NekoServer folder, sudo python3 acceptance.py --profile full --save --manual, and answer yes for that test.';
+  ' To test one, bring files back with the recovery menu and look at what came back. Then mark the test as done. Recovery menu: sudo bash install.sh --recover (see RECOVERY.md). To mark it: in the NekoServer folder, run sudo python3 acceptance.py --profile full --save --manual and answer yes for that test.';
 /* A restore from a nest counts by itself once it has worked: nothing to record. */
 const NEST_RESTORE_HOW =
-  ' For Family Nest: restore a folder with the Restore files card on the Family Nest page, and look at what came back; it counts once it has worked.';
+  ' For Family Nest, bring back a folder with the Restore files card on the Family Nest page, and look at what came back. It counts as soon as it has worked.';
 /* Restore confidence for the backups this server actually makes: each kind of data
  * needs its own witnessed restore test, and "Yes" only once every one has passed. Each
  * test's answer is the collector's (collect.rs restore_said, setup's finishing page's own
@@ -2575,7 +2593,7 @@ function restoreTried(s) {
     ...(list(object(s.nest).backups).length ? ['nest_restore'] : [])
   ];
   if (!needed.length) {
-    return { result: ['unknown', 'Nothing to test'], words: 'No backup that can be restore-tested is set up yet.' };
+    return { result: ['unknown', 'Nothing to test'], words: 'No backup that can be tested this way is set up yet.' };
   }
   const said = s.restore_said && typeof s.restore_said === 'object' ? s.restore_said : {};
   const tested = needed.filter(id => said[id] === 'seen'),
@@ -2589,16 +2607,16 @@ function restoreTried(s) {
     return {
       result: ['fail', 'Did not work'],
       words:
-        'A restore test did not work: ' +
+        'A test of bringing files back did not work: ' +
         names(failed) +
-        '. Find out why before you rely on those backups (the guide helps), then try the restore again.' +
+        '. Find out why before you rely on those backups. The guide helps. Then try the test again.' +
         (tested.length ? ' Tested: ' + names(tested) + '.' : '') +
-        (untested.length ? ' Not yet: ' + names(untested) + '.' : '') +
+        (untested.length ? ' Not tested yet: ' + names(untested) + '.' : '') +
         how
     };
   }
   if (!untested.length) {
-    return { result: ['pass', 'Yes'], words: 'Tested and recorded: ' + names(tested) + '.' };
+    return { result: ['pass', 'Yes'], words: 'Tested and confirmed: ' + names(tested) + '.' };
   }
   if (!tested.length) {
     return {
@@ -2608,7 +2626,7 @@ function restoreTried(s) {
   }
   return {
     result: ['warning', tested.length + ' of ' + needed.length],
-    words: 'Tested: ' + names(tested) + '. Not yet: ' + names(untested) + '.' + how
+    words: 'Tested: ' + names(tested) + '. Not tested yet: ' + names(untested) + '.' + how
   };
 }
 function renderProtection(s, fresh) {
@@ -2616,14 +2634,14 @@ function renderProtection(s, fresh) {
     restore = restoreTried(s);
   put('protection', [
     protectionItem(
-      'RECENT COPIES',
+      'RECENT BACKUPS',
       fresh ? recentCopies(s.backups) : old,
       'Each scheduled backup and whether its last run worked.'
     ),
     protectionItem(
       'FILES INTACT',
       fresh ? filesIntact(s.integrity) : old,
-      'Once a month every copy is compared with its SHA-256 checksum.'
+      'Once a month, every backed-up file is compared with its fingerprint (SHA-256 checksum).'
     ),
     protectionItem('RESTORE TRIED', fresh ? restore.result : old, restore.words)
   ]);
@@ -2672,13 +2690,15 @@ function nextRun(timer) {
 /* When a job that waits for a missing drive comes back: one you start yourself (the
  * upgrade) never "runs again" by itself. */
 function blockedNext(job) {
-  return onDemand(job) ? 'You can start it once the drive is back.' : 'Runs again once the drive is back.';
+  return onDemand(job)
+    ? 'You can start it once the drive is connected again.'
+    : 'It runs once the drive is connected again.';
 }
 /* What the weekly USB copy brings back when the server's own drives are both lost (the
  * app settings too, encrypted like the password list). */
 const USB_COMES_BACK =
-  'With the SSD and the HDD both lost, the USB drive brings back the photos and Nextcloud files it copies, ' +
-  'the list of app passwords and the newest app settings (those two open with the backup password).';
+  'If you lose both the apps drive and the media drive, the USB drive brings back the photos and Nextcloud files it copies. ' +
+  'It also brings back the list of app passwords and the newest app settings. Those two open with your backup password.';
 /* A line under a backup's card saying what it holds, where that is not plain from its name. */
 function backupHolds(job) {
   return job?.id === 'external' ? USB_COMES_BACK : '';
@@ -2688,7 +2708,7 @@ function backupCard(job, fresh) {
     timer = object(job.timer);
   card.append(
     cardHeading(text(job.name, 'Backup'), backupBadge(job, fresh)),
-    el('p', '', (COPIES_NOTHING.has(job.id) ? 'Last good run: ' : 'Last good copy: ') + ago(job.last_success)),
+    el('p', '', (COPIES_NOTHING.has(job.id) ? 'Last good run: ' : 'Last good backup: ') + ago(job.last_success)),
     el('p', '', job.blocked ? blockedNext(job) : nextRun(timer))
   );
   if (backupHolds(job)) {
@@ -2712,7 +2732,7 @@ function backupCard(job, fresh) {
     row.append(
       keyed(button('Write to the card now', writeNow, 'button small'), 'backup-cards-write'),
       keyed(
-        button('Backup cards page', () => (location.hash = '#cards'), 'button small secondary'),
+        button('Open Backup cards', () => (location.hash = '#cards'), 'button small secondary'),
         'backup-cards-page'
       )
     );
@@ -2734,8 +2754,10 @@ function usbCheckWhen(check, monthlyAt) {
     return '';
   }
   return (
-    ' For the USB copy, have the drive plugged in when the monthly check runs: ' +
-    (numeric(monthlyAt) && monthlyAt > 0 ? 'next on ' + localTime(monthlyAt) + '.' : 'early on the 1st of each month.')
+    ' For the USB backup, have the drive plugged in when the monthly check runs. ' +
+    (numeric(monthlyAt) && monthlyAt > 0
+      ? 'The next one is on ' + localTime(monthlyAt) + '.'
+      : 'It runs early on the 1st of each month.')
   );
 }
 /* The next run of the monthly check, from its timer on the Backups page. */
@@ -2750,14 +2772,14 @@ function integrityResult(check, monthlyAt) {
   return firstOf(
     [
       [damaged, { state: 'fail', label: 'Needs repair', words: plural(damaged, 'damaged or missing file') + '.' }],
-      [check.blocked, { state: 'warning', label: 'Drive missing', words: text(check.blocked) }],
+      [check.blocked, { state: 'warning', label: 'Drive not connected', words: text(check.blocked) }],
       [
         !checkDated(check),
         {
           state: 'unknown',
           label: 'Not fully checked',
           words:
-            'Every copy is compared with its checksum in the monthly check (a USB drive only when it is plugged in then). That hasn’t happened yet.' +
+            'The monthly check compares every file with its fingerprint. A USB drive is checked only if it is plugged in then. That hasn’t happened yet.' +
             when
         }
       ],
@@ -2766,7 +2788,7 @@ function integrityResult(check, monthlyAt) {
         {
           state: 'stale',
           label: 'Overdue',
-          words: 'The last full check is more than a month old; this result may no longer hold.' + when
+          words: 'The last full check is more than a month old, so this result may be out of date.' + when
         }
       ],
       [
@@ -2774,7 +2796,7 @@ function integrityResult(check, monthlyAt) {
         { state: 'warning', label: 'Partly checked', words: plural(unverified, 'file') + ' not checked yet.' }
       ]
     ],
-    { state: 'pass', label: 'Matches', words: 'Every recorded file matched.' }
+    { state: 'pass', label: 'Matches', words: 'Every file on the list matched.' }
   );
 }
 function integrityRow(check, fresh, monthlyAt) {
@@ -2787,7 +2809,7 @@ function integrityRow(check, fresh, monthlyAt) {
     el(
       'p',
       '',
-      result.words + ' Last full check: ' + ago(check.full_at) + ' · last copy: ' + ago(check.at) + repaired + '.'
+      result.words + ' Last full check: ' + ago(check.full_at) + ' · last backup: ' + ago(check.at) + repaired + '.'
     )
   );
   if (integrityBad(check)) {
@@ -2811,7 +2833,7 @@ function restoreBox(s) {
       '',
       s.acceptance.profile
         ? 'Last run ' + ago(s.acceptance.generated_at) + '.'
-        : 'The checklist confirms apps, backups and a restore really work.'
+        : 'The checklist proves that your apps and backups work, and that you can bring files back.'
     )
   );
   if (s.recovery?.latest_rehearsal) {
@@ -2873,14 +2895,18 @@ function oldBackupsBox(s) {
   const key = JSON.stringify(origins);
   if (OLD_BACKUPS.sent === key && !(s.generated_at > OLD_BACKUPS.at)) {
     box.append(
-      el('p', '', 'You said these may go. This list goes once the server has read it again, in a minute or two.')
+      el('p', '', 'You chose to delete these. This list goes away once your server checks again, in a minute or two.')
     );
     return [box];
   }
   box.append(
-    el('p', '', 'Restore first what you need: once they may go, each backup removes the oldest of them.'),
+    el(
+      'p',
+      '',
+      'First bring back anything you need. Once you choose to delete them, each new backup deletes the oldest of them.'
+    ),
     keyed(
-      button('Old backups may go', () => withPin(() => oldBackupsGoDialog(shown, origins)), 'button small danger'),
+      button('Delete old backups', () => withPin(() => oldBackupsGoDialog(shown, origins)), 'button small danger'),
       'old-backups-go'
     )
   );
@@ -2894,23 +2920,23 @@ function oldBackupsGoDialog(shown, origins) {
   kinds.append(...shown.map(k => el('li', '', OLD_BACKUP_KINDS[k.kind] + ': ' + plural(k.count, 'backup'))));
   typedDialog(
     'OLD BACKUPS',
-    'Let the old backups go?',
+    'Delete the old backups?',
     [
-      el('p', '', 'These backups from before the drive change may then go:'),
+      el('p', '', 'These backups from before the drive change will be deleted:'),
       kinds,
       el(
         'p',
         '',
-        'Nothing is deleted at once: from now on, each backup removes the oldest of them as it makes a new one. They cannot be kept again afterwards, so restore first what you need from them (sudo bash install.sh --recover; its lists mark them as from before the drive change).'
+        'Nothing is deleted right away. From now on, each new backup deletes the oldest of them. You can’t undo this, so first bring back anything you need from them. To do that, run sudo bash install.sh --recover. Its lists mark these backups as from before the drive change.'
       )
     ],
     null,
-    'Old backups may go',
+    'Delete old backups',
     async (_, pin) => {
       const answer = await postControl('old-backups-go', { pin, origins });
       if (answer.ok) {
         Object.assign(OLD_BACKUPS, { sent: JSON.stringify(origins), at: nowSeconds() });
-        toast(text(answer.message, 'The old backups may go now.'));
+        toast(text(answer.message, 'Your old backups will be deleted, oldest first, as new backups run.'));
       }
       if (answer.ok || !['E43', 'E44', 'E45'].includes(answer.error)) {
         void load('status');
@@ -2938,10 +2964,10 @@ function cardSet(s = state.status, looked = state.cardsLook) {
 /* Which cards of the set are plugged in ("Cards 1 and 2 are in."), or that none is. */
 function cardsInside(inside, total) {
   if (!inside.length) {
-    return 'No card of the set is in. ' + plural(total, 'card') + ' in the set.';
+    return 'None of your backup cards is plugged in. You have ' + plural(total, 'card') + '.';
   }
   const one = inside.length === 1;
-  return (one ? 'Card ' : 'Cards ') + inside.join(' and ') + (one ? ' is' : ' are') + ' in.';
+  return (one ? 'Card ' : 'Cards ') + inside.join(' and ') + (one ? ' is' : ' are') + ' plugged in.';
 }
 /* What the set is, in a few lines: which card is in, how many files are on the cards and
  * how many wait for one, when a card was last written. The Backups page says the same. */
@@ -2960,27 +2986,29 @@ function cardsSummary(set) {
         ' waiting for a card.'
     );
   }
-  lines.push(numeric(set.last_write_at) ? 'Last written ' + ago(set.last_write_at) + '.' : 'Not written to yet.');
+  lines.push(numeric(set.last_write_at) ? 'Last written to ' + ago(set.last_write_at) + '.' : 'Not written to yet.');
   if (numeric(set.full_card)) {
-    lines.push('Card ' + set.full_card + ' is full: put in a new card (it becomes card ' + (set.full_card + 1) + ').');
+    lines.push(
+      'Card ' + set.full_card + ' is full. Plug in a new card, and it becomes card ' + (set.full_card + 1) + '.'
+    );
   }
   return lines;
 }
 /* A card's state other than in use (archive format 1, cardset/store.rs VolumeState), in
  * words a family can read. */
 const CARD_STATES = {
-  unavailable: 'cannot be read now',
+  unavailable: 'can’t be read right now',
   lost: 'marked as lost',
   retired: 'no longer written to',
   damaged: 'damaged',
-  identity_conflict: 'another card has the same name: keep only one of them plugged in'
+  identity_conflict: 'another card has the same name, so keep only one of them plugged in'
 };
 /* One card of the set, in a line. */
 function cardLine(c) {
   const st = text(c.state);
   return joined([
     'Card ' + c.number,
-    c.plugged ? 'in now' : 'not in',
+    c.plugged ? 'plugged in' : 'not plugged in',
     plural(count(c.files), 'file'),
     c.full ? 'full' : '',
     st && st !== 'in_use' ? text(CARD_STATES[st], st.replaceAll('_', ' ')) : ''
@@ -2991,7 +3019,7 @@ function cardLine(c) {
 function driveOffer(d, next) {
   const name = joined([text(d.label, 'A drive'), d.size ? bytes(d.size) : '', text(d.fstype)]);
   if (numeric(d.card)) {
-    return { name, said: 'Card ' + d.card + ' of your set.', action: null, check: d.card };
+    return { name, said: 'Your backup card ' + d.card + '.', action: null, check: d.card };
   }
   const older = object(d.older_set);
   if (numeric(older.number)) {
@@ -3002,9 +3030,9 @@ function driveOffer(d, next) {
         d.why,
         'Card ' +
           older.number +
-          ' of an earlier backup set' +
-          (numeric(older.made) ? ' (made on ' + madeOn(older.made) + ')' : '') +
-          '. This server can use it again.'
+          ' of your earlier backup cards' +
+          (numeric(older.made) ? ', made on ' + madeOn(older.made) : '') +
+          '. Your server can use it again.'
       ),
       action: null,
       older: older.number,
@@ -3014,13 +3042,13 @@ function driveOffer(d, next) {
   if (d.usable === true) {
     return {
       name,
-      said: 'Empty: it can be card ' + next + ' of the set.',
-      action: 'Use this as card ' + next + ' of the set'
+      said: 'Empty. It can become backup card ' + next + '.',
+      action: 'Use as backup card ' + next
     };
   }
-  return { name, said: text(d.why, 'It cannot be a backup card.'), action: null };
+  return { name, said: text(d.why, 'This can’t be used as a backup card.'), action: null };
 }
-const CARDS_PIN = 'Choosing, writing and checking backup cards needs your PIN on every device, the server too.';
+const CARDS_PIN = 'Choosing, writing and checking backup cards needs your PIN on every device, including the server.';
 /* The day a set was made, with its year ("3 Mar 2025"). */
 function madeOn(at) {
   return new Date(at * 1000).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
@@ -3034,7 +3062,7 @@ function cardsTaskLine(task) {
   }
   const check = task.kind === 'check';
   if (task.running === true) {
-    let doing = 'Reading the cards so this server can use them again';
+    let doing = 'Reading the cards so your server can use them again';
     if (check) {
       doing = numeric(task.card) ? 'Checking card ' + task.card : 'Checking card';
     }
@@ -3042,7 +3070,7 @@ function cardsTaskLine(task) {
       numeric(task.total) && task.total > 0 ? ': ' + count(task.done) + ' of ' + plural(task.total, 'file') : '';
     return { line: doing + far + '…', running: true, failed: false };
   }
-  const done = check ? 'The check has finished.' : 'This server uses the cards again.';
+  const done = check ? 'The check has finished.' : 'Your server uses these cards again.';
   return {
     line: text(task.message, task.ok === false ? 'It stopped before the end.' : done),
     running: false,
@@ -3124,10 +3152,10 @@ function checkDialog(d, number) {
   cardsConfirm(
     'Check card ' + number + '?',
     [
-      'NekoServer reads every copy on card ' +
+      'NekoServer reads every file on card ' +
         number +
-        ' and compares it with what it wrote. Nothing on the card is changed or erased.',
-      'A damaged copy is written again by the next run, onto the newest card. A full card can take a while; you can close this page meanwhile. Leave the card in until it has finished.'
+        ' and compares it with what it saved there. Nothing on the card is changed or erased.',
+      'If a file is damaged, the next copy to the cards saves it again on your newest card. A full card can take a while to check. You can close this page meanwhile, but leave the card plugged in until it has finished.'
     ],
     'Check card ' + number,
     () => startCardsTask('cards-check', { mount: d.mount, number })
@@ -3146,10 +3174,10 @@ function takeBackDialog(set, numbers) {
     [
       'NekoServer reads what is on ' +
         which +
-        ', so it knows those files are already on a card, and then writes on to them as before. Nothing on the cards is erased.',
-      'Only do this with your own cards: a card from someone else’s server would become part of yours.'
+        ', so it knows which files are already on a card. Then it keeps adding to them as before. Nothing on the cards is erased.',
+      'Only do this with your own cards. A card from someone else’s server would get mixed into your backups.'
     ],
-    'Use these cards',
+    'Use these cards again',
     () => startCardsTask('cards-take-back', { set, numbers })
   );
 }
@@ -3160,11 +3188,11 @@ function enrolDialog(d, next) {
   const label = el(
     'label',
     'field check',
-    'I understand the copies on the cards are not encrypted: anyone holding a card can read them.'
+    'I understand the files on the cards are not encrypted. Anyone who has a card can read them.'
   );
   label.prepend(tick);
   const go = button(
-    'Use this as card ' + next,
+    'Use as backup card ' + next,
     () => {
       go.disabled = true; // once: a second press would ask for the card twice
       void startCardsTask('cards-enrol', { mount: d.mount, number: next, acknowledged: tick.checked });
@@ -3174,11 +3202,11 @@ function enrolDialog(d, next) {
   const cancel = button('Cancel', () => $('dialog').close(), 'button secondary');
   const row = el('div', 'dialog-actions');
   row.append(go, cancel);
-  openDialog('BACKUP CARDS', 'Use this card as card ' + next + '?', [
+  openDialog('BACKUP CARDS', 'Use this as backup card ' + next + '?', [
     el(
       'p',
       '',
-      'NekoServer adds a NekoBackup folder to it and copies your photos and documents into it, a little more each night it is plugged in. Nothing on it is erased; the card is never formatted.'
+      'NekoServer adds a NekoBackup folder to it and copies your photos and documents into it, a little more each night it is plugged in. Nothing on it is erased, and the card is never formatted.'
     ),
     label,
     row
@@ -3207,7 +3235,7 @@ function useAgain(older, busy) {
   if (sets.size > 1) {
     return [
       hint(
-        'Cards of two different backup sets are plugged in. Leave in only the cards of one set, then press Look again.'
+        'Cards from two different groups of backup cards are plugged in. Leave in only the cards that belong together, then press Look again.'
       )
     ];
   }
@@ -3217,7 +3245,7 @@ function useAgain(older, busy) {
     'cards-take-back'
   );
   go.disabled = busy;
-  return [el('p', '', 'These cards were made by this server before it was set up again.'), go];
+  return [el('p', '', 'Your server made these cards before it was set up again.'), go];
 }
 function renderCards() {
   const s = state.status;
@@ -3227,7 +3255,7 @@ function renderCards() {
   if (!cardsOn(s)) {
     put('cards-set', [
       empty(
-        "Backup cards are off. Switch them on on setup's first page, under Storage (run setup again on the server)."
+        'Backup cards are switched off. To switch them on, run setup again on your server and choose them on its first page, under Storage.'
       )
     ]);
     put('cards-drives', []);
@@ -3272,7 +3300,7 @@ function renderCards() {
       offers.map(([, offer]) => offer).filter(offer => offer.older),
       busy
     ),
-    ...(look && !found.length ? [empty('No card or USB stick is plugged in and mounted.')] : found),
+    ...(look && !found.length ? [empty('No card or USB stick is plugged in and ready.')] : found),
     keyed(
       button(look ? 'Look again' : 'Look for cards', () => lookForCards(), 'button small secondary'),
       'cards-look'
@@ -3288,7 +3316,7 @@ function renderCards() {
  * does it (runtime nest/page.rs); the page looks again every 3 seconds while one runs.
  * It is drawn again only when an answer changed, so a form being typed into stays. */
 const NEST_PIN =
-  'Family Nest shows invites and Recovery Kits, which open your backups: it needs your PIN on every device.';
+  'Family Nest shows invites and Recovery Kits, which can open your backups. So it needs your PIN on every device.';
 const NEST = {
   answer: null, // the last nest-state answer
   asked: false,
@@ -3323,7 +3351,7 @@ const NEST_STATES = {
   idle: ['unknown', 'Not backed up yet'],
   scanning: ['running', 'Preparing'],
   uploading: ['running', 'Uploading'],
-  waiting_retry: ['warning', 'Waiting to retry'],
+  waiting_retry: ['warning', 'Waiting to try again'],
   completed: ['pass', 'Backed up'],
   completed_unreadable: ['warning', 'Backed up, some files skipped'],
   failed: ['fail', 'Failed']
@@ -3372,7 +3400,7 @@ async function lookAtNest(quiet = false) {
     // The unlock ran out while the page looked again by itself: what it showed goes, so a
     // last state ("Uploading 40%") is not left up for good, and the page says why.
     forgetNest();
-    NEST.refused = 'Locked: the PIN is needed again. Press Look again.';
+    NEST.refused = 'Your PIN is needed again. Press Look again.';
   } else if (quiet !== true) {
     NEST.refused = controlMessage(answer);
   }
@@ -3399,7 +3427,7 @@ function nestMoreCard() {
     el(
       'p',
       '',
-      'A second family member keeps a copy too, in another house: if one nest is switched off or lost, the other still has your backups. Each nest has its own folders, time and Recovery Kit.'
+      'A second family member can keep a copy too, in another house. If one nest is switched off or lost, the other still has your backups. Each nest has its own folders, backup time and Recovery Kit.'
     ),
     field('Invite', box),
     button('Connect to this nest too', () => void nestAsk('nest-pair', { invite: box.value, nest: 'new' }), 'button')
@@ -3416,7 +3444,7 @@ function nestForgetCard(m) {
       confirmDialog(
         'FAMILY NEST',
         'Stop backing up to ' + who + '?',
-        'Your backups there stay until its owner removes your slot. Your other nests go on as before.',
+        'Your backups there stay until the nest’s owner deletes your space. Your other nests carry on as before.',
         'Stop backing up',
         () => void askFor(m, 'nest-forget'),
         true
@@ -3429,9 +3457,9 @@ function nestForgetCard(m) {
     el(
       'p',
       '',
-      'Stop backing up to ' +
+      'You can stop backing up to ' +
         who +
-        '? Your backups there stay until its owner removes your slot; your other nests go on as before.'
+        '. Your backups there stay until the nest’s owner deletes your space. Your other nests carry on as before.'
     ),
     stop,
     ...(stop.disabled ? [hint(NEST_RESTORING)] : [])
@@ -3439,7 +3467,7 @@ function nestForgetCard(m) {
   return card;
 }
 /* Why a nest can not be let go or paired again now (the service says the same). */
-const NEST_RESTORING = 'A restore from this nest is running. Try again once it has finished.';
+const NEST_RESTORING = 'Files are being brought back from this nest. Try again once that has finished.';
 /* nestAsk for a card of one nest this home backs up to: the request says which ("" the
    first; docs/family-sharing-design.md idea 5). */
 function askFor(c, op, body = {}, after = null) {
@@ -3538,19 +3566,19 @@ function nestPairCard(c = {}) {
       el(
         'p',
         '',
-        'When ' +
+        'If ' +
           who +
-          ' made your slot again and sent a new invite, paste it here: backups to this nest go to the new slot.'
+          ' made your space again and sent you a new invite, paste it here. Your backups to this nest then go to the new space.'
       )
     );
   } else {
-    card.append(cardHeading('Back up this home to a family nest', badge('unknown', 'Not paired')));
+    card.append(cardHeading('Back up this home to a family nest', badge('unknown', 'Not connected')));
     card.append(
       el(
         'p',
         '',
-        'Ask the family member who keeps the nest for an invite (their dashboard makes one), and paste it here. ' +
-          'On a new server, paste your Recovery Kit instead: it is the same line.'
+        'Ask the family member who keeps the nest for an invite. Their dashboard makes one. Paste it here. ' +
+          'On a new server, paste your Recovery Kit here instead.'
       )
     );
   }
@@ -3589,7 +3617,7 @@ function nestStatusLines(status) {
         '',
         'All ' +
           bytes(progress.total_bytes) +
-          ' read. Sending the last of it to the nest: with an upload speed limit or a slow connection this takes a while.'
+          ' read. Sending the last of it to the nest. With an upload speed limit or a slow connection, this takes a while.'
       )
     );
   }
@@ -3609,7 +3637,7 @@ function nestStatusLines(status) {
         'reason',
         plural(unreadable.count, 'file or folder', 'files or folders') +
           (lost
-            ? ' could not be read, so this backup does not count. Check that their drive is connected and that this server may read them:'
+            ? ' could not be read, so this backup does not count. Check that their drive is connected and that your server is allowed to read them:'
             : ' skipped:')
       ),
       items
@@ -3617,7 +3645,9 @@ function nestStatusLines(status) {
   }
   const missing = words(status.missing_folders);
   if (missing.length) {
-    lines.push(el('p', 'reason', 'Not found or empty (a drive not connected?), left out: ' + missing.join(', ')));
+    lines.push(
+      el('p', 'reason', 'Left out because they are missing or empty. Is a drive not connected? ' + missing.join(', '))
+    );
   }
   return lines;
 }
@@ -3632,7 +3662,7 @@ function nestUsage(usage, words) {
       el(
         'p',
         'reason',
-        'Full: the last backup did not fit in the slot. Ask for a bigger slot, or back up fewer folders.'
+        'Your space is full. The last backup did not fit. Ask for a bigger space, or back up fewer folders.'
       )
     );
   }
@@ -3645,7 +3675,9 @@ function nestUsage(usage, words) {
       el(
         'p',
         'reason',
-        'Nearly full (' + (u.at_least ? '90' : '95') + '% or more). Ask for a bigger slot, or back up fewer folders.'
+        'Your space is nearly full (' +
+          (u.at_least ? '90' : '95') +
+          '% or more). Ask for a bigger space, or back up fewer folders.'
       )
     );
   }
@@ -3670,18 +3702,18 @@ function nestHeldBox(c) {
   const who = text(object(c.nest).from, 'This nest');
   const box = el('div', 'callout');
   box.append(
-    el('strong', '', 'This nest holds backups from before'),
+    el('strong', '', 'This nest has older backups of your home'),
     el(
       'p',
       '',
       sentenceStart(who) +
-        ' keeps ' +
-        (numeric(found.count) ? plural(found.count, 'restore point') : 'restore points') +
-        ' of this home from before this server was connected to it' +
+        ' has ' +
+        (numeric(found.count) ? plural(found.count, 'backup') : 'backups') +
+        ' of your home from before your server was connected to it' +
         (text(found.newest) ? ' (the newest from ' + new Date(found.newest).toLocaleString() + ')' : '') +
-        '. Backups to it wait, because new backups would push those older restore points out at the nest’s tidy-up.'
+        '. New backups to it are paused, because they would push those older backups out at the nest’s clean-up of old backups.'
     ),
-    el('p', '', 'Restore what you need from them first. If you do not need them, press Start new backups.')
+    el('p', '', 'First bring back anything you need from them. If you don’t need them, press Start new backups.')
   );
   const row = el('div', 'dialog-actions');
   row.append(
@@ -3712,11 +3744,11 @@ function nestStartNewDialog(c) {
     'FAMILY NEST',
     'Start new backups to ' + who + '?',
     [
-      'New backups of this home then go to ' + who + ' again.',
-      'The restore points from before this server was connected stay at the nest for now, but its tidy-up removes them over the coming weeks and months, as it does with old backups. Once removed, they cannot be brought back.',
-      'Restore first anything you need from them.'
+      'New backups of your home go to ' + who + ' again.',
+      'The backups from before your server was connected stay at the nest for now. Over the coming weeks and months, the nest’s clean-up of old backups deletes them, as it does with all old backups. Once deleted, they can’t be brought back.',
+      'First bring back anything you need from them.'
     ],
-    'I understand that the restore points from before then age out and cannot be brought back.',
+    'I understand that the backups from before then will be deleted over time and can’t be brought back.',
     'Start new backups',
     () => void askFor(c, 'nest-start-new-backups', { confirm: true })
   );
@@ -3752,9 +3784,9 @@ function nestBackupCard(c) {
       el(
         'p',
         'reason',
-        'The slot was too full for everything: the backup of ' +
+        'Your space was too full for everything. The backup of ' +
           when(saved.at) +
-          ' saved only what the apps need to come back (see Always included below).'
+          ' saved only what your apps need to come back. See Always included below.'
       )
     );
   }
@@ -3781,7 +3813,11 @@ function nestBackupCard(c) {
   row.append(run, test);
   card.append(row);
   if (held) {
-    card.append(hint('Back up now waits too: restore from the older backups, or press Start new backups above.'));
+    card.append(
+      hint(
+        'Back up now is paused too. Bring back what you need from the older backups, or press Start new backups above.'
+      )
+    );
   }
   const check = object(c.check);
   if (check.running) {
@@ -3810,17 +3846,17 @@ function nestVisibleHelp(nest) {
     el(
       'p',
       '',
-      'On their dashboard: how big your slot is' +
+      'On their dashboard, they see how big your space is' +
         (numeric(nest.quota_gb) ? ' (' + slotSize(nest.quota_gb) + ' GB)' : '') +
-        ', how much of it is used, when your last backup came in, and the time of each restore point. If your backups stop for 3 days, it tells them, so they can ask you.'
+        ', how much of it is used, when your last backup came in, and the time of each backup. If your backups stop for 3 days, their dashboard tells them, so they can ask you.'
     ),
-    el('p', '', 'Not your files: they are encrypted on this server before they are sent.'),
+    el('p', '', 'They can’t see your files. Your server encrypts them before sending them.'),
     el(
       'p',
       '',
-      'The key that opens them is in the invite, which ' +
-        who +
-        ' sees once, when they send it to you, and their server keeps a key of its own to remove your old backups. Either key opens your backups: choose a nest you trust.'
+      'The key that opens them is in the invite. ' +
+        sentenceStart(who) +
+        ' sees it once, when they send it to you. Their server also keeps a key of its own, to delete your old backups. Either key opens your backups, so choose a nest you trust.'
     )
   );
   return box;
@@ -3839,14 +3875,14 @@ function nestShareHelp(nest, check) {
       'p',
       '',
       sentenceStart(who) +
-        ' shares their server with your Tailscale login, and Tailscale emails you a link. Open it and accept the share, signed in to the Tailscale account this server uses. If both servers are in the same Tailscale account, there is nothing to accept.'
+        ' shares their server with your Tailscale login, and Tailscale emails you a link. Open it and accept the share while signed in to the Tailscale account your server uses. If both servers are in the same Tailscale account, there is nothing to accept.'
     ),
     el('p', '', 'Then ' + server + ' is in your Machines list, under the machines shared with you:'),
     outsideLink('Open Machines', TAILSCALE_MACHINES),
     hint(
-      'Test the connection says which step is missing: step 1 is the share (accepted here), step 2 is the access rule (' +
+      'Test the connection tells you which step is missing. Step 1 is the share, which you accept here. Step 2 is the access rule, which ' +
         who +
-        ' adds it on their side).'
+        ' adds on their side.'
     )
   );
   return box;
@@ -3869,17 +3905,21 @@ function nestSettingsCard(c) {
   manualLabel.prepend(manual);
   card.append(
     field('Folders on this server, one per line', folders, 'Your shared folders are where your computers save files.'),
-    field('Every day at', time, "The server's own clock."),
+    field('Every day at', time, 'By your server’s clock.'),
     manualLabel,
     field(
       'Upload speed limit (Mbps)',
       limit,
-      '0 is no limit. Home uploads are often 20 to 50 Mbps: 10 leaves room for the rest of the house.'
+      '0 means no limit. Home uploads are often 20 to 50 Mbps, so 10 leaves room for the rest of the house.'
     ),
     ...nestAlwaysIncluded(object(c.status).always_included),
-    field('Size of your slot at the nest (GB)', size, 'Change it only when the nest’s owner made your slot bigger.'),
+    field(
+      'Size of your space at the nest (GB)',
+      size,
+      'Change it only after the nest’s owner has made your space bigger.'
+    ),
     button(
-      'Save',
+      'Save settings',
       () =>
         void askFor(c, 'nest-settings', {
           folders: folders.value
@@ -3910,7 +3950,7 @@ function nestAlwaysIncluded(always) {
     el('p', '', 'Always included'),
     items,
     hint(
-      'What the apps need to come back is in every backup, even with no folder chosen, so a new server can bring them back. It counts toward your slot.'
+      'What your apps need to come back is in every backup, even with no folder chosen, so a new server can bring them back. It counts toward your space.'
     )
   ];
 }
@@ -3949,17 +3989,17 @@ function nestRestoreCard(c) {
   const points = list(listed.snapshots);
   // The list job's own words, so a failed look (the nest offline) is said on the page.
   if (nestAskingForPoints(listed)) {
-    card.append(el('p', '', 'Asking the nest for its restore points…'));
+    card.append(el('p', '', 'Asking the nest for its list of backups…'));
   } else if (text(listed.error) && (listed.error_at || 0) >= (listed.at || 0)) {
-    card.append(el('p', 'reason', 'The restore points could not be listed: ' + text(listed.error)));
+    card.append(el('p', 'reason', 'Could not get the list of backups from the nest. ' + text(listed.error)));
   }
   const look = button(
-    points.length ? 'Look again' : 'Show the restore points',
+    points.length ? 'Look again' : 'Show the backups',
     () => void askFor(c, 'nest-snapshots'),
     'button small secondary'
   );
   if (!points.length) {
-    card.append(el('p', '', 'Restored files go into a new folder, so nothing on this server is overwritten.'), look);
+    card.append(el('p', '', 'Restored files go into a new folder, so nothing on your server is overwritten.'), look);
     return card;
   }
   const nest = text(c.id),
@@ -3969,7 +4009,7 @@ function nestRestoreCard(c) {
   const gone = picked && !points.some(p => p.id === picked.id) ? picked : null;
   const pick = el('select');
   if (gone) {
-    const none = el('option', '', 'Choose a restore point');
+    const none = el('option', '', 'Choose a backup');
     none.value = '';
     pick.append(none);
   }
@@ -3984,9 +4024,9 @@ function nestRestoreCard(c) {
         new Date(p.time).toLocaleString(),
         words(p.paths).join(', '),
         pointSize(p),
-        p.since_pairing === false ? 'from before this server was connected' : '',
-        p.since_pairing === true ? 'since this server was connected' : '',
-        p.future === true ? 'dated in the future: check the clock' : ''
+        p.since_pairing === false ? 'from before your server was connected' : '',
+        p.since_pairing === true ? 'since your server was connected' : '',
+        p.future === true ? 'dated in the future, check your server’s clock' : ''
       ])
     );
     option.value = p.id;
@@ -3998,9 +4038,9 @@ function nestRestoreCard(c) {
     'p',
     'reason',
     gone
-      ? 'The restore point you chose (' +
+      ? 'The backup you chose, from ' +
           new Date(gone.time).toLocaleString() +
-          ') is no longer at the nest: its tidy-up removed it. Choose another restore point.'
+          ', is no longer at the nest. The nest’s clean-up of old backups deleted it. Choose another backup.'
       : ''
   );
   goneSaid.hidden = !gone;
@@ -4018,7 +4058,7 @@ function nestRestoreCard(c) {
     return [input, label];
   };
   const [folders, foldersLabel] = radio('folders', 'Only the folders ticked below');
-  const [everything, everythingLabel] = radio('everything', 'Everything in this restore point');
+  const [everything, everythingLabel] = radio('everything', 'Everything in this backup');
   const what = el('div', 'checks');
   what.append(foldersLabel, everythingLabel);
   const only = el('div', 'checks');
@@ -4067,7 +4107,7 @@ function nestRestoreCard(c) {
     () => {
       const point = chosen();
       if (!point) {
-        toast('Choose a restore point first.');
+        toast('Choose a backup first.');
         return;
       }
       const draft = draftOf(point);
@@ -4075,7 +4115,7 @@ function nestRestoreCard(c) {
       // The whole restore point only when it was chosen, never because every folder is
       // ticked; and never an empty list, which the server refuses.
       if (!draft.everything && !paths.length) {
-        toast('Tick at least one folder to restore, or choose Everything in this restore point.');
+        toast('Tick at least one folder to restore, or choose Everything in this backup.');
         return;
       }
       const asked = { snapshot: point.id, target: target.value };
@@ -4110,7 +4150,7 @@ function nestRestoreCard(c) {
   });
   card.append(
     ...(refused ? [el('p', 'reason', refused)] : []),
-    field('Restore point', pick),
+    field('Backup to restore from', pick),
     goneSaid,
     choice,
     go,
@@ -4181,7 +4221,7 @@ function nestBrowseEntry(c, chosen, seen, target, entry, into) {
         if (asked) {
           void askFor(c, 'nest-restore', asked);
         } else {
-          toast('Another restore point is chosen now: look inside that one first.');
+          toast('You chose a different backup. Look inside that one first.');
         }
       },
       'button small'
@@ -4203,7 +4243,7 @@ function nestBrowseBox(c, chosen, target) {
   box.append(el('summary', '', 'Bring back one file'));
   if (seen.snapshot !== point.id || !seen.path) {
     box.append(
-      hint('Look through this restore point folder by folder, and bring back only what you need.'),
+      hint('Look through this backup folder by folder, and bring back only what you need.'),
       button('Look inside', () => into(tops[0] || '/'), 'button small secondary')
     );
     return box;
@@ -4217,7 +4257,7 @@ function nestBrowseBox(c, chosen, target) {
   // settle_cut_off_jobs), and no list: it never says the folder is empty.
   if (seen.error || seen.message) {
     box.append(
-      el('p', 'reason', 'This folder could not be listed: ' + text(seen.error || seen.message)),
+      el('p', 'reason', 'Could not open this folder. ' + text(seen.error || seen.message)),
       button('Look again', () => into(seen.path), 'button small secondary')
     );
     return box;
@@ -4234,38 +4274,38 @@ function nestBrowseBox(c, chosen, target) {
   }
   box.append(
     hint(
-      'Each file you bring back goes into a new folder of its own beside the one above (its name added), under its full path. Nothing is overwritten.'
+      'Each file you bring back goes into a new folder of its own, next to the folder named above, with the file’s name added. Inside, it keeps its full path. Nothing is overwritten.'
     )
   );
   return box;
 }
 /* Where the kit is kept (kit.json): [badge level, badge words, the sentence]. */
 const KIT_KEPT = {
-  paper: ['Kept on paper', 'You said you keep it on paper'],
-  password_manager: ['Kept in a password manager', 'You said you keep it in a password manager'],
-  used_to_restore: ['Kept', 'This server was restored with it, so you have it']
+  paper: ['On paper', 'You said you keep it on paper'],
+  password_manager: ['In a password manager', 'You said you keep it in a password manager'],
+  used_to_restore: ['You have it', 'Your server was restored with it, so you have it']
 };
 function nestKitState(kit) {
   if (numeric(kit.saved_at)) {
     return ['pass', 'Saved on a USB key', 'Saved on a USB key ' + when(kit.saved_at) + '.'];
   }
   if (numeric(kit.kept_elsewhere_at)) {
-    const [label, words] = KIT_KEPT[kit.how] || ['Kept', 'You said you keep it'];
-    return ['pass', label, words + ' (' + when(kit.kept_elsewhere_at) + '). Keep it away from this server.'];
+    const [label, words] = KIT_KEPT[kit.how] || ['You have it', 'You said you keep it'];
+    return ['pass', label, words + ' (' + when(kit.kept_elsewhere_at) + '). Keep it away from your server.'];
   }
   const keep =
-    ' Save it on a USB key below, or keep it on paper or in a password manager and press the button that says so: until then Needs attention reminds you.';
+    ' Save it on a USB key below. Or store it on paper or in a password manager, and press the button that says so. Until then, Needs attention reminds you.';
   if (numeric(kit.outdated_at)) {
     return [
       'warning',
       'Outdated',
-      'Outdated: the kit you kept (' +
+      'The kit you saved (' +
         when(kit.outdated_at) +
-        ') is from before you paired again, and opens only the old slot. Save a new one.' +
+        ') is from before you connected again, so it opens only your old space. Save a new one.' +
         keep
     ];
   }
-  return ['warning', 'Keep a copy', 'No kit is kept yet.' + keep];
+  return ['warning', 'Save a copy', 'No copy of the kit is saved yet.' + keep];
 }
 function nestKitCard(c) {
   const card = el('article', 'card');
@@ -4277,7 +4317,7 @@ function nestKitCard(c) {
     el(
       'p',
       '',
-      'If this server is ever lost, a new one gets your backups back with this kit. Keep it away from this server: ' +
+      'If your server is ever lost, a new one gets your backups back with this kit. Store it away from your server, ' +
         'in a password manager, on paper, or encrypted on a USB key.'
     )
   );
@@ -4363,7 +4403,7 @@ function nestKitCard(c) {
     field(
       'Passphrase',
       pass,
-      'At least 12 characters; a few words you will remember. Not your PIN. Without it the kit cannot be opened.'
+      'At least 12 characters. A few words you will remember work well. Don’t use your PIN. Without the passphrase, the kit can’t be opened.'
     ),
     field('The same passphrase again', again),
     button(
@@ -4387,9 +4427,9 @@ function nestNewSlotCard(h) {
   card.append(el('h3', '', 'Keep a family member’s backups here'));
   const result = object(h.slot_result);
   if (result.state === 'running') {
-    card.append(el('p', '', 'Making or changing a slot…'));
+    card.append(el('p', '', 'Making or changing a space…'));
   } else if (result.state === 'failed') {
-    card.append(el('p', 'reason', text(result.message, 'The slot could not be made or changed.')));
+    card.append(el('p', 'reason', text(result.message, 'The space could not be made or changed.')));
   }
   const name = inputOf('text', '', { maxLength: 40, placeholder: 'Amy' });
   // A size that fits: the nest refuses one bigger than the media drive's room (room_gb).
@@ -4406,7 +4446,7 @@ function nestNewSlotCard(h) {
     field(
       'Size (GB)',
       size,
-      'The room is set aside on the media drive now. You can make the slot bigger later.' +
+      'This much room on the media drive is set aside for them now. You can make their space bigger later.' +
         (room === null ? '' : ' Up to ' + room + ' GB fits now.')
     ),
     field('Their Tailscale login (email)', login, 'Used for the Tailscale access rule below. Optional.'),
@@ -4449,9 +4489,9 @@ function nestPreview(preview, slot = {}) {
   if (!current) {
     return [
       hint(
-        'The last look at what the tidy-up removes (' +
+        'This list of what the clean-up deletes (from ' +
           ago(p.at) +
-          ') is out of date: the keep numbers changed since, or it is more than 6 hours old. Press Show what the next tidy-up removes for a new one.'
+          ') is out of date. Either the numbers of backups to keep changed since, or it is more than 6 hours old. Press Show what the next clean-up deletes to see a new one.'
       )
     ];
   }
@@ -4460,11 +4500,11 @@ function nestPreview(preview, slot = {}) {
     el(
       'p',
       '',
-      'Looked ' +
+      'Checked ' +
         ago(p.at) +
-        ': the next tidy-up keeps ' +
+        '. The next clean-up keeps ' +
         plural(list(p.keep).length, 'backup') +
-        ' and removes ' +
+        ' and deletes ' +
         plural(remove.length, 'backup') +
         '.'
     )
@@ -4474,7 +4514,10 @@ function nestPreview(preview, slot = {}) {
     for (const s of remove) {
       items.append(el('li', '', new Date(s.time).toLocaleString() + ' · ' + text(s.short_id)));
     }
-    nodes.push(items, hint('The next tidy-up removes exactly these, and no backup that arrives after this look.'));
+    nodes.push(
+      items,
+      hint('The next clean-up deletes exactly these. It deletes no backup that arrives after this check.')
+    );
   }
   // Dated after today: the tidy-up removes nothing from the slot while they are there
   // (host.rs preview_from), so they are named, never counted with the rest.
@@ -4488,9 +4531,9 @@ function nestPreview(preview, slot = {}) {
       el('p', 'reason', 'Dated in the future'),
       items,
       hint(
-        'While these are here, the tidy-up removes nothing from this slot, so that no real backup is removed in their place. Tell ' +
+        'While these are here, the clean-up deletes nothing from this space, so that no real backup is deleted in their place. Tell ' +
           text(slot.name, 'the family member') +
-          ': their server’s clock may be wrong. FAMILY-NEST.md says how to remove them once you both know which they are.'
+          ' that their server’s clock may be wrong. FAMILY-NEST.md says how to delete them once you both know which ones they are.'
       )
     );
   }
@@ -4506,17 +4549,17 @@ function nestSlotCheck(slot) {
   const [n, parts] = text(c.part).split('/').map(Number);
   const far =
     Number.isFinite(n) && Number.isFinite(parts) && parts > 0
-      ? ' Part ' +
+      ? ' This time, section ' +
         n +
         ' of ' +
         parts +
-        ' was read; each week the next part is read, so all of it is read every ' +
+        ' was read back. Each week the next section is read, so all of it is read every ' +
         parts +
         ' weeks.'
       : '';
   const head = 'Last check of these backups (' + when(c.at) + ')';
   if (c.result === 'ok') {
-    return [el('p', '', head + ': they read back as they were saved.' + far)];
+    return [el('p', '', head + ': they read back exactly as they were saved.' + far)];
   }
   if (c.result === 'damaged') {
     const box = el('div', 'callout');
@@ -4528,7 +4571,7 @@ function nestSlotCheck(slot) {
         '',
         'Tell ' +
           text(slot.name, 'the family member') +
-          ' today: their server should make a fresh backup of its important folders to another place. Then check this server’s media drive on the Drives page. The same part is checked again next week.'
+          ' today. Their server should make a fresh backup of its important folders somewhere else. Then check your media drive on the Drives page. The same section is checked again next week.'
       )
     );
     return [box];
@@ -4554,9 +4597,9 @@ function nestLastBackup(h, slot) {
         'p',
         'reason',
         (numeric(last) ? 'No backup from ' + who + ' since ' + when(last) : 'No backup from ' + who + ' yet') +
-          '. Their server may be switched off, or its backups stopped: ask ' +
+          '. Their server may be switched off, or its backups may have stopped. Ask ' +
           who +
-          '. The Family Nest page on their dashboard says why. The backups kept here are safe.'
+          '. The Family Nest page on their dashboard says why. The backups stored here are safe.'
       )
     );
   }
@@ -4581,9 +4624,9 @@ function nestSlotCard(h, slot) {
       el(
         'p',
         'reason',
-        'The drive this slot is kept on is not connected, so no backup from ' +
+        'The drive that holds ' +
           text(slot.name, 'the family member') +
-          ' can arrive. Restart the server, or check the media drive.'
+          '’s space is not connected, so no backup from them can arrive. Restart your server, or check the media drive.'
       )
     );
   }
@@ -4596,18 +4639,18 @@ function nestSlotCard(h, slot) {
       el(
         'p',
         'reason',
-        'This slot was made by an older NekoServer, which left its image copy-on-write on this Btrfs drive. Once other files fill the drive, its backups can fail. ' +
+        'An older NekoServer made this space and left it set to copy-on-write on this Btrfs drive. Once other files fill the drive, its backups can fail. ' +
           (fits
-            ? 'Make a new slot for ' +
+            ? 'Make a new space for ' +
               who +
-              ', send them its invite, and remove this one once their backups reach the new one.'
-            : 'A new slot of the same size does not fit beside it now (' +
+              ', send them its invite, and delete this one once their backups reach the new one.'
+            : 'A new space of the same size does not fit beside it now (' +
               h.room_gb +
-              ' GB free). Free room on the drive and then make a new slot for ' +
+              ' GB free). Free up room on the drive, then make a new space for ' +
               who +
-              ', or remove this slot and make it again: its backups are lost. Either way, send ' +
+              '. Or delete this space and make it again, but its backups are then lost. Either way, send ' +
               who +
-              " the new slot's invite to paste under Use a new invite; until then their backups fail.")
+              ' the new space’s invite to paste under Use a new invite. Until then, their backups fail.')
       )
     );
   }
@@ -4615,7 +4658,7 @@ function nestSlotCard(h, slot) {
   card.append(...nestLastBackup(h, slot));
   if (slot.invite_waiting) {
     card.append(
-      el('p', '', 'The invite is ready. It is shown once, then deleted from this server.'),
+      el('p', '', 'The invite is ready. It is shown once, then deleted from your server.'),
       button(
         'Show the invite',
         () => void nestAsk('nest-invite', { slot: slot.id }, a => (NEST.invite = { slot: slot.id, text: a.invite })),
@@ -4640,10 +4683,10 @@ function nestSlotCard(h, slot) {
   const keep = el('div', 'field-row');
   keep.append(field('Daily', daily), field('Weekly', weekly), field('Monthly', monthly));
   card.append(
-    el('h4', '', 'How many old backups are kept'),
+    el('h4', '', 'How many old backups to keep'),
     keep,
     button(
-      'Save',
+      'Save these numbers',
       () =>
         void nestAsk('nest-retention', {
           slot: slot.id,
@@ -4654,7 +4697,7 @@ function nestSlotCard(h, slot) {
       'button small secondary'
     ),
     button(
-      'Show what the next tidy-up removes',
+      'Show what the next clean-up deletes',
       () => {
         NEST.previewing[slot.id] = nowSeconds() - 1;
         void nestAsk('nest-preview', { slot: slot.id });
@@ -4667,7 +4710,9 @@ function nestSlotCard(h, slot) {
   if (done.result) {
     // Removed nothing because of restore points dated in the future: said as a warning.
     const stopped = done.result === 'failed' || numeric(object(done.future).count);
-    card.append(el('p', stopped ? 'reason' : '', 'Last tidy-up ' + ago(done.at) + ': ' + text(done.message)));
+    card.append(
+      el('p', stopped ? 'reason' : '', 'Last clean-up of old backups ' + ago(done.at) + ': ' + text(done.message))
+    );
   }
   card.append(...nestSlotCheck(slot));
   card.append(nestReachHelp(h, slot), nestSlotChange(slot, h.room_gb));
@@ -4698,7 +4743,7 @@ function machineCard(m, w) {
         m.state === 'off'
           ? 'The ' +
               w.short +
-              '’s Tailscale machine did not answer just now: Docker may be busy, or it is restarting. Look again in a minute. If this lasts, run setup again (sudo bash install.sh).'
+              '’s Tailscale machine did not answer just now. Docker may be busy, or the machine is restarting. Look again in a minute. If this goes on, run setup again: sudo bash install.sh'
           : 'The ' + w.short + '’s Tailscale machine is starting. Look again in a minute.'
       )
     );
@@ -4708,7 +4753,7 @@ function machineCard(m, w) {
   const label = 'Sign the ' + w.short + ' in to Tailscale';
   if (m.link) {
     card.append(
-      hint('Open the link, sign in with the Tailscale account this server uses, and press Connect.'),
+      hint('Open the link, sign in with the Tailscale account your server uses, and press Connect.'),
       outsideLink(label, text(m.link))
     );
   } else {
@@ -4724,8 +4769,8 @@ const NEST_MACHINE = {
   on: name =>
     'Family members reach this nest at ' +
     name +
-    ', a Tailscale machine of its own that runs only the backup service. New invites name it; share it with each family member (their slot says how).',
-  why: 'Give the nest a Tailscale machine of its own, once. Family members are then given that machine, which runs only the backup service: nothing else of this server is shared, and no access rule is needed.'
+    ', a Tailscale machine of its own that runs only the backup service. New invites name it. Share it with each family member. Their space below says how.',
+  why: 'Give the nest its own Tailscale machine. You only do this once. Family members then get that machine, which runs only the backup service. Nothing else on your server is shared, and no access rule is needed.'
 };
 function nestMachineCard(h) {
   return machineCard(object(h.machine), NEST_MACHINE);
@@ -4751,7 +4796,7 @@ function nestMachineShareHelp(slot, machine) {
   rule.append(
     el('summary', '', 'Only if your Tailscale policy is strict'),
     hint(
-      'A new Tailscale account lets everyone shared with reach the machines shared with them, so this needs nothing. If you changed your policy so shared-in people reach only what a rule allows, add this rule in Access controls:'
+      'A new Tailscale account lets people reach the machines shared with them, so you need to do nothing here. If you changed your policy so that people you share with reach only what a rule allows, add this rule in Access controls:'
     ),
     commandBox(text(slot.policy)),
     outsideLink('Open Access controls', TAILSCALE_ACCESS)
@@ -4773,7 +4818,7 @@ function nestMachineShareHelp(slot, machine) {
         sentenceStart(who) +
         ' must accept it in their own Tailscale account. ' +
         name +
-        ' runs only the backup service, so nothing else of this server is shared.'
+        ' runs only the backup service, so nothing else on your server is shared.'
     ),
     outsideLink('Open Machines', TAILSCALE_MACHINES),
     // The rule names the machine's address, known only while it is on.
@@ -4810,39 +4855,41 @@ function nestReachHelp(h, slot) {
   // An empty slot shows some 18 MB (its file system): open until backups have come in.
   box.open = (Number(object(slot.usage).used) || 0) <= 64e6;
   box.append(
-    el('summary', '', 'Let ' + who + ' reach this server (Tailscale)'),
+    el('summary', '', 'Let ' + who + ' reach your server (Tailscale)'),
     hint(
-      'Two steps in Tailscale\u2019s admin console, once. If ' + who + ' uses your own Tailscale account, skip step 1.'
+      'Two steps in Tailscale\u2019s admin console. You only do this once. If ' +
+        who +
+        ' uses your own Tailscale account, skip step 1.'
     ),
     el(
       'p',
       '',
-      '1. Share this server with ' +
+      '1. Share your server with ' +
         who +
         '. In Machines, find ' +
-        (h.host_name ? machineName(h.host_name) : 'this server') +
+        (h.host_name ? machineName(h.host_name) : 'your server') +
         ', open its \u22ef menu, choose Share\u2026, and send the share to ' +
         (login || who + '\u2019s Tailscale login (their email)') +
         '. ' +
         sentenceStart(who) +
-        ' must accept it in their own Tailscale account, or their server cannot see this one.'
+        ' must accept it in their own Tailscale account, or their server can’t see yours.'
     ),
     outsideLink('Open Machines', TAILSCALE_MACHINES),
     el(
       'p',
       '',
-      '2. In Access controls, add this rule to the policy file (inside its "grants" list, or as that list if there is none), then save:'
+      '2. In Access controls, add this rule to the policy file, then save. Put it inside the "grants" list, or make it that list if there is none:'
     ),
     commandBox(text(slot.policy)),
     outsideLink('Open Access controls', TAILSCALE_ACCESS),
     el(
       'p',
       'reason',
-      'The rule keeps ' +
+      'The rule limits ' +
         who +
-        ' to the backup service only if your Tailscale policy is strict. A new Tailscale account lets everyone this server is shared with reach all of it: the dashboard and every app’s sign-in page too. To share the backup service alone, make a new slot for ' +
+        ' to the backup service only if your Tailscale policy is strict. A new Tailscale account lets everyone you share your server with reach all of it, including the dashboard and every app’s sign-in page. To share only the backup service, make a new space for ' +
         who +
-        ' (it names the nest’s own machine), send them its invite, and remove this slot once their backups reach the new one.'
+        '. Its invite names the nest’s own machine. Send them that invite, and delete this space once their backups reach the new one.'
     )
   );
   if (!login) {
@@ -4850,9 +4897,9 @@ function nestReachHelp(h, slot) {
       el(
         'p',
         'reason',
-        'No Tailscale login was given for ' +
+        'You didn’t give a Tailscale login for ' +
           who +
-          ': in the rule, put their Tailscale email in place of family-member@example.com.'
+          '. In the rule, put their Tailscale email in place of family-member@example.com.'
       )
     );
   }
@@ -4869,13 +4916,13 @@ function nestSlotChange(slot, room) {
   });
   const confirm = inputOf('text', '', { maxLength: 40, placeholder: text(slot.name) });
   box.append(
-    el('summary', '', 'Change size or remove'),
+    el('summary', '', 'Change size or delete'),
     field(
       'New size (GB), now ' + slotSize(slot.quota_gb) + ' GB',
       grown,
-      'A slot only grows. Tell ' +
+      'A space can only grow. Tell ' +
         text(slot.name, 'them') +
-        ' the new size: they enter it under their own settings.' +
+        ' the new size, so they can enter it in their own settings.' +
         (numeric(room) ? ' Up to ' + room + ' GB more fits now.' : '')
     ),
     button(
@@ -4886,10 +4933,10 @@ function nestSlotChange(slot, room) {
     field(
       'Type “' + text(slot.name) + '” to delete their backups',
       confirm,
-      'Removes every backup in it for good, and their login stops working.'
+      'This deletes every backup in it, and their login stops working. You can’t undo this.'
     ),
     button(
-      'Delete ' + text(slot.name, slot.id) + '’s backups and the space kept for them',
+      'Delete ' + text(slot.name, slot.id) + '’s space and backups',
       () => void nestAsk('nest-slot-change', { slot: slot.id, change: 'remove', confirm: confirm.value.trim() }),
       'button small danger'
     )
@@ -4898,40 +4945,40 @@ function nestSlotChange(slot, room) {
 }
 function nestHostCard(h) {
   const card = el('article', 'card');
-  card.append(cardHeading('When old backups are removed', badge('neutral', 'Daily')));
+  card.append(cardHeading('When old backups are deleted', badge('neutral', 'Daily')));
   const time = inputOf('time', text(h.maintenance_time, '13:00'));
   card.append(
     el(
       'p',
       '',
-      'Old backups are removed once a day, never while a backup is coming in. Family backups run at night by default, so the afternoon is free.'
+      'Old backups are deleted once a day, never while a backup is coming in. Family backups run at night unless changed, so the afternoon is free.'
     ),
-    field('Every day at', time, "The server's own clock."),
+    field('Every day at', time, 'By your server’s clock.'),
     button(
-      'Save',
+      'Save time',
       () => void nestAsk('nest-host-settings', { maintenance_time: time.value }),
       'button small secondary'
     ),
-    button('Remove old backups now', () => void nestAsk('nest-maintain'), 'button small secondary'),
-    hint('Removes the backups the keep numbers no longer keep, in every slot.')
+    button('Delete old backups now', () => void nestAsk('nest-maintain'), 'button small secondary'),
+    hint('Deletes the backups beyond the numbers to keep, in every space.')
   );
   if (text(h.address_changed)) {
     card.append(
       el(
         'p',
         'reason',
-        "This server's Tailscale address is now " +
+        'Your server’s Tailscale address is now ' +
           text(h.address_changed) +
           ', not ' +
           text(h.address) +
-          ', so family members cannot reach their backups. Run  sudo bash install.sh  on this server: setup moves the backup service to the new address, and the family members\u2019 servers follow it by themselves.'
+          ', so family members can’t reach their backups. Run setup again on your server. It moves the backup service to the new address, and the family members\u2019 servers follow by themselves. The command: sudo bash install.sh'
       )
     );
   }
   if (h.address) {
     card.append(
       hint(
-        'Family members reach this server at ' +
+        'Family members reach your server at ' +
           h.address +
           ' (' +
           text(h.host_name, 'Tailscale') +
@@ -4992,11 +5039,11 @@ function libraryMachineCard(lib) {
       name +
       ', a Tailscale machine of its own that offers only ' +
       names +
-      '. Share it with each family member (their card says how).',
+      '. Share it with each family member. Their card says how.',
     why:
-      'Give the library a Tailscale machine of its own, once. Family members are then given that machine, which offers only ' +
+      'Give the library its own Tailscale machine. You only do this once. Family members then get that machine, which offers only ' +
       names +
-      ': nothing else of this server is shared.'
+      '. Nothing else on your server is shared.'
   });
 }
 /* The libraries to tick, Jellyfin's and Navidrome's, with the member's own (`mine`)
@@ -5038,7 +5085,7 @@ function libraryChoices(lib, m = {}) {
     field(
       'Devices signed in at once',
       streams,
-      'Jellyfin counts devices signed in, not films playing; signing in to Seerr counts too. Each film playing uses your home’s upload speed.'
+      'Jellyfin counts devices signed in, not films playing. Signing in to Seerr counts too. Each film playing uses some of your home’s upload speed.'
     ),
     field('Quality', quality, 'A lower quality lets more streams fit in your upload speed.')
   ];
@@ -5068,7 +5115,7 @@ function libraryAddCard(lib) {
     el(
       'p',
       '',
-      'They get their own login, in their own Jellyfin and music apps, with their own history and favourites. Nothing is copied to them: they stream, and you can take it back at any time.'
+      'They get their own login, in their own Jellyfin and music apps, with their own history and favourites. Nothing is copied to them. They stream, and you can stop sharing at any time.'
     ),
     field('Their name', name, 'Their login is made from it.'),
     field('Their Tailscale login (email)', email, 'You share the library machine with this email. Optional.'),
@@ -5099,7 +5146,7 @@ function libraryAddedCard(added) {
       '',
       'Send these to ' +
         who +
-        ' now, or write them down: the password is not kept by NekoServer and is not shown again.'
+        ' now, or write them down. NekoServer does not store the password and won’t show it again.'
     ),
     ...copyBox('Login: ' + text(added.login) + '\nPassword: ' + text(added.password)),
     ...words(added.notes).map(note => el('p', 'reason', text(note))),
@@ -5192,9 +5239,9 @@ function libraryHelp(lib, m) {
       el(
         'p',
         '',
-        'To ask for films and shows: Seerr at ' +
+        'To ask for films and shows, they use Seerr at ' +
           address(5055) +
-          ' (signing in with the Jellyfin login), or Jellyfin’s search. You approve every request.'
+          ' and sign in with the Jellyfin login, or they use Jellyfin’s search. You approve every request.'
       )
     );
   }
@@ -5280,8 +5327,8 @@ function libraryPickerResults(items, found, picked, mark) {
         ' shown. ' +
         (picked ? 'Ticked: shared with them.' : 'Unticked: hidden from them.')
     ),
-    button(picked ? 'Share all shown' : 'Show them all shown', () => mark(ids, picked)),
-    button(picked ? 'Unshare all shown' : 'Hide all shown', () => mark(ids, !picked)),
+    button(picked ? 'Share all shown' : 'Let them see all shown', () => mark(ids, picked)),
+    button(picked ? 'Stop sharing all shown' : 'Hide all shown', () => mark(ids, !picked)),
     ticks
   ];
 }
@@ -5307,7 +5354,7 @@ function qualityLimit(lib, m) {
   }
   // The cap holds only once Jellyfin counts the library machine as outside the home.
   const waiting = m.quality_mbps && lib.quality_cap !== true;
-  return quality[1] + (waiting ? ' (not in force yet)' : '');
+  return quality[1] + (waiting ? ' (not active yet)' : '');
 }
 function libraryMemberCard(lib, m) {
   const card = el('article', 'card');
@@ -5329,11 +5376,11 @@ function libraryMemberCard(lib, m) {
       el(
         'p',
         '',
-        'May ask in Seerr for ' +
+        'Can ask in Seerr for ' +
           plural(m.movies_week, 'film') +
           ' and ' +
           plural(m.seasons_week, 'season') +
-          ' a week; you approve each.'
+          ' a week. You approve each request.'
       )
     );
   }
@@ -5348,8 +5395,10 @@ function libraryMemberCard(lib, m) {
     change.append(
       el('summary', '', 'Change what ' + who + ' gets'),
       ...form.nodes,
-      hint('Another choice of which films and shows starts with the titles you picked or hid that way before, if any.'),
-      button('Save', () => void libraryAsk('nest-library-change', { member: text(m.id), ...form.values() }))
+      hint(
+        'If you switch to another way of choosing films and shows, it starts with any titles you picked or hid that way before.'
+      ),
+      button('Save changes', () => void libraryAsk('nest-library-change', { member: text(m.id), ...form.values() }))
     );
     card.append(change);
   }
@@ -5360,8 +5409,8 @@ function libraryMemberCard(lib, m) {
         confirmDialog(
           'FAMILY NEST',
           'Remove ' + who + '?',
-          'Their logins in Jellyfin, Navidrome and Seerr are removed, with their history there. Stop sharing the library machine with them in Tailscale too.',
-          'Remove',
+          'Their logins in Jellyfin, Navidrome and Seerr are deleted, with their history there. You can’t undo this. Also stop sharing the library machine with them in Tailscale.',
+          'Remove ' + who,
           () => void libraryAsk('nest-library-remove', { member: text(m.id) }),
           true
         ),
@@ -5383,7 +5432,7 @@ function libraryCards() {
   }
   nodes.push(
     hint(
-      'Family members stream the films, shows and music you choose; nothing is copied. What you may share depends on where the films came from.'
+      'Family members stream the films, shows and music you choose. Nothing is copied. What you may share depends on where the films came from.'
     ),
     ...words(lib.problems).map(problem => el('p', 'reason', text(problem)))
   );
@@ -5413,7 +5462,7 @@ function nestTypingIn() {
 /* This home's side of Family Nest: its backup cards for each nest it backs up to, or the
    card that pairs it with a first one. */
 function nestClientNodes(c) {
-  const nodes = [el('h3', '', 'This home’s backups')];
+  const nodes = [el('h3', '', 'Your home’s backups')];
   if (c.paired) {
     nodes.push(nestBackupCard(c), nestSettingsCard(c), nestRestoreCard(c), nestKitCard(c), nestPairCard(c));
   } else {
@@ -5440,7 +5489,7 @@ function renderNest() {
   if (!nestOn()) {
     put('nest-page', [
       empty(
-        "Family Nest is off. Switch it on on setup's first page, under Optional extras (run setup again on the server)."
+        'Family Nest is switched off. To switch it on, run setup again on your server and choose it on its first page, under Optional extras.'
       )
     ]);
     return;
@@ -5477,7 +5526,7 @@ function renderNest() {
   NEST.drawn = drawn;
   if (!NEST.answer) {
     put('nest-page', [
-      NEST.refused ? el('p', 'reason', NEST.refused) : empty('Asking the server…'),
+      NEST.refused ? el('p', 'reason', NEST.refused) : empty('Asking your server…'),
       button('Look again', () => void lookAtNest(), 'button small secondary')
     ]);
     return;
@@ -5487,7 +5536,7 @@ function renderNest() {
   const nodes = c ? nestClientNodes(c) : [];
   if (h) {
     nodes.push(
-      el('h3', '', 'Family backups kept here'),
+      el('h3', '', 'Family backups stored here'),
       nestMachineCard(h),
       nestNewSlotCard(h),
       ...list(h.slots).map(slot => nestSlotCard(h, slot)),
@@ -5642,7 +5691,7 @@ function renderHardware() {
     'cpu-cores',
     cores.length
       ? cores.map((value, index) => coreCell(value, index))
-      : [empty('Core readings appear after the second sample.')]
+      : [empty('Core readings appear after the second reading.')]
   );
   const networks = list(live.network);
   put('network', networks.length ? networks.map(networkCard) : [empty('No network card reported.')]);
@@ -5687,7 +5736,7 @@ function fanCard(f) {
     fanName(f),
     spinning ? rpm(f.value) : 'Stopped',
     text(f.chip),
-    hint(spinning ? 'Spinning' : 'Not spinning (can be normal at low temperature)')
+    hint(spinning ? 'Spinning' : 'Not spinning. This can be normal when it is cool.')
   );
 }
 function dutyCard(d) {
@@ -5739,12 +5788,14 @@ function renderSensors() {
     'temperatures',
     groups.length
       ? groups.map(g => temperatureGroup(g, temps))
-      : [empty('No temperature sensors reported. A virtual machine or missing driver can hide them (see Help).')]
+      : [empty('No temperature sensors found. A virtual machine or a missing driver can hide them. Help says more.')]
   );
   const fans = [...of('fan').map(fanCard), ...of('fan_duty').map(dutyCard)];
   put(
     'fans',
-    fans.length ? fans : [empty('No fan sensors reported. Many cases connect fans so only the motherboard sees them.')]
+    fans.length
+      ? fans
+      : [empty('No fan sensors found. Many computer cases wire their fans so only the motherboard sees them.')]
   );
   const power = of('power').map(p =>
     stat(text(p.group) + ' · ' + text(p.label), p.value.toFixed(1) + ' W', text(p.chip))
@@ -5900,7 +5951,7 @@ function canChange() {
 function unlockDialog(
   then = null,
   eyebrow = 'FANS & LIGHTS',
-  why = 'Enter the PIN chosen during setup. It is only needed on phones, tablets and other computers.'
+  why = 'Enter the PIN you chose during setup. You need it only on phones, tablets and other computers.'
 ) {
   const form = el('form', 'unlock'),
     input = el('input');
@@ -5936,7 +5987,7 @@ function unlockDialog(
     }
     setControlToken(text(answer.token));
     $('dialog').close();
-    toast('Unlocked on this device until you close it or 12 hours pass.');
+    toast('Unlocked on this device until you close the page, or for 12 hours.');
     await load('control');
     then?.();
   });
@@ -5968,19 +6019,21 @@ function lockAgain() {
 }
 function accessRow(access) {
   if (access.local) {
-    return [hint('You are on the server itself, so fan and light changes need no PIN.')];
+    return [hint('You are on your server itself, so fan and light changes need no PIN.')];
   }
   if (access.unlocked) {
-    return [hint('Unlocked on this device.'), button('Lock', lockAgain)];
+    return [hint('Unlocked on this device.'), button('Lock changes', lockAgain)];
   }
   if (access.pin_set) {
     return [
-      hint('Looking is open to everyone on your Tailscale. Changes from this device need your PIN.'),
+      hint('Anyone on your Tailscale can look. To change anything from this device, you need your PIN.'),
       button('Unlock changes', unlockDialog, 'button small')
     ];
   }
   return [
-    hint('Changes are only possible on the server itself. Run setup again to choose a PIN for phones and tablets.')
+    hint(
+      'You can make changes only on your server itself. To use phones and tablets too, run setup again and choose a PIN.'
+    )
   ];
 }
 

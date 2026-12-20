@@ -172,7 +172,9 @@ const CHECKS = {
     // Pressed and read in one go: the PIN field must hold the focus as the dialog opens, not
     // a frame later, when the close button may have taken it.
     const dialog = await page.evaluate(() => {
-      [...document.querySelectorAll('.media-outcome button')].find(b => b.textContent === 'Finish without that drive').click();
+      [...document.querySelectorAll('.media-outcome button')]
+        .find(b => b.textContent === 'Finish without that drive')
+        .click();
       return {
         typed: document.getElementById('drive-confirm') !== null,
         focused: document.activeElement.id,
@@ -404,10 +406,10 @@ const CHECKS = {
     const drives = await page.evaluate(() =>
       [...document.querySelectorAll('#cards-drives article')].map(a => a.innerText.replace(/\s+/g, ' ').trim())
     );
-    await page.getByRole('button', { name: 'Use this as card 2 of the set' }).click();
+    await page.locator('#cards-drives').getByRole('button', { name: 'Use as backup card 2' }).click();
     const dialog = await page.evaluate(() => document.getElementById('dialog-title').textContent);
     await page.locator('#cards-ack').check();
-    await page.getByRole('button', { name: 'Use this as card 2', exact: true }).click();
+    await page.locator('#dialog').getByRole('button', { name: 'Use as backup card 2', exact: true }).click();
     await until(page, () => !document.getElementById('toast').hidden);
     const toast = await page.evaluate(() => document.getElementById('toast').textContent);
     const widths = await page.evaluate(() => [
@@ -454,7 +456,7 @@ const CHECKS = {
     let toast = '',
       asked = [];
     if (dialog.length) {
-      await page.getByRole('button', { name: go, exact: true }).click();
+      await page.locator('#dialog').getByRole('button', { name: go, exact: true }).click();
       // A message, or the PIN asked for (the dialog open again).
       await until(
         page,

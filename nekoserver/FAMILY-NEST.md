@@ -7,9 +7,9 @@ burglary that takes your server leaves a copy across town.
 - **No router settings.** Both servers talk over Tailscale, which works behind any home
   router, also behind a provider's shared address (CGNAT). No port is opened.
 - **Encrypted before it leaves.** Your files are encrypted on your server before they are
-  sent, and only a key opens them. The key that opens them is in the invite, which the
-  nest's owner sees once, when they send it to you, and their server keeps a key of its
-  own to remove your old backups. Either key opens your backups: choose a nest you trust.
+  sent, and only a key opens them. The key that opens them is in the invite. The nest's
+  owner sees it once, when they send it to you. Their server also keeps a key of its own,
+  to delete your old backups. Either key opens your backups, so choose a nest you trust.
 - **You can see what they can see.** Under **What <their name> can see** on your backup
   card: your slot's size, how much of it is used, when your last backup came in and, in
   the dry run of their tidy-up, the time of each restore point. If your backups stop for
@@ -348,7 +348,7 @@ On the nest, under the slot, open **Change size or remove**:
   needs that room plus 2 GB free). A slot is never made smaller. Then tell the family
   member the new size: on their dashboard, under **What is backed up, and when**, they
   enter it as **Size of your slot at the nest**, so their page measures against it.
-- **Remove the slot**: type the slot's name and press **Delete <name>'s backups and the space kept for them** (the button shows the slot's own name). Its login
+- **Remove the slot**: type the slot's name and press **Delete <name>'s space and backups** (the button shows the slot's own name). Its login
   stops working at once, and the slot with every backup in it is deleted for good. It is
   refused while the daily tidy-up is at work, and while a backup is at work in the slot
   (its login is removed then too, so the backup stops); try again a few minutes later.
@@ -382,13 +382,13 @@ The nest, not the family member's server, removes old restore points: the family
   the same day is removed at the next tidy-up.
 - The newest backup holding each folder is kept too, as long as the rule keeps any backup
   that old: a folder on a drive plugged in only now and then keeps its last copy.
-- **Show what the next tidy-up removes** (a dry run) lists exactly the restore points the
+- **Show what the next clean-up deletes** (a dry run) lists exactly the restore points the
   next tidy-up removes. The tidy-up removes those and nothing else; a backup that arrives
   after that look is never removed by it. Once the keep numbers are changed, or the look is
   more than 6 hours old, the page says it is out of date instead of listing it (the tidy-up
   then looks again for itself).
-- The tidy-up runs once a day at the time set under **When old backups are removed** (13:00 by default: family backups
-  run at night), never while a backup is coming in. **Remove old backups now** runs it at once, in every slot.
+- The tidy-up runs once a day at the time set under **When old backups are deleted** (13:00 by default: family backups
+  run at night), never while a backup is coming in. **Delete old backups now** runs it at once, in every slot.
 - Before freeing the room, it checks the slot has room to do it. If not, it removes the
   restore points and leaves the freeing of room to a later tidy-up, so the slot never
   ends up half done.
@@ -423,7 +423,7 @@ The nest, not the family member's server, removes old restore points: the family
 
 ### On the same server
 
-**Restore files** → **Show the restore points**, choose one, then under **What to restore**
+**Restore files** → **Show the backups**, choose one, then under **What to restore**
 keep **Only the folders ticked below** and tick the folders (or choose **Everything in this
 restore point**), choose **Into this new folder**, and press **Restore into the new
 folder**. What you choose stays chosen while the page refreshes; when the nest's tidy-up

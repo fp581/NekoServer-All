@@ -89,7 +89,7 @@ class ChecksumVerdictTests(unittest.TestCase):
             'missing': 0,
             'unverified': 0,
         }
-        self.assertEqual(self.verdicts(row), [['pass', 'Checksums match'], 'Matches'])
+        self.assertEqual(self.verdicts(row), [['pass', 'All files match'], 'Matches'])
         # A fresh quick run does not hide that the last full check is two months old.
         row['full_at'] = now - 60 * 86400
         self.assertEqual(self.verdicts(row)[0][0], 'stale')
@@ -123,11 +123,13 @@ class ChecksumVerdictTests(unittest.TestCase):
         said = self.words(row, at)
         self.assertNotIn('night of the 1st', said)
         expected = run(pieces(functions=('localTime',)) + f'\nconsole.log(JSON.stringify(localTime({at})));')
-        self.assertIn('have the drive plugged in when the monthly check runs: next on ' + expected + '.', said)
+        self.assertIn(
+            'have the drive plugged in when the monthly check runs. The next one is on ' + expected + '.', said
+        )
         # No timer to read: the day and part of the day are said.
         self.assertIn('early on the 1st of each month.', self.words(row, None))
         # Never checked yet: the same advice. The HDD's own copy needs none.
-        self.assertIn('next on', self.words(dict(row, full_at=None), at))
+        self.assertIn('The next one is on', self.words(dict(row, full_at=None), at))
         self.assertNotIn('USB', self.words(dict(row, id='archive'), at))
 
 

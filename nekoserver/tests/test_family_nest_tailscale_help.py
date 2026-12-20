@@ -31,8 +31,8 @@ class TailscaleHelpTests(unittest.TestCase):
             )
         )
         words = help_['words']
-        self.assertIn("Let Amy reach this server (Tailscale)", words)
-        self.assertIn('Share this server with Amy', words)
+        self.assertIn("Let Amy reach your server (Tailscale)", words)
+        self.assertIn('Share your server with Amy', words)
         # The name the Machines list shows, not the full address.
         self.assertIn('find nest-box,', words)
         self.assertNotIn('ts.net', words)
@@ -103,7 +103,7 @@ class LastBackupTests(unittest.TestCase):
             ('nestLast', {'host': {'late_after': 259200}, 'slot': {'name': 'Amy', 'last_backup': now - 4 * 86400}})
         )
         self.assertIn('No backup from Amy since', lines[1])
-        self.assertIn('The backups kept here are safe', lines[1])
+        self.assertIn('The backups stored here are safe', lines[1])
 
     def test_a_slot_never_used_is_late_after_the_limit_since_it_was_made(self):
         now = time.time()
@@ -125,7 +125,7 @@ class LastBackupTests(unittest.TestCase):
         )
         self.assertIn('Its drive is not connected', card)
         self.assertNotIn('In use', card)
-        self.assertIn('no backup from Amy can arrive', card)
+        self.assertIn('no backup from them can arrive', card)
 
     def test_a_slot_left_copy_on_write_says_to_make_a_new_one(self):
         slot = {'id': 's1', 'name': 'Amy', 'usage': {'mounted': True}, 'created': 1}
@@ -135,7 +135,7 @@ class LastBackupTests(unittest.TestCase):
         )
         self.assertNotIn('copy-on-write', plain)
         self.assertIn('copy-on-write on this Btrfs drive', old)
-        self.assertIn('Make a new slot for Amy', old)
+        self.assertIn('Make a new space for Amy', old)
 
     def test_a_copy_on_write_slot_never_asks_for_a_new_slot_the_drive_would_refuse(self):
         # host.rs create refuses a slot bigger than the room: the advice says what can be done.
@@ -144,12 +144,12 @@ class LastBackupTests(unittest.TestCase):
             ('nestSlot', {'host': {'room_gb': 1000}, 'slot': slot}),
             ('nestSlot', {'host': {'room_gb': 1500}, 'slot': slot}),
         )
-        self.assertNotIn('Make a new slot for Amy', full)
+        self.assertNotIn('Make a new space for Amy', full)
         self.assertIn('does not fit beside it now (1000 GB free)', full)
-        self.assertIn('its backups are lost', full)
+        self.assertIn('its backups are then lost', full)
         # A remade slot has a new login, so the old invite is refused until the new one is pasted.
-        self.assertIn("send Amy the new slot's invite", full)
-        self.assertIn('Make a new slot for Amy', roomy)
+        self.assertIn('send Amy the new space’s invite', full)
+        self.assertIn('Make a new space for Amy', roomy)
 
 
 class GuideNamesTests(unittest.TestCase):
@@ -170,18 +170,18 @@ class WhatTheNestSeesTests(unittest.TestCase):
     def test_it_names_them_and_says_the_key_plainly(self):
         [words] = page(('nestVisible', {'from': 'The Levi house', 'quota_gb': 50}))
         self.assertIn('What The Levi house can see', words)
-        self.assertIn('how big your slot is (50 GB)', words)
-        self.assertIn('the time of each restore point', words)
-        self.assertIn('Not your files', words)
+        self.assertIn('how big your space is (50 GB)', words)
+        self.assertIn('the time of each backup', words)
+        self.assertIn('They can’t see your files', words)
         # The invite holds the key, and the person keeping the nest sees it when they send it.
         self.assertNotIn('can’t browse or open them', words)
-        self.assertIn('is in the invite, which The Levi house sees once', words)
+        self.assertIn('is in the invite. The Levi house sees it once', words)
         self.assertIn('choose a nest you trust', words)
 
     def test_the_page_and_the_guide_say_the_same_about_the_key(self):
         guide = (Path(__file__).resolve().parents[1] / 'FAMILY-NEST.md').read_text()
         flat = ' '.join(guide.split())
-        said = 'their server keeps a key of its own to remove your old backups. Either key opens your backups'
+        said = 'Their server also keeps a key of its own, to delete your old backups. Either key opens your backups'
         self.assertIn(said, flat)
         [words] = page(('nestVisible', {}))
         self.assertIn(said, words)
@@ -215,7 +215,7 @@ class NestMachineTests(unittest.TestCase):
         words = help_['words']
         self.assertIn('Share nekotest-nest-1 with Amy', words)
         self.assertIn('Amy must accept it', words)
-        self.assertIn('nothing else of this server is shared', words)
+        self.assertIn('nothing else on your server is shared', words)
         self.assertNotIn('2. ', words)  # no second step
         self.assertIn('Only if your Tailscale policy is strict', words)
 
@@ -230,12 +230,12 @@ class NestMachineTests(unittest.TestCase):
         slot = {'name': 'Amy', 'policy': RULE, 'usage': {}}
         [help_] = page(('nestReach', {'host': {'machine': self.ON, 'host_name': 'nekotest'}, 'slot': slot}))
         words = help_['words']
-        self.assertIn('1. Share this server with Amy', words)
+        self.assertIn('1. Share your server with Amy', words)
         self.assertIn('2. In Access controls, add this rule', words)
         # Under Tailscale's default policy the rule limits nothing: the card says so.
         self.assertNotIn('Let only Amy', words)
         self.assertIn('only if your Tailscale policy is strict', words)
-        self.assertIn('make a new slot for Amy', words)
+        self.assertIn('make a new space for Amy', words)
 
 
 @unittest.skipUnless(shutil.which('node'), 'needs node')
@@ -362,7 +362,7 @@ class EachNestTests(unittest.TestCase):
         # Its owner made the slot again: every message says to paste the new invite, and
         # it must go to the first nest, not become a second one.
         [answer] = page(('nestPair', {'c': {'paired': True, 'id': '', 'nest': {'from': 'Gran'}}, 'invite': 'NEST1-x'}))
-        self.assertIn('When Gran made your slot again', answer['words'])
+        self.assertIn('If Gran made your space again', answer['words'])
         self.assertEqual(answer['sent'], [['/api/control/nest-pair', {'invite': 'NEST1-x', 'nest': ''}]])
         app = (Path(__file__).resolve().parents[1] / 'dashboard' / 'app.js').read_text()
         self.assertIn('nestKitCard(c), nestPairCard(c)', app)
@@ -512,7 +512,7 @@ class NestWhileRestoringTests(unittest.TestCase):
             ('nestPair', {'c': {'paired': True, 'id': '', 'nest': {'from': 'Gran'}}, 'invite': 'NEST1-x'}),
         )
         self.assertEqual(pair['sent'], [])
-        self.assertIn('A restore from this nest is running', pair['words'])
+        self.assertIn('Files are being brought back from this nest', pair['words'])
         self.assertEqual(len(idle['sent']), 1)
         app = (Path(__file__).resolve().parents[1] / 'dashboard' / 'app.js').read_text()
         forget = app[app.index('function nestForgetCard(') :]
@@ -543,10 +543,10 @@ class DryRunTests(unittest.TestCase):
         shown = self.card(
             {'daily': 7, 'weekly': 4, 'monthly': 6}, self.preview({'daily': 7, 'weekly': 4, 'monthly': 6}, 60)
         )
-        self.assertIn('removes exactly these', shown)
+        self.assertIn('deletes exactly these', shown)
         # The server's own defaults for a slot with no numbers saved (host.rs DEFAULT_RETENTION).
         shown = self.card(None, self.preview({'daily': 7, 'weekly': 4, 'monthly': 6}, 60))
-        self.assertIn('removes exactly these', shown)
+        self.assertIn('deletes exactly these', shown)
 
     def test_a_dry_run_for_other_numbers_or_hours_old_is_said_to_be_out_of_date(self):
         for retention, age in (
