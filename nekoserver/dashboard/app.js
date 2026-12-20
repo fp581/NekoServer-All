@@ -2504,12 +2504,17 @@ const RESTORE_NAMES = {
   cloud_restore: 'Nextcloud files',
   music_restore: 'music',
   app_restore: 'apps',
-  host_restore: 'host & user files'
+  host_restore: 'host & user files',
+  // Not a backup row's: asked for whenever a nest is paired (collect.rs nest_restore_said).
+  nest_restore: 'Family Nest'
 };
 /* How a restore test is tried and how it is recorded: a restore done with the recovery
  * menu counts only once it is recorded, until then the page says "Not yet". */
 const RESTORE_HOW =
   ' Try one with the recovery menu (sudo bash install.sh --recover; RECOVERY.md), look at what came back, then record it: in the NekoServer folder, sudo python3 acceptance.py --profile full --save --manual, and answer yes for that test.';
+/* A restore from a nest counts by itself once it has worked: nothing to record. */
+const NEST_RESTORE_HOW =
+  ' For Family Nest: restore a folder with the Restore files card on the Family Nest page, and look at what came back; it counts once it has worked.';
 /* Restore confidence for the backups this server actually makes: each kind of data
  * needs its own witnessed restore test, and "Yes" only once every one has passed. Each
  * test's answer is the collector's (collect.rs restore_said, setup's finishing page's own
@@ -2522,7 +2527,9 @@ function restoreTried(s) {
         .filter(j => j.status !== 'disabled')
         .flatMap(j => values(j.restore))
         .filter(id => id in RESTORE_NAMES)
-    )
+    ),
+    // Any nest paired: its backups are only proven by a restore from it.
+    ...(list(object(s.nest).backups).length ? ['nest_restore'] : [])
   ];
   if (!needed.length) {
     return { result: ['unknown', 'Nothing to test'], words: 'No backup that can be restore-tested is set up yet.' };
@@ -2532,6 +2539,9 @@ function restoreTried(s) {
     failed = needed.filter(id => said[id] === 'not_working'),
     untested = needed.filter(id => !['seen', 'not_working'].includes(said[id]));
   const names = ids => ids.map(id => RESTORE_NAMES[id]).join(', ');
+  const others = [...failed, ...untested].filter(id => id !== 'nest_restore');
+  const how =
+    (others.length ? RESTORE_HOW : '') + ([...failed, ...untested].includes('nest_restore') ? NEST_RESTORE_HOW : '');
   if (failed.length) {
     return {
       result: ['fail', 'Did not work'],
@@ -2541,7 +2551,7 @@ function restoreTried(s) {
         '. Find out why before you rely on those backups (the guide helps), then try the restore again.' +
         (tested.length ? ' Tested: ' + names(tested) + '.' : '') +
         (untested.length ? ' Not yet: ' + names(untested) + '.' : '') +
-        RESTORE_HOW
+        how
     };
   }
   if (!untested.length) {
@@ -2550,12 +2560,12 @@ function restoreTried(s) {
   if (!tested.length) {
     return {
       result: ['needs_setup', 'Not yet'],
-      words: 'Not tested yet: ' + names(untested) + '.' + RESTORE_HOW
+      words: 'Not tested yet: ' + names(untested) + '.' + how
     };
   }
   return {
     result: ['warning', tested.length + ' of ' + needed.length],
-    words: 'Tested: ' + names(tested) + '. Not yet: ' + names(untested) + '.' + RESTORE_HOW
+    words: 'Tested: ' + names(tested) + '. Not yet: ' + names(untested) + '.' + how
   };
 }
 function renderProtection(s, fresh) {

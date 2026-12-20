@@ -18,19 +18,23 @@ sys.path.insert(0, str(ROOT))
 NODE = shutil.which('node')
 
 
-def restore_tried(backups, passed, said=None):
+def restore_tried(backups, passed, said=None, nests=()):
     """Run the dashboard's own restoreTried on a status with these rows, each test in
     `passed` said "seen" by the collector (collect.rs restore_said) and the others as in
     `said`. The acceptance checklist's own status says nothing: it is "unknown" here."""
     app = (ROOT / 'dashboard/app.js').read_text()
-    helpers = '\n'.join(re.search(rf'^const {name} = .*$', app, re.MULTILINE).group(0) for name in ('list', 'values'))
+    helpers = '\n'.join(re.search(rf'^const {name} = .*$', app, re.MULTILINE).group(0) for name in ('list', 'values', 'object'))
     names = re.search(r'^const RESTORE_NAMES = \{.*?\};', app, re.MULTILINE | re.DOTALL).group(0)
-    how = re.search(r'^const RESTORE_HOW =\n.*?;$', app, re.MULTILINE | re.DOTALL).group(0)
+    how = '\n'.join(
+        re.search(rf'^const {name} =\n.*?;$', app, re.MULTILINE | re.DOTALL).group(0)
+        for name in ('RESTORE_HOW', 'NEST_RESTORE_HOW')
+    )
     func = re.search(r'^function restoreTried\(s\) \{.*?^\}', app, re.MULTILINE | re.DOTALL).group(0)
     status = {
         'backups': backups,
         'acceptance': {'status': 'unknown', 'manual_checks': []},
         'restore_said': {**{i: 'seen' for i in passed}, **(said or {})},
+        'nest': {'backups': [{'id': n} for n in nests]},
     }
     script = f'{helpers}\n{names}\n{how}\n{func}\nconsole.log(JSON.stringify(restoreTried({json.dumps(status)})));'
     return json.loads(subprocess.run([NODE, '-e', script], capture_output=True, text=True, check=True).stdout)
@@ -94,6 +98,23 @@ class RestoreTriedTests(unittest.TestCase):
         for said in ({'independent_restore': 'later'}, {'independent_restore': None}, {}):
             with self.subTest(said=said):
                 self.assertEqual(restore_tried(backups, [], said)['result'][0], 'needs_setup')
+
+    def test_a_paired_family_nest_is_a_restore_to_try_of_its_own(self):
+        backups = [row('archive', ['independent_restore'])]
+        # Not paired: nothing to try at a nest.
+        self.assertEqual(restore_tried(backups, ['independent_restore'])['result'], ['pass', 'Yes'])
+        waiting = restore_tried(backups, ['independent_restore'], nests=['first'])
+        self.assertEqual(waiting['result'], ['warning', '1 of 2'])
+        self.assertIn('Not yet: Family Nest', waiting['words'])
+        self.assertIn('Restore files card on the Family Nest page', waiting['words'])
+        tried = restore_tried(backups, ['independent_restore', 'nest_restore'], nests=['first'])
+        self.assertEqual(tried['result'], ['pass', 'Yes'])
+        self.assertIn('Family Nest', tried['words'])
+        failed = restore_tried(backups, ['independent_restore'], {'nest_restore': 'not_working'}, nests=['first'])
+        self.assertEqual(failed['result'][0], 'fail')
+        self.assertIn('did not work: Family Nest', failed['words'])
+        # Only a nest paired, no other backup: still something to try.
+        self.assertEqual(restore_tried([], [], nests=['first'])['result'][0], 'needs_setup')
 
     def test_every_restore_test_is_on_the_checklist(self):
         import acceptance
