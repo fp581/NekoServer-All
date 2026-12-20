@@ -36,6 +36,7 @@ def bundle_files(project):
         (
             project / 'runtime/src/shared.json',  # the facts setup and the runtime share
             project / 'recommended-indexers.json',  # the download sources setup may recommend
+            project / 'linux-support.json',  # how well each Linux is supported, said at setup's start
             project / 'runtime/THIRD-PARTY-NOTICES.md',
         )
     )

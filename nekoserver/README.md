@@ -40,7 +40,7 @@ Also included: shared folders on your home network (Samba) and, if you want them
   - **Arch Linux** or **Nyarch**
   - **Debian 12** or newer, or **Ubuntu 24.04** or newer (also Linux Mint and other Ubuntu-based systems built on those)
     - On Debian 12 and 13, setup builds NekoServer's program with Debian's newer Rust (`rustc-web`), since their own `rustc` is too old. When Debian's older `rustc` is already installed, setup puts `rustc-web` in its place by itself (it provides the same commands); it asks you to run `sudo apt install rustc-web cargo-web` yourself only when apt would also remove something else with the older Rust.
-  - **Fedora 42** or newer (new: tried only in a test setup so far; see *Fedora* below)
+  - **Fedora 42** or newer (tested: a Fedora 45 test machine runs every release candidate; see *Fedora* below and [SUPPORT.md](SUPPORT.md))
   - **RHEL 10**, **Rocky Linux 10**, **AlmaLinux 10** or **CentOS Stream 10**, or newer (new: tried only on AlmaLinux in a test setup so far; see *RHEL* below). Version 9 is not enough: its Python is too old.
   - **openSUSE Leap 16** or newer, **Tumbleweed** or **Slowroll** (tried on Leap 16 and Tumbleweed in a test setup; see *openSUSE* below). Leap 15 is not enough: its Python is too old.
 - **8 GB of memory or more.** The apps use about 2 GB when idle, and more while Immich looks at new photos or Jellyfin converts a video; with less, those can be stopped for lack of memory. Setup shows what it found.
