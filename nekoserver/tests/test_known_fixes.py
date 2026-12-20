@@ -59,6 +59,7 @@ REASONS = {
         'or is not formatted ext4, xfs or btrfs. Connect it and run setup again.',
         'Drive UUID 1a2b-3c4d not found; connect the disk and use lsblk -f',
         'Drive check failed: /mnt/nekoserver-media should be the HDD (UUID 5fa5-0000, ext4); nothing is mounted there',
+        'Drive check failed: the media drive (UUID 5fa5-0000, ext4) is not connected. Linux shows no drive at /mnt/nekoserver-media',
         'External drive missing',
     ),
     'download_timeout': (
