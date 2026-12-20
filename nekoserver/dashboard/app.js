@@ -8068,9 +8068,9 @@ function confirmUpdateNow(app, name, version, sig) {
       'Update ' + name + ' to ' + version + ' now?',
       'NekoServer first takes a snapshot of ' +
         name +
-        ', then updates it and checks it works (signing in too). If anything fails, the update is undone. ' +
+        ', then updates it and checks that it works, signing in included. If anything fails, NekoServer undoes the update. ' +
         name +
-        ' is offline for a few minutes. It goes on if you close this page.',
+        ' is offline for a few minutes. The update carries on if you close this page.',
       'Update ' + name,
       () => appAction('update-run', { app, sig }, 'Updating ' + name + '…')
     )
@@ -8084,10 +8084,10 @@ function waitingWhen(w, waiting, now = nowSeconds()) {
     return 'installs at the next update night (you chose it)';
   }
   if (waiting.some(o => o.approved)) {
-    return 'not installed by itself (you chose another version for the next update night)';
+    return 'does not install by itself (you chose another version for the next update night)';
   }
   if (w.major) {
-    return 'a new major version: installed only when you choose it (read What changed first)';
+    return 'a new major version: it installs only when you choose it (read What changed first)';
   }
   if (!(numeric(w.installs_from) && w.installs_from <= now)) {
     return 'installs from ' + day(w.installs_from);
@@ -8112,7 +8112,7 @@ function waitingRow(app, name, w, waiting = [w]) {
     actions.append(
       button('Install at the next update night', () =>
         withPin(() =>
-          appAction('update-now', { app, sig: text(w.sig) }, name + ' is installed at the next update night')
+          appAction('update-now', { app, sig: text(w.sig) }, name + ' will install at the next update night')
         )
       )
     );
@@ -8133,7 +8133,7 @@ function lastUpdate(last) {
   const said = {
     installed: 'last update installed ',
     undone: 'last update undone ',
-    unfinished: 'last update not finished yet, started '
+    unfinished: 'last update stopped half way, started '
   }[last.result];
   return said ? said + ago(last.at) : '';
 }
@@ -8171,7 +8171,7 @@ function updateCard(u) {
   }
   const waiting = list(u.waiting);
   card.append(
-    ...(waiting.length ? waiting.map(w => waitingRow(app, name, w, waiting)) : [el('p', '', 'No update listed.')])
+    ...(waiting.length ? waiting.map(w => waitingRow(app, name, w, waiting)) : [el('p', '', 'No update waiting.')])
   );
   return card;
 }
@@ -8184,7 +8184,7 @@ function appsTab(s) {
     'section-note',
     'NekoServer looks for new versions every day. Each one waits ' +
       (numeric(found.settle_days) ? found.settle_days : 7) +
-      ' days (time for a bad release to be reported; to skip one, choose a newer version below), and is then installed on the weekly update night: one app at a time, a snapshot first, the app checked afterwards, and undone if it fails. Bigger version jumps wait for you.'
+      ' days, so there is time for a bad release to be reported. To skip the wait, choose a newer version below. Then it installs on the weekly update night, one app at a time. NekoServer takes a snapshot first, checks the app afterwards, and undoes the update if it fails. Bigger version jumps wait for you.'
   );
   const actions = el('div', 'update-actions');
   actions.append(
@@ -8198,7 +8198,7 @@ function appsTab(s) {
   );
   const cards = found.apps.length
     ? found.apps.map(updateCard)
-    : [empty('No app versions are listed yet. Select Check for updates to look now.')];
+    : [empty('No app versions are listed yet. Press Check for updates to look now.')];
   const grid = el('div', 'card-grid two');
   grid.append(...cards);
   return [intro, actions, status, ...(s.updates.length ? [updatesBox(s.updates)] : []), grid];
@@ -8210,8 +8210,8 @@ function confirmUpgrade(tag) {
       'Upgrade NekoServer to ' + tag + '?',
       'NekoServer downloads ' +
         tag +
-        ' and runs setup with your saved settings. It uses the verified prebuilt runtime when available, or builds it locally. Your apps may restart. Linux package updates are handled separately. If verification fails, NekoServer attempts to restore your previous release. You can close this page while it runs.',
-      'Upgrade',
+        ' and runs setup with your saved settings. It uses the checked, ready-made background program when there is one, or builds it on your server. Your apps may restart. Linux’s own package updates are not part of this. If the check afterwards fails, NekoServer tries to put your previous release back. You can close this page while it runs.',
+      'Upgrade NekoServer',
       () =>
         appAction('upgrade-nekoserver', { tag }, 'Upgrading NekoServer to ' + tag + '…', () => {
           state.upgradeAsked = state.status?.generated_at ?? null;
@@ -8281,7 +8281,7 @@ function recommendedSourcesCard(s) {
       '',
       'This version of NekoServer recommends ' +
         said +
-        '. Prowlarr does not have them yet. Add them? The sites that Cloudflare guards are opened through Byparr. Your own sources stay as they are.'
+        '. Prowlarr does not have them yet. Do you want to add them? Sites that Cloudflare guards open through Byparr. Your own sources stay as they are.'
     )
   );
   const answered = () => {
@@ -8291,12 +8291,12 @@ function recommendedSourcesCard(s) {
   const actions = el('div', 'update-actions');
   actions.append(
     button(
-      'Add them',
+      'Add the sources',
       () => withPin(() => appAction('update-sources', { answer: 'yes' }, 'Adding them to Prowlarr…', answered)),
       'button small'
     ),
     button('No thanks', () =>
-      withPin(() => appAction('update-sources', { answer: 'no' }, 'Prowlarr is left as it is.', answered))
+      withPin(() => appAction('update-sources', { answer: 'no' }, 'Prowlarr stays as it is.', answered))
     )
   );
   card.append(actions);
@@ -8324,8 +8324,8 @@ function betaChoice(r) {
     confirmDialog(
       'NEKOSERVER UPDATES',
       'Join the beta?',
-      "Betas get new features first (2.0.0 brings Family Nest: backups at a family member's server) and they will have bugs. " +
-        'This server is then offered each beta here, as well as the stable releases, and the update night installs one as it does any release when automatic upgrades are on. ' +
+      "Betas get new features first (2.0.0 brings Family Nest: backups at a family member's server), and they will have bugs. " +
+        'This page then offers you each beta as well as the stable releases. When automatic upgrades are on, the update night installs a beta like any other release. ' +
         'You can leave the beta here at any time.',
       'Join the beta',
       () => withPin(() => chooseChannel('beta'))
@@ -8334,7 +8334,7 @@ function betaChoice(r) {
     confirmDialog(
       'NEKOSERVER UPDATES',
       'Leave the beta?',
-      'Only stable releases are offered from now on. This server stays on the release it runs now until a newer stable release comes out.',
+      'From now on, you are offered only stable releases. Your server stays on the release it runs now until a newer stable release comes out.',
       'Leave the beta',
       () => withPin(() => chooseChannel('stable'))
     );
@@ -8379,7 +8379,7 @@ function nekoserverTab(s) {
       el(
         'p',
         'section-note',
-        'Upgraded from this dashboard. Before running setup from your local checkout, make sure it matches the release on this server. For a stable server, update a checkout of main with git pull.'
+        'You upgraded from this dashboard, so the NekoServer folder you downloaded may still hold the old release. Before you run setup from it, make sure it matches the release on this server. For a stable server, update a copy of main with git pull.'
       )
     );
   }
@@ -8393,7 +8393,7 @@ function nekoserverTab(s) {
       el(
         'p',
         'callout',
-        'The upgrade did not go in, and putting the previous release back did not pass either. Nothing finishes it by itself: on the server, run  sudo bash install.sh  in ' +
+        'The upgrade failed, and putting the previous release back failed too. Nothing fixes this by itself. On the server, run  sudo bash install.sh  in ' +
           text(upgrade.previous, 'the previous release’s folder') +
           '. App updates and the monthly check wait until then.'
       )
@@ -8404,7 +8404,7 @@ function nekoserverTab(s) {
       el(
         'p',
         'callout',
-        'The upgrade did not go in, and putting the previous release back waits for you: ' +
+        'The upgrade failed, and putting the previous release back is waiting for you: ' +
           text(job?.reason, 'the last upgrade above says what to do.')
       )
     );
@@ -8413,7 +8413,7 @@ function nekoserverTab(s) {
       el(
         'p',
         'callout',
-        'An upgrade is at work (or one that was cut off is being put right). App updates and the monthly check wait for it.'
+        'An upgrade is running, or NekoServer is fixing one that stopped half way. App updates and the monthly check wait for it.'
       )
     );
     const progress = upgradeProgress(r.upgrade_progress);
@@ -8435,7 +8435,7 @@ function nekoserverTab(s) {
         el(
           'p',
           'section-note',
-          'The last try at this release did not go in, so it is not installed by itself; the last upgrade above says why. Press Upgrade NekoServer to try again.'
+          'The last try at this release failed, so it does not install by itself. The last upgrade above says why. Press Upgrade NekoServer to try again.'
         )
       );
     } else if (r.auto_upgrade && numeric(next.first_seen) && numeric(r.settle_days)) {
@@ -8467,7 +8467,9 @@ function nekoserverTab(s) {
       el(
         'p',
         '',
-        numeric(r.checked_at) ? 'No newer release is listed for this channel.' : 'No release check has completed yet.'
+        numeric(r.checked_at)
+          ? 'There is no newer release on this channel.'
+          : 'NekoServer has not finished a release check yet.'
       )
     );
   }
@@ -8482,7 +8484,7 @@ function nekoserverTab(s) {
     el(
       'p',
       'section-note',
-      'An upgrade never updates the system packages: on Arch, a release that needs a new package stops and asks you to run  sudo bash install.sh  in a terminal (that updates the system first).'
+      'An upgrade never updates Linux’s own packages. On Arch, a release that needs a new package stops and asks you to run  sudo bash install.sh  in a terminal, which updates the system first.'
     )
   );
   return nodes;
@@ -8491,7 +8493,7 @@ function systemUpdateRow(u) {
   const row = el('div', 'row');
   const notes = [
     u.security ? 'security fix' : '',
-    u.reboot ? 'needs a restart of the computer' : '',
+    u.reboot ? 'needs the computer to restart' : '',
     ...words(u.restarts).map(r => 'restarts ' + text(r))
   ];
   row.append(
@@ -8515,42 +8517,42 @@ function systemUpdatesNote(sys) {
   const recovery =
     sys?.rolling && monthly && sys?.boot_snapshots
       ? ' OS recovery backup: that snapshot, taken before each monthly system update. After a bad update, start the computer from it in the boot menu.'
-      : ' OS recovery backup: none made by NekoServer yet. The nightly host backup keeps the system settings NekoServer manages, not the whole system disk.';
+      : ' OS recovery backup: NekoServer has not made one yet. The nightly host backup saves the system settings NekoServer manages, not the whole system disk.';
   return (
     installs +
-    ' The app snapshots cannot undo a Linux, kernel or Docker upgrade, and a major distribution upgrade (a new Ubuntu release, say) is a separate job. Running  sudo bash install.sh  also installs what NekoServer needs: on Arch that updates the whole system.' +
+    ' The app snapshots cannot undo a Linux, kernel or Docker upgrade. A move to a new Linux release (a new Ubuntu, say) is a separate step you do yourself. Running  sudo bash install.sh  also installs what NekoServer needs, and on Arch that updates the whole system.' +
     recovery
   );
 }
 /* What NekoServer installs of a Linux that updates only as a whole. */
 function rollingUpdatesNote(monthly) {
   const rolling =
-    'This Linux updates only as a whole, so there are no security updates alone for the weekly update night.';
+    'This Linux only updates as a whole, so it has no separate security updates for the weekly update night.';
   if (monthly)
     return (
       rolling +
-      ' NekoServer installs all system updates on the monthly night (the 1st), once that night’s own work went well, and only after a snapshot of the system disk that the boot menu can start (snapper with grub-btrfs and its grub-btrfsd service on, limine-snapper-sync and its service on, or openSUSE’s own). Without one, it leaves them for you.'
+      ' NekoServer installs all system updates on the monthly night (the 1st), after the rest of that night’s work went well. It does so only after taking a snapshot of the system disk that the boot menu can start. Without such a snapshot, it leaves the updates to you. (The snapshot needs snapper with grub-btrfs and its grub-btrfsd service on, limine-snapper-sync and its service on, or openSUSE’s own.)'
     );
   return (
     rolling +
-    ' The monthly system updates are switched off in setup ("system_updates_monthly": false), so NekoServer does not install system updates. Update the system yourself.'
+    ' You switched off the monthly system updates in setup, so NekoServer does not install system updates. Update the system yourself. (Setting: "system_updates_monthly": false.)'
   );
 }
 /* What NekoServer installs of CentOS Stream, which publishes no security notices. */
 function centosUpdatesNote(monthly) {
   if (monthly)
-    return 'CentOS Stream publishes no security notices, so NekoServer installs all its system updates, security fixes included, on the monthly night (the 1st), once that night’s own work went well.';
-  return 'CentOS Stream publishes no security notices, so there are no security updates alone for the weekly update night, and the monthly system updates are switched off in setup ("system_updates_monthly": false). Update the system yourself.';
+    return 'CentOS Stream publishes no security notices. So NekoServer installs all its system updates, security fixes included, on the monthly night (the 1st), after the rest of that night’s work went well.';
+  return 'CentOS Stream publishes no security notices, so it has no separate security updates for the weekly update night. You switched off the monthly system updates in setup. Update the system yourself. (Setting: "system_updates_monthly": false.)';
 }
 /* What NekoServer installs on the weekly and monthly update nights of any other Linux. */
 function updateNightsNote(weekly, monthly) {
   if (weekly && monthly)
-    return 'NekoServer installs the security updates on the weekly update night and all system updates on the monthly night (the 1st), each once that night’s own work went well.';
+    return 'NekoServer installs security updates on the weekly update night, and all system updates on the monthly night (the 1st). Each time, it waits until the rest of that night’s work went well.';
   if (weekly)
-    return 'NekoServer installs the security updates on the weekly update night, once that night’s own work went well. The other system updates are switched off in setup ("system_updates_monthly": false): install those yourself.';
+    return 'NekoServer installs security updates on the weekly update night, after the rest of that night’s work went well. You switched off the other system updates in setup, so install those yourself. (Setting: "system_updates_monthly": false.)';
   if (monthly)
-    return 'NekoServer installs all system updates on the monthly night (the 1st), once that night’s own work went well. The weekly security updates are switched off in setup ("security_updates": false).';
-  return 'NekoServer does not install system updates: both are switched off in setup ("security_updates" and "system_updates_monthly": false). Update the system yourself.';
+    return 'NekoServer installs all system updates on the monthly night (the 1st), after the rest of that night’s work went well. You switched off the weekly security updates in setup. (Setting: "security_updates": false.)';
+  return 'NekoServer does not install system updates, because you switched both kinds off in setup. Update the system yourself. (Settings: "security_updates" and "system_updates_monthly": false.)';
 }
 function systemTab(s) {
   const sys = s.system_updates;
@@ -8570,9 +8572,11 @@ function systemTab(s) {
   if (sys.restart === 'required') {
     nodes.push(el('p', 'callout', 'The computer needs a restart: ' + reasons + '.'));
   } else if (sys.restart === 'unknown' && numeric(sys.checked_at)) {
-    nodes.push(el('p', 'section-note', 'Whether the computer needs a restart is not known: ' + reasons + '.'));
+    nodes.push(
+      el('p', 'section-note', 'NekoServer cannot tell whether the computer needs a restart: ' + reasons + '.')
+    );
   } else if (sys.restart === 'not_required' && reasons) {
-    nodes.push(el('p', 'section-note', 'No restart needed, as far as could be checked: ' + reasons + '.'));
+    nodes.push(el('p', 'section-note', 'No restart needed, as far as NekoServer can tell: ' + reasons + '.'));
   }
   if (sys.unsupported) {
     nodes.push(el('p', 'callout', text(sys.unsupported) + '.'));
@@ -8588,7 +8592,7 @@ function systemTab(s) {
     rows.append(...list(sys.updates).map(systemUpdateRow));
     nodes.push(rows);
   } else if (sys.note) {
-    nodes.push(el('p', '', 'The waiting updates are not known: ' + text(sys.note) + '.'));
+    nodes.push(el('p', '', 'NekoServer cannot tell which updates are waiting: ' + text(sys.note) + '.'));
   }
   nodes.push(el('p', 'section-note', systemUpdatesNote(sys)));
   return nodes;

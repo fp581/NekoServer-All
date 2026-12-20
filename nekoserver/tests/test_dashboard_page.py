@@ -47,7 +47,7 @@ class DashboardPageTests(unittest.TestCase):
             ('systemUpdatesNote', {'security_weekly': False, 'all_monthly': False}),
             ('systemUpdatesNote', {}),
         )
-        self.assertTrue(both.startswith('NekoServer installs the security updates on the weekly update night and all'))
+        self.assertTrue(both.startswith('NekoServer installs security updates on the weekly update night, and all'))
         self.assertIn('"system_updates_monthly": false', weekly)
         self.assertIn('"security_updates": false', monthly)
         self.assertTrue(none.startswith('NekoServer does not install system updates'))
@@ -64,22 +64,22 @@ class DashboardPageTests(unittest.TestCase):
             ('systemUpdatesNote', {**on, 'all_monthly': False, 'boot_snapshots': True}),
             ('systemUpdatesNote', on),
         )
-        self.assertTrue(rolling.startswith('This Linux updates only as a whole'))
-        self.assertNotIn('installs the security updates', rolling)
+        self.assertTrue(rolling.startswith('This Linux only updates as a whole'))
+        self.assertNotIn('installs security updates', rolling)
         self.assertIn('snapshot of the system disk', rolling)
         self.assertIn('does not install system updates', rolling_off)
         # The boot-menu snapshot is the way back after a bad system update, and is said.
         self.assertIn('OS recovery backup: that snapshot, taken before each monthly', rolling)
-        self.assertIn('OS recovery backup: none made by NekoServer yet', rolling_off)
+        self.assertIn('OS recovery backup: NekoServer has not made one yet', rolling_off)
         # Without a snapshot the boot menu can start, none is taken, and none is promised.
-        self.assertIn('OS recovery backup: none made by NekoServer yet', no_menu)
+        self.assertIn('OS recovery backup: NekoServer has not made one yet', no_menu)
 
     def test_the_system_tab_says_centos_stream_gets_its_security_fixes_monthly(self):
         centos, centos_off = page(
             ('systemUpdatesNote', {'security_weekly': True, 'all_monthly': True, 'centos': True}),
             ('systemUpdatesNote', {'security_weekly': True, 'all_monthly': False, 'centos': True}),
         )
-        self.assertNotIn('installs the security updates on the weekly', centos)
+        self.assertNotIn('installs security updates on the weekly', centos)
         self.assertIn('security fixes included, on the monthly night', centos)
         self.assertIn('Update the system yourself', centos_off)
 
@@ -101,7 +101,7 @@ class DashboardPageTests(unittest.TestCase):
             said[1],
             [
                 'installs at the next update night (you chose it)',
-                'not installed by itself (you chose another version for the next update night)',
+                'does not install by itself (you chose another version for the next update night)',
             ],
         )
         self.assertIn('an update, an upgrade) need your PIN', (ROOT / 'dashboard/app.js').read_text())
@@ -111,7 +111,7 @@ class DashboardPageTests(unittest.TestCase):
         self.assertEqual(
             said,
             [
-                'a new major version: installed only when you choose it (read What changed first)',
+                'a new major version: it installs only when you choose it (read What changed first)',
                 'has waited long enough: installs at the next update night',
             ],
         )
@@ -368,7 +368,7 @@ class DashboardPageTests(unittest.TestCase):
         """An update its journal still names (left broken, tried again each hour) is the
         card's last one, not the older update before it."""
         said = page(('lastUpdate', {'result': 'unfinished', 'at': 1000.0}), ('lastUpdate', {}))
-        self.assertTrue(said[0].startswith('last update not finished yet, started '), said[0])
+        self.assertTrue(said[0].startswith('last update stopped half way, started '), said[0])
         self.assertEqual(said[1], '')
 
     def test_the_updates_page_says_a_jobs_state_in_the_pages_words(self):
@@ -1359,7 +1359,7 @@ class CatCompanionTests(unittest.TestCase):
         due, skipped = page(('nekoserverWords', reading(False)), ('nekoserverWords', reading(True)))
         self.assertIn('Installs by itself', due)
         self.assertNotIn('Installs by itself', skipped)
-        self.assertIn('did not go in, so it is not installed by itself', skipped)
+        self.assertIn('failed, so it does not install by itself', skipped)
         self.assertIn('shown["put_back"]', (ROOT / 'runtime/src/collect.rs').read_text())
 
     def test_a_way_back_that_failed_says_what_to_run_not_that_an_upgrade_is_at_work(self):
@@ -1374,21 +1374,21 @@ class CatCompanionTests(unittest.TestCase):
             ('nekoserverWords', reading('back_failed')),
             ('nekoserverWords', reading('back_waits')),
         )
-        self.assertIn('An upgrade is at work', going_back)
-        self.assertNotIn('An upgrade is at work', back_failed)
+        self.assertIn('An upgrade is running', going_back)
+        self.assertNotIn('An upgrade is running', back_failed)
         self.assertIn('sudo bash install.sh  in /srv/nekoserver/v8.0.0.', back_failed)
         # Waiting for a restart (or for stuck services to be stopped): what to do, not "at work".
-        self.assertNotIn('An upgrade is at work', back_waits)
-        self.assertIn('back waits for you: restart the computer, and the way back finishes', back_waits)
+        self.assertNotIn('An upgrade is running', back_waits)
+        self.assertIn('back is waiting for you: restart the computer, and the way back finishes', back_waits)
 
     def test_the_nekoserver_tab_distinguishes_first_check_from_no_release_listed(self):
         unchecked, checked = page(
             ('nekoserverWords', status(nekoserver_release={}, backups=[])),
             ('nekoserverWords', status(nekoserver_release={'checked_at': time.time()}, backups=[])),
         )
-        self.assertIn('No release check has completed yet.', unchecked)
+        self.assertIn('NekoServer has not finished a release check yet.', unchecked)
         self.assertNotIn('Up to date.', unchecked)
-        self.assertIn('No newer release is listed for this channel.', checked)
+        self.assertIn('There is no newer release on this channel.', checked)
 
     def test_each_cat_has_its_animation_and_the_page_serves_every_one(self):
         files = page(
