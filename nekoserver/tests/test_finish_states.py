@@ -591,6 +591,30 @@ class NewestWordTests(unittest.TestCase):
             self.assertEqual(restores['app_restore'], FAILED)
 
 
+class OptionalDriveTests(unittest.TestCase):
+    """The USB backup drive is optional: a server without one yet is listed once, as an
+    optional extra, and is ready; the weekly copy's backup row does not list it again as
+    something needed."""
+
+    def test_no_usb_drive_yet_is_one_optional_extra_and_the_server_is_ready(self):
+        result = finish_states.summary(facts(steps={'photo_backup': 'needs_setup'}, later=['photo_backup']))
+        self.assertEqual((result['outcome'], result['optional_left']), (READY, 1))
+        self.assertEqual([item['id'] for item in result['pending']], ['step:photo_backup'])
+        # The backup itself is still shown as waiting for its drive.
+        self.assertEqual({b['id']: b['state'] for b in result['backups']}['external'], WAITING)
+
+    def test_the_terminal_counts_it_once_too(self):
+        import wizard
+
+        result = finish_states.summary(facts(steps={'photo_backup': 'needs_setup'}, later=['photo_backup']))
+        left = {'plan': ['photo_backup'], 'broken': [], 'waiting': [], 'blocked': [], 'optional': ['photo_backup']}
+        self.assertEqual(wizard.judge(left, True, result), {'outcome': 'ready', 'optional': 1})
+
+    def test_a_backup_step_that_failed_is_listed_once(self):
+        result = finish_states.summary(facts(steps={'app_backup': 'failed'}))
+        self.assertEqual([item['id'] for item in result['attention']], ['step:app_backup'])
+
+
 class CouldNotAskTests(unittest.TestCase):
     """A check that could not be made is never a passed one: Docker not answering at the
     end of setup leaves the server not ready, and an app that does not answer at its

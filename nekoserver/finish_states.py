@@ -89,6 +89,8 @@ TV_REPORT = ('reports', 'tv-setup.json')
 RUNNING_STATES = ('running',)
 STEP_ID = 'step:'  # a setup step's item id: 'step:' + its name
 BROKEN_STEP = ('failed', 'blocked', 'running', 'missing')
+# A backup row's reasons that come from its setup step, not from a run (backup_rows).
+STEP_REASONS = ('step_waits_for_you', 'step_did_not_finish')
 
 
 def row(state, reason=None, **action):
@@ -404,9 +406,14 @@ def app_items(apps):
     return attention, pending
 
 
-def backup_items(backups):
-    attention = [{**b, 'id': 'backup:' + b['id']} for b in backups if b['state'] == FAILED]
-    pending = [{**b, 'id': 'backup:' + b['id']} for b in backups if b['state'] in (WAITING, NOT_TESTED)]
+def backup_items(backups, plan):
+    """(attention, pending) from the backups' runs. A backup whose step did not finish is
+    already listed as that step (step_items), marked optional when it is: listed again
+    here, the USB drive's weekly copy, optional until a drive is chosen, would hold a
+    ready server back as "not finished yet"."""
+    ran = [b for b in backups if b['step'] not in plan or b['reason'] not in STEP_REASONS]
+    attention = [{**b, 'id': 'backup:' + b['id']} for b in ran if b['state'] == FAILED]
+    pending = [{**b, 'id': 'backup:' + b['id']} for b in ran if b['state'] in (WAITING, NOT_TESTED)]
     return attention, pending
 
 
@@ -445,7 +452,7 @@ def summary(facts):
     apps = app_rows(facts)
     backups, restores, tv = backup_rows(facts), restore_rows(facts), tv_rows(facts)
     attention, pending = [], []
-    for found in (step_items(facts), app_items(apps), backup_items(backups)):
+    for found in (step_items(facts), app_items(apps), backup_items(backups, facts['plan'])):
         attention += [item for item in found[0] if item['id'] not in {a['id'] for a in attention}]
         pending += found[1]
     tests = [{'id': app['test'], 'app': app['id'], **app['states']['tried']} for app in apps if app['test']]
