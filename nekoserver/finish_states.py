@@ -83,12 +83,17 @@ RESTORES = (
     ('independent_restore', 'photo_preservation'),
     ('cloud_restore', 'photo_backup'),
 )
+# A restore test of one app's data, offered only where that app is chosen: the USB copy
+# runs without Nextcloud too, and then holds no Nextcloud files to restore.
+RESTORE_APP = {'cloud_restore': 'nextcloud'}
 TESTS_FILE = ('reports', 'setup', 'person-tests.json')
 # Written by the TV step only when it set the TV up (modules/tv.REPORT).
 TV_REPORT = ('reports', 'tv-setup.json')
 RUNNING_STATES = ('running',)
 STEP_ID = 'step:'  # a setup step's item id: 'step:' + its name
 BROKEN_STEP = ('failed', 'blocked', 'running', 'missing')
+# A backup row's reasons that come from its setup step, not from a run (backup_rows).
+STEP_REASONS = ('step_waits_for_you', 'step_did_not_finish')
 
 
 def row(state, reason=None, **action):
@@ -113,7 +118,7 @@ def installed(facts, app):
     if state != 'success':
         return row(FAILED, 'step_did_not_finish', do='retry_step', step=step)
     if facts['containers'] is None:
-        return row(NOT_TESTED, 'docker_did_not_answer')
+        return row(NOT_TESTED, 'docker_did_not_answer', do='check_again')
     container, health = facts['containers'].get(app, ('missing', 'unknown'))
     if container in RUNNING_STATES and health == 'starting':
         return row(WAITING, 'still_starting')
@@ -206,21 +211,41 @@ def browser(facts, app):
     return row(NOT_TESTED, 'browser_not_tried_here')
 
 
-def said(facts, test):
-    """What a person said about a test (seen, not_working, later), or None: their own
-    word first, else a yes to it in the TV step, else the same test passed or failed in
-    the acceptance checklist."""
+def said(facts, test, checklist=None):
+    """What a person said about a test (seen, not_working, later), or None. A result given
+    both on this page and in the acceptance checklist (as `checklist`) is the newer of the
+    two, so a test that worked once and failed since is not shown as fine; a failure counts
+    when it is not known which came first. Without a result of their own on this page: a
+    failure in the checklist, else a yes in the TV step, else a pass in the checklist, else
+    "later" (which is no result)."""
     own = facts['person'].get(test)
-    if own in (SEEN, NOT_WORKING, LATER):
+    recorded = {'pass': SEEN, 'fail': NOT_WORKING}.get(facts['witnessed'].get(checklist))
+    if own in (SEEN, NOT_WORKING) and recorded:
+        return newer_word(facts, own, test, recorded, checklist)
+    if own in (SEEN, NOT_WORKING):
         return own
+    if recorded == NOT_WORKING:
+        return NOT_WORKING
     if test in facts.get('tv_confirmed', ()):
         return SEEN  # said "yes" to it in the TV step
-    return {'pass': SEEN, 'fail': NOT_WORKING}.get(facts['witnessed'].get(SAME_AS.get(test)))
+    return recorded or (LATER if own == LATER else None)
+
+
+def newer_word(facts, own, test, recorded, checklist):
+    """The later of two results for one test: this page's (`own`) and the checklist's."""
+    if own == recorded:
+        return own
+    times = facts.get('said_at') or {}
+    own_at = (times.get('person') or {}).get(test)
+    recorded_at = (times.get('checklist') or {}).get(checklist)
+    if own_at is None or recorded_at is None or own_at == recorded_at:
+        return NOT_WORKING
+    return own if own_at > recorded_at else recorded
 
 
 def tried(facts, test, app=None, needs_library=False, usable=True):
     """A person used it and said it worked. Only their word makes it done or failed."""
-    word = said(facts, test)
+    word = said(facts, test, SAME_AS.get(test))
     if word == SEEN:
         return row(DONE)
     if word == NOT_WORKING:
@@ -244,7 +269,9 @@ def app_rows(facts):
     found = []
     for app in facts['apps']:
         is_installed = installed(facts, app['id'])
-        ready = is_installed['state'] == DONE
+        # Docker not answering says nothing about the app itself: it is still signed in to
+        # and opened, so one that does not answer is not hidden as "not installed yet".
+        ready = is_installed['state'] == DONE or is_installed['reason'] == 'docker_did_not_answer'
         states = {
             'installed': is_installed,
             'login': login(facts, app['id'], ready),
@@ -305,11 +332,15 @@ def together(rows):
 def restore_rows(facts):
     """Each restore a person can try on this server. A backup that exists says nothing here."""
     found = []
+    chosen = {app['id'] for app in facts['apps']}
     for test, step in RESTORES:
         # A backup step that is switched off finishes too, with nothing to restore from.
         if facts['steps'].get(step) != 'success' or step in facts.get('off', ()):
             continue
-        word = {'pass': SEEN, 'fail': NOT_WORKING}.get(facts['witnessed'].get(test)) or facts['person'].get(test)
+        if test in RESTORE_APP and RESTORE_APP[test] not in chosen:
+            continue
+        # The checklist keeps a restore test under its own name (acceptance.restore_tests).
+        word = said(facts, test, test)
         if word == SEEN:
             tried_it = row(DONE)
         elif word == NOT_WORKING:
@@ -363,7 +394,8 @@ def step_items(facts):
 
 def app_items(apps):
     """(attention, pending) from the apps: one that is not installed or does not answer
-    needs attention; a login NekoServer could not use, or an app still starting, is pending."""
+    needs attention; a login NekoServer could not use, an app still starting, or one
+    whose container could not be checked (Docker did not answer) is pending."""
     attention, pending = [], []
     for app in apps:
         for name in ('installed', 'address', 'login'):
@@ -371,14 +403,23 @@ def app_items(apps):
             item = {'id': f"{name}:{app['id']}", **state}
             if state['state'] == FAILED and name != 'login':
                 attention.append(item)
-            elif state['state'] == FAILED or (state['state'] == WAITING and state['reason'] != 'not_installed_yet'):
+            elif (
+                state['state'] == FAILED
+                or (state['state'] == WAITING and state['reason'] != 'not_installed_yet')
+                or (name == 'installed' and state['state'] == NOT_TESTED)
+            ):
                 pending.append(item)
     return attention, pending
 
 
-def backup_items(backups):
-    attention = [{**b, 'id': 'backup:' + b['id']} for b in backups if b['state'] == FAILED]
-    pending = [{**b, 'id': 'backup:' + b['id']} for b in backups if b['state'] in (WAITING, NOT_TESTED)]
+def backup_items(backups, plan):
+    """(attention, pending) from the backups' runs. A backup whose step did not finish is
+    already listed as that step (step_items), marked optional when it is: listed again
+    here, the USB drive's weekly copy, optional until a drive is chosen, would hold a
+    ready server back as "not finished yet"."""
+    ran = [b for b in backups if b['step'] not in plan or b['reason'] not in STEP_REASONS]
+    attention = [{**b, 'id': 'backup:' + b['id']} for b in ran if b['state'] == FAILED]
+    pending = [{**b, 'id': 'backup:' + b['id']} for b in ran if b['state'] in (WAITING, NOT_TESTED)]
     return attention, pending
 
 
@@ -417,7 +458,7 @@ def summary(facts):
     apps = app_rows(facts)
     backups, restores, tv = backup_rows(facts), restore_rows(facts), tv_rows(facts)
     attention, pending = [], []
-    for found in (step_items(facts), app_items(apps), backup_items(backups)):
+    for found in (step_items(facts), app_items(apps), backup_items(backups, facts['plan'])):
         attention += [item for item in found[0] if item['id'] not in {a['id'] for a in attention}]
         pending += found[1]
     tests = [{'id': app['test'], 'app': app['id'], **app['states']['tried']} for app in apps if app['test']]
@@ -560,17 +601,41 @@ def job_statuses(data):
     return found
 
 
-def witnessed_tests(data):
-    """The acceptance checklist's tests a person recorded as passed or failed."""
+def checklist_rows(data):
+    """The acceptance checklist's tests a person recorded as passed or failed, as saved."""
     report = read_object(below(data, 'reports', 'acceptance', 'latest.json'))
     rows = report.get('manual') if isinstance(report.get('manual'), list) else []
-    return {
-        r['id']: r['status']
+    return [
+        r
         for r in rows
         if isinstance(r, dict)
         and isinstance(r.get('id'), str)
         and r.get('status') in ('pass', 'fail')
         and r.get('evidence') == 'user_reported'
+    ]
+
+
+def witnessed_tests(data):
+    """The acceptance checklist's tests a person recorded as passed or failed."""
+    return {r['id']: r['status'] for r in checklist_rows(data)}
+
+
+def a_time(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def said_times(data):
+    """When each answer was given, in the checklist ('checklist') and on this page
+    ('person'), so the newer of two answers to one test counts (newer_word)."""
+    saved = read_object(below(data, *TESTS_FILE)).get('tests')
+    saved = saved if isinstance(saved, dict) else {}
+    return {
+        'checklist': {r['id']: r['confirmed_at'] for r in checklist_rows(data) if a_time(r.get('confirmed_at'))},
+        'person': {
+            str(test): entry['at']
+            for test, entry in saved.items()
+            if isinstance(entry, dict) and a_time(entry.get('at'))
+        },
     }
 
 
@@ -765,6 +830,7 @@ def collect(config, plan, read=None, since=None):
         'jobs': job_statuses(data),
         'witnessed': witnessed_tests(data),
         'person': person_tests(data),
+        'said_at': said_times(data),
         'tv_confirmed': tv_confirmed(data),
     }
 

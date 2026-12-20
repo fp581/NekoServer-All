@@ -95,6 +95,10 @@ TODO_SAID = {
     'enter_login': "Run setup again: it asks you for this app's login and checks it.",
     'run_backup': 'It runs by itself at its usual time. To run it now, run setup again: its first checkup makes a backup.',
     'open_backups': "The dashboard's Backups page says what went wrong.",
+    'check_again': (
+        'Setup could not check whether the app is running, because Docker (the program that runs the apps) '
+        'did not answer. Wait a few minutes, then run setup again: it checks the apps again and keeps everything done.'
+    ),
 }
 
 

@@ -15,6 +15,10 @@ Fixes for what an outside review of rc.12 found, and one found in the soak test.
 - The window before Move back no longer promises to copy over what changed since when the drive your files are on now is not connected; it says the old copy is used as it is.
 - Move back now gives the same warning, and needs the same tick, as a move when it would put your photos or music on the same drive as their backup.
 - A backup whose schedule is off is one alert on Home, not two.
+- **A restore test that worked once and failed later now shows as failed** on setup's finishing page: of the answer recorded in the acceptance checklist and the one given on the page, the newer counts, and a failure counts when it is not known which came first. The same goes for the tests you try in the apps.
+- **Setup no longer says "Ready" when Docker stops answering during its last checks**: the apps are then still opened at their addresses, one that does not answer (Jellyfin, say) needs fixing, and the page says that setup could not check the apps and should be run again.
+- **A server without a USB backup drive yet is ready**: the optional drive was listed twice on the finishing page, once as an optional extra and once as a backup still needed, which made setup look unfinished. It is now listed once, as optional. A backup step that failed is likewise listed once.
+- **Setup no longer offers a Nextcloud restore test on a server without Nextcloud**: the finishing page offered it whenever the USB backup was set up.
 
 ### Found in the soak test
 - The Updates page now uses the settle days you chose for its "installs from" dates, and shows when NekoServer upgrades by itself are switched off: setup now gives the dashboard both settings.

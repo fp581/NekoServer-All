@@ -196,7 +196,9 @@ class SummaryTests(unittest.TestCase):
             self.assertEqual(result['ready'], state != FAILED, container)
         unread = finish_states.summary(facts(containers=None))
         self.assertEqual(states_of(unread, 'jellyfin')['installed'], NOT_TESTED)
-        self.assertEqual(unread['checked'][DONE], len(finish_states.BACKUPS))
+        # Login and address are still checked; only "installed" is not known.
+        self.assertEqual(unread['checked'][DONE], 2 * len(APPS) + len(finish_states.BACKUPS))
+        self.assertEqual(unread['outcome'], PENDING)
 
     def test_login_and_address_are_states_of_their_own(self):
         result = finish_states.summary(
@@ -520,6 +522,140 @@ class OneListOfOptionalStepsTests(unittest.TestCase):
             self.assertEqual(bool(pending), step in wizard.OPTIONAL, step)
             self.assertEqual(bool(attention), step not in wizard.OPTIONAL, step)
         self.assertEqual(wizard.OPTIONAL, {'assistant'})
+
+
+class NewestWordTests(unittest.TestCase):
+    """A test answered twice, once in the acceptance checklist and once on this page: the
+    newer answer counts, so a restore that worked once and then failed is never shown as
+    fine. When it is not known which came first, the failure counts."""
+
+    def test_a_newer_failed_restore_beats_an_older_passed_one(self):
+        older_pass = facts(
+            witnessed={'app_restore': 'pass'},
+            person={'app_restore': NOT_WORKING},
+            said_at={'checklist': {'app_restore': 100.0}, 'person': {'app_restore': 200.0}},
+        )
+        result = finish_states.summary(older_pass)
+        self.assertEqual({r['id']: r['state'] for r in result['restores']}['app_restore'], FAILED)
+        self.assertEqual(result['server']['restore']['state'], FAILED)
+        # The other way round: a restore that failed and then worked is done.
+        newer_pass = facts(
+            witnessed={'app_restore': 'pass'},
+            person={'app_restore': NOT_WORKING},
+            said_at={'checklist': {'app_restore': 300.0}, 'person': {'app_restore': 200.0}},
+        )
+        self.assertEqual(
+            {r['id']: r['state'] for r in finish_states.summary(newer_pass)['restores']}['app_restore'], DONE
+        )
+        # Without times the failure counts.
+        unknown = facts(witnessed={'app_restore': 'pass'}, person={'app_restore': NOT_WORKING})
+        self.assertEqual(
+            {r['id']: r['state'] for r in finish_states.summary(unknown)['restores']}['app_restore'], FAILED
+        )
+
+    def test_a_newer_failure_in_the_checklist_beats_an_older_yes_on_this_page(self):
+        result = finish_states.summary(
+            facts(
+                person={'play_video': SEEN},
+                witnessed={'media_workflow': 'fail'},
+                said_at={'person': {'play_video': 100.0}, 'checklist': {'media_workflow': 200.0}},
+            )
+        )
+        self.assertEqual(states_of(result, 'jellyfin')['tried'], FAILED)
+
+    def test_the_times_are_read_from_both_records(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder)
+            config = {**json.loads(json.dumps(TEMPLATE)), 'data_mount': str(data)}
+            (data / 'reports' / 'acceptance').mkdir(parents=True)
+            (data / 'reports' / 'acceptance' / 'latest.json').write_text(
+                json.dumps(
+                    {
+                        'manual': [
+                            {'id': 'app_restore', 'status': 'pass', 'evidence': 'user_reported', 'confirmed_at': 100.0}
+                        ]
+                    }
+                )
+            )
+            finish_states.record_test(config, 'app_restore', NOT_WORKING, now=200.0)
+            read = {
+                'containers': lambda config, apps: {},
+                'logins': lambda config, apps: {},
+                'answers': lambda config, apps: {},
+                'reach': lambda config, apps: {},
+            }
+            found = finish_states.collect(config, PLAN, read)
+            self.assertEqual(found['said_at'], {'checklist': {'app_restore': 100.0}, 'person': {'app_restore': 200.0}})
+            found.update(steps={'app_backup': 'success'}, off=[])
+            restores = {r['id']: r['state'] for r in finish_states.summary(found)['restores']}
+            self.assertEqual(restores['app_restore'], FAILED)
+
+
+class OptionalDriveTests(unittest.TestCase):
+    """The USB backup drive is optional: a server without one yet is listed once, as an
+    optional extra, and is ready; the weekly copy's backup row does not list it again as
+    something needed."""
+
+    def test_no_usb_drive_yet_is_one_optional_extra_and_the_server_is_ready(self):
+        result = finish_states.summary(facts(steps={'photo_backup': 'needs_setup'}, later=['photo_backup']))
+        self.assertEqual((result['outcome'], result['optional_left']), (READY, 1))
+        self.assertEqual([item['id'] for item in result['pending']], ['step:photo_backup'])
+        # The backup itself is still shown as waiting for its drive.
+        self.assertEqual({b['id']: b['state'] for b in result['backups']}['external'], WAITING)
+
+    def test_the_terminal_counts_it_once_too(self):
+        import wizard
+
+        result = finish_states.summary(facts(steps={'photo_backup': 'needs_setup'}, later=['photo_backup']))
+        left = {'plan': ['photo_backup'], 'broken': [], 'waiting': [], 'blocked': [], 'optional': ['photo_backup']}
+        self.assertEqual(wizard.judge(left, True, result), {'outcome': 'ready', 'optional': 1})
+
+    def test_a_backup_step_that_failed_is_listed_once(self):
+        result = finish_states.summary(facts(steps={'app_backup': 'failed'}))
+        self.assertEqual([item['id'] for item in result['attention']], ['step:app_backup'])
+
+
+class RestoreOfferedTests(unittest.TestCase):
+    """A restore test is offered only for what this server keeps: no Nextcloud restore
+    test where Nextcloud is switched off, though the USB copy is set up."""
+
+    def test_no_nextcloud_restore_test_without_nextcloud(self):
+        apps = [a for a in facts()['apps'] if a['id'] != 'nextcloud']
+        result = finish_states.summary(facts(apps=apps))
+        self.assertNotIn('cloud_restore', {r['id'] for r in result['restores']})
+        self.assertNotIn('cloud_restore', {t['id'] for t in result['tests']})
+        # The USB copy's other restores are still offered.
+        self.assertIn('app_restore', {r['id'] for r in result['restores']})
+        with_nextcloud = finish_states.summary(facts())
+        self.assertIn('cloud_restore', {r['id'] for r in with_nextcloud['restores']})
+
+
+class CouldNotAskTests(unittest.TestCase):
+    """A check that could not be made is never a passed one: Docker not answering at the
+    end of setup leaves the server not ready, and an app that does not answer at its
+    address still needs attention."""
+
+    def test_docker_silent_and_jellyfin_unreachable_is_not_ready(self):
+        result = finish_states.summary(facts(containers=None, answers={'jellyfin': False}))
+        self.assertEqual((result['outcome'], result['ready']), (ATTENTION, False))
+        self.assertIn('address:jellyfin', {item['id'] for item in result['attention']})
+
+    def test_docker_silent_alone_leaves_the_server_not_ready_yet(self):
+        result = finish_states.summary(facts(containers=None))
+        self.assertEqual(result['outcome'], PENDING)
+        waiting = {item['id']: item for item in result['pending']}
+        self.assertEqual(waiting['installed:jellyfin']['action'], {'do': 'check_again'})
+        self.assertEqual(states_of(result, 'jellyfin')['address'], DONE)
+        # The finishing page says what to do about it, in words.
+        import finish_page
+
+        shown = finish_page.item_shown(waiting['installed:jellyfin'], {'jellyfin': 'Jellyfin'})
+        self.assertIn('run setup again', shown['todo'])
+
+    def test_docker_timing_out_is_not_asked(self):
+        """Docker that times out marks every app unknown: that is no answer, not a fault."""
+        with mock.patch('status_checks.container_records', return_value=(None, [])):
+            self.assertIsNone(finish_states.container_states({**TEMPLATE, 'nextcloud': {'enabled': False}}))
 
 
 if __name__ == '__main__':
