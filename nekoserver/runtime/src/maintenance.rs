@@ -23,7 +23,7 @@ fn checked(args: &[&str], seconds: u64) -> Result<String> {
         return Err(common::failed(
             args,
             code,
-            "Maintenance step failed; private journal retained",
+            "A step of the monthly check or app update failed",
         ));
     }
     Ok(output)
@@ -60,9 +60,9 @@ fn load(path: &Path) -> Result<Value> {
     common::json_from(path, 2_000_000)
 }
 fn string<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
-    v[key]
-        .as_str()
-        .ok_or_else(|| Error::new("Missing transaction field"))
+    v[key].as_str().ok_or_else(|| {
+        Error::new("A NekoServer settings or progress file is missing a value it needs")
+    })
 }
 /// Owner required for private maintenance state: root in production. Unit tests run
 /// unprivileged in CI, so they expect the current user instead.
@@ -221,7 +221,8 @@ fn space_needed(app: u64, media: u64, images: u64, audit: bool) -> (u64, u64) {
 }
 /// (free, size) bytes of the drive holding `path`.
 fn drive_space(path: &Path) -> Result<(u64, u64)> {
-    let (size, free) = common::room(path).map_err(|_| Error::new("Cannot check free space"))?;
+    let (size, free) = common::room(path)
+        .map_err(|_| Error::new("NekoServer could not read how much free space the drive has"))?;
     Ok((free, size))
 }
 /// The space the run keeps free on a drive of `size` bytes: `maintenance.minimum_free_gb`
@@ -251,10 +252,10 @@ fn size(root: &Path, paths: &[String]) -> Result<u64> {
             .split_whitespace()
             .next()
             .and_then(|s| s.parse::<u64>().ok())
-            .ok_or_else(|| Error::new("Invalid source size"))?;
+            .ok_or_else(|| Error::new("NekoServer could not read the size of the apps' folders"))?;
         total
             .checked_add(n)
-            .ok_or_else(|| Error::new("Source size overflow"))
+            .ok_or_else(|| Error::new("The apps' folders are too big for NekoServer to measure"))
     })
 }
 pub(crate) fn night(cfg: &Value) -> bool {
@@ -292,7 +293,9 @@ fn mounts(cfgpath: &Path, cfg: &Value, external: bool) -> Result<()> {
             ]
             .contains(&uuid)
         {
-            return Err(Error::new("Distinct external UUID required"));
+            return Err(Error::new(
+                "No USB backup drive is chosen, or it is the apps drive or the media drive itself",
+            ));
         }
         backup::validate_external(&ext, uuid)?;
     }
@@ -612,21 +615,23 @@ fn valid_model(model: &Value, name: &str, data: &Path, media: &Path, cfg: &Value
     };
     let services = model["services"]
         .as_object()
-        .ok_or_else(|| Error::new("Compose services missing"))?;
+        .ok_or_else(|| Error::new("The app's settings file (compose.yaml) lists no services"))?;
     let file_keys = common::shared_list(&["compose", "file_keys"]);
     if model
         .as_object()
         .is_none_or(|o| o.keys().any(|k| !file_keys.contains(&k.as_str())))
     {
         // `secrets` and `configs` hand the app files of this PC.
-        return Err(Error::new("Unsupported Compose settings"));
+        return Err(Error::new("The app's settings file (compose.yaml) uses settings NekoServer cannot back up, such as secrets or configs"));
     }
     if let Some(volumes) = model.get("volumes") {
         let plain = volumes
             .as_object()
             .is_some_and(|all| all.iter().all(|(key, v)| plain_volume(name, key, v)));
         if !plain {
-            return Err(Error::new("Uncovered persistent volume"));
+            return Err(Error::new(
+                "The app keeps data in a Docker volume that its snapshot does not cover",
+            ));
         }
     }
     let expected = match name {
@@ -637,7 +642,7 @@ fn valid_model(model: &Value, name: &str, data: &Path, media: &Path, cfg: &Value
     };
     if services.len() != expected {
         return Err(Error::new(
-            "Unexpected services; automated maintenance refused",
+            "The app's settings file (compose.yaml) has other services than NekoServer set up, so NekoServer does not snapshot or update it by itself",
         ));
     }
     // The VPN container runs only with qBittorrent in its network, and qBittorrent only
@@ -648,12 +653,12 @@ fn valid_model(model: &Value, name: &str, data: &Path, media: &Path, cfg: &Value
                 .get(name)
                 .is_some_and(|v| behind_vpn(name, name, v))
     {
-        return Err(Error::new("Unsupported Compose isolation"));
+        return Err(Error::new("The app's settings file (compose.yaml) no longer keeps the app separate from the rest of your server, as NekoServer set it up"));
     }
     networks_ok(name, model)?;
     for (service, v) in services {
         if !isolated(name, service, v) {
-            return Err(Error::new("Unsupported Compose isolation"));
+            return Err(Error::new("The app's settings file (compose.yaml) no longer keeps the app separate from the rest of your server, as NekoServer set it up"));
         }
         for volume in v["volumes"].as_array().cloned().unwrap_or_default() {
             places.volume_ok(service, &volume)?;
@@ -671,7 +676,9 @@ fn valid_model(model: &Value, name: &str, data: &Path, media: &Path, cfg: &Value
 /// straight onto the home network (macvlan), another app's, nor a name or alias on the
 /// shared network that could answer for another app.
 fn networks_ok(name: &str, model: &Value) -> Result<()> {
-    let refused = || Err(Error::new("Unsupported Compose network"));
+    let refused = || {
+        Err(Error::new("The app's settings file (compose.yaml) uses a network NekoServer did not set up for it"))
+    };
     let shared = MEDIA.contains(&name);
     let mut known = vec![];
     let mut shared_keys = vec![];
@@ -767,7 +774,7 @@ fn immich_binds_ok(
     for (service, v) in services {
         if v.get("user").is_some() {
             return Err(Error::new(
-                "Immich running as another user is not covered by its snapshot",
+                "Immich is set to run as another user, which its snapshot does not cover",
             ));
         }
         let binds: Vec<&Value> = v["volumes"]
@@ -833,18 +840,20 @@ fn snapshot_ok(model: &Value, upload: &Path, database: &Path) -> Result<()> {
         .is_none_or(|o| o.keys().any(|k| !file_keys.contains(&k.as_str())))
     {
         return Err(Error::new(
-            "Custom Immich Compose settings (secrets, configs...) require manual isolated recovery",
+            "Immich's settings file (compose.yaml) uses extra settings, such as secrets or configs, so it must be restored by hand",
         ));
     }
     let services = model["services"]
         .as_object()
-        .ok_or_else(|| Error::new("Compose services missing"))?;
+        .ok_or_else(|| Error::new("The app's settings file (compose.yaml) lists no services"))?;
     if services.len() != 4 || !services.keys().all(|s| expected_service("immich", s)) {
         return Err(Error::new(
-            "Restore currently supports the four standard Immich services; custom services require review",
+            "Immich's settings file (compose.yaml) has other services than its four standard ones, so a restore must be checked by hand",
         ));
     }
-    let refused = || Error::new("Custom Immich runtime settings require manual isolated recovery");
+    let refused = || {
+        Error::new("Immich's settings file (compose.yaml) has extra settings, such as devices, another user or more access, so it must be restored by hand")
+    };
     for (service, v) in services {
         if !v["image"].is_string() || !isolated("immich", service, v) {
             return Err(refused());
@@ -856,7 +865,7 @@ fn snapshot_ok(model: &Value, upload: &Path, database: &Path) -> Result<()> {
         for volume in v["volumes"].as_array().into_iter().flatten() {
             let target = volume["target"].as_str().unwrap_or("");
             if target.is_empty() || targets.contains(&target) {
-                return Err(Error::new("Invalid/duplicate Immich volume target"));
+                return Err(Error::new("Immich's settings file (compose.yaml) names a folder inside the app twice, or with no name"));
             }
             targets.push(target);
             let cache = volume["type"] == "volume"
@@ -871,7 +880,9 @@ fn snapshot_ok(model: &Value, upload: &Path, database: &Path) -> Result<()> {
                 && volume["read_only"] == true;
             if !(cache || clock || volume["type"] == "bind" && volume["source"] != "/etc/localtime")
             {
-                return Err(Error::new("Unsupported Immich persistent volume"));
+                return Err(Error::new(
+                    "Immich keeps data in a place its snapshot does not cover",
+                ));
             }
         }
     }
@@ -915,7 +926,9 @@ impl Places<'_> {
                 })
             });
             if !options_ok {
-                return Err(Error::new("Uncovered container bind mount"));
+                return Err(Error::new(
+                    "The app uses a folder of your server that its snapshot does not cover",
+                ));
             }
             let source = Path::new(string(volume, "source")?);
             let localtime = source == Path::new("/etc/localtime") && volume["read_only"] == true;
@@ -925,12 +938,16 @@ impl Places<'_> {
                 common::safe(source)?
             };
             if !(localtime || self.bind_ok(&p)) {
-                return Err(Error::new("Uncovered container bind mount"));
+                return Err(Error::new(
+                    "The app uses a folder of your server that its snapshot does not cover",
+                ));
             }
         } else if volume["type"] != "volume"
             || !(service == "redis" || service == "immich-machine-learning")
         {
-            return Err(Error::new("Uncovered persistent volume"));
+            return Err(Error::new(
+                "The app keeps data in a Docker volume that its snapshot does not cover",
+            ));
         }
         Ok(())
     }
@@ -950,7 +967,9 @@ impl Places<'_> {
         {
             return Ok(());
         }
-        Err(Error::new("Uncovered container bind mount"))
+        Err(Error::new(
+            "The app uses a folder of your server that its snapshot does not cover",
+        ))
     }
     fn bind_ok(&self, p: &Path) -> bool {
         let name = self.name;
@@ -982,21 +1001,25 @@ impl Places<'_> {
 fn published_ok(name: &str, service: &str, v: &Value) -> Result<()> {
     if behind_vpn(name, service, v) {
         if v["ports"].as_array().is_some_and(|p| !p.is_empty()) {
-            return Err(Error::new("Unexpected supporting service publication"));
+            return Err(Error::new(
+                "A helper of the app is open to the network, which NekoServer did not set up",
+            ));
         }
         return Ok(());
     }
     if service == name || service == "immich-server" || is_vpn(name, service) {
         let ports = v["ports"]
             .as_array()
-            .ok_or_else(|| Error::new("Application port missing"))?;
+            .ok_or_else(|| Error::new("The app's settings file (compose.yaml) gives it no port"))?;
         let peer = peer_port(service, v);
         let public = |p: &Value| p["host_ip"] != "127.0.0.1" && !is_peer_binding(p, peer);
         if ports.is_empty() || ports.iter().any(public) {
-            return Err(Error::new("Loopback application ports required"));
+            return Err(Error::new("The app's port is missing, or it is open to your whole network. NekoServer opens it only on your server itself"));
         }
     } else if v["ports"].as_array().is_some_and(|p| !p.is_empty()) {
-        return Err(Error::new("Unexpected supporting service publication"));
+        return Err(Error::new(
+            "A helper of the app is open to the network, which NekoServer did not set up",
+        ));
     }
     Ok(())
 }
@@ -1037,7 +1060,7 @@ fn containers(name: &str, model: &mut Value) -> Result<Vec<Value>> {
     let mut out = vec![];
     for (service, v) in model["services"]
         .as_object_mut()
-        .ok_or_else(|| Error::new("Missing services"))?
+        .ok_or_else(|| Error::new("The app's settings file (compose.yaml) lists no services"))?
     {
         let project = format!("label=com.docker.compose.project=neko-{name}");
         let label = format!("label=com.docker.compose.service={service}");
@@ -1053,7 +1076,7 @@ fn containers(name: &str, model: &mut Value) -> Result<Vec<Value>> {
         let ids = ids.split_whitespace().collect::<Vec<_>>();
         if ids.len() != 1 {
             return Err(Error::new(&format!(
-                "The app {name} ({service}) needs exactly one container, and has {}",
+                "The app {name} ({service}) should run in exactly one container, and it has {}",
                 ids.len()
             )));
         }
@@ -1067,7 +1090,7 @@ fn containers(name: &str, model: &mut Value) -> Result<Vec<Value>> {
             || !image_id(c["Image"].as_str().unwrap_or(""))
         {
             return Err(Error::new(&format!(
-                "The app {name} ({service}) is not running as set up (stopped, paused, restarting or changed by hand)"
+                "The app {name} ({service}) is not running as NekoServer set it up. It is stopped, paused, restarting or was changed by hand"
             )));
         }
         // The running model must really use the declared persistent mounts.
@@ -1085,7 +1108,9 @@ fn containers(name: &str, model: &mut Value) -> Result<Vec<Value>> {
                         && m["Destination"] == volume["target"]
                 })
             }) {
-                return Err(Error::new("Running persistent mounts differ from Compose"));
+                return Err(Error::new(
+                    "The app runs with other folders than its settings file (compose.yaml) names",
+                ));
             }
         }
         out.push(json!({"id":ids[0],"project":format!("neko-{name}"),"service":service}));
@@ -1114,7 +1139,7 @@ fn stop(rows: &[Value]) -> Result<()> {
         };
         if let Some(why) = why {
             return Err(Error::new(&format!(
-                "The app {} ({}) did not shut down cleanly: it {}. The update is refused so the snapshot stays consistent; the apps are started again. See its log with  docker logs {}",
+                "The app {} ({}) did not shut down cleanly: it {}. So nothing is updated, which keeps the snapshot complete, and the apps are started again. Its log says why:  docker logs {}",
                 string(row, "service")?,
                 string(row, "project")?,
                 why,
@@ -1149,7 +1174,7 @@ fn no_other_writers(
                     .iter()
                     .any(|root| p.starts_with(root) || root.starts_with(&p))
                 {
-                    return Err(Error::new("Unmanaged writer overlaps backup"));
+                    return Err(Error::new("Another Docker container, not one of NekoServer's apps, writes to folders the snapshot covers"));
                 }
             }
         }
@@ -1386,7 +1411,7 @@ pub(crate) fn encrypt_members_with(
     let stream = archive
         .stdout
         .take()
-        .ok_or_else(|| Error::new("Password archive stream unavailable"))?;
+        .ok_or_else(|| Error::new("NekoServer could not pack the apps' password files"))?;
     let sealed = std::process::Command::new("openssl")
         .args([
             "cms", "-encrypt", "-binary", "-aes256", "-outform", "DER", "-out",
@@ -1403,7 +1428,9 @@ pub(crate) fn encrypt_members_with(
         for name in [SECRETS_ARCHIVE, SECRETS_KEY, SECRETS_CERT] {
             let _ = fs::remove_file(snapshot.join(name));
         }
-        return Err(Error::new("Could not encrypt the app password files"));
+        return Err(Error::new(
+            "NekoServer could not encrypt the apps' password files",
+        ));
     }
     fs::set_permissions(
         &output,
@@ -1438,7 +1465,7 @@ pub(crate) fn verify(snapshot: &Path) -> Result<Value> {
     private(snapshot)?;
     let manifest = load(&snapshot.join("manifest.json"))?;
     if manifest["format"] != "neko-maintenance-v1" {
-        return Err(Error::new("Unknown snapshot"));
+        return Err(Error::new("This is not a snapshot NekoServer knows"));
     }
     for key in ["data", "media", "images"] {
         let archive = snapshot.join(format!("{key}.tar"));
@@ -1446,7 +1473,9 @@ pub(crate) fn verify(snapshot: &Path) -> Result<Value> {
         // the page cache still holds them, so a copy the HDD did not keep would pass and
         // show up only at a restore.
         if common::digest_landed(&archive)? != manifest["sha256"][key].as_str().unwrap_or("") {
-            return Err(Error::new("Snapshot archive checksum mismatch"));
+            return Err(Error::new(
+                "The snapshot's archive is damaged: its checksum does not match",
+            ));
         }
     }
     for (key, name, what) in [
@@ -1456,7 +1485,9 @@ pub(crate) fn verify(snapshot: &Path) -> Result<Value> {
     ] {
         if let Some(expected) = manifest["sha256"][key].as_str() {
             if common::digest_landed(&snapshot.join(name))? != expected {
-                return Err(Error::new(&format!("Snapshot {what} checksum mismatch")));
+                return Err(Error::new(&format!(
+                    "The snapshot's {what} is damaged: its checksum does not match"
+                )));
             }
         }
     }
@@ -1543,11 +1574,11 @@ fn container_pid(file: &Path, project: &str, service: &str) -> Result<String> {
     let id = id
         .split_whitespace()
         .next()
-        .ok_or_else(|| Error::new("Restore-test container missing"))?;
+        .ok_or_else(|| Error::new("The restore test's container is missing"))?;
     let pid = docker(&["inspect", "--format", "{{.State.Pid}}", id])?;
     let pid = pid.trim();
     if pid.parse::<u32>().map_or(true, |p| p == 0) {
-        return Err(Error::new("Restore-test container is not running"));
+        return Err(Error::new("The restore test's container is not running"));
     }
     Ok(pid.to_string())
 }
@@ -1591,9 +1622,10 @@ fn app_port(name: &str) -> Result<(u16, &'static str)> {
         // Probed inside its container, where the web server listens on 80 (the
         // catalogue's port is the one published on the server).
         "nextcloud" => return Ok((80, "/status.php")),
-        _ => return Err(Error::new("Unknown application probe")),
+        _ => return Err(Error::new("NekoServer has no check for this app")),
     };
-    let port = common::app_port(name).ok_or_else(|| Error::new("Unknown application probe"))?;
+    let port =
+        common::app_port(name).ok_or_else(|| Error::new("NekoServer has no check for this app"))?;
     Ok((port, path))
 }
 /// Apps whose first start on a new release can update their database for a long time
@@ -1624,7 +1656,7 @@ fn probe_gave_up(error: &str, elapsed: u64) -> bool {
 /// What the health check says when it gives up on the test file.
 fn probe_advice(error: &str, elapsed: u64) -> String {
     format!(
-        "{} after {elapsed} seconds, though Nextcloud answers ({}). Its files folder on the HDD may not be Nextcloud's own any more (a new HDD, say): run  sudo bash install.sh  so setup gives it back, or look in Nextcloud's log",
+        "{} after {elapsed} seconds, though Nextcloud answers ({}). Its files folder on the media drive may no longer belong to Nextcloud, after a new drive for example. Run setup again so it gives the folder back, or look in Nextcloud's log. The command is  sudo bash install.sh",
         PROBE_FAILED.trim_end_matches(": "),
         error.trim_start_matches(PROBE_FAILED)
     )
@@ -1734,7 +1766,7 @@ impl Probe<'_> {
             .as_object()
             .map_or(0, serde_json::Map::len);
         if count != expected {
-            return Err(Error::new("Missing healthy services"));
+            return Err(Error::new("not all of its containers are healthy"));
         }
         Ok(())
     }
@@ -1762,7 +1794,7 @@ impl Probe<'_> {
             .trim()
             .strip_prefix("127.0.0.1:")
             .filter(|s| s.parse::<u16>().is_ok())
-            .ok_or_else(|| Error::new("Private health port required"))?
+            .ok_or_else(|| Error::new("The app has no private port to check its health on"))?
             .to_string();
         curl_as(&format!("http://127.0.0.1:{published}{path}"), None, host)
     }
@@ -1771,7 +1803,7 @@ impl Probe<'_> {
     fn nextcloud_works(&self, body: &str) -> Result<()> {
         let s: Value = serde_json::from_str(body)?;
         if s["installed"] != true || s["maintenance"] != false || s["needsDbUpgrade"] != false {
-            return Err(Error::new("Nextcloud migration incomplete"));
+            return Err(Error::new("Nextcloud has not finished updating itself (it is in maintenance mode or still updating its database)"));
         }
         // A new name each attempt, written down before the file is made. A test
         // file a cut-off attempt left behind is removed by the next one: only a
@@ -1823,7 +1855,9 @@ impl Probe<'_> {
             ],
         )?;
         if result.trim() != "1" {
-            return Err(Error::new("Restored Immich database probe failed"));
+            return Err(Error::new(
+                "The restored Immich database did not pass its check",
+            ));
         }
         Ok(())
     }
@@ -1906,16 +1940,16 @@ fn app_service(name: &str) -> &str {
 fn not_ready(name: &str, elapsed: u64, e: &Error, steady: bool) -> Error {
     let after = common::plural(elapsed / 60, "minute", "minutes");
     Error::new(&if steady {
-        format!("{name} was not ready after {after} ({e}). If it was still updating its database, raise \"health_wait_seconds\" under \"maintenance\" (up to 1800) and run  sudo bash install.sh  again; the next monthly update then waits longer")
+        format!("{name} was not ready after {after} ({e}). If it was still updating its database, give it longer. Raise \"health_wait_seconds\" under \"maintenance\" (up to 1800), then run setup again:  sudo bash install.sh  The next monthly update then waits longer")
     } else {
-        format!("{name} was not ready after {after} ({e}): its container stopped or kept restarting, so this version does not start on this server")
+        format!("{name} was not ready after {after} ({e}). Its container stopped or kept restarting, so this version does not start on your server")
     })
 }
 fn restored_model(original: &Value, stage: &Path, data: &Path, media: &Path) -> Result<Value> {
     let mut model = original.clone();
     model
         .as_object_mut()
-        .ok_or_else(|| Error::new("Invalid model"))?
+        .ok_or_else(|| Error::new("The app's settings file (compose.yaml) could not be read"))?
         .remove("name");
     // An internal network: the restored apps (with production's settings, so their
     // webhooks and links to other apps) reach neither the home network nor the internet.
@@ -2015,7 +2049,9 @@ fn restored_bind(volume: &mut Value, stage: &Path, data: &Path, media: &Path) ->
     } else if source == Path::new("/etc/localtime") {
         return Ok(());
     } else {
-        return Err(Error::new("Unsafe restored bind mount"));
+        return Err(Error::new(
+            "A folder in the restored copy points outside the restore test, so the test stops",
+        ));
     };
     // Under the rehearsal's own folder, always: a source with ".." in it (from
     // a snapshot's settings) would lead out of it, onto this PC's own files.
@@ -2023,7 +2059,9 @@ fn restored_bind(volume: &mut Value, stage: &Path, data: &Path, media: &Path) ->
         .components()
         .all(|c| matches!(c, Component::RootDir | Component::Normal(_)));
     if !inside {
-        return Err(Error::new("Unsafe restored bind mount"));
+        return Err(Error::new(
+            "A folder in the restored copy points outside the restore test, so the test stops",
+        ));
     }
     if !target.exists() {
         common::directory(&target, 0o755)?;
@@ -2125,7 +2163,7 @@ fn database_probe(
                 Ok(())
             } else {
                 Err(Error::new(
-                    "Restored database is missing its application tables",
+                    "The restored database is missing the app's tables",
                 ))
             }
         });
@@ -2282,7 +2320,7 @@ fn restore_images(
     let archive = snapshot.join("images.tar");
     if !archive.is_file() {
         return Err(Error::new(&format!(
-            "The apps' earlier images are gone from Docker ({}) and this snapshot has no saved copy (images.tar); they can't be started again by themselves",
+            "The apps' earlier versions are gone from Docker ({}), and this snapshot has no saved copy of them (images.tar). So they cannot be started again by themselves",
             missing.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
         )));
     }
@@ -2290,7 +2328,7 @@ fn restore_images(
     load(&archive.to_string_lossy())?;
     if let Some(still) = wanted.iter().find(|id| !present(id)) {
         return Err(Error::new(&format!(
-            "The snapshot's images.tar does not hold the earlier image {still}"
+            "The snapshot's saved copy of the apps (images.tar) does not hold the earlier version {still}"
         )));
     }
     Ok(())
@@ -2485,7 +2523,7 @@ fn resume_unwell(cfgpath: &Path, cfg: &Value) -> Result<Option<String>> {
     private(Path::new(*JOURNAL))?;
     let mut journal = load(Path::new(*JOURNAL))?;
     if !resumable(&journal, cfg) {
-        return Err(Error::new("Maintenance recovery identity mismatch"));
+        return Err(Error::new("The notes of the unfinished update do not match this server's settings, so NekoServer does not finish it by itself"));
     }
     mounts(cfgpath, cfg, false)?;
     let snapshot = PathBuf::from(string(&journal, "snapshot")?);
@@ -2625,7 +2663,7 @@ fn stage_on_drive(unpacked: &Path, on_drive: &Path) -> Result<()> {
     }
     let parent = on_drive
         .parent()
-        .ok_or_else(|| Error::new("Invalid path"))?;
+        .ok_or_else(|| Error::new("A folder of the update's undo copy has no parent folder"))?;
     common::directory(parent, 0o700)?;
     let partial = on_drive.with_file_name(format!(
         "{}.partial",
@@ -2662,7 +2700,7 @@ fn remount(place: &Path, home: &Path) -> Result<()> {
     checked(&["mount", &at], 300)?;
     if !common::same_folder(place, home) {
         return Err(Error::new(
-            "The app's settings folder is not the one on its drive after the rollback",
+            "After the update was undone, the app's settings folder is not the one on its drive",
         ));
     }
     Ok(())
@@ -2703,12 +2741,14 @@ fn put_back(
             fs::File::open(live.parent().unwrap())?.sync_all()?;
         }
         if live.exists() {
-            return Err(Error::new("Rollback destination collision"));
+            return Err(Error::new("The update cannot be undone: something is already where the earlier copy must go back"));
         }
         fs::rename(&source, &live)?;
         fs::File::open(live.parent().unwrap())?.sync_all()?;
     } else if !live.exists() || !quarantine.exists() {
-        return Err(Error::new("Rollback state incomplete"));
+        return Err(Error::new(
+            "The update cannot be undone: part of what was saved to undo it is missing",
+        ));
     }
     if base.is_some() {
         remount(&root.join(relative), &live)?;
@@ -2722,7 +2762,7 @@ fn secret_name(name: &str) -> bool {
         .iter()
         .any(|w| upper.contains(w))
 }
-const REMOVED: &str = "<removed: kept in the encrypted secrets archive>";
+const REMOVED: &str = "<removed: stored in the encrypted password archive>";
 /// Blank password values in a saved app definition (Compose `environment` maps or
 /// `NAME=value` lists), leaving everything else.
 fn redact(value: &mut Value) {
@@ -2921,7 +2961,7 @@ fn write_override(cfg: &Value, name: &str, model: &Value) -> Result<()> {
 fn write_pins(data: &Path, name: &str, model: &Value) -> Result<()> {
     let services = model["services"]
         .as_object()
-        .ok_or_else(|| Error::new("Invalid model"))?
+        .ok_or_else(|| Error::new("The app's settings file (compose.yaml) could not be read"))?
         .iter()
         .map(|(k, v)| (k.clone(), json!({"image":v["image"]})))
         .collect::<serde_json::Map<_, _>>();
@@ -3065,12 +3105,15 @@ enum ImmichNext {
 /// it after the new major), which must not be noted as a "manual major upgrade
 /// required" to that older release.
 fn immich_next(current: &str, release: &Value, wanted: &str) -> Result<ImmichNext> {
-    let before =
-        immich_version(current).ok_or_else(|| Error::new("Invalid installed Immich version"))?;
+    let before = immich_version(current)
+        .ok_or_else(|| Error::new("The installed Immich version could not be read"))?;
     let tag = string(release, "tag_name")?;
-    let next = immich_version(tag).ok_or_else(|| Error::new("Invalid stable Immich release"))?;
+    let next = immich_version(tag)
+        .ok_or_else(|| Error::new("The new Immich version number could not be read"))?;
     if release["prerelease"] == true || release["draft"] == true {
-        return Err(Error::new("Unstable Immich release refused"));
+        return Err(Error::new(
+            "The new Immich version is a test version, so it is not installed",
+        ));
     }
     if next <= before {
         return Ok(ImmichNext::Nothing);
@@ -3084,11 +3127,11 @@ fn immich_next(current: &str, release: &Value, wanted: &str) -> Result<ImmichNex
 fn immich_candidate(cfg: &Value, snapshot: &Path, work: &Path) -> Result<Option<PathBuf>> {
     let original = Path::new(string(cfg, "data_mount")?).join("compose/immich");
     let env = String::from_utf8(common::bytes(&original.join(".env"), 64000)?)
-        .map_err(|_| Error::new("Invalid Immich environment"))?;
+        .map_err(|_| Error::new("Immich's settings (.env) could not be read"))?;
     let current = env
         .lines()
         .find_map(|line| line.strip_prefix("IMMICH_VERSION="))
-        .ok_or_else(|| Error::new("Pinned Immich release missing"))?;
+        .ok_or_else(|| Error::new("Immich's settings do not name its version"))?;
     let release = immich_target(&release_fetch)?;
     let wanted = cfg["maintenance"]["immich_major_update"]
         .as_str()
@@ -3131,7 +3174,7 @@ fn immich_candidate(cfg: &Value, snapshot: &Path, work: &Path) -> Result<Option<
     }
     if count != 1 {
         return Err(Error::new(
-            "Unknown upstream Immich port mapping; update refused",
+            "Immich's new settings file opens its port in a way NekoServer does not know, so it is not installed",
         ));
     }
     // On the SSD work folder, not in the snapshot: its .env holds the database password.
@@ -3199,7 +3242,11 @@ fn immich_target(ask: &dyn Fn(&str) -> Result<String>) -> Result<Value> {
         .filter(|(version, _)| version[0] == supported)
         .max()
         .map(|(_, tag)| json!({"tag_name": tag}))
-        .ok_or_else(|| Error::new(&format!("GitHub named no Immich {supported} release")))
+        .ok_or_else(|| {
+            Error::new(&format!(
+                "GitHub lists no Immich release of version {supported}"
+            ))
+        })
 }
 /// Whether the Immich release `tag` may be installed over the one the .env text names:
 /// the same major always; another major only while `immich_major_update` approves it.
@@ -3361,7 +3408,7 @@ fn nextcloud_reached(snapshot: &Path, to: u64) -> Result<()> {
         Ok(())
     } else {
         Err(Error::new(&format!(
-            "Nextcloud did not reach the approved major {to}; the update is rolled back"
+            "Nextcloud did not reach version {to}, the major version you approved. So the update is undone"
         )))
     }
 }
@@ -3384,7 +3431,7 @@ pub(crate) fn media_ready(
     ];
     let not_ready = |why: &str| {
         Error::new(&format!(
-            "Live automated media connections are not ready ({why})"
+            "The connections between your media apps are not working ({why})"
         ))
     };
     if report["services"].as_object().is_none_or(|v| v.is_empty()) {
@@ -3393,7 +3440,9 @@ pub(crate) fn media_ready(
     let (mut person, mut blocking) = (vec![], vec![]);
     for group in ["services", "integrations", "readiness"] {
         let Some(rows) = report[group].as_object() else {
-            return Err(not_ready(&format!("the media check has no {group}")));
+            return Err(not_ready(&format!(
+                "the media check has no {group} results"
+            )));
         };
         for (key, row) in rows {
             let result = row["result"].as_str().unwrap_or("no result");
@@ -3472,7 +3521,7 @@ fn integrations(
         let (code, _) = common::command(&args, 900)?;
         // 2: a row failed, 3: a row needs setup; the report names them either way.
         if ![0, 2, 3].contains(&code) {
-            return Err(Error::new(&format!("Live automated media connections are not ready (the media check stopped with code {code})")));
+            return Err(Error::new(&format!("The connections between your media apps are not working (the media check stopped with code {code})")));
         }
         load(&report)
     };
@@ -4039,7 +4088,7 @@ fn unfinished_note(folder: &Path, runs: &[String], bytes: u64) -> String {
         return String::new();
     }
     format!(
-        ". Unfinished monthly snapshots (cut off, or their restore test failed) take about {} GB there: {} in {}. They could not be removed to make room, so delete the ones you don't need",
+        ". Monthly snapshots that stopped half way (cut off, or their restore test failed) take about {} GB there: {} in {}. NekoServer could not delete them to make room, so delete the ones you do not need",
         (bytes as f64 / 1e9).ceil() as u64,
         runs.join(", "),
         folder.display()
@@ -4076,7 +4125,7 @@ fn quarantined(model: &Value, name: &str) -> Result<Value> {
     let mut model = model.clone();
     let services = model["services"]
         .as_object_mut()
-        .ok_or_else(|| Error::new("Invalid model"))?;
+        .ok_or_else(|| Error::new("The app's settings file (compose.yaml) could not be read"))?;
     if media::LIBRARY_WRITERS.contains(&name) {
         for v in services.values_mut() {
             // get_mut: indexing a service without volumes would insert "volumes": null.
@@ -4158,8 +4207,8 @@ fn go_live(
     commit()?;
     open_up(names, snapshot, start, check).map_err(|e| {
         Error::new(&format!(
-            "The run passed and stands, but {e}; \
-             nekoserver-maintenance-resume.service retries this, without rolling back"
+            "The run passed and its changes stay, but {e}. \
+             NekoServer tries this again by itself, without undoing anything (nekoserver-maintenance-resume.service)"
         ))
     })
 }
@@ -4244,7 +4293,7 @@ fn check_copies(cfgpath: &Path, cfg: &Value) -> Result<Vec<String>> {
     let mut notes = vec![];
     if let Some(archive_dir) = archive {
         if media.join(&archive_dir).is_dir() {
-            common::stage("checking every photo copy on the HDD by checksum");
+            common::stage("checking that every photo copy on the media drive is intact");
             let age = cfg["photos"]["archive_min_age_seconds"]
                 .as_u64()
                 .unwrap_or(600);
@@ -4261,7 +4310,7 @@ fn check_copies(cfgpath: &Path, cfg: &Value) -> Result<Vec<String>> {
         // A backup folder on the NAS (NFS) has no disk to see plugged in: it is tried,
         // and a NAS that is off is said like a drive that would not mount.
         if common::is_nfs_identity(uuid) || Path::new("/dev/disk/by-uuid").join(uuid).exists() {
-            common::stage("checking every copy on the USB drive by checksum");
+            common::stage("checking that every copy on the USB drive is intact");
             if let Err(e) = backup::monthly_usb_check(&options) {
                 if usb_damage(&e) {
                     return Err(e);
@@ -4284,7 +4333,7 @@ fn usb_damage(e: &Error) -> bool {
 /// Said when the night ended before the apps were stopped even with the checksum check
 /// postponed: no monthly snapshot can be taken until the night is longer.
 /// Short enough, with the hour it ends now, to stay whole in the 300-character reason.
-const NIGHT_TOO_SHORT: &str = "The monthly run cannot fit into the night: it ended before the apps could be stopped, even with the checksum check left for next month, so no snapshot was taken. Start it earlier (setup's monthly backup time, backup_times.monthly) or let it run longer";
+const NIGHT_TOO_SHORT: &str = "The monthly check does not fit in the night. It ended before the apps were stopped, even with the check of every copy left for next month, so no snapshot was taken. Start it earlier (setup's monthly backup time, backup_times.monthly) or let it run longer";
 /// Kept on the SSD when a month's night ran out before the apps were stopped.
 const NIGHT_MARKER: &str = "reports/jobs/maintenance-night-ran-out.json";
 fn night_ran_out(data: &Path) -> bool {
@@ -4296,8 +4345,11 @@ fn mark_night_ran_out(data: &Path) {
 fn clear_night_ran_out(data: &Path) {
     let _ = fs::remove_file(data.join(NIGHT_MARKER));
 }
+/// How a failure that the night ran out begins (NIGHT_BEFORE_STOP, and the end of the
+/// night before an update): done in part, not failed.
+const NIGHT_ENDED: &str = "The night ended";
 /// Said when the night ended before the apps were stopped: nothing was changed.
-const NIGHT_BEFORE_STOP: &str = "Night window ended before the apps were stopped (checking every copy took the night), so no monthly snapshot was taken and nothing was updated. The next try takes the snapshot and updates first, and the check of every copy waits for next month's run";
+const NIGHT_BEFORE_STOP: &str = "The night ended before the apps were stopped, because checking every copy took all night. So no monthly snapshot was taken and nothing was updated. The next try takes the snapshot and installs the updates first. The check of every copy waits for next month";
 /// Waits between tries of a download refused for now (a busy registry, GitHub's hourly
 /// limit, a dropped connection), in seconds.
 const PULL_WAITS: &[u64] = &[30, 90, 240];
@@ -4355,7 +4407,7 @@ const NOT_REACHED: [&str; 9] = [
 fn not_looked_for(app: &str, error: &str) -> String {
     let said = error.to_lowercase();
     if NOT_REACHED.iter().any(|mark| said.contains(mark)) {
-        format!("{app}: the site its new versions come from could not be reached. Check that this server is connected to the internet, and that the router's parental controls or ad blocker do not block it ({error})")
+        format!("{app}: your server could not reach the site its new versions come from. Check that your server is connected to the internet, and that the router's parental controls or ad blocker do not block that site ({error})")
     } else {
         format!("{app}: {error}")
     }
@@ -4463,7 +4515,7 @@ fn download_updates(
             let id = info[0]["Id"]
                 .as_str()
                 .filter(|s| image_id(s))
-                .ok_or_else(|| Error::new("Invalid candidate image"))?;
+                .ok_or_else(|| Error::new("The downloaded new version could not be read"))?;
             // Noted at once: a run that stops later (the night ran out, a later download
             // failed, a rollback) leaves no other record of what it downloaded.
             remember_images(data, &[id.to_string()]);
@@ -4519,7 +4571,7 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     // An app update holds the USB drive's lock already (update_apps, before the
     // backups' lock); the monthly run, which a weekly copy sees and stays out of, waits here.
     if audit {
-        common::stage("waiting for a weekly USB copy at work to finish");
+        common::stage("waiting for a weekly USB copy to finish");
         backup::no_weekly_copy()?;
         // Waited: a later failure is not said to be "while waiting" (deep check 314).
         common::stage("");
@@ -4598,7 +4650,7 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     save_journal(
         &json!({"format":"neko-maintenance-resume-v1","version":VERSION,"run":run,"kind":if audit {"audit"} else {"update"},"phase":"snapshot","snapshot":snapshot,"storage":cfg["storage"],"data_mount":cfg["data_mount"],"media_mount":cfg["media_mount"],"models":models,"containers":rows,"rehearsals":[],"candidate":candidate,"notes":notes}),
     )?;
-    common::stage("stopping the apps for a consistent snapshot");
+    common::stage("stopping the apps so the snapshot is complete");
     stop(&rows)?;
     mounts(cfgpath, cfg, false)?;
     write_snapshot(cfg, &snapshot, &work, &names, &paths, sealing, &models)?;
@@ -4606,7 +4658,7 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     // The isolated restore test is the monthly check's: an update's snapshot is checked
     // by checksum (verify, above), so its rollback is safe, without the extra downtime.
     if audit {
-        common::stage("testing the snapshot restores");
+        common::stage("testing that the snapshot can be restored");
         rehearsal(&snapshot, cfg, &models, &snapshot)?;
         common::atomic_json(
             &snapshot.join("restore-tests.json"),
@@ -4620,7 +4672,7 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     // earlier months' snapshots out of those kept.
     if !audit && !in_window() {
         return Err(Error::new(
-            "Night window ended; backups complete, updates deferred",
+            "The night ended before the updates. The snapshot and its restore test are done, and the updates wait",
         ));
     }
     mounts(cfgpath, cfg, false)?;
@@ -4752,7 +4804,7 @@ fn checks_first(
     if night_ran_out(data_root) {
         println!("Monthly check: the last try ran out of night during the checksum check, so this try takes the snapshot first; the check runs next month");
         return Ok((
-            vec!["checksum check of every copy: postponed to next month (the last try ran out of night during it)".to_string()],
+            vec!["check of every copy: moved to next month, because the last try ran out of night during it".to_string()],
             true,
         ));
     }
@@ -4800,7 +4852,7 @@ fn room(
         (
             base,
             app_bytes.saturating_add(1 << 30),
-            "drive the app is kept on",
+            "drive the app is stored on",
         )
     }));
     for (root, needed, what) in checks {
@@ -4814,7 +4866,7 @@ fn room(
         let wanted = needed.saturating_add(reserve);
         if have < wanted && own_drive {
             return Err(Error::new(&format!(
-                "Not enough space on the {what} ({}) for the copy of its settings that can undo the update: {} GB free, about {} GB needed. Free up space there",
+                "Not enough space on the {what} ({}) for the copy of the app's settings that lets NekoServer undo the update: {} GB free, about {} GB needed. Free up space there",
                 root.display(),
                 have.div_ceil(1_000_000_000),
                 wanted.div_ceil(1_000_000_000)
@@ -4864,7 +4916,7 @@ fn space_checks<'a>(
     if one {
         vec![(media, ssd.saturating_add(hdd), "drive")]
     } else {
-        vec![(data, ssd, "SSD"), (media, hdd, "HDD")]
+        vec![(data, ssd, "apps drive"), (media, hdd, "media drive")]
     }
 }
 fn no_room(
@@ -5130,7 +5182,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
     // without a verified snapshot and the updates is too long for a passing trouble.
     let retried = |failure: Error| -> Error {
         Error::new(&format!(
-            "{failure}; {}",
+            "{failure}. {}",
             retry_next_night(&cfg, &cfgpath, &data, tried)
         ))
     };
@@ -5177,7 +5229,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
             Ok(held) => held,
             Err(e) if common::postponed(&e) => {
                 return Err(Error::new(&format!(
-                    "{}; {}",
+                    "{}. {}",
                     common::POSTPONED,
                     again_next_night(&cfg)
                 )))
@@ -5277,7 +5329,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         return backup::execute_with(Some(&data), "maintenance", &cfgpath, || {
             Ok(backup::Outcome {
                 partial: Some(json!([format!(
-                    "Not started: the monthly check runs only at night, and the night was over when it could start; {}",
+                    "Not started: the monthly check runs only at night, and the night was over when it could start. {}",
                     again_next_night(&cfg)
                 )])),
             })
@@ -5311,7 +5363,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
             Err(e) if installed => {
                 return Ok(backup::Outcome {
                     partial: Some(json!([format!(
-                        "{failure}; then: {e}; the apps are opened again once this run ends"
+                        "{failure}; then: {e}. The apps open again once this run ends"
                     )])),
                 })
             }
@@ -5333,7 +5385,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
                     .then(|| notes.clone()),
             });
         }
-        if failure.to_string().starts_with("Night window ended") {
+        if failure.to_string().starts_with(NIGHT_ENDED) {
             // The night ran out: after the snapshot and its restore test (only the update
             // waits), or before the apps were stopped (no snapshot either, said as it is).
             // Done in part, not failed: the next run goes on from there.
@@ -5346,7 +5398,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
             // What the night left undone is taken up again the next night, not next month.
             again = true;
             return Ok(backup::Outcome {
-                partial: Some(json!([format!("{said}; {}", again_next_night(&cfg))])),
+                partial: Some(json!([format!("{said}. {}", again_next_night(&cfg))])),
             });
         }
         // The monthly check installs nothing, so a failure never undid an update.
@@ -5397,11 +5449,11 @@ fn too_slow_said(failure: Error, step: &str) -> Error {
         step => format!(" while {step}"),
     };
     Error::new(&format!(
-        "The monthly check stopped{step}: {failure}. The apps were started again, unchanged, and nothing needs doing unless this happens again"
+        "The monthly check stopped{step}: {failure}. The apps were started again, unchanged. You need to do nothing unless this happens again"
     ))
 }
 /// Said of the month's system updates when the monthly check before them did not pass.
-const SYSTEM_UPDATES_WAIT: &str = "Not installed: the monthly check that comes before them did not pass, so they wait for a try of it that does (the next night's, or next month's)";
+const SYSTEM_UPDATES_WAIT: &str = "Not installed: the monthly check that comes before them did not pass, so they wait for a check that passes (the next night's, or next month's)";
 /* ---------- weekly app updates (updates.rs keeps the versions found) ---------- */
 
 /// The USB drive's lock and the backups' one, for an app update. A weekly USB copy holds
@@ -5426,7 +5478,7 @@ fn both_locks<U, R>(
         drop(wait_backups()?);
     }
     Err(Error::new(
-        "Another NekoServer job kept the USB drive or the backups busy; the update was not started (it is tried again at its next time)",
+        "Another NekoServer task kept the USB drive or the backups busy, so the update was not started. It is tried again at its next time",
     ))
 }
 /// The backups' shared lock, as the monthly run takes it: setup holding it for half an
@@ -5438,15 +5490,15 @@ pub(crate) fn job_lock(data: &Path) -> Result<fs::File> {
 pub(crate) fn job_lock_within(data: &Path, max: Duration) -> Result<fs::File> {
     common::nightly_lock_wait(&data.join("installer/recovery.lock"), max, SETUP_WAIT)
 }
-const UNFINISHED_UPDATE: &str = "An update is not finished yet, so nothing else is looked at or installed; it is finished by: sudo systemctl start nekoserver-maintenance-resume.service";
+const UNFINISHED_UPDATE: &str = "An earlier update is not finished yet, so nothing else is looked for or installed. To finish it, run:  sudo systemctl start nekoserver-maintenance-resume.service";
 /// A NekoServer upgrade at work or cut off (upgrade.py keeps this record): no app update,
 /// check or monthly run starts until it is over, so the two never overlap.
 pub(crate) static UPGRADE_JOURNAL: std::sync::LazyLock<&str> =
     std::sync::LazyLock::new(|| crate::common::journal("upgrade"));
-const UPGRADING: &str = "NekoServer is being upgraded (or an upgrade was cut off, or could not be undone), so this waits for its next time; the Updates page, NekoServer tab, shows how far it is and what to do";
+const UPGRADING: &str = "NekoServer is being upgraded, or an upgrade stopped half way or could not be undone. So this waits for its next time. The NekoServer tab of the Updates page shows how far it is and what to do";
 /// A move of the SSD or the HDD to a new drive at work or cut off (migrate.py).
 pub(crate) const MIGRATE_JOURNAL: &str = "/etc/nekoserver-backups/migrate.json";
-const MOVING: &str = "A drive is being moved to a new one (or a move was cut off: sudo python3 migrate.py resume), so this waits for its next time";
+const MOVING: &str = "A drive is being moved to a new one, or a move stopped half way, so this waits for its next time. To finish a move that stopped, run:  sudo python3 migrate.py resume";
 pub(crate) fn no_upgrade() -> Result<()> {
     if Path::new(*UPGRADE_JOURNAL).exists() {
         return Err(Error::new(UPGRADING));
@@ -5463,7 +5515,7 @@ fn images_here(model: &Value) -> Result<()> {
         if !image_id(image) || docker(&["image", "inspect", "--format", "{{.Id}}", image]).is_err()
         {
             return Err(Error::new(&format!(
-                "the image the daily check downloaded for {service} is not on this PC any more; the next check downloads it again"
+                "the new version the daily check downloaded for {service} is no longer on your server. The next check downloads it again"
             )));
         }
     }
@@ -5557,7 +5609,7 @@ fn signed_in_again(data: &Path, app: &str) -> Result<()> {
             Ok(())
         }
         Some(false) => Err(Error::new(&format!(
-            "{app} no longer signs in with its saved login after the update (it did before)"
+            "after the update, {app} no longer accepts its saved login, though it did before"
         ))),
     }
 }
@@ -5622,7 +5674,9 @@ pub fn check_compose(a: &Args) -> Result<()> {
     let cfg = common::json(&a.path("config")?, 2_000_000);
     let app = a.get("app")?;
     if !["immich", "nextcloud"].contains(&app) && !MEDIA.contains(&app) {
-        return Err(Error::new("Unknown app"));
+        return Err(Error::new(
+            "NekoServer cannot check the settings of this app",
+        ));
     }
     let model = common::json_from(&a.path("model")?, 4_000_000)?;
     let data = common::mount_path(string(&cfg, "data_mount")?)?;
@@ -5689,7 +5743,7 @@ fn look_for_updates(cfg: &Value, data: &Path, media: &Path) -> Result<Vec<String
         // to an image setup would then start untested.
         if !pinned_by_id(data, name, &models[name.as_str()]) {
             said.push(format!(
-                "{name}: not looked for (its images could not be pinned: is it running?)"
+                "{name}: no new version was looked for, because NekoServer could not note the version it runs now. Is it running?"
             ));
             continue;
         }
@@ -5806,7 +5860,7 @@ fn look_for_release(cfg: &Value, data: &Path) -> Result<Option<String>> {
             Ok(None)
         }
         Err(e) => Ok(Some(format!(
-            "NekoServer releases: could not be looked up ({e})"
+            "New NekoServer versions: they could not be looked up ({e})"
         ))),
     }
 }
@@ -5826,7 +5880,7 @@ fn no_download_room(
         Ok(found) => found,
         Err(e) => {
             return Some(format!(
-                "the free space on the SSD ({}) could not be read ({e})",
+                "the free space on the apps drive ({}) could not be read ({e})",
                 data.display()
             ))
         }
@@ -5836,7 +5890,7 @@ fn no_download_room(
     (free < wanted).then(|| {
         let gb = |b: u64| (b as f64 / 1e9).ceil() as u64;
         format!(
-            "its new version was not downloaded: the SSD has {} GB free, and about {} GB are needed (images as big as the ones it runs now, plus the reserve)",
+            "its new version was not downloaded: the apps drive has {} GB free, and about {} GB is needed (room for a version as big as the one it runs now, plus the reserve)",
             gb(free),
             gb(wanted)
         )
@@ -5902,7 +5956,7 @@ fn immich_release(folder: &Path) -> Result<String> {
                 .unwrap()
                 .is_match(v)
         })
-        .ok_or_else(|| Error::new("Invalid Immich release in the new files"))
+        .ok_or_else(|| Error::new("The new Immich files name no valid version"))
 }
 /// What the weekly update needs of a version found, kept on the SSD: the image of each
 /// service, a new Immich release's compose file (its .env, with the passwords, is made
@@ -6017,7 +6071,7 @@ fn load_candidate(
     let images = saved["images"].as_object().cloned().unwrap_or_default();
     let services = model["services"]
         .as_object_mut()
-        .ok_or_else(|| Error::new("Invalid model"))?;
+        .ok_or_else(|| Error::new("The app's settings file (compose.yaml) could not be read"))?;
     if services.len() != images.len() || services.keys().any(|k| !images.contains_key(k)) {
         return Ok(None);
     }
@@ -6224,7 +6278,7 @@ pub fn update_apps(a: &Args) -> Result<()> {
     result
 }
 /// Said when the update night could start only after the night was over.
-const NIGHT_USED_UP: &str = "Not installed: the night was over before the other jobs at work let the app updates start, so they wait for the next update night";
+const NIGHT_USED_UP: &str = "Not installed: other tasks were still running when the night ended, so the app updates could not start. They wait for the next update night";
 /// Starts the upgrade to NekoServer's release `tag` (upgrade.py, as its own service) and
 /// waits, up to a minute, until it holds the operation lock. Only then does the night let
 /// go of the backups' lock: a backup waiting for the night gives way to an upgrade at work,
@@ -6268,14 +6322,14 @@ fn update_now_target(value: &str, apps: &[String]) -> Result<Option<(String, Str
     }
     let Some((app, sig)) = value.split_once(':') else {
         return Err(Error::new(
-            "Update now names the version to install (<app>:<version>); start it from the dashboard's Updates page",
+            "Update now needs the version to install (<app>:<version>). Start it from the Updates page of the dashboard",
         ));
     };
     if !apps.iter().any(|n| n == app) {
         return Err(Error::new("That app is not set up on this server"));
     }
     if !crate::updates::valid_signature(sig) {
-        return Err(Error::new("That is not a version the check found"));
+        return Err(Error::new("That version is not one the update check found"));
     }
     Ok(Some((app.to_string(), sig.to_string())))
 }
@@ -6348,7 +6402,7 @@ fn install_due(
         let Some(found) = found else {
             if only.is_some() {
                 failed.push(format!(
-                    "{app}: the version you chose is not waiting any more (Check for updates looks again)"
+                    "{app}: the version you chose is no longer waiting. Check for updates looks again"
                 ));
             }
             continue;
@@ -6395,7 +6449,7 @@ fn install_due(
                     // ends. The other apps wait, as no update starts beside its journal.
                     crate::updates::installed(data, &app, &sig)?;
                     done.push(format!("{app} {version}"));
-                    failed.push(format!("{app} {version}: installed, but {e}; it is opened again once this run ends, and the other updates wait for the next update night"));
+                    failed.push(format!("{app} {version}: installed, but {e}. It opens again once this run ends, and the other updates wait for the next update night"));
                     break;
                 }
                 tidy_after_failure(cfg);
@@ -6403,9 +6457,9 @@ fn install_due(
                 if installed {
                     crate::updates::installed(data, &app, &sig)?;
                     done.push(format!("{app} {version}"));
-                } else if failure.to_string().starts_with("Night window ended") {
+                } else if failure.to_string().starts_with(NIGHT_ENDED) {
                     failed.push(format!(
-                        "{app}: the night ended first; it is updated on the next update night"
+                        "{app}: the night ended first, so it is updated on the next update night"
                     ));
                 } else {
                     undone_now += usize::from(rolled_back(phase));
@@ -6450,7 +6504,7 @@ fn ready_candidate(
 ) -> Result<Option<Candidate>> {
     if only.is_none() && !night(cfg) {
         failed.push(format!(
-            "{app}: the night ended first; it is updated on the next update night"
+            "{app}: the night ended first, so it is updated on the next update night"
         ));
         return Ok(None);
     }
@@ -6507,7 +6561,7 @@ fn waiting_version(
 /// so the next check looks again. Returns what was said.
 fn forget_changed(data: &Path, app: &str) -> Result<String> {
     let said = format!(
-        "{app}: setup changed it since the new version was found; the next check looks again"
+        "{app}: setup changed it after the new version was found, so the next check looks again"
     );
     println!("{said}");
     let _held = crate::updates::hold(data)?;
@@ -6545,7 +6599,7 @@ fn set_aside(data: &Path, app: &str, run: &str) -> Option<String> {
         ),
     };
     Some(format!(
-        "what {app} saved after the update began is kept in {}{more} until it is tidied away with its update's snapshot: once at least two later updates of {app} are installed, or another update of it is undone",
+        "What {app} saved after the update began is stored in {}{more}. It is deleted with its update's snapshot, once at least two later updates of {app} are installed or another update of it is undone",
         shown.display()
     ))
 }
@@ -6561,19 +6615,19 @@ fn not_installed(
     // Before the install the run changed nothing, and the app is as it was
     // (perhaps not running: the reason says so).
     let after = match rolled_back(phase) {
-        false => "nothing was changed".to_string(),
-        true => format!("undone, {app} runs its previous version"),
+        false => "Nothing was changed".to_string(),
+        true => format!("The update was undone, {app} runs its previous version again,"),
     };
     // A version you chose (for the night, or also with Update now) that fails is no
     // longer chosen (install_due drops it). One refused before anything changed (no
     // room, a drive away) stays chosen.
     let next = if chosen && rolled_back(phase) {
-        "your choice of this version is dropped, so the update nights go back to the newest settled version"
+        "your choice of this version is cancelled, so the update nights go back to the newest settled version"
     } else {
         "the update is tried again next week"
     };
-    let aside = aside.map_or(String::new(), |a| format!("; {a}"));
-    format!("{app} {version}: {failure}; {after} and {next}{aside}")
+    let aside = aside.map_or(String::new(), |a| format!(". {a}"));
+    format!("{app} {version}: {failure}. {after} and {next}{aside}")
 }
 /// The update night's outcome from the updates `done` and those `failed`.
 fn night_outcome(done: &[String], failed: &[String]) -> Result<backup::Outcome> {
@@ -6654,7 +6708,7 @@ fn finish_report(
     {
         value["rolled_back"] = json!(true);
         value["reason"] = json!(format!(
-            "{reason}; the earlier version was put back at a later try"
+            "{reason}. The earlier version was put back on a later try"
         ));
         return common::atomic_json(report, &value).map(|_| false);
     }
@@ -6689,7 +6743,7 @@ fn finish_report(
 fn retry_next_night(cfg: &Value, cfgpath: &Path, data: &Path, tried: u64) -> String {
     if tried >= RETRY_NIGHTS {
         retry_timer(Path::new("/etc/systemd/system"), None, &systemctl);
-        return format!("it failed {RETRY_NIGHTS} nights running, so it runs again next month");
+        return format!("It failed {RETRY_NIGHTS} nights in a row, so it runs again next month");
     }
     let again = again_next_night(cfg);
     let said = format!("{again} (night {} of {RETRY_NIGHTS})", tried + 1);
@@ -6927,7 +6981,7 @@ const SETUP_WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 fn again_next_night(cfg: &Value) -> String {
     let time = cfg["maintenance"]["time"].as_str().unwrap_or("02:30");
     let Some(day) = next_night(time) else {
-        return "it runs again next month".to_string();
+        return "It runs again next month".to_string();
     };
     let day = past_update_night(
         &day,
@@ -6939,10 +6993,10 @@ fn again_next_night(cfg: &Value) -> String {
     if retry_timer(Path::new("/etc/systemd/system"), Some(&when), &systemctl) {
         format!("{TRIES_AGAIN_ON}{when}")
     } else {
-        "it could not be set to try again tomorrow night, so it runs next month (or start it in a night yourself: sudo systemctl start nekoserver-maintenance.service)".to_string()
+        "NekoServer could not arrange a new try tomorrow night, so it runs next month. To run it yourself during a night:  sudo systemctl start nekoserver-maintenance.service".to_string()
     }
 }
-const TRIES_AGAIN_ON: &str = "the monthly update tries again on ";
+const TRIES_AGAIN_ON: &str = "It tries again on ";
 pub(crate) const RETRY_NIGHT_TIMER: &str = "nekoserver-maintenance-next-night.timer";
 /// Runs systemctl with the given arguments: whether it succeeded.
 fn systemctl(args: &[&str]) -> bool {
@@ -7050,7 +7104,7 @@ fn cut_off_reason(phase: Option<&str>, update: bool) -> String {
         (Some("backed_up"), true) => "just before installing the update",
         (Some("updating"), false) => "while it was starting the apps again",
         (Some("updating"), true) => "while it was installing the updates",
-        (Some(_), _) => "part-way",
+        (Some(_), _) => "half way",
         (None, false) => "before it took the snapshot",
         // Between two apps, or at a part beside them, which takes no snapshot.
         (None, true) => "between its updates",
@@ -7061,7 +7115,7 @@ fn cut_off_reason(phase: Option<&str>, update: bool) -> String {
         ""
     };
     format!(
-        "The run was cut off (a power cut, a restart or its time limit) {when}. The apps it had stopped were started again as they were before it stopped them{kept}; it is tried again at its next time"
+        "The run was cut off {when}, by a power cut, a restart or its time limit. The apps it had stopped were started again as they were before{kept}. It is tried again at its next time"
     )
 }
 /// The update was installed (the journal says so): finishing it never rolls back.
@@ -7627,7 +7681,7 @@ pub(crate) mod tests {
                 valid_model(&m, "jellyfin", data, media, &Value::Null)
                     .unwrap_err()
                     .to_string(),
-                "Unsupported Compose settings"
+                "The app's settings file (compose.yaml) uses settings NekoServer cannot back up, such as secrets or configs"
             );
         }
         // NekoServer's own apps' setting passes: written with "=" (Docker warns at every
@@ -7676,7 +7730,7 @@ pub(crate) mod tests {
             valid_model(&wider, "jellyfin", data, media, &Value::Null)
                 .unwrap_err()
                 .to_string(),
-            "Unsupported Compose isolation"
+            "The app's settings file (compose.yaml) no longer keeps the app separate from the rest of your server, as NekoServer set it up"
         );
     }
     #[test]
@@ -7844,8 +7898,8 @@ pub(crate) mod tests {
     }
     #[test]
     fn a_night_s_failures_are_kept_whole_in_its_report() {
-        let tailscale = "Tailscale (Family Nest's machines) new build of 2026-11-12: Docker could not start nekoserver-nest on it (what Docker said is in this run's log); undone, it runs its previous image again".to_string();
-        let backup = "Family Nest's backup service 0.15.0: it runs without --private-repos; undone, it runs its previous image again".to_string();
+        let tailscale = "Tailscale (Family Nest's machines) new build of 2026-11-12: Docker could not start nekoserver-nest on it (what Docker said is in this run's log). It went back to its previous version".to_string();
+        let backup = "Family Nest's backup service 0.15.0: it runs without --private-repos. It went back to its previous version".to_string();
         let both = format!("{tailscale}; {backup}");
         let report = |failed: &[String]| {
             common::sanitize(&night_outcome(&[], failed).unwrap_err().to_string())
@@ -7868,7 +7922,7 @@ pub(crate) mod tests {
         let body = &source[source.find("fn transaction(").unwrap()..];
         let body = &body[..body.find("\nfn finish(").unwrap()];
         let late = body
-            .find("\"Night window ended; backups complete, updates deferred\"")
+            .find("\"The night ended before the updates. The snapshot and its restore test are done, and the updates wait\"")
             .unwrap();
         assert!(body[..late]
             .trim_end()
@@ -7877,9 +7931,14 @@ pub(crate) mod tests {
         // its snapshot is not left to be listed as an undone update.
         let due = &source[source.find("fn install_due(").unwrap()..];
         let deferred = due
-            .find("} else if failure.to_string().starts_with(\"Night window ended\") {")
+            .find("} else if failure.to_string().starts_with(NIGHT_ENDED) {")
             .unwrap();
-        assert!(deferred < due.find("undone, {app} runs its previous version").unwrap());
+        assert!(
+            deferred
+                < due
+                    .find("The update was undone, {app} runs its previous version")
+                    .unwrap()
+        );
         // Nor is that of any other update that installed nothing.
         let gone = due
             .find("drop_unused_snapshot(&journal, installed, phase);")
@@ -7894,7 +7953,7 @@ pub(crate) mod tests {
         // One that stopped before its install (no journal yet, or while the app was being
         // stopped) changed nothing, and says so.
         assert!(due.contains("let after = match rolled_back(phase) {"));
-        assert!(due.contains("false => \"nothing was changed\".to_string(),"));
+        assert!(due.contains("false => \"Nothing was changed\".to_string(),"));
         // Nor does such a failure after an earlier app's update was undone read as undone:
         // only an update undone counts as one.
         assert!(due.contains("undone_now += usize::from(rolled_back(phase));"));
@@ -8246,7 +8305,7 @@ pub(crate) mod tests {
         let test = body.find("rehearsal(&snapshot").unwrap();
         assert!(body[..test]
             .trim_end()
-            .ends_with("common::stage(\"testing the snapshot restores\");"));
+            .ends_with("common::stage(\"testing that the snapshot can be restored\");"));
         assert!(body[body
             .find("if audit {\n        common::stage(\"testing")
             .unwrap()..]
@@ -8386,7 +8445,7 @@ pub(crate) mod tests {
         let cfg = json!({"data_mount": root.join("ssd"), "media_mount": root.join("hdd"),
             "maintenance": {"keep_snapshots": 3}});
         let paths = (vec!["compose/nextcloud".to_string()], vec![]);
-        common::stage("waiting for a weekly USB copy at work to finish");
+        common::stage("waiting for a weekly USB copy to finish");
         let folder = root.join("hdd/backups/monthly");
         let failed = room(&cfg, &folder, &["nextcloud".to_string()], &paths, true);
         let stage = common::current_stage();
@@ -9603,7 +9662,7 @@ pub(crate) mod tests {
             note.contains("150-1, 250-1 in /mnt/media/backups/monthly"),
             "{note}"
         );
-        assert!(note.contains("delete the ones you don't need"), "{note}");
+        assert!(note.contains("delete the ones you do not need"), "{note}");
     }
     #[test]
     fn unfinished_runs_make_room_on_a_full_hdd_but_complete_ones_stay() {
@@ -9917,9 +9976,9 @@ pub(crate) mod tests {
     /// app Update now installs is left to Update now.
     #[test]
     fn update_now_leaves_the_nights_other_failures_standing() {
-        let sonarr = "sonarr 4.1: it did not start; undone, sonarr runs its previous version and the update is tried again next week";
-        let part = "Ollama (Ask Neko) 1.1: its model did not answer; then its previous image failed its check too (Docker refused); the next update check puts it back again";
-        let jellyfin = "jellyfin: the night ended first; it is updated on the next update night";
+        let sonarr = "sonarr 4.1: it did not start. The update was undone, sonarr runs its previous version again, and the update is tried again next week";
+        let part = "Ollama (Ask Neko) 1.1: its model did not answer. Then its previous version failed its check too (Docker refused). The next update check puts it back again";
+        let jellyfin = "jellyfin: the night ended first, so it is updated on the next update night";
         let failed = json!({"status": "fail", "reason": "…", "failures": [sonarr, part, jellyfin]});
         assert_eq!(standing_failures(&failed, "jellyfin").lines, [sonarr, part]);
         let partial = json!({"status": "partial", "missing": [sonarr, jellyfin]});
@@ -9951,7 +10010,7 @@ pub(crate) mod tests {
         .expect_err("nothing waits for jellyfin")
         .to_string();
         assert!(
-            said.contains("not waiting any more") && said.contains("sonarr 4.1"),
+            said.contains("no longer waiting") && said.contains("sonarr 4.1"),
             "{said}"
         );
         assert_eq!(told.failed.borrow().len(), 3);
@@ -10184,9 +10243,9 @@ pub(crate) mod tests {
         assert!(cut_off_reason(Some("backed_up"), false).contains("testing the snapshot"));
         assert!(cut_off_reason(None, false).contains("before it took the snapshot"));
         assert!(!cut_off_reason(None, true).contains("snapshot"));
-        assert!(cut_off_reason(Some("odd"), true).contains("time limit) part-way"));
+        assert!(cut_off_reason(Some("odd"), true).contains("half way, by a power cut"));
         assert!(
-            cut_off_reason(Some("updating"), true).contains("it is tried again at its next time")
+            cut_off_reason(Some("updating"), true).contains("It is tried again at its next time")
         );
         // Never that every app runs its old version: those updated earlier that night keep
         // the new one.
@@ -10219,7 +10278,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             retries_made(
-                &json!({"status": "fail", "retries": 2, "retry_at": "the monthly update tries again on 2026-11-03 02:30:00"})
+                &json!({"status": "fail", "retries": 2, "retry_at": "It tries again on 2026-11-03 02:30:00"})
             ),
             2
         );
@@ -10527,10 +10586,10 @@ pub(crate) mod tests {
         let (result, steps) = rehearse("check nextcloud-new.json");
         let message = result.unwrap_err().to_string();
         assert!(
-            message.contains("passed and stands, but nextcloud could"),
+            message.contains("passed and its changes stay, but nextcloud could"),
             "{message}"
         );
-        assert!(message.contains("without rolling back"), "{message}");
+        assert!(message.contains("without undoing anything"), "{message}");
         let commit = steps.iter().position(|s| s == "commit journal").unwrap();
         let opened = steps
             .iter()
@@ -10595,7 +10654,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             space_checks(false, (data, 3), (media, 5)),
-            [(data, 3, "SSD"), (media, 5, "HDD")]
+            [(data, 3, "apps drive"), (media, 5, "media drive")]
         );
         assert_eq!(
             space_checks(true, (data, u64::MAX), (media, 5))[0].1,
@@ -10710,7 +10769,7 @@ pub(crate) mod tests {
                     .to_string();
                 assert_eq!(
                     said,
-                    "Uncovered container bind mount",
+                    "The app uses a folder of your server that its snapshot does not cover",
                     "{name} {}",
                     source.display()
                 );
@@ -10759,7 +10818,7 @@ pub(crate) mod tests {
         ] {
             assert_eq!(
                 refused(&with(key, value), "jellyfin"),
-                "Unsupported Compose isolation",
+                "The app's settings file (compose.yaml) no longer keeps the app separate from the rest of your server, as NekoServer set it up",
                 "{key}"
             );
         }
@@ -10772,13 +10831,13 @@ pub(crate) mod tests {
         )
         .is_ok());
         // Another app's name, an unknown one, or a second service: refused.
-        assert_eq!(refused(&plain, "sonarr"), "Unsupported Compose isolation");
-        assert_eq!(refused(&plain, "plex"), "Unsupported Compose isolation");
+        assert_eq!(refused(&plain, "sonarr"), "The app's settings file (compose.yaml) no longer keeps the app separate from the rest of your server, as NekoServer set it up");
+        assert_eq!(refused(&plain, "plex"), "The app's settings file (compose.yaml) no longer keeps the app separate from the rest of your server, as NekoServer set it up");
         let mut two = plain.clone();
         two["services"]["helper"] = json!({"image": "sha256:9"});
         assert_eq!(
             refused(&two, "jellyfin"),
-            "Unexpected services; automated maintenance refused"
+            "The app's settings file (compose.yaml) has other services than NekoServer set up, so NekoServer does not snapshot or update it by itself"
         );
         // Bind mounts: the app's own folder and the library; the clock read-only; nothing else.
         let bind = |source: &Path, read_only: bool| json!([{"type": "bind", "source": source, "target": "/x", "read_only": read_only}]);
@@ -10835,7 +10894,7 @@ pub(crate) mod tests {
         ] {
             assert_eq!(
                 refused(&one(name, &folder), name),
-                "Uncovered container bind mount",
+                "The app uses a folder of your server that its snapshot does not cover",
                 "{name}"
             );
         }
@@ -10863,7 +10922,7 @@ pub(crate) mod tests {
             );
             assert_eq!(
                 refused(&theirs(name, &folder, "rshared"), name),
-                "Uncovered container bind mount",
+                "The app uses a folder of your server that its snapshot does not cover",
                 "{name}"
             );
         }
@@ -10875,7 +10934,7 @@ pub(crate) mod tests {
         ] {
             assert_eq!(
                 refused(&theirs(name, &folder, "rslave"), name),
-                "Uncovered container bind mount",
+                "The app uses a folder of your server that its snapshot does not cover",
                 "{name}"
             );
         }
@@ -10891,7 +10950,10 @@ pub(crate) mod tests {
         valid_model(&photos, "immich", &data, &media, &Value::Null).unwrap();
         let immich_model = photos.clone();
         photos["services"]["immich-server"]["volumes"] = bind(&media.join("cloud/files"), false);
-        assert_eq!(refused(&photos, "immich"), "Uncovered container bind mount");
+        assert_eq!(
+            refused(&photos, "immich"),
+            "The app uses a folder of your server that its snapshot does not cover"
+        );
         // What Immich's snapshot needs is checked by the update too.
         let mut moved = photos.clone();
         moved["services"]["immich-server"]["volumes"] =
@@ -10916,7 +10978,7 @@ pub(crate) mod tests {
             bind(&data.join("photos/immich-library"), false);
         assert_eq!(
             refused(&cloud, "nextcloud"),
-            "Uncovered container bind mount"
+            "The app uses a folder of your server that its snapshot does not cover"
         );
         let clock = Path::new("/etc/localtime");
         assert!(valid_model(
@@ -10938,29 +11000,29 @@ pub(crate) mod tests {
         let other = data.join("appdata/sonarr");
         assert_eq!(
             refused(&with("volumes", bind(&other, false)), "jellyfin"),
-            "Uncovered container bind mount"
+            "The app uses a folder of your server that its snapshot does not cover"
         );
         let named = json!([{"type": "volume", "source": "cache", "target": "/x"}]);
         assert_eq!(
             refused(&with("volumes", named), "jellyfin"),
-            "Uncovered persistent volume"
+            "The app keeps data in a Docker volume that its snapshot does not cover"
         );
         // Ports: the app on loopback only; supporting services publish nothing.
         let open = json!([{"host_ip": "0.0.0.0", "published": "8096", "target": 8096}]);
         assert_eq!(
             refused(&with("ports", open), "jellyfin"),
-            "Loopback application ports required"
+            "The app's port is missing, or it is open to your whole network. NekoServer opens it only on your server itself"
         );
         assert_eq!(
             refused(&with("ports", json!([])), "jellyfin"),
-            "Loopback application ports required"
+            "The app's port is missing, or it is open to your whole network. NekoServer opens it only on your server itself"
         );
         let mut immich = immich_model;
         valid_model(&immich, "immich", &data, &media, &Value::Null).unwrap();
         immich["services"]["redis"]["ports"] = port.clone();
         assert_eq!(
             refused(&immich, "immich"),
-            "Unexpected supporting service publication"
+            "A helper of the app is open to the network, which NekoServer did not set up"
         );
         immich["services"]["redis"]["ports"] = json!([]);
         immich["services"]["redis"]["volumes"] =
@@ -11082,7 +11144,7 @@ pub(crate) mod tests {
         let check = &check[..check.find("\n}\n").unwrap()];
         assert!(check.contains("download_updates(") && !check.contains("stop(&"));
         // The night ended before anything stopped: done in part, not a failure.
-        assert!(NIGHT_BEFORE_STOP.starts_with("Night window ended"));
+        assert!(NIGHT_BEFORE_STOP.starts_with(NIGHT_ENDED));
     }
 
     #[test]
@@ -11199,7 +11261,7 @@ pub(crate) mod tests {
         fs::create_dir_all(data.join(format!("compose/jellyfin.neko-failed-{run}"))).unwrap();
         let aside = set_aside(&data, "jellyfin", run).unwrap();
         let folder = data.join(format!("appdata/jellyfin.neko-failed-{run}"));
-        assert_eq!(aside, format!("what jellyfin saved after the update began is kept in {} (and 1 other folder beside it) until it is tidied away with its update's snapshot: once at least two later updates of jellyfin are installed, or another update of it is undone", folder.display()));
+        assert_eq!(aside, format!("What jellyfin saved after the update began is stored in {} (and 1 other folder beside it). It is deleted with its update's snapshot, once at least two later updates of jellyfin are installed or another update of it is undone", folder.display()));
         let said = not_installed(
             "jellyfin",
             "10.11",
@@ -11207,7 +11269,7 @@ pub(crate) mod tests {
             (Some("updating"), false),
             Some(&aside),
         );
-        assert!(said.contains("undone, jellyfin runs its previous version and the update is tried again next week; what jellyfin saved"), "{said}");
+        assert!(said.contains("The update was undone, jellyfin runs its previous version again, and the update is tried again next week. What jellyfin saved"), "{said}");
         // The night says it of every update undone.
         let source = include_str!("maintenance.rs");
         let due = &source[source.find("fn install_due(").unwrap()..];
@@ -11245,8 +11307,8 @@ pub(crate) mod tests {
             not_installed("jellyfin", "10.11", &failure, (phase, chosen), None)
         };
         assert!(said(None, true)
-            .ends_with("nothing was changed and the update is tried again next week"));
-        assert!(said(Some("updating"), true).contains("your choice of this version is dropped"));
+            .ends_with("Nothing was changed and the update is tried again next week"));
+        assert!(said(Some("updating"), true).contains("your choice of this version is cancelled"));
         assert!(said(Some("updating"), false).ends_with("tried again next week"));
         // The choice is dropped before the way back is tried, so a way back that fails
         // (left_broken) or an Update now of the chosen version drops it too.
@@ -11448,10 +11510,10 @@ pub(crate) mod tests {
     fn a_step_that_took_too_long_is_said_plainly() {
         let slow = common::command(&["sleep", "5"], 1).unwrap_err();
         let said = too_slow_said(slow, "writing the snapshot").to_string();
-        assert_eq!(said, "The monthly check stopped while writing the snapshot: sleep took longer than 1 second, NekoServer's time limit for it, so it was stopped. The apps were started again, unchanged, and nothing needs doing unless this happens again");
+        assert_eq!(said, "The monthly check stopped while writing the snapshot: sleep took longer than 1 second, NekoServer's time limit for it, so it was stopped. The apps were started again, unchanged. You need to do nothing unless this happens again");
         let other = Error::new("qbittorrent's restore test failed");
         assert_eq!(
-            too_slow_said(other, "testing the snapshot restores").to_string(),
+            too_slow_said(other, "testing that the snapshot can be restored").to_string(),
             "qbittorrent's restore test failed"
         );
         // Said only when every app came back well.
@@ -11508,7 +11570,7 @@ pub(crate) mod tests {
         assert!(night_ran_out(&data));
         clear_night_ran_out(&data);
         assert!(!night_ran_out(&data));
-        assert!(!NIGHT_TOO_SHORT.starts_with("Night window ended")); // a failure, not "done in part"
+        assert!(!NIGHT_TOO_SHORT.starts_with(NIGHT_ENDED)); // a failure, not "done in part"
         let source = include_str!("maintenance.rs");
         let first = &source[source.find("fn checks_first(").unwrap()..];
         assert!(
@@ -11534,7 +11596,7 @@ pub(crate) mod tests {
             "curl: (6) Could not resolve host: api.github.com",
         ] {
             let said = not_looked_for("jellyfin", blocked);
-            assert!(said.starts_with("jellyfin: the site its new versions come from could not be reached"), "{said}");
+            assert!(said.starts_with("jellyfin: your server could not reach the site its new versions come from"), "{said}");
             assert!(said.contains("parental controls"), "{said}");
             assert!(said.contains(blocked), "{said}");
         }
@@ -11812,10 +11874,11 @@ pub(crate) mod tests {
         // A night that ran out before the stop is said as it is (no snapshot either).
         assert!(NIGHT_BEFORE_STOP.contains("no monthly snapshot was taken"));
         // The next try may be tomorrow night: neither text says it is next month.
-        assert!(NIGHT_BEFORE_STOP.contains("The next try takes the snapshot and updates first"));
+        assert!(NIGHT_BEFORE_STOP
+            .contains("The next try takes the snapshot and installs the updates first"));
         let first = &source[source.find("fn checks_first(").unwrap()..];
         assert!(first[..first.find("\n}\n").unwrap()]
-            .contains("(the last try ran out of night during it)"));
+            .contains("because the last try ran out of night during it"));
         assert!(run.contains("if said == NIGHT_BEFORE_STOP"));
     }
     #[test]
@@ -11970,7 +12033,7 @@ mod split_helpers {
         let said = not_ready("jellyfin", 125, &Error::new("refused"), true).to_string();
         assert_eq!(
             said,
-            "jellyfin was not ready after 2 minutes (refused). If it was still updating its database, raise \"health_wait_seconds\" under \"maintenance\" (up to 1800) and run  sudo bash install.sh  again; the next monthly update then waits longer"
+            "jellyfin was not ready after 2 minutes (refused). If it was still updating its database, give it longer. Raise \"health_wait_seconds\" under \"maintenance\" (up to 1800), then run setup again:  sudo bash install.sh  The next monthly update then waits longer"
         );
         assert!(not_ready("navidrome", 60, &Error::new("x"), true)
             .to_string()
@@ -11978,7 +12041,7 @@ mod split_helpers {
         // A container that stopped or kept restarting gets no advice to wait longer.
         assert_eq!(
             not_ready("qbittorrent", 300, &Error::new("refused"), false).to_string(),
-            "qbittorrent was not ready after 5 minutes (refused): its container stopped or kept restarting, so this version does not start on this server"
+            "qbittorrent was not ready after 5 minutes (refused). Its container stopped or kept restarting, so this version does not start on your server"
         );
     }
 }
