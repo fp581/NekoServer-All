@@ -3616,13 +3616,18 @@ fn prune_monthly(
     apps: &[String],
 ) -> Result<Value> {
     let journal = load(Path::new(*JOURNAL)).ok();
-    let protected = |run: &str| Some(run) == current || journal_names(journal.as_ref(), run);
     let hdd = media.join("backups/monthly");
     let complete: Vec<String> = monthly_runs(media)?
         .into_iter()
         .filter(|r| hdd.join(r).join("restore-tests.json").is_file())
         .filter(|r| hdd.join(r).join("manifest.json").is_file())
         .collect();
+    let held = monthly_held(data, &hdd, &complete);
+    let protected = |run: &str| {
+        Some(run) == current
+            || journal_names(journal.as_ref(), run)
+            || held.iter().any(|h| h == run)
+    };
     let mut removed = vec![];
     let complete = one_per_month((data, &hdd), complete, &protected, &mut removed)?;
     let (kept, held_back) = prune_hdd(
@@ -3641,6 +3646,44 @@ fn prune_monthly(
     Ok(
         json!({"keep":keep,"kept":kept,"removed":removed,"incomplete_not_removed":unmanaged,"held_back":held_back}),
     )
+}
+/// The complete monthly snapshots made before the apps drive was replaced (origin.rs),
+/// reported for the dashboard: never removed by the retention, nor counted in the number
+/// kept, until the owner says they may go. After a new apps drive, the new server's
+/// monthly snapshots of fresh, empty apps would otherwise push out the last ones of the
+/// family's apps (one of the same month at once).
+fn monthly_held(data: &Path, hdd: &Path, complete: &[String]) -> Vec<String> {
+    let Some(now) = apps_origin(data) else {
+        return vec![];
+    };
+    let held = crate::origin::Held::new("monthly", now, data);
+    let found = complete
+        .iter()
+        .map(|run| {
+            let micros: u64 = run
+                .split('-')
+                .next()
+                .and_then(|m| m.parse().ok())
+                .unwrap_or(0);
+            let manifest = common::json(&hdd.join(run).join("manifest.json"), 2_000_000);
+            (run.clone(), manifest, micros as f64 / 1e6)
+        })
+        .collect();
+    let free = held.sort_out(hdd, found);
+    complete
+        .iter()
+        .filter(|run| !free.contains(run))
+        .cloned()
+        .collect()
+}
+/// The apps drive's origin (origin.rs), written now when it has none yet: only on a drive
+/// setup prepared (its installer folder is there), so nothing is held or recorded where
+/// it is not (a drive not set up, a test's folders).
+fn apps_origin(data: &Path) -> Option<crate::origin::Origin> {
+    data.join("installer")
+        .is_dir()
+        .then(|| crate::origin::apps(data).ok())
+        .flatten()
 }
 /// The month a run (`<microseconds>-<pid>`) was made in, by this server's clock.
 fn run_month(run: &str) -> Option<(i32, u32)> {
@@ -4975,7 +5018,10 @@ fn write_snapshot(
     } else {
         "update"
     };
-    let mut manifest = json!({"format":"neko-maintenance-v1","kind":kind,"apps":names,"version":VERSION,"created_at":common::now(),"storage":cfg["storage"],"paths":{"data":paths.0,"media":paths.1},"sha256":{"data":common::digest(&snapshot.join("data.tar"))?,"media":common::digest(&snapshot.join("media.tar"))?,"images":common::digest(&image_archive)?},"password_files":password_files});
+    // Which apps drive the snapshot was made from (origin.rs): one from before the drive
+    // was replaced is kept by the monthly retention (monthly_held).
+    let origin = apps_origin(data).map_or(Value::Null, |now| json!(now.id));
+    let mut manifest = json!({"format":"neko-maintenance-v1","kind":kind,"apps":names,"version":VERSION,"created_at":common::now(),"origin":origin,"storage":cfg["storage"],"paths":{"data":paths.0,"media":paths.1},"sha256":{"data":common::digest(&snapshot.join("data.tar"))?,"media":common::digest(&snapshot.join("media.tar"))?,"images":common::digest(&image_archive)?},"password_files":password_files});
     if password_files == "encrypted" {
         // The archive and the key copy and certificate that open it: a damaged key would
         // otherwise only show up at a restore, as a "wrong password".
@@ -9265,6 +9311,56 @@ pub(crate) mod tests {
             .filter(|r| r["same_month"] == true)
             .count();
         assert_eq!(same_month, 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+    /// After a new apps drive, the new server's monthly snapshots (of fresh, empty apps)
+    /// never push out those made on the old drive: not one of the same month, not by
+    /// their number. They are reported for the dashboard, and once the owner says they
+    /// may go, the usual retention takes them.
+    #[test]
+    fn monthly_snapshots_from_before_a_new_drive_are_kept() {
+        let root = scratch("held-months");
+        let (ssd, hdd) = (root.join("ssd"), root.join("hdd"));
+        let day = |d: i64| format!("{}-1", (1_764_547_200 + d * 86_400) * 1_000_000); // 1 Dec 2025
+        let stamp = |run: &str, origin: Value| {
+            let path = hdd.join("backups/monthly").join(run).join("manifest.json");
+            let mut manifest = common::json(&path, 2_000_000);
+            manifest["origin"] = origin;
+            common::atomic_json(&path, &manifest).unwrap();
+        };
+        // The old drive's: two of rc.12 (no origin), one of rc.13.
+        let old = [day(-61), day(-30), day(0)];
+        for run in &old {
+            snapshot(&root, "hdd", run, true);
+        }
+        stamp(&old[2], json!("a".repeat(32)));
+        // The new drive came into being on 10 December; its first check that month.
+        fs::create_dir_all(ssd.join("installer")).unwrap();
+        let record = json!({"format": "neko-origin-v1", "id": "b".repeat(32),
+            "since": 1_764_547_200 + 9 * 86_400});
+        common::atomic_json(&ssd.join(crate::origin::APPS_RECORD), &record).unwrap();
+        let new = [day(19), day(40), day(71), day(99), day(130)];
+        for run in &new {
+            snapshot(&root, "hdd", run, true);
+            stamp(run, json!("b".repeat(32)));
+            prune_monthly(&ssd, &hdd, 3, None, &[]).unwrap();
+        }
+        let mut kept = old.to_vec();
+        kept.extend(new[2..].iter().cloned());
+        assert_eq!(runs(&root, "hdd"), kept);
+        let said = crate::origin::taken().unwrap();
+        let row = &said["monthly"][hdd.join("backups/monthly").to_string_lossy().as_ref()];
+        assert_eq!(row["count"], 3, "{said}");
+        assert_eq!(
+            row["origins"],
+            json!(["a".repeat(32), crate::origin::EARLIER])
+        );
+        // Let go: the usual retention, the newest three.
+        let origins = ["a".repeat(32), crate::origin::EARLIER.to_string()];
+        crate::origin::release(&ssd, "monthly", &origins).unwrap();
+        prune_monthly(&ssd, &hdd, 3, None, &[]).unwrap();
+        assert_eq!(runs(&root, "hdd"), new[2..]);
+        let _ = crate::origin::taken();
         fs::remove_dir_all(root).unwrap();
     }
     #[test]

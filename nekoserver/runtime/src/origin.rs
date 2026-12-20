@@ -7,7 +7,7 @@
 //!
 //! Every backup records where it came from ("origin") in its manifest or note:
 //! - The apps' backups (app settings, Nextcloud, the database copies, the password
-//!   lists): a random id NekoServer writes once on the apps drive, `installer/origin.json`.
+//!   lists, the monthly snapshots): a random id NekoServer writes once on the apps drive, `installer/origin.json`.
 //!   It travels with the apps' data: a move to a new drive (migrate.py copies every file),
 //!   a cloned SSD or the SSD put into another PC keep it, so their backups stay one line;
 //!   a new drive, or a filesystem made again on the old one, starts without it and gets a
