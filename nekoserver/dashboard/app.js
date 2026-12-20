@@ -11112,9 +11112,9 @@ function moveBack(k, copy) {
       { kind: k.kind, copy: copy.copy, ...ticked },
       'Moving your ' + text(k.words).toLowerCase() + ' back…'
     );
-  // What the old copy holds that may be nowhere else (storage_jobs.py newer_words), and
-  // that Move back then deletes nothing in it (merge_words): said before it is pressed.
-  const said = [moveBackWords(k, copy), text(copy.newer_words), text(copy.merge_words)].filter(Boolean);
+  // What the old copy holds that may be nowhere else (storage_jobs.py newer_words): said
+  // before it is pressed.
+  const said = [moveBackWords(k, copy), text(copy.newer_words)].filter(Boolean);
   // Back onto the drive of its own backup: the same warning and tick as a move there.
   if (besideTick(copy)) {
     besideTickDialog('DRIVES', question, [...said, text(copy.beside_words)], moveBackLabel(k, copy), () =>
@@ -11127,6 +11127,29 @@ function moveBack(k, copy) {
 /* "Move photos back to Extra drive d3": the button says what moves, and where to. */
 function moveBackLabel(k, copy) {
   return 'Move ' + text(k.words, 'them').toLowerCase() + ' back to ' + text(copy.place_words, 'the old drive');
+}
+/* An old copy Move back may not go into (it may hold files that are in no other place,
+ * storage_jobs.py unproven): the ordinary move to its drive instead, which copies into a new
+ * folder of its own there. `t`: that drive among the kind's targets. */
+function moveInstead(k, t) {
+  if (besideTick(t)) {
+    besideDialog(k, t);
+    return;
+  }
+  const kind = text(k.words, 'data').toLowerCase();
+  confirmDialog(
+    'MOVE ' + text(k.words, 'data').toUpperCase(),
+    'Move your ' + kind + ' to the ' + text(t.words, t.to) + '?',
+    [
+      moveWords(kind, storageJob().result),
+      'They are copied into a new folder there, which changes nothing in the old copy on that drive.'
+    ],
+    insteadLabel(k, t),
+    () => void drivesChange('data-move', { kind: k.kind, to: t.to }, 'Moving your ' + kind + '…')
+  );
+}
+function insteadLabel(k, t) {
+  return 'Move ' + text(k.words, 'them').toLowerCase() + ' to ' + text(t.words, t.to);
 }
 function deleteOld(k, copy) {
   typedDialog(
@@ -11193,9 +11216,8 @@ function oldCopyRow(k, busy, signed) {
       'This is where your ' +
         kindWords +
         (kindWords === 'music' ? ' was' : ' were') +
-        ' before the last move. NekoServer keeps it until you delete it, so you can move ' +
-        (kindWords === 'music' ? 'it' : 'them') +
-        ' back.'
+        ' before the last move. NekoServer keeps it until you delete it' +
+        (backWhyNot ? '.' : ', so you can move ' + (kindWords === 'music' ? 'it' : 'them') + ' back.')
     )
   );
   // Files in it that may be in no other place (storage_jobs.py newer_words), said before
@@ -11210,16 +11232,64 @@ function oldCopyRow(k, busy, signed) {
       back.disabled = busy;
       actions.append(back);
     }
+    // Move back may not go into this old copy: the ordinary move to its drive is the way.
+    const t = copy.instead ? list(k.targets).find(t => object(t).to === copy.instead) : null;
+    if (t) {
+      const instead = button(insteadLabel(k, t), () => moveInstead(k, t), 'button small');
+      instead.disabled = busy || t.ok !== true;
+      actions.append(instead);
+    }
     const gone = button('Delete the old copy', () => deleteOld(k, copy), 'button small danger');
     gone.disabled = busy || !!whyNot;
     actions.append(gone);
     row.append(actions);
     // Each reason once: a drive that is away is the reason for both.
-    for (const why of new Set([backWhyNot, whyNot].filter(Boolean))) {
+    for (const why of new Set([backWhyNot, whyNot, t && t.ok !== true ? text(t.why_not) : null].filter(Boolean))) {
       row.append(hint(why));
     }
   }
   return row;
+}
+/* What a job kept aside (storage_jobs.py kept_rows): older versions a copy replaced, or a copy
+ * an undo could not delete. Said with where it is; deleted only after its words, a tick that it
+ * was looked at, and the PIN, and only while it is what the page showed (its id). */
+function keptCard(row, busy) {
+  const card = el('article', 'card drive-kept');
+  card.append(
+    cardHeading('Kept on the ' + text(row.place_words, 'drive'), badge('warning', 'Kept')),
+    el('p', '', text(row.words)),
+    el('p', '', bytes(row.bytes))
+  );
+  if (words(row.names).length) {
+    card.append(el('p', '', 'What it is: ' + words(row.names).join(', ')));
+  }
+  card.append(hint(text(row.where_words)));
+  const gone = button('Delete what was kept', () => deleteKept(row), 'button small danger');
+  gone.disabled = busy || !!text(row.delete_why_not);
+  const actions = el('div', 'update-actions');
+  actions.append(gone);
+  card.append(actions);
+  if (text(row.delete_why_not)) {
+    card.append(hint(text(row.delete_why_not)));
+  }
+  return card;
+}
+function deleteKept(row) {
+  typedDialog(
+    'DELETE WHAT WAS KEPT',
+    'Delete what NekoServer kept on the ' + text(row.place_words, 'drive') + '?',
+    [
+      el('p', '', text(row.words)),
+      el('p', '', text(row.where_words)),
+      el('p', '', bytes(row.bytes) + ' is deleted, and it cannot be undone.')
+    ],
+    text(row.delete_words),
+    'Delete what was kept',
+    (confirm, pin) =>
+      drivesSent('data-delete-old', { kind: row.kind, copy: row.id, confirm, pin }, 'Deleting what was kept…'),
+    'button danger',
+    'I have looked at it and kept what I need.'
+  );
 }
 /* Where a kind is, as its card says it: [state, label, words or null]. A kind backed up on
  * the drive it is on says so, in the backups page's words (storage_jobs.py beside_now); the
@@ -11585,6 +11655,10 @@ function renderDrives() {
       'Nothing reported yet.'
     )
   );
+  const kept = list(look?.kept).filter(row => typeof object(row).id === 'string');
+  if (kept.length) {
+    nodes.push(drivesGrid(kept, row => keptCard(row, busy), 'Kept aside by NekoServer', ''));
+  }
   if (signed) {
     const again = button('Look again', () => void drivesLookNow(), 'button small secondary');
     again.disabled = busy || !!DRIVES.looking;

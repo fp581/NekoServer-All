@@ -1340,7 +1340,13 @@ SPECIAL.nestSlotSaves = async () => {
    `reply`: what the server answers a change. Returns what was sent (not the page's own
    looks), the page's and the window's words, each button with whether it is off, the
    window's title and the last message. */
-SPECIAL.drivesFlow = async ({ status, answer, steps = [], reply = { ok: true, message: 'Started.' } }) => {
+SPECIAL.drivesFlow = async ({
+  status,
+  answer,
+  steps = [],
+  reply = { ok: true, message: 'Started.' },
+  held = false
+}) => {
   const byId = keptPage();
   app.state.route = 'drives';
   app.state.status = status;
@@ -1355,17 +1361,31 @@ SPECIAL.drivesFlow = async ({ status, answer, steps = [], reply = { ok: true, me
     lookedFor: '',
     refused: null
   });
+  // `held`: a change's answer waits for a ['release'] step, so a second press meanwhile is seen.
+  let releases = [];
   const sent = server(path =>
-    path === '/api/control/storage-state' ? looked : path === '/api/control/storage-look' ? { ok: true } : reply
+    path === '/api/control/storage-state'
+      ? looked
+      : path === '/api/control/storage-look'
+        ? { ok: true }
+        : held
+          ? new Promise(resolve => releases.push(() => resolve(reply)))
+          : reply
   );
   app.renderDrives();
   const dialog = byId('dialog');
   const where = () => (dialog.open ? byId('dialog-content') : byId('drives-page'));
+  const waiting = [];
   for (const [what, value, more] of steps) {
     if (what === 'press') {
       const pressed = buttonNamed(where(), value);
       if (!pressed) throw new Error('No button ' + value + ' in:\n' + shown(where()));
-      await press(pressed);
+      if (held) waiting.push(press(pressed));
+      else await press(pressed);
+    } else if (what === 'release') {
+      const now = releases;
+      releases = [];
+      now.forEach(go => go());
     } else if (what === 'tick') {
       const label = find(where(), n => n.tag === 'label' && text(n.textContent).startsWith(value));
       const tick = label.children[0];
@@ -1378,7 +1398,9 @@ SPECIAL.drivesFlow = async ({ status, answer, steps = [], reply = { ok: true, me
     } else if (what === 'submit') {
       const form = find(where(), n => n.tag === 'form');
       const go = find(form, n => n.tag === 'button' && n.type === 'submit');
-      if (go?.disabled !== true) await form.clicked({ preventDefault() {} }); // Enter on a form whose button is off sends nothing
+      // Enter on a form whose button is off sends nothing.
+      if (go?.disabled !== true) waiting.push(form.clicked({ preventDefault() {} }));
+      if (!held) await Promise.all(waiting.splice(0));
     } else if (what === 'answer') {
       looked = value;
     } else if (what === 'redraw') {
@@ -1386,6 +1408,9 @@ SPECIAL.drivesFlow = async ({ status, answer, steps = [], reply = { ok: true, me
     }
     await settle();
   }
+  releases.forEach(go => go());
+  await Promise.all(waiting);
+  await settle();
   const buttons = node => {
     const found = [];
     const walk = n => {

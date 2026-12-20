@@ -395,6 +395,8 @@ class DrivesPageTests(unittest.TestCase):
 
 OLD = '0123456789abcdef'
 MOVE_BACK = 'Move photos back to Extra drive d3'
+INSTEAD = 'Move photos to Extra drive d3'
+KEPT_DELETE = 'Delete what was kept'
 NOW = 1_800_000_000
 
 
@@ -431,11 +433,33 @@ def an_old_copy(**more):
     }
 
 
-def drives(status=None, look=None, steps=(), reply=None):
-    """The Drives page drawn from these, then `steps` (dashboard_harness.mjs drivesFlow)."""
+def kept_row(**more):
+    """An older version a finish after a power cut kept aside, as the look gives it (kept_rows)."""
+    import storage_jobs
+
+    path = '/mnt/nekoserver-drives/d3/nekoserver-kept-photos-' + OLD + '-1'
+    return {
+        'id': 'feedfacefeedface',
+        'kind': 'photos',
+        'place': 'd3',
+        'place_words': 'Extra drive d3',
+        'path': path,
+        'names': None,
+        'bytes': 3e6,
+        'words': storage_jobs.KEPT_WORDS_OF['finish'],
+        'where_words': f'It is not in a shared folder; on the server it is {path}.',
+        'delete_words': 'delete kept photos',
+        'delete_why_not': None,
+        **more,
+    }
+
+
+def drives(status=None, look=None, steps=(), reply=None, held=False):
+    """The Drives page drawn from these, then `steps` (dashboard_harness.mjs drivesFlow; `held`: a
+    change's answer waits for a ('release',) step)."""
     base = {'generated_at': NOW, 'disks': [], 'data_kinds': [], 'arrays': []}
     answer = {'ok': True, 'looked_at': NOW, 'look': {'disks': [], 'away': [], **(look or {})}, 'storage_job': {}}
-    flow = {'status': {**base, **(status or {})}, 'answer': answer, 'steps': [list(s) for s in steps]}
+    flow = {'status': {**base, **(status or {})}, 'answer': answer, 'steps': [list(s) for s in steps], 'held': held}
     if reply:
         flow['reply'] = reply
     [said] = page(('drivesFlow', flow))
@@ -549,14 +573,64 @@ class DrivesNewWordsTests(unittest.TestCase):
                 gone = drives({'data_kinds': [kind_row(copy)]}, steps=[('press', 'Delete the old copy')])
                 self.assertIn(newer, gone['window'])
 
-    def test_the_move_back_window_says_it_deletes_nothing_in_the_old_copy(self):
+    def test_move_back_never_promises_to_merge_into_the_old_copy(self):
+        said = drives({'data_kinds': [kind_row(an_old_copy())]}, steps=[('press', MOVE_BACK)])
+        self.assertNotIn('deletes nothing', said['window'])
+        self.assertNotIn('keeps both', said['window'])
+
+    def test_an_old_copy_move_back_may_not_go_into_offers_the_ordinary_move_with_the_reason(self):
         import storage_jobs
 
-        copy = an_old_copy(merge_words=storage_jobs.MERGE_WORDS)
-        said = drives({'data_kinds': [kind_row(copy)]}, steps=[('press', MOVE_BACK)])
-        self.assertIn(storage_jobs.MERGE_WORDS, said['window'])
-        plain = drives({'data_kinds': [kind_row(an_old_copy(merge_words=None))]}, steps=[('press', MOVE_BACK)])
-        self.assertNotIn('deletes nothing', plain['window'])
+        found = {'kind': 'photos', 'place': 'd3', 'path': '/mnt/nekoserver-drives/d3/nekoserver-old-photos-' + OLD}
+        why = storage_jobs.unproven_words({}, found, 'changed')
+        copy = an_old_copy(back_why_not=why, instead='d3')
+        target = {'to': 'd3', 'words': 'Extra drive d3', 'ok': True, 'why_not': None, 'beside': []}
+        row = kind_row(copy, targets=[target])
+        said = drives({'data_kinds': [row]})
+        self.assertNotIn(MOVE_BACK, [label for label, _ in said['buttons']])
+        self.assertIn(why, said['page'])
+        self.assertNotIn('so you can move them back', said['page'])
+        self.assertIn([INSTEAD, False], said['buttons'])
+        opened = drives({'data_kinds': [row]}, steps=[('press', INSTEAD)])
+        self.assertEqual(opened['title'], 'Move your photos to the Extra drive d3?')
+        self.assertIn('changes nothing in the old copy', opened['window'])
+        done = drives({'data_kinds': [row]}, steps=[('press', INSTEAD), ('press', INSTEAD)])
+        self.assertEqual(done['sent'], [['/api/control/data-move', {'kind': 'photos', 'to': 'd3'}]])
+        # A drive with no room for them: the button is off and says why.
+        full = {**target, 'ok': False, 'why_not': 'Not enough room: needs 2 GB, 1 GB free.'}
+        said = drives({'data_kinds': [kind_row(copy, targets=[full])]})
+        self.assertIn([INSTEAD, True], said['buttons'])
+        self.assertIn('Not enough room: needs 2 GB, 1 GB free.', said['page'])
+
+    def test_what_a_job_kept_aside_is_listed_with_its_words_size_and_place(self):
+        row = kept_row()
+        said = drives(look={'kept': [row]})
+        self.assertIn('Kept aside by NekoServer', said['page'])
+        for words in (row['words'], row['where_words'], '3.0', 'Extra drive d3'):
+            self.assertIn(words, said['page'])
+        self.assertIn([KEPT_DELETE, False], said['buttons'])
+        self.assertNotIn('Kept aside by NekoServer', drives(look={'kept': []})['page'])
+
+    def test_named_kept_entries_say_their_names(self):
+        said = drives(look={'kept': [kept_row(names=['Up (2009)', 'Cars [2006]'])]})
+        self.assertIn('Up (2009), Cars [2006]', said['page'])
+
+    def test_kept_files_are_deleted_after_the_words_the_tick_and_the_pin_and_sent_once(self):
+        row = kept_row()
+        typed = [('type', 'drive-confirm', 'delete kept photos'), ('type', 'drive-pin', '1234')]
+        steps = [('press', KEPT_DELETE), *typed, ('tick', 'I have looked'), ('submit',), ('submit',), ('release',)]
+        done = drives(look={'kept': [row]}, steps=steps, held=True)
+        body = {'kind': 'photos', 'copy': row['id'], 'confirm': 'delete kept photos', 'pin': '1234'}
+        self.assertEqual(done['sent'], [['/api/control/data-delete-old', body]])
+        untucked = drives(look={'kept': [row]}, steps=[('press', KEPT_DELETE), *typed, ('submit',)])
+        self.assertEqual(untucked['sent'], [])
+        self.assertIn(row['path'], untucked['window'])
+
+    def test_kept_files_that_may_not_be_deleted_now_say_why_and_offer_no_delete(self):
+        why = 'It changed since NekoServer kept it, so NekoServer no longer offers to delete it.'
+        said = drives(look={'kept': [kept_row(delete_why_not=why)]})
+        self.assertIn([KEPT_DELETE, True], said['buttons'])
+        self.assertIn(why, said['page'])
 
     def test_a_long_result_naming_kept_files_is_shortened_with_show_more_not_cut(self):
         long = (
