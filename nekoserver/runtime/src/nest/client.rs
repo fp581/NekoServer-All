@@ -12,7 +12,7 @@
 //! - `last_success`: the last backup restic saved, files it could not read left out, and
 //!   only after the nest was asked again and listed it. A backup that was cut off is
 //!   never one;
-//! - `progress`, `attempt`, `unreadable`, `usage` (the slot, nearly full at 95%).
+//! - `progress`, `attempt`, `unreadable`, `usage` (the slot: at least this much used, nearly full at 90%; `full` after a backup that did not fit).
 //!
 //! Only one backup runs at a time (a lock file); a backup that was running when the
 //! server stopped is found by the next tick and tried again. Trying again runs the same
@@ -35,8 +35,12 @@ pub const AT_THIS_SERVER: &str = "The nest's address is this server's own, and a
 /// each try). A nest still unreachable after that is left until the next scheduled
 /// backup, and said so.
 pub const RETRY_MINUTES: [u64; 8] = [2, 5, 10, 20, 40, 60, 60, 60];
-/// The slot is said to be nearly full from here on.
+/// The slot is said to be nearly full from here on, on the nest, which measures its disk.
 pub const NEARLY_FULL: f64 = 0.95;
+/// This home measures only what its restore points use (restic's index): the nest's disk
+/// also holds files nothing uses any more until the tidy-up frees them, restic's index and
+/// the filesystem's own room (a few percent), so this home says "nearly full" earlier.
+const NEARLY_FULL_HERE: f64 = 0.90;
 /// The longest one restic backup may run before it is stopped (and tried again).
 const BACKUP_LIMIT: Duration = Duration::from_secs(20 * 3600);
 /// How often the page's progress is written while restic runs.
@@ -848,6 +852,17 @@ impl<'a> Backup<'a> {
             Kind::NoRepository => super::connect::not_found(&who),
             _ => format!("The backup failed: {}", ended.reason),
         };
+        // The slot full: its use is asked again, so the meter beside "The nest is full" is
+        // never the last success's figure. When restic cannot say, the meter says only
+        // that it is full.
+        if ended.kind == Kind::StorageFull {
+            let mut usage = self.usage();
+            if usage.is_null() {
+                usage = json!({"quota_gb": self.invite.quota_gb});
+            }
+            usage["full"] = json!(true);
+            self.status["usage"] = usage;
+        }
         self.status["error_kind"] = json!(ended.kind.name());
         self.status["last_error"] = json!(ended.reason);
         self.status["next_retry_at"] = Value::Null;
@@ -879,7 +894,7 @@ fn usage_from_stats(code: i32, stdout: &str, quota_gb: u64) -> Value {
     }
 }
 
-/// The slot's use in the page's words.
+/// The slot's use in the page's words: at least this much (`at_least`; see NEARLY_FULL_HERE).
 pub fn usage_value(used: u64, quota_gb: u64) -> Value {
     let quota = quota_gb.saturating_mul(1_000_000_000);
     let share = if quota == 0 {
@@ -887,7 +902,8 @@ pub fn usage_value(used: u64, quota_gb: u64) -> Value {
     } else {
         used as f64 / quota as f64
     };
-    json!({"bytes": used, "quota_gb": quota_gb, "percent": (share * 1000.0).round() / 10.0, "nearly_full": share >= NEARLY_FULL})
+    json!({"bytes": used, "quota_gb": quota_gb, "percent": (share * 1000.0).round() / 10.0,
+        "nearly_full": share >= NEARLY_FULL_HERE, "at_least": true})
 }
 
 /// The chosen folders that are there, and those that are not. An empty folder counts as
@@ -2611,6 +2627,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// A backup that did not fit asks the slot's use again, so the meter beside "The nest
+    /// is full" is never the last success's figure, and says it is at least that much.
+    #[test]
+    fn a_full_slot_measures_its_use_again_and_says_at_least() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, place, invite) = paired_place("full-usage");
+        let restic = root.join("no-restic");
+        std::fs::write(&restic, "#!/bin/sh\ncase \"$*\" in *stats*) echo '{\"total_size\": 470000000000}';; esac\n").unwrap();
+        std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let lock = common::lock(&place.client_file("backup.lock")).unwrap();
+        let before = json!({"usage": usage_value(100_000_000_000, 500)});
+        let full = Ended::stopped(Kind::StorageFull, "507 Insufficient Storage".into());
+        Backup::new(&place, invite, json!({}), before, lock).failed(&full).unwrap();
+        let usage = read(&place.client_file("status.json"))["usage"].clone();
+        assert_eq!(usage["percent"], 94.0);
+        assert_eq!(usage["full"], true);
+        assert_eq!(usage["at_least"], true);
+        // What this home can measure leaves out room the nest's disk takes besides: it is
+        // said to be nearly full from 90% on.
+        assert_eq!(usage["nearly_full"], true);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn back_up_now_waits_for_a_restore() {
         let (root, place, _) = paired_place("busy");
@@ -2954,9 +2993,9 @@ mod tests {
     }
 
     #[test]
-    fn the_slot_is_nearly_full_at_95_percent() {
-        assert_eq!(usage_value(94_000_000_000, 100)["nearly_full"], false);
-        assert_eq!(usage_value(95_000_000_000, 100)["nearly_full"], true);
+    fn the_slot_is_nearly_full_at_90_percent_of_what_this_home_measures() {
+        assert_eq!(usage_value(89_000_000_000, 100)["nearly_full"], false);
+        assert_eq!(usage_value(90_000_000_000, 100)["nearly_full"], true);
         assert_eq!(usage_value(95_000_000_000, 100)["percent"], 95.0);
         assert_eq!(usage_value(1, 0)["nearly_full"], false);
         // restic could not say: no size at all, never 0 % used.
