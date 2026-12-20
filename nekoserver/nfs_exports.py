@@ -275,8 +275,18 @@ def mount_refused(export, said):
 
 
 def try_out(folder, export, uid, gid, as_user=None):
-    """Every check, in a folder of NekoServer's own made for it and removed after."""
+    """Every check, in a folder of NekoServer's own made for it and removed after: only
+    once this call made it, so one already there under its name is never removed."""
     spot = Path(folder) / f'.nekoserver-check-{os.getpid()}'
+    try:
+        spot.mkdir(mode=0o755)
+    except FileExistsError:
+        raise Refused(
+            f'A folder named {spot.name} is in {export} already, and NekoServer left it as it is. Look at it, and '
+            f'remove it if you do not need it, {AGAIN}'
+        ) from None
+    except OSError as exc:
+        raise not_written(exc, export) from None
     try:
         root_writes(spot, export)
         owner_kept(spot, export, uid, gid)
@@ -289,12 +299,21 @@ def try_out(folder, export, uid, gid, as_user=None):
 AGAIN = 'then run setup again. Nothing was changed.'
 
 
+def not_written(exc, export):
+    """The refusal for a write to the shared folder that failed."""
+    if exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
+        me = this_pc(parts(export)[0])
+        return Refused(
+            f'This PC may read {export} but not write to it ({exc.strerror}). On the NAS, give this PC'
+            f"{' (' + me + ')' if me else ''} read and write access to that shared folder in its NFS "
+            f'permissions, and do not turn its administrator into a guest ("root squash"), {AGAIN}'
+        )
+    return Refused(f'Writing to {export} failed ({exc.strerror}). Check the NAS, {AGAIN}')
+
+
 def root_writes(spot, export):
-    """Root makes a folder and a file there, reads the file back, and still owns it."""
-    host, _ = parts(export)
-    me = this_pc(host)
+    """Root writes a file in the check's folder (made by try_out), reads it back, and still owns it."""
     try:
-        spot.mkdir(mode=0o755)
         note = spot / 'root-file'
         with note.open('wb') as out:
             out.write(CONTENT)
@@ -302,13 +321,7 @@ def root_writes(spot, export):
             os.fsync(out.fileno())
         back = note.read_bytes()
     except OSError as exc:
-        if exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
-            raise Refused(
-                f'This PC may read {export} but not write to it ({exc.strerror}). On the NAS, give this PC'
-                f"{' (' + me + ')' if me else ''} read and write access to that shared folder in its NFS "
-                f'permissions, and do not turn its administrator into a guest ("root squash"), {AGAIN}'
-            ) from None
-        raise Refused(f'Writing to {export} failed ({exc.strerror}). Check the NAS, {AGAIN}') from None
+        raise not_written(exc, export) from None
     if back != CONTENT:
         raise Refused(f'A file written to {export} did not read back the same. Check the NAS and its disks, {AGAIN}')
     # Setup runs as root: on a NAS that squashes root the file belongs to its guest account.

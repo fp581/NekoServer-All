@@ -146,6 +146,16 @@ class TryingOutTests(unittest.TestCase):
         self.assertLessEqual(found['free'], found['size'])
         self.assertEqual(list(self.folder.iterdir()), [])
 
+    def test_a_folder_of_someone_elses_with_the_checks_name_is_never_removed(self):
+        from tests import foreign_files
+
+        (self.folder / 'outside').mkdir()
+        sentinel = foreign_files.Sentinel(self, self.folder / 'outside')
+        sentinel.plant([self.folder], colliding=[f'.nekoserver-check-{os.getpid()}'])
+        with self.assertRaisesRegex(nfs.Refused, f'is in {MEDIA} already, and NekoServer left it'):
+            self.try_out()
+        sentinel.assert_untouched()
+
     def test_the_apps_own_part_runs_as_written(self):
         # The program the apps' account runs (run_as starts it as that account).
         spot = self.folder / 'apps'
