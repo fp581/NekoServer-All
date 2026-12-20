@@ -394,7 +394,7 @@ const ADD_FIELDS: [&str; 2] = ["item", "option"];
 /// Kit's USB key and passphrase, and the nest's tidy-up. A field left out here never
 /// reaches the page from a real browser, even though the page's own tests (which call it
 /// directly) pass; the test every_field_the_nest_page_reads_is_passed_on guards this.
-const NEST_FIELDS: [&str; 37] = [
+const NEST_FIELDS: [&str; 38] = [
     "name",
     "quota_gb",
     "login",
@@ -413,6 +413,8 @@ const NEST_FIELDS: [&str; 37] = [
     "snapshot",
     "target",
     "paths",
+    // A restore of the whole restore point, which naming no folder never means.
+    "everything",
     "drive",
     "passphrase",
     // "Bring back one file": the folder to look in (nest/page.rs browse).
@@ -500,6 +502,11 @@ pub fn control_request(op: &str, body: &Value, who: &Who, token: Option<&str>) -
     }
     if op == "app_add" {
         copy_fields(&mut request, body, &ADD_FIELDS);
+    }
+    // "Take these cards back": the set and the card numbers the page showed, which the
+    // control service and the card job check against the cards plugged in (cards/tasks.rs).
+    if op == "cards_take_back" {
+        copy_fields(&mut request, body, &["set", "numbers"]);
     }
     // The fan cards: a group's id, name, outputs and removal, and the name given to an
     // output or a fan, each for its own request only (control.rs checks each one).
@@ -2955,6 +2962,18 @@ mod split_tests {
             accept_new(&listener, &mut pending);
         }
         assert_eq!(pending.len(), 3);
+    }
+
+    #[test]
+    fn take_back_is_given_the_cards_the_page_showed() {
+        let body = json!({"set": "s", "numbers": [1, 2], "pin": "1"});
+        let request = control_request("cards_take_back", &body, &Who::default(), None);
+        assert_eq!(
+            (&request["set"], &request["numbers"]),
+            (&json!("s"), &json!([1, 2]))
+        );
+        let other = control_request("cards_list", &body, &Who::default(), None);
+        assert!(other.get("numbers").is_none());
     }
 
     #[test]
