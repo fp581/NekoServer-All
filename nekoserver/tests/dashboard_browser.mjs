@@ -130,15 +130,15 @@ const CHECKS = {
     const pageWide = await fits();
     await page.click('[aria-label="Move music to another drive"]');
     await page.click('[aria-label="Move to Media and backups drive"]');
-    await page.waitForSelector('#drive-beside-ack');
+    await page.waitForSelector('#drive-ack');
     const go = '#dialog button:text-is("Move here")';
     const before = await page.evaluate(() => ({
       words: document.querySelector('#dialog p').textContent,
-      tick: document.querySelector('#drive-beside-ack').closest('label').textContent.trim(),
+      tick: document.querySelector('#drive-ack').closest('label').textContent.trim(),
       off: [...document.querySelectorAll('#dialog button')].find(b => b.textContent === 'Move here').disabled
     }));
     const dialogWide = await fits();
-    await page.check('#drive-beside-ack');
+    await page.check('#drive-ack');
     const on = await page.evaluate(
       () => ![...document.querySelectorAll('#dialog button')].find(b => b.textContent === 'Move here').disabled
     );
@@ -238,7 +238,7 @@ const CHECKS = {
     await page.waitForTimeout(400);
     await press('Stop using this drive');
     seen.release = await said();
-    await confirm('Stop using it');
+    await confirm('Stop using this drive');
     await press('Move back');
     seen.back = await said();
     await confirm('Move back');

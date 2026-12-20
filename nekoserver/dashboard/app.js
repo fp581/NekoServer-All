@@ -10150,6 +10150,8 @@ function driveOutcome(job) {
       [r.state === 'resumed', ['pass', 'Finished after a restart', text(r.message) + cut]],
       [r.state === 'undone', ['warning', 'Put back as it was', text(r.message) + cut]],
       [r.state === 'failed', ['fail', 'Not done', text(r.message)]],
+      // Its result file is damaged or too big (storage.rs): the server's words say where it is.
+      [r.state === 'unreadable', ['warning', 'Not known', text(r.message)]],
       // A run that ended without saying how: never "working" for ever.
       [r.state === 'working', ['fail', 'Not done', 'It stopped before it had finished. Nothing else was changed.']]
     ],
@@ -10281,7 +10283,7 @@ function diskLine(d) {
 /* The erase confirm, the same for a new drive (A) and a mirror's replacement (D): exactly
  * the model, serial, size, what is on it and its filesystem; the person types the words
  * the server gives, and the PIN again. `send(confirm, pin)` answers the server's answer. */
-function eraseDialog(row, title, action, send) {
+function eraseDialog(row, title, action, send, said = [], tick = null) {
   const facts = el('dl', 'drive-facts');
   const fs = object(row.fs);
   const fsWords = row.fs
@@ -10305,16 +10307,20 @@ function eraseDialog(row, title, action, send) {
     title,
     [
       el('p', '', 'Everything on this disk is erased, and it cannot be undone. Check that this is the disk you mean:'),
-      facts
+      facts,
+      ...said.map(line => el('p', '', line))
     ],
     text(row.confirm_words),
     action,
-    send
+    send,
+    'button danger',
+    tick
   );
 }
 /* A dialog that needs words typed and the PIN again before its button works. */
-/* With `wanted` null only the PIN is asked (Try again, Give it up). */
-function typedDialog(eyebrow, title, intro, wanted, action, send, look = 'button danger') {
+/* With `wanted` null only the PIN is asked (Try again, Give it up); with `tick` (its words)
+ * the button also waits for that tick. */
+function typedDialog(eyebrow, title, intro, wanted, action, send, look = 'button danger', tick = null) {
   const form = el('form', 'unlock drive-confirm');
   const typed = el('input'),
     pin = el('input');
@@ -10329,11 +10335,19 @@ function typedDialog(eyebrow, title, intro, wanted, action, send, look = 'button
   go.type = 'submit';
   go.disabled = true;
   const asked = wanted !== null;
+  const ack = el('input');
+  ack.type = 'checkbox';
+  const ackField = el('label', 'field check', text(tick));
+  ackField.prepend(ack);
   const fit = () => {
-    go.disabled = (asked && !confirmMatches(typed.value, wanted)) || !/^\d{4,8}$/.test(pin.value);
+    go.disabled =
+      (asked && !confirmMatches(typed.value, wanted)) ||
+      !/^\d{4,8}$/.test(pin.value) ||
+      (tick !== null && !ack.checked);
   };
   typed.addEventListener('input', fit);
   pin.addEventListener('input', fit);
+  ack.addEventListener('change', fit);
   const said = el('p', 'dialog-error');
   said.setAttribute('role', 'alert');
   said.hidden = true;
@@ -10349,7 +10363,7 @@ function typedDialog(eyebrow, title, intro, wanted, action, send, look = 'button
     // This device's unlock ran out (12 hours, or the control service restarted): the PIN
     // typed here is only the second check, so the unlock comes first, then this dialog again.
     if (answer.error === 'E43' && state.control?.access?.pin_set) {
-      unlockDialog(() => typedDialog(eyebrow, title, intro, wanted, action, send, look), 'DRIVES', DRIVES_PIN);
+      unlockDialog(() => typedDialog(eyebrow, title, intro, wanted, action, send, look, tick), 'DRIVES', DRIVES_PIN);
       return;
     }
     said.textContent = ['E44', 'E45'].includes(answer.error) ? pinRefusal(answer) : controlMessage(answer);
@@ -10359,7 +10373,7 @@ function typedDialog(eyebrow, title, intro, wanted, action, send, look = 'button
   const cancel = button('Cancel', () => $('dialog').close(), 'button secondary');
   const actions = el('div', 'dialog-actions');
   actions.append(go, cancel);
-  form.append(...(asked ? [typedField] : []), pinField, actions);
+  form.append(...(tick === null ? [] : [ackField]), ...(asked ? [typedField] : []), pinField, actions);
   openDialog(eyebrow, title, [...intro, form, said]);
   // Now, not a frame later: showModal has put the focus on the close button, and a confirm
   // read (or typed into) before the next frame would find it there.
@@ -10386,8 +10400,28 @@ function useDisk(row) {
     );
     return;
   }
-  eraseDialog(row, 'Erase ' + text(row.model, 'this disk') + '?', 'Erase and prepare', (confirm, pin) =>
-    drivesSent('drive-use', { ...body, how: 'erase', confirm, pin }, 'Erasing and preparing the drive…')
+  // A mirror that lost a drive could take this disk as its replacement (the look's
+  // mirror_offers): erased for an Extra drive, it would leave the mirror on one drive, so
+  // the server goes on only with the tick (storage_jobs.py use, extra_ok).
+  const forMirror = Object.values(object(driveLook().mirror_offers)).some(offers =>
+    list(offers).some(o => o.ok && o.by_id === row.by_id)
+  );
+  eraseDialog(
+    row,
+    'Erase ' + text(row.model, 'this disk') + '?',
+    'Erase and prepare',
+    (confirm, pin) =>
+      drivesSent(
+        'drive-use',
+        { ...body, how: 'erase', confirm, pin, ...(forMirror ? { extra_ok: true } : {}) },
+        'Erasing and preparing the drive…'
+      ),
+    forMirror
+      ? [
+          'A mirror on this server has lost a drive, and this disk could replace it. To rebuild the mirror, press Use this one beside this disk on the mirror’s card instead.'
+        ]
+      : [],
+    forMirror ? 'I want this disk as an Extra drive, not for the mirror.' : null
   );
 }
 /* "Use for films, shows or music" on an Extra drive: the Media folders page, with "A new
@@ -10401,13 +10435,23 @@ function useDriveForMedia(drive) {
   location.hash = '#media';
 }
 function releaseDisk(d) {
-  confirmDialog(
-    'DRIVES',
-    'Stop using ' + text(d.drive_words, 'this drive') + '?',
-    'It is disconnected and no longer connected at every start. Nothing on it is erased.',
-    'Stop using it',
-    () => void drivesChange('drive-release', { drive: d.drive }, 'Disconnecting the drive…')
-  );
+  const question = 'Stop using ' + text(d.drive_words, 'this drive') + '?',
+    said = 'It is disconnected and no longer connected at every start. Nothing on it is erased.',
+    send = ticked => void drivesChange('drive-release', { drive: d.drive, ...ticked }, 'Disconnecting the drive…');
+  // An old copy on a drive that is away (the look's old_copy_words): the server goes on
+  // only with the tick that it then forgets that old copy (storage_jobs.py release).
+  if (d.old_copy_words) {
+    tickDialog(
+      'DRIVES',
+      question,
+      [text(d.old_copy_words), said],
+      'I understand: NekoServer forgets the old copy on this drive.',
+      'Stop using this drive',
+      () => send({ old_copy_ok: true })
+    );
+    return;
+  }
+  confirmDialog('DRIVES', question, said, 'Stop using this drive', () => send({}));
 }
 /* An Extra drive's own actions: a folder for films, shows or music on it (part C), and
  * "Stop using this drive" or why not. */
@@ -10441,7 +10485,9 @@ function awayDriveCard(row, busy) {
     )
   );
   if (row.can_release) {
-    const stop = button('Stop using this drive', () => releaseDisk({ drive: row.drive, drive_words: name }));
+    const stop = button('Stop using this drive', () =>
+      releaseDisk({ drive: row.drive, drive_words: name, old_copy_words: row.old_copy_words })
+    );
     stop.setAttribute('aria-label', 'Stop using ' + name);
     stop.disabled = busy;
     const actions = el('div', 'update-actions');
@@ -10560,6 +10606,9 @@ function moveDialog(k, busy) {
     if (!t.ok) {
       info.append(el('p', 'reason', text(t.why_not, 'It cannot take them.')));
     }
+    if (t.mirror_words) {
+      info.append(hint(text(t.mirror_words))); // a mirror that lost a drive: its rebuild is slower
+    }
     row.append(info);
     if (t.ok) {
       const go = button(
@@ -10643,12 +10692,17 @@ function deleteOld(k, copy) {
           ' ' +
           isOrAre(text(k.words).toLowerCase()) +
           ' not touched.'
-      )
+      ),
+      // Files the apps wrote after a move back that a power cut undid (storage_jobs.py
+      // NEWER_WORDS): they may be nowhere else, so a tick first.
+      ...(copy.newer_words ? [el('p', 'reason', text(copy.newer_words))] : [])
     ],
     text(copy.delete_words),
     'Delete the old copy',
     (confirm, pin) =>
-      drivesSent('data-delete-old', { kind: k.kind, copy: copy.copy, confirm, pin }, 'Deleting the old copy…')
+      drivesSent('data-delete-old', { kind: k.kind, copy: copy.copy, confirm, pin }, 'Deleting the old copy…'),
+    'button danger',
+    copy.newer_words ? 'I have kept what I need from this old copy.' : null
   );
 }
 /* Why the old copy may not be deleted now (the drive with the files now is away, or they
@@ -10660,24 +10714,38 @@ function oldCopyWhyNot(copy) {
 function oldCopyRow(k, busy, signed) {
   const copy = object(k.old_copy),
     row = el('div', 'drive-old'),
-    whyNot = oldCopyWhyNot(copy);
+    whyNot = oldCopyWhyNot(copy),
+    // Why a move back would be refused (on the drive the files are on now, or on a drive
+    // that is away): not offered then (storage_jobs.py back_problem, copy_away).
+    backWhyNot = text(copy.back_why_not) || null;
   row.append(
     el(
       'p',
       '',
-      'Old copy on the ' + text(copy.place_words, 'drive') + ': ' + bytes(copy.bytes) + ', from ' + ago(copy.at) + '.'
+      'Old copy on the ' +
+        text(copy.place_words, 'drive') +
+        (copy.drive_away === true ? ' (not connected now)' : '') +
+        ': ' +
+        bytes(copy.bytes) +
+        ', from ' +
+        ago(copy.at) +
+        '.'
     )
   );
   if (signed) {
     const actions = el('div', 'update-actions');
-    const back = button('Move back', () => moveBack(k, copy)),
-      gone = button('Delete the old copy', () => deleteOld(k, copy), 'button small danger');
-    back.disabled = busy;
+    if (!backWhyNot) {
+      const back = button('Move back', () => moveBack(k, copy));
+      back.disabled = busy;
+      actions.append(back);
+    }
+    const gone = button('Delete the old copy', () => deleteOld(k, copy), 'button small danger');
     gone.disabled = busy || !!whyNot;
-    actions.append(back, gone);
+    actions.append(gone);
     row.append(actions);
-    if (whyNot) {
-      row.append(hint(whyNot));
+    // Each reason once: a drive that is away is the reason for both.
+    for (const why of new Set([backWhyNot, whyNot].filter(Boolean))) {
+      row.append(hint(why));
     }
   }
   return row;
@@ -10716,13 +10784,18 @@ function besideDialog(k, t) {
       )
   );
 }
-/* A window whose button (`label`, then `go`) works only once the tick under its words
- * (`said`, one paragraph each) says the backup on the same drive is understood. */
+/* A window whose button works only once the tick under its words says the backup on the
+ * same drive is understood. */
 function besideTickDialog(title, heading, said, label, go) {
+  tickDialog(title, heading, said, 'I understand: the backup would be on the same drive.', label, go);
+}
+/* A window whose button (`label`, then `go`) works only once the tick (`tickWords`) under
+ * its words (`said`, one paragraph each) is ticked. */
+function tickDialog(title, heading, said, tickWords, label, go) {
   const tick = el('input');
   tick.type = 'checkbox';
-  tick.id = 'drive-beside-ack';
-  const ack = el('label', 'field check', 'I understand: the backup would be on the same drive.');
+  tick.id = 'drive-ack';
+  const ack = el('label', 'field check', tickWords);
   ack.prepend(tick);
   const press = button(
     label,
