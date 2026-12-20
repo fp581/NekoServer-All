@@ -203,6 +203,56 @@ class PointsAndUsageTests(unittest.TestCase):
         self.assertIn(words, flow('nestBackupCard', nest(check=check))['page'])
 
 
+def slot(**more):
+    """A slot of this nest as nest-state gives it (nest/page.rs host slots)."""
+    return {
+        'id': 'nest-ab12',
+        'name': 'Amy',
+        'usage': {'used': 5e9, 'total': 100e9, 'percent': 5.0, 'mounted': True},
+        'retention': {'daily': 7, 'weekly': 4, 'monthly': 6},
+        **more,
+    }
+
+
+def slot_card(s):
+    return flow('nestSlotCard', [{'slots': [s]}, s])
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class HostSlotTests(unittest.TestCase):
+    def test_the_last_check_says_how_far_it_has_read_and_damage_in_its_words(self):
+        ok = {'at': NOW - 3600, 'result': 'ok', 'part': '3/12', 'next': 4, 'parts': 12, 'message': 'The backups read back as they were saved.'}
+        said = slot_card(slot(check=ok))['page']
+        self.assertIn('Last check of these backups', said)
+        self.assertIn('Part 3 of 12 was read', said)
+        damaged = {**ok, 'result': 'damaged', 'message': 'Part of the backups could not be read back as it was saved: pack 1 is damaged'}
+        said = slot_card(slot(check=damaged))['page']
+        self.assertIn('found damage', said)
+        self.assertIn(damaged['message'], said)
+        self.assertIn('Tell Amy today', said)
+        late = {'at': NOW - 60, 'result': 'unfinished', 'message': 'The check stopped at its time limit; this part is read again tomorrow.'}
+        self.assertIn(late['message'], slot_card(slot(check=late))['page'])
+        self.assertNotIn('Last check', slot_card(slot())['page'])
+
+    def test_restore_points_dated_in_the_future_are_named_in_the_preview(self):
+        preview = {
+            'at': NOW - 60,
+            'policy': {'daily': 7, 'weekly': 4, 'monthly': 6},
+            'keep': [{'id': 'k', 'short_id': 'k1', 'time': '2026-12-19T02:00:00Z'}],
+            'remove': [],
+            'future': [{'id': 'f', 'short_id': 'f00d', 'time': '2031-01-01T02:00:00Z'}],
+        }
+        said = slot_card(slot(preview=preview))['page']
+        self.assertIn('Dated in the future', said)
+        self.assertIn('f00d', said)
+        self.assertIn('removes nothing from this slot', said)
+
+    def test_a_tidy_up_that_removed_nothing_for_them_says_why(self):
+        message = 'Nothing was removed: 1 restore point is of this slot dated in the future (the newest says 2031-01-01).'
+        done = {'result': 'done', 'at': NOW - 60, 'message': message, 'future': {'count': 1, 'newest': '2031-01-01'}}
+        self.assertIn(message, slot_card(slot(maintenance=done))['page'])
+
+
 @unittest.skipUnless(shutil.which('node'), 'needs node')
 class AlertPlaceTests(unittest.TestCase):
     def test_each_alert_about_these_states_opens_the_card_with_its_buttons(self):

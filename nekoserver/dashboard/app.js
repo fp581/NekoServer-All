@@ -4476,7 +4476,64 @@ function nestPreview(preview, slot = {}) {
     }
     nodes.push(items, hint('The next tidy-up removes exactly these, and no backup that arrives after this look.'));
   }
+  // Dated after today: the tidy-up removes nothing from the slot while they are there
+  // (host.rs preview_from), so they are named, never counted with the rest.
+  const future = list(p.future);
+  if (future.length) {
+    const items = el('ul', 'plain-list');
+    for (const s of future) {
+      items.append(el('li', '', new Date(s.time).toLocaleString() + ' · ' + text(s.short_id)));
+    }
+    nodes.push(
+      el('p', 'reason', 'Dated in the future'),
+      items,
+      hint(
+        'While these are here, the tidy-up removes nothing from this slot, so that no real backup is removed in their place. Tell ' +
+          text(slot.name, 'the family member') +
+          ': their server’s clock may be wrong. FAMILY-NEST.md says how to remove them once you both know which they are.'
+      )
+    );
+  }
   return nodes;
+}
+/* The weekly check of a slot's backups (nest/check.rs): one part of them is read back
+   each week, so the line says how far it has come; damage is said in the check's words. */
+function nestSlotCheck(slot) {
+  const c = object(slot.check);
+  if (!c.result) {
+    return [];
+  }
+  const [n, parts] = text(c.part).split('/').map(Number);
+  const far =
+    Number.isFinite(n) && Number.isFinite(parts) && parts > 0
+      ? ' Part ' +
+        n +
+        ' of ' +
+        parts +
+        ' was read; each week the next part is read, so all of it is read every ' +
+        parts +
+        ' weeks.'
+      : '';
+  const head = 'Last check of these backups (' + when(c.at) + ')';
+  if (c.result === 'ok') {
+    return [el('p', '', head + ': they read back as they were saved.' + far)];
+  }
+  if (c.result === 'damaged') {
+    const box = el('div', 'callout');
+    box.append(
+      el('strong', '', head + ' found damage'),
+      el('p', 'reason', text(c.message)),
+      el(
+        'p',
+        '',
+        'Tell ' +
+          text(slot.name, 'the family member') +
+          ' today: their server should make a fresh backup of its important folders to another place. Then check this server’s media drive on the Drives page. The same part is checked again next week.'
+      )
+    );
+    return [box];
+  }
+  return [el('p', 'reason', head + ': ' + text(c.message))];
 }
 /* When the slot last received a backup, and a warning once that is longer ago than the
    server's limit (host.rs LATE_AFTER, 3 days): the person keeping the backups hears it too
@@ -4608,10 +4665,11 @@ function nestSlotCard(h, slot) {
   );
   const done = object(slot.maintenance);
   if (done.result) {
-    card.append(
-      el('p', done.result === 'failed' ? 'reason' : '', 'Last tidy-up ' + ago(done.at) + ': ' + text(done.message))
-    );
+    // Removed nothing because of restore points dated in the future: said as a warning.
+    const stopped = done.result === 'failed' || numeric(object(done.future).count);
+    card.append(el('p', stopped ? 'reason' : '', 'Last tidy-up ' + ago(done.at) + ': ' + text(done.message)));
   }
+  card.append(...nestSlotCheck(slot));
   card.append(nestReachHelp(h, slot), nestSlotChange(slot, h.room_gb));
   return card;
 }
