@@ -12,10 +12,9 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import migrate  # noqa: E402
 import storage_jobs  # noqa: E402
 from tests.foreign_files import PowerCut  # noqa: E402
-from tests.test_storage_jobs import ID, Jobs, copy_deleting, last_result, saved_journal  # noqa: E402
+from tests.test_storage_jobs import ID, Jobs, last_result, saved_journal  # noqa: E402
 
 
 class AfterCommit(Jobs):
@@ -26,9 +25,6 @@ class AfterCommit(Jobs):
         self.files(self.root / 'media', **{'library/tv/show.mkv': 'show', 'library/downloads/a.part': 'dl'})
         for path in self.settings:
             path.write_text(json.dumps(self.config))
-        patch = mock.patch.object(migrate, 'copy', copy_deleting)
-        patch.start()
-        self.addCleanup(patch.stop)
 
     def resume(self):
         with mock.patch.object(storage_jobs, 'run', mock.Mock()):

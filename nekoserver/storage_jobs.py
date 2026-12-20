@@ -2182,6 +2182,9 @@ def retire_folders(config, kind, here, id_, names=None):
         if mine and not (old / rel).exists():
             made_like(old / rel, folder)
         for entry in mine:
+            if os.path.lexists(old / rel / entry.name):
+                # A rename would replace it: what is there is not provably the move's.
+                raise RuntimeError(f'{old / rel / entry.name} is in the way: it is there already.')
             os.rename(entry, old / rel / entry.name)
         if not any(folder.iterdir()):
             folder.rmdir()

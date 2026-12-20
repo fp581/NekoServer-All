@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import migrate
 import storage_jobs
-from tests.test_storage_jobs import ID, Jobs, copy, last_result, saved_journal
+from tests.test_storage_jobs import ID, Jobs, copy_deleting, last_result, saved_journal
 from tests.test_storage_refusals import disk, part, world
 
 UNIT = 'nekoserver-immich.service'
@@ -48,7 +48,7 @@ class Marked(Jobs):
         def copied(source, target, final=False, out=print, again=False, skip=(), keep=None, newest=False):
             self.copies.append((str(Path(source).relative_to(self.root)), final, again))
             self.kept.append(keep)
-            copy(source, target, final, out, again, skip, keep, newest)
+            copy_deleting(source, target, final, out, again, skip, keep, newest)
 
         def checked(config, before):
             self.checks.append(before)

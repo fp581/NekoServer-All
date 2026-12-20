@@ -39,37 +39,42 @@ def saved_journal(root):
 
 
 def copy(source, target, final=False, out=print, again=False, skip=(), keep=None, newest=False):
-    top = Path(source)
-    if keep:
-        assert not final, 'a copy that keeps what is at its target never deletes there'
-        return copy_keeping(top, Path(target), skip, keep, newest)
-    shutil.copytree(
-        source,
-        target,
-        dirs_exist_ok=True,
-        ignore=lambda folder, names: [n for n in names if Path(folder) == top and n in skip],
-    )
-
-
-def copy_keeping(source, target, skip, keep, newest):
-    """migrate.copy(keep=...) as rsync --backup (--update for `newest`) does it: nothing at the
-    target is deleted, one that is replaced is kept beside, renamed, and, `newest`, a newer
-    file there stays."""
+    """migrate.copy as rsync -a does it, without the last pass's delete (copy_deleting): files,
+    folders and links (copied as links, never followed); `keep`: a file at the target that is
+    replaced is kept beside it, renamed, and, `newest`, a newer one there is left as it is."""
+    assert not (keep and final), 'a copy that keeps what is at its target never deletes there'
+    source, target = Path(source), Path(target)
+    target.mkdir(parents=True, exist_ok=True)
     for path in sorted(source.rglob('*')):
         rel = path.relative_to(source)
         if rel.parts[0] in skip:
             continue
         there = target / rel
-        if path.is_dir() and not path.is_symlink():
-            there.mkdir(parents=True, exist_ok=True)
-            continue
+        folder = path.is_dir() and not path.is_symlink()
         if os.path.lexists(there):
-            newer = newest and os.lstat(there).st_mtime > os.lstat(path).st_mtime
-            if newer or there.read_bytes() == path.read_bytes():
+            if folder and there.is_dir() and not there.is_symlink():
                 continue
-            os.rename(there, there.with_name(there.name + keep))
-        there.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(path, there, follow_symlinks=False)
+            if not folder and same_entry(path, there):
+                continue
+            if keep and newest and not there.is_dir() and os.lstat(there).st_mtime > os.lstat(path).st_mtime:
+                continue
+            if keep:
+                os.rename(there, there.with_name(there.name + keep))
+            elif there.is_dir() and not there.is_symlink():
+                shutil.rmtree(there)
+            else:
+                there.unlink()
+        if folder:
+            there.mkdir(parents=True)
+        else:
+            shutil.copy2(path, there, follow_symlinks=False)
+
+
+def same_entry(path, there):
+    """Whether `there` is already what `path` is (a link to the same place, or the same bytes)."""
+    if path.is_symlink() or there.is_symlink():
+        return path.is_symlink() and there.is_symlink() and os.readlink(path) == os.readlink(there)
+    return there.is_file() and there.read_bytes() == path.read_bytes()
 
 
 def copy_deleting(source, target, final=False, out=print, again=False, skip=(), keep=None, newest=False):
@@ -121,8 +126,9 @@ class Jobs(unittest.TestCase):
             mock.patch.object(
                 storage_jobs, 'setup_again', lambda job: self.setups.append(json.loads(json.dumps(job.config)))
             ),
-            mock.patch.object(migrate, 'copy', copy),
-            mock.patch.object(migrate, 'differences', return_value=self.differ),
+            # As rsync: the last pass deletes at its target what the source does not have.
+            mock.patch.object(migrate, 'copy', copy_deleting),
+            mock.patch.object(migrate, 'differences', self.compared),
             mock.patch.object(migrate, 'stop_writers', self.stop_writers),
             mock.patch.object(migrate, 'start_again', lambda stopped, out=print: self.started.append(stopped)),
             mock.patch.object(migrate, 'server_check', return_value=None),
@@ -135,6 +141,31 @@ class Jobs(unittest.TestCase):
         ):
             patch.start()
             self.addCleanup(patch.stop)
+
+    def compared(self, source, target, skip=(), kept=False):
+        """migrate.differences as it really is (every file compared; `kept`: what only the target
+        has is no difference), or what a test says differs (self.differ, a bad cable)."""
+        if self.differ:
+            return list(self.differ)
+        found = []
+        for side, other, extra in ((Path(source), Path(target), False), (Path(target), Path(source), True)):
+            if extra and kept:
+                break
+            for path in sorted(side.rglob('*')):
+                rel = path.relative_to(side)
+                if rel.parts[0] in skip or (path.is_dir() and not path.is_symlink()):
+                    continue
+                twin = other / rel
+                if extra:
+                    if not os.path.lexists(twin):
+                        found.append(f'*deleting {rel}')
+                elif not os.path.lexists(twin) or (
+                    os.readlink(twin) != os.readlink(path)
+                    if path.is_symlink()
+                    else twin.is_symlink() or twin.read_bytes() != path.read_bytes()
+                ):
+                    found.append(f'>f {rel}')
+        return found
 
     def mounted(self, folder):
         state = self.unplugged.get(Path(folder))
