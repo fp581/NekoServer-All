@@ -6743,7 +6743,7 @@ fn hourly_retry() -> bool {
 /// marked failed by recovery).
 fn nothing_to_finish(data: &Path) -> bool {
     !Path::new(*JOURNAL).exists()
-        && !parts::changing(data).exists()
+        && !parts::any_changing(data)
         && ["maintenance", "updates"].iter().all(|job| {
             load(&data.join(format!("reports/jobs/{job}.json")))
                 .map_or(true, |r| r["status"] != "running")
@@ -6786,9 +6786,14 @@ pub(crate) mod tests {
     fn a_part_update_cut_off_part_way_is_finished_at_boot() {
         let data =
             crate::testkit::temp_dir().join(format!("neko-part-boot-{}", std::process::id()));
-        let marker = parts::changing(&data);
+        let marker = parts::changing(&data).join("rest-server.json");
         fs::create_dir_all(marker.parent().unwrap()).unwrap();
         fs::write(&marker, r#"{"part": "rest-server"}"#).unwrap();
+        assert!(!nothing_to_finish(&data));
+        // rc.12's single record too, before it is moved.
+        fs::remove_dir_all(parts::changing(&data)).unwrap();
+        let single = data.join(crate::updates::FOLDER).join("part-update.json");
+        fs::write(&single, r#"{"part": "rest-server"}"#).unwrap();
         assert!(!nothing_to_finish(&data));
         let _ = fs::remove_dir_all(&data);
     }
