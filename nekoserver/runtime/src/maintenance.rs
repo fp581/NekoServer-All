@@ -978,7 +978,7 @@ impl Places<'_> {
         p.starts_with(&own)
             || (name == "immich" && p == self.photos)
             || (name == "nextcloud" && p == self.cloud)
-            || (["radarr", "sonarr"].contains(&name) && p == library.as_path())
+            || (["radarr", "sonarr", "bazarr"].contains(&name) && p == library.as_path())
             // streaming: P2P Stream's cache of what plays and is not kept (p2p_stream.py).
             || (name == "jellyfin"
                 && ["movies", "tv", "streaming"]
@@ -990,7 +990,7 @@ impl Places<'_> {
             // qBittorrent sees the films' and shows' downloads and the music's, nothing else.
             || (name == "qbittorrent" && (p == self.downloads || p == library.join("downloads")))
             // The person's own folders, seen at /data/existing (existing_media.py).
-            || (["jellyfin", "radarr", "sonarr"].contains(&name)
+            || (["jellyfin", "radarr", "sonarr", "bazarr"].contains(&name)
                 && p == self.existing_media)
             || (["navidrome", "lidarr"].contains(&name) && p == self.existing_music)
     }
@@ -1618,6 +1618,8 @@ fn app_port(name: &str) -> Result<(u16, &'static str)> {
         // own time limit. Its public settings need nothing from outside.
         "seerr" => "/api/v1/settings/public",
         "qbittorrent" => "/",
+        // Bazarr's own "are you there", which needs no sign-in and nothing from outside.
+        "bazarr" => "/api/system/ping",
         "immich" => "/api/server/ping",
         // Probed inside its container, where the web server listens on 80 (the
         // catalogue's port is the one published on the server).
@@ -7703,7 +7705,7 @@ pub(crate) mod tests {
                 "volumes": [{"type": "bind", "source": "/mnt/neko/library", "target": "/lib"}]}}});
             valid_model(&m, name, data, media, &Value::Null).is_ok()
         };
-        assert!(library("radarr") && library("sonarr"));
+        assert!(library("radarr") && library("sonarr") && library("bazarr"));
         assert!(!library("seerr") && !library("prowlarr") && !library("navidrome"));
         // qBittorrent sees the downloads only: not the library, nor the person's own folders.
         let bound = |name: &str, source: &str| {
@@ -7717,6 +7719,7 @@ pub(crate) mod tests {
         assert!(!bound("qbittorrent", "/mnt/neko/library/existing"));
         assert!(!bound("qbittorrent", "/mnt/neko/library/movies"));
         assert!(bound("radarr", "/mnt/neko/library/existing"));
+        assert!(bound("bazarr", "/mnt/neko/library/existing"));
         // A bind's propagation could carry mounts out of the container.
         let m = json!({"services": {"seerr": {"image": "sha256:1", "ports": port, "volumes": [
             {"type": "bind", "source": "/srv/neko/appdata/seerr", "target": "/c", "bind": {"propagation": "rshared"}}]}}});
@@ -10779,7 +10782,7 @@ pub(crate) mod tests {
         let cfg = |services: Value| json!({"media": {"services": services}});
         assert_eq!(
             names(&cfg(json!(["jellyfin", "sonarr"]))).unwrap(),
-            ["jellyfin", "sonarr"]
+            ["jellyfin", "sonarr", "bazarr"] // Bazarr comes with Sonarr (common::media_services)
         );
         for bad in [
             json!(["jellyfin", "jellyfin"]),
@@ -11218,6 +11221,7 @@ pub(crate) mod tests {
             ("prowlarr", 9696, "/ping"),
             ("seerr", 5055, "/api/v1/settings/public"),
             ("qbittorrent", 8080, "/"),
+            ("bazarr", 6767, "/api/system/ping"),
             ("immich", 2283, "/api/server/ping"),
             ("nextcloud", 80, "/status.php"),
         ];

@@ -23,6 +23,7 @@
       "navidrome",
       "sonarr",
       "radarr",
+      "bazarr",
       "lidarr",
       "prowlarr",
       "seerr",
@@ -82,7 +83,7 @@
   "assistant": {
     "wanted": false
   },
-  "acceptance_scope": "30720cb71cf38bd7e20f7af4e5c64e91cbb4db9f2d34a3a650558e97ec724d01",
+  "acceptance_scope": "ade557d8d56cb88f2b6bc2f4edecf3f9f13fb3309b72553fdfcd30b9a4f72486",
   "add_apps": {
     "items": [
       {
@@ -109,7 +110,7 @@
         "id": "media_movies",
         "title": "Movies and shows - Jellyfin",
         "explanation": "Watch your movies and shows.",
-        "small": "Jellyfin. With finding and downloading: Seerr, Sonarr, Radarr, Prowlarr and qBittorrent.",
+        "small": "Jellyfin. With finding and downloading: Seerr, Sonarr, Radarr, Bazarr (subtitles), Prowlarr and qBittorrent.",
         "requires": "Room on the media and backups drive for your films and shows.",
         "part": "apps",
         "under": null,
@@ -141,7 +142,8 @@
         "apps": [
           "seerr",
           "sonarr",
-          "radarr"
+          "radarr",
+          "bazarr"
         ],
         "on": true,
         "way": "add",

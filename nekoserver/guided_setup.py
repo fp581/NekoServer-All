@@ -1061,7 +1061,8 @@ GROUP_EXPLAINED = {
     'movies': (
         '',
         'Movies and shows: Jellyfin to watch them, Seerr to ask for new ones, and Sonarr, Radarr and Prowlarr',
-        'with qBittorrent, which find and download them. Video plays on the graphics chip.',
+        'with qBittorrent, which find and download them. Bazarr finds their subtitles. Video plays on the',
+        'graphics chip.',
     ),
     'music': (
         '',

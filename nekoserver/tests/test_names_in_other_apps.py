@@ -13,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import bazarr_setup  # noqa: E402
 import existing_media  # noqa: E402
 import media_libraries  # noqa: E402
 import seerr_providers  # noqa: E402
@@ -33,6 +34,10 @@ class NamesInOtherAppsTests(unittest.TestCase):
         self.assertEqual(connect.CLOUDFLARE_TAG, 'cloudflare')
         self.assertEqual(seerr_providers.OUR_NAME, 'NekoServer ')
         self.assertEqual(media_libraries.LIBRARIES, (('movies', 'Movies', 'movies'), ('tv', 'TV Shows', 'tvshows')))
+        # Bazarr's language profile (found again by the id NekoServer records) and the
+        # subtitle sources it switches on, by Bazarr's own ids.
+        self.assertEqual(bazarr_setup.PROFILE_NAME, 'NekoServer')
+        self.assertEqual(bazarr_setup.PROVIDERS, ('wizdom', 'embeddedsubtitles', 'subvault', 'yifysubtitles'))
 
     def test_the_library_names_of_your_folders_keep_their_bytes(self):
         names = {

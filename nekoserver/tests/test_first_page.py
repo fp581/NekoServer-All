@@ -18,7 +18,7 @@ import guided_setup  # noqa: E402
 import neko_common  # noqa: E402
 import wizard  # noqa: E402
 
-SERVICES = ['jellyfin', 'navidrome', 'sonarr', 'radarr', 'lidarr', 'prowlarr', 'seerr', 'qbittorrent']
+SERVICES = ['jellyfin', 'navidrome', 'sonarr', 'radarr', 'bazarr', 'lidarr', 'prowlarr', 'seerr', 'qbittorrent']
 
 
 def settings(**more):
@@ -68,7 +68,8 @@ class PageTests(Base):
             'Watch your movies and shows.',
         )
         self.assertEqual(
-            movies['small'], 'Jellyfin. With finding and downloading: Seerr, Sonarr, Radarr, Prowlarr and qBittorrent.'
+            movies['small'],
+            'Jellyfin. With finding and downloading: Seerr, Sonarr, Radarr, Bazarr (subtitles), Prowlarr and qBittorrent.',
         )
         self.assertIn('Lidarr', by_id('media_music')['small'])
         # Statements the specification takes out, and a file name that says nothing to the person.
@@ -149,6 +150,7 @@ class PageTests(Base):
                 'Navidrome: your music, everywhere',
                 'Sonarr: manage your TV library',
                 'Radarr: manage your movie library',
+                'Bazarr: subtitles for films and shows',
                 'Lidarr: manage your music library',
                 'Prowlarr: manage search providers',
                 'Seerr: find something to watch',

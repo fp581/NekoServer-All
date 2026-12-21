@@ -52,6 +52,7 @@ RENDERED = frozenset(
         'NekoServer local dashboard port',
         "NekoServer look for new episodes found in Jellyfin's search",
         'NekoServer media application snapshot',
+        'NekoServer subtitles: stops Bazarr when an older release is put back',
         'NekoServer monthly check of every backup copy, snapshot and restore test',
         'NekoServer monthly night maintenance',
         'NekoServer nightly host and user snapshot',

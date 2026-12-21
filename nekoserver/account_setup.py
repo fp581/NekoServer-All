@@ -31,6 +31,8 @@ HEALTH = {
     'immich': '/api/server/ping',
     'seerr': SEERR_PUBLIC,
     'nextcloud': '/status.php',
+    # Bazarr's own "are you there", which needs no sign-in.
+    'bazarr': '/api/system/ping',
 }
 # Navidrome's sign-in, and its list of users (the administrator's).
 NAVIDROME_LOGIN = '/auth/login'
@@ -410,6 +412,83 @@ def arr_password_proved(client, entry, method, key):
     return None
 
 
+# Bazarr's sign-in setting ("auth" in its settings): none, the browser's own box ("basic")
+# or its sign-in page ("form"), which setup chooses as it does in Sonarr.
+BAZARR_NO_SIGN_IN = (None, '', 'None')
+BAZARR_SIGN_INS = ('form', 'basic')
+BAZARR_LOGIN = '/api/system/account'
+BAZARR_LET_IN = (
+    'not tried: Bazarr lets this computer in without a password, so the saved password could not be tried. The '
+    'saved login stays saved. In Bazarr, choose Settings, General, Security, Authentication "Form" for NekoServer '
+    'to check this login'
+)
+
+
+def bazarr_sign_in(settings):
+    """(how Bazarr asks to sign in, its user name) from its settings, as its API gives them."""
+    auth = settings.get('auth') if isinstance(settings, dict) else None
+    check(isinstance(auth, dict) and 'type' in auth)
+    return auth.get('type'), auth.get('username') or ''
+
+
+def bazarr(client, entry, config):
+    """Bazarr's login, made when it has none: its sign-in page, as in Sonarr. Bazarr keeps
+    only a hash of the password. Returns NOT_TRIED_LET_IN when the saved password could not
+    be tried, or None."""
+    import bazarr_setup
+
+    try:
+        key = bazarr_setup.bazarr_key(config['data_mount'])
+    except RuntimeError as exc:
+        raise NotRunning(str(exc)) from None
+    client.headers['X-API-KEY'] = key
+    method, username = bazarr_sign_in(client.call(bazarr_setup.SETTINGS_API))
+    if method in BAZARR_NO_SIGN_IN and not username:
+        allowed(entry)
+        form = [
+            ('settings-auth-type', 'form'),
+            ('settings-auth-username', entry['username']),
+            ('settings-auth-password', entry['password']),
+        ]
+        client.call(bazarr_setup.SETTINGS_API, 'POST', form=form, raw=True)
+    else:
+        check(username == entry['username'])
+    method, username = bazarr_sign_in(client.call(bazarr_setup.SETTINGS_API))
+    check(username == entry['username'] and method in BAZARR_SIGN_INS)
+    return bazarr_password_proved(client, entry, method, key)
+
+
+def bazarr_page_key(client):
+    """Whether Bazarr's own page carries its API key: Bazarr puts it there only for a
+    browser it let in (bazarr/app/ui.py). Assumption, checked by the real-apps run."""
+    try:
+        page = client.call('/', raw=True)
+    except HTTPFailure:
+        return None  # 401: it asks for the password first
+    found = re.search(rb'"apiKey":\s*"([0-9a-f]{32})"', page)
+    return found.group(1).decode() if found else None
+
+
+def bazarr_password_proved(client, entry, method, key):
+    """Bazarr's password tried in a session of its own, the way Bazarr asks for it.
+    Returns NOT_TRIED_LET_IN when Bazarr lets this computer in without one, or None.
+    Assumption, checked by the real-apps run: the sign-in page posts action, username and
+    password to /api/system/account and gets 204 with a session cookie."""
+    client.headers.pop('X-API-KEY', None)
+    client.jar.clear()
+    if bazarr_page_key(client) == key:  # asked with no password at all
+        return NOT_TRIED_LET_IN
+    if method == 'basic':
+        login = base64.b64encode(f"{entry['username']}:{entry['password']}".encode()).decode()
+        client.headers['Authorization'] = 'Basic ' + login
+    else:
+        form = {'action': 'login', 'username': entry['username'], 'password': entry['password']}
+        client.call(BAZARR_LOGIN, 'POST', form=form, raw=True)
+        check(bool(client.jar))
+    check(bazarr_page_key(client) == key)
+    return None
+
+
 QBITTORRENT_LET_IN = (
     'not tried: qBittorrent lets some computers in without a password (in qBittorrent: Tools, Options, '
     'Web UI, "Bypass authentication for clients ..."), so the saved password could not be tried. The saved '
@@ -778,6 +857,8 @@ def signs_in(config, app, client_factory=Client, seconds=60):
         wait(app, client, seconds)
         if app in ARR:
             note = arr(client, entry, config, app)
+        elif app == 'bazarr':
+            note = bazarr(client, entry, config)
         elif app == 'seerr':
             note = seerr(client, entry, None)
         elif app == 'nextcloud':
@@ -956,7 +1037,7 @@ def note_words(app, note):
     """What the setup log says after an app's name once its check went well: 'verified',
     or why its saved password could not be tried (`note`, a NOT_TRIED code)."""
     if note == NOT_TRIED_LET_IN:
-        return QBITTORRENT_LET_IN if app == 'qbittorrent' else ARR_LET_IN
+        return {'qbittorrent': QBITTORRENT_LET_IN, 'bazarr': BAZARR_LET_IN}.get(app, ARR_LET_IN)
     return {NOT_TRIED_PASSWORD_OFF: SEERR_PASSWORD_OFF, NOT_TRIED_TWO_FACTOR: NEXTCLOUD_TWO_FACTOR}.get(
         note, 'verified'
     )
@@ -967,6 +1048,8 @@ def account_step(config, app, client, entry, client_factory, opened):
     but its saved password could not be tried, else None ("verified"). A client it opens besides is added to `opened`."""
     if app in ARR:
         return arr(client, entry, config, app)
+    if app == 'bazarr':
+        return bazarr(client, entry, config)
     if app == 'navidrome_listener':
         admin = store.get(config, 'navidrome', verified=True)
         if admin is None:  # Navidrome slow or refused: the listener's login is tried again after it

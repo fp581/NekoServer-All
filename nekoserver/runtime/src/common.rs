@@ -559,15 +559,43 @@ pub fn app_wanted(cfg: &Value, app: &str) -> bool {
         .filter_map(Value::as_str)
         .all(|group| media_group(cfg, group))
 }
-/// The media apps set up: those in media.services whose groups are on.
+/// The media apps set up: those in media.services whose groups are on, and Bazarr with
+/// Sonarr or Radarr (subtitles_counted).
 pub fn media_services(cfg: &Value) -> Vec<&str> {
-    cfg["media"]["services"]
+    let listed = cfg["media"]["services"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
         .filter(|app| app_wanted(cfg, app))
-        .collect()
+        .collect();
+    subtitles_counted(cfg, listed)
+}
+/// The app that finds subtitles, the apps whose films and shows it finds them for, and
+/// the app they are watched in.
+const SUBTITLE_APP: &str = "bazarr";
+const SUBTITLE_SOURCES: [&str; 2] = ["sonarr", "radarr"];
+const SUBTITLE_PLAYER: &str = "jellyfin";
+/// Automatic subtitles come with Sonarr and Radarr, as neko_common.listed_media_apps
+/// says: Bazarr counted whenever Jellyfin and either of them are in `listed`, whatever
+/// media.services lists (a list saved before Bazarr has none), unless "wanted" is false
+/// under "subtitles". Never without Jellyfin: a server without it is not given it.
+fn subtitles_counted<'a>(cfg: &Value, listed: Vec<&'a str>) -> Vec<&'a str> {
+    let others: Vec<&str> = listed
+        .iter()
+        .copied()
+        .filter(|app| *app != SUBTITLE_APP)
+        .collect();
+    let wanted = cfg["subtitles"]["wanted"] != false
+        && others.contains(&SUBTITLE_PLAYER)
+        && others.iter().any(|app| SUBTITLE_SOURCES.contains(app));
+    if !wanted {
+        others
+    } else if listed.contains(&SUBTITLE_APP) {
+        listed
+    } else {
+        [others, vec![SUBTITLE_APP]].concat()
+    }
 }
 /// The app drive and the media drive are one filesystem by choice (setup's storage page:
 /// both kept on the disk Linux runs from, or both on one drive of their own, mounted at
@@ -2501,6 +2529,7 @@ mod media_answer_tests {
         assert!(!immich_wanted(&music));
         // Movies and shows alone: everything but Navidrome and Lidarr.
         let movies = with(json!({"photos": false, "movies": true, "music": false}));
+        // (A list saved before Bazarr: it comes with Sonarr and Radarr all the same.)
         assert_eq!(
             media_services(&movies),
             [
@@ -2509,7 +2538,8 @@ mod media_answer_tests {
                 "radarr",
                 "prowlarr",
                 "seerr",
-                "qbittorrent"
+                "qbittorrent",
+                "bazarr"
             ]
         );
         // Finding and downloading is a small switch inside each of the two groups
@@ -2534,7 +2564,7 @@ mod media_answer_tests {
         let none = with(json!({"photos": false, "movies": false, "music": false}));
         assert!(!media_wanted(&none) && media_services(&none).is_empty() && !immich_wanted(&none));
         let every = with(json!({"photos": true, "movies": true, "music": true}));
-        assert_eq!(media_services(&every), all);
+        assert_eq!(media_services(&every), [&all[..], &["bazarr"]].concat());
         // A group with no answer is on; the single older yes/no ("wanted") switches off
         // the groups that have none of their own, and a group's own answer wins over it.
         assert!(
@@ -2549,6 +2579,53 @@ mod media_answer_tests {
         // Nextcloud is in no group, and an app that is not in the list is in none either.
         assert!(app_wanted(&none, "nextcloud") && app_wanted(&none, "unknown"));
         assert!(!app_wanted(&none, "immich"));
+    }
+    /// Automatic subtitles "as a must" (neko_common.listed_media_apps, tests/test_subtitles.py):
+    /// Bazarr with Sonarr or Radarr on every server, an upgraded one's list without it
+    /// included; never without them; left out only by "wanted": false under "subtitles".
+    #[test]
+    fn bazarr_comes_with_sonarr_or_radarr_unless_switched_off() {
+        let apps = |services: Value, more: Value| {
+            let mut cfg = json!({"media": {"services": services}});
+            cfg["subtitles"] = more;
+            media_services(&cfg)
+                .into_iter()
+                .map(String::from)
+                .collect::<Vec<_>>()
+        };
+        let shipped = json!(["jellyfin", "sonarr", "radarr", "bazarr", "prowlarr"]);
+        assert_eq!(
+            apps(shipped.clone(), Value::Null),
+            ["jellyfin", "sonarr", "radarr", "bazarr", "prowlarr"]
+        );
+        assert_eq!(
+            apps(json!(["jellyfin", "radarr"]), Value::Null),
+            ["jellyfin", "radarr", "bazarr"]
+        );
+        assert_eq!(
+            apps(json!(["jellyfin", "bazarr"]), Value::Null),
+            ["jellyfin"]
+        );
+        let off = json!({"wanted": false});
+        assert_eq!(
+            apps(shipped, off.clone()),
+            ["jellyfin", "sonarr", "radarr", "prowlarr"]
+        );
+        assert_eq!(
+            apps(json!(["jellyfin", "sonarr"]), off),
+            ["jellyfin", "sonarr"]
+        );
+        assert_eq!(
+            apps(json!(["jellyfin", "sonarr"]), json!({"wanted": true})),
+            ["jellyfin", "sonarr", "bazarr"]
+        );
+        // Never without Jellyfin: Sonarr and Radarr alone (a list written by hand), or
+        // Jellyfin alone, get no Bazarr.
+        assert_eq!(
+            apps(json!(["sonarr", "radarr", "bazarr"]), Value::Null),
+            ["sonarr", "radarr"]
+        );
+        assert_eq!(apps(json!(["jellyfin"]), Value::Null), ["jellyfin"]);
     }
 }
 #[cfg(test)]
@@ -2575,7 +2652,7 @@ mod catalogue_tests {
             assert!(port > 0, "{id}");
             assert_eq!(super::app_port(id), Some(port));
         }
-        assert_eq!(super::MEDIA_APPS.len(), 8);
+        assert_eq!(super::MEDIA_APPS.len(), 9);
         assert!(
             !super::MEDIA_APPS.contains(&"immich") && !super::MEDIA_APPS.contains(&"nextcloud")
         );

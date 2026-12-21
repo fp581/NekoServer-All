@@ -1,6 +1,7 @@
 """Deploy isolated media Compose projects with guarded SSD/HDD mounts."""
 
 from neko_common import compose_image_override
+import bazarr_setup
 import custom_indexers
 import hashlib
 import os
@@ -14,6 +15,8 @@ from pathlib import Path
 from neko_common import (
     Fact,
     APP_PORTS,
+    SUBTITLES,
+    SUBTITLE_APP,
     files_root,
     DASHBOARD_DEFAULT_PORT,
     compose_up,
@@ -32,8 +35,8 @@ from neko_common import (
 
 
 DEPENDENCIES = ['docker', 'account_credentials']  # its logins are chosen before it first starts
-DESCRIPTION = 'Guarded deployment of eight independent media Compose projects (requires --apply)'
-SERVICES = ('jellyfin', 'navidrome', 'sonarr', 'radarr', 'lidarr', 'prowlarr', 'seerr', 'qbittorrent')
+DESCRIPTION = 'Guarded deployment of nine independent media Compose projects (requires --apply)'
+SERVICES = ('jellyfin', 'navidrome', 'sonarr', 'radarr', 'bazarr', 'lidarr', 'prowlarr', 'seerr', 'qbittorrent')
 
 
 def check_mount(path):
@@ -396,6 +399,8 @@ def app_folders(selected, configs, uid, gid, log):
             raise RuntimeError(f'Refusing symlink appdata: {target}')
         if name == 'seerr':
             adopt_seerr_folder(target, uid, gid, log)
+        if name == SUBTITLE_APP and bazarr_setup.seed(target, uid, gid):
+            log('Bazarr: its settings file was written with its API key, before its first start')
 
 
 def chosen_services(config, settings):
@@ -512,6 +517,7 @@ def _run(context):
     elif context.config.get(existing_page.COPIES):
         context.log('The folders waiting to be copied into the library are copied at the next setup run in a terminal')
     app_folders(selected, configs, uid, gid, context.log)
+    subtitles_settled(context, selected, data)
     # The download sources NekoServer adds to Prowlarr's catalogue (Torrentio), in its
     # custom definitions folder before it starts; Prowlarr reads that folder only then.
     new_definitions = custom_indexers.install(data, uid, gid, context.log) if 'prowlarr' in selected else []
@@ -525,6 +531,29 @@ def _run(context):
     context.log(
         'Media stack deployed. Run the onboarding module to connect accounts, libraries and API keys; verify actual playback.'
     )
+
+
+def subtitles_settled(context, selected, data, run=None):
+    """With Bazarr: its languages saved in the settings (SUBTITLES.md) and its guard
+    started before it first starts (bazarr_setup.GUARD). Without it: the guard removed."""
+    run = run or subprocess.run
+    if SUBTITLE_APP not in selected:
+        bazarr_setup.drop_guard(run, context.log)
+        return
+    import subtitles
+
+    if subtitles.remember_languages(context.config):
+        context.persist_config()
+        languages = subtitles.languages_said(context.config[SUBTITLES]['languages'])
+        context.log(LANGUAGES_SAVED.format(languages=languages))
+    bazarr_setup.keep_guard(data, run)
+
+
+# Said once the subtitle languages are chosen and saved in the settings.
+LANGUAGES_SAVED = (
+    'Subtitles: Bazarr looks for {languages} subtitles. To change the languages, set "languages" under '
+    '"subtitles" in the settings file (SUBTITLES.md says how)'
+)
 
 
 def redeploy(context, name, vpn, run=None):
@@ -698,6 +727,7 @@ def left_out(context, run=None):
     of media.services is, with their settings, data and media kept."""
     compose_dir = Path(context.config['data_mount']) / 'compose'
     stopped = stop_unselected(compose_dir, [], context.log, run, LEFT_OUT)
+    bazarr_setup.drop_guard(run or subprocess.run, context.log)
     if not stopped:
         context.log('Media apps: left out (none of them is switched on); nothing was set up')
 

@@ -67,6 +67,13 @@ SIGNED_IN = {
     # The media managers' API wants its key even with the sign-in cookie; the page the
     # web app loads first answers a signed-in browser only (and sends others to sign in).
     **{app: fetch_ok('/initialize.json') for app in ('sonarr', 'radarr', 'lidarr', 'prowlarr')},
+    # Bazarr puts its API key into its own page only for a browser it let in (account_setup
+    # bazarr_page_key): the page is fetched again and the key looked for.
+    'bazarr': """
+        return fetch('/', {credentials: 'same-origin', redirect: 'manual'})
+            .then(r => r.ok ? r.text() : '', () => '')
+            .then(page => /"apiKey":\\s*"[0-9a-f]{32}"/.test(page));
+    """,
     'qbittorrent': fetch_ok('/api/v2/app/preferences'),
     'seerr': fetch_ok('/api/v1/auth/me'),
     'immich': fetch_ok('/api/users/me'),

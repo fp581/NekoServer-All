@@ -2570,10 +2570,44 @@ def app_wanted(config, app):
     return all(media_group(config, group) for group in APP_GROUPS.get(app, ()))
 
 
+# Said wherever setup adds sources the apps fetch from: the download sources in Prowlarr,
+# and the subtitle sources in Bazarr.
+SOURCES_ADVICE = 'Use only providers and content you are authorized to access.'
+# Automatic subtitles (SUBTITLES.md) come with Sonarr and Radarr, "as a must" for 2.0: Bazarr
+# is counted whenever either of them is set up, whatever media.services lists, so a server
+# whose saved list predates Bazarr (1.2.10, any 2.0 release candidate) gets it by its next
+# setup run, upgrade or Add apps, with no change to its settings. Only with Jellyfin (the
+# owner's rule: a server without Jellyfin is not given it, nor its subtitles); a list
+# written by hand can hold Sonarr or Radarr without it. The one way to leave it out is the
+# hidden setting "wanted": false under SUBTITLES. Mirrored by the runtime (common.rs
+# media_services).
+SUBTITLES = 'subtitles'
+SUBTITLE_APP = 'bazarr'
+SUBTITLE_SOURCES = ('sonarr', 'radarr')
+SUBTITLE_PLAYER = 'jellyfin'
+
+
+def subtitles_wanted(config):
+    """The subtitles are not switched off by hand ("wanted": false under "subtitles")."""
+    section = config.get(SUBTITLES)
+    return not (isinstance(section, dict) and section.get('wanted') is False)
+
+
+def listed_media_apps(config, listed):
+    """`listed` (a media.services list) as setup reads it: Bazarr added when Jellyfin and
+    Sonarr or Radarr are on it and the subtitles are not switched off, else taken off."""
+    others = [app for app in listed if app != SUBTITLE_APP]
+    if not (subtitles_wanted(config) and SUBTITLE_PLAYER in others and set(others) & set(SUBTITLE_SOURCES)):
+        return others
+    return list(listed) if SUBTITLE_APP in listed else [*others, SUBTITLE_APP]
+
+
 def media_services(config):
     """The media apps set up: those in media.services whose groups are on (none with
-    every group off). One left out is stopped by the media step, and its data kept."""
-    return [app for app in config.get('media', {}).get('services', []) if app_wanted(config, app)]
+    every group off), Bazarr with Sonarr or Radarr (SUBTITLES). One left out is stopped by
+    the media step, and its data kept."""
+    wanted = [app for app in config.get('media', {}).get('services', []) if app_wanted(config, app)]
+    return listed_media_apps(config, wanted)
 
 
 # Which Navidrome login the person is given. Navidrome has two: the administrator, and a

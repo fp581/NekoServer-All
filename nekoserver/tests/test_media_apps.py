@@ -77,7 +77,8 @@ class SettingTests(unittest.TestCase):
             with self.subTest(wanted=wanted):
                 config = settings(wanted)
                 self.assertIs(neko_common.media_apps_wanted(config), expected)
-                self.assertEqual(neko_common.media_services(config), SERVICES if expected else [])
+                # A list from before Bazarr: it comes with Sonarr and Radarr all the same.
+                self.assertEqual(neko_common.media_services(config), [*SERVICES, 'bazarr'] if expected else [])
                 self.assertIs(neko_common.immich_wanted(config), expected)
 
     def test_immich_also_follows_its_own_switch(self):

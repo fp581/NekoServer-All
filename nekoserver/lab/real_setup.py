@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Setup itself, run for real on a PC (a GitHub runner): a fresh install, and upgrades from
 earlier releases, each ending with the apps connected, Byparr running, the download
-sites Cloudflare guards in Prowlarr, streaming in Jellyfin set up and Jellyfin able to
-delete films and shows (.github/workflows/real-apps.yml, job real-setup).
+sites Cloudflare guards in Prowlarr, streaming in Jellyfin set up, Jellyfin able to
+delete films and shows, and Bazarr set up and linked to Sonarr and Radarr, with its login
+and its guard, whether the server had it before or not (.github/workflows/real-apps.yml,
+job real-setup).
 
 Run in a NekoServer folder (the release being installed); my-config.json is the one there:
 
@@ -209,6 +211,33 @@ def torrentio_finds(key, torrentio):
     check(isinstance(found, int) and found > 0, 'Torrentio finds a film through Prowlarr', found)
 
 
+def bazarr_set_up(config, data):
+    """Bazarr, which comes with Sonarr and Radarr whatever the saved list of apps says
+    (an upgrade from a release without it too): running, its guard started, linked to
+    both, its login asked for, and NekoServer's profile in the server's languages."""
+    import bazarr_setup
+    import subtitles
+
+    check('neko-bazarr-bazarr-1' in running_containers(), 'Bazarr runs, set up by the upgrade or the install')
+    guard = subprocess.run(['systemctl', 'is-active', bazarr_setup.GUARD], capture_output=True, text=True, check=False)
+    check(guard.stdout.strip() == 'active', 'its guard for a way back is started', guard.stdout.strip())
+    bazarr = bazarr_setup.client_for(bazarr_setup.bazarr_key(data))
+    settings = bazarr.call(bazarr_setup.SETTINGS_API)
+    linked = {app: settings['general'].get(f'use_{app}') for app in ('sonarr', 'radarr')}
+    check(linked == {'sonarr': True, 'radarr': True}, 'Bazarr is linked to Sonarr and Radarr', linked)
+    check(
+        settings['auth'].get('type') == 'form',
+        "Bazarr asks for setup's login on its sign-in page",
+        settings['auth'].get('type'),
+    )
+    profiles = bazarr.call(bazarr_setup.PROFILES_API)
+    record = bazarr_setup.read_record(data) or {}
+    ours = next((p for p in profiles if p.get('profileId') == record.get('profile')), {})
+    wanted = subtitles.subtitle_languages(config)
+    found = [item.get('language') for item in ours.get('items', [])]
+    check(found == wanted, f"NekoServer's subtitle profile holds {', '.join(wanted)}", profiles)
+
+
 def check_server():
     sys.path.insert(0, str(HERE))
     import neko_common
@@ -218,6 +247,7 @@ def check_server():
     print(f'This folder holds NekoServer {neko_common.VERSION}')
     setup_finished(data)
     jellyfin_can_delete()
+    bazarr_set_up(config, data)
     text = (data / 'appdata' / 'prowlarr' / 'config.xml').read_text()
     key = re.search(r'<ApiKey>([^<]+)</ApiKey>', text).group(1)
     indexers = sources_added(key)
@@ -313,6 +343,14 @@ def monthly_check():
     ).stdout.split()
     down = [app for app in apps if f'neko-{app}' not in projects]
     check(not down, 'every app runs again afterwards', down)
+    if 'bazarr' in apps:
+        # The media check the monthly check ran (media-health --checking) wrote its report:
+        # Bazarr's row is its link to Sonarr and Radarr, read from its status.
+        try:
+            row = json_under(data, 'reports/media/latest.json')['integrations']['bazarr']
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            row = {'error': str(exc)}
+        check(row.get('result') == 'pass', "the app check finds Bazarr reaching Sonarr and Radarr", row)
     print('\nAll passed.' if not FAILED else '\nFailed: ' + '; '.join(FAILED))
     return 1 if FAILED else 0
 

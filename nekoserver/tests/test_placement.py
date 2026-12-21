@@ -96,7 +96,7 @@ class RowTests(unittest.TestCase):
     def test_what_each_rows_installation_drive_holds(self):
         self.assertEqual(placement.apps_of('photos'), ['immich'])
         self.assertEqual(
-            placement.apps_of('movies'), ['jellyfin', 'seerr', 'sonarr', 'radarr', 'prowlarr', 'qbittorrent']
+            placement.apps_of('movies'), ['jellyfin', 'seerr', 'sonarr', 'radarr', 'bazarr', 'prowlarr', 'qbittorrent']
         )
         self.assertEqual(placement.apps_of('music'), ['navidrome', 'lidarr'])
         self.assertEqual(placement.apps_of('cloud'), ['nextcloud'])
