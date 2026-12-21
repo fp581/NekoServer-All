@@ -1,7 +1,10 @@
 /* Runs functions of dashboard/app.js against a stand-in page. app.js is a plain page
    script, so a copy of it with one export line added is imported as a module (from a
    private temporary folder, removed afterwards). argv[2] is a JSON list of calls,
-   [name, argument]; the answers are printed as a JSON list in the same order. */
+   [name, argument]; the answers are printed as a JSON list in the same order. argv[3],
+   when given, is a JSON object {text: other text}: each of the page's own quoted texts
+   named there is put in the other's place first where the page shows it, as a rewording
+   or a translation would, so a test can show the page still behaves the same. */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -100,7 +103,14 @@ const CALLS = new Set([
   // The Updates page's System tab: which system updates NekoServer installs by itself.
   'systemUpdatesNote',
   // The page and card an alert is about (its Open button).
-  'issuePlace'
+  'issuePlace',
+  // The Sensors page and Home: temperatures by their group.
+  'processorTemperature',
+  'temperatureGroups',
+  'sensorRowLabel',
+  // A program opened on the desktop: the close at work for its row, and its menu's title.
+  'desktopAction',
+  'desktopMenu'
 ]);
 /* Calls answered from another function's result, with more of it; the ask* and media*
    ones run a piece of the page on a page that keeps what is put on it (ASK_PAGE below). */
@@ -155,7 +165,15 @@ const DETAILED = new Set([
   'appsTabWords',
   // The rc.13 controls: old backups, a nest's held backups and its kit, the nest's slots.
   'backupsFlow',
-  'nestFlow'
+  'nestFlow',
+  // A drive array member's row: its badge.
+  'memberBadge',
+  // A row of the Processes table: its cells.
+  'processCells',
+  // A fan curve's preset buttons.
+  'fanPresets',
+  // The Media folders page's backup question: what it says for a share, then a new folder.
+  'mediaBackupSaid'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -230,7 +248,11 @@ const ASK_PAGE = [
   'nestKitCard',
   'nestSettingsCard',
   'nestHostCard',
-  'nestNewSlotCard'
+  'nestNewSlotCard',
+  'memberRow',
+  'processRow',
+  'mediaBackupField',
+  'presetRow'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -299,7 +321,22 @@ Object.assign(globalThis, {
 });
 Object.defineProperty(globalThis, 'navigator', { value: stub(), configurable: true });
 
-const source = readFileSync(new URL('../dashboard/app.js', import.meta.url), 'utf8');
+/* The page's source with the texts argv[3] names reworded where they are shown. Where the
+   page compares something with the text (=== 'text', .startsWith('text'), case 'text':),
+   the text is left as it is, as a translation of what is shown would leave it. A text the
+   page does not show is a mistake in the test, so it stops here. */
+const COMPARED = String.raw`(?<!(?:===|!==|case|startsWith\(|endsWith\(|includes\(|indexOf\()\s*)`;
+function reworded(source, changes) {
+  return Object.entries(changes).reduce((changed, [was, now]) => {
+    const shown = new RegExp(COMPARED + "'" + was.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + "'", 'g');
+    if (!shown.test(changed)) throw new Error('The page shows no text ' + was + ' to reword');
+    return changed.replace(shown, () => JSON.stringify(now));
+  }, source);
+}
+const source = reworded(
+  readFileSync(new URL('../dashboard/app.js', import.meta.url), 'utf8'),
+  JSON.parse(process.argv[3] ?? '{}')
+);
 const folder = mkdtempSync(join(tmpdir(), 'neko-app-'));
 let app;
 try {
@@ -361,6 +398,21 @@ const SPECIAL = {
   groupableOutputs: ([fans, group]) => app.groupableOutputs(fans, group).map(o => o.id),
   upgradeAtWork: ([release, s, asked]) => app.upgradeAtWork(release, s, asked),
   addCard: ([item, s, busy]) => app.addCard(item, s, busy),
+  // The processor's temperature from fresh live readings, or the collector's (40 here).
+  processorTemperature: live => {
+    Object.assign(app.state, { live: { ...live, generated_at: Date.now() / 1000 }, liveError: null });
+    return app.processorTemperature({ metrics: { temperature: 40 } });
+  },
+  desktopAction: ({ actions, row }) => {
+    app.state.control = { apps: { actions } };
+    return app.desktopAction(row)?.key ?? null;
+  },
+  desktopMenu: ([r, name]) => app.desktopMenu(r, name).title,
+  // The Sensors page's temperature cards: each one's group, name and row labels.
+  temperatureGroups: temps =>
+    app
+      .temperatureGroups(temps)
+      .map(g => ({ id: g.id, name: g.name, labels: g.rows.map(t => app.sensorRowLabel(t, g.id)) })),
   gettingStarted: argument => app.gettingStarted(app.validStatus(argument)),
   companionWords: ([mood, s, issues]) => app.companionWords(mood, app.validStatus(s), issues),
   // The hero's words in a theme (DASHBOARD.md, "Themes"), kept as Settings keeps it.
@@ -535,6 +587,14 @@ function find(node, wanted) {
   return null;
 }
 const buttonNamed = (node, label) => find(node, n => n.tag === 'button' && n.textContent === label);
+/* A control by its key (keyed() on the page), or one whose key starts so; tests find
+   controls by key wherever the page gives one, so a change of words does not lose them. */
+const keyedIn = (node, key) => find(node, n => n.dataset?.focus === key);
+const keyedFrom = (node, start) => find(node, n => String(n.dataset?.focus ?? '').startsWith(start));
+/* A control by its key, or else a button by its words (`press` given by a test). */
+const control = (node, name) => keyedIn(node, name) ?? buttonNamed(node, name);
+/* The keys of the controls in a node, in order. */
+const keysIn = node => [node.dataset?.focus, ...node.children.flatMap(keysIn)].filter(Boolean);
 /* A press as a browser makes it: a button that is off does nothing. */
 const press = (node, ...given) => (node.disabled === true ? undefined : node.clicked(...given));
 /* The server: `answer(op or path, body)` gives each reply; every request is noted. */
@@ -618,7 +678,7 @@ SPECIAL.approveFlow = async argument => {
     sig: entry.repair.sig
   };
   // The card as it is now: its Approve button, pressed (when it still has one).
-  const again = buttonNamed(byId('ask-log'), 'Run this fix');
+  const again = keyedIn(byId('ask-log'), 'ask-run-fix');
   if (again) await again.clicked();
   return { first, second: { sent, card: shown(byId('ask-log')), state: entry.repair.state } };
 };
@@ -637,7 +697,7 @@ SPECIAL.bugBoxCopy = async argument => {
   Object.defineProperty(globalThis, 'navigator', { value: clipboard ? { clipboard } : {}, configurable: true });
   const box = app.bugBox('NekoServer x\nQuestion: why?');
   const area = find(box, n => n.tag === 'textarea');
-  await buttonNamed(box, 'Copy report').clicked();
+  await keyedIn(box, 'ask-copy-report').clicked();
   return { lines: shown(box), selected: area.selected, said: byId('toast').textContent };
 };
 // An answer that failed part-way, as the page gets it and shows it. argument: what
@@ -893,10 +953,10 @@ SPECIAL.libraryAdd = async ({ lib, name, email, tick, answer }) => {
   keptPage();
   const sent = server(path => (path === '/api/control/nest-library-add' ? answer : { ok: true, library: lib }));
   const card = app.libraryAddCard(lib);
-  labelled(card, 'Their name').value = name;
-  labelled(card, 'Their Tailscale login (email)').value = email;
+  keyedIn(card, 'library-add-name').value = name;
+  keyedIn(card, 'library-add-email').value = email;
   for (const label of tick) labelled(card, label).checked = true;
-  await buttonNamed(card, 'Add the family member').clicked();
+  await keyedIn(card, 'library-add').clicked();
   await settle();
   const added = app.NEST.added;
   app.NEST.added = null;
@@ -965,18 +1025,18 @@ SPECIAL.nestRestoreAfterPick = async ({ c, choose, early }) => {
   keptPage();
   const sent = server(() => ({ ok: true }));
   const card = app.nestRestoreCard(c);
-  const before = buttonNamed(card, 'Bring back a copy');
+  const before = keyedFrom(card, 'nest-bring-back:');
   const pick = find(card, n => n.tag === 'select');
   pick.value = choose;
   pick.clicked();
-  const bring = early ? before : buttonNamed(card, 'Bring back a copy');
+  const bring = early ? before : keyedFrom(card, 'nest-bring-back:');
   if (bring) {
     await bring.clicked();
     await settle();
   }
   return {
     words: shown(card),
-    offered: Boolean(buttonNamed(card, 'Bring back a copy')),
+    offered: Boolean(keyedFrom(card, 'nest-bring-back:')),
     sent: sent.filter(([path]) => path === '/api/control/nest-restore')
   };
 };
@@ -1043,7 +1103,8 @@ SPECIAL.vpnCard = async ({ status, press, file, user, password }) => {
   const card = app.vpnCard(status);
   if (!card) return null;
   const words = shown(card);
-  if (press) await buttonNamed(card, press).clicked();
+  const keys = keysIn(card);
+  if (press) await control(card, press).clicked();
   if (file) {
     const form = find(card, n => n.tag === 'form');
     const input = type => find(form, n => n.tag === 'input' && n.type === type);
@@ -1055,13 +1116,14 @@ SPECIAL.vpnCard = async ({ status, press, file, user, password }) => {
     await settle();
     return {
       words,
+      keys,
       sent,
       password: input('password').value,
       said: globalThis.document.getElementById('toast').textContent
     };
   }
   await settle();
-  return { words, sent };
+  return { words, sent, keys };
 };
 
 /* An Add apps card on a page just loaded (no tick chosen yet), for a reading: whether its
@@ -1073,9 +1135,9 @@ SPECIAL.addRetry = async ({ item, s }) => {
   const sent = server(() => ({ ok: false, error: 'E47', message: 'Not now' }));
   const card = app.addCardNode(item, [item], s, false);
   const tick = find(card, n => n.tag === 'input' && n.type === 'checkbox');
-  const pressed = find(card, n => n.tag === 'button' && ['Add', 'Try again'].includes(n.textContent));
+  const pressed = find(card, n => n.tag === 'button' && n.dataset.focus === 'add:' + item.id);
   await pressed.clicked();
-  await buttonNamed(byId('dialog-content'), 'Add ' + item.title).clicked();
+  await keyedIn(byId('dialog-content'), 'dialog-go').clicked();
   await settle();
   return { ticked: tick ? tick.checked : null, sent: sent.filter(([path]) => path === '/api/control/app-add') };
 };
@@ -1103,7 +1165,7 @@ SPECIAL.unlockRanOut = async which => {
   const submit = form => form.clicked({ preventDefault() {} });
   if (which === 'enrol') {
     app.enrolDialog({ mount: '/run/media/amy/CARD' }, 2);
-    await buttonNamed(byId('dialog-content'), 'Use as backup card 2').clicked();
+    await keyedIn(byId('dialog-content'), 'dialog-go').clicked();
   } else {
     app.renameDialog('fan', 'f1', 'Old', 'Fan 1');
     await submit(find(byId('dialog-content'), n => n.tag === 'form'));
@@ -1199,12 +1261,12 @@ SPECIAL.nestRestoreFlow = async ({ cards, steps, answer = { ok: true, message: '
     } else if (what === 'redraw') {
       card = app.nestRestoreCard(cards[value]);
     } else if (what === 'restore') {
-      await press(buttonNamed(card, 'Restore into the new folder'));
+      await press(keyedIn(card, 'nest-restore-go'));
       await settle();
       card = app.nestRestoreCard(cards[cards.length - 1]); // drawn again after the answer
     }
   }
-  const restore = buttonNamed(card, 'Restore into the new folder');
+  const restore = keyedIn(card, 'nest-restore-go');
   return {
     words: shown(card),
     off: restore ? restore.disabled === true : null,
@@ -1231,12 +1293,12 @@ SPECIAL.cardsTakeBack = async ({ drives, answer, twice = false, after = null }) 
   });
   app.renderCards();
   const before = shown(byId('cards-drives'));
-  const open = buttonNamed(byId('cards-drives'), 'Use these cards again');
+  const open = keyedIn(byId('cards-drives'), 'cards-take-back');
   if (!open) return { before, offered: false, sent: [] };
   press(open);
   const title = byId('dialog-title').textContent,
     dialog = shown(byId('dialog-content'));
-  const go = buttonNamed(byId('dialog-content'), 'Use these cards again');
+  const go = keyedIn(byId('dialog-content'), 'dialog-go');
   const pressed = [press(go)];
   if (twice) {
     pressed.push(press(go));
@@ -1567,6 +1629,57 @@ SPECIAL.backupsFlow = ({ status, steps = [], reply = { ok: true, message: 'They 
     held,
     routes: ['/api/control/old-backups-go']
   });
+};
+
+/* A drive array member's row (argument: the member as status.json has it): its badge's
+   look and words. */
+SPECIAL.memberBadge = member => {
+  keptPage();
+  const shownBadge = find(app.memberRow(member), n => n.className.startsWith('badge '));
+  return { look: shownBadge.className, words: shownBadge.textContent };
+};
+
+/* A row of the Processes table (argument: a process as the live service lists it): each
+   cell's look, its label for a phone's narrow table, and whether it holds the ⋯ menu. */
+SPECIAL.processCells = process => {
+  keptPage();
+  return app.processRow(process).children.map(td => ({
+    look: td.className,
+    label: td.dataset.label,
+    menu: td.children.some(n => n.tag === 'button')
+  }));
+};
+
+/* A fan card's preset buttons: their names and keys, and the curve a new card starts with
+   next to the one each button puts in. */
+SPECIAL.fanPresets = () => {
+  keptPage();
+  const card = {
+    draft: { points: [] },
+    editor: { selected: 0 },
+    edited() {
+      /* the chart is not drawn here */
+    }
+  };
+  const presets = app.presetRow(card).children.filter(b => text(b.dataset.focus).startsWith('preset:'));
+  return {
+    buttons: presets.map(b => [b.dataset.focus, b.textContent]),
+    start: app.draftFrom(null, []).points,
+    curves: presets.map(b => {
+      b.clicked();
+      return card.draft.points;
+    })
+  };
+};
+
+SPECIAL.mediaBackupSaid = asked => {
+  keptPage();
+  const box = app.mediaBackupField(asked);
+  const said = find(box, n => n.className === 'hint');
+  box.said(false);
+  const share = said.textContent;
+  box.said(true);
+  return [share, said.textContent];
 };
 
 /* One call after the other: the ones above each bring their own page and server. */

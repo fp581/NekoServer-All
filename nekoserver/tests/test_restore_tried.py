@@ -25,7 +25,8 @@ def restore_tried(backups, passed, said=None, nests=()):
     it. The acceptance checklist's own status says nothing: it is "unknown" here."""
     app = (ROOT / 'dashboard/app.js').read_text()
     helpers = '\n'.join(
-        re.search(rf'^const {name} = .*$', app, re.MULTILINE).group(0) for name in ('list', 'values', 'object', 'text')
+        re.search(rf'^const {name} = .*$', app, re.MULTILINE).group(0)
+        for name in ('list', 'values', 'object', 'text', 'SETUP_COMMAND', 'RECOVER_COMMAND', 'ACCEPTANCE_COMMAND')
     )
     names = re.search(r'^const RESTORE_NAMES = \{.*?\};', app, re.MULTILINE | re.DOTALL).group(0)
     how = '\n'.join(

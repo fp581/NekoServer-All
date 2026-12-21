@@ -1186,13 +1186,16 @@ class CatCompanionTests(unittest.TestCase):
             ('addCard', [item('installed'), short, False]),
         )
         self.assertEqual((installed['label'], installed['action'], installed['choice']), ('Installed', None, None))
+        self.assertEqual(installed['state'], 'installed')
         self.assertNotIn('Needs: Room on the apps drive for your music.', installed['lines'])
         self.assertEqual(addable['action']['label'], 'Add')
+        self.assertEqual((addable['action']['kind'], addable['action']['again']), ('add', False))
         self.assertFalse(addable['action']['disabled'])
         self.assertEqual(addable['choice']['label'], 'Also find and download new ones')
         self.assertIn('Needs: Room on the apps drive for your music.', addable['lines'])
         self.assertTrue(busy['action']['disabled'])  # one add at a time
         self.assertEqual(not_here['label'], 'Not on this server')
+        self.assertEqual(not_here['state'], 'not_here')
         self.assertIsNone(not_here['action'])
         self.assertIn('No desktop on this PC', not_here['lines'][-1])
         self.assertIsNone(terminal['action'])
@@ -1203,8 +1206,10 @@ class CatCompanionTests(unittest.TestCase):
         self.assertEqual(vpn_on['state'], 'installed')
         self.assertEqual(needs_you['label'], 'Needs you')
         self.assertEqual(needs_you['action']['label'], 'Try again')
+        self.assertEqual((needs_you['state'], needs_you['action']['again']), ('needs_you', True))
         self.assertIn('Still to do: Sign in to Steam on the TV.', needs_you['lines'])
         self.assertEqual(unfinished['action']['label'], 'Try again')
+        self.assertIs(unfinished['action']['again'], True)
         self.assertTrue(any('sudo tailscale up' in line for line in nest['lines']))
         self.assertEqual(nest['links'][0]['url'], 'https://login.tailscale.com/admin/machines')
         # A server already short of memory is told so before an add, not after it stalled.
@@ -2046,24 +2051,28 @@ class DownloadVpnCardTests(unittest.TestCase):
         self.assertIn('VPN file: none yet.', said['words'])
         self.assertNotIn('Switch VPN on', said['words'])
         self.assertIn('Use this file and switch VPN on', said['words'])
+        self.assertEqual(said['keys'], ['vpn-file'], 'no switch without a file, only the file')
 
     def test_no_card_without_qbittorrent_and_no_buttons_with_the_drive_away(self):
         self.assertIsNone(page(['vpnCard', {'status': status()}])[0])
-        words = self.card({'state': 'unknown'})['words']
-        self.assertIn('Unknown while the apps drive is not connected.', words)
-        self.assertNotIn('Use this file', words)
+        said = self.card({'state': 'unknown'})
+        self.assertIn('Unknown while the apps drive is not connected.', said['words'])
+        self.assertNotIn('Use this file', said['words'])
+        self.assertEqual(said['keys'], [])
 
     def test_docker_not_answering_keeps_the_buttons(self):
-        words = self.card({'state': 'no_answer', 'on': True, 'wanted': True, 'file': 'wireguard'})['words']
+        said = self.card({'state': 'no_answer', 'on': True, 'wanted': True, 'file': 'wireguard'})
+        words = said['words']
         self.assertIn('Docker did not answer just now', words)
         self.assertNotIn('apps drive is not connected', words)
         self.assertIn('Switch VPN off', words)
         self.assertIn('Use this file', words)
+        self.assertEqual(said['keys'], ['vpn-switch', 'vpn-file'])
 
     def test_the_switch_sends_on_or_off(self):
-        said = self.card({'state': 'off', 'wanted': False, 'file': 'wireguard'}, press='Switch VPN on')
+        said = self.card({'state': 'off', 'wanted': False, 'file': 'wireguard'}, press='vpn-switch')
         self.assertEqual(said['sent'][0], ['/api/control/download-vpn', {'switch': 'on'}])
-        said = self.card({'state': 'up', 'wanted': True, 'file': 'wireguard'}, press='Switch VPN off')
+        said = self.card({'state': 'up', 'wanted': True, 'file': 'wireguard'}, press='vpn-switch')
         self.assertEqual(said['sent'][0], ['/api/control/download-vpn', {'switch': 'off'}])
 
     def test_a_new_file_is_sent_with_its_login_and_the_password_is_cleared(self):
@@ -2099,13 +2108,14 @@ class DownloadVpnCardTests(unittest.TestCase):
         self.assertIn('Not switched on yet', said['words'])
         self.assertIn('qBittorrent is stopped, still downloads from your home address', said['words'])
         self.assertIn('a backup was still running', said['words'])
-        said = self.card(vpn, press='Try again')
+        said = self.card(vpn, press='vpn-again')
         self.assertEqual(said['sent'][0], ['/api/control/download-vpn', {'switch': 'on'}])
         off = self.card({'state': 'up', 'on': True, 'wanted': False, 'file': 'wireguard', 'not_applied': True})
         self.assertIn('Not switched off yet', off['words'])
         self.assertNotIn('Connected', off['words'])
         applied = self.card({'state': 'up', 'on': True, 'wanted': True, 'file': 'wireguard', 'not_applied': False})
         self.assertNotIn('Try again', applied['words'])
+        self.assertNotIn('vpn-again', applied['keys'])
 
     def test_its_alert_opens_the_vpns_own_guide(self):
         alert = {'id': 'download-vpn:down', 'level': 'warning', 'title': 'Downloads stopped', 'detail': 'x'}
