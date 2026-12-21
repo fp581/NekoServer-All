@@ -4933,6 +4933,9 @@ function outsideLink(label, address) {
    (their Tailscale login, and that they must accept it), the access rule (with its Copy
    button), and what the share opens under Tailscale's default policy. Open until backups
    have come in, then folded away. */
+/* The made-up login the nest's access rule names when no login was given (nest/host.rs
+ * policy): the hint quotes it as it is in the rule, so it is never reworded or translated. */
+const POLICY_PLACEHOLDER = 'family-member@example.com';
 function nestReachHelp(h, slot) {
   const machine = object(h.machine);
   // A slot invited at the nest machine keeps its one step while that machine is not on for
@@ -4990,7 +4993,9 @@ function nestReachHelp(h, slot) {
         'reason',
         'You didn’t give a Tailscale login for ' +
           who +
-          '. In the rule, put their Tailscale email in place of family-member@example.com.'
+          '. In the rule, put their Tailscale email in place of ' +
+          POLICY_PLACEHOLDER +
+          '.'
       )
     );
   }

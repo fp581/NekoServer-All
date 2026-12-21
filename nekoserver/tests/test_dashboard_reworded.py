@@ -227,6 +227,11 @@ class FrozenMarkerTests(unittest.TestCase):
         self.assertEqual(self.APP.count("'BUG REPORT:'"), 1)
         self.assertEqual(self.APP.count("'ACTION:'"), 1)
 
+    def test_the_access_rule_s_placeholder_is_the_one_the_nest_writes(self):
+        host = (ROOT / 'runtime' / 'src' / 'nest' / 'host.rs').read_text()
+        self.assertEqual(self.constant('POLICY_PLACEHOLDER'), 'family-member@example.com')
+        self.assertIn('"family-member@example.com"', host)
+
     def test_tailscale_s_own_state_word_is_read_as_tailscale_writes_it(self):
         # The collector passes Tailscale's BackendState on unchanged (collect.rs login_state).
         collect = (ROOT / 'runtime' / 'src' / 'collect.rs').read_text()
