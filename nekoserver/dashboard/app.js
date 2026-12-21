@@ -7807,11 +7807,16 @@ function processCount(p, rows) {
   }
   return (numeric(p.count) ? p.count : rows.length) + ' running';
 }
+/* Whether a process row is found by what was typed in the search box: its name, its app's
+ * name, its app's id (the same in every language) or its number. */
+function processMatches(r, query) {
+  return (text(r.name) + ' ' + appName(r) + ' ' + text(r.app) + ' ' + r.pid).toLowerCase().includes(query);
+}
 function renderProcesses() {
   const p = object(state.processes),
     rows = list(p.rows);
   const query = $('process-search').value.trim().toLowerCase();
-  const shown = rows.filter(r => (text(r.name) + ' ' + appName(r) + ' ' + r.pid).toLowerCase().includes(query));
+  const shown = rows.filter(r => processMatches(r, query));
   shown.sort(PROCESS_SORTS[$('process-sort').value] || PROCESS_SORTS.cpu);
   const pages = Math.max(1, Math.ceil(shown.length / 50));
   state.processPage = Math.min(state.processPage, pages - 1);

@@ -447,5 +447,25 @@ class HarnessByKeyTests(unittest.TestCase):
             self.assertEqual(answer['sent'][0][1]['email'], 'amy@example.com')
 
 
+
+@unittest.skipUnless(NODE, 'node is not installed')
+class ProcessSearchTests(unittest.TestCase):
+    """The Processes page's search finds an app's programs by the app's id too, so a
+    person who types the app's usual name still finds them when its shown name is
+    translated (B19)."""
+
+    def test_a_program_is_found_by_its_app_s_id_whatever_the_app_is_called(self):
+        row = {'name': 'ffmpeg', 'app': 'jellyfin', 'pid': 7}
+        for name in ('Jellyfin', 'Jellyfín'):  # as the server names the app, then translated
+            with self.subTest(name=name):
+                apps = [{'id': 'jellyfin', 'name': name}]
+                answers = page(
+                    ('processMatches', [row, 'jellyfin', apps]),
+                    ('processMatches', [row, name.lower(), apps]),
+                    ('processMatches', [row, 'sonarr', apps]),
+                )
+                self.assertEqual(answers, [True, True, False])
+
+
 if __name__ == '__main__':
     unittest.main()

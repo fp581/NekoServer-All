@@ -110,7 +110,9 @@ const CALLS = new Set([
   'sensorRowLabel',
   // A program opened on the desktop: the close at work for its row, and its menu's title.
   'desktopAction',
-  'desktopMenu'
+  'desktopMenu',
+  // The Processes page's search: whether a row is found by what was typed.
+  'processMatches'
 ]);
 /* Calls answered from another function's result, with more of it; the ask* and media*
    ones run a piece of the page on a page that keeps what is put on it (ASK_PAGE below). */
@@ -410,6 +412,11 @@ const SPECIAL = {
     return app.desktopAction(row)?.key ?? null;
   },
   desktopMenu: ([r, name]) => app.desktopMenu(r, name).title,
+  // With the apps as the server names them (their shown names may be translated).
+  processMatches: ([r, query, applications]) => {
+    app.state.status = { applications };
+    return app.processMatches(r, query);
+  },
   // The Sensors page's temperature cards: each one's group, name and row labels.
   temperatureGroups: temps =>
     app
