@@ -34,7 +34,17 @@ APPS = {
         ('navidrome_listener', 'navidrome', ' listener (non-admin)'),
         *(
             (app, app, ADMIN)
-            for app in ('sonarr', 'radarr', 'lidarr', 'prowlarr', 'qbittorrent', 'seerr', 'immich', 'nextcloud')
+            for app in (
+                'sonarr',
+                'radarr',
+                'bazarr',
+                'lidarr',
+                'prowlarr',
+                'qbittorrent',
+                'seerr',
+                'immich',
+                'nextcloud',
+            )
         ),
     )
 }

@@ -376,6 +376,14 @@
       "groups": ["movies", "movies_downloads"]
     },
     {
+      "id": "bazarr",
+      "name": "Bazarr",
+      "role": "Subtitles for films and shows",
+      "port": 6767,
+      "media": true,
+      "groups": ["movies", "movies_downloads"]
+    },
+    {
       "id": "lidarr",
       "name": "Lidarr",
       "role": "Manage your music library",

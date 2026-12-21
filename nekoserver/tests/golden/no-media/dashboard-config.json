@@ -127,7 +127,8 @@
         "apps": [
           "seerr",
           "sonarr",
-          "radarr"
+          "radarr",
+          "bazarr"
         ],
         "on": true,
         "way": "add",

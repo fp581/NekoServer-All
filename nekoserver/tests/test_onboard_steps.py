@@ -19,13 +19,14 @@ sys.path.insert(0, str(ROOT))
 
 import onboard  # noqa: E402
 
-APPS = ['jellyfin', 'seerr', 'sonarr', 'radarr', 'prowlarr', 'qbittorrent']
+APPS = ['jellyfin', 'seerr', 'sonarr', 'radarr', 'bazarr', 'prowlarr', 'qbittorrent']
 FIRST = {'check': 'drives', 'status': 'pass'}
 LIBRARIES = [
     {'check': 'jellyfin:libraries', 'status': 'pass'},
     {'check': 'seerr:request_providers', 'status': 'needs_setup'},
 ]
 PROVIDERS = [{'check': 'seerr:providers', 'status': 'pass'}]
+SUBTITLES = [{'check': 'bazarr:connected', 'status': 'pass'}]
 READY = [{'check': 'apps_ready', 'status': 'pass'}]
 NOTHING_TO_CONNECT = 'No app connections apply to the selected apps; checking their accounts and readiness.'
 
@@ -41,6 +42,11 @@ class Onboarding:
         self.report_calls = []
         self.music = object()  # the music library onboarding found
         self.checked = []  # the settings the apps' readiness checks were given
+        self.subtitles = []  # the apps Bazarr's step was given, and whether it applied
+
+    def bazarr(self, root, apply, apps, config):
+        self.subtitles.append((tuple(apps), apply))
+        return [dict(r) for r in SUBTITLES] if 'bazarr' in apps else []
 
     def run_program(self, script, argv):
         self.ran[Path(script).name] = [str(x) for x in argv]
@@ -76,6 +82,7 @@ class Onboarding:
             mock.patch.object(onboard.media_libraries, 'configure', return_value=[dict(r) for r in LIBRARIES]),
             mock.patch.object(onboard.seerr_providers, 'configure', return_value=[dict(r) for r in PROVIDERS]),
             mock.patch.object(onboard.seerr_providers, 'request_folders', return_value=[]),
+            mock.patch.object(onboard.bazarr_setup, 'configure', side_effect=self.bazarr),
             mock.patch('existing_page.libraries', return_value=[]),
             mock.patch.object(onboard.media_readiness, 'check', side_effect=self.readiness),
             contextlib.redirect_stdout(said),
@@ -111,11 +118,13 @@ class FullOnboardingTests(unittest.TestCase):
                 ('source_import', 'pass'),
                 ('jellyfin:libraries', 'pass'),  # Seerr's providers come from their own step
                 ('seerr:providers', 'pass'),
+                ('bazarr:connected', 'pass'),  # Bazarr linked once the connector has run
                 ('connector', 'pass'),
                 ('apps_ready', 'pass'),
             ],
         )
         self.assertEqual(run.code, 0)
+        self.assertEqual(run.subtitles, [(tuple(APPS), True)])
         self.assertEqual([(c['data_mount'], c['media_mount']) for c in run.checked], [(str(run.root), str(run.media))])
         self.assertEqual(run.said[:2], ['       pass  drives', f'Report: {run.root}/reports/onboarding.json'])
 
@@ -135,7 +144,7 @@ class FullOnboardingTests(unittest.TestCase):
         self.assertNotIn('--download-clients', cmd)
         self.assertNotIn(('seerr:providers', 'pass'), run.written)
         # Nor is it checked: a Seerr whose login waits has not had its first-run page yet.
-        self.assertEqual(run.checked[0]['media']['services'], ['jellyfin', 'sonarr', 'radarr', 'prowlarr'])
+        self.assertEqual(run.checked[0]['media']['services'], ['jellyfin', 'sonarr', 'radarr', 'bazarr', 'prowlarr'])
 
     def test_a_connector_that_fails_fails_onboarding(self):
         run = Onboarding(exits={'media-connect.py': 1})('--configure', '--apply')

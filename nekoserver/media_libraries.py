@@ -306,6 +306,32 @@ def watch_library(client, library, log=print, on_share=False):
     log(f'jellyfin: real time monitoring switched on for the library "{library.get("Name", "")}": {said}')
 
 
+# The report's row of the libraries whose subtitles Bazarr finds (reported only).
+SUBTITLES_ROW = 'jellyfin:subtitles'
+
+
+def subtitles_left_to_bazarr(client, log=print):
+    """In the films and shows libraries setup made, whose files Sonarr and Radarr keep,
+    Bazarr finds the subtitles: Jellyfin is given no subtitle languages to download there
+    (its SubtitleDownloadLanguages emptied), so the two never fetch for the same film. The
+    person's own folders (Add existing libraries) are not Bazarr's and are left as they
+    are. Its row, reported only (media_readiness.REPORTED_ONLY): without a subtitle plugin
+    Jellyfin downloads none anyway."""
+    try:
+        listed = folders(client)
+        for category, name, kind in LIBRARIES:
+            library = matching(listed, category, name, kind)
+            options = library.get('LibraryOptions') if library else None
+            if not isinstance(options, dict) or not options.get('SubtitleDownloadLanguages'):
+                continue
+            payload = {'Id': library['ItemId'], 'LibraryOptions': {**options, 'SubtitleDownloadLanguages': []}}
+            client.call('/Library/VirtualFolders/LibraryOptions', 'POST', payload)
+            log(f'jellyfin: the library "{name}" leaves its subtitles to Bazarr, so Jellyfin downloads none there')
+    except (RuntimeError, ValueError, TypeError, KeyError) as exc:
+        return [row(SUBTITLES_ROW, 'needs_setup', f'Jellyfin\'s subtitle downloads could not be checked: {exc}')]
+    return [row(SUBTITLES_ROW, 'pass')]
+
+
 def sign_in(client, user, secret):
     """Sign the client in as a Jellyfin administrator (the password is not kept)."""
     if not secret:
@@ -603,6 +629,8 @@ def configure(
                 results += more(jf)
             if apply:
                 ensure_readiness_key(jf, root)
+            if apply and 'bazarr' in apps:
+                results += subtitles_left_to_bazarr(jf)
         except SetupRequired as exc:
             return [row('jellyfin:setup', 'needs_setup', str(exc))]
         except (RuntimeError, ValueError, TypeError, KeyError, EOFError):

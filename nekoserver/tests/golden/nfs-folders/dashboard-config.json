@@ -22,6 +22,7 @@
       "navidrome",
       "sonarr",
       "radarr",
+      "bazarr",
       "lidarr",
       "prowlarr",
       "seerr",
@@ -81,7 +82,7 @@
   "assistant": {
     "wanted": false
   },
-  "acceptance_scope": "9e48bc75c1bd12047a6b5d5b38130f32e72a2cd9f122e23a5c0ee355571506c5",
+  "acceptance_scope": "78b65b3a2c8127fb3872f7eb935b645ef243eba31bcc90af02f1917945adcd93",
   "add_apps": {
     "items": [
       {
@@ -140,7 +141,8 @@
         "apps": [
           "seerr",
           "sonarr",
-          "radarr"
+          "radarr",
+          "bazarr"
         ],
         "on": true,
         "way": "add",

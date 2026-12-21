@@ -58,7 +58,7 @@ class CatalogueTests(unittest.TestCase):
         config['media_apps'] = {'movies': False, 'music': True, 'music_downloads': False, 'photos': True}
         listed = {i['id']: i for i in add_apps.catalogue(config, {'tv': 'No desktop on this PC'})['items']}
         self.assertEqual(listed['media_movies']['apps'], ['jellyfin'])
-        self.assertEqual(listed['movies_downloads']['apps'], ['seerr', 'sonarr', 'radarr'])
+        self.assertEqual(listed['movies_downloads']['apps'], ['seerr', 'sonarr', 'radarr', 'bazarr'])
         self.assertEqual(listed['music_downloads']['apps'], ['lidarr'])
         self.assertEqual(listed['nextcloud']['apps'], ['nextcloud'])
         self.assertEqual(listed['tv']['apps'], [])
@@ -487,8 +487,17 @@ class OwnAppListTests(unittest.TestCase):
         config['media']['services'] = ['jellyfin']
         add_apps.switch_on(config, 'movies_downloads')
         self.assertEqual(
-            config['media']['services'], ['jellyfin', 'sonarr', 'radarr', 'prowlarr', 'seerr', 'qbittorrent']
+            config['media']['services'], ['jellyfin', 'sonarr', 'radarr', 'bazarr', 'prowlarr', 'seerr', 'qbittorrent']
         )
+
+    def test_a_list_from_before_bazarr_still_has_finding_and_downloading_on(self):
+        # 1.2.10 and the 2.0 release candidates listed no Bazarr: it comes with Sonarr and
+        # Radarr all the same, so the page never offers to add what the server has.
+        config = shipped()
+        config['media']['services'] = [app for app in config['media']['services'] if app != 'bazarr']
+        extra = add_apps.explanations.EXTRA_BY_ID['movies_downloads']
+        self.assertIs(add_apps.switched_on(config, extra), True)
+        self.assertIn('bazarr', media_services(config))
 
     def test_settings_without_a_list_get_none(self):
         config = shipped()

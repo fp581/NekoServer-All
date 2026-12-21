@@ -24,6 +24,7 @@ from neko_common import (
     app_ports,
     app_wanted,
     files_root,
+    listed_media_apps,
     safe_path,
     local_opener,
     checked_settings,
@@ -1601,7 +1602,7 @@ def main(argv=None):
     # the media step: there is nothing to connect it to, and the connections setup made to
     # it are taken away (--remove-stale) as for an app taken out of media.services.
     listed = config.get('media', {}).get('services', list(PORTS) + ['qbittorrent'])
-    selected = [x for x in listed if app_wanted(config, x)]
+    selected = listed_media_apps(config, [x for x in listed if app_wanted(config, x)])
     apps = tuple(x for x in ('sonarr', 'radarr', 'lidarr') if x in selected)
     root = mounted_ssd(parser, args, config)
     actions = chosen_actions(args, root, config, apps, selected)
