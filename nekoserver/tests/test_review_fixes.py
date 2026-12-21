@@ -3108,6 +3108,24 @@ class HddPolicyTests(unittest.TestCase):
 
         self.assertEqual(server_os.hdd_service_said('runtime failed', run=broken), '')
 
+    def test_what_the_service_did_is_read_from_its_line_for_programs(self):
+        from modules import server_os
+
+        def result(journal):
+            return server_os.hdd_result(run=lambda argv, **_: mock.Mock(stdout=journal))
+
+        journal = (
+            'Drive power settings: reworded\n'
+            'NekoServer HDD policy result: {"applied": false, "said": "left to the drive itself, as it is connected by USB"}\n'
+        )
+        self.assertEqual(
+            result(journal), {'applied': False, 'said': 'left to the drive itself, as it is connected by USB'}
+        )
+        # A runtime of 2.0.0-rc.14 or earlier writes no such line: none is made up.
+        self.assertIsNone(result('Drive power settings: left to the drive itself, as it is connected by USB\n'))
+        self.assertIsNone(result('NekoServer HDD policy result: not json\n'))
+        self.assertEqual(server_os.HDD_RESULT, 'NekoServer HDD policy result: ')
+
 
 class GatewayStateOwnerTests(unittest.TestCase):
     """After Linux is reinstalled, its caddy account gets another number: the gateway's

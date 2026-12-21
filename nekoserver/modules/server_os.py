@@ -1,5 +1,6 @@
 """Install OS-wide no-sleep policy, bounded journal and guarded HDD boot policy."""
 
+import json
 import os
 import re
 from pathlib import Path
@@ -564,9 +565,31 @@ def hdd_policy_on(context, policy):
             + HDD_UNIT,
         }
     # What the service did: the timer it set, or why the drive keeps its own settings
-    # (in a USB case, an SSD, encrypted): nothing for anyone to do then.
-    said = hdd_service_said('Drive power settings:')
+    # (in a USB case, an SSD, encrypted): nothing for anyone to do then. Read from its line
+    # for programs; a runtime of 2.0.0-rc.14 or earlier writes only the line for people.
+    result = hdd_result()
+    said = result['said'] if result else hdd_service_said(OLD_HDD_SAID)
     context.log('HDD power settings: ' + said if said else 'Verified SATA media HDD policy applied at boot: ' + policy)
+
+
+# How the runtime's HDD policy service begins its line for programs (os_policy.rs
+# RESULT_LINE): JSON with "applied" and "said". A format, never reworded.
+HDD_RESULT = 'NekoServer HDD policy result: '
+# How a runtime of 2.0.0-rc.14 or earlier began its line for people, the only one it wrote.
+OLD_HDD_SAID = 'Drive power settings:'
+
+
+def hdd_result(run=subprocess.run):
+    """The HDD policy service's last result for programs ({'applied', 'said'}), or None
+    when its log holds none (an older runtime, or no log)."""
+    found = hdd_service_said(HDD_RESULT, run)
+    try:
+        value = json.loads(found) if found else None
+    except ValueError:
+        return None
+    if isinstance(value, dict) and isinstance(value.get('applied'), bool) and isinstance(value.get('said'), str):
+        return value
+    return None
 
 
 def hdd_service_said(marker, run=subprocess.run):
