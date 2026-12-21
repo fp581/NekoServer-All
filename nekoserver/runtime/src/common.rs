@@ -112,6 +112,13 @@ impl Error {
     pub fn is(&self, kind: ErrorKind) -> bool {
         self.kind == kind
     }
+    /// The same error, with what the program behind it said (`program_said`).
+    pub fn saying(self, said: &str) -> Self {
+        Self {
+            program_said: said.into(),
+            ..self
+        }
+    }
     /// What the failed program said (see `program_said`), "" when no program said it.
     pub fn program_said(&self) -> &str {
         &self.program_said

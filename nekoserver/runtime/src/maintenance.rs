@@ -1655,11 +1655,10 @@ fn probe_gave_up(error: &Error, elapsed: u64) -> bool {
 }
 /// What the health check says when it gives up on the test file (`error`, PROBE_FAILED).
 fn probe_advice(error: &Error, elapsed: u64) -> String {
-    let said = error.to_string();
     format!(
         "{} after {elapsed} seconds, though Nextcloud answers ({}). Its files folder on the media drive may no longer belong to Nextcloud, after a new drive for example. Run setup again so it gives the folder back, or look in Nextcloud's log. The command is  sudo bash install.sh",
         PROBE_FAILED.trim_end_matches(": "),
-        said.strip_prefix(PROBE_FAILED).unwrap_or(&said)
+        error.program_said()
     )
 }
 /// Whether the health check goes on waiting after `wait` seconds (`elapsed` now): for an
@@ -1838,7 +1837,9 @@ impl Probe<'_> {
                 &script,
             ],
         )
-        .map_err(|e| Error::of(ErrorKind::ProbeFailed, &format!("{PROBE_FAILED}{e}")))?;
+        .map_err(|e| {
+            Error::of(ErrorKind::ProbeFailed, &format!("{PROBE_FAILED}{e}")).saying(&e.to_string())
+        })?;
         Ok(())
     }
     /// Immich's database answers a query.
@@ -6238,7 +6239,18 @@ pub fn update_apps(a: &Args) -> Result<()> {
     // line each, are kept beside it for the next Update now (standing_failures).
     let failures = told.failed.take();
     if result.is_err() && !failures.is_empty() {
-        let _ = backup::note_failed_report(&cfgpath, &data, "updates", "failures", json!(failures));
+        let _ = backup::note_failed_report(
+            &cfgpath,
+            &data,
+            "updates",
+            "failures",
+            json!(failures.lines),
+        );
+    }
+    // Which app or part each line is about, for the next Update now (standing_failures).
+    if !failures.is_empty() {
+        let apps = (FAILURE_APPS, json!(failures.apps));
+        let _ = backup::note_report(&cfgpath, &data, "updates", &["fail", "partial"], apps);
     }
     let result = match result {
         Err(_) if told.undone.get() => {
@@ -6384,13 +6396,36 @@ fn update_now_target(value: &str, apps: &[String]) -> Result<Option<(String, Str
 #[derive(Default)]
 struct Told {
     undone: std::cell::Cell<bool>,
-    failed: std::cell::RefCell<Vec<String>>,
+    failed: std::cell::RefCell<Failures>,
+}
+/// The failures of an update night, one line each for people, and the app or part each
+/// line is about (its id), for the programs that read them back (standing_failures).
+#[derive(Default, Clone, Debug, PartialEq)]
+pub(crate) struct Failures {
+    lines: Vec<String>,
+    apps: Vec<String>,
+}
+impl Failures {
+    pub(crate) fn push(&mut self, app: &str, line: String) {
+        self.apps.push(app.to_string());
+        self.lines.push(line);
+    }
+    fn extend(&mut self, other: &Failures) {
+        self.lines.extend(other.lines.iter().cloned());
+        self.apps.extend(other.apps.iter().cloned());
+    }
+    pub(crate) fn len(&self) -> usize {
+        self.lines.len()
+    }
+    pub(crate) fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
 }
 /// The failures of the last update night (or Update now) about other apps and parts, which
 /// still stand while Update now installs one app, and whether they were all updates undone.
 #[derive(Default)]
 struct Standing {
-    lines: Vec<String>,
+    lines: Failures,
     undone: bool,
 }
 /// What the last run's `report` said failed, except what it said of `app` (Update now on it
@@ -6400,26 +6435,50 @@ struct Standing {
 /// Without this, Update now on one app turned a failed night's report to "pass", and the
 /// alert about another app (or a part left broken) went away.
 fn standing_failures(report: &Value, app: &str) -> Standing {
-    let lines = match report["status"].as_str() {
+    let lines: Vec<&str> = match report["status"].as_str() {
         Some("partial") => &report["missing"],
         Some("fail") => &report["failures"],
         _ => &Value::Null,
-    };
-    let about_app = |line: &str| {
-        line.strip_prefix(app)
-            .is_some_and(|rest| rest.starts_with(' ') || rest.starts_with(':'))
-    };
+    }
+    .as_array()
+    .into_iter()
+    .flatten()
+    .filter_map(Value::as_str)
+    .collect();
+    let apps = lines_apps(report, &lines);
+    let mut standing = Failures::default();
+    for (line, about) in lines.iter().zip(apps) {
+        if about != app {
+            standing.push(&about, line.to_string());
+        }
+    }
     Standing {
-        lines: lines
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .filter(|line| !about_app(line))
-            .map(str::to_string)
-            .collect(),
+        lines: standing,
         undone: report["rolled_back"] == true,
     }
+}
+/// The app or part each of a report's failure `lines` is about: the report's
+/// "failure_apps", which update_apps saves beside them, when it still matches them line
+/// for line (a report cut to fit keeps fewer lines); else, as in a report of 2.0.0-rc.14 or
+/// earlier, which has none, each line's first word (old_line_app).
+fn lines_apps(report: &Value, lines: &[&str]) -> Vec<String> {
+    let saved: Vec<&str> = report[FAILURE_APPS]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if saved.len() == lines.len() {
+        return saved.into_iter().map(str::to_string).collect();
+    }
+    lines.iter().map(|line| old_line_app(line)).collect()
+}
+/// The report's list of the app or part each failure line is about (update_apps).
+const FAILURE_APPS: &str = "failure_apps";
+/// The app a failure line of 2.0.0-rc.14 or earlier is about: those releases began each
+/// one with the app's id, followed by a space or ":".
+fn old_line_app(line: &str) -> String {
+    line.split([' ', ':']).next().unwrap_or("").to_string()
 }
 /// `only`: "Update now" for that one app, with exactly the version chosen; `standing`: the
 /// failures of the last run it leaves standing.
@@ -6436,7 +6495,7 @@ fn install_due(
     let settle = crate::updates::settle_days(cfg);
     let now = common::now();
     let work = data.join(crate::updates::FOLDER).join(WORK);
-    let (mut done, mut failed) = (vec![], vec![]);
+    let (mut done, mut failed) = (vec![], Failures::default());
     // How many of `failed` are updates undone.
     let mut undone_now = 0;
     let apps = match only {
@@ -6447,7 +6506,7 @@ fn install_due(
         let found = waiting_version(data, &pending, &approved, &app, now, settle, only);
         let Some(found) = found else {
             if only.is_some() {
-                failed.push(format!(
+                failed.push(&app, format!(
                     "{app}: the version you chose is no longer waiting. Check for updates looks again"
                 ));
             }
@@ -6486,8 +6545,8 @@ fn install_due(
                 if let Err(e) = resumed {
                     if !installed {
                         let broken = left_broken(&app, &failure, &e);
-                        failed.push(broken.to_string());
-                        failed.extend(standing.lines.iter().cloned());
+                        failed.push(&app, broken.to_string());
+                        failed.extend(&standing.lines);
                         told.failed.replace(failed);
                         return Err(broken);
                     }
@@ -6495,7 +6554,7 @@ fn install_due(
                     // ends. The other apps wait, as no update starts beside its journal.
                     crate::updates::installed(data, &app, &sig)?;
                     done.push(format!("{app} {version}"));
-                    failed.push(format!("{app} {version}: installed, but {e}. It opens again once this run ends, and the other updates wait for the next update night"));
+                    failed.push(&app, format!("{app} {version}: installed, but {e}. It opens again once this run ends, and the other updates wait for the next update night"));
                     break;
                 }
                 tidy_after_failure(cfg);
@@ -6504,22 +6563,22 @@ fn install_due(
                     crate::updates::installed(data, &app, &sig)?;
                     done.push(format!("{app} {version}"));
                 } else if night_was_over(&failure) {
-                    failed.push(format!(
+                    failed.push(
+                        &app,
+                        format!(
                         "{app}: the night ended first, so it is updated on the next update night"
-                    ));
+                    ),
+                    );
                 } else {
                     undone_now += usize::from(rolled_back(phase));
                     let run = journal["run"].as_str().unwrap_or("");
                     let aside = rolled_back(phase)
                         .then(|| set_aside(data, &app, run))
                         .flatten();
-                    failed.push(not_installed(
+                    failed.push(
                         &app,
-                        &version,
-                        &failure,
-                        (phase, chosen),
-                        aside.as_deref(),
-                    ));
+                        not_installed(&app, &version, &failure, (phase, chosen), aside.as_deref()),
+                    );
                 }
             }
         }
@@ -6530,10 +6589,10 @@ fn install_due(
     if standing.undone {
         undone_now += standing.lines.len();
     }
-    failed.extend(standing.lines.iter().cloned());
-    told.undone.set(undone_night(&failed, undone_now));
+    failed.extend(&standing.lines);
+    told.undone.set(undone_night(&failed.lines, undone_now));
     told.failed.replace(failed.clone());
-    night_outcome(&done, &failed)
+    night_outcome(&done, &failed.lines)
 }
 /// The update of `app` to `found`, ready to install. None, with why added to `failed`,
 /// when the night has ended, when setup changed the app since the check (the version is
@@ -6546,12 +6605,13 @@ fn ready_candidate(
     found: &Value,
     work: &Path,
     only: Option<(&str, &str)>,
-    failed: &mut Vec<String>,
+    failed: &mut Failures,
 ) -> Result<Option<Candidate>> {
     if only.is_none() && !night(cfg) {
-        failed.push(format!(
-            "{app}: the night ended first, so it is updated on the next update night"
-        ));
+        failed.push(
+            app,
+            format!("{app}: the night ended first, so it is updated on the next update night"),
+        );
         return Ok(None);
     }
     match load_candidate(cfg, data, app, found, work) {
@@ -6563,12 +6623,12 @@ fn ready_candidate(
             let said = forget_changed(data, app)?;
             // Update now installed nothing: not a success.
             if only.is_some() {
-                failed.push(said);
+                failed.push(app, said);
             }
             Ok(None)
         }
         Err(e) => {
-            failed.push(format!("{app}: {e}"));
+            failed.push(app, format!("{app}: {e}"));
             Ok(None)
         }
     }
@@ -10058,9 +10118,30 @@ pub(crate) mod tests {
         let part = "Ollama (Ask Neko) 1.1: its model did not answer. Then its previous version failed its check too (Docker refused). The next update check puts it back again";
         let jellyfin = "jellyfin: the night ended first, so it is updated on the next update night";
         let failed = json!({"status": "fail", "reason": "…", "failures": [sonarr, part, jellyfin]});
-        assert_eq!(standing_failures(&failed, "jellyfin").lines, [sonarr, part]);
+        // A report of rc.14 or earlier: each line's first word names its app.
+        assert_eq!(
+            standing_failures(&failed, "jellyfin").lines.lines,
+            [sonarr, part]
+        );
         let partial = json!({"status": "partial", "missing": [sonarr, jellyfin]});
-        assert_eq!(standing_failures(&partial, "sonarr").lines, [jellyfin]);
+        assert_eq!(
+            standing_failures(&partial, "sonarr").lines.lines,
+            [jellyfin]
+        );
+        // A report that names each line's app is read by that, whatever the words.
+        let named = json!({"status": "fail", "failures": ["Reworded", "Also reworded"],
+            "failure_apps": ["jellyfin", "sonarr"]});
+        let standing = standing_failures(&named, "jellyfin").lines;
+        assert_eq!(
+            (standing.lines, standing.apps),
+            (
+                vec!["Also reworded".to_string()],
+                vec!["sonarr".to_string()]
+            )
+        );
+        // A list cut to fit, so no longer line for line: read by the words.
+        let cut = json!({"status": "partial", "missing": [jellyfin], "failure_apps": ["sonarr", "jellyfin"]});
+        assert!(standing_failures(&cut, "jellyfin").lines.is_empty());
         // A refusal, a report from rc.12, a pass: nothing is carried.
         for report in [
             json!({"status": "fail", "reason": sonarr}),
@@ -10400,7 +10481,9 @@ pub(crate) mod tests {
     /// check gives up after a short grace, not after the hour a migration may take.
     #[test]
     fn a_test_file_nextcloud_cannot_write_ends_the_wait_early() {
-        let probe = Error::of(ErrorKind::ProbeFailed, &format!("{PROBE_FAILED}docker exited with 255 (thrown in /var/www/html/lib/private/Files/Node/Folder.php on line 180)"));
+        let said = "docker exited with 255 (thrown in /var/www/html/lib/private/Files/Node/Folder.php on line 180)";
+        let probe =
+            Error::of(ErrorKind::ProbeFailed, &format!("{PROBE_FAILED}{said}")).saying(said);
         assert!(!probe_gave_up(&probe, PROBE_GRACE - 1));
         assert!(probe_gave_up(&probe, PROBE_GRACE));
         assert!(
