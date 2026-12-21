@@ -2331,7 +2331,10 @@ function repairCard(entry) {
   }
   if (r.state === 'offered') {
     card.append(
-      button('Run this fix', () => approveRepair(entry), 'button small'),
+      keyed(
+        button('Run this fix', () => approveRepair(entry), 'button small'),
+        'ask-run-fix'
+      ),
       button('No, thanks', () => {
         r.state = 'declined';
         renderAskLog();
@@ -2361,15 +2364,18 @@ function bugBox(report) {
     ),
     el('p', 'hint', REPORT_CARE),
     area,
-    button('Copy report', async () => {
-      if (await copied(report)) {
-        toast('Copied.');
-        return;
-      }
-      // The browser cannot copy here, or did not allow it: the report is selected instead.
-      area.select();
-      toast('Your browser could not copy it, so the report is selected. Copy it from there.');
-    })
+    keyed(
+      button('Copy report', async () => {
+        if (await copied(report)) {
+          toast('Copied.');
+          return;
+        }
+        // The browser cannot copy here, or did not allow it: the report is selected instead.
+        area.select();
+        toast('Your browser could not copy it, so the report is selected. Copy it from there.');
+      }),
+      'ask-copy-report'
+    )
   );
   return box;
 }
@@ -3252,7 +3258,7 @@ function cardsConfirm(title, words, go, run) {
   );
   const cancel = button('Cancel', () => $('dialog').close(), 'button secondary');
   const row = el('div', 'dialog-actions');
-  row.append(yes, cancel);
+  row.append(keyed(yes, DIALOG_GO), cancel);
   openDialog('BACKUP CARDS', title, [...words.map(w => el('p', '', w)), row]);
   requestAnimationFrame(() => cancel.focus());
 }
@@ -3309,7 +3315,7 @@ function enrolDialog(d, next) {
   );
   const cancel = button('Cancel', () => $('dialog').close(), 'button secondary');
   const row = el('div', 'dialog-actions');
-  row.append(go, cancel);
+  row.append(keyed(go, DIALOG_GO), cancel);
   openDialog('BACKUP CARDS', 'Use this as backup card ' + next + '?', [
     el(
       'p',
@@ -3349,7 +3355,10 @@ function useAgain(older, busy) {
   }
   const numbers = older.map(offer => offer.older);
   const go = keyed(
-    button('Use these cards again', () => takeBackDialog([...sets][0], numbers), 'button small'),
+    keyed(
+      button('Use these cards again', () => takeBackDialog([...sets][0], numbers), 'button small'),
+      'cards-take-back'
+    ),
     'cards-take-back'
   );
   go.disabled = busy;
@@ -4270,6 +4279,7 @@ function nestRestoreCard(c) {
     },
     'button small'
   );
+  keyed(go, 'nest-restore-go');
   const offer = () => {
     go.disabled = restore.state === 'running' || !chosen();
   };
@@ -4357,17 +4367,20 @@ function nestBrowseEntry(c, chosen, seen, target, entry, into) {
   }
   row.append(
     el('span', '', text(entry.name) + (numeric(entry.size) ? ' · ' + bytes(entry.size) : '')),
-    button(
-      'Bring back a copy',
-      () => {
-        const asked = bringBackRequest(text(chosen()?.id), seen, target.value, entry);
-        if (asked) {
-          void askFor(c, 'nest-restore', asked);
-        } else {
-          toast('You chose a different backup. Look inside that one first.');
-        }
-      },
-      'button small'
+    keyed(
+      button(
+        'Bring back a copy',
+        () => {
+          const asked = bringBackRequest(text(chosen()?.id), seen, target.value, entry);
+          if (asked) {
+            void askFor(c, 'nest-restore', asked);
+          } else {
+            toast('You chose a different backup. Look inside that one first.');
+          }
+        },
+        'button small'
+      ),
+      'nest-bring-back:' + text(entry.path)
     )
   );
   return row;
@@ -5266,20 +5279,27 @@ function libraryAddCard(lib) {
       '',
       'They get their own login, in their own Jellyfin and music apps, with their own history and favourites. Nothing is copied to them. They stream, and you can stop sharing at any time.'
     ),
-    field('Their name', name, 'Their login is made from it.'),
-    field('Their Tailscale login (email)', email, 'You share the library machine with this email. Optional.'),
+    field('Their name', keyed(name, 'library-add-name'), 'Their login is made from it.'),
+    field(
+      'Their Tailscale login (email)',
+      keyed(email, 'library-add-email'),
+      'You share the library machine with this email. Optional.'
+    ),
     ...form.nodes,
-    button(
-      'Add the family member',
-      () =>
-        void libraryAsk(
-          'nest-library-add',
-          { name: name.value, email: email.value.trim(), ...form.values() },
-          answer => {
-            NEST.added = { ...object(answer.added), notes: words(answer.notes) };
-          }
-        ),
-      'button small'
+    keyed(
+      button(
+        'Add the family member',
+        () =>
+          void libraryAsk(
+            'nest-library-add',
+            { name: name.value, email: email.value.trim(), ...form.values() },
+            answer => {
+              NEST.added = { ...object(answer.added), notes: words(answer.notes) };
+            }
+          ),
+        'button small'
+      ),
+      'library-add'
     )
   );
   return card;
@@ -7991,6 +8011,8 @@ async function appAction(op, body, starting, started = null) {
   }
   toast(controlMessage(answer));
 }
+/* The key of a dialog's button that does what the dialog asks (beside Cancel). */
+const DIALOG_GO = 'dialog-go';
 function confirmDialog(eyebrow, title, message, action, run, danger = false) {
   const go = button(
     action,
@@ -8002,7 +8024,7 @@ function confirmDialog(eyebrow, title, message, action, run, danger = false) {
   );
   const cancel = button('Cancel', () => $('dialog').close(), 'button secondary');
   const row = el('div', 'dialog-actions');
-  row.append(go, cancel);
+  row.append(keyed(go, DIALOG_GO), cancel);
   // One paragraph, or one for each line given.
   const said = (Array.isArray(message) ? message : [message]).map(line => el('p', '', line));
   openDialog(eyebrow, title, [...said, row]);

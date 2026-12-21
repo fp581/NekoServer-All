@@ -402,5 +402,40 @@ class QuotedCommandTests(unittest.TestCase):
         self.assertIn("('health_wait_seconds', 300, 30, 1800)", maintenance)
 
 
+@unittest.skipUnless(NODE, 'node is not installed')
+class HarnessByKeyTests(unittest.TestCase):
+    """The test harness presses the page's controls by their keys, so a flow still runs, and
+    sends the same, with the words on its buttons changed."""
+
+    OLDER_CARDS = [
+        {
+            'mount': f'/run/media/amy/OLD{n}',
+            'label': f'OLD{n}',
+            'size': 32e9,
+            'fstype': 'exfat',
+            'usable': False,
+            'why': 'This card belongs to another backup set.',
+            'older_set': {'made': 1700000000, 'number': n, 'set': 'set-from-before'},
+        }
+        for n in (1, 2)
+    ]
+
+    def test_use_these_cards_again_is_found_by_its_key(self):
+        call = ('cardsTakeBack', {'drives': self.OLDER_CARDS, 'answer': {'ok': True, 'message': 'Started.'}})
+        for (answer,) in both(call, reword={'Use these cards again': 'Take these cards back'}):
+            self.assertEqual(answer['sent'], [{'set': 'set-from-before', 'numbers': [1, 2]}])
+
+    def test_a_family_member_is_added_by_the_fields_keys(self):
+        lib = {'state': 'ready', 'members': [], 'apps': {'jellyfin': True}}
+        call = (
+            'libraryAdd',
+            {'lib': lib, 'name': 'Amy', 'email': 'amy@example.com', 'tick': [], 'answer': {'ok': True, 'added': {}}},
+        )
+        reword = {'Their name': 'Name', 'Add the family member': 'Add them'}
+        for (answer,) in both(call, reword=reword):
+            self.assertEqual(answer['sent'][0][1]['name'], 'Amy')
+            self.assertEqual(answer['sent'][0][1]['email'], 'amy@example.com')
+
+
 if __name__ == '__main__':
     unittest.main()

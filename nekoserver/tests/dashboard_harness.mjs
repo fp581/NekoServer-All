@@ -587,8 +587,12 @@ function find(node, wanted) {
   return null;
 }
 const buttonNamed = (node, label) => find(node, n => n.tag === 'button' && n.textContent === label);
-/* A control by its key (keyed() on the page), or else a button by its words. */
-const control = (node, name) => find(node, n => n.dataset?.focus === name) ?? buttonNamed(node, name);
+/* A control by its key (keyed() on the page), or one whose key starts so; tests find
+   controls by key wherever the page gives one, so a change of words does not lose them. */
+const keyedIn = (node, key) => find(node, n => n.dataset?.focus === key);
+const keyedFrom = (node, start) => find(node, n => String(n.dataset?.focus ?? '').startsWith(start));
+/* A control by its key, or else a button by its words (`press` given by a test). */
+const control = (node, name) => keyedIn(node, name) ?? buttonNamed(node, name);
 /* The keys of the controls in a node, in order. */
 const keysIn = node => [node.dataset?.focus, ...node.children.flatMap(keysIn)].filter(Boolean);
 /* A press as a browser makes it: a button that is off does nothing. */
@@ -674,7 +678,7 @@ SPECIAL.approveFlow = async argument => {
     sig: entry.repair.sig
   };
   // The card as it is now: its Approve button, pressed (when it still has one).
-  const again = buttonNamed(byId('ask-log'), 'Run this fix');
+  const again = keyedIn(byId('ask-log'), 'ask-run-fix');
   if (again) await again.clicked();
   return { first, second: { sent, card: shown(byId('ask-log')), state: entry.repair.state } };
 };
@@ -693,7 +697,7 @@ SPECIAL.bugBoxCopy = async argument => {
   Object.defineProperty(globalThis, 'navigator', { value: clipboard ? { clipboard } : {}, configurable: true });
   const box = app.bugBox('NekoServer x\nQuestion: why?');
   const area = find(box, n => n.tag === 'textarea');
-  await buttonNamed(box, 'Copy report').clicked();
+  await keyedIn(box, 'ask-copy-report').clicked();
   return { lines: shown(box), selected: area.selected, said: byId('toast').textContent };
 };
 // An answer that failed part-way, as the page gets it and shows it. argument: what
@@ -949,10 +953,10 @@ SPECIAL.libraryAdd = async ({ lib, name, email, tick, answer }) => {
   keptPage();
   const sent = server(path => (path === '/api/control/nest-library-add' ? answer : { ok: true, library: lib }));
   const card = app.libraryAddCard(lib);
-  labelled(card, 'Their name').value = name;
-  labelled(card, 'Their Tailscale login (email)').value = email;
+  keyedIn(card, 'library-add-name').value = name;
+  keyedIn(card, 'library-add-email').value = email;
   for (const label of tick) labelled(card, label).checked = true;
-  await buttonNamed(card, 'Add the family member').clicked();
+  await keyedIn(card, 'library-add').clicked();
   await settle();
   const added = app.NEST.added;
   app.NEST.added = null;
@@ -1021,18 +1025,18 @@ SPECIAL.nestRestoreAfterPick = async ({ c, choose, early }) => {
   keptPage();
   const sent = server(() => ({ ok: true }));
   const card = app.nestRestoreCard(c);
-  const before = buttonNamed(card, 'Bring back a copy');
+  const before = keyedFrom(card, 'nest-bring-back:');
   const pick = find(card, n => n.tag === 'select');
   pick.value = choose;
   pick.clicked();
-  const bring = early ? before : buttonNamed(card, 'Bring back a copy');
+  const bring = early ? before : keyedFrom(card, 'nest-bring-back:');
   if (bring) {
     await bring.clicked();
     await settle();
   }
   return {
     words: shown(card),
-    offered: Boolean(buttonNamed(card, 'Bring back a copy')),
+    offered: Boolean(keyedFrom(card, 'nest-bring-back:')),
     sent: sent.filter(([path]) => path === '/api/control/nest-restore')
   };
 };
@@ -1133,7 +1137,7 @@ SPECIAL.addRetry = async ({ item, s }) => {
   const tick = find(card, n => n.tag === 'input' && n.type === 'checkbox');
   const pressed = find(card, n => n.tag === 'button' && n.dataset.focus === 'add:' + item.id);
   await pressed.clicked();
-  await buttonNamed(byId('dialog-content'), 'Add ' + item.title).clicked();
+  await keyedIn(byId('dialog-content'), 'dialog-go').clicked();
   await settle();
   return { ticked: tick ? tick.checked : null, sent: sent.filter(([path]) => path === '/api/control/app-add') };
 };
@@ -1161,7 +1165,7 @@ SPECIAL.unlockRanOut = async which => {
   const submit = form => form.clicked({ preventDefault() {} });
   if (which === 'enrol') {
     app.enrolDialog({ mount: '/run/media/amy/CARD' }, 2);
-    await buttonNamed(byId('dialog-content'), 'Use as backup card 2').clicked();
+    await keyedIn(byId('dialog-content'), 'dialog-go').clicked();
   } else {
     app.renameDialog('fan', 'f1', 'Old', 'Fan 1');
     await submit(find(byId('dialog-content'), n => n.tag === 'form'));
@@ -1257,12 +1261,12 @@ SPECIAL.nestRestoreFlow = async ({ cards, steps, answer = { ok: true, message: '
     } else if (what === 'redraw') {
       card = app.nestRestoreCard(cards[value]);
     } else if (what === 'restore') {
-      await press(buttonNamed(card, 'Restore into the new folder'));
+      await press(keyedIn(card, 'nest-restore-go'));
       await settle();
       card = app.nestRestoreCard(cards[cards.length - 1]); // drawn again after the answer
     }
   }
-  const restore = buttonNamed(card, 'Restore into the new folder');
+  const restore = keyedIn(card, 'nest-restore-go');
   return {
     words: shown(card),
     off: restore ? restore.disabled === true : null,
@@ -1289,12 +1293,12 @@ SPECIAL.cardsTakeBack = async ({ drives, answer, twice = false, after = null }) 
   });
   app.renderCards();
   const before = shown(byId('cards-drives'));
-  const open = buttonNamed(byId('cards-drives'), 'Use these cards again');
+  const open = keyedIn(byId('cards-drives'), 'cards-take-back');
   if (!open) return { before, offered: false, sent: [] };
   press(open);
   const title = byId('dialog-title').textContent,
     dialog = shown(byId('dialog-content'));
-  const go = buttonNamed(byId('dialog-content'), 'Use these cards again');
+  const go = keyedIn(byId('dialog-content'), 'dialog-go');
   const pressed = [press(go)];
   if (twice) {
     pressed.push(press(go));
