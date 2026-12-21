@@ -113,6 +113,16 @@ function joined(parts) {
 function plural(n, one, many = one + 's') {
   return n + ' ' + (n === 1 ? one : many);
 }
+/* A sentence with its named values put in: filled('Back up {folder}', { folder: 'Photos' }). */
+function filled(sentence, named) {
+  return sentence.replace(/\{(\w+)\}/g, (mark, key) => (Object.hasOwn(named, key) ? String(named[key]) : mark));
+}
+/* A sentence about a number, both forms written out in full, '{count}' standing for the
+ * number: counted(2, '{count} backup failed', '{count} backups failed'); `named`: any other
+ * values the sentence names. */
+function counted(n, one, many, named) {
+  return filled(n === 1 ? one : many, { ...named, count: n });
+}
 
 /* ---------- formatting ---------- */
 function bytes(v) {
@@ -310,15 +320,15 @@ const ERRORS = {
   E11: ['Can’t read the latest readings', 'This usually fixes itself within a minute. If not, run setup again.'],
   E12: [
     'The readings are out of date',
-    'The service that takes readings has stopped. Help shows the command to check it.'
+    'No new readings have arrived. Help shows the command to check the service that takes them.'
   ],
   E20: [
     'No live readings right now',
     'Hardware readings come back by themselves. If they don’t, restart the dashboard.'
   ],
   E21: [
-    'The control service is not running',
-    'It handles the PIN, fans and lights, every app change and Ask Neko. Help shows how to check it.'
+    'Server controls are unavailable',
+    'Can’t reach the control service, which handles the PIN, fans, lights, app changes and Ask Neko. See Help.'
   ],
   E40: ['Page not found', 'Use the menu to go back.'],
   E41: [
@@ -448,6 +458,8 @@ function validStatus(raw) {
     applications: rows(raw.applications, 20),
     storage: rows(raw.storage, 20),
     backups: rows(raw.backups, 30).filter(backupInUse),
+    // Whether the collector listed a copy job at all, in use or not (backupsVerdict).
+    backups_listed: copyJobListed(rows(raw.backups, 30)),
     alerts: rows(raw.alerts),
     integrity: rows(raw.integrity, 20),
     history: rows(raw.history, 120),
@@ -555,9 +567,6 @@ function liveFresh() {
 /* The live readings to show as current, or null (the page then says what it shows). */
 function currentLive() {
   return liveFresh() ? state.live : null;
-}
-function criticalCount() {
-  return state.issues.filter(i => i.level === 'critical').length;
 }
 
 /* ---------- shared pieces ---------- */
@@ -926,19 +935,34 @@ function arrayIssues(s, add) {
     }
   }
 }
+/* The page's own alert for a drive that is not mounted as it should be, when the server
+ * sent none, by its status: [title, what to do]. Each is said as what it is (driveState). */
+const NEVER_FORMAT = 'Never format a drive to make this message go away.';
+const DRIVE_AWAY_ALERTS = {
+  wrong_drive: [
+    '{name}: different drive detected',
+    'Another drive is connected in its place, or this one was reformatted or replaced. If you reformatted or replaced it on purpose, run setup again so NekoServer learns the new one: ' +
+      SETUP_COMMAND +
+      '. Otherwise connect the drive you chose at setup and restart your server.'
+  ],
+  unavailable: [
+    '{name} is not responding',
+    'It is connected, but it did not answer when its space was checked. If this continues, check its cable and power, then restart your server. ' +
+      NEVER_FORMAT
+  ],
+  missing: ['{name} is not connected', 'Check that the drive is plugged in and switched on. ' + NEVER_FORMAT]
+};
+function awayIssue(disk, name) {
+  const [title, detail] = DRIVE_AWAY_ALERTS[disk.status] || DRIVE_AWAY_ALERTS.missing;
+  return [filled(title, { name }), detail];
+}
 function driveIssues(s, add) {
   arrayIssues(s, add);
   for (const disk of s.storage) {
     const name = text(disk.name, 'Drive'),
       smart = object(disk.smart);
     if (disk.status !== 'mounted') {
-      add(
-        'mount:' + disk.id,
-        name + ' is not connected',
-        'Check that the drive is plugged in and switched on. Never format a drive to make this message go away.',
-        'storage',
-        'critical'
-      );
+      add('mount:' + disk.id, ...awayIssue(disk, name), 'storage', 'critical');
     } else if (disk.read_only === true) {
       add(
         'mount:' + disk.id,
@@ -1141,6 +1165,20 @@ function collectIssues(s) {
 }
 
 /* ---------- chrome: banner, connection, counts ---------- */
+/* The server's readings could not be fetched, or the last ones are old: what the page
+ * shows is out of date. */
+function readingsOld() {
+  return !!state.statusError || (!!state.status && statusStale());
+}
+/* The other feeds the open page has lost while the readings are current, in the order the
+ * banner names them: [its error code, what the menu says meanwhile]. */
+function lostFeeds() {
+  return [
+    [LIVE_ROUTES.has(state.route) && state.liveError, 'Live readings unavailable'],
+    [state.route === 'processes' && state.processError, 'Process list unavailable'],
+    [NEEDS_CONTROL.has(state.route) && state.controlError, 'Controls unavailable']
+  ].filter(([code]) => code);
+}
 function problem() {
   if (state.statusError) {
     return state.statusError;
@@ -1148,16 +1186,7 @@ function problem() {
   if (state.status && statusStale()) {
     return 'E12';
   }
-  if (LIVE_ROUTES.has(state.route) && state.liveError) {
-    return state.liveError;
-  }
-  if (state.route === 'processes' && state.processError) {
-    return state.processError;
-  }
-  if (NEEDS_CONTROL.has(state.route) && state.controlError) {
-    return state.controlError;
-  }
-  return null;
+  return lostFeeds()[0]?.[0] ?? null;
 }
 /* Pages whose work is done by the control service: while it can't be reached (E21), they
  * say so at the top, not only after a button is pressed or a PIN typed. */
@@ -1171,16 +1200,32 @@ function renderProblem(code, s) {
   $('problem-title').textContent = codeLine(code) + '. ';
   $('problem-detail').textContent = ERRORS[code][1] + since;
 }
-/* The server's overall state for the sidebar: [dot level, words]. */
+/* How many alerts there are, said alike in the menu and on Home: [level, words], or null
+ * with none. Urgent ones are named as urgent. */
+function alertsCount(issues) {
+  const all = issues.length,
+    urgent = issues.filter(i => i.level === 'critical').length;
+  return firstOf(
+    [
+      [!all, null],
+      [!urgent, ['warning', counted(all, '{count} alert', '{count} alerts')]],
+      [urgent === all, ['critical', counted(all, '{count} urgent alert', '{count} urgent alerts')]]
+    ],
+    ['critical', counted(urgent, '{all} alerts, {count} urgent', '{all} alerts, {count} urgent', { all })]
+  );
+}
+/* The server's overall state for the sidebar: [dot level, words]. Old readings first (they
+ * can't vouch for anything), then the alerts, then a feed this page lost. */
 function overall(code, s) {
   if (!s) {
     return ['unknown', code ? codeLine(code) : 'Connecting'];
   }
+  const lost = lostFeeds()[0];
   return firstOf(
     [
-      [code, ['warning', 'Readings out of date']],
-      [criticalCount(), ['critical', 'Needs attention']],
-      [state.issues.length, ['warning', 'A few things need a look']]
+      [readingsOld(), ['warning', 'Readings out of date']],
+      [state.issues.length, alertsCount(state.issues)],
+      [lost, ['warning', lost?.[1]]]
     ],
     ['pass', 'All good']
   );
@@ -1231,22 +1276,13 @@ function renderChrome() {
 
 /* ---------- home ---------- */
 function heroStatus() {
-  const critical = criticalCount(),
-    issues = state.issues.length;
   return firstOf(
     [
-      [statusStale() || state.statusError, ['unknown', 'Readings out of date']],
-      [critical, ['critical', critical + ' urgent']],
-      [issues, ['warning', issues + ' need a look']]
+      [!state.status || readingsOld(), ['unknown', 'Readings out of date']],
+      [state.issues.length, alertsCount(state.issues)]
     ],
     ['pass', state.status && gettingStarted(state.status).length ? 'Getting started' : 'Everything looks good']
   );
-}
-/* Every copy job either passed or has not run yet, and at least one has not: [true, when
- * the first is due]. A job still to run for the first time is not "unchecked". */
-function onlyFirstRuns(jobs) {
-  const waiting = jobs.filter(firstRun);
-  return [waiting.length > 0 && jobs.every(j => j.status === 'pass' || firstRun(j)), firstDue(waiting), waiting.length];
 }
 /* No backup has made a copy yet: a new server. Once one has, the others still to run are
  * no longer "first backups", and the tile does not say "First run". */
@@ -1259,27 +1295,157 @@ function noCopyYet(jobs) {
 function copyJobs(jobs) {
   return jobs.filter(j => j.status !== 'disabled' && !COPIES_NOTHING.has(j.id));
 }
+/* Where each copy job stands, for the backups' summary: the first of these that holds of
+ * it, else "incomplete" (no result that says how it went). */
+const JOB_STANDINGS = [
+  ['blocked', j => !!j.blocked],
+  ['off', j => backupScheduleOff(j) && !['fail', 'partial', 'running'].includes(j.status)],
+  ['failed', j => j.status === 'fail' && j.usb_away !== true],
+  ['attention', j => ['fail', 'partial', 'stale'].includes(j.status)],
+  ['running', j => j.status === 'running'],
+  ['fine', j => j.status === 'pass'],
+  ['first', firstRun]
+];
+function jobStanding(job) {
+  return JOB_STANDINGS.find(([, holds]) => holds(job))?.[0] ?? 'incomplete';
+}
+/* The badge levels from the worst down: a summary of several troubles takes the worst. */
+const WORST_FIRST = ['fail', 'warning', 'unknown', 'running'];
+/* How the backups in use stand, said once for Home's Backups tile and the Backups page's
+ * RECENT BACKUPS badge alike: [badge level, words]. Every trouble is said with its count,
+ * none hidden behind another ("1 backup failed · 1 running"). `listed`: whether the
+ * collector listed any copy job at all (in use or not): with none in use, it tells a
+ * server with no backup set up from a status that says nothing about them. */
+function backupsVerdict(all, listed) {
+  const jobs = copyJobs(list(all));
+  if (!jobs.length) {
+    return (listed ?? copyJobListed(all))
+      ? ['needs_setup', 'No backups set up']
+      : ['unknown', 'Backup status unavailable'];
+  }
+  const troubles = backupTroubles(jobs);
+  if (!troubles.length) {
+    return quietBackups(jobs);
+  }
+  const level = WORST_FIRST.find(worst => troubles.some(([l]) => l === worst));
+  return [level, joined(troubles.map(([, words]) => words))];
+}
+function copyJobListed(all) {
+  return list(all).some(j => !COPIES_NOTHING.has(j.id));
+}
+/* What is wrong or at work among the copy jobs, in the order it is said: [[level, words]]. */
+function backupTroubles(jobs) {
+  const standing = jobs.map(jobStanding);
+  const howMany = name => standing.filter(s => s === name).length;
+  const failed = howMany('failed'),
+    attention = failed + howMany('attention'),
+    blocked = howMany('blocked'),
+    running = howMany('running');
+  const off = jobs.filter((_, i) => standing[i] === 'off');
+  const alone = attention + blocked + off.length + howMany('incomplete') === 0;
+  return [
+    [attention && attention === failed, 'fail', counted(failed, '{count} backup failed', '{count} backups failed')],
+    [
+      attention > failed,
+      failed ? 'fail' : 'warning',
+      counted(attention, '{count} backup needs attention', '{count} backups need attention')
+    ],
+    [
+      blocked,
+      'warning',
+      counted(
+        blocked,
+        '{count} backup can’t run: a drive is not connected',
+        '{count} backups can’t run: a drive is not connected'
+      )
+    ],
+    [off.length, 'warning', scheduleOffWords(off)],
+    [
+      running,
+      'running',
+      alone
+        ? counted(running, '{count} backup running', '{count} backups running')
+        : counted(running, '{count} running', '{count} running')
+    ],
+    [howMany('incomplete'), 'unknown', 'Backup status incomplete']
+  ]
+    .filter(([holds]) => holds)
+    .map(([, level, words]) => [level, words]);
+}
+/* Backups whose schedule is off: the one by its name with its last good copy, or how many. */
+function scheduleOffWords(off) {
+  if (off.length !== 1) {
+    return filled('Automatic backups are off for {count} backups', { count: off.length });
+  }
+  const [job] = off,
+    named = { job: text(job.name, 'a backup'), when: ago(job.last_success) };
+  return numeric(job.last_success)
+    ? filled('Automatic backups are off for {job}. Last successful backup: {when}', named)
+    : filled('Automatic backups are off for {job}', named);
+}
+/* Nothing wrong and nothing at work: every job worked, or some have still to run. */
+function quietBackups(jobs) {
+  const first = jobs.filter(firstRun);
+  if (!first.length) {
+    return ['pass', 'All recent backups worked'];
+  }
+  if (!noCopyYet(jobs)) {
+    return [
+      'pass',
+      counted(
+        first.length,
+        'Recent backups worked · {count} not run yet',
+        'Recent backups worked · {count} not run yet'
+      )
+    ];
+  }
+  const due = firstDue(first);
+  return [
+    'unknown',
+    due
+      ? filled('First backup {time}', { time: localTime(due) })
+      : counted(first.length, 'First backup still to come', 'First backups still to come')
+  ];
+}
 function backupSummary(s) {
-  const jobs = copyJobs(s.backups);
-  const bad = jobs.filter(j => ['fail', 'partial', 'stale'].includes(j.status)).length;
-  const [starting, due, waiting] = onlyFirstRuns(jobs);
+  return backupsVerdict(s.backups, s.backups_listed)[1];
+}
+/* What a drive's row says of it, alike on Home's Storage tile and on Server health:
+ * [badge level, words]. Its status is the collector's (collect.rs storage): "mounted",
+ * "wrong_drive" (another drive is mounted in its place), "unavailable" (mounted, but its
+ * space check got no answer) or "missing"; a drive on a NAS that waits for the NAS is
+ * "mounted" with `waiting`. */
+function driveState(disk) {
+  if (disk.status !== 'mounted') {
+    return DRIVE_AWAY[disk.status] || DRIVE_AWAY.missing;
+  }
   return firstOf(
     [
-      [jobs.some(j => j.blocked), 'Paused until a drive is connected'],
-      [jobs.some(j => j.status === 'running'), 'Backup running'],
-      [bad, plural(bad, 'needs', 'need') + ' a look'],
-      [jobs.length && jobs.every(j => j.status === 'pass'), 'All recent backups worked'],
-      [starting && noCopyYet(jobs), due ? 'First backup ' + localTime(due) : 'First backups still to come'],
-      [starting, 'Recent backups worked · ' + waiting + ' not run yet']
+      [disk.read_only === true, ['fail', 'Read-only']],
+      [disk.waiting === true, ['warning', 'Waiting for the NAS']]
     ],
-    'Not all checked yet'
+    ['pass', 'Connected']
   );
 }
+const DRIVE_AWAY = {
+  wrong_drive: ['fail', 'Different drive detected'],
+  unavailable: ['fail', 'Drive not responding'],
+  missing: ['fail', 'Not connected']
+};
+/* A drive's free space, or what keeps it from being known. A row from before drives had a
+ * status is taken as it is. */
 function freeSpace(disk) {
-  if (disk?.status && disk.status !== 'mounted') {
-    return 'Drive not connected';
+  const [level, words] = disk?.status ? driveState(disk) : ['pass'];
+  if (level !== 'pass') {
+    return words;
   }
   return disk && numeric(disk.total) && numeric(disk.used) ? bytes(disk.total - disk.used) + ' free' : '—';
+}
+/* Home's Storage tile: [the drive it is about, its free space]. The media drive, else the
+ * first one listed: its own space, not the whole server's. */
+function storageTile(s) {
+  const disk = s.storage.find(d => d.id === 'media_hdd') || s.storage[0];
+  return [text(disk?.name, 'Storage'), freeSpace(disk)];
 }
 /* "8 of 10 running", counting only the apps setup has set up. */
 function appsSummary(s) {
@@ -1296,7 +1462,9 @@ function appsSummary(s) {
 function renderSummaries(s) {
   $('summary-apps').textContent = appsSummary(s);
   $('summary-backups').textContent = backupSummary(s);
-  $('summary-storage').textContent = freeSpace(s.storage.find(d => d.id === 'media_hdd') || s.storage[0]);
+  const [drive, free] = storageTile(s);
+  $('summary-storage-label').textContent = drive;
+  $('summary-storage').textContent = free;
   $('summary-uptime').textContent = duration(currentLive()?.cpu?.uptime_seconds ?? s.metrics.uptime_seconds);
 }
 /* Live readings when the page has them, else the collector's latest minute. */
@@ -2615,24 +2783,8 @@ function protectionItem(label, [st, title], detail) {
   box.append(el('small', '', label), badge(st, title), el('p', '', detail));
   return box;
 }
-function recentCopies(all) {
-  const jobs = copyJobs(all);
-  const bad = jobs.filter(j => ['fail', 'partial', 'stale'].includes(j.status)).length;
-  const unscheduled = j => !onDemand(j) && j.timer?.known !== false && (!j.timer?.installed || !j.timer?.active);
-  const unchecked = !jobs.length || jobs.some(j => !numeric(j.last_success) || unscheduled(j));
-  const [starting] = onlyFirstRuns(jobs);
-  return firstOf(
-    [
-      [jobs.some(j => j.blocked), ['warning', 'Can’t run, drive not connected']],
-      [bad, ['warning', plural(bad, 'needs', 'need') + ' a look']],
-      [
-        starting && !jobs.some(unscheduled),
-        noCopyYet(jobs) ? ['unknown', 'First backups still to come'] : ['pass', 'Working so far']
-      ],
-      [unchecked, ['unknown', 'Not all checked']]
-    ],
-    ['pass', 'All working']
-  );
+function recentCopies(all, listed) {
+  return backupsVerdict(all, listed);
 }
 /* A checksum result counts only with a believable date, and only while it is recent.
  * Only the monthly full check reads every copy (the hourly and weekly copies compare
@@ -2651,12 +2803,15 @@ function filesIntact(checks) {
     unverified = checks.reduce((n, c) => n + count(c.unverified), 0);
   return firstOf(
     [
-      [damaged, ['fail', plural(damaged, 'file')]],
-      [checks.some(c => c.blocked), ['warning', 'Can’t check, drive not connected']],
-      [checks.some(c => !checkDated(c)), ['unknown', 'No full check yet']],
-      [checks.some(checkOverdue), ['stale', 'Check overdue']],
-      [unverified, ['unknown', unverified + ' not yet checked']],
-      [checks.length, ['pass', 'All files match']]
+      [damaged, ['fail', counted(damaged, '{count} file failed the check', '{count} files failed the check')]],
+      [checks.some(c => c.blocked), ['warning', 'Connect the drive to check its files']],
+      [checks.some(c => !checkDated(c)), ['unknown', 'No full file check yet']],
+      [checks.some(checkOverdue), ['stale', 'File check overdue']],
+      [
+        unverified,
+        ['unknown', counted(unverified, '{count} file still needs checking', '{count} files still need checking')]
+      ],
+      [checks.length, ['pass', 'All checked files match']]
     ],
     ['unknown', 'No check yet']
   );
@@ -2704,6 +2859,22 @@ function nestRestoreWords(s) {
     (failed.length ? ' Did not work: ' + names(failed) + '.' : '') +
     (untested.length ? ' Not tested yet: ' + names(untested) + '.' : '')
   );
+}
+/* Every restore test passed: the ones a person confirmed, and Family Nest's, which the
+ * software records by itself when a restore completes (no person said they opened the
+ * files), counted for each nest. */
+function restoresWorked(s, tested) {
+  const confirmed = tested.filter(id => id !== 'nest_restore').map(id => RESTORE_NAMES[id]),
+    nests = list(object(s.nest).backups).length;
+  const nest = firstOf(
+    [
+      [!tested.includes('nest_restore'), ''],
+      [nests < 2, 'Latest Family Nest restore completed.']
+    ],
+    filled('Latest Family Nest restore completed from each of the {count} nests.', { count: nests })
+  );
+  const person = confirmed.length ? filled('Confirmed by you: {tests}.', { tests: confirmed.join(', ') }) : '';
+  return [person, nest].filter(Boolean).join(' ');
 }
 /* Restore confidence for the backups this server actually makes: each kind of data
  * needs its own witnessed restore test, and "Yes" only once every one has passed. Each
@@ -2753,7 +2924,7 @@ function restoreTried(s) {
     };
   }
   if (!untested.length) {
-    return { result: ['pass', 'Yes'], words: 'Tested and confirmed: ' + names(tested) + '.', tests };
+    return { result: ['pass', 'Yes'], words: restoresWorked(s, tested), tests };
   }
   if (!tested.length) {
     return {
@@ -2774,7 +2945,7 @@ function renderProtection(s, fresh) {
   put('protection', [
     protectionItem(
       'RECENT BACKUPS',
-      fresh ? recentCopies(s.backups) : old,
+      fresh ? recentCopies(s.backups, s.backups_listed) : old,
       'Each scheduled backup and whether its last run worked.'
     ),
     protectionItem(
@@ -7783,29 +7954,48 @@ function processRow(r) {
   });
   return tr;
 }
-function noProcessesMessage() {
-  if (state.processes) {
-    return 'No matching processes.';
-  }
-  return state.processError ? codeLine(state.processError) : 'Loading…';
+/* Why the table is empty: the list could not be fetched (said first), has not come yet,
+ * has nothing the search finds (among only the busiest when the list is cut off), or has
+ * nothing at all. `query`: what was typed in the search box. */
+/* How many processes the list holds, as a number to read ("5,000"): past the server's
+ * limit it holds only that many of them (live.rs MAX_PROCESSES). */
+function listedProcesses(rows) {
+  return rows.length.toLocaleString('en-GB');
 }
-function noProcessesRow() {
+function noProcessesMessage(query) {
+  const p = state.processes;
+  if (state.processError || !p) {
+    return state.processError ? codeLine(state.processError) : 'Loading…';
+  }
+  const rows = list(p.rows);
+  if (query && rows.length) {
+    return p.truncated
+      ? filled('No matches among the {count} listed processes', { count: listedProcesses(rows) })
+      : 'No matching processes.';
+  }
+  return count(p.skipped)
+    ? 'No processes to display. Some process details were unavailable.'
+    : 'No processes to display';
+}
+function noProcessesRow(query) {
   const tr = el('tr'),
-    td = el('td', 'empty', noProcessesMessage());
+    td = el('td', 'empty', noProcessesMessage(query));
   td.colSpan = 5;
   tr.append(td);
   return tr;
 }
-/* The Processes badge: the error, how many run (all of them, also past the 5000 listed:
- * the server counts every one), or "Waiting" before the first list came. */
-function processCount(p, rows) {
+/* The Processes badge: the error, how many processes there are (all of them, running or
+ * not, also past the ones listed: the server counts every one), with what the search found
+ * beside it, or "Waiting" before the first list came. */
+function processCount(p, rows, query, found) {
   if (state.processError) {
     return state.processError;
   }
   if (!state.processes) {
     return 'Waiting';
   }
-  return (numeric(p.count) ? p.count : rows.length) + ' running';
+  const all = counted(numeric(p.count) ? p.count : rows.length, '{count} process', '{count} processes');
+  return query ? joined([counted(found.length, '{count} match', '{count} matches'), all]) : all;
 }
 /* Whether a process row is found by what was typed in the search box: its name, its app's
  * name, its app's id (the same in every language) or its number. */
@@ -7820,9 +8010,9 @@ function renderProcesses() {
   shown.sort(PROCESS_SORTS[$('process-sort').value] || PROCESS_SORTS.cpu);
   const pages = Math.max(1, Math.ceil(shown.length / 50));
   state.processPage = Math.min(state.processPage, pages - 1);
-  setBadge('process-count', state.processError ? 'warning' : 'neutral', processCount(p, rows));
+  setBadge('process-count', state.processError ? 'warning' : 'neutral', processCount(p, rows, query, shown));
   const page = shown.slice(state.processPage * 50, (state.processPage + 1) * 50);
-  put('process-rows', page.length ? page.map(processRow) : [noProcessesRow()]);
+  put('process-rows', page.length ? page.map(processRow) : [noProcessesRow(query)]);
   $('process-page').textContent = 'Page ' + (state.processPage + 1) + ' of ' + pages;
   $('process-prev').disabled = state.processPage === 0;
   $('process-next').disabled = state.processPage >= pages - 1;
@@ -7830,7 +8020,8 @@ function renderProcesses() {
     '100% processor means one full core, so busy programs can go above 100%. ' +
     MENU_HOW +
     ' a program to restart its app or close a desktop app.' +
-    (p.truncated ? ' Only the 5000 busiest are listed.' : '');
+    (p.truncated ? ' ' + filled('Only the {count} busiest are listed.', { count: listedProcesses(rows) }) : '') +
+    (count(p.skipped) ? ' Some process details were unavailable.' : '');
 }
 
 /* ---------- app controls ----------
@@ -8173,19 +8364,7 @@ function announceActions() {
 
 /* ---------- health ---------- */
 function driveBadge(disk, old) {
-  if (old) {
-    return badge('unknown', 'Old reading');
-  }
-  if (disk.status === 'mounted' && disk.read_only === true) {
-    return badge('fail', 'Read-only');
-  }
-  if (disk.status === 'mounted' && disk.waiting === true) {
-    return badge('warning', 'Waiting for the NAS');
-  }
-  if (disk.status === 'mounted') {
-    return badge('pass', 'Connected');
-  }
-  return badge('fail', disk.status === 'wrong_drive' ? 'Wrong drive' : 'Not connected');
+  return old ? badge('unknown', 'Old reading') : badge(...driveState(disk));
 }
 /* How this PC's connection to the network storage box is (status.network_storage). */
 const NAS_STATES = {

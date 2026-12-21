@@ -263,12 +263,12 @@ class DashboardPageTests(unittest.TestCase):
             answers,
             [
                 ['unknown', 'No check yet'],
-                ['pass', 'All files match'],
-                ['fail', '3 files'],
-                ['unknown', 'No full check yet'],
-                ['stale', 'Check overdue'],
-                ['unknown', '4 not yet checked'],
-                ['unknown', 'No full check yet'],
+                ['pass', 'All checked files match'],
+                ['fail', '3 files failed the check'],
+                ['unknown', 'No full file check yet'],
+                ['stale', 'File check overdue'],
+                ['unknown', '4 files still need checking'],
+                ['unknown', 'No full file check yet'],
             ],
         )
 
@@ -335,7 +335,8 @@ class DashboardPageTests(unittest.TestCase):
             ('recentCopies', [{**upgrade, 'scheduled': False}, {**weekly, 'timer': on}]),
             ('recentCopies', [{**upgrade, 'scheduled': False}, {**weekly, 'timer': off}]),
         )
-        self.assertEqual((ok[1], unchecked[1]), ('All working', 'Not all checked'))
+        self.assertEqual(ok[1], 'All recent backups worked')
+        self.assertTrue(unchecked[1].startswith('Automatic backups are off for Weekly. '), unchecked)
         done = lambda at: status(backups=[{**upgrade, 'scheduled': False, 'last_success': at}])  # noqa: E731
         self.assertEqual(page(('newlyFinished', [done(1000.0), done(2000.0)])), [[None, None]])
         # The server's side of it: the row of a job with no schedule says so.
@@ -379,7 +380,7 @@ class DashboardPageTests(unittest.TestCase):
             ('collectIssues', status(backups=[weekly])), ('recentCopies', [weekly]), ('nextRun', unknown)
         )
         self.assertEqual([i['id'] for i in issues], [])
-        self.assertEqual(copies[1], 'All working')
+        self.assertEqual(copies[1], 'All recent backups worked')
         self.assertEqual(card, 'Next run: not known right now')
 
     def test_an_app_card_names_its_update_still_waiting_to_be_put_back(self):
@@ -433,7 +434,7 @@ class DashboardPageTests(unittest.TestCase):
             ('recentCopies', rows),
             ('collectIssues', status(backups=rows)),
         )
-        self.assertEqual((summary, copies[1]), ('All recent backups worked', 'All working'))
+        self.assertEqual((summary, copies[1]), ('All recent backups worked', 'All recent backups worked'))
         self.assertEqual(issues, [])
         # A failed update night is listed; a backup that has not run yet is not a problem.
         first = {**good, 'status': 'unknown', 'last_success': None}
@@ -442,7 +443,7 @@ class DashboardPageTests(unittest.TestCase):
             ('backupSummary', status(backups=[first, failed])),
             ('collectIssues', status(backups=[first, failed])),
         )
-        self.assertEqual(summary, 'First backups still to come')
+        self.assertEqual(summary, 'First backup still to come')
         self.assertEqual(sorted(i['id'] for i in issues), ['job:updates'])
 
     def test_a_new_server_is_getting_started_not_in_need_of_a_look(self):
@@ -471,7 +472,7 @@ class DashboardPageTests(unittest.TestCase):
         self.assertTrue(start[0].startswith('first backups due '), start)
         self.assertEqual(start[1], 'finish checking your server')
         self.assertTrue(tile.startswith('First backup '), tile)
-        self.assertEqual(copies[1], 'First backups still to come')
+        self.assertEqual(copies[1], tile, 'the Backups page says what Home says')
         self.assertEqual(words[0], 'Getting started')
         self.assertIn('Finish checking your server', words[2].replace('finish', 'Finish'))
         # Once the backups have run and the check is done, the note goes away.
@@ -531,7 +532,7 @@ class DashboardPageTests(unittest.TestCase):
             ('backupSummary', s), ('recentCopies', ran + [monthly]), ('gettingStarted', s), ('collectIssues', s)
         )
         self.assertEqual(tile, 'Recent backups worked · 1 not run yet')
-        self.assertEqual(copies, ['pass', 'Working so far'])
+        self.assertEqual(copies, ['pass', tile])
         self.assertEqual((start, issues), ([], []))
 
     def test_a_server_check_still_to_do_is_no_problem_but_a_failed_one_is(self):
@@ -729,9 +730,9 @@ class UserPanelFindingsTests(unittest.TestCase):
             ('integrityResult', scene['integrity'][1]),
             ('issueDetails', scene),
         )
-        self.assertEqual(summary, 'Paused until a drive is connected')
-        self.assertEqual(recent, ['warning', 'Can’t run, drive not connected'])
-        self.assertEqual(intact, ['warning', 'Can’t check, drive not connected'])
+        self.assertEqual(summary, '3 backups can’t run: a drive is not connected')
+        self.assertEqual(recent, ['warning', summary])
+        self.assertEqual(intact, ['warning', 'Connect the drive to check its files'])
         self.assertEqual((archive['state'], archive['label']), ('warning', 'Drive not connected'))
         self.assertEqual(archive['words'], scene['integrity'][0]['blocked'], 'the warning is the missing drive')
         self.assertEqual(usb['label'], 'Matches', 'the USB copy is on its own drive')
@@ -895,12 +896,12 @@ class RoundTwoTests(unittest.TestCase):
             ('recentCopies', jobs),
             ('backupSummary', status(backups=jobs)),
         )
-        self.assertEqual(intact, ['fail', '1 file'])
+        self.assertEqual(intact, ['fail', '1 file failed the check'])
         self.assertEqual(result['words'], '1 damaged or missing file.')
-        self.assertEqual(recent, ['warning', '1 needs a look'])
-        self.assertEqual(summary, '1 needs a look')
+        self.assertEqual(recent, ['fail', '1 backup failed'])
+        self.assertEqual(summary, '1 backup failed')
         [two] = page(('filesIntact', [{**one, 'damaged': 2}]))
-        self.assertEqual(two, ['fail', '2 files'])
+        self.assertEqual(two, ['fail', '2 files failed the check'])
 
     def test_steam_is_offered_only_where_the_tv_was_set_up(self):
         # collect.rs says whether the TV step set Steam up; older readings don't say.

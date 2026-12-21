@@ -34,8 +34,8 @@ def restore_tried(backups, passed, said=None, nests=()):
         for name in ('RESTORE_HOW', 'NEST_RESTORE_HOW')
     )
     func = '\n'.join(
-        re.search(rf'^function {name}\(s\) \{{.*?^\}}', app, re.MULTILINE | re.DOTALL).group(0)
-        for name in ('nestRestoreWords', 'restoreTried')
+        re.search(rf'^function {name}\(.*?^\}}', app, re.MULTILINE | re.DOTALL).group(0)
+        for name in ('firstOf', 'filled', 'nestRestoreWords', 'restoresWorked', 'restoreTried')
     )
     status = {
         'backups': backups,
@@ -122,7 +122,8 @@ class RestoreTriedTests(unittest.TestCase):
         self.assertIn('Restore files card on the Family Nest page', waiting['words'])
         tried = restore_tried(backups, ['independent_restore', 'nest_restore'], nests=['first'])
         self.assertEqual(tried['result'], ['pass', 'Yes'])
-        self.assertIn('Family Nest', tried['words'])
+        # A nest's restore is recorded by the software when it completes: not "confirmed by you".
+        self.assertEqual(tried['words'], 'Confirmed by you: photos. Latest Family Nest restore completed.')
         self.assertIn('nest_restore', tried['tests']['tested'])
         failed = restore_tried(backups, ['independent_restore'], {'nest_restore': 'not_working'}, nests=['first'])
         self.assertEqual(failed['result'][0], 'fail')
@@ -157,7 +158,11 @@ class RestoreTriedTests(unittest.TestCase):
             backups, ['independent_restore', 'nest_restore'], nests=[brother, {**parents, 'restore': 'seen'}]
         )
         self.assertEqual(both['result'], ['pass', 'Yes'])
-        self.assertNotIn('nests', both['words'])
+        self.assertEqual(
+            both['words'], 'Confirmed by you: photos. Latest Family Nest restore completed from each of the 2 nests.'
+        )
+        alone = restore_tried([], ['nest_restore'], nests=['first'])
+        self.assertEqual(alone['words'], 'Latest Family Nest restore completed.')
 
     def test_with_one_nest_the_words_stay_short(self):
         backups = [row('archive', ['independent_restore'])]

@@ -47,6 +47,8 @@ class ChecksumVerdictTests(unittest.TestCase):
             functions=(
                 'firstOf',
                 'plural',
+                'filled',
+                'counted',
                 'integrityBad',
                 'checkDated',
                 'checkOverdue',
@@ -89,7 +91,7 @@ class ChecksumVerdictTests(unittest.TestCase):
             'missing': 0,
             'unverified': 0,
         }
-        self.assertEqual(self.verdicts(row), [['pass', 'All files match'], 'Matches'])
+        self.assertEqual(self.verdicts(row), [['pass', 'All checked files match'], 'Matches'])
         # A fresh quick run does not hide that the last full check is two months old.
         row['full_at'] = now - 60 * 86400
         self.assertEqual(self.verdicts(row)[0][0], 'stale')

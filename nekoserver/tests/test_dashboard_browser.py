@@ -334,7 +334,7 @@ class DashboardInBrowserTests(unittest.TestCase):
             with self.subTest(route=route, label=label):
                 self.assertEqual(answer, {'before': label, 'after': label})
 
-    def test_a_page_whose_work_needs_the_control_service_says_it_is_not_running(self):
+    def test_a_page_whose_work_needs_the_control_service_says_its_controls_are_unavailable(self):
         # No control service here (E21): every page whose work needs it says so at once,
         # instead of offering to unlock or asking for the PIN first.
         routes = ['cooling', 'media', 'drives', 'updates', 'ask', 'home', 'apps']
@@ -344,7 +344,7 @@ class DashboardInBrowserTests(unittest.TestCase):
                 if route in ('home', 'apps'):  # their own work goes on without it
                     self.assertNotIn('E21', said)
                 else:
-                    self.assertIn('E21 · The control service is not running', said)
+                    self.assertIn('E21 · Server controls are unavailable', said)
         (media,) = self.browse(('pageText', {'route': 'media', 'id': 'media-folders'}))
         self.assertIn('E21', media)
         self.assertNotIn('Unlock', media)
