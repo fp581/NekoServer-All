@@ -319,8 +319,10 @@ def backup_run(status, report):
 
 
 def together(rows):
-    """Several rows as one state: failed if any failed; not tested if any was never
-    run; done only when at least one is done and none is failed or untested; else waiting."""
+    """Several backups as one state: failed if any failed; not tested if any was never
+    run; done only when at least one is done and none is failed or untested; else waiting.
+    A backup that waits is an optional one put off (the USB drive not chosen yet) or one
+    running now: it does not stop the others counting as done."""
     states = [r['state'] for r in rows]
     for state in (FAILED, NOT_TESTED):
         if state in states:
@@ -328,6 +330,32 @@ def together(rows):
     if DONE in states:
         return DONE
     return WAITING if states else NOT_TESTED
+
+
+def every_one(rows):
+    """Several tests as one state, done only when every one is done: failed if any failed;
+    else not tested if any was never tried; else waiting (one put off for later). A test
+    put off is not one that worked."""
+    states = {r['state'] for r in rows}
+    for state in (FAILED, NOT_TESTED, WAITING):
+        if state in states:
+            return state
+    return DONE if states else NOT_TESTED
+
+
+def restore_row(restores):
+    """The server's one restore row (every_one): done only when every restore worked. With
+    it, how many worked ('tested' of 'needed'), and the ones that did not work ('failed')
+    or are still to try ('left'), so the page can say how far it is."""
+    if not restores:
+        return row(NOT_TESTED, 'no_backup_to_restore_from')
+    return {
+        **row(every_one(restores)),
+        'tested': sum(r['state'] == DONE for r in restores),
+        'needed': len(restores),
+        'failed': [r['id'] for r in restores if r['state'] == FAILED],
+        'left': [r['id'] for r in restores if r['state'] in (NOT_TESTED, WAITING)],
+    }
 
 
 def restore_rows(facts):
@@ -447,7 +475,7 @@ def summary(facts):
      'apps': [{'id', 'name', 'url', 'local_url', 'home_url', 'remote_url', 'test',
                'states': {'installed', 'login', 'address', 'home', 'remote', 'account',
                           'browser', 'tried' (when the app has a test)}}],
-     'server': {'backup': one state for all backups, 'restore': one for all restores},
+     'server': {'backup': one state for all backups, 'restore': one for all restores (restore_row)},
      'backups': [{'id', 'step', state...}], 'restores': [{'id', state...}], 'tv': [{'id', state...}],
      'attention': what failed and is needed, 'pending': what waits or was put off,
      'tests': every test a person can try, with its state,
@@ -479,7 +507,7 @@ def summary(facts):
         'apps': apps,
         'server': {
             'backup': row(together(backups), None if backups else 'no_backup_set_up'),
-            'restore': row(together(restores), None if restores else 'no_backup_to_restore_from'),
+            'restore': restore_row(restores),
         },
         'backups': backups,
         'restores': restores,

@@ -8,6 +8,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - Pressing Test later on setup's finishing page no longer hides a test that did not work: it stays failed until you try it again and it works, on that page and on the dashboard.
 - With two or more Family Nests, a restore that worked from one nest no longer hides a restore that failed from another: the dashboard's Restore tried counts each nest by its own last restore and names the nests that did not work or are not tested yet.
 - An answer you give to a test on setup's finishing page now shows there at once and stays shown when you reload or open the page again, instead of going back to "not tried yet".
+- Restore tried on setup's finishing page shows as done only when every restore test worked. Until then it says how many were tested and names the ones that did not work or are not tried yet, so a test put off with Test later no longer counts as done.
 
 ## v2.0.0-rc.13
 

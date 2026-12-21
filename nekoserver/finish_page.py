@@ -26,7 +26,7 @@ def state_shown(label, found):
 
 def test_shown(test):
     """A test a person can try, with the answers the page offers for it."""
-    title = wizard.TEST_TITLES.get(test['id'], str(test['id']).replace('_', ' ').capitalize())
+    title = wizard.test_title(test['id'])
     return {'id': test['id'], 'title': title, 'state': test.get('state', ''), 'words': wizard.state_said(test)}
 
 
@@ -161,7 +161,8 @@ def backups_shown(summary):
         item['words'] = wizard.backup_said(backup)
     if not found:
         shown = [state_shown('Backup made', summary.get('server', {}).get('backup', {}))]
-    return shown + [state_shown('Restore tried', summary.get('server', {}).get('restore', {}))]
+    restore = summary.get('server', {}).get('restore', {})
+    return shown + [{**state_shown('Restore tried', restore), 'words': wizard.restore_said(restore)}]
 
 
 def page(config, summary, pin_set=False, judged=None, retryable=()):

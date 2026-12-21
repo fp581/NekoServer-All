@@ -1033,6 +1033,25 @@ def backup_said(found):
     return BACKUP_WORDS.get(found.get('state')) or state_said(found)
 
 
+def test_title(test):
+    """A test's name on the finishing page: its title, else its id in words ("App restore")."""
+    return TEST_TITLES.get(test, str(test).replace('_', ' ').capitalize())
+
+
+def restore_said(found):
+    """The server's Restore tried in words (finish_states.restore_row): as state_said, and
+    when some of several restores are not done yet, how many worked and which are left."""
+    said = state_said(found)
+    if found.get('state') == 'done' or found.get('needed', 0) < 2:
+        return said
+    failed, left = found.get('failed') or [], found.get('left') or []
+    return (
+        f"{said}. {found.get('tested', 0)} of {found['needed']} tested"
+        + (f". Did not work: {', '.join(map(test_title, failed))}" if failed else '')
+        + (f". Not tried yet: {', '.join(map(test_title, left))}" if left else '')
+    )
+
+
 def state_said(found):
     """One state in words, with its reason when it has one."""
     word = STATE_WORDS.get(found.get('state'), 'not known')
@@ -1052,13 +1071,12 @@ def states_lines(summary, judged=None):
     server = summary.get('server', {})
     if server:
         said = [f'{label}: {state_said(found)}' for label, found in backup_states(summary)]
-        lines.append('  Backups. ' + '. '.join(said) + f". Restore tried: {state_said(server.get('restore', {}))}.")
+        lines.append('  Backups. ' + '. '.join(said) + f". Restore tried: {restore_said(server.get('restore', {}))}.")
     open_tests = [test for test in summary.get('tests', []) if test.get('state') != 'done']
     if open_tests:
         lines.append('You can try these whenever you like; nothing waits for them:')
         for test in open_tests:
-            title = TEST_TITLES.get(test['id'], str(test['id']).replace('_', ' ').capitalize())
-            lines.append(f'  - {title}: {state_said(test)}')
+            lines.append(f"  - {test_title(test['id'])}: {state_said(test)}")
     return lines
 
 

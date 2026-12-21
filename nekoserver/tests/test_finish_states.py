@@ -440,6 +440,52 @@ class PutOffTests(unittest.TestCase):
         self.assertEqual(kept, {'said': LATER, 'at': 300.0})
 
 
+class RestoreRowTests(unittest.TestCase):
+    """The server's one Restore tried row is done only when every restore a person can try
+    on this server worked; otherwise it says how far it is and what is left (bug 928)."""
+
+    def restore(self, person):
+        # The apps' and the host's backups only: two restores to try.
+        gone = dict.fromkeys(('music_backup', 'photo_preservation', 'photo_backup'), 'unavailable')
+        result = finish_states.summary(facts(person=person, steps=gone))
+        return result['server']['restore']
+
+    def test_one_worked_and_one_put_off_is_not_done(self):
+        import wizard
+
+        found = self.restore({'app_restore': SEEN, 'host_restore': LATER})
+        self.assertEqual(found['state'], WAITING)
+        self.assertEqual((found['tested'], found['needed'], found['left']), (1, 2, ['host_restore']))
+        self.assertEqual(wizard.restore_said(found), 'waiting. 1 of 2 tested. Not tried yet: Host restore')
+        # Left unanswered instead, it is not tried yet, as before.
+        self.assertEqual(self.restore({'app_restore': SEEN})['state'], NOT_TESTED)
+
+    def test_one_that_did_not_work_is_named(self):
+        import wizard
+
+        found = self.restore({'app_restore': SEEN, 'host_restore': NOT_WORKING})
+        self.assertEqual(found['state'], FAILED)
+        self.assertEqual(wizard.restore_said(found), 'needs fixing. 1 of 2 tested. Did not work: Host restore')
+
+    def test_every_one_worked_is_done_and_said_as_before(self):
+        import wizard
+
+        found = self.restore({'app_restore': SEEN, 'host_restore': SEEN})
+        self.assertEqual((found['state'], wizard.restore_said(found)), (DONE, 'done'))
+
+    def test_one_restore_alone_is_said_as_before(self):
+        import wizard
+
+        found = finish_states.restore_row([{'id': 'app_restore', **finish_states.row(WAITING, 'you_chose_later')}])
+        self.assertEqual(wizard.restore_said(found), 'waiting')
+
+    def test_a_backup_put_off_still_leaves_the_backups_done(self):
+        """The backups' own row keeps its rule: a USB copy put off holds nothing up."""
+        rows = [finish_states.row(DONE), finish_states.row(WAITING, 'step_waits_for_you')]
+        self.assertEqual(finish_states.together(rows), DONE)
+        self.assertEqual(finish_states.every_one(rows), WAITING)
+
+
 class OptionalOutcomeTests(unittest.TestCase):
     """One outcome: an optional extra that did not finish is counted and listed, and a
     usable server stays ready; a needed step that waits is never ready."""
