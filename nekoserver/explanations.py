@@ -15,7 +15,7 @@ STEP_EXPLANATIONS = {
     'server_os': 'Stops the PC from going to sleep and keeps its logs from growing without end.',
     'docker': 'Installs Docker, which runs each app in its own container, with its data on the apps drive.',
     'recovery_checkpoint': 'Saves a note of how Docker is set up, so a reinstall can connect your apps again.',
-    'media': 'Installs Jellyfin (movies and shows), Navidrome (music), Seerr, Sonarr, Radarr, Lidarr, Prowlarr and qBittorrent.',
+    'media': 'Installs Jellyfin (movies and shows), Navidrome (music), Seerr, Sonarr, Radarr, Bazarr (subtitles), Lidarr, Prowlarr and qBittorrent.',
     'photos': 'Installs Immich, your own photo backup and gallery, with an archive copy of every original.',
     'photo_preservation': 'Schedules a weekly copy of the photo originals and the photo database to the media and backups drive.',
     'photo_backup': 'Copies the app settings and the password list, and photos and files when set up, '
@@ -147,7 +147,7 @@ EXTRAS = (
         'step': 'media',
         'title': 'Movies and shows - Jellyfin',
         'explanation': 'Watch your movies and shows.',
-        'small': 'Jellyfin. With finding and downloading: Seerr, Sonarr, Radarr, Prowlarr and qBittorrent.',
+        'small': 'Jellyfin. With finding and downloading: Seerr, Sonarr, Radarr, Bazarr (subtitles), Prowlarr and qBittorrent.',
         'requires': 'Room on the media and backups drive for your films and shows.',
         'dashboard': 'add',
         'installs': (),

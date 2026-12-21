@@ -110,7 +110,7 @@
         "id": "media_movies",
         "title": "Movies and shows - Jellyfin",
         "explanation": "Watch your movies and shows.",
-        "small": "Jellyfin. With finding and downloading: Seerr, Sonarr, Radarr, Prowlarr and qBittorrent.",
+        "small": "Jellyfin. With finding and downloading: Seerr, Sonarr, Radarr, Bazarr (subtitles), Prowlarr and qBittorrent.",
         "requires": "Room on the media and backups drive for your films and shows.",
         "part": "apps",
         "under": null,
