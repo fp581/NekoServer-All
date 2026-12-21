@@ -72,6 +72,7 @@ After upgrading, the next setup run recreates the app containers once (a setting
 - Rebuilding Immich now warns not to use the new, empty Immich before the saved database is loaded, and the copy command the recovery menu prints (`cp -a -n`) never overwrites a file already in the library.
 - "I deleted photos" now says that your backup cards and a Family Nest may hold a photo newer than the last weekly backup.
 - **The NekoServer Dashboard entry on the server's desktop opens in Firefox when Firefox is installed**, the browser setup signs in to the apps, so an app opened from the dashboard no longer asks for its login when a Chromium-family browser is installed too.
+- **A task that starts while setup puts another build of the same version on the apps drive no longer fails with a missing file** (seen once in the soak test: "shared.json not found"). The new copy is now filled in a folder of its own and takes the old one's place in one step.
 
 ### Found in the soak test
 - The Updates page now uses the settle days you chose for its "installs from" dates, and shows when NekoServer upgrades by itself are switched off: setup now gives the dashboard both settings.

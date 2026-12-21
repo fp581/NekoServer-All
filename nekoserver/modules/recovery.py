@@ -48,6 +48,7 @@ def bundle_files(project):
 MANIFEST = 'release-manifest.json'  # in the kept copy: the checksum of every file as NekoServer wrote it
 SET_ASIDE = '.replaced-'  # v<VERSION>.replaced-<time>: the kept copy another build of the version replaced
 SETTINGS_FILE = 'config.json'  # in the kept copy: the settings this installation runs with
+INCOMING = '.incoming'  # v<VERSION>.incoming: another build of the version, filled before it takes the kept copy's place
 
 
 def own_untouched(dest):
@@ -65,18 +66,21 @@ def own_untouched(dest):
     )
 
 
-def set_aside(dest, log):
-    """The kept copy moved to v<VERSION>.replaced-<time> (an earlier one set aside for this
-    version goes: one is enough to look at, and the settings it kept are carried over
-    first, so none is lost). Returns the new place."""
+def set_aside(dest, log, new):
+    """The kept copy moved to v<VERSION>.replaced-<time>, and the complete copy `new` put
+    in its place (an earlier one set aside for this version goes: one is enough to look
+    at). The settings both kept (the ones from before a reinstall, say) are carried into
+    `new` first, where recovery and RECOVERY.md look for them, so none is lost. Returns
+    the place it was set aside at."""
+    carry_settings(dest, new)
     for earlier in dest.parent.glob(dest.name + SET_ASIDE + '*'):
-        carry_settings(earlier, dest)
+        carry_settings(earlier, new)
         shutil.rmtree(safe_path(earlier))
     aside = dest.with_name(dest.name + SET_ASIDE + time.strftime('%Y%m%d-%H%M%S'))
+    # Two renames back to back: a task that starts meanwhile (its unit runs this copy's
+    # programs) finds the old copy or the new one whole, never a folder being filled.
     dest.rename(aside)
-    # The settings it kept (the ones from before a reinstall, say) stay where recovery and
-    # RECOVERY.md look for them: in the copy that takes its place.
-    carry_settings(aside, dest)
+    new.rename(dest)
     log(
         f'The copy of NekoServer {VERSION} kept on the SSD was from other sources than this one (the same version, built or '
         f'downloaded again): it is set aside at {aside} and this one takes its place'
@@ -155,15 +159,12 @@ def preserve(data, project, config, log=print):
                 f'as NekoServer wrote it (changed since, or without its manifest). If this one is the newer download, '
                 f'move the old copy away (sudo mv {dest} {dest}.old) and run setup again. A copy you changed yourself stays as it is'
             )
-        set_aside(dest, log)
-    for rel, payload in payloads.items():
-        target = safe_path(dest / rel)
-        if not target.exists():
-            atomic_write(
-                target,
-                payload,
-                0o750 if target.suffix in ('.py', '.sh') or target.name == 'nekoserver-runtime' else 0o640,
-            )
+        new = dest.with_name(dest.name + INCOMING)
+        if new.exists():
+            shutil.rmtree(safe_path(new))  # what a run cut off before its switch left
+        write_missing(new, payloads)
+        set_aside(dest, log, new)
+    write_missing(dest, payloads)
     atomic_json(
         dest / MANIFEST,
         {'version': VERSION, 'sha256': {rel: hashlib.sha256(payload).hexdigest() for rel, payload in payloads.items()}},
@@ -171,6 +172,18 @@ def preserve(data, project, config, log=print):
     keep_previous(dest / SETTINGS_FILE, config, log)
     atomic_json(dest / SETTINGS_FILE, config)
     return dest
+
+
+def write_missing(folder, payloads):
+    """Each file of the release that `folder` does not hold yet."""
+    for rel, payload in payloads.items():
+        target = safe_path(folder / rel)
+        if not target.exists():
+            atomic_write(
+                target,
+                payload,
+                0o750 if target.suffix in ('.py', '.sh') or target.name == 'nekoserver-runtime' else 0o640,
+            )
 
 
 PREVIOUS_KEPT = 5

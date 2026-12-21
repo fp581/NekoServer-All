@@ -2083,6 +2083,26 @@ class KeptCopyTests(unittest.TestCase):
         self.assertTrue(any('set aside at ' + str(aside[0]) in line for line in self.logged), self.logged)
         self.assertTrue(self.recovery.own_untouched(dest))
 
+    def test_a_task_never_finds_the_kept_copy_half_filled_while_another_build_replaces_it(self):
+        """A timer's task runs this copy's programs (media_locations.py, which reads
+        runtime/src/shared.json): while setup puts another build of the same version in its
+        place, every file stays there at each step (ledger 814: shared.json not found)."""
+        dest = self.preserve()
+        files = sorted(p.relative_to(dest) for p in dest.rglob('*') if p.is_file())
+        self.rebuild('built again')
+        missing, write = [], self.recovery.atomic_write
+
+        def watched(*args, **kwargs):
+            missing.extend(str(rel) for rel in files if not (dest / rel).is_file())
+            return write(*args, **kwargs)
+
+        with mock.patch.object(self.recovery, 'atomic_write', watched):
+            self.preserve()
+        self.assertEqual(missing, [])
+        self.assertEqual((dest / 'runtime/bin/nekoserver-runtime').read_text(), 'built again\n')
+        self.assertFalse(dest.with_name(dest.name + self.recovery.INCOMING).exists())
+        self.assertEqual(len(self.set_aside(dest)), 1)
+
     def test_a_kept_copy_someone_changed_is_never_overwritten(self):
         dest = self.preserve()
         (dest / 'install.sh').write_text('edited by hand\n')
