@@ -358,6 +358,31 @@ class NameBack(Review5):
         self.assertIn('tidying up', last_result(self.root)['message'], 'Look again says what it did')
 
 
+class NameTaken(Review5):
+    """The fifth review's b2 (rename, then the original name taken): the start says where the old copy
+    is, never that everything is as it was, and writes over nothing."""
+
+    def test_the_start_says_where_the_old_copy_is(self):
+        self.moved()
+        [copy] = self.look_rows()[0]
+        real = os.rename
+
+        def rename(source, target, *given, **named):
+            real(source, target, *given, **named)
+            if 'nekoserver-deleting-' in str(target):
+                raise PowerCut
+
+        with mock.patch.object(storage_jobs.os, 'rename', rename), self.assertRaises(PowerCut):
+            self.job('delete_old', ID2, kind='movies', copy=copy['id'], confirm=FILMS_WORDS)
+        self.files(Path(copy['path']), **{'mine.txt': 'made since'})
+        self.resume()
+        message = last_result(self.root)['message']
+        self.assertIn('something else now has that name', message)
+        self.assertNotIn('Everything is as it was before', message)
+        self.assertEqual((Path(copy['path']) / 'mine.txt').read_text(), 'made since')
+        self.assertTrue(self.found_in_listed('up, a film longer than ten bytes'))
+
+
 class WaitingRecord(Review5):
     """915, D6: the waiting tidying writes the old copy's record, so Move back is offered."""
 

@@ -4326,7 +4326,9 @@ def give_up(job, stuck):
             try:
                 undo_cut_off(cut, stuck)
                 words = undone_words(
-                    cut, 'NekoServer stopped trying to finish the change, and undid it. Everything is as it was before.'
+                    cut,
+                    name_taken_words(cut.config, stuck)
+                    or 'NekoServer stopped trying to finish the change, and undid it. Everything is as it was before.',
                 )
             except OSError as error:
                 # Undoing it stops on a drive that can not be written to (read-only, say): the
@@ -4365,6 +4367,22 @@ def cancelled_undone_half(job, stuck, error):
         'NekoServer stopped trying to finish the change. Your files are still where they were, and your settings '
         'were not changed. NekoServer could not tidy up everything it had begun. What is left is listed on the '
         f'Drives page, or is put right once the drive can be written to again. {trouble_words(error, job.config)}'
+    )
+
+
+def name_taken_words(config, saved):
+    """What a delete or a Move back undone before its commit point says when its old copy could not get
+    its own name back because something else has that name now, or None."""
+    if saved.get('job') not in ('back', 'delete_old'):
+        return None
+    entry = name_back_waits(config, saved)
+    gone, original = Path(entry['deleting']), Path(entry['original'])
+    if gone == original or not gone.is_dir() or not os.path.lexists(original):
+        return None
+    done = 'nothing was deleted' if saved.get('job') == 'delete_old' else 'your files are still where they were'
+    return (
+        f'The change stopped before it was finished, and {done}. The old copy is now in {gone}: '
+        f'NekoServer could not give it its own name back, because something else now has that name ({original}).'
     )
 
 
@@ -4638,6 +4656,7 @@ def resumed(config, settings_files, state=None, folder=None, out=print, hand_off
         words = UNDONE_WORDS.get(job.action, UNDONE_WORDS['move'])
         if saved.get('stopped'):
             words = 'NekoServer has now finished undoing the change. Everything is as it was before.'
+        words = name_taken_words(job.config, saved) or words
         job.result('undone', undone_words(job, words), power_cut=not saved.get('stopped'))
         job.done()
         return 0
@@ -4855,8 +4874,10 @@ def old_copy_named_again(undo):
 def restore_back_copy(job, saved):
     """A "back" undone: the old copy it was copying into keeps its old name again."""
     staging = Path(saved['undo'].get('staging', ''))
-    if staging.is_dir() and not away(job.config, saved['undo'].get('to')):
-        os.rename(staging, staging.with_name(OLD_NAME.format(kind=job.request['kind'], id=job.request['copy'])))
+    original = staging.with_name(OLD_NAME.format(kind=job.request['kind'], id=job.request['copy']))
+    # Never over something that has that name now (name_taken_words then says where it is).
+    if staging.is_dir() and not away(job.config, saved['undo'].get('to')) and not os.path.lexists(original):
+        os.rename(staging, original)
 
 
 def stopped_by(job, saved, reason):
