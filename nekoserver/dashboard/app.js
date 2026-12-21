@@ -11989,6 +11989,9 @@ const ADD_BADGES = {
   needs_first: ['neutral', 'Not yet available'],
   not_here: ['neutral', 'Not on this server']
 };
+/* Tailscale's own word for a server signed in and connected (its BackendState, passed on
+ * unchanged by the collector): Tailscale's format, not NekoServer's words. */
+const TAILSCALE_RUNNING = 'Running';
 const TAILSCALE_SIGN_IN =
   'Your server is not signed in to Tailscale. To sign it in, run  sudo tailscale up  on the server and open the link it prints.';
 /* Said on a part's Add while the reading has the "Your server is low on memory" alert (collect.rs
@@ -12014,7 +12017,12 @@ function addCard(item, s = {}, busy = false) {
   if (action?.kind === 'add' && list(s.alerts).some(a => text(a?.id) === 'memory-pressure')) {
     lines.push(SHORT_OF_MEMORY);
   }
-  if (item.id === 'family_nest' && state !== 'installed' && s.tailscale && text(s.tailscale.state) !== 'Running') {
+  if (
+    item.id === 'family_nest' &&
+    state !== 'installed' &&
+    s.tailscale &&
+    text(s.tailscale.state) !== TAILSCALE_RUNNING
+  ) {
     lines.push(TAILSCALE_SIGN_IN);
     links.push({ label: 'Tailscale machines', url: TAILSCALE_MACHINES });
   }

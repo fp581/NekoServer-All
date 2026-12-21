@@ -227,6 +227,13 @@ class FrozenMarkerTests(unittest.TestCase):
         self.assertEqual(self.APP.count("'BUG REPORT:'"), 1)
         self.assertEqual(self.APP.count("'ACTION:'"), 1)
 
+    def test_tailscale_s_own_state_word_is_read_as_tailscale_writes_it(self):
+        # The collector passes Tailscale's BackendState on unchanged (collect.rs login_state).
+        collect = (ROOT / 'runtime' / 'src' / 'collect.rs').read_text()
+        self.assertIn('let state = chars(status["BackendState"]', collect)
+        self.assertEqual(self.constant('TAILSCALE_RUNNING'), 'Running')
+        self.assertIn('text(s.tailscale.state) !== TAILSCALE_RUNNING', self.APP)
+
 
 @unittest.skipUnless(NODE, 'node is not installed')
 class RestoreFolderTests(unittest.TestCase):
