@@ -66,6 +66,12 @@ After upgrading, the next setup run recreates the app containers once (a setting
 - **Move back is not offered while the folder it would put your files in holds files**, and is refused before it copies anything or stops an app. The words after a stopped Move back no longer mention set-aside files that were never made, and name the drive instead of "the new place".
 - Words: a change finished by Try again says so; a disk error on NekoServer's own notes names the system drive; one file is "1 file"; a Move back that set files aside says where and points to Set-aside files.
 
+### Last fixes before the release candidate
+- **The guides now agree with each other and with what NekoServer does.** Setup never erases a drive, and the Drives page erases one only when you press Erase and prepare and confirm; for more room the guides point to the Drives page's Move to…, and to `migrate.py` only for putting a whole drive in place of another. The weekly USB copy is described the same everywhere (photos, Nextcloud's files, the database copies, the password lists and the apps' settings), Nextcloud's nightly backup is in the storage table, and the power-cut words on the Drives page say what runs before the apps start and what runs just after.
+- **RECOVERY.md has one numbered path for the day everything is lost except the USB drive**, in the order that works: new drives, setup once, your old settings from the USB drive, Immich's version, setup again, then the restores.
+- Rebuilding Immich now warns not to use the new, empty Immich before the saved database is loaded, and the copy command the recovery menu prints (`cp -a -n`) never overwrites a file already in the library.
+- "I deleted photos" now says that your backup cards and a Family Nest may hold a photo newer than the last weekly backup.
+
 ### Found in the soak test
 - The Updates page now uses the settle days you chose for its "installs from" dates, and shows when NekoServer upgrades by itself are switched off: setup now gives the dashboard both settings.
 - **The monthly check no longer fails on a slow or busy media drive while it saves the apps' images.** Saving them (8.2 GB in the soak test, at 3.8 MB a second) had the same 30 minutes as every Docker command, while the file archives beside them had 6 hours. Saving the images, and loading them again when an update is undone, now get time for their size, between 30 minutes and 6 hours.

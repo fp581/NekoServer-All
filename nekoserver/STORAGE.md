@@ -17,7 +17,7 @@ The first table says, for each kind of file, where it lives and how it is backed
 | Nextcloud files | `cloud/files` on the drive you chose for Nextcloud | Weekly add-only copy of each user's files to the USB drive, with a list of the files you had at each copy (for "as of" restores, RECOVERY.md) |
 | Media app settings and databases (Jellyfin, Navidrome, Sonarr, Radarr, Lidarr, Prowlarr, Seerr, qBittorrent) | appdata on the apps drive | Nightly snapshot of the app settings and the monthly snapshot before updates, both on the media drive |
 | Immich database and settings | appdata on the apps drive | Weekly database copy (see the photos row; also copied to the USB drive) and the monthly snapshot before updates on the media drive; not in the nightly snapshot |
-| Nextcloud database and settings (users, shares, calendars, contacts) | appdata on the apps drive | Weekly database copy on the media drive, also copied to the USB drive (the newest 4 in each place). The weekly USB backup makes it, so only when the USB backup is set up. Also the monthly snapshot before updates on the media drive. Not in the nightly snapshot. Without a USB backup, only the monthly snapshot has it |
+| Nextcloud database and settings (users, shares, calendars, contacts) | appdata on the apps drive | Nightly backup of its database, settings and program on the media drive (`backups/nextcloud-nightly`), with or without a USB drive, the same number of nights as the other app settings. The weekly USB backup also makes a database copy on the media drive and on the USB drive (the newest 4 in each place), so only when the USB backup is set up. Also the monthly snapshot before updates on the media drive |
 | The apps' program files (container images) | Docker on the apps drive | The images in use at each monthly snapshot, in its `images.tar` on the media drive |
 | Linux and user settings (Steam, Samba) | system drive, home | Nightly snapshot of this PC's settings on the media drive |
 
@@ -251,7 +251,7 @@ The clean-up steps stay in the setup plans, so applying the current full, media 
 
 The standby timer for a hard drive on SATA stays at **60 minutes** (`hdparm -S 242`), and the PC itself never sleeps. Reading the drive's health (SMART) does not wake a resting disk. Playing videos from the media drive, Nextcloud activity, torrents being shared, the apps' own scans, the nightly backups of the apps and of this PC, the weekly photo copies and the monthly check can still wake it. Removing NekoServer's regular media check cannot stop the apps' ordinary activity. How the drive rests and how long it takes to wake up still need testing on your PC. Every drive of a Btrfs media drive pool gets the timer, not only the one Linux names as mounted. An encrypted (LUKS), LVM or RAID media drive keeps its own power settings ("left to the drive itself"), and the power service no longer fails for it.
 
-The nightly backups of the apps and of this PC, and the monthly overnight check and updates, are unchanged. The planned tasks run in NekoServer's own program (Rust). Python does setup and the recovery you start by hand. NekoServer adds no OS upgrades and no automatic formatting. MONTHLY-MAINTENANCE.md, APP-BACKUPS.md and HOST-BACKUPS.md say how many snapshots are stored. The add-only photo and Nextcloud copies are never thinned out.
+The nightly backups of the apps and of this PC, and the monthly overnight check and updates, are unchanged. The planned tasks run in NekoServer's own program (Rust). Python does setup and the recovery you start by hand. NekoServer adds no OS upgrades, and it never erases a drive by itself. The Drives page erases a disk only when you press **Erase and prepare** (or **Erase and use as the replacement**) and confirm. MONTHLY-MAINTENANCE.md, APP-BACKUPS.md and HOST-BACKUPS.md say how many snapshots are stored. The add-only photo and Nextcloud copies are never thinned out.
 
 ## If a drive disappears
 
@@ -300,9 +300,11 @@ If you run containers there that you want to keep, first write down what they ar
 
 ## Moving to a bigger drive
 
+For more room for one kind of files (photos, films and shows, music, Nextcloud's files or the backups), the Drives page's **Move to…** is simpler: see *Adding a drive later*, above. To put a whole drive in place of the old one (the apps drive, with the apps' settings and databases, or the whole media drive), use `migrate.py`.
+
 `migrate.py` moves the apps drive or the media drive to a new drive while both are connected, and leaves the old drive exactly as it was. On a PC set up with one disk, the apps drive's or the media drive's part is a folder of the system drive (`/var/lib/nekoserver/apps` or `/var/lib/nekoserver/media`). Then it moves that part onto the new drive the same way, and leaves the folder as it was (it still takes its room there until you delete it). When both parts are folders of one drive of their own, they can't be moved apart yet: the move says so and changes nothing. Run it from the NekoServer folder you downloaded, which is on the system drive. The drive being moved is closed during the switch, so a copy of NekoServer on that drive can't do it.
 
-1. **Make the new drive's filesystem first**: ext4, XFS or Btrfs, and leave it empty. NekoServer never formats a drive. For example, `sudo mkfs.ext4 -L neko-media /dev/sdX1`.
+1. **Make the new drive's filesystem first**: ext4, XFS or Btrfs, and leave it empty. For example, `sudo mkfs.ext4 -L neko-media /dev/sdX1`. `migrate.py` never erases a drive. A disk you prepare with **Erase and prepare** on the Drives page becomes an Extra drive, which is open, so the move does not offer it.
 2. `sudo python3 migrate.py list` shows each drive and the filesystems it can move to. A filesystem is offered when all of this is true:
    - it is not open (mounted);
    - it sits on a disk of its own (not the system drive, the other NekoServer drive, the old drive or the USB backup drive);

@@ -2,7 +2,7 @@
 
 NekoServer turns a PC running **Arch Linux**, **Nyarch**, **Debian**, **Ubuntu**, **Fedora**, **RHEL** (and Rocky Linux, AlmaLinux) or **openSUSE** into a home media server: your own Netflix-style video library, photo backup from your phone, music streaming, and a private cloud drive. One command sets up the apps, creates their accounts, connects them together, sets up your phone, makes them reachable from anywhere through **Tailscale** (privately, only for your own devices) and schedules backups.
 
-It does **not** install Linux and it **never formats a drive**. You prepare those first (see [What you need](#what-you-need)).
+It does **not** install Linux, and setup **never formats a drive**. You prepare those first (see [What you need](#what-you-need)).
 
 ---
 
@@ -57,7 +57,7 @@ Immich's photos, the films and shows, the music and Nextcloud's files can each h
 
 The apps drive and the media drive can be ext4, XFS or Btrfs (a Btrfs pool over several drives counts as one). They can also be inside an LVM volume, a software RAID array or an encrypted (LUKS) drive. Linux must unlock an encrypted drive at every start (it is listed in `/etc/crypttab`), because that is when setup opens it.
 
-> ⚠️ **Formatting erases everything on a drive.** NekoServer will never do it for you. Format the apps drive, the media drive and the USB drive yourself (for example with GNOME Disks), and double-check which drive you are formatting.
+> ⚠️ **Formatting erases everything on a drive.** Setup never does it for you. Format the apps drive, the media drive and the USB drive yourself (for example with GNOME Disks), and double-check which drive you are formatting. Later, the dashboard's **Drives** page can erase a disk you add, but only when you press **Erase and prepare** and confirm.
 
 Steam on your TV comes from your Linux's own repositories on Arch/Nyarch, Debian, Ubuntu, Fedora and openSUSE Tumbleweed; RHEL (and Rocky/AlmaLinux) and openSUSE Leap have no Steam package, so the step skips itself there. Steam is in a part of the repositories that is off by default: Arch's **multilib**, Debian's contrib/non-free with 32-bit packages, Fedora's RPM Fusion Steam repository, or openSUSE's non-OSS. Setup never switches those on by itself. It tells you the exact command, and then you run setup again. On Debian and Ubuntu, Steam's installer asks you to accept Valve's licence. Since you chose Steam on your TV, setup answers "I agree" for you (without an answer the install fails). See [TV-SETUP.md](TV-SETUP.md).
 

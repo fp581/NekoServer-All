@@ -1077,7 +1077,7 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertEqual((self.root / 'ssd/photos/immich-library/upload/live.jpg').read_bytes(), b'live')
         self.assertTrue(any('2 files copied' in line for line in out))
         # The rebuild command names the library Immich really uses.
-        rebuild = f'sudo cp -a {restored}/upload {restored}/library {self.root}/ssd/photos/immich-library/'
+        rebuild = f'sudo cp -a -n {restored}/upload {restored}/library {self.root}/ssd/photos/immich-library/'
         self.assertIn(rebuild, '\n'.join(out))
         # Then setup, which makes Immich's other folders again; without them Immich stays down.
         self.assertIn('Then run  sudo bash install.sh  again', '\n'.join(out))

@@ -1741,7 +1741,7 @@ def restore_photos(config, prompt, output):
         f'Your current Immich library ({photo_library(config)}) was not touched.',
         'Rebuilding Immich after losing its drive (RECOVERY.md, "Rebuild Immich from the',
         'USB drive")? Then put both folders into the library Immich uses instead:',
-        f'  sudo cp -a {shlex.quote(str(target / "upload"))} {shlex.quote(str(target / "library"))} '
+        f'  sudo cp -a -n {shlex.quote(str(target / "upload"))} {shlex.quote(str(target / "library"))} '
         f'{shlex.quote(str(photo_library(config)))}/',
         "Then run  sudo bash install.sh  again: it makes Immich's other folders (thumbnails,",
         'converted videos) on that drive, which Immich needs to start.',
