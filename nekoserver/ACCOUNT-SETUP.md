@@ -52,7 +52,7 @@ The text file has a heading for each app and account, with its local address, ho
 **To see one app's login** (to type it on a phone, say), show it on the screen, one app at a time, with a QR code of the password to scan:
 
 ```bash
-sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.13/account-setup.py show
+sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.14/account-setup.py show
 ```
 
 It lists the saved logins. Type a number to show one, and press Enter to hide it again (the screen is cleared). `show jellyfin` (or `immich`, `seerr`, `nextcloud`, `navidrome`…) goes straight to one. For Navidrome's two logins it says which one is yours. It runs only with sudo and only in a terminal. It refuses to print into a file or another program, so a password never lands in a log. `qrencode` draws the QR code. It gets the password on its input, not on its command line, because other accounts can read command lines.
