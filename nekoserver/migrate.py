@@ -66,6 +66,10 @@ from neko_common import (
 )
 
 JOURNAL = Path('/etc/nekoserver-backups/migrate.json')
+# The words a move says when it changed nothing, or left a drive as it was: one place each, so what
+# checks that a move says them only of drives left as they were (tests/foreign_files.py) follows them.
+NOTHING_CHANGED = 'Nothing was changed'
+UNCHANGED = 'unchanged'
 UPGRADE_JOURNAL = RECOVERY['upgrade'][0]
 FORMAT = 'neko-migrate-v1'
 DRIVES = {'data_ssd': ('data_mount', 'apps drive'), 'media_hdd': ('media_mount', 'media drive')}
@@ -849,7 +853,7 @@ def system_folder(drive, record):
     if folder and storage.on_one_drive(folder):
         raise RuntimeError(
             f'The {DRIVES[drive][1]} and the {DRIVES["media_hdd" if drive == "data_ssd" else "data_ssd"][1]} are '
-            'both folders on one drive, and this move cannot separate them yet. Nothing was changed'
+            f'both folders on one drive, and this move cannot separate them yet. {NOTHING_CHANGED}'
         )
     return folder
 
@@ -887,12 +891,12 @@ def fstab_problem(mountpoint, drive, record, fstab=FSTAB):
         if len(found) == 1 and mounts_record(lines[found[0]], drive, record):
             return None
     except OSError as exc:
-        return f'NekoServer cannot read {fstab} ({exc.strerror}). Nothing was changed'
+        return f'NekoServer cannot read {fstab} ({exc.strerror}). {NOTHING_CHANGED}'
     except RuntimeError as exc:
         return str(exc)
     return (
         f'The move needs exactly one line in {fstab} that opens {mountpoint} and starts with UUID={record["uuid"]}, '
-        'so it can switch that line. Nothing was changed. Fix that file, then try again. Setup says what to change '
+        f'so it can switch that line. {NOTHING_CHANGED}. Fix that file, then try again. Setup says what to change '
         'when you run it again: sudo bash install.sh'
     )
 
@@ -956,7 +960,7 @@ def server_check(config, before):
     return upgrade.verify(config, 'v' + VERSION, before)
 
 
-TRY_LATER = '. Nothing was changed. Try again later.'
+TRY_LATER = f'. {NOTHING_CHANGED}. Try again later.'
 
 
 def with_operation(out, work, wait=False):
@@ -983,7 +987,7 @@ def other_subvolume(old, mounted, label):
         return None
     shown = f'with the Btrfs subvolume {mounted}' if mounted else 'at its top level'
     return (
-        f'The {label} is open {shown}, but the settings name {named} (a Btrfs subvolume). Nothing was changed. '
+        f'The {label} is open {shown}, but the settings name {named} (a Btrfs subvolume). {NOTHING_CHANGED}. '
         'Open the drive with the subvolume the settings name, then start the move again. '
         'Setup does that when you run it again: sudo bash install.sh'
     )
@@ -1008,7 +1012,7 @@ def move_held(settings, drive, new_uuid, out, journal, staging, fstab):
         # A folder the NAS shares is no drive this can unmount, copy as a whole and swap.
         out(
             f"The {label} is a folder your NAS shares over NFS ({old['network'].get('export')}). This move only "
-            'moves a drive to another drive, so it cannot move this folder. Nothing was changed. To go back to a '
+            f'moves a drive to another drive, so it cannot move this folder. {NOTHING_CHANGED}. To go back to a '
             'drive, read "Folders a NAS shares over NFS" in STORAGE.md.'
         )
         return 2
@@ -1016,7 +1020,7 @@ def move_held(settings, drive, new_uuid, out, journal, staging, fstab):
     # name it): the move checks it is still that one before each step, and `back` needs it.
     mounted = mounted_identity(mountpoint)
     if not mounted or mounted[:2] != (old.get('uuid'), old.get('fstype')):
-        out(f'The {label} your settings name is not the drive open at {mountpoint}. Nothing was changed')
+        out(f'The {label} your settings name is not the drive open at {mountpoint}. {NOTHING_CHANGED}')
         return 2
     other = other_subvolume(old, mounted[2], label)
     if other:
@@ -1024,7 +1028,7 @@ def move_held(settings, drive, new_uuid, out, journal, staging, fstab):
         return 2
     problem = other_nas_disk(mountpoint, old)
     if problem:
-        out(f'The {label} open at {mountpoint} {problem}. Nothing was changed')
+        out(f'The {label} open at {mountpoint} {problem}. {NOTHING_CHANGED}')
         return 2
     if mounted[2]:
         old['subvolume'] = mounted[2]
@@ -1067,7 +1071,7 @@ def move_target(config, drive, new_uuid, label, out):
             else 'NekoServer did not find it among the drives the move can use'
         )
         out(
-            f'The {label} cannot move to the drive {new_uuid}. {why}. Nothing was changed. '
+            f'The {label} cannot move to the drive {new_uuid}. {why}. {NOTHING_CHANGED}. '
             'To see the drives you can move to, run: sudo python3 migrate.py list'
         )
     return target
@@ -1186,14 +1190,14 @@ def stopped_safely(exc, label, journal, staging, out=print):
     if failed:
         record(journal, phase='restart_failed', stopped=failed)
         out(
-            f'{stop}: {exc}. {unchanged}, unchanged. But these did not start again: '
+            f'{stop}: {exc}. {unchanged}, {UNCHANGED}. But these did not start again: '
             + ', '.join(failed)
             + '. Start each one, then finish with these commands: sudo systemctl start <name>  then  '
             'sudo python3 migrate.py resume'
         )
         return 2
     journal.unlink(missing_ok=True)
-    out(f'{stop}: {exc}. {unchanged}, unchanged, and your apps run as before.')
+    out(f'{stop}: {exc}. {unchanged}, {UNCHANGED}, and your apps run as before.')
     return 1
 
 
@@ -1463,7 +1467,7 @@ def back_problem(config, path, drive, previous, current, fstab=FSTAB):
         or previous.get('fstype') not in FILESYSTEMS
         or not SUBVOLUME.fullmatch(str(previous.get('subvolume') or ''))
     ):
-        return f'What your settings say about the {label} is not valid. Nothing was changed'
+        return f'What your settings say about the {label} is not valid. {NOTHING_CHANGED}'
     if on_the_moved_drive(path, mount_path(config[mount_key])):
         return FROM_THE_DOWNLOAD.format(label=label)
     if previous['uuid'] not in connected_uuids():
@@ -1556,7 +1560,7 @@ def resume_held(settings, out, journal, staging, fstab):
             # A record that can't be read is not "nothing to do": it still keeps upgrades
             # and setup waiting, so resume must not say it is done.
             out(
-                'NekoServer cannot read its note of the drive move. Nothing was changed. Look at the note and at '
+                f'NekoServer cannot read its note of the drive move. {NOTHING_CHANGED}. Look at the note and at '
                 'your drives, then delete the note once the drive is where it should be. '
                 f'The note is {journal}, and this shows your drives: sudo findmnt'
             )

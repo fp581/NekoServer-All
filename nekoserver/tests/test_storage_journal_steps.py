@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import migrate
 import storage_jobs
-from tests.test_storage_jobs import ID, Jobs, copy_deleting, last_result, saved_journal
+from tests.test_storage_jobs import ID, Jobs, copy_deleting, last_result, promises_nothing_changed, saved_journal
 from tests.test_storage_refusals import disk, part, world
 
 UNIT = 'nekoserver-immich.service'
@@ -317,7 +317,7 @@ class StoppedTests(Marked):
             self.assertEqual(self.run_job('use', how='erase', disk=asked, confirm='4 TB AAAA'), 1)
         said = last_result(self.root)['message']
         self.assertIn('The disk was already erased', said)
-        self.assertNotIn('Nothing was changed', said)
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
 
 
 class CutMoveTests(Marked):

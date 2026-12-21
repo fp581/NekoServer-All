@@ -27,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import migrate  # noqa: E402
 import storage_jobs  # noqa: E402
 from tests.foreign_files import PowerCut, tree_listing  # noqa: E402
-from tests.test_storage_jobs import ID, last_result, saved_journal  # noqa: E402
+from tests.test_storage_jobs import ID, last_result, promises_nothing_changed, saved_journal  # noqa: E402
 from tests.test_storage_real_rsync import ID2, ID3, ID4, RealRsync  # noqa: E402
 
 UP = {'library/movies/Up (2009)/Up.mkv': 'up, a film longer than ten bytes'}
@@ -111,7 +111,7 @@ class SameContentsNotSameTime(Review4):
         code, result = self.refused(before_setup=edit)
         self.assertEqual(code, 1, result)
         self.assertTrue(self.found_in_listed('ORIGINAL-RATING=5'), result['message'])
-        self.assertNotIn('Nothing was changed', result['message'])
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
 
     def test_the_same_nanosecond(self):
         self.edited(True)
@@ -238,7 +238,7 @@ class ReturnedDrive(Review4):
         self.job('retry', ID3)
         old = self.d3 / f'nekoserver-old-movies-{ID2}/library/movies/Recorded (2026)/rec.mkv'
         self.assertEqual(old.read_text(), 'only on d3')
-        self.assertNotIn('Nothing was changed', last_result(self.root)['message'])
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
 
 
 class UnswitchWords(Review4):
@@ -279,7 +279,7 @@ class UnswitchWords(Review4):
         message = last_result(self.root)['message']
         self.assertIn('could not all be copied back', message)
         self.assertIn('gateway step failed', message)
-        self.assertNotIn('Nothing was changed', message)
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
         self.assertTrue(self.found_in_listed(recorded))
 
 
@@ -292,7 +292,7 @@ class BackRefusedWords(Review4):
         (self.d3 / 'library/movies/Old Film/o.mkv').unlink()
         code, result = self.refused(job='back', to='media', copy=ID)
         self.assertEqual(code, 1)
-        self.assertNotIn('Nothing was changed', result['message'])
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
         self.assertIn('old copy', result['message'])
 
     def test_what_the_apps_wrote_during_setup_flags_the_old_copy(self):
@@ -303,7 +303,7 @@ class BackRefusedWords(Review4):
                 job='back', to='media', copy=ID, written={'library/movies/Party (2026)/party.mkv': party}
             )
         self.assertEqual(code, 1)
-        self.assertNotIn('Nothing was changed', result['message'])
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
         self.assertTrue(self.found_in_listed(party))
         self.config = self.saved()
         [copy] = self.look_rows()[0]
