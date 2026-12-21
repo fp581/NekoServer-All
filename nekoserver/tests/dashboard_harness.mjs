@@ -162,7 +162,9 @@ const DETAILED = new Set([
   'appsTabWords',
   // The rc.13 controls: old backups, a nest's held backups and its kit, the nest's slots.
   'backupsFlow',
-  'nestFlow'
+  'nestFlow',
+  // A drive array member's row: its badge.
+  'memberBadge'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -237,7 +239,8 @@ const ASK_PAGE = [
   'nestKitCard',
   'nestSettingsCard',
   'nestHostCard',
-  'nestNewSlotCard'
+  'nestNewSlotCard',
+  'memberRow'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -1599,6 +1602,14 @@ SPECIAL.backupsFlow = ({ status, steps = [], reply = { ok: true, message: 'They 
     held,
     routes: ['/api/control/old-backups-go']
   });
+};
+
+/* A drive array member's row (argument: the member as status.json has it): its badge's
+   look and words. */
+SPECIAL.memberBadge = member => {
+  keptPage();
+  const shownBadge = find(app.memberRow(member), n => n.className.startsWith('badge '));
+  return { look: shownBadge.className, words: shownBadge.textContent };
 };
 
 /* One call after the other: the ones above each bring their own page and server. */

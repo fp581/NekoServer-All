@@ -8038,6 +8038,17 @@ function arrayLine(a) {
   const progress = a.status === 'rebuilding' && numeric(a.progress) ? ' (' + a.progress + ' % done)' : '';
   return el('p', a.status === 'healthy' ? '' : 'reason', text(a.name, 'Drive array') + ': ' + label + progress);
 }
+/* md's own word, in a member's state, for a drive it marks failed (the kernel's format,
+ * one word in a list such as "faulty,write_mostly"). */
+const MD_FAULTY = 'faulty';
+/* Whether a drive array member failed: the runtime's `faulty`, or for a runtime of
+ * 2.0.0-rc.14 or earlier, which sends only the state, md's word in it. */
+function memberFaulty(m) {
+  if (typeof m.faulty === 'boolean') return m.faulty;
+  return text(m.state)
+    .split(',')
+    .some(word => word.trim() === MD_FAULTY);
+}
 function memberRow(m) {
   const errors = count(m.errors) > 0 ? ' · ' + m.errors + ' read errors fixed' : '';
   const smart = object(m.smart);
@@ -8047,7 +8058,7 @@ function memberRow(m) {
   const row = el('div', 'row');
   row.append(
     el('span', 'mono', text(m.device, 'drive') + errors + health),
-    badge(smart.status === 'fail' || /faulty/.test(text(m.state)) ? 'fail' : 'pass', text(m.state, 'state unknown'))
+    badge(smart.status === 'fail' || memberFaulty(m) ? 'fail' : 'pass', text(m.state, 'state unknown'))
   );
   return row;
 }

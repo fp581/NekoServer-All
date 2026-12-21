@@ -127,5 +127,26 @@ class SensorGroupTests(unittest.TestCase):
         self.assertEqual(shown, [{'id': 'battery', 'name': 'Battery', 'labels': ['BAT0']}])
 
 
+@unittest.skipUnless(NODE, 'node is not installed')
+class ArrayMemberTests(unittest.TestCase):
+    """A drive array member the kernel marks faulty shows a failed badge, whatever words its
+    state is shown in (A4): the runtime's `faulty`, or md's own state word from a runtime
+    that does not send it."""
+
+    def test_a_faulty_member_is_found_by_its_flag(self):
+        flagged, worded, old, old_fine, flagged_fine = page(
+            ('memberBadge', {'device': 'sdb1', 'state': 'faulty', 'faulty': True}),
+            ('memberBadge', {'device': 'sdb1', 'state': 'Failed', 'faulty': True}),
+            ('memberBadge', {'device': 'sdb1', 'state': 'faulty,write_mostly'}),
+            ('memberBadge', {'device': 'sda1', 'state': 'in_sync'}),
+            ('memberBadge', {'device': 'sda1', 'state': 'in_sync', 'faulty': False}),
+        )
+        for said in (flagged, worded, old):
+            self.assertEqual(said['look'], 'badge fail', said)
+        self.assertEqual(worded['words'], 'Failed')
+        for said in (old_fine, flagged_fine):
+            self.assertEqual(said['look'], 'badge pass', said)
+
+
 if __name__ == '__main__':
     unittest.main()
