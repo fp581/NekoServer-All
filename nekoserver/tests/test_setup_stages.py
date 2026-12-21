@@ -43,16 +43,16 @@ class GroupTableTests(unittest.TestCase):
 
 class GroupStatusTests(unittest.TestCase):
     CASES = (
-        # (the steps' statuses, the step asking a question, the group's status)
-        (['success', 'success'], None, 'completed'),
-        (['success', 'unavailable'], None, 'completed'),
-        (['unavailable', 'unavailable'], None, 'not on this PC'),
-        (['pending', 'pending'], None, 'waiting'),
-        (['success', 'pending'], None, 'waiting'),
+        # (the steps' statuses, the step asking a question, the group's state)
+        (['success', 'success'], None, 'success'),
+        (['success', 'unavailable'], None, 'success'),
+        (['unavailable', 'unavailable'], None, 'unavailable'),
+        (['pending', 'pending'], None, 'pending'),
+        (['success', 'pending'], None, 'pending'),
         (['success', 'running', 'pending'], None, 'running'),
-        (['success', 'running'], 'b', 'needs you'),  # its step asks a question now
-        (['success', 'needs_setup', 'pending'], None, 'needs you'),
-        (['blocked', 'success'], None, 'waiting'),
+        (['success', 'running'], 'b', 'needs_setup'),  # its step asks a question now
+        (['success', 'needs_setup', 'pending'], None, 'needs_setup'),
+        (['blocked', 'success'], None, 'pending'),
         (['failed', 'running'], None, 'failed'),  # a failure is never hidden by the next step
         (['failed', 'needs_setup'], None, 'failed'),
         (['success', 'blocked', 'failed'], None, 'failed'),
@@ -66,9 +66,19 @@ class GroupStatusTests(unittest.TestCase):
     def test_an_optional_step_that_failed_does_not_fail_its_group(self):
         # Nor is it "completed": the terminal lists it under "Needs a look".
         steps = [{'id': 'media', 'status': 'success'}, {'id': 'assistant', 'status': 'failed', 'optional': True}]
-        self.assertEqual(setup_stages.group_status(steps), setup_stages.NEEDS_YOU)
+        self.assertEqual(setup_stages.group_status(steps), 'needs_setup')
         steps[1]['optional'] = False
         self.assertEqual(setup_stages.group_status(steps), 'failed')
+
+    def test_a_groups_state_is_a_key_and_its_words_are_apart(self):
+        # The window takes the group's mark and colour from `state`, never from the words,
+        # so the words can change (or be translated) and the window still marks it right.
+        steps = [{'id': 'a', 'status': 'success'}, {'id': 'b', 'status': 'failed'}]
+        with mock.patch.dict(setup_stages.WORDS, {'failed': 'stopped short'}):
+            groups = setup_stages.grouped((('Ready', ('a', 'b')),), steps)
+        self.assertEqual(
+            [(g['id'], g['state'], g['status'], g['open']) for g in groups], [('a', 'failed', 'stopped short', True)]
+        )
 
     def test_the_groups_in_order_and_which_is_open(self):
         table = (('Ready', ('system', 'docker')), ('Apps', ('media',)), ('Checks', ('heartbeat',)))
@@ -80,11 +90,11 @@ class GroupStatusTests(unittest.TestCase):
         ]
         groups = setup_stages.grouped(table, steps)
         self.assertEqual(
-            [(g['title'], g['status'], g['open'], g['steps']) for g in groups],
+            [(g['title'], g['state'], g['status'], g['open'], g['steps']) for g in groups],
             [
-                ('Ready', 'completed', False, ['system', 'docker']),
-                ('Apps', 'running', True, ['media']),
-                ('Checks', 'waiting', False, ['mystery']),
+                ('Ready', 'success', 'completed', False, ['system', 'docker']),
+                ('Apps', 'running', 'running', True, ['media']),
+                ('Checks', 'pending', 'waiting', False, ['mystery']),
             ],
         )
 
@@ -535,6 +545,68 @@ class WindowPageTests(unittest.TestCase):
         self.assertEqual([line[0] for line in card['lines']], [label for label, _ in self.CARD['lines']])
         self.assertEqual(card['fix'], ['Start it.', 'Then retry.'])
         self.assertEqual(card['details'], ['Show details', 'Docker is not running', 'The full log: /x/install.log'])
+
+    def test_a_groups_mark_comes_from_its_state_and_not_its_words(self):
+        # The words are for people and may change; the mark and colour follow the state key.
+        state = self.running()
+        state['groups'] = [
+            {
+                'id': 'system',
+                'title': 'PC',
+                'state': 'failed',
+                'status': 'stopped short',
+                'open': True,
+                'steps': ['docker'],
+            },
+            {
+                'id': 'media',
+                'title': 'Apps',
+                'state': 'success',
+                'status': 'all done',
+                'open': False,
+                'steps': ['media'],
+            },
+        ]
+        seen = self.page([state])
+        self.assertEqual(
+            [group[:3] for group in seen['groups']],
+            [['group group-failed', 'PC', 'stopped short'], ['group group-success', 'Apps', 'all done']],
+        )
+
+    def test_a_group_from_an_earlier_setup_is_marked_by_its_words(self):
+        # A window of this release on the setup of 2.0.0-rc.14 or earlier (an upgrade, or its
+        # way back): the group comes with its words alone, and those words still mark it.
+        words = {
+            'completed': 'success',
+            'needs you': 'needs_setup',
+            'not on this PC': 'unavailable',
+            'waiting': 'pending',
+        }
+        state = self.running()
+        state['groups'] = [
+            {'title': word, 'status': word, 'open': False, 'steps': ['media']} for word in [*words, 'failed', 'running']
+        ]
+        seen = self.page([state])
+        self.assertEqual(
+            [group[0] for group in seen['groups']],
+            ['group group-' + kind for kind in [*words.values(), 'failed', 'running']],
+        )
+
+    def test_a_group_opened_by_the_person_stays_open_when_its_title_changes(self):
+        state = self.running()
+        state['groups'] = [
+            {
+                'id': 'system',
+                'title': 'PC',
+                'state': 'success',
+                'status': 'completed',
+                'open': False,
+                'steps': ['docker'],
+            }
+        ]
+        renamed = {**state, 'groups': [{**state['groups'][0], 'title': 'This PC'}]}
+        seen = self.page([{**state, 'toggleGroup': 1}, renamed])
+        self.assertEqual([group[1:4] for group in seen['groups']], [['This PC', 'completed', True]])
 
     def test_the_raw_lines_are_folded_under_show_details(self):
         seen = self.page([self.running()])

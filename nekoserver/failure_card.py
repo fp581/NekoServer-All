@@ -19,8 +19,6 @@ CAN_DO = 'What you can do'  # two of the card's headings
 SAFE_TO_RETRY = 'Is it safe to try again'
 # Fixes whose steps must be done before a retry can work: until then it fails the same way.
 FIRST = frozenset(('no_internet', 'package_lock', 'docker_down', 'disk_full', 'drive_missing'))
-OWN_CODE = 'unexpected problem in its own code'
-NOT_BEFORE = 'allows the next one after'
 
 
 def needed_by(name, needs, plan):
@@ -54,18 +52,21 @@ def said(names, title):
     return words[0] if len(words) == 1 else ', '.join(words[:-1]) + ' and ' + words[-1]
 
 
-def short(reason):
-    """The reason's first sentence, cut to a line; the whole of it is in the details."""
+def short(reason, first=''):
+    """The reason's first sentence, cut to a line; the whole of it is in the details.
+    `first`: that sentence as the step gave it (known_fixes.KnownFailure), else it is cut
+    from the reason at its first full stop."""
     text = ' '.join(str(reason or 'no reason recorded').split())
-    first = text.split('. ')[0].rstrip('.')
+    first = ' '.join(first.split()).rstrip('.') if first else text.split('. ')[0].rstrip('.')
     return first if len(first) <= SHORT else first[: SHORT - 1].rstrip() + '…'
 
 
-def what_failed(name, status, reason, title):
+def what_failed(name, status, said, title):
+    """`said`: the reason's first sentence (short)."""
     if status == 'needs_setup':
         # Nothing failed: the step waits for the person, and its reason says for what.
-        return ['What is left', f'{short(reason)}.']
-    return ['What failed', f'{title(name)} did not finish: {short(reason)}.']
+        return ['What is left', f'{said}.']
+    return ['What failed', f'{title(name)} did not finish: {said}.']
 
 
 def still_works(name, states, waiting, plan, title, optional):
@@ -93,7 +94,7 @@ def still_works(name, states, waiting, plan, title, optional):
     return ['What still works', ' '.join(parts)]
 
 
-def you_can_do(reason, fix, tried_out, waits=False):
+def you_can_do(reason_id, fix, tried_out, waits=False):
     if waits and not tried_out and not fix:
         return [
             CAN_DO,
@@ -107,7 +108,7 @@ def you_can_do(reason, fix, tried_out, waits=False):
         ]
     if fix:
         return [CAN_DO, f'What usually fixes it: {fix["title"]}. Do the steps below, then try again.']
-    if OWN_CODE in str(reason):
+    if reason_id == known_fixes.OWN_CODE:
         return [
             CAN_DO,
             'Try it again once. If it stops here again, send the setup log with a bug report. The details name the log.',
@@ -122,8 +123,8 @@ def you_can_do(reason, fix, tried_out, waits=False):
     ]
 
 
-def safe_to_retry(reason, fix, waiting, tried_out):
-    if NOT_BEFORE in str(reason):
+def safe_to_retry(reason_id, fix, waiting, tried_out):
+    if reason_id == known_fixes.RATE_LIMITED:
         return [
             SAFE_TO_RETRY,
             'It is safe, but it cannot work before the time named in the details. Trying earlier fails the '
@@ -148,18 +149,21 @@ def card(name, record, states, title, needs=None, plan=(), log_path='', tried_ou
     reason), and what goes with them: the known fix, the whole reason and the log file.
     `needs`: each step's own steps it needs ({step: [steps]}); `plan`: the run's steps in
     order; `tried_out`: how many times it was retried before setup stopped offering it."""
-    reason = (record or {}).get('reason') or 'no reason recorded'
-    status = (record or {}).get('status', 'failed')
+    record = record or {}
+    reason = record.get('reason') or 'no reason recorded'
+    status = record.get('status', 'failed')
     # For later (installer.outcome): the server does not need it, as an optional extra.
-    optional = bool(optional) or (record or {}).get('later') is True
-    fix = known_fixes.fix_for(reason)
+    optional = bool(optional) or record.get('later') is True
+    reason_id = known_fixes.recorded_id(record)
+    fix = known_fixes.fix_for(reason, reason_id)
     waiting = waits_for(name, states, needs, plan)
+    first = record.get('short') if isinstance(record.get('short'), str) else ''
     return {
         'lines': [
-            what_failed(name, status, reason, title),
+            what_failed(name, status, short(reason, first), title),
             still_works(name, states, waiting, list(plan), title, optional),
-            you_can_do(reason, fix, tried_out, waits=status == 'needs_setup'),
-            safe_to_retry(reason, fix, waiting, tried_out),
+            you_can_do(reason_id, fix, tried_out, waits=status == 'needs_setup'),
+            safe_to_retry(reason_id, fix, waiting, tried_out),
         ],
         'fix': fix,
         'reason': str(reason),

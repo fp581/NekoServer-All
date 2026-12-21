@@ -587,16 +587,39 @@ class FirstCheckupTests(unittest.TestCase):
         with mock.patch('acceptance.inspect', side_effect=self.looks(report)), mock.patch('acceptance.save'):
             self.assertEqual(first_checkup.inspect(self.config), (1, ['Phone alerts (still to set up)']))
 
+    def test_the_retry_list_finds_a_steps_fix_by_its_saved_id(self):
+        states = {'docker': {'status': 'failed', 'reason': 'Docker läuft nicht.', 'reason_id': 'docker_down'}}
+        with mock.patch.object(wizard, 'failure_card_of', return_value=None):
+            row = wizard.retry_row(1, 'docker', states, (), ())
+        self.assertEqual(row['fix']['id'], 'docker_down')
+
+    def test_a_blocked_step_waits_for_the_steps_its_record_lists(self):
+        # The installer's own list, whatever its reason's words say.
+        states = {
+            'docker': {'status': 'failed'},
+            'media': {'status': 'blocked', 'reason': "Wartet auf 'system'.", 'waiting_for': ['docker']},
+        }
+        self.assertEqual(wizard.causes('media', states), ['docker'])
+        # A record written before 0.40.2 has only its reason, with the step names in quotes.
+        old = {'docker': {'status': 'failed'}, 'media': {'status': 'blocked', 'reason': "Waiting for 'docker'."}}
+        self.assertEqual(wizard.causes('media', old), ['docker'])
+
     def starting_reports(self, *then):
         """Reports in which Immich's two containers are still starting (the checkup's own
-        database backup restarted them a moment ago), followed by `then`."""
-        from acceptance import STARTING
-
+        database backup restarted them a moment ago), followed by `then`. A row says it is
+        starting by its field, whatever its detail's words (acceptance.still_starting)."""
+        detail = 'Its health check is not done.'
         starting = {
             'automatic': [
                 {'id': 'a', 'name': 'Drives', 'status': 'pass'},
-                {'id': 'immich-server', 'name': 'Immich / immich-server', 'status': 'fail', 'detail': STARTING},
-                {'id': 'immich-ml', 'name': 'Immich / immich-ml', 'status': 'fail', 'detail': STARTING},
+                {
+                    'id': 'immich-server',
+                    'name': 'Immich / immich-server',
+                    'status': 'fail',
+                    'detail': detail,
+                    'starting': True,
+                },
+                {'id': 'immich-ml', 'name': 'Immich / immich-ml', 'status': 'fail', 'detail': detail, 'starting': True},
                 {'id': 'b', 'name': 'Phone alerts', 'status': 'needs_setup', 'detail': 'Not set up yet.'},
             ]
         }

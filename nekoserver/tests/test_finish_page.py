@@ -150,8 +150,8 @@ class FinishPageTests(unittest.TestCase):
                 {'data_mount': '/srv/nekoserver'}, {}, output=said.append, checkup=True, unchecked=unchecked
             )
         text = '\n'.join(map(str, said))
-        self.assertNotIn('NekoServer is ready', text)
-        self.assertIn('NekoServer is almost ready', text)
+        self.assertNotIn(wizard.ready_said(0), text)
+        self.assertIn(wizard.headline({'outcome': 'pending', 'optional': 0}, 1, 1, 0), text)
         self.assertIn(unchecked, text)
 
 
@@ -196,8 +196,11 @@ class OneOutcomeTests(unittest.TestCase):
                 heading = wizard.finish_heading(summary or {}, judged)[0]
                 badge, label = wizard.OUTCOME_BADGE[outcome]
                 ready = outcome == 'ready'
-                self.assertEqual('is ready' in said, ready, said)
-                self.assertEqual('ready' in heading or 'Installation complete' in heading, ready, heading)
+                # Ready is told by the outcome's own words (wizard.ready_said, OUTCOMES), not by
+                # looking for "ready" in them: reworded, the check still holds.
+                self.assertEqual(said.startswith(wizard.ready_said(0)), ready, said)
+                ready_headings = (wizard.OUTCOMES['ready'], wizard.OUTCOMES['ready_unscheduled'])
+                self.assertEqual(heading in ready_headings or heading.startswith(wizard.ready_said(0)), ready, heading)
                 self.assertEqual((badge == 'Ready', label == 'FINISHED'), (ready, ready))
         self.assertEqual(wizard.OUTCOME_BADGE['attention'], ('Needs fixing', 'NEEDS ATTENTION'))
 
@@ -225,9 +228,9 @@ class OneOutcomeTests(unittest.TestCase):
             )
         text = '\n'.join(said)
         self.assertTrue(complete)  # every step finished: the exit code is as before
-        self.assertIn('NekoServer is almost ready', text)
-        self.assertNotIn('NekoServer is ready', text)
-        self.assertNotIn('Installation complete', text)
+        self.assertIn(wizard.headline({'outcome': 'pending', 'optional': 0}, 1, 1, 0), text)
+        self.assertNotIn(wizard.ready_said(0), text)
+        self.assertNotIn(wizard.OUTCOMES['ready'], text)
         self.assertIn('Look at "How things stand" above', text)
 
 

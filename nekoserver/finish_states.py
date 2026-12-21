@@ -196,6 +196,23 @@ def account(facts, app):
     return row(NOT_TESTED, 'no_login_kept')
 
 
+# browser_signin.FIREFOX_OPEN, as the browser sign-in report's reason_codes say it.
+FIREFOX_OPEN = 'firefox_open'
+# What a report written up to 2.0.0-rc.14 says instead, as the app's reason: those
+# reports have no reason_codes. Frozen: never reworded.
+OLD_FIREFOX_OPEN = 'Firefox is open'
+
+
+def signin_reason_code(report, app):
+    """Why the browser sign-in left `app` out, as a code: the report's reason_codes, else
+    (a report from before them) its words, read as the release that wrote them worded them."""
+    codes = report.get('reason_codes')
+    if isinstance(codes, dict):
+        code = codes.get(app)
+        return code if isinstance(code, str) else None
+    return FIREFOX_OPEN if (report.get('reasons') or {}).get(app) == OLD_FIREFOX_OPEN else None
+
+
 def browser(facts, app):
     """This PC's Firefox and the app, from the browser sign-in report: signed in and seen
     so in this run; signed in by an earlier run and not looked at now; or not signed in."""
@@ -206,7 +223,7 @@ def browser(facts, app):
             return row(DONE, 'browser_signed_in_now')
         return row(NOT_TESTED, 'browser_signed_in_earlier')
     if state == 'not_signed_in':
-        if (report.get('reasons') or {}).get(app) == 'Firefox is open':
+        if signin_reason_code(report, app) == FIREFOX_OPEN:
             return row(WAITING, 'browser_waits_for_firefox_closed')
         return row(NOT_TESTED, 'browser_not_signed_in')
     return row(NOT_TESTED, 'browser_not_tried_here')
@@ -835,11 +852,15 @@ def browser_report(data, since=None):
     at = report.get('at')
     fresh = since is not None and isinstance(at, (int, float)) and at >= since
     checked = report.get('checked') if isinstance(report.get('checked'), list) else []
-    return {
+    found = {
         'apps': report.get('apps') if isinstance(report.get('apps'), dict) else {},
         'reasons': report.get('reasons') if isinstance(report.get('reasons'), dict) else {},
         'checked_now': [app for app in checked if isinstance(app, str)] if fresh else [],
     }
+    # Missing from a report an earlier release wrote: its reasons' words are read instead.
+    if isinstance(report.get('reason_codes'), dict):
+        found['reason_codes'] = report['reason_codes']
+    return found
 
 
 def collect(config, plan, read=None, since=None):

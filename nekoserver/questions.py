@@ -53,6 +53,7 @@ STEAM = 'Steam on your TV'
 #   send    what the button that sends a typed answer says (text, secret)
 #   skip    the answer "Skip for now" gives, when the question can wait ('' is Enter alone)
 #   how     the terminal's line on how to answer, when the usual one does not fit
+#   first   Enter alone takes the first choice (FIRST_OF_TWO says so in the terminal)
 #   example values for the {names} in the words, for tests that show the question
 #   above   the question is about what setup listed just before it: the window shows that list too
 #   screen  where in setup it comes
@@ -113,7 +114,7 @@ Q = {
             '(sudo bash install.sh --recover) can bring their settings back from a backup.'
         ),
         # The safe answer stands out: "lost" sets the apps up again with empty settings.
-        'main': 'no',
+        'main': setup_progress.ANSWER_NO,
         'kind': 'yesno',
         'yes': 'It is lost: set them up again',
         'no': 'No, I will connect it',
@@ -137,6 +138,7 @@ Q = {
             ('2', 'As a shared folder (the files stay visible on the NAS)'),
         ],
         'how': FIRST_OF_TWO,
+        'first': True,
     },
     'nas_disks': {
         'screen': NAS,
@@ -152,7 +154,7 @@ Q = {
         'title': 'Does your NAS ask for a user name and password for this disk?',
         'hint': 'Most do not: only if you gave this disk a password on the NAS (the NAS calls it CHAP). The disk is {iqn}.',
         # As the terminal: Enter alone means no (most disks have no password).
-        'main': 'no',
+        'main': setup_progress.ANSWER_NO,
         'kind': 'yesno',
         'yes': 'Yes, it has a password',
         'no': 'This disk does not require a login.',
@@ -186,6 +188,7 @@ Q = {
         'kind': 'choice',
         'choices': [('1', 'Create strong passwords for me (recommended)'), ('2', 'Choose my own logins')],
         'how': FIRST_OF_TWO,
+        'first': True,
     },
     'login_name': {
         'screen': LOGINS,
@@ -413,6 +416,7 @@ Q = {
             ('2', 'Copy them into the NekoServer library'),
         ],
         'how': FIRST_OF_TWO,
+        'first': True,
         'example': {'what': 'films'},
     },
     'existing_backup': {
@@ -423,6 +427,7 @@ Q = {
         'kind': 'choice',
         'choices': [('1', 'Yes, back it up (recommended)'), ('2', 'No, I keep my own copy')],
         'how': FIRST_OF_TWO,
+        'first': True,
         'example': {'what': 'music'},
     },
     'existing_new_files': {
@@ -440,6 +445,7 @@ Q = {
         'kind': 'choice',
         'choices': [('1', 'In the NekoServer library'), ('2', 'In another folder of mine')],
         'how': FIRST_OF_TWO,
+        'first': True,
         'example': {'what': 'films'},
     },
     'existing_new_folder': {
@@ -497,7 +503,7 @@ Q = {
         'hint': 'Choose this when this server replaces one that was backed up to a family member\'s server. '
         'You need its Recovery Kit: the USB key it was saved on, or the kit\'s text.',
         # Most homes are new: a restore is chosen on purpose.
-        'main': 'no',
+        'main': setup_progress.ANSWER_NO,
         'kind': 'yesno',
         'yes': 'Restore from a Family Nest',
         'no': 'No, this is a new home',
@@ -642,13 +648,16 @@ def window(key, choices=None, **values):
         'skip': asked['skip'],
         'skip_label': asked['skip_label'] or SKIP,
         # Enter alone takes the first in the terminal: the window shows it as the main button.
-        'first': asked['how'] == FIRST_OF_TWO,
+        'first': Q[key].get('first') is True,
         # The answer shown as the main button: "yes" unless the question names another
         # (where the terminal's default, or the safe answer, is no).
-        'main': Q[key].get('main', 'yes' if asked['kind'] == 'yesno' else None),
+        'main': Q[key].get('main', setup_progress.ANSWER_YES if asked['kind'] == 'yesno' else None),
     }
     if asked['kind'] == 'yesno':
-        page['choices'] = [{'answer': 'yes', 'label': asked['yes']}, {'answer': 'no', 'label': asked['no']}]
+        page['choices'] = [
+            {'answer': setup_progress.ANSWER_YES, 'label': asked['yes']},
+            {'answer': setup_progress.ANSWER_NO, 'label': asked['no']},
+        ]
     return page
 
 

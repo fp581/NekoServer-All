@@ -108,8 +108,17 @@ KEEP_COOKIE = {'qbittorrent': ('SID', 'QBT_SID')}
 YEAR = 365 * 24 * 3600
 
 
+# Refused.code: Firefox is open on this PC (the setup window is in it), so nothing was tried.
+FIREFOX_OPEN = 'firefox_open'
+
+
 class Refused(RuntimeError):
-    """The browser, or the app's page, did not do what was asked. Never holds a password."""
+    """The browser, or the app's page, did not do what was asked. Never holds a password.
+    `code`: what the caller decides by (FIREFOX_OPEN), when it is one of those."""
+
+    def __init__(self, words, code=None):
+        super().__init__(words)
+        self.code = code
 
 
 class Marionette:
@@ -396,7 +405,7 @@ def sign_in_all(logins, user, home, firefox=None, profile=None, output=print, po
     if not firefox:
         raise Refused('no Firefox on this PC')
     if in_use(user):
-        raise Refused('Firefox is open')
+        raise Refused('Firefox is open', code=FIREFOX_OPEN)
     if not port_free(port):
         raise Refused('another program is using the port Firefox is driven through')
     process = subprocess.Popen(

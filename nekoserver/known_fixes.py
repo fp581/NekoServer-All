@@ -2,19 +2,22 @@
 reason); when the reason is one of the kinds below, setup shows the fix under it, in the
 terminal and in the setup window, with "Retry this step".
 
-Each entry is recognised by words the failing program itself says (apt, pacman, dnf,
-zypper, Docker, curl) or by NekoServer's own reason for it, and its fix is a few steps a
-person can do, in the order to try them. Nothing here runs a command by itself: the
+A failure NekoServer raises itself names its kind where it is raised (KnownFailure, Said):
+the id is saved with the step's reason (`reason_id`), and the fix is found by it. Words
+the failing program itself says (apt, pacman, dnf, zypper, Docker, curl) are still read,
+and so are NekoServer's own reasons as earlier releases worded them, saved before ids
+were (id_from_words). Each fix is a few steps a person can do, in the order to try them. Nothing here runs a command by itself: the
 only action offered is trying the step again. The dashboard shows the same fix for a
 step that still waits (its Needs attention), with the command to run setup again; it
 never runs setup from a web page.
 
 Adding an entry: its words are checked against real reasons in tests/test_known_fixes.py.
-The first entry that matches is the one shown, so the order below matters where a
-reason has two kinds of words in it (a site not reached because the connection timed
+For words, the first entry that matches is the one shown, so the order below matters where
+a reason has two kinds of words in it (a site not reached because the connection timed
 out is "could not reach a site")."""
 
 import re
+from types import MappingProxyType
 
 RETRY = 'Then press Retry this step (or answer yes to "Retry this step now?" in the terminal).'
 
@@ -36,7 +39,6 @@ FIXES = (
             r'Name or service not known',
             r'Network is unreachable',
             r'No route to host',
-            r'Could not reach \S+ \(',
         ),
         'title': 'This PC could not reach a site it downloads from',
         'steps': (
@@ -73,7 +75,6 @@ FIXES = (
         'matches': (
             r'Cannot connect to the Docker daemon',
             r'Is the docker daemon running',
-            r'Docker is not running',
             r'error during connect',
         ),
         'title': 'Docker, which runs the apps, is not running',
@@ -99,15 +100,7 @@ FIXES = (
     },
     {
         'id': 'drive_missing',
-        'matches': (
-            r'\(UUID [^)]+\) is not connected',
-            r'The drive with ID \S+ is not connected',
-            # The next two are the words of earlier releases. A step that failed before an
-            # upgrade keeps its reason in setup's saved state, so they are still matched.
-            r'Drive UUID \S+ not found',
-            r'Drive check failed: .* nothing is mounted there',
-            r'External drive missing',
-        ),
+        'matches': (),
         'title': 'A drive NekoServer uses is not connected',
         'steps': (
             'Check the drive named above: its cable at both ends, and its power when it has its own (a USB case, '
@@ -120,7 +113,6 @@ FIXES = (
     {
         'id': 'download_timeout',
         'matches': (
-            r'did not finish within \d+ (seconds|minutes)',
             r'timed out',
             r'TLS handshake timeout',
             r'context deadline exceeded',
@@ -137,7 +129,7 @@ FIXES = (
     },
     {
         'id': 'tailscale_certificate',
-        'matches': (r'Tailscale has not got the HTTPS certificate',),
+        'matches': (),
         'title': "Tailscale is still getting this server's HTTPS certificate",
         'steps': (
             'Nothing is wrong on this PC: the certificate comes from Let\'s Encrypt through Tailscale, and the '
@@ -151,14 +143,105 @@ FIXES = (
 )
 
 
-def fix_for(reason):
-    """The known fix for a step's reason: {'id', 'title', 'steps'}, or None when the
-    reason is not one setup knows a fix for."""
+# The kinds of failure that are not a fix of their own: a slip in setup's own code (the
+# card asks for a bug report), and Let's Encrypt's weekly limit (no retry works before the
+# time it names; its fix is the certificate's).
+OWN_CODE = 'own_code'
+RATE_LIMITED = 'certificate_rate_limited'
+FIX_OF = {fix['id']: fix for fix in FIXES}
+FIX_OF[RATE_LIMITED] = FIX_OF['tailscale_certificate']
+REASON_IDS = frozenset(FIX_OF) | {OWN_CODE}
+
+# NekoServer's own reasons as the releases up to 2.0.0-rc.14 worded them, before each
+# step's reason was saved with its id: a step that failed before an upgrade keeps only
+# these words in setup's saved state. Frozen: never reworded, whatever the reasons say now.
+OLD_OWN_WORDS = MappingProxyType(
+    {
+        'no_internet': (r'Could not reach \S+ \(',),  # host.unreachable
+        'docker_down': (r'Docker is not running',),  # modules/onboarding.py, uninstaller.py
+        'drive_missing': (
+            r'\(UUID [^)]+\) is not connected',  # modules/storage.py gone_said; also the Rust check-drives
+            r'The drive with ID \S+ is not connected',  # modules/storage.py validate_device
+            r'Drive UUID \S+ not found',
+            r'Drive check failed: .* nothing is mounted there',
+            r'External drive missing',  # the Rust backup's USB_MISSING (backup.rs), still words only
+        ),
+        'download_timeout': (r'did not finish within \d+ (seconds|minutes)',),
+        'tailscale_certificate': (r'Tailscale has not got the HTTPS certificate',),  # gateway_tools.https_problem
+    }
+)
+OLD_NOT_BEFORE = 'allows the next one after'  # gateway_tools.rate_limit_why
+OLD_OWN_CODE = 'unexpected problem in its own code'  # installer.code_error_reason
+
+
+class KnownFailure(RuntimeError):
+    """A failure whose kind NekoServer knows where it raises it: `reason_id` (a fix's id,
+    OWN_CODE or RATE_LIMITED) is saved beside the words, so the fix is found by it.
+    `short`: the reason's first sentence, for the card's "What failed" line ('' to cut it
+    from the words)."""
+
+    def __init__(self, words, reason_id, short=''):
+        super().__init__(words)
+        self.reason_id = reason_id
+        self.short = short
+
+
+class Said(str):
+    """A reason a step returns rather than raises (its needs_setup result), with its kind
+    as KnownFailure has it. It is the words themselves wherever words are wanted."""
+
+    def __new__(cls, words, reason_id, short=''):
+        said = super().__new__(cls, words)
+        said.reason_id = reason_id
+        said.short = short
+        return said
+
+
+def known(reason_id):
+    """The id itself when it is one of REASON_IDS (read from a file: anything else is
+    ignored), else None."""
+    return reason_id if isinstance(reason_id, str) and reason_id in REASON_IDS else None
+
+
+def reason_id_of(failure):
+    """The id a KnownFailure or a Said carries, or None."""
+    return known(getattr(failure, 'reason_id', None))
+
+
+def short_of(failure):
+    """The first sentence a KnownFailure or a Said carries, or ''."""
+    found = getattr(failure, 'short', '')
+    return found if isinstance(found, str) else ''
+
+
+def id_from_words(reason):
+    """The kind of a reason saved with its words alone: the words other programs say, and
+    NekoServer's own as earlier releases worded them (OLD_*). None when neither is known."""
     text = str(reason or '')
+    if OLD_NOT_BEFORE in text:
+        return RATE_LIMITED
     for fix in FIXES:
-        if any(re.search(pattern, text, re.IGNORECASE) for pattern in fix['matches']):
-            return {'id': fix['id'], 'title': fix['title'], 'steps': list(fix['steps'])}
-    return None
+        patterns = fix['matches'] + OLD_OWN_WORDS.get(fix['id'], ())
+        if any(re.search(pattern, text, re.IGNORECASE) for pattern in patterns):
+            return fix['id']
+    return OWN_CODE if OLD_OWN_CODE in text else None
+
+
+def recorded_id(record):
+    """The kind of a step's saved failure: its `reason_id`, else read from its words."""
+    return known(record.get('reason_id')) or id_from_words(record.get('reason'))
+
+
+def fix_for(reason, reason_id=None):
+    """The known fix for a failure: {'id', 'title', 'steps'}, or None when setup knows no
+    fix for it. By its id when it has one, else by its words."""
+    fix = FIX_OF.get(known(reason_id) or id_from_words(reason))
+    return {'id': fix['id'], 'title': fix['title'], 'steps': list(fix['steps'])} if fix else None
+
+
+def fix_of(record):
+    """The known fix for a step's saved state ({'reason', 'reason_id'})."""
+    return fix_for(record.get('reason'), record.get('reason_id'))
 
 
 def lines(fix):

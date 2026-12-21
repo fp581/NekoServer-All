@@ -10,6 +10,7 @@ import status_checks as health
 import recovery_tools
 from network_access import lan, verify_lan, choose_lan, save_settings
 import host
+import known_fixes
 from neko_common import (
     nextcloud_enabled,
     SHARED,
@@ -376,7 +377,7 @@ STARTING_WAIT = 120
 
 
 def readiness(config, sleep=time.sleep, clock=time.monotonic):
-    from acceptance import STARTING
+    from acceptance import still_starting
 
     apps = selected(config)
     if config.get('gateway', {}).get('confirmed_services') != apps:
@@ -396,7 +397,7 @@ def readiness(config, sleep=time.sleep, clock=time.monotonic):
     deadline = clock() + STARTING_WAIT
     while True:
         failed = unverified_containers(config, apps)
-        if not failed or clock() >= deadline or any(r.get('detail') != STARTING for r in failed):
+        if not failed or clock() >= deadline or not all(still_starting(r) for r in failed):
             break
         sleep(10)
     if failed:
@@ -958,6 +959,16 @@ def certificate_why(name, status, log, now):
     return ''
 
 
+def no_certificate_yet(name, status, log, now):
+    """Why the HTTPS addresses do not open yet, with its kind (known_fixes.Said): Let's
+    Encrypt's weekly limit when its time is still to come, else a certificate still to come."""
+    first = f'Tailscale has not got the HTTPS certificate for {name} yet, so the app addresses on the phone do not open'
+    why = certificate_why(name, status, log, now)
+    kind = known_fixes.RATE_LIMITED if rate_limit_why(name, log, now) else 'tailscale_certificate'
+    words = first + '. ' + (why + ' ' if why else '') + 'Run  sudo bash install.sh  again later; it checks again.'
+    return known_fixes.Said(words, kind, first)
+
+
 def https_problem(links, wait=CERT_WAIT, sleep=time.sleep, clock=time.monotonic, probe=https_answers, now=None):
     """None when the private HTTPS addresses really answer, with a trusted certificate (one
     is tried: the dashboard's, else the first app's; again for up to `wait` seconds), else
@@ -971,12 +982,8 @@ def https_problem(links, wait=CERT_WAIT, sleep=time.sleep, clock=time.monotonic,
     deadline = clock() + wait
     while not probe(name, ports[0], address):
         if clock() >= deadline:
-            why = certificate_why(name, tailscale_status(), tailscale_log(), now or dt.datetime.now(dt.timezone.utc))
-            return (
-                f'Tailscale has not got the HTTPS certificate for {name} yet, so the app addresses on the phone '
-                'do not open. '
-                + (why + ' ' if why else '')
-                + 'Run  sudo bash install.sh  again later; it checks again.'
+            return no_certificate_yet(
+                name, tailscale_status(), tailscale_log(), now or dt.datetime.now(dt.timezone.utc)
             )
         sleep(CERT_PAUSE)
     return None

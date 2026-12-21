@@ -171,8 +171,8 @@ class SeerrPasswordSignInOff(unittest.TestCase):
 
     def test_switched_off_is_said_as_not_tried(self):
         note = account_setup.seerr(self.client(False), self.entry, None)
-        self.assertEqual(note, account_setup.SEERR_PASSWORD_OFF)
-        self.assertIn('Enable Local Sign-In', note)
+        self.assertEqual(note, account_setup.NOT_TRIED_PASSWORD_OFF)
+        self.assertIn('Enable Local Sign-In', account_setup.note_words('seerr', note))
 
     def test_the_weekly_check_is_told_it_could_not_be_tried(self):
         client = self.client(False)
@@ -271,7 +271,7 @@ class QbittorrentLetsInWithoutAPassword(unittest.TestCase):
         return account_setup.Client('qbittorrent', server.server_address[1])
 
     def test_let_in_is_said_as_not_tried(self):
-        self.assertEqual(account_setup.qbittorrent(self.client(True), self.entry), account_setup.QBITTORRENT_LET_IN)
+        self.assertEqual(account_setup.qbittorrent(self.client(True), self.entry), account_setup.NOT_TRIED_LET_IN)
         with (
             mock.patch.object(account_setup.store, 'get', return_value=self.entry),
             mock.patch.object(account_setup, 'verify_project', return_value=0),

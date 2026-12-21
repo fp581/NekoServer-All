@@ -264,22 +264,25 @@ def browser_logins(config):
 
 
 def sign_in_or_say_why(ctx, logins, user, home, sign_in_all):
-    """{app: what signing in found}: sign_in_all's answer, or for every app why nothing
-    was tried (said in the log too)."""
+    """({app: what signing in found}, {app: its code}): sign_in_all's answer, or for every
+    app why nothing was tried (said in the log too), with the refusal's code
+    (browser_signin.FIREFOX_OPEN) when it has one."""
     try:
-        return sign_in_all(logins, user, home, output=ctx.log)
+        return sign_in_all(logins, user, home, output=ctx.log), {}
     except browser_signin.Refused as exc:
-        if str(exc) == 'Firefox is open':
+        apps = [app for app, *_ in logins]
+        codes = dict.fromkeys(apps, exc.code) if exc.code else {}
+        if exc.code == browser_signin.FIREFOX_OPEN:
             ctx.log(
                 'Browser sign-in: Firefox is open on this PC (the setup window is in it), so the apps could '
                 'not be signed in to in it yet. ' + LATER
             )
         else:
             ctx.log(f'Browser sign-in: not done ({exc}); an app asks for its login the first time it is opened')
-        return dict.fromkeys((app for app, *_ in logins), str(exc))
+        return dict.fromkeys(apps, str(exc)), codes
     except (OSError, ValueError) as exc:
         ctx.log(f'Browser sign-in: not done ({type(exc).__name__}); an app asks for its login the first time')
-        return dict.fromkeys((app for app, *_ in logins), 'the browser could not be started')
+        return dict.fromkeys((app for app, *_ in logins), 'the browser could not be started'), {}
 
 
 def sign_browser_in(ctx, user, home, sign_in_all=None, from_setup=True):
@@ -298,8 +301,9 @@ def sign_browser_in(ctx, user, home, sign_in_all=None, from_setup=True):
     if not logins:
         ctx.log('Browser sign-in: no app has a verified saved login yet; it is done by the run that verifies them')
         return None
-    results = sign_in_or_say_why(ctx, logins, user, home, sign_in_all)
-    waited = set(results.values()) == {'Firefox is open'}  # nothing was tried: not a try
+    results, codes = sign_in_or_say_why(ctx, logins, user, home, sign_in_all)
+    # Firefox open for every app: nothing was tried, so it is not a try.
+    waited = bool(results) and set(codes.values()) == {browser_signin.FIREFOX_OPEN} and set(codes) == set(results)
     # The apps the browser was seen signed in to now. One carried over from an earlier run
     # below is not among them: the finishing page says "signed in earlier, not checked now".
     checked = sorted(app for app, result in results.items() if result in ('signed_in', 'already'))
@@ -315,6 +319,7 @@ def sign_browser_in(ctx, user, home, sign_in_all=None, from_setup=True):
         'browser': 'firefox',
         'apps': {app: ('signed_in' if app in done else 'not_signed_in') for app in results},
         'reasons': {app: result for app, result in results.items() if app not in done},
+        'reason_codes': {app: code for app, code in codes.items() if app not in done},
         'tries': (0 if from_setup else tries_before(ctx.config)) + (0 if waited else 1),
         'checked': checked,
         'at': time.time(),

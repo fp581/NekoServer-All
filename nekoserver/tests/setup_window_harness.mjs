@@ -122,6 +122,14 @@ globalThis.fetch = async (route, options) => {
   if (state.fail) return { ok: false, status: state.fail, json: async () => ({}) };
   return { ok: true, status: 200, json: async () => state };
 };
+// The window's storage for this session: {"session": {"key": "value"}} in the first state is
+// what an earlier window left there; what is in it at the end is printed.
+const kept = new Map(Object.entries(states[0].session ?? {}));
+globalThis.sessionStorage = {
+  getItem: key => (kept.has(key) ? kept.get(key) : null),
+  setItem: (key, value) => kept.set(key, String(value)),
+  removeItem: key => kept.delete(key)
+};
 const waits = [];
 globalThis.setTimeout = fn => {
   waits.push(fn);
@@ -279,10 +287,17 @@ const under = node =>
 // unless it is greyed out (a browser sends no click then).
 function finishRetry(state) {
   if (!state.finishRetry) return;
-  const button = under(elements['finish-page']).find(node => node.textContent === 'Try this step again');
+  const button = under(elements['finish-page']).find(node => node['data-action'] === 'retry');
   if (!button?.disabled) button?.fire('click');
 }
-const AFTER_LOGIN = [retryCard, leaveCards, chooseOption, finishRetry];
+// {"toggleGroup": 2} opens (or closes) the second heading of the step list, as a person does.
+function toggleGroup(state) {
+  if (!state.toggleGroup) return;
+  const group = elements.steps.children[state.toggleGroup - 1].children[0];
+  group.open = !group.open;
+  group.fire('toggle');
+}
+const AFTER_LOGIN = [retryCard, leaveCards, chooseOption, finishRetry, toggleGroup];
 
 // One poll after another, in order: each step waits for the page to settle, does what the
 // state asks (the plain actions at once, as a person's clicks come; the two that wait for
@@ -449,6 +464,7 @@ console.log(
         button: card.children[card.children.length - 1].textContent
       })),
     savesAtOnce,
+    session: Object.fromEntries(kept),
     parts,
     subs,
     review,
@@ -558,6 +574,8 @@ console.log(
         )
       ),
     contextHidden: elements['ask-context']?.hidden ?? null,
+    context: elements['ask-context']?.textContent ?? '',
+    said: elements['ask-said']?.hidden ? '' : (elements['ask-said']?.textContent ?? ''),
     logins: (elements['ask-page']?.children ?? [])
       .filter(card => card.className === 'retry login')
       .map(card => ({

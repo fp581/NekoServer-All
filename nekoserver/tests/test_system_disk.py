@@ -337,9 +337,24 @@ class SnapshotTests(unittest.TestCase):
             taken = len(lines)
             drive_table.say_taken(other, 'data_ssd', dict(MOUNTS), lines.append)
         self.assertIn('takes snapshots of that drive (snapper)', cards[0]['caution'])
+        # The caution says how the drive stands already: the window does not say it twice.
+        self.assertEqual([card['state_in_caution'] for card in cards], [True, False])
+        self.assertEqual(usb[0]['state_in_caution'], False)
+        # Its details without their heading, the terminal's line with it.
+        self.assertEqual(cards[1]['details'], 'Details: ' + cards[1]['about'])
+        self.assertTrue(cards[1]['about'].startswith('sdb1 on sdb; ext4'))
         self.assertEqual((cards[1]['caution'], usb[0]['caution']), ('', ''))
         self.assertEqual(sum('takes snapshots of that drive (snapper)' in line for line in lines[:taken]), 1)
         self.assertFalse(any('snapshots' in line for line in lines[taken:]))
+
+    def test_a_drive_that_cannot_have_the_role_says_the_short_reason_for_a_list(self):
+        row = {'system': False, 'number': 2, 'name': 'sdb1', 'uuid': 'x', 'device': None, 'backup': None}
+        row.update(size='1T', size_note='', type='HDD', model='M', label='', fstype='ext4', mountpoint=None)
+        row.update(disks=['sdb'], full=None, files=None, problem='', export='', twin='', on_disks={})
+        why = 'it has no filesystem. Format it first.'
+        with mock.patch.object(drive_table, 'verdict', return_value=why):
+            [card] = drive_table.for_window([row], 'data_ssd', dict(MOUNTS))
+        self.assertEqual((card['why'], card['why_short']), (why, 'it has no filesystem'))
 
 
 if __name__ == '__main__':

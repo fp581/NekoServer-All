@@ -99,21 +99,21 @@ def page_opened(form, output):
 
 # ----- the steps under a few headings
 
-NEEDS_YOU = 'needs you'  # two of the words below, used by name too
-NOT_HERE = 'not on this PC'
 # The words for people, by the installer's status of a step.
 WORDS = {
     'success': 'completed',
     'running': 'running',
-    'needs_setup': NEEDS_YOU,
+    'needs_setup': 'needs you',
     'failed': 'failed',
     'blocked': 'waiting',
     'pending': 'waiting',
-    'unavailable': NOT_HERE,
+    'unavailable': 'not on this PC',
 }
-# A group's status, from its steps: the first of these that any step has decides it.
-# A step that failed wins over one that runs, so a failure is never hidden by the next step.
-GROUP_ORDER = ('failed', NEEDS_YOU, 'running', 'waiting', 'completed', NOT_HERE)
+# A group's state, from its steps' (keys of WORDS; a step that waits for another one is
+# 'pending' here): the first of these that any step has decides it. A step that failed
+# wins over one that runs, so a failure is never hidden by the next step.
+GROUP_ORDER = ('failed', 'needs_setup', 'running', 'pending', 'success', 'unavailable')
+OPEN_STATES = ('running', 'needs_setup', 'failed')  # a group in one of these is open at first
 
 
 def group_of(table, name):
@@ -121,34 +121,41 @@ def group_of(table, name):
     return next((title for title, names in table if name in names), None)
 
 
+def step_state(step, asking=None):
+    """One step's part in its group's state: its status, 'pending' for one that waits,
+    'needs_setup' for the step asking a question now (`asking`) and for an optional
+    step that failed."""
+    state = step['status'] if step['status'] in WORDS and step['status'] != 'blocked' else 'pending'
+    if step['id'] == asking and state in ('running', 'pending'):
+        return 'needs_setup'
+    # An optional step that failed is not "completed": the terminal lists it under
+    # "Needs a look", so the window must not call its group done. It needs a look, not
+    # the whole setup's attention (it never counts as a failed group).
+    if state == 'failed' and step.get('optional'):
+        return 'needs_setup'
+    return state
+
+
 def group_status(steps, asking=None):
-    """One status for a group: 'failed' when a step that is not optional failed, 'needs
-    you' when one waits for the person (or asks a question now: `asking` is that step) or
-    an optional one failed, 'running' while one runs, 'waiting' while one is still to run,
-    'completed' when every step is done (one this PC cannot have aside), 'not
-    on this PC' when none of them can be had here. `steps`: [{'id', 'status', 'optional'}]."""
-    found = set()
-    for step in steps:
-        word = WORDS.get(step['status'], 'waiting')
-        if step['id'] == asking and word in ('running', 'waiting'):
-            word = NEEDS_YOU
-        # An optional step that failed is not "completed": the terminal lists it under
-        # "Needs a look", so the window must not call its group done. It needs a look, not
-        # the whole setup's attention (it never counts as a failed group).
-        if word == 'failed' and step.get('optional'):
-            word = NEEDS_YOU
-        found.add(word)
-    if found == {NOT_HERE}:
-        return NOT_HERE
-    found.discard(NOT_HERE)
-    return next((word for word in GROUP_ORDER if word in found), 'waiting')
+    """One state for a group (a key of WORDS): 'failed' when a step that is not optional
+    failed, 'needs_setup' when one waits for the person (or asks a question now: `asking`
+    is that step) or an optional one failed, 'running' while one runs, 'pending' while one
+    is still to run, 'success' when every step is done (one this PC cannot have aside),
+    'unavailable' when none of them can be had here. `steps`: [{'id', 'status', 'optional'}]."""
+    found = {step_state(step, asking) for step in steps}
+    if found == {'unavailable'}:
+        return 'unavailable'
+    found.discard('unavailable')
+    return next((state for state in GROUP_ORDER if state in found), 'pending')
 
 
 def grouped(table, steps, asking=None):
     """The steps of the run under their headings, in the table's order, each heading with
-    its status and whether it is open at first (a step of it runs, needs the person or
-    failed). A step
-    the table does not name goes under the last heading, so none is ever left out."""
+    its state (and the words for it), whether it is open at first (a step of it runs,
+    needs the person or failed) and an id that stays when its title changes: the first
+    step the table names under it. A step the table does not name goes under the last
+    heading, so none is ever left out."""
+    ids = {title: names[0] if names else title for title, names in table}
     by_title = {title: [] for title, _ in table}
     last = table[-1][0] if table else 'Steps'
     for step in steps:
@@ -157,13 +164,16 @@ def grouped(table, steps, asking=None):
     for title, members in by_title.items():
         if not members:
             continue
-        status = group_status(members, asking)
+        state = group_status(members, asking)
         groups.append(
             {
+                'id': ids.get(title, title),
                 'title': title,
-                'status': status,
+                'state': state,
+                # The words, and by them the state for a window of 2.0.0-rc.14 or earlier.
+                'status': WORDS[state],
                 # A failure is the person's to look at as well.
-                'open': status in ('running', NEEDS_YOU, 'failed'),
+                'open': state in OPEN_STATES,
                 'steps': [step['id'] for step in members],
             }
         )

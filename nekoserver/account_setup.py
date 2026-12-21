@@ -310,6 +310,12 @@ def listener(client, entry, administrator, admin_entry):
 # app sets its cookie only for the right one); with "Basic" the app may let setup in
 # whatever it sends, which is looked at first (ARR_LET_IN).
 SIGN_IN_REQUIRED = ('enabled', 'disabledforlocaladdresses', 'disabledforlocalhost')
+# What an app's check returns when the saved password could not be tried: never "signed
+# in" (signs_in), whatever the words the setup log says for it (note_words).
+NOT_TRIED_LET_IN = 'not_tried_let_in'  # the app lets this PC in without a password
+NOT_TRIED_PASSWORD_OFF = 'not_tried_password_off'  # password sign-in is switched off (Seerr)
+NOT_TRIED_TWO_FACTOR = 'not_tried_two_factor'  # two-factor sign-in is on (Nextcloud)
+NOT_TRIED = frozenset((NOT_TRIED_LET_IN, NOT_TRIED_PASSWORD_OFF, NOT_TRIED_TWO_FACTOR))
 ARR_LET_IN = (
     'not tried: this app lets computers at home in without a password (in the app: Settings, General, '
     'Security, Authentication Required, "Disabled for Local Addresses"), so the saved password could not be '
@@ -328,8 +334,8 @@ def page_key(client):
 
 
 def arr(client, entry, config, app):
-    """The media manager's login, made when it has none. Returns a note for the setup
-    log (ARR_LET_IN), or None."""
+    """The media manager's login, made when it has none. Returns NOT_TRIED_LET_IN when the
+    saved password could not be tried, or None."""
     key_file = safe_path(Path(config['data_mount']) / 'appdata' / app / 'config.xml')
     try:
         key = ET.parse(key_file).findtext('ApiKey')  # nosec B314  # nosemgrep: python.lang.security.use-defused-xml-parse.use-defused-xml-parse - the media app's own config.xml on this server; Python's expat loads no external entities and limits entity expansion
@@ -372,8 +378,8 @@ def arr(client, entry, config, app):
 
 def arr_password_proved(client, entry, method, key):
     """The media manager's password tried in a session of its own, signed in the way
-    the app asks for (`method`). Returns ARR_LET_IN when the app lets this computer in
-    without a password, or None."""
+    the app asks for (`method`). Returns NOT_TRIED_LET_IN when the app lets this computer
+    in without a password, or None."""
     # API-key success is not proof of the selected login password. Use a fresh
     # session without the API key and verify an authenticated page.
     client.headers.pop('X-Api-Key', None)
@@ -381,7 +387,7 @@ def arr_password_proved(client, entry, method, key):
     if method == 'basic':
         try:
             if page_key(client) == key:  # asked with no password at all
-                return ARR_LET_IN
+                return NOT_TRIED_LET_IN
         except HTTPFailure:
             pass  # 401: the app asks for the password
         login = base64.b64encode(f"{entry['username']}:{entry['password']}".encode()).decode()
@@ -412,7 +418,8 @@ QBITTORRENT_LET_IN = (
 
 
 def qbittorrent(client, entry):
-    """qBittorrent's Web UI login. Returns a note for the setup log, or None."""
+    """qBittorrent's Web UI login. Returns NOT_TRIED_LET_IN when the saved password could
+    not be tried, or None."""
     made = False
 
     def login(username, password):
@@ -487,7 +494,7 @@ def qbittorrent(client, entry):
     client.call('/api/v2/auth/logout', 'POST', form={}, raw=True)
     if let_in:
         check(not made)
-        return QBITTORRENT_LET_IN
+        return NOT_TRIED_LET_IN
     return None
 
 
@@ -508,8 +515,8 @@ SEERR_PASSWORD_OFF = (
 
 
 def seerr(client, entry, jellyfin_entry):
-    """Seerr's first user, signed in with the saved email and password. Returns a note
-    for the setup log, or None."""
+    """Seerr's first user, signed in with the saved email and password. Returns
+    NOT_TRIED_PASSWORD_OFF when the saved password could not be tried, or None."""
     login_body = {'email': entry['username'], 'password': entry['password']}
     try:
         result = attempt(lambda: client.call('/api/v1/auth/local', 'POST', login_body))
@@ -521,7 +528,7 @@ def seerr(client, entry, jellyfin_entry):
         if exc.code != 500 or client.call(SEERR_PUBLIC).get('localLogin') is not False:
             raise
         check(not entry['allow_create'])
-        return SEERR_PASSWORD_OFF
+        return NOT_TRIED_PASSWORD_OFF
     if not result:
         allowed(entry)
         # Seerr may be initialized already: its own first-run page, finished by hand, signs
@@ -635,7 +642,8 @@ def nextcloud(client, entry, config):
     """The administrator, from Nextcloud's own user list (occ), then the saved password
     over WebDAV. With two-factor sign-in on, Nextcloud refuses every plain password
     there (HTTP 401) and only takes an app password, so the occ check is the answer and
-    the step is not stuck for ever. Returns a note for the setup log, or None."""
+    the step is not stuck for ever. Returns NOT_TRIED_TWO_FACTOR when the saved password
+    could not be tried, or None."""
     status = client.call('/status.php')
     check(status.get('installed') is True and status.get('maintenance') is False and not status.get('needsDbUpgrade'))
     info = occ_json(nextcloud_occ(config, 'user:info', '--output=json', '--', entry['username']))
@@ -653,7 +661,7 @@ def nextcloud(client, entry, config):
     except HTTPFailure as exc:
         if exc.code != 401 or not nextcloud_two_factor(config, entry['username'], info.get('groups', [])):
             raise
-        return NEXTCLOUD_TWO_FACTOR
+        return NOT_TRIED_TWO_FACTOR
     return None
 
 
@@ -769,25 +777,18 @@ def signs_in(config, app, client_factory=Client, seconds=60):
     try:
         wait(app, client, seconds)
         if app in ARR:
-            # Let in without a password: the saved one was not tried.
-            if arr(client, entry, config, app) == ARR_LET_IN:
-                return None
+            note = arr(client, entry, config, app)
         elif app == 'seerr':
-            # Password sign-in switched off in Seerr: the saved one was not tried.
-            if seerr(client, entry, None) == SEERR_PASSWORD_OFF:
-                return None
+            note = seerr(client, entry, None)
         elif app == 'nextcloud':
-            # Two-factor sign-in on: Nextcloud refuses a plain password, so the saved one
-            # was not tried. That is "not known", never "signed in".
-            if nextcloud(client, entry, config) == NEXTCLOUD_TWO_FACTOR:
-                return None
+            note = nextcloud(client, entry, config)
         else:
-            # Let in without a password (qBittorrent): the saved one was not tried.
-            if {'jellyfin': jellyfin, 'immich': immich, 'navidrome': navidrome, 'qbittorrent': qbittorrent}[app](
+            note = {'jellyfin': jellyfin, 'immich': immich, 'navidrome': navidrome, 'qbittorrent': qbittorrent}[app](
                 client, entry
-            ) == QBITTORRENT_LET_IN:
-                return None
-        return True
+            )
+        # The saved password not tried (let in without one, password sign-in off,
+        # two-factor on): that is "not known", never "signed in".
+        return None if note in NOT_TRIED else True
     finally:
         client.close()
 
@@ -933,7 +934,7 @@ def one_check(config, app, entry, output, client_factory, restarting=False):
             store.update(config, app, state='started')
         note = account_step(config, app, client, entry, client_factory, opened)
         store.update(config, app, state='verified', allow_create=False)
-        output(store.APPS[app][0] + ': ' + (note or 'verified'))
+        output(store.APPS[app][0] + ': ' + note_words(app, note))
         return None
     except (
         RuntimeError,
@@ -951,9 +952,19 @@ def one_check(config, app, entry, output, client_factory, restarting=False):
             other.close()
 
 
+def note_words(app, note):
+    """What the setup log says after an app's name once its check went well: 'verified',
+    or why its saved password could not be tried (`note`, a NOT_TRIED code)."""
+    if note == NOT_TRIED_LET_IN:
+        return QBITTORRENT_LET_IN if app == 'qbittorrent' else ARR_LET_IN
+    return {NOT_TRIED_PASSWORD_OFF: SEERR_PASSWORD_OFF, NOT_TRIED_TWO_FACTOR: NEXTCLOUD_TWO_FACTOR}.get(
+        note, 'verified'
+    )
+
+
 def account_step(config, app, client, entry, client_factory, opened):
-    """The app's own account step, with its client: what it says when it went well
-    (None: "verified"). A client it opens besides is added to `opened`."""
+    """The app's own account step, with its client: a NOT_TRIED code when it went well
+    but its saved password could not be tried, else None ("verified"). A client it opens besides is added to `opened`."""
     if app in ARR:
         return arr(client, entry, config, app)
     if app == 'navidrome_listener':

@@ -46,8 +46,18 @@ from neko_common import (
 )
 from neko_common import mounted_here
 
-# The installer's own log lines (a step's status), as against a step's own words.
-MARKERS = ('START ', 'PASS ', 'FAILED ', 'NEEDS SETUP ', 'UNAVAILABLE ', 'BLOCKED ', 'Finished:')
+# The installer's own log lines (a step's status), as against a step's own words. A file
+# format, not prose: upgrade.py (this release's and the release an upgrade or its way back
+# runs), storage_jobs.py and CI (real-apps.yml) read install.log by these words. Never
+# reword or translate them (tests/test_installer_log_format.py pins their bytes).
+LOG_START = 'START '
+LOG_PASS = 'PASS '
+LOG_FAILED = 'FAILED '
+LOG_NEEDS_SETUP = 'NEEDS SETUP '
+LOG_UNAVAILABLE = 'UNAVAILABLE '
+LOG_BLOCKED = 'BLOCKED '
+LOG_FINISHED = 'Finished: '
+MARKERS = (LOG_START, LOG_PASS, LOG_FAILED, LOG_NEEDS_SETUP, LOG_UNAVAILABLE, LOG_BLOCKED, LOG_FINISHED)
 # What a setup run ends with (install.sh hands it on): 0 when every step is done, WAITING
 # when a step only waits for you (Tailscale's sign-in, say) or for such a step, STEP_FAILED
 # when a step failed. A failed step must not end with 1 (WAITING): the upgrade would take
@@ -183,7 +193,8 @@ CODE_ERRORS = (LookupError, TypeError, AttributeError, NameError, AssertionError
 
 def code_error_reason(exc, log_path=None):
     """Plain words for a slip in setup's own code, with the raw detail (and where it
-    happened) kept in brackets for a bug report."""
+    happened) kept in brackets for a bug report: a KnownFailure (OWN_CODE) whose words
+    are the reason."""
     detail = type(exc).__name__ + (f' {exc}' if str(exc) else '')
     frames = traceback.extract_tb(exc.__traceback__) if exc.__traceback__ else []
     if frames:
@@ -192,9 +203,11 @@ def code_error_reason(exc, log_path=None):
         shown = where.relative_to(here) if where.is_relative_to(here) else where.name
         detail += f' in {shown}, line {frames[-1].lineno}'
     log = f'the setup log ({log_path})' if log_path else 'the setup log'
-    return (
+    return known_fixes.KnownFailure(
         f'Setup stopped on an unexpected problem in its own code ({detail}). Run setup again: '
-        f'it starts this step over. If it stops here again, send {log} with a bug report.'
+        f'it starts this step over. If it stops here again, send {log} with a bug report.',
+        known_fixes.OWN_CODE,
+        f'Setup stopped on an unexpected problem in its own code ({detail})',
     )
 
 
@@ -218,6 +231,20 @@ def failure_reason(exc):
     if isinstance(exc, EOFError):
         return 'Stopped at a question (end of input); run setup again in a terminal'
     return type(exc).__name__
+
+
+def failed_record(exc, log_path):
+    """A failed step's state: its reason, with its kind (known_fixes) and its first
+    sentence when the failure names them."""
+    if isinstance(exc, CODE_ERRORS):
+        exc = code_error_reason(exc, log_path)
+    record = {'status': 'failed', 'reason': failure_reason(exc)}
+    reason_id = 'download_timeout' if isinstance(exc, subprocess.TimeoutExpired) else known_fixes.reason_id_of(exc)
+    if reason_id:
+        record['reason_id'] = reason_id
+    if known_fixes.short_of(exc):
+        record['short'] = known_fixes.short_of(exc)
+    return record
 
 
 def step_stopped(states, name, state_path, log, reason):
@@ -669,7 +696,7 @@ def tried_step(name, modules, ctx, states, state_path, log, apply):
             'started_at': dt.datetime.now(dt.timezone.utc).isoformat(),
         }
         atomic_json_write(state_path, states)
-        log(f'START {name}')
+        log(LOG_START + name)
         setup_progress.step(name, 'running')
         try:
             return modules[name]['object'].run(ctx)
@@ -677,17 +704,17 @@ def tried_step(name, modules, ctx, states, state_path, log, apply):
             step_stopped(states, name, state_path, log, str(stop) or 'Stopped with Ctrl+C')
             raise
         except Exception as exc:
-            reason = code_error_reason(exc, log.path) if isinstance(exc, CODE_ERRORS) else failure_reason(exc)
-            states[name] = {'status': 'failed', 'reason': reason}
+            states[name] = failed_record(exc, log.path)
+            reason = states[name]['reason']
             # Written now, before "Retry this step now?": Ctrl+C or a closed terminal at
             # that question would leave the step "running" on file, its reason lost.
             atomic_json_write(state_path, states)
-            log(f'FAILED {name}: {reason}')
+            log(f'{LOG_FAILED}{name}: {reason}')
             # Avoid tracebacks from providers that may contain sensitive arguments.
             # With a person at the terminal: the reason, the fix when it is a known
             # one, and "Retry this step now?", up to MOST_RETRIES times.
             card = step_card(name, states, modules, ctx, log, tried)
-            if apply and retry_now(name, reason, tried, log, card=card):
+            if apply and retry_now(name, reason, tried, log, card=card, reason_id=states[name].get('reason_id')):
                 tried += 1
                 continue
             return None
@@ -734,12 +761,12 @@ def record_outcome(name, result, states, complete_status, tally, log):
     states[name] = outcome(result, complete_status)
     if states[name]['status'] == 'needs_setup':
         tally.failures.append(name)
-        log(f'NEEDS SETUP {name}: {states[name]["reason"]}')
+        log(f'{LOG_NEEDS_SETUP}{name}: {states[name]["reason"]}')
     elif states[name]['status'] == UNAVAILABLE:
         tally.unavailable.append(name)
-        log(f'UNAVAILABLE {name}: {states[name]["reason"]}')
+        log(f'{LOG_UNAVAILABLE}{name}: {states[name]["reason"]}')
     else:
-        log(f'PASS {name}')
+        log(LOG_PASS + name)
 
 
 def state_to_the_ssd(config, states, ran, log, state_path):
@@ -779,7 +806,7 @@ def finished(plan, tally, log):
     done, out of the steps this PC can have), and the exit code."""
     here = len(plan) - len(tally.unavailable)
     log(
-        f'Finished: {here - len(tally.failures)} of {here} steps done; '
+        f'{LOG_FINISHED}{here - len(tally.failures)} of {here} steps done; '
         + (f'{len(tally.unavailable)} not available on this system; ' if tally.unavailable else '')
         + f'{len(tally.failures)} failed, waiting or unfinished; log={log.path}'
     )
@@ -857,7 +884,7 @@ class Run:
         held = waiting_for(name, self.modules, self.states, self.complete_status)
         if held:
             self.states[name] = blocked(held)
-            log(f'BLOCKED {name}: {self.states[name]["reason"]}')
+            log(f'{LOG_BLOCKED}{name}: {self.states[name]["reason"]}')
             setup_progress.step(name, 'blocked', self.states[name]['reason'])
             self.tally.failures.append(name)
             atomic_json_write(self.state_path, self.states)
@@ -967,7 +994,7 @@ def note_unfinished(config, states, log):
             'id': name,
             'title': title(name),
             'reason': str(record.get('reason', ''))[:1000],
-            'fix': known_fixes.fix_for(record.get('reason')),
+            'fix': known_fixes.fix_of(record),
         }
         for name, record in states.items()
         # A step only a newer release has (its upgrade failed and was put back) is not said:
@@ -999,11 +1026,12 @@ def keep_fewer_words(old, new, what):
 MOST_RETRIES = 3
 
 
-def retry_now(name, reason, tried, log, interactive=None, asked=None, card=None):
+def retry_now(name, reason, tried, log, interactive=None, asked=None, card=None, reason_id=None):
     """A step just failed: with a person at the terminal, the fix setup knows for that
     reason (known_fixes.py) and "Retry this step now?", in the setup window as a
     button. True when the step is to run again. After MOST_RETRIES tries it is no
-    longer asked: the step stays failed, and setup says to run it again later."""
+    longer asked: the step stays failed, and setup says to run it again later. `reason_id`:
+    the failure's kind (known_fixes), when it names one."""
     if not (sys.stdin.isatty() if interactive is None else interactive):
         return False
     if tried >= MOST_RETRIES:
@@ -1016,7 +1044,7 @@ def retry_now(name, reason, tried, log, interactive=None, asked=None, card=None)
         return False
     from wizard import title
 
-    row = {'answer': 'yes', 'title': title(name), 'reason': reason, 'fix': known_fixes.fix_for(reason)}
+    row = {'answer': 'yes', 'title': title(name), 'reason': reason, 'fix': known_fixes.fix_for(reason, reason_id)}
     if card is not None:
         row['card'] = card
     with setup_progress.waiting_at_most_an_hour(print):
@@ -1070,6 +1098,9 @@ def outcome(result, complete_status):
     done."""
     if isinstance(result, dict) and result.get('status') == 'needs_setup':
         waiting = {'status': 'needs_setup', 'reason': result.get('reason', 'Setup incomplete')}
+        # A reason the step knows the kind of (known_fixes.Said) keeps it beside the words.
+        if known_fixes.reason_id_of(waiting['reason']):
+            waiting['reason_id'] = known_fixes.reason_id_of(waiting['reason'])
         # `later`: the step did everything a program can, and what is left is for the
         # person whenever they like (their phone, a USB drive for the offline copy). The
         # finishing screen lists it as something for later, not as an unfinished server.

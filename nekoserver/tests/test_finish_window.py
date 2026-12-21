@@ -67,10 +67,10 @@ class PageTests(unittest.TestCase):
             self.page = finish_page.page(CONFIG, SUMMARY, pin_set=True)
 
     def test_the_heading_says_the_real_outcome(self):
-        self.assertEqual(self.page['heading'], 'Not finished yet. What is left is listed below.')
+        self.assertEqual(self.page['heading'], wizard.OUTCOMES['pending'])
         ready = {**SUMMARY, 'outcome': 'ready', 'pending': []}
         with mock.patch.object(wizard, 'dashboard_port', return_value=8787):
-            self.assertEqual(finish_page.page(CONFIG, ready)['heading'], 'NekoServer is ready.')
+            self.assertEqual(finish_page.page(CONFIG, ready)['heading'], wizard.OUTCOMES['ready_unscheduled'])
         self.assertIsNone(finish_page.page(CONFIG, None))
 
     def test_each_app_has_its_address_its_states_its_login_and_its_test(self):
@@ -367,7 +367,7 @@ class FinishItemsTests(unittest.TestCase):
         self.assertEqual(finish_page.retries(None), set())
 
     def test_the_heading_says_the_runs_one_outcome(self):
-        self.assertEqual((self.page['heading'], self.page['outcome']), ('Setup needs attention.', 'attention'))
+        self.assertEqual((self.page['heading'], self.page['outcome']), (wizard.OUTCOMES['attention'], 'attention'))
         with mock.patch.object(wizard, 'dashboard_port', return_value=8787):
             # The summary alone was ready; the run's outcome (a failed checkup, say) is not.
             ready = {**FULL, 'outcome': 'ready', 'attention': [], 'pending': []}

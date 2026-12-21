@@ -977,6 +977,34 @@ class SetupWindowTests(unittest.TestCase):
             [['api/answer', {'seq': 9, 'text': '2', 'fields': {'data_ssd': '2', 'media_hdd': '3', 'usb': '', 'photos': 'ssd'}}]],
         )  # fmt: skip
 
+    def test_a_drives_lines_come_from_its_fields_not_its_words(self):
+        # Setup says a drive's details without their heading, the short reason it cannot
+        # be chosen, whether its caution already says how it stands, and how a role is
+        # named in a sentence: the window joins no words of its own guessing.
+        rows = [
+            {**self.DRIVES[0], 'why': 'Systemplatte. Nie.', 'why_short': 'the system one'},
+            {**self.DRIVES[1], 'state': 'bereit', 'caution': 'Achtung: Systemplatte.', 'state_in_caution': True,
+             'details': 'Angaben: sda1', 'about': 'sda1 on sda'},
+            self.DRIVES[2],
+        ]  # fmt: skip
+        places = [['', 'Apps drive'], ['drive:2', 'On a drive of their own: 2']]
+        page = {
+            'form': 'storage', 'asking': 'data_ssd', 'fields': {'data_ssd': '2', 'photos': ''},
+            'title': 'Where?', 'hint': '', 'names': '', 'network': '',
+            'roles': [{'key': 'data_ssd', 'title': 'Apps-Platte', 'in_sentence': 'die Apps-Platte', 'holds': 'apps',
+                       'needs': '', 'optional': False, 'rows': rows}],
+            'places': [{'key': 'photos', 'title': 'Photos', 'options': places}],
+        }  # fmt: skip
+        seen = self.page([self.asked('Number: ', page)])
+        apps, photos = seen['storage']
+        self.assertEqual(apps['options'][1][1], '1 · WD SN770, 477 GB NVMe SSD (not this one: the system one)')
+        self.assertEqual((apps['note'], apps['details']), ('Achtung: Systemplatte.', 'sda1 on sda'))
+        self.assertEqual(photos['options'][1][1:], ['On a drive of their own: 2 (already die Apps-Platte)', True])
+        # A drive card of its own page shows the same details.
+        cards = {'form': 'drives', 'fields': {'choice': ''}, 'asking': 'choice', 'rows': rows, 'what': 'Which?'}
+        seen = self.page([self.asked('Number: ', cards)])
+        self.assertEqual(seen['drives'][1]['details'], 'sda1 on sda')
+
     PART = {
         'form': 'part', 'fields': {'answer': '', 'done': ''}, 'asking': 'answer', 'title': 'Set up your phone',
         'question': 'Is your phone set up, and did an app open on mobile data?',
@@ -1094,6 +1122,30 @@ class SetupWindowTests(unittest.TestCase):
             seen['posts'],
             [['api/answer', {'seq': 9, 'text': 'no', 'fields': {'answer': 'no', 'done': 'tailscale jellyfin'}}]],
         )
+
+    def test_what_was_slid_on_a_part_is_kept_by_its_id_not_its_title(self):
+        question = self.PART['question'] + ' [yes/no]: '
+        page = {**self.PART, 'id': 'phone_ready'}
+        seen = self.page([self.asked(question, page, kind='yesno', slide=['tailscale'])])
+        self.assertEqual(seen['session'], {'neko-part:phone_ready:tailscale': 'yes'})
+        # The window reloaded and the part's title reads otherwise now: the switch is still on.
+        kept = {'session': seen['session']}
+        reworded = {**page, 'title': 'Your phone'}
+        seen = self.page([self.asked(question, reworded, kind='yesno', **kept)])
+        self.assertEqual([step['on'] for step in seen['part']], [True, True, False])
+
+    def test_a_mark_an_earlier_window_kept_by_the_title_is_taken_over(self):
+        # A window of 2.0.0-rc.14 or earlier kept the marks under the part's title. Reloaded
+        # as this release's window, the mark is still on and moves to the part's id.
+        question = self.PART['question'] + ' [yes/no]: '
+        page = {**self.PART, 'id': 'phone_ready'}
+        earlier = {'session': {'neko-part:Set up your phone:tailscale': 'yes'}}
+        seen = self.page([self.asked(question, page, kind='yesno', **earlier)])
+        self.assertEqual([step['on'] for step in seen['part']], [True, True, False])
+        self.assertEqual(seen['session'], {'neko-part:phone_ready:tailscale': 'yes'})
+        # A page from a setup of that release has no id: its title is the key, as it was.
+        seen = self.page([self.asked(question, self.PART, kind='yesno', **earlier)])
+        self.assertEqual([step['on'] for step in seen['part']], [True, True, False])
 
     def test_a_steps_own_question_can_be_left_for_later_and_no_other_yes_no_can(self):
         step = {'form': 'confirm_step', 'fields': {'answer': ''}, 'asking': 'answer'}

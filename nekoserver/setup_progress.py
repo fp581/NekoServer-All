@@ -29,7 +29,7 @@ _events = []
 _lock = threading.Lock()
 _path = None
 _step = None  # the step running now
-_recent = collections.deque(maxlen=40)  # the terminal's last lines, for a question's context
+_recent = collections.deque(maxlen=40)  # the terminal's last lines as (kind, text), for a question's context
 _pending = None  # {'seq', 'event', 'answer'} while a question waits
 _page = None  # a group of questions the window shows as one page (page()), while it is asked
 CONTEXT_LINES = 14
@@ -47,6 +47,7 @@ def enable(path=None):
         _events.clear()
         _recent.clear()
         _asked.update(text=None, context=[])
+        _forms.clear()
         _path = str(path) if path else None
         if _path:
             with open(_path, 'w', encoding='utf-8') as handle:
@@ -59,6 +60,7 @@ def disable():
         _events.clear()
         _recent.clear()
         _asked.update(text=None, context=[])
+        _forms.clear()
         _path = None
         _step = None
         _pending = None
@@ -126,19 +128,105 @@ def note(text):
     event('note', text=str(text)[:600])
 
 
-# ----- questions
+# ----- the answers the setup window sends
+
+# What the window's buttons send, as setup reads them: tokens of the protocol between the
+# window and setup, not words for people. A window of another release sends the same (an
+# upgrade, or its way back), so they are never reworded or translated. The terminal takes
+# them as typed too, beside the words a person types there (guided_setup.TYPED).
+ANSWER_YES = 'yes'
+ANSWER_NO = 'no'
+ANSWER_OPEN = 'open'  # "Open again" at a step that opened a page in the browser
+ANSWER_CHECK = 'check'  # "Check again" there
+ANSWERS = (ANSWER_YES, ANSWER_NO, ANSWER_OPEN, ANSWER_CHECK)
+
+
+# ----- what a question and the lines before it are, for the window
+
+# The kinds of line the terminal prints, as the window is told them (lines_as): words for
+# the person; the window's own answer echoed; a heading (a question's context starts at
+# the last one); a ruled line; the finishing screen's title; a drive's details in Linux's
+# names; a line about typing in the terminal; a numbered choice the window shows as a
+# button. A line printed outside lines_as has no kind (None): the window reads it from
+# its words, as setup 2.0.0-rc.14's window did.
+SAID, ECHO, HEADING, RULE, TITLE = 'said', 'echo', 'heading', 'rule', 'title'
+DETAILS, TERMINAL, CHOICE = 'details', 'terminal', 'choice'
+_line_kind = None  # the kind of the lines printed now (lines_as)
+
+
+@contextlib.contextmanager
+def lines_as(kind):
+    """While this is active, the lines printed are of this kind (SAID, HEADING, ...)."""
+    global _line_kind
+    before, _line_kind = _line_kind, kind
+    try:
+        yield
+    finally:
+        _line_kind = before
+
+
+def say_as(kind, output, text):
+    """One output() of a line of this kind."""
+    with lines_as(kind):
+        output(text)
+
+
+def line_kind():
+    """The kind of the lines printed now, None outside lines_as."""
+    return _line_kind
+
+
+# A question that does not say its form (asked outside asked_as, by a program that does not
+# say it) is a yes or no when its words carry the terminal's mark for one.
+UNSAID_YES_NO = '[yes/no]'
+UNSAID_SHORT_YES_NO = re.compile(r'\[[yY]/[nN]\]')
+_forms = []  # the forms said with asked_as, the innermost last
+
+
+@contextlib.contextmanager
+def asked_as(kind, text, choices=(), default=None):
+    """The questions asked inside this, as the window draws them: `kind` ('yesno', 'choice',
+    'text' or 'secret'), `text` the question in the window's words (the terminal's say how
+    to answer there, which the window does with its buttons), `choices` [(answer, label)]
+    to press instead of typing, `default` what an empty answer takes, when it takes one.
+    The terminal is asked as it is: this changes nothing it shows."""
+    form = {
+        'kind': kind,
+        'text': text,
+        'choices': [{'answer': str(answer), 'label': label} for answer, label in choices],
+        'default': default,
+    }
+    with _lock:
+        _forms.append(form)
+    try:
+        yield
+    finally:
+        with _lock:
+            _forms.remove(form)
+
+
+def form_said(secret):
+    """The form of the question asked now (asked_as), None when it says none. A hidden
+    entry is a secret, whatever it was said to be."""
+    with _lock:
+        form = dict(_forms[-1]) if _forms else None
+    if form and secret:
+        form['kind'] = 'secret'
+    return form
 
 
 def question_kind(text, secret):
+    """The kind of a question that does not say its form, from its words."""
     if secret:
         return 'secret'
     # "[yes/no]", and the short "[y/N]": the window answers both with Yes and No.
-    return 'yesno' if '[yes/no]' in text or re.search(r'\[[yY]/[nN]\]', text) else 'text'
+    return 'yesno' if UNSAID_YES_NO in text or UNSAID_SHORT_YES_NO.search(text) else 'text'
 
 
 CUT = '\x00'  # in _recent: where the last answered question, or the step before, ended
 STAMP = re.compile(r'\[\d{4}-\d\d-\d\dT[^\]]*\] ')
 MARKERS = ('START ', 'PASS ', 'FAILED ', 'NEEDS SETUP ', 'UNAVAILABLE ', 'BLOCKED ')  # the installer's step lines
+UNSAID_HEADING = '==='  # how a heading reads that was printed without its kind (lines_as)
 
 
 def _cut():
@@ -147,26 +235,31 @@ def _cut():
     tee = sys.stdout
     with _lock:
         if isinstance(tee, _Tee) and tee._partial.strip():
-            _recent.append(tee._partial[:300])
+            _recent.append((_line_kind, tee._partial[:300]))
             tee._partial = ''
         _recent.append(CUT)
 
 
-def question_context():
+def starts_context(kind, text):
+    """A heading: a question's context starts at the last one."""
+    return kind == HEADING or (kind is None and text.startswith(UNSAID_HEADING))
+
+
+def question_lines():
     """What the terminal said since the last question was answered (or since the step
-    started): the drives it listed, the step's own explanation. The installer's time
-    stamps are taken off its lines, its step markers left out, and a heading
-    ("=== ... ===") within that span starts the context."""
+    started), as (kind, text): the drives it listed, the step's own explanation. The
+    installer's time stamps are taken off its lines, its step markers left out, and a
+    heading within that span starts the context."""
     with _lock:
         raw = list(_recent)
     if CUT in raw:
         raw = raw[len(raw) - raw[::-1].index(CUT) :]
     lines = []
-    for line in raw:
+    for kind, line in raw:
         line = STAMP.sub('', line).rstrip()
         if line.strip() and not line.startswith(MARKERS):
-            lines.append(line)
-    heading = next((i for i in range(len(lines) - 1, -1, -1) if lines[i].startswith('===')), None)
+            lines.append((kind, line))
+    heading = next((i for i in range(len(lines) - 1, -1, -1) if starts_context(*lines[i])), None)
     if heading is not None:
         lines = lines[heading:]
     return lines[-CONTEXT_LINES:]
@@ -177,7 +270,7 @@ def recent_lines(count=CONTEXT_LINES):
     window that follows a menu of its own, the recovery menu or the uninstaller, shows
     between two questions."""
     with _lock:
-        raw = [line for line in _recent if line != CUT]
+        raw = [line for _, line in (entry for entry in _recent if entry != CUT)]
     lines = [STAMP.sub('', line).rstrip() for line in raw]
     return [line for line in lines if line.strip()][-count:]
 
@@ -188,10 +281,10 @@ RETRY_LINES = 2  # at most this much new text: the same question asked again aft
 
 def context_for(shown, fresh):
     """What to show with the question `shown`, given what the terminal said since the last
-    answer (`fresh`). Asked again after a wrong answer, only the error is new, and the
-    list to choose from was printed before the first ask: it is kept, with the error after
-    it, so "Choose another one from the list" never shows without the list. The same
-    words asking a new question come with a list of their own, and stand alone."""
+    answer (`fresh`, as (kind, text)). Asked again after a wrong answer, only the error is
+    new, and the list to choose from was printed before the first ask: it is kept, with the
+    error after it, so "Choose another one from the list" never shows without the list.
+    The same words asking a new question come with a list of their own, and stand alone."""
     if shown == _asked['text'] and len(fresh) <= RETRY_LINES:
         fresh = (_asked['context'] + [line for line in fresh if line not in _asked['context']])[-CONTEXT_LINES:]
     _asked.update(text=shown, context=fresh)
@@ -199,20 +292,25 @@ def context_for(shown, fresh):
 
 
 def question(text, secret=False):
-    """A question setup is asking; the window may answer it (answer_from_window)."""
+    """A question setup is asking; the window may answer it (answer_from_window). The
+    window is told its form when it was said (asked_as), and each line before it with its
+    kind (lines_as); `context` has the lines' words alone, for a window of 2.0.0-rc.14."""
     global _pending
     # A hidden entry's own words are shown too ("PIN:", "Same PIN again:"): only its answer is secret.
     shown = str(text).strip()[:300]
     # A question of several lines (its hint, its choices by number, how to answer in the
     # terminal) has printed them already: they are the question, not what came before it.
     own = {line.strip() for line in str(text).splitlines()}
-    context = [line for line in context_for(shown, question_context()) if line.strip() not in own]
+    lines = [(kind, line) for kind, line in context_for(shown, question_lines()) if line.strip() not in own]
+    form = form_said(secret)
     record = event(
         'question',
         text=shown,
         secret=bool(secret),
-        form=question_kind(shown, secret),
-        context=context,
+        form=form['kind'] if form else question_kind(shown, secret),
+        window=form,
+        context=[line for _, line in lines],
+        lines=[{'kind': kind, 'text': line} for kind, line in lines],
         page=page_shown(),
     )
     with _lock:
@@ -473,12 +571,13 @@ def _from_window(pending, secret):
     """The window's answer, once it has one (None until then)."""
     if pending is None or not pending['event'].is_set():
         return None
-    if pending.get('skip'):
-        sys.stdout.write('  (left for now, from the setup window)\n')
+    with lines_as(ECHO):
+        if pending.get('skip'):
+            sys.stdout.write('  (left for now, from the setup window)\n')
+            sys.stdout.flush()
+            raise EOFError  # what Ctrl+D in the terminal raises
+        sys.stdout.write(('••••' if secret else pending['answer']) + '  (from the setup window)\n')
         sys.stdout.flush()
-        raise EOFError  # what Ctrl+D in the terminal raises
-    sys.stdout.write(('••••' if secret else pending['answer']) + '  (from the setup window)\n')
-    sys.stdout.flush()
     return pending['answer']
 
 
@@ -559,7 +658,7 @@ class _Tee:
         if '\n' in self._partial:
             *lines, self._partial = self._partial.split('\n')
             with _lock:
-                _recent.extend(line[:300] for line in lines)
+                _recent.extend((_line_kind, line[:300]) for line in lines)
         return len(text)
 
     def __getattr__(self, name):

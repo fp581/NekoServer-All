@@ -78,7 +78,7 @@ def inspect(config, sleep=time.sleep, clock=time.monotonic):
     while True:
         report = acceptance.inspect(config, 'full')
         checks = report.get('automatic', [])
-        starting = [c for c in checks if c.get('status') != 'pass' and c.get('detail') == acceptance.STARTING]
+        starting = [c for c in checks if c.get('status') != 'pass' and acceptance.still_starting(c)]
         if not starting or clock() >= deadline:
             break
         sleep(10)

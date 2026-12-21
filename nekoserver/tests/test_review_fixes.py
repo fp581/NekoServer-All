@@ -4164,7 +4164,7 @@ class MediaManagerLoginTests(unittest.TestCase):
         client = FakeClient({'/api/v3/config/host': {**host, 'username': 'neko_a'}})
         client.answers['/initialize.json'] = b'{"apiKey": "key123"}'
         self.assertEqual(
-            self.account_setup.arr(client, self.entry, self.config, 'sonarr'), self.account_setup.ARR_LET_IN
+            self.account_setup.arr(client, self.entry, self.config, 'sonarr'), self.account_setup.NOT_TRIED_LET_IN
         )
 
     def test_a_page_with_another_apps_key_is_not_verified(self):

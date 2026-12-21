@@ -12,12 +12,32 @@ import sys
 from urllib.parse import urlsplit
 
 import host
+import setup_progress
 from neko_common import VERSION, find_program, safe_path
 from neko_common import mounted_here
 
 
 # When a nightly job that a backup time moved runs first (the backups page's review).
 NEXT_NIGHT = 'the next night'
+
+
+# The words a person types in the terminal, by the answer each stands for: words, which may
+# be reworded or translated. The window's own answers (setup_progress.ANSWERS) are tokens,
+# taken as they are whatever these say.
+TYPED = {
+    'yes': setup_progress.ANSWER_YES,
+    'y': setup_progress.ANSWER_YES,
+    'no': setup_progress.ANSWER_NO,
+    'n': setup_progress.ANSWER_NO,
+    'open': setup_progress.ANSWER_OPEN,
+    'check': setup_progress.ANSWER_CHECK,
+}
+
+
+def answer_of(typed):
+    """The answer a typed or sent line stands for: the window's token as it is, a word a
+    person typed as its answer, anything else as it is."""
+    return typed if typed in setup_progress.ANSWERS else TYPED.get(typed, typed)
 
 
 def yes_no(question, prompt=None, output=None, how=' [yes/no]: ', others=()):
@@ -30,16 +50,17 @@ def yes_no(question, prompt=None, output=None, how=' [yes/no]: ', others=()):
     output = output or print
     while True:
         try:
-            answer = prompt(question + how).strip().lower()
+            with setup_progress.asked_as('yesno', ' '.join(question.split())):
+                answer = answer_of(prompt(question + how).strip().lower())
         except EOFError:
             output('')
             return None
         except KeyboardInterrupt:
             output('')
             raise
-        if answer in ('yes', 'y'):
+        if answer == setup_progress.ANSWER_YES:
             return True
-        if answer in ('no', 'n'):
+        if answer == setup_progress.ANSWER_NO:
             return False
         if answer in others:
             return answer
@@ -250,16 +271,19 @@ def launch_quietly(config, argv):
 
 
 KEYS = 'Ctrl+D leaves it for later and setup goes on. Ctrl+C stops setup.'
+BACKUPS_HEADING = '\n=== When the backups run ==='
 
 
 def show_step(output, title, instructions, keys=KEYS, no='No'):
     """The step's instructions. `no`: the label of the setup window's button for no (the
     step's own question names it), said beside the terminal's No when it differs."""
-    output('\n=== ' + title + ' ===')
-    for number, instruction in enumerate(instructions, 1):
-        output(str(number) + '. ' + instruction)
+    setup_progress.say_as(setup_progress.HEADING, output, '\n=== ' + title + ' ===')
+    with setup_progress.lines_as(setup_progress.SAID):
+        for number, instruction in enumerate(instructions, 1):
+            output(str(number) + '. ' + instruction)
     window = '' if no == 'No' else f' (in the setup window: {no})'
-    output(f'Then come back to the terminal. Answer No{window} to see the steps again and try once more. ' + keys)
+    said = f'Then come back to the terminal. Answer No{window} to see the steps again and try once more. ' + keys
+    setup_progress.say_as(setup_progress.TERMINAL, output, said)
 
 
 def prepared_targets(targets, prepare, output):
@@ -307,7 +331,8 @@ LAUNCHED_FORMAT = 'neko-opened-pages-v1'
 # A record older than this is from an earlier setup: that setup's page opens again.
 ONE_SETUP = 12 * 3600
 _launched = {}  # the full address (an app: its name) -> when setup launched it
-OPEN_AGAIN, CHECK_AGAIN = 'open', 'check'  # the words the terminal takes besides yes and no
+# The answers a step that opened a page takes besides yes and no.
+OPEN_AGAIN, CHECK_AGAIN = setup_progress.ANSWER_OPEN, setup_progress.ANSWER_CHECK
 
 
 def seconds_now():
@@ -546,7 +571,6 @@ def show_logins(config, apps, prompt=None, output=None, screen=None, wait=None, 
     Does nothing when none of the apps has a saved login. `paged`: the field this
     question is on a page the caller has open (a part's), instead of a page of its own."""
     import account_store
-    import setup_progress
 
     logins = saved_logins(config, apps)
     if not logins:
@@ -654,7 +678,6 @@ def step_answer(ctx, step, targets, verify, logins, prompt, output):
 
 def asked(step, shown, others, prompt, output):
     """The step's own question, asked once in the terminal and the window."""
-    import setup_progress
 
     extra = {'handoff': shown} if shown else {}
     if step['ask']:
@@ -726,7 +749,6 @@ def part(ctx, title, steps, question, done=(), intro=(), targets=(), prompt=None
     next run. Returns the ids confirmed, `done` among them. `status`: rows setup
     checked itself ([{'status', 'title', 'reason', 'next', 'shows'}]), shown above the
     steps in the window (the terminal lists them in `intro`)."""
-    import setup_progress
 
     confirmed = {step['id'] for step in steps if step['id'] in done}
     todo = [step for step in steps if step['id'] not in confirmed]
@@ -751,6 +773,7 @@ def part(ctx, title, steps, question, done=(), intro=(), targets=(), prompt=None
     with setup_progress.page(
         'part',
         {'show': '', 'answer': '', 'done': ''},
+        id=question,  # what the window keeps its switches by over a reload (never the words)
         title=title,
         question=asked['title'],
         hint=asked['hint'],
@@ -772,7 +795,7 @@ def part(ctx, title, steps, question, done=(), intro=(), targets=(), prompt=None
             left_for_later(steps, confirmed, output)
             return confirmed
         if sent is not None:
-            answer = sent[1].strip().lower() in ('yes', 'y')
+            answer = answer_of(sent[1].strip().lower()) == setup_progress.ANSWER_YES
         else:
             setup_progress.page_asks('answer')
             answer = yes_no('\n' + asked['title'], prompt, output, how='\n' + asked['how'] + ' ')
@@ -810,7 +833,7 @@ def window_step(step, done):
 def part_said(title, intro, steps, confirmed, output):
     """A part as the terminal lists it: its title, what setup found, then every step in
     order with its lines; one confirmed in an earlier run is only named."""
-    output('\n=== ' + title + ' ===')
+    setup_progress.say_as(setup_progress.HEADING, output, '\n=== ' + title + ' ===')
     for line in intro:
         output(line)
     for number, step in enumerate(steps, 1):
@@ -842,11 +865,11 @@ def typed_or_left(ask, question):
 def retry_answer(answer, one, answers, leave):
     """What a typed answer chooses on the retry page: "yes" for the one step, the number
     of a step in the list, `leave`; None for an answer that is none of these."""
-    if one and answer in ('y', 'yes'):
-        return 'yes'
+    if one and answer_of(answer) == setup_progress.ANSWER_YES:
+        return setup_progress.ANSWER_YES
     if answer in answers and not one:
         return answer
-    if answer in ('', 'n', 'no', leave):
+    if answer in ('', leave) or answer_of(answer) == setup_progress.ANSWER_NO:
         return leave
     return None
 
@@ -858,10 +881,9 @@ def retry_question(rows, leave='', ask=None, output=None):
     that just failed, its number in the list at the end of a run. Returns the answer
     chosen, or `leave` ("no", or '' for Enter alone) when none is; Ctrl+D leaves too.
     In the setup window this is one page: each step with a "Retry this step" button."""
-    import setup_progress
 
     ask, output = ask or input, output or print
-    one = len(rows) == 1 and rows[0]['answer'] == 'yes'
+    one = len(rows) == 1 and rows[0]['answer'] == setup_progress.ANSWER_YES
     say_unfinished(rows, one, output)
     with setup_progress.page('retry', {'answer': ''}, steps=rows, leave=leave):
         setup_progress.page_asks('answer')
@@ -907,7 +929,6 @@ def new_password(what, ask=None, output=print, tries=3):
     are asked one after the other. Returns it; None when the two differed (or were
     empty) `tries` times, or the question was left (Ctrl+D, the window's Skip for now).
     It is never written anywhere: the caller hands it on."""
-    import setup_progress
 
     ask = ask or getpass.getpass
     with setup_progress.password_page(what):
@@ -969,7 +990,7 @@ def wanted(ctx, section, question, explain=(), prompt=None, output=None):
         return None
     prompt = prompt or input
     output = output or print
-    output('\n=== Optional: ' + question + ' ===')
+    setup_progress.say_as(setup_progress.HEADING, output, '\n=== Optional: ' + question + ' ===')
     for line in explain:
         output(line)
     answer = yes_no(question, prompt, output)
@@ -1098,7 +1119,7 @@ def asked_media_apps(ctx, prompt=None, output=None):
         return
     prompt = prompt or input
     output = output or print
-    output('\n=== Optional: ' + MEDIA_QUESTION + ' ===')
+    setup_progress.say_as(setup_progress.HEADING, output, '\n=== Optional: ' + MEDIA_QUESTION + ' ===')
     for line in MEDIA_EXPLAINED:
         output(line)
     names = GROUP_NAMES
@@ -1188,7 +1209,6 @@ def ask_on_page(key, question, default, valid, hint, prompt=input, output=print,
     one) and the terminal is not asked; the window's "Skip for now" keeps the default.
     `normalise` puts an accepted answer in the form the page knows ("sat" as "Sat") before
     it is recorded for the page and returned."""
-    import setup_progress
 
     normalise = normalise or (lambda answer: answer)
     given = setup_progress.page_answer(key)
@@ -1200,7 +1220,7 @@ def ask_on_page(key, question, default, valid, hint, prompt=input, output=print,
         if not value:
             return default  # left empty in the window: what Enter alone is in the terminal
         if valid(value):
-            output(f'{question}{value}  (from the setup window)')
+            setup_progress.say_as(setup_progress.ECHO, output, f'{question}{value}  (from the setup window)')
             value = normalise(value)
             setup_progress.page_set(key, value)
             return value
@@ -1236,7 +1256,6 @@ def choose_backup_times(ctx, prompt=None, output=None):
     a person at the terminal (an upgrade), or a run that would not write every timer
     again (revisits_every_job), changes nothing. The setup window shows the
     three as one page (setup_progress.page) and may answer them together."""
-    import setup_progress
     from neko_common import BACKUP_TIMES, WEEKDAYS, backup_times, backup_times_said, job_times, optional_answers
 
     if not interactive(ctx):
@@ -1629,7 +1648,6 @@ def one_backup_question(ctx, shown, counts, prompt, output):
     sends for the first field answers this question, and the rest is taken from it. A
     count that needs a look (one from an earlier release, outside the limits) is never
     passed over: each question is then asked."""
-    import setup_progress
 
     if any(field['review'] or field['earlier'] for field in counts):
         return prompt, output
@@ -1639,7 +1657,7 @@ def one_backup_question(ctx, shown, counts, prompt, output):
     asked = ('daily', 'weekly', 'monthly') if weekly_copy(ctx.config) else ('daily', 'monthly')
     if any(clock_change_misses(ctx.config, which, offered) for which in asked):
         return prompt, output
-    output('\n=== When the backups run ===')
+    setup_progress.say_as(setup_progress.HEADING, output, BACKUPS_HEADING)
     output(backups_as_shown(ctx, shown, counts))
     try:
         first = setup_progress.page_field(
@@ -1672,7 +1690,7 @@ def ask_backup_times(ctx, now, night_end, prompt, output):
     "backup_times" settings. The weekly copy's are asked only on a server that has it."""
     from neko_common import host_timezone
 
-    output('\n=== When the backups run ===')
+    setup_progress.say_as(setup_progress.HEADING, output, BACKUPS_HEADING)
     output(
         f'Times are on this PC\'s clock ({host_timezone(ctx.config)}). Press Enter to keep the time shown. '
         'Choose hours when nobody uses the server. The apps pause for a moment while NekoServer copies them.'

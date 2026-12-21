@@ -61,7 +61,8 @@ def peer_bindings(peer, config):
 # (compose/gluetun.yaml, download_vpn.py).
 VPN_SERVICE = neko_common.SHARED['compose']['vpn']['service']
 VPN_FILES = [download_vpn.FACTS[key] for key in ('control', 'wireguard', 'openvpn', 'user', 'password')]
-# A container whose health check has not finished yet (Docker started it a moment ago).
+# A container whose health check has not finished yet (Docker started it a moment ago):
+# its check row says so with 'starting' (still_starting), and these words as its detail.
 STARTING = 'Still starting: its health check has not finished yet.'
 # Where Immich's containers see the photo library and the database (shared.json, the list
 # the snapshot's Compose rules use).
@@ -279,8 +280,14 @@ def containers(config, photos=False):
             detail = STARTING
         else:
             detail = 'Inspect container health, bind mounts (its own data folder must be writable), network and published ports locally.'
-        results.append(item('container:' + svc, health.APPS[app][0] + ' / ' + svc, state, detail))
+        row = item('container:' + svc, health.APPS[app][0] + ' / ' + svc, state, detail)
+        results.append({**row, 'starting': True} if state != 'pass' and starting else row)
     return results
+
+
+def still_starting(check):
+    """Whether a check row (containers) is a container whose health check is still running."""
+    return check.get('starting') is True
 
 
 def container_state(config, app, svc, photos):

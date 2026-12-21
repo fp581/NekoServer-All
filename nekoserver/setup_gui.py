@@ -127,7 +127,9 @@ STORAGE_AHEAD = 'Where should NekoServer store your apps and files?'
 
 
 def question_shown(question):
-    """The question setup is waiting on, as the window is told it; None when there is none."""
+    """The question setup is waiting on, as the window is told it; None when there is none.
+    `window` is its form and `lines` the lines before it with their kinds (setup_progress);
+    `kind` and `context` say the same for a window of 2.0.0-rc.14 or earlier."""
     if question is None:
         return None
     return {
@@ -136,6 +138,8 @@ def question_shown(question):
         'secret': question['secret'],
         'kind': question.get('form', 'text'),
         'context': question.get('context', []),
+        'window': question.get('window'),
+        'lines': question.get('lines', []),
         'page': question.get('page'),
     }
 
@@ -928,6 +932,8 @@ def finished_fields(finished, page=None):
     finished = finished or {}
     return {
         'finish': finished.get('lines', []),
+        # The kind of each of those lines (setup_progress.lines_as), where setup said them.
+        'finish_kinds': finished.get('kinds'),
         # The finishing page (finish_page.py); without one the window shows the lines.
         'finish_page': page,
         'title': finished.get('title') or '',

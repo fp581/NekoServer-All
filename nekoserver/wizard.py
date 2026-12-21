@@ -380,7 +380,7 @@ def show_first_page(config, output, more=False):
     two screens before the first question. The window folds them the same way.
     Each keeps its number either way, and what is switched on among them is named."""
     output('')
-    output('=== ' + explanations.PAGE_TITLE + ' ===')
+    setup_progress.say_as(setup_progress.HEADING, output, '=== ' + explanations.PAGE_TITLE + ' ===')
     output(explanations.PAGE_HINT)
     now = explanations.states(config)
     part = None
@@ -414,11 +414,8 @@ def show_review(config, storage_lines, output):
     """The review: what will be installed, where the apps and files are kept (as just
     chosen), and what setup still stops to ask."""
     output('')
-    output(
-        '=== '
-        + (explanations.REVIEW_TITLE_AGAIN if neko_common.server_exists(config) else explanations.REVIEW_TITLE)
-        + ' ==='
-    )
+    title = explanations.REVIEW_TITLE_AGAIN if neko_common.server_exists(config) else explanations.REVIEW_TITLE
+    setup_progress.say_as(setup_progress.HEADING, output, '=== ' + title + ' ===')
     sections = explanations.review(config)
     if storage_lines:
         sections = [*sections, (explanations.STORAGE_HEADING, storage_lines)]
@@ -713,9 +710,16 @@ def show_steps(heading, names, states, fallback, output):
             output(f'  - {title(name)}: {states[name].get("reason", fallback)}')
 
 
-# What a blocked step's record names as the steps it waits for: the installer's own list,
-# or (in a record written by an older release) the step names in its reason.
-WAITED_FOR = re.compile(r"'([a-z0-9_]+)'")
+# The step names in quotes in a blocked step's reason: all that a record written before
+# 0.40.2 says of the steps it waits for (later ones have 'waiting_for'). Frozen.
+OLD_WAITED_FOR = re.compile(r"'([a-z0-9_]+)'")
+
+
+def waited_for(record):
+    """The steps a blocked step's record waits for: the installer's own list, or in a record
+    written before 0.40.2, the step names its reason quotes."""
+    named = record.get('waiting_for')
+    return named if isinstance(named, list) else OLD_WAITED_FOR.findall(str(record.get('reason', '')))
 
 
 def causes(name, states, seen=()):
@@ -724,12 +728,10 @@ def causes(name, states, seen=()):
     record = states.get(name) or {}
     if record.get('status') != 'blocked' or name in seen:
         return [name]
-    named = record.get('waiting_for')
-    named = named if isinstance(named, list) else WAITED_FOR.findall(str(record.get('reason', '')))
     # (A step finished since, in a later run, holds nothing up any more.)
     found = [
         cause
-        for dep in named
+        for dep in waited_for(record)
         if (states.get(dep) or {}).get('status') not in ('success', 'unavailable')
         for cause in causes(dep, states, (*seen, name))
     ]
@@ -1144,9 +1146,10 @@ def finishing_screen(config, states, page=None, output=print, checkup=None, ran=
     judged = judge(left, checkup, summary, unchecked)
     total = len(plan) - len(by_status['unavailable'])
     line = '=' * 64
-    output('\n' + line)
-    output('  ' + headline(judged, len(by_status['done']), total, len(by_status['broken']) + len(by_status['waiting'])))
-    output(line)
+    setup_progress.say_as(setup_progress.RULE, output, '\n' + line)
+    said = headline(judged, len(by_status['done']), total, len(by_status['broken']) + len(by_status['waiting']))
+    setup_progress.say_as(setup_progress.TITLE, output, '  ' + said)
+    setup_progress.say_as(setup_progress.RULE, output, line)
     output(f'\nDone: {len(by_status["done"])} of {total} steps.')
     show_steps(
         'What needs you (fix these first; the steps after them then run by themselves):',
@@ -1183,7 +1186,7 @@ def finishing_screen(config, states, page=None, output=print, checkup=None, ran=
     for text in what_next:
         output(text)
     output('  If something goes wrong later:  sudo bash install.sh --recover')
-    output(line + '\n')
+    setup_progress.say_as(setup_progress.RULE, output, line + '\n')
     return complete
 
 
@@ -1413,6 +1416,9 @@ def choice_said(found, choice):
     )
 
 
+# The menu's question in the window, which has a button for each choice (the terminal's
+# words say how to type it there): as the window showed it from those words until rc.14.
+EXISTING_ASKED = 'Type its number, or no to stop'
 TRIES_ON_THE_MENU = 3  # answers not on the list before the menu of a found NekoServer stops setup
 
 
@@ -1422,20 +1428,22 @@ def existing_installation(found, prompt=input, output=print):
     (no, Ctrl+D). Enter alone takes the first, which is said."""
     choices = found.get('choices') or []
     output('')
-    output('=== ' + EXISTING_TITLE + ' ===')
+    setup_progress.say_as(setup_progress.HEADING, output, '=== ' + EXISTING_TITLE + ' ===')
     for line in found_said(found):
         output(line)
     if not choices:
         return 'change'
-    for number, choice in enumerate(choices, 1):
-        name, under = choice_said(found, choice)
-        output(f'  {number}) {name}')
+    named = [choice_said(found, choice) for choice in choices]
+    for number, (name, under) in enumerate(named, 1):
+        setup_progress.say_as(setup_progress.CHOICE, output, f'  {number}) {name}')
         output('       ' + under)
-    first = choice_said(found, choices[0])[0]
+    first = named[0][0]
+    menu = [(number, name) for number, (name, _) in enumerate(named, 1)]
     question = f'Type its number, or no to stop (Enter alone: 1, {first}): '
     for _ in range(TRIES_ON_THE_MENU):
         try:
-            answer = prompt(question).strip().lower()
+            with setup_progress.asked_as('choice', EXISTING_ASKED, menu, default=f'1, {first}'):
+                answer = prompt(question).strip().lower()
         except (EOFError, KeyboardInterrupt):
             output('')
             return None
@@ -1578,7 +1586,7 @@ def retry_row(number, name, states, ran, plan):
         'answer': str(number),
         'title': title(name),
         'reason': states[name].get('reason', 'no reason recorded'),
-        'fix': known_fixes.fix_for(states[name].get('reason')),
+        'fix': known_fixes.fix_of(states[name]),
         'card': failure_card_of(name, states, ran, plan),
     }
 
@@ -1637,10 +1645,11 @@ def finish_once(code, path, default_state, output, window, ran, checked):
         page = phone_guide.PAGE
     except ImportError:
         page = None
-    lines = []
+    lines, kinds = [], []
 
     def shown(line=''):
         lines.append(str(line))
+        kinds.append(setup_progress.line_kind())
         output(line)
 
     facts, unchecked = read_facts(config, planned(config, states, steps)[0], since)
@@ -1653,12 +1662,13 @@ def finish_once(code, path, default_state, output, window, ran, checked):
     # opened again, so a refreshed page never shows an answer as not given.
     window.answered_page = (lambda: answered_page(config, facts, judged, (states, steps))) if facts else None
     # The window shows the same summary; give it a moment to fetch it.
-    heading = next((text.strip() for text in lines[1:2]), '')  # under the first ruled line
+    heading = next((text.strip() for text, kind in zip(lines, kinds) if kind == setup_progress.TITLE), '')
     shown_page = window_finish_page(config, summary, judged, (states, steps))
     badge, label = OUTCOME_BADGE[judged['outcome']]
     setup_progress.event(
         'finished',
         lines=lines,
+        kinds=kinds,
         complete=complete,
         title=heading,
         page=shown_page,
