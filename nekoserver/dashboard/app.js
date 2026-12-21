@@ -301,7 +301,7 @@ const ERRORS = {
   E42: ['This request is not supported', 'Reload the page.'],
   E43: [
     'Enter your PIN to change this',
-    'Fans and lights need it on other devices. Apps, updates, Ask Neko, media folders, drives, backup cards, old backups and Family Nest need it on every device.'
+    'Apps, updates, Ask Neko, media, drives, cards, old backups and Family Nest need it. Fans, on other devices.'
   ],
   E44: [
     'Wrong PIN',
