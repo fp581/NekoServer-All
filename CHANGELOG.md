@@ -51,6 +51,12 @@ After upgrading, the next setup run recreates the app containers once (a setting
 - **Move back checks the old copy again once it has renamed it**, so a file put into it a moment before is never copied over.
 - The Drives page's results, refusals and advice are rewritten in plain words, with the dashboard's button names.
 
+### Found by a fifth review of the drive changes
+- **The Drives page never offers to delete NekoServer's own folders.** The apps drive's backups folder (Immich database copies, monthly runs, an update's way back) was listed under Set-aside files with a Delete button. Only what NekoServer recorded can now be deleted; what it merely finds is shown as information, and never the backups, its own folders, your Media folders, a drive a change is working on, or anything on a server with one drive.
+- **A change no longer reads your whole library to prove two copies the same.** An undo after setup refused the new place copies back only what the apps wrote, with the quick check, and keeps the new copy as a listed copy instead of deleting it. Move back sets aside everything its last pass replaces or deletes in the old copy. Contents are compared only when you delete a copy without the tick, while your apps keep running; nothing content-heavy runs at the start.
+- **Every action leaves a result**, also Cancel this change when undoing keeps failing on a drive that went read-only. System errors are said in plain words naming the drive, with the raw text once at the end, and services by their app names.
+- **Cancel this change after a power cut before setup moves nothing aside** while the apps still use the old folders, and says where the newest files are. An old copy renamed when the power went off gets its own name back once its drive is connected again. The waiting tidying writes the old copy's record, so Move back is offered for it. Look again says when it did tidying up; an empty folder NekoServer left is removed.
+
 ### Found in the soak test
 - The Updates page now uses the settle days you chose for its "installs from" dates, and shows when NekoServer upgrades by itself are switched off: setup now gives the dashboard both settings.
 - **The monthly check no longer fails on a slow or busy media drive while it saves the apps' images.** Saving them (8.2 GB in the soak test, at 3.8 MB a second) had the same 30 minutes as every Docker command, while the file archives beside them had 6 hours. Saving the images, and loading them again when an update is undone, now get time for their size, between 30 minutes and 6 hours.
