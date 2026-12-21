@@ -6,11 +6,13 @@ from its words, as the window of that release read them."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
+import importlib.util
 import io
 import json
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -18,10 +20,27 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import acceptance  # noqa: E402
+import backup_origin  # noqa: E402
+import backup_secrets  # noqa: E402
+import drive_table  # noqa: E402
 import guided_setup  # noqa: E402
+import neko_common  # noqa: E402
+import recovery_wizard  # noqa: E402
+import release_folder  # noqa: E402
 import setup_gui  # noqa: E402
 import setup_progress  # noqa: E402
+import uninstaller  # noqa: E402
 import wizard  # noqa: E402
+from modules import capacity  # noqa: E402
+
+
+def program(name):
+    """One of NekoServer's programs whose file name has a dash, loaded as a module."""
+    spec = importlib.util.spec_from_file_location(name.replace('-', '_'), ROOT / name)
+    loaded = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loaded)
+    return loaded
 
 
 @contextlib.contextmanager
@@ -46,6 +65,22 @@ def asked_with(answer):
         seen.append(setup_progress.question(text))
         setup_progress.answered()
         return answer
+
+    return prompt, seen
+
+
+def answering(*answers, secret=False):
+    """A prompt that records each question as the window is told it and gives these
+    answers in turn; once they are used up the question is left, as Ctrl+D leaves it."""
+    seen, left = [], list(answers)
+
+    def prompt(text='', *_):
+        sys.stdout.write(text)
+        seen.append(setup_progress.question(text, secret=secret))
+        setup_progress.answered()
+        if not left:
+            raise EOFError
+        return left.pop(0)
 
     return prompt, seen
 
@@ -287,7 +322,11 @@ class ConvertedQuestionsLookTheSameTests(unittest.TestCase):
         self.window = WindowTests()
         self.window.setUp = lambda: None
 
-    def compare(self, question):
+    def compare(self, question, text=None):
+        """The window draws `question` the same with the form setup says and without it.
+        `text`: the question's words for the window, which setup must have said."""
+        if text is not None:
+            self.assertEqual(question['window']['text'], text)
         shown = setup_gui.question_shown(question)
         earlier = {key: value for key, value in shown.items() if key not in ('window', 'lines')}
         fields = ('prompt', 'options', 'placeholder', 'context', 'said', 'yesnoHidden', 'answerHidden')
@@ -318,6 +357,144 @@ class ConvertedQuestionsLookTheSameTests(unittest.TestCase):
         ):
             prompt, seen = asked_with('')
             wizard.existing_installation(found, prompt, print)
+        self.compare(seen[0])
+
+    def test_the_login_list_of_account_setup(self):
+        account_setup = program('account-setup.py')
+        logins = {app: {'username': 'u', 'password': 'p', 'state': 'verified'} for app in ('jellyfin', 'navidrome')}
+        with recording():
+            prompt, seen = answering('1')
+            account_setup.show_menu(logins, prompt, print, lambda _text: '', hints={})
+        self.assertEqual([option['answer'] for option in seen[0]['window']['choices']], ['1', '2'])
+        self.compare(seen[0], account_setup.SHOW_ASKED)
+        self.compare(seen[1], account_setup.HIDE_ASKED)
+
+    def test_a_check_confirmed_by_hand(self):
+        report = {'manual': [{'id': 'tv_plays', 'name': 'TV', 'detail': 'Play a film on the TV.'}], 'automatic': []}
+        with recording(), contextlib.suppress(EOFError):
+            prompt, seen = answering()
+            acceptance.record_manual(report, prompt)
+        self.compare(seen[0], 'Type PASS tv_plays, FAIL tv_plays')
+
+    def test_allowing_old_backups_to_be_deleted(self):
+        with (
+            recording(),
+            contextlib.suppress(EOFError),
+            mock.patch.object(neko_common, 'read_settings', return_value={}),
+            mock.patch.object(backup_origin, 'kept', return_value=({}, 2, 3e9)),
+        ):
+            prompt, seen = answering()
+            backup_origin.main(['--release'], prompt, print)
+        self.compare(seen[0], backup_origin.RELEASE_ASKED)
+
+    def test_the_uninstallers_questions(self):
+        plan = mock.Mock(describe=lambda _chosen: 'Removed: everything.', phrase=lambda _chosen: 'remove NekoServer')
+        with recording(), contextlib.suppress(EOFError):
+            prompt, seen = answering('', 'yes')
+            uninstaller.confirm(plan, uninstaller.choose(prompt, print), prompt, print)
+        self.compare(seen[0], uninstaller.SWITCH_ASKED)
+        self.compare(seen[1], uninstaller.REMOVE_ASKED)
+        self.compare(seen[2], 'Type exactly remove NekoServer to go on')
+
+    def test_the_newer_release_offer(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'nekoserver'
+        root.mkdir()
+        (root.parent / '.git').mkdir()  # a clone, which can be brought up to date
+        listed = [{'tag_name': 'v99.0.0', 'prerelease': False, 'draft': False}]
+        with (
+            recording(),
+            mock.patch.object(release_folder, 'releases', return_value=listed),
+            mock.patch.object(release_folder, 'put_back', return_value=None),
+        ):
+            prompt, seen = answering('no')
+            release_folder.check(root, prompt, None, None)
+        self.assertEqual(seen[0]['window']['kind'], 'yesno')
+        self.compare(seen[0], 'Get v99.0.0 now and update with it (git checkout v99.0.0 in this folder)?')
+
+    def test_the_music_listeners_login(self):
+        music_setup = program('music-setup.py')
+        typed, seen_typed = answering('listener')
+        hidden, seen_hidden = answering(secret=True)
+        with (
+            recording(),
+            contextlib.suppress(EOFError),
+            mock.patch.object(music_setup.os, 'geteuid', return_value=0),
+            mock.patch.object(music_setup, 'checked_settings', lambda value: value),
+            mock.patch.object(music_setup, 'read_settings', return_value={'data_mount': '/nowhere'}),
+            mock.patch.object(music_setup, 'verify_storage'),
+            mock.patch.object(music_setup, 'media_services', return_value=['navidrome']),
+            mock.patch.object(music_setup.sys.stdin, 'isatty', return_value=True),
+            mock.patch('builtins.input', typed),
+            mock.patch.object(music_setup.getpass, 'getpass', hidden),
+        ):
+            music_setup.main(['--config', 'my-config.json', '--configure'])
+        self.compare(seen_typed[0], music_setup.LISTENER_ASKED)
+        self.assertEqual(seen_hidden[0]['window']['kind'], 'secret')
+        self.compare(seen_hidden[0], music_setup.PASSWORD_ASKED)
+
+    def test_the_source_wizards_questions(self):
+        source_wizard = program('source-wizard.py')
+        with recording():
+            prompt, seen = answering('yes', 'movies', 'remote', 'NAS films')
+            source_wizard.collect(input_fn=prompt)
+        texts = ['Add a media source?', 'Category (movies/tv/music)', 'Type (local/remote/indexer)', 'Display name']
+        texts.append('Reference URL (no passwords)')
+        for question, text in zip(seen, texts, strict=True):
+            with self.subTest(text):
+                self.compare(question, text)
+
+    def test_the_recovery_menus_questions(self):
+        options = [('a', 'Every version'), ('b', recovery_wizard.recommended('Only the newest'))]
+        with recording(), contextlib.suppress(EOFError):
+            prompt, seen = answering('')
+            recovery_wizard.choose('Which versions?', options, prompt, print)
+            recovery_wizard.typed_folder(prompt, print)
+        self.assertEqual(seen[0]['window']['default'], '2')
+        self.compare(seen[0], recovery_wizard.CHOOSE_ASKED)
+        self.compare(seen[1], recovery_wizard.NEW_FOLDER_ASKED)
+
+    def test_the_backup_cards_word(self):
+        with (
+            recording(),
+            contextlib.suppress(EOFError),
+            mock.patch.object(recovery_wizard, 'plugged_cards', return_value=['/media/card']),
+            mock.patch.object(recovery_wizard, 'card_tool', return_value=(0, 'A card with 3 files.')),
+        ):
+            prompt, seen = answering()
+            recovery_wizard.restore_from_cards({}, prompt, print)
+        self.assertEqual(seen[0]['window']['default'], recovery_wizard.EVERY_CARD_FILE)
+        self.compare(seen[0], recovery_wizard.CARD_WORD_ASKED)
+
+    def test_the_backup_password_of_a_restore(self):
+        hidden, seen = answering(secret=True)
+        with recording(), contextlib.suppress(EOFError), mock.patch.object(backup_secrets.getpass, 'getpass', hidden):
+            backup_secrets.restore_password()
+        self.compare(seen[0], backup_secrets.RESTORE_ASKED)
+
+    def test_the_drive_space_warnings_and_the_drive_list_carry_their_kinds(self):
+        with recording(), contextlib.suppress(EOFError):
+            prompt, seen = answering()
+            capacity.asked_to_go_on(['The apps drive is nearly full.', 'So is the media drive.'], prompt, print)
+        kinds = [line['kind'] for line in seen[0]['lines']]
+        self.assertEqual(kinds[0], setup_progress.HEADING)
+        self.compare(seen[0])
+        row = {'number': 1, 'name': 'sdb1', 'uuid': 'u', 'system': False}
+        with (
+            recording(),
+            mock.patch.object(drive_table, 'words', return_value='A drive'),
+            mock.patch.object(drive_table, 'state', return_value='ready to use'),
+            mock.patch.object(drive_table, 'how_to', return_value='Can be the apps drive.'),
+            mock.patch.object(drive_table, 'linux_words', return_value='sdb1 on sdb'),
+        ):
+            drive_table.forget_shown()
+            drive_table.show_once([row, {**row, 'number': 2, 'uuid': 'v'}], {}, print)
+            drive_table.say_look_again(print)
+            prompt, seen = answering('1')
+            prompt('Which drive? ')
+        kinds = {line['text'].strip(): line['kind'] for line in seen[0]['lines']}
+        self.assertEqual(kinds['1) A drive - ready to use'], setup_progress.CHOICE)
+        self.assertEqual(kinds['Details: sdb1 on sdb'], setup_progress.DETAILS)
+        self.assertEqual(kinds[drive_table.LOOK_AGAIN_SAID], setup_progress.TERMINAL)
         self.compare(seen[0])
 
 

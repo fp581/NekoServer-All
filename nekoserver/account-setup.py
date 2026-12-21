@@ -10,6 +10,7 @@ import sys
 
 import account_store
 import account_setup
+import setup_progress
 from guided_setup import terminal_qr
 from modules.accounts import finish_pending, where_saved
 from types import SimpleNamespace
@@ -86,6 +87,11 @@ def saved_logins(settings):
     return account_store.load(config)['apps']
 
 
+# The login screen's questions, in the setup window's words (where Enter is its Send).
+HIDE_ASKED = 'Press Send to hide it (the screen is cleared).'
+SHOW_ASKED = 'Type a number to show that login'
+
+
 def show_entry(app, entry, prompt, output, qr, hints=SHOW_HINT):
     """One login on the screen until Enter, then the screen is cleared."""
     output(SHOW_WARNING + '\n')
@@ -106,7 +112,8 @@ def show_entry(app, entry, prompt, output, qr, hints=SHOW_HINT):
         )
     output('  Capital letters matter: type it exactly as shown.')
     try:
-        prompt('\nPress Enter to hide it (the screen is cleared). ')
+        with setup_progress.asked_as('text', HIDE_ASKED):
+            prompt('\nPress Enter to hide it (the screen is cleared). ')
     except (EOFError, KeyboardInterrupt):
         pass
     finally:
@@ -118,10 +125,12 @@ def show_menu(logins, prompt, output, qr, hints=SHOW_HINT):
     names = [app for app in account_store.APPS if app in logins]
     while True:
         output('Saved logins:')
-        for number, app in enumerate(names, 1):
-            output(f'  {number}. {account_store.APPS[app][0]}')
+        menu = [(str(number), account_store.APPS[app][0]) for number, app in enumerate(names, 1)]
+        for number, name in menu:
+            setup_progress.say_as(setup_progress.CHOICE, output, f'  {number}. {name}')
         try:
-            answer = prompt('Type a number to show that login (press Enter to stop): ').strip()
+            with setup_progress.asked_as('choice', SHOW_ASKED, menu):
+                answer = prompt('Type a number to show that login (press Enter to stop): ').strip()
         except (EOFError, KeyboardInterrupt):
             return
         if not answer:

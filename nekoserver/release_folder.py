@@ -217,9 +217,13 @@ def check(root=ROOT, ask=input, opener=urllib.request.urlopen, run=subprocess.ru
     try:
         # Asked while install.sh holds setup's lock.
         with setup_progress.waiting_at_most_an_hour(print):
-            answer = (
-                ask(f'Get {tag} now and update with it (git checkout {tag} in this folder)? {choices} ').strip().lower()
-            )
+            question = f'Get {tag} now and update with it (git checkout {tag} in this folder)?'
+            with setup_progress.asked_as('yesno', question):
+                answer = (
+                    ask(f'Get {tag} now and update with it (git checkout {tag} in this folder)? {choices} ')
+                    .strip()
+                    .lower()
+                )
     except EOFError:
         if setup_progress.unanswered:
             print('Nothing was changed. Run  sudo bash install.sh  when you are ready.')

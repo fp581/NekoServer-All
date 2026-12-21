@@ -617,16 +617,19 @@ def correct_unverified(config, app, entry, value, asking):
         # Making the account did not finish. Files in the app's folder do not show that it
         # has an account (every app writes its own as soon as it starts), so c is only
         # for an account the person knows the app has.
-        output(
+        # How to answer in the terminal: the window has its own buttons for it.
+        setup_progress.say_as(
+            setup_progress.TERMINAL,
+            output,
             '  Press Enter to let setup try to make its account again. Choose c only if it already had an '
             'account (its settings were kept from before), or you finished its setup yourself with a different '
-            'login, and enter that login (the account in the app is not changed or reset).'
+            'login, and enter that login (the account in the app is not changed or reset).',
         )
     while True:
         answer = questions.ask('login_retry', prompt, app=APPS[app][0]).strip().lower()
         if answer in ('', 'c'):
             break
-        output('Press Enter alone, or type c.')
+        setup_progress.say_as(setup_progress.TERMINAL, output, 'Press Enter alone, or type c.')
     if answer == 'c':
         refused = (entry.get('username'), entry.get('password'))
         username, password = existing_login(config, app, value, prompt, password_prompt, output, refused=refused)

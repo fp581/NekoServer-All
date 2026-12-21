@@ -28,6 +28,7 @@ from pathlib import Path
 import custom_indexers
 import host
 import selinux_policy
+import setup_progress
 from neko_common import OWN_FILE_MARK, SETUP_LOCK, SHARED, answered_within
 
 ROOT = Path(__file__).resolve().parent
@@ -1505,6 +1506,12 @@ def unmount_note(folder, what=''):
     return 'Unmount ' + folder + what + ' and remove the empty folder'
 
 
+# The checklist's and the plan's questions, in the setup window's words (the terminal says
+# after them how to answer there).
+SWITCH_ASKED = 'Numbers to switch, "all" for everything'
+REMOVE_ASKED = 'Remove everything listed above?'
+
+
 def choose(ask=input, out=print):
     """The checklist: numbers toggle, "all" takes everything, Enter goes on."""
     chosen = {key for key, on, _, _ in CHOICES if on}
@@ -1513,7 +1520,8 @@ def choose(ask=input, out=print):
         out('What should go? NekoServer itself always does. Type numbers to switch the others on or off.')
         for number, (key, _, title, _) in enumerate(CHOICES, 1):
             out(' [' + ('x' if key in chosen else ' ') + '] ' + str(number) + '. ' + title)
-        answer = ask('Numbers to switch, "all" for everything, or Enter to go on: ').strip().lower()
+        with setup_progress.asked_as('text', SWITCH_ASKED):
+            answer = ask('Numbers to switch, "all" for everything, or Enter to go on: ').strip().lower()
         if answer == '':
             return chosen
         if answer == 'all':
@@ -1541,12 +1549,16 @@ def confirm(plan, chosen, ask=input, out=print):
     out('')
     out(plan.describe(chosen))
     out('')
-    if ask('Remove everything listed above? Type yes to go on, anything else to stop: ').strip().lower() != 'yes':
+    with setup_progress.asked_as('text', REMOVE_ASKED):
+        typed = ask('Remove everything listed above? Type yes to go on, anything else to stop: ')
+    if typed.strip().lower() != 'yes':
         return False
     phrase = plan.phrase(chosen)
     out('')
     out('Last check: nothing listed can be brought back afterwards.')
-    return ask('Type exactly  ' + phrase + '  to go on: ').strip() == phrase
+    # The window says the phrase with single spaces, as the terminal's words read there.
+    with setup_progress.asked_as('text', f'Type exactly {phrase} to go on'):
+        return ask('Type exactly  ' + phrase + '  to go on: ').strip() == phrase
 
 
 def system_file(root, path):

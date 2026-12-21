@@ -20,6 +20,7 @@ from neko_common import (
     remember_answer,
 )
 from source_import import source_list
+import setup_progress
 from neko_common import mounted_here
 
 KINDS = ('movies', 'tv', 'music')
@@ -83,7 +84,9 @@ def agreed(question, reader):
     """yes or y: True; no, n or Enter: False. Anything else is asked again (a typed
     "yes" must never count as no)."""
     while True:
-        answer = reader(question + ' [yes/no, Enter = no]: ').strip().lower()
+        # A typed yes, no or Enter, in the window as well (a text answer there, as before).
+        with setup_progress.asked_as('text', question):
+            answer = reader(question + ' [yes/no, Enter = no]: ').strip().lower()
         if answer in ('yes', 'y'):
             return True
         if answer in ('', 'no', 'n'):
@@ -146,7 +149,8 @@ def one_source(reader):
     """One source typed in, checked; None for an unusable name (asked again)."""
 
     def ask(prompt):
-        return reader(prompt + ': ').strip()
+        with setup_progress.asked_as('text', prompt):
+            return reader(prompt + ': ').strip()
 
     category = ask('Category (movies/tv/music)').lower()
     kind = ask('Type (local/remote/indexer)').lower()

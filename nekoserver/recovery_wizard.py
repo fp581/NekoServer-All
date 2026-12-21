@@ -36,6 +36,7 @@ import zlib
 
 import backup_origin
 import nfs_exports
+import setup_progress
 from neko_restore import read_at_most
 from neko_common import typed_folder as typed_folder_named
 
@@ -220,18 +221,32 @@ def asked(key, prompt=input, output=print, **values):
     return approved(answer)
 
 
+class Recommended(str):
+    """The label of the choice Enter alone takes (recommended)."""
+
+
+def recommended(label):
+    """A choice's label, said as the recommended one, which Enter alone takes."""
+    return Recommended(label + RECOMMENDED)
+
+
+RECOMMENDED = ' (recommended)'
+CHOOSE_ASKED = 'Choose a number'  # a numbered choice, in the setup window's words
+
+
 def choose(title, options, prompt=input, output=print, leave='Back'):
     """Numbered choice; returns the chosen value or None for 0 (`leave`: "Back", or
-    "Quit" in the top menu)."""
+    "Quit" in the top menu). Enter alone takes the recommended one (recommended()), as
+    everywhere in setup."""
     output('\n' + title)
-    for number, (_, label) in enumerate(options, 1):
-        output(f'  {number}. {label}')
-    output(f'  0. {leave}')
-    # Enter alone takes the "(recommended)" one, as everywhere in setup.
-    best = next((n for n, (_, label) in enumerate(options, 1) if '(recommended)' in label), None)
+    menu = [(str(number), label) for number, (_, label) in enumerate(options, 1)] + [('0', leave)]
+    for number, label in menu:
+        setup_progress.say_as(setup_progress.CHOICE, output, f'  {number}. {label}')
+    best = next((n for n, (_, label) in enumerate(options, 1) if isinstance(label, Recommended)), None)
     asked = f'Choose a number (Enter for {best}): ' if best else 'Choose a number: '
     while True:
-        answer = prompt(asked).strip()
+        with setup_progress.asked_as('choice', CHOOSE_ASKED, menu, default=str(best) if best else None):
+            answer = prompt(asked).strip()
         if answer == '' and best:
             return options[best - 1][0]
         if answer == '0':
@@ -357,15 +372,19 @@ def folder_problem(path, avoid=(), refuse=(), made_later=None):
     return None
 
 
+NEW_FOLDER_ASKED = 'Type the full name of a NEW folder, for example /home/you/restored-photos'
+
+
 def typed_folder(prompt, output):
     """A typed absolute path without '..', or None when the user goes back."""
     while True:
-        typed = typed_folder_named(
-            prompt(
-                'Type the full name of a NEW folder, for example /home/you/restored-photos '
-                '(Enter alone goes back, with nothing restored): '
+        with setup_progress.asked_as('text', NEW_FOLDER_ASKED):
+            typed = typed_folder_named(
+                prompt(
+                    'Type the full name of a NEW folder, for example /home/you/restored-photos '
+                    '(Enter alone goes back, with nothing restored): '
+                )
             )
-        )
         if not typed:
             return None
         candidate = Path(typed)
@@ -1140,10 +1159,10 @@ def scope_options(listed, newest_run, damaged, earlier, output):
             f'drive. The last backup that lists files is the one of {earlier[1]}.'
         )
         return [
-            ('earlier', f'As of the backup of {earlier[1]}: the last one that lists files (recommended)'),
+            ('earlier', recommended(f'As of the backup of {earlier[1]}: the last one that lists files')),
             ('last', f'As of the last backup ({listed[0][1]}): nothing, as it lists no files'),
         ], None
-    return [('last', f'As of the last backup ({listed[0][1]}): only the files you had then (recommended)')], None
+    return [('last', recommended(f'As of the last backup ({listed[0][1]}): only the files you had then'))], None
 
 
 def scope_picked(pick, listed, older, earlier, asking):
@@ -1236,7 +1255,7 @@ def accepted_check(missing, checked, files_listed, output):
 
 
 VERSION_CHOICES = [
-    ('latest', 'Only the newest version of each file (recommended)'),
+    ('latest', recommended('Only the newest version of each file')),
     ('all', 'Every version of each file, the older ones too (takes longer and needs more room)'),
 ]
 
@@ -3841,6 +3860,11 @@ def card_tool(card, *args, capture=True):
     return done.returncode, ((done.stdout or '') + (done.stderr or '')).strip()
 
 
+# The card restore's question, in the setup window's words, and what Enter alone takes.
+CARD_WORD_ASKED = 'Only files whose folder or name holds this word'
+EVERY_CARD_FILE = 'every file on the card'
+
+
 def restore_from_cards(config, prompt, output, mounts='/proc/self/mounts'):
     """The files of one backup card, into a new folder, with the tool the card carries
     (CARD-RECOVERY.md is the way without NekoServer). Nothing on the card or on the
@@ -3857,7 +3881,8 @@ def restore_from_cards(config, prompt, output, mounts='/proc/self/mounts'):
         output('That card cannot be read: ' + (info.splitlines()[-1] if info else 'the tool said nothing'))
         return
     say(output, '', info)
-    word = prompt('Only files whose folder or name holds this word (press Enter for every file on the card): ')
+    with setup_progress.asked_as('text', CARD_WORD_ASKED, default=EVERY_CARD_FILE):
+        word = prompt('Only files whose folder or name holds this word (press Enter for every file on the card): ')
     word = (word or '').strip()
     target = restore_target(config, f'card-{stamp()}', prompt, output)
     if target is None:

@@ -761,19 +761,31 @@ def show_once(table, config, out_fn=print):
     now = [(row['name'], row['uuid']) for row in table]
     if now != _last_shown:
         _last_shown = now
-        for line in shown(table, config):
-            out_fn(line)
+        for kind, line in shown_as(table, config):
+            setup_progress.say_as(kind, out_fn, line)
 
 
 def shown(table, config):
     """The full list as the terminal prints it before the first drive question."""
-    lines = ['Everything connected to this PC:']
+    return [line for _, line in shown_as(table, config)]
+
+
+def shown_as(table, config):
+    """shown, each line with its kind for the setup window (setup_progress.lines_as):
+    a drive's line is a choice, its details Linux's names, the rest words for the person."""
+    said = setup_progress.SAID
+    lines = [(said, 'Everything connected to this PC:')]
     for row in table:
-        lines.append(f"  {row['number']}) {words(row)} - {state(row, config)}")
+        lines.append((setup_progress.CHOICE, f"  {row['number']}) {words(row)} - {state(row, config)}"))
         if how_to(row, config):
-            lines.append('       ' + how_to(row, config))
-        lines.append('       ' + details(row))
-    return [*lines, NAMES_CHANGE, NEVER_FORMATS]
+            lines.append((said, '       ' + how_to(row, config)))
+        lines.append((setup_progress.DETAILS, '       ' + details(row)))
+    return [*lines, (said, NAMES_CHANGE), (said, NEVER_FORMATS)]
+
+
+def say_look_again(out_fn):
+    """LOOK_AGAIN_SAID: how to look again in the terminal (the window has its own button)."""
+    setup_progress.say_as(setup_progress.TERMINAL, out_fn, LOOK_AGAIN_SAID)
 
 
 def needs(key):
@@ -1056,8 +1068,9 @@ def show_choices(table, key, config, out_fn):
     mark = f"  {best['number']}) " if best is not None else None
     before = best is not None and chosen_before_back(table, config).get(key) is best
     beside_best = '  (chosen before)' if before else '  (recommended)'
-    for line in listed(table, key, config):
-        out_fn(line + beside_best if mark and line.startswith(mark) else line)
+    for index, line in enumerate(listed(table, key, config)):
+        kind = setup_progress.CHOICE if index else setup_progress.SAID  # what is asked, then a line for each drive
+        setup_progress.say_as(kind, out_fn, line + beside_best if mark and line.startswith(mark) else line)
     return best, before
 
 

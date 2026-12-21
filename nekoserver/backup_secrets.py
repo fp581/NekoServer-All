@@ -240,9 +240,11 @@ def new_password(ask=getpass.getpass, out=print, key_dir=KEY_DIR, stamp=None, us
     out(NEW_LIST_BY_SETUP if usb_copy() else NEW_LIST_MONTHLY)
 
 
-RESTORE_PROMPT = (
-    'Backup password that protected this backup (for backups made before 0.28.5: your sudo password at the time): '
+# The password a restore asks for, in the setup window's words, and as the terminal asks it.
+RESTORE_ASKED = (
+    'Backup password that protected this backup (for backups made before 0.28.5: your sudo password at the time)'
 )
+RESTORE_PROMPT = RESTORE_ASKED + ': '
 
 
 def absolute(value, what):
@@ -330,11 +332,19 @@ def opening_key(key, cert, password, damaged, key_dir=KEY_DIR, out=print):
     raise RuntimeError(WRONG_PASSWORD)
 
 
+def restore_password():
+    """The backup password typed for a restore, hidden (in the setup window too)."""
+    import setup_progress
+
+    with setup_progress.asked_as('secret', RESTORE_ASKED):
+        return getpass.getpass(RESTORE_PROMPT)
+
+
 def asked_restore(snapshot, destination, out=print):
     """restore, with the backup password asked through getpass, so the setup window asks
     it too while it watches the prompts (the recovery menu calls this in its own process)."""
     try:
-        return restore(snapshot, destination, getpass.getpass(RESTORE_PROMPT), out=out)
+        return restore(snapshot, destination, restore_password(), out=out)
     except OSError as exc:
         # A folder on a read-only or full drive: said as one plain line, with what to do,
         # not as a traceback.
@@ -521,7 +531,7 @@ def asked_open_app_settings(copy, into, out=print):
     """open_app_settings, with the backup password asked as asked_restore asks it (the
     recovery menu's "App settings, from a nightly backup", for the USB drive's copy)."""
     try:
-        return open_app_settings(copy, into, getpass.getpass(RESTORE_PROMPT), out=out)
+        return open_app_settings(copy, into, restore_password(), out=out)
     except OSError as exc:
         raise RuntimeError(NOT_WRITTEN.format(reason=snapshot_restore.failure_reason(exc))) from None
 
