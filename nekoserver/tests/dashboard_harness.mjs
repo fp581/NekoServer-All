@@ -107,7 +107,10 @@ const CALLS = new Set([
   // The Sensors page and Home: temperatures by their group.
   'processorTemperature',
   'temperatureGroups',
-  'sensorRowLabel'
+  'sensorRowLabel',
+  // A program opened on the desktop: the close at work for its row, and its menu's title.
+  'desktopAction',
+  'desktopMenu'
 ]);
 /* Calls answered from another function's result, with more of it; the ask* and media*
    ones run a piece of the page on a page that keeps what is put on it (ASK_PAGE below). */
@@ -397,6 +400,11 @@ const SPECIAL = {
     Object.assign(app.state, { live: { ...live, generated_at: Date.now() / 1000 }, liveError: null });
     return app.processorTemperature({ metrics: { temperature: 40 } });
   },
+  desktopAction: ({ actions, row }) => {
+    app.state.control = { apps: { actions } };
+    return app.desktopAction(row)?.key ?? null;
+  },
+  desktopMenu: ([r, name]) => app.desktopMenu(r, name).title,
   // The Sensors page's temperature cards: each one's group, name and row labels.
   temperatureGroups: temps =>
     app

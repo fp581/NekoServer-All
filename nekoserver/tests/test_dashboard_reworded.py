@@ -259,5 +259,46 @@ class RestoreFolderTests(unittest.TestCase):
         self.assertEqual(self.offered(self.BASE + ' 2/Photos'), [self.BASE])
 
 
+@unittest.skipUnless(NODE, 'node is not installed')
+class DesktopProgramTests(unittest.TestCase):
+    """A program opened on the desktop is matched with its close at work by the app's own
+    path (B6), and its menu says whether it belongs to another app by the live service's
+    flag (B5); a live service without those fields is read by the app's name, as before."""
+
+    FIREFOX_A = '/user.slice/user-1000.slice/user@1000.service/app.slice/app-firefox-1.scope'
+    FIREFOX_B = '/user.slice/user-1000.slice/user@1000.service/app.slice/app-firefox-2.scope'
+    CLOSING = {'key': 'desktop:a', 'kind': 'desktop', 'state': 'running', 'pid': 10, 'label': 'Firefox'}
+
+    def test_a_close_at_work_is_found_by_the_app_s_path(self):
+        closing = {**self.CLOSING, 'target': self.FIREFOX_A}
+        same, other, old = page(
+            (
+                'desktopAction',
+                {'actions': [closing], 'row': {'pid': 11, 'desktop': 'Firefox', 'desktop_path': self.FIREFOX_A}},
+            ),
+            (
+                'desktopAction',
+                {'actions': [closing], 'row': {'pid': 12, 'desktop': 'Firefox', 'desktop_path': self.FIREFOX_B}},
+            ),
+            # A live service of 2.0.0-rc.14 or earlier sends the app's name only.
+            ('desktopAction', {'actions': [closing], 'row': {'pid': 12, 'desktop': 'Firefox'}}),
+        )
+        self.assertEqual(same, 'desktop:a')
+        self.assertIsNone(other, 'another window of an app with the same name')
+        self.assertEqual(old, 'desktop:a')
+
+    def test_the_menu_says_whether_a_program_belongs_to_another_app(self):
+        own, started, old_own, old_started = page(
+            ('desktopMenu', [{'desktop': 'Files', 'desktop_own': True}, 'dolphin']),
+            ('desktopMenu', [{'desktop': 'Konsole', 'desktop_own': False}, 'konsole']),
+            ('desktopMenu', [{'desktop': 'Firefox'}, 'firefox']),
+            ('desktopMenu', [{'desktop': 'Konsole'}, 'htop']),
+        )
+        self.assertEqual(own, 'Files')
+        self.assertEqual(started, 'konsole · belongs to Konsole')
+        self.assertEqual(old_own, 'Firefox')
+        self.assertEqual(old_started, 'htop · belongs to Konsole')
+
+
 if __name__ == '__main__':
     unittest.main()

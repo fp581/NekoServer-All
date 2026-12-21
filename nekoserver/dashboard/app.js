@@ -7692,11 +7692,14 @@ function actionFor(key) {
   return appActions().find(a => a.key === key) || null;
 }
 function desktopAction(row) {
-  return (
-    appActions().find(
-      a => a.kind === 'desktop' && (a.pid === row.pid || (a.state === 'running' && a.label === row.desktop))
-    ) || null
-  );
+  return appActions().find(a => a.kind === 'desktop' && (a.pid === row.pid || closingItsApp(a, row))) || null;
+}
+/* Whether a close at work is for the desktop app a process row belongs to: the same app
+ * path (the control service's target). A live service of 2.0.0-rc.14 or earlier sends
+ * no desktop_path, only the app's name, so then the names are compared. */
+function closingItsApp(action, row) {
+  if (action.state !== 'running') return false;
+  return typeof row.desktop_path === 'string' ? action.target === row.desktop_path : action.label === row.desktop;
 }
 function actionNote(action) {
   const note = el('p', 'action-note ' + (action.state === 'done' ? 'pass' : 'warning'), text(action.message));
@@ -7746,9 +7749,7 @@ function appMenu(app) {
  * app's group: closing goes to the whole group, so the menu says so. */
 function desktopMenu(r, name) {
   const label = text(r.desktop, name);
-  const inside =
-    !label.toLowerCase().includes(name.toLowerCase().split(' ')[0]) &&
-    !name.toLowerCase().includes(label.toLowerCase());
+  const inside = startedFromApp(r, name, label);
   const what = inside ? label + ' and everything started from it' : 'it';
   return {
     title: inside ? name + ' · belongs to ' + label : label,
@@ -7767,6 +7768,15 @@ function desktopMenu(r, name) {
       }
     ]
   };
+}
+/* Whether a desktop program is another program started from the app it belongs to: the
+ * live service's desktop_own, or for one of 2.0.0-rc.14 or earlier, which does not send
+ * it, a guess from the program's and the app's names. */
+function startedFromApp(r, name, label) {
+  if (typeof r.desktop_own === 'boolean') return !r.desktop_own;
+  return (
+    !label.toLowerCase().includes(name.toLowerCase().split(' ')[0]) && !name.toLowerCase().includes(label.toLowerCase())
+  );
 }
 function processMenu(r) {
   const name = text(r.name, 'This program');
