@@ -80,7 +80,9 @@ class OldBackupsTests(unittest.TestCase):
         opened = backups(steps=GO[:1])
         self.assertEqual(opened['title'], 'Delete the old backups?')
         self.assertIn(['Delete old backups', True], opened['windowButtons'])
-        done = backups(steps=GO, reply={'ok': True, 'message': 'The backups from before the drive change can now be deleted.'})
+        done = backups(
+            steps=GO, reply={'ok': True, 'message': 'The backups from before the drive change can now be deleted.'}
+        )
         self.assertEqual(
             done['sent'], [['old-backups-go', {'pin': '123456', 'origins': {'apps': [A], 'nextcloud': [A, B]}}]]
         )

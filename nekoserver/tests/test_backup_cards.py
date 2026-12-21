@@ -231,7 +231,9 @@ class PageTests(unittest.TestCase):
         self.assertEqual(said[0], {'line': 'Checking card 2: 1 of 4 files…', 'running': True, 'failed': False})
         self.assertEqual(said[1]['line'], 'Checking card 2…')
         self.assertEqual(said[2]['line'], 'Reading the cards so your server can use them again: 10 of 52 files…')
-        self.assertEqual(said[3], {'line': 'Card 2 is checked. All 4 copies are fine.', 'running': False, 'failed': False})
+        self.assertEqual(
+            said[3], {'line': 'Card 2 is checked. All 4 copies are fine.', 'running': False, 'failed': False}
+        )
         self.assertEqual(said[4], {'line': 'It stopped before the end.', 'running': False, 'failed': True})
         self.assertEqual(said[5:], [None, None])
 

@@ -487,7 +487,9 @@ class RestoreChoiceTests(unittest.TestCase):
         self.assertEqual([b['snapshot'] for b in answer['sent']], ['a2'])
 
     def test_a_restore_point_gone_at_the_nest_is_said_in_the_nest_s_words(self):
-        gone = 'That backup is no longer at the nest: the nest’s clean-up deleted it. Look again and choose another backup'
+        gone = (
+            'That backup is no longer at the nest: the nest’s clean-up deleted it. Look again and choose another backup'
+        )
         nest = restore_nest('a1')
         answer = self.flow([nest], [['restore']], answer={'ok': False, 'error': 'E21', 'message': gone})
         self.assertIn(gone, answer['said'])

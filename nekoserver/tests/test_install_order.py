@@ -1854,7 +1854,10 @@ class UsbCopyWithoutImmichTests(unittest.TestCase):
     def test_the_runtime_accepts_a_copy_without_photos(self):
         source = (ROOT / 'runtime/src/backup.rs').read_text()
         # --source (the photos) is optional: an empty one is "no photos" (UsbRun::from_args).
-        self.assertIn('let source = inside_media(\n            "source",\n            "The photo archive folder is not on the media drive",\n        )?;', source)
+        self.assertIn(
+            'let source = inside_media(\n            "source",\n            "The photo archive folder is not on the media drive",\n        )?;',
+            source,
+        )
         self.assertIn('"" => Ok(None),', source)
 
 

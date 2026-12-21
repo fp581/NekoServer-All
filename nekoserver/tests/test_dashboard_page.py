@@ -784,7 +784,13 @@ class UserPanelFindingsTests(unittest.TestCase):
         tries, locked, old = page(
             (
                 'pinRefusal',
-                {'answer': {'error': 'E44', 'message': 'Wrong PIN. You have 3 tries left on this device', 'tries_left': 3}},
+                {
+                    'answer': {
+                        'error': 'E44',
+                        'message': 'Wrong PIN. You have 3 tries left on this device',
+                        'tries_left': 3,
+                    }
+                },
             ),
             (
                 'pinRefusal',
@@ -1265,7 +1271,9 @@ class CatCompanionTests(unittest.TestCase):
             ),
         )
         self.assertIsNone(terminal['action'])
-        self.assertIn('To finish it, run setup again in a terminal on the server: sudo bash install.sh', terminal['lines'])
+        self.assertIn(
+            'To finish it, run setup again in a terminal on the server: sudo bash install.sh', terminal['lines']
+        )
         self.assertIn('To finish it, use the Downloads through a VPN card on Your apps.', vpn['lines'])
         self.assertEqual(vpn['action'], {'kind': 'open', 'label': 'Open Your apps', 'href': '#apps', 'disabled': False})
 
