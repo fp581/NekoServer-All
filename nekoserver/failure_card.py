@@ -16,6 +16,7 @@ MOST_NAMED = 3  # steps named in a line before "and 4 more"
 SHORT = 220  # the reason in the "What failed" line; the whole of it is in the details
 RUN_AGAIN = 'sudo bash install.sh'
 CAN_DO = 'What you can do'  # two of the card's headings
+CAN_DO_LINE = 2  # where card() puts it: the known fix's steps go under that line
 SAFE_TO_RETRY = 'Is it safe to try again'
 # Fixes whose steps must be done before a retry can work: until then it fails the same way.
 FIRST = frozenset(('no_internet', 'package_lock', 'docker_down', 'disk_full', 'drive_missing'))
@@ -178,9 +179,9 @@ def lines(found, indent='    ', first=None):
     steps under "What you can do", then the details. `first`: what the first line starts
     with instead of the indent (its number in a list of steps, "  1) ")."""
     shown = []
-    for label, text in found['lines']:
+    for number, (label, text) in enumerate(found['lines']):
         shown.append(f'{indent if shown or first is None else first}{label}: {text}')
-        if label == CAN_DO and found.get('fix'):
+        if number == CAN_DO_LINE and found.get('fix'):
             shown += [f'{indent}  {number}. {step}' for number, step in enumerate(found['fix']['steps'], 1)]
     shown.append(f'{indent}Details: {found["reason"]}')
     if found.get('log'):

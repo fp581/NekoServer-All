@@ -303,6 +303,13 @@ class FailureCardTests(unittest.TestCase):
         self.assertTrue(any(line.startswith('    Is it safe to try again: Yes.') for line in shown))
         self.assertEqual(shown[-2:], ['    Details: Docker is not running', '    The full log: /x/install.log'])
 
+    def test_the_fix_goes_under_its_line_whatever_the_headings_say(self):
+        card = self.card('Docker is not running')
+        card['lines'] = [(f'Heading {n}', text) for n, (_, text) in enumerate(card['lines'])]
+        shown = failure_card.lines(card)
+        self.assertTrue(shown[2].startswith('    Heading 2: '))
+        self.assertTrue(shown[3].startswith('      1. '))
+
     def test_no_em_dashes_for_people(self):
         for reason in ('x', 'Docker is not running', 'No space left on device'):
             for _, text in self.card(reason)['lines']:
