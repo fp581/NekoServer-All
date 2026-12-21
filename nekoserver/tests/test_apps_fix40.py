@@ -27,8 +27,8 @@ class DecodeOnlyChipTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             report = Path(d) / 'r.json'
             done = {
-                'jellyfin': 'on (vaapi), decoding only: the chip has no working video encoder',
-                'immich': hv.NO_ENCODER,
+                'jellyfin': hv.State(hv.Code.DECODING_ONLY, 'vaapi'),
+                'immich': hv.State(hv.Code.NO_ENCODER),
             }
             self.assertIsNone(hv.outcome(mock.Mock(), report, [('amd', '/dev/dri/renderD128', 'vaapi', 'vaapi')], done))
             self.assertEqual(json.loads(report.read_text())['status'], 'hardware')

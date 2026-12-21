@@ -8,6 +8,8 @@ in either app is left alone. Without a usable chip both apps keep converting vid
 software, which works, just more slowly.
 """
 
+from dataclasses import dataclass
+from enum import Enum
 import json
 import os
 from pathlib import Path
@@ -37,9 +39,41 @@ JELLYFIN_ENCODING = '/System/Configuration/encoding'
 IMMICH_SETTINGS = '/api/system-config'
 
 
-def kept_setting(current):
-    """What is said of an app whose own video setting was left as the person chose it."""
-    return 'kept your setting (' + current + ')'
+class Code(Enum):
+    """What hardware video is in one app, saved in reports/hardware-video.json (`states`)
+    beside its words. The values are a file format: never reworded."""
+
+    ON = 'on'  # NekoServer switched it on, `method` names how
+    DECODING_ONLY = 'decoding_only'  # the same, for a chip without a working encoder
+    KEPT = 'kept'  # your own setting in the app, `method` names it
+    SWITCHED_OFF = 'switched_off'  # you switched it off in the app
+    CHIP_AWAY = 'chip_away'  # NekoServer switched its own setting off, the chip being gone
+    SOFTWARE = 'software'  # the chip did not pass the app's check
+    NO_ENCODER = 'no_encoder'
+    LOW_POWER_ONLY = 'low_power_only'
+    NEEDS_LOGIN = 'needs_login'
+    NOT_CHANGED = 'not_changed'  # `detail` says why
+    ASK_DEVICE = 'ask_device'  # `detail` names the device to choose
+    UNKNOWN = 'unknown'  # an old report's words that are none of the above
+
+
+@dataclass(frozen=True)
+class State:
+    """One app's hardware video: a code, the method or setting it is about, and a detail."""
+
+    code: Code
+    method: str = ''
+    detail: str = ''
+
+
+# Set by NekoServer, or yours: the app uses the graphics chip.
+USING = (Code.ON, Code.DECODING_ONLY, Code.KEPT)
+# What NekoServer last knew for sure (see decisive()).
+DECISIVE = (*USING, Code.SWITCHED_OFF, Code.CHIP_AWAY)
+# Results that are an answer (nothing left for you to do), not a step still to finish.
+# A chip that decodes but cannot encode is one too: switching Immich over by hand would
+# only make its video conversions fail.
+ANSWERS = (Code.SOFTWARE, Code.SWITCHED_OFF, Code.LOW_POWER_ONLY, Code.NO_ENCODER, Code.CHIP_AWAY)
 
 
 def video_line(app, what):
@@ -294,13 +328,13 @@ def configure_jellyfin(entry, method, node, client, video, ours=False, several=F
         encoding = client.call(JELLYFIN_ENCODING)
         current = encoding.get('HardwareAccelerationType') or 'none'
         if current == 'none' and was_on:
-            return SWITCHED_OFF
+            return State(Code.SWITCHED_OFF)
         if current != 'none' and not (replace and current == 'qsv'):
             action = unset_device(current, method, encoding.get(device), ours, several)
             if action == 'ask':
-                return ask_for('Jellyfin', method, node)
+                return State(Code.ASK_DEVICE, method, node)
             if action == 'keep':
-                return kept_setting(current)
+                return State(Code.KEPT, current)
         encoding.update(
             {
                 'HardwareAccelerationType': method,
@@ -317,12 +351,7 @@ def configure_jellyfin(entry, method, node, client, video, ours=False, several=F
             # The chip encodes H.264 only in its low-power mode, which Jellyfin uses only when told.
             encoding['EnableIntelLowPowerH264HwEncoder'] = True
         client.call(JELLYFIN_ENCODING, 'POST', encoding)
-        return (
-            'on ('
-            + method
-            + ')'
-            + ('' if video['encode'] else ', decoding only: the chip has no working video encoder')
-        )
+        return State(Code.ON if video['encode'] else Code.DECODING_ONLY, method)
     finally:
         client.call('/Sessions/Logout', 'POST')
 
@@ -339,9 +368,9 @@ def immich_cannot(video, method):
     encodes too, so it needs a working encoder, and it has no low-power setting for
     VA-API (its Quick Sync picks that mode by itself)."""
     if not video['encode']:
-        return NO_ENCODER
+        return State(Code.NO_ENCODER)
     if video.get('low_power') and method == 'vaapi':
-        return LOW_POWER_ONLY
+        return State(Code.LOW_POWER_ONLY)
     return None
 
 
@@ -358,18 +387,18 @@ def configure_immich(entry, method, node, client, video, ours=False, several=Fal
         settings = client.call(IMMICH_SETTINGS)
         current = settings.get('ffmpeg', {}).get('accel') or 'disabled'
         if current == 'disabled' and was_on:
-            return SWITCHED_OFF
+            return State(Code.SWITCHED_OFF)
         if current != 'disabled' and not (replace and current == 'qsv'):
             action = unset_device(current, method, settings['ffmpeg'].get('preferredHwDevice'), ours, several)
             if action == 'ask':
-                return ask_for('Immich', method, node)
+                return State(Code.ASK_DEVICE, method, node)
             if action == 'keep':
-                return kept_setting(current)
+                return State(Code.KEPT, current)
         settings['ffmpeg'].update(accel=method, accelDecode=True)
         if node.startswith('/dev/dri/'):
             settings['ffmpeg']['preferredHwDevice'] = node
         client.call(IMMICH_SETTINGS, 'PUT', settings)
-        return 'on (' + method + ')'
+        return State(Code.ON, method)
     finally:
         client.call('/api/auth/logout', 'POST')
 
@@ -423,22 +452,26 @@ def drop_immich_chip(config, log):
 
 def configure_app(app, chip, entry, client, video, before=None, several=False):
     """Turn hardware transcoding on in one app, with this chip's method, for what the
-    chip does (`video`, from probe). `before`: what the last run recorded for this app
-    ("on (qsv)" when NekoServer turned it on)."""
+    chip does (`video`, from probe). `before`: the State the last run recorded for this
+    app (Code.ON with 'qsv' when NekoServer turned it on with Quick Sync)."""
     _, node, jellyfin_method, immich_method = chip
     method = jellyfin_method if app == 'jellyfin' else immich_method
     # Quick Sync that NekoServer set on a chip that can't do it (older releases set it
     # without a test): replaced by VA-API. Quick Sync someone else set stays theirs.
-    replace = method == 'qsv' and video.get('qsv') is False and str(before or '').startswith('on (qsv')
+    replace = method == 'qsv' and video.get('qsv') is False and set_by_setup(before) == 'qsv'
     if method == 'qsv' and video.get('qsv') is False:
         method = 'vaapi'
-    ours = str(before or '').startswith('on (' + method)
+    ours = set_by_setup(before) == method
     # On at the last run (NekoServer's setting or yours), or already left off by you.
-    was_on = str(before or '').startswith(('on', 'kept')) or before == SWITCHED_OFF
+    was_on = before is not None and before.code in (*USING, Code.SWITCHED_OFF)
     configure = configure_jellyfin if app == 'jellyfin' else configure_immich
     return configure(entry, method, node, client, video, ours, several, was_on, replace)
 
 
+# The words for each state, made only for the log and the report (words()).
+ON_WORDS = 'on ({method})'
+DECODING_ONLY = ', decoding only: the chip has no working video encoder'
+NEEDS_LOGIN = 'needs your login: turn it on in the app (see HARDWARE-VIDEO.md)'
 SOFTWARE = 'converts video in software: the chip did not pass the video check inside it'
 SWITCHED_OFF = 'off: you switched hardware video off in the app, so it is left off'
 NO_ENCODER = 'converts video in software: the chip decodes video but has no working encoder, which Immich needs'
@@ -452,10 +485,63 @@ CHIP_AWAY = (
     'off for now: the graphics chip it was set to is not usable here any more, so hardware video was switched '
     'off in the app (it converts video in software); setup switches it on again once the chip works'
 )
-# Results that are an answer (nothing left for you to do), not a step still to finish.
-# A chip that decodes but cannot encode is one too: switching Immich over by hand would
-# only make its video conversions fail.
-ANSWERS = (SOFTWARE, SWITCHED_OFF, LOW_POWER_ONLY, NO_ENCODER, CHIP_AWAY)
+
+
+def words(app, state):
+    """What is said of one app's hardware video, made from its State."""
+    fixed = {
+        Code.SWITCHED_OFF: SWITCHED_OFF,
+        Code.CHIP_AWAY: CHIP_AWAY,
+        Code.SOFTWARE: SOFTWARE,
+        Code.NO_ENCODER: NO_ENCODER,
+        Code.LOW_POWER_ONLY: LOW_POWER_ONLY,
+        Code.NEEDS_LOGIN: NEEDS_LOGIN,
+    }
+    if state.code in fixed:
+        return fixed[state.code]
+    if state.code in (Code.ON, Code.DECODING_ONLY):
+        return ON_WORDS.format(method=state.method) + (DECODING_ONLY if state.code == Code.DECODING_ONLY else '')
+    if state.code == Code.KEPT:
+        return 'kept your setting (' + state.method + ')'
+    if state.code == Code.NOT_CHANGED:
+        return 'not changed (' + state.detail + ')'
+    if state.code == Code.ASK_DEVICE:
+        return ask_for(app.capitalize(), state.method, state.detail)
+    return state.detail
+
+
+# The words 2.0.0-rc.14 and earlier saved in reports/hardware-video.json for each state,
+# with no code beside them. A file format now: never reworded, only read back.
+OLD_ON = re.compile(r'on \((\w+)\)(, decoding only)?')
+OLD_KEPT = re.compile(r'kept your setting \((.*)\)')
+OLD_FIXED = {
+    'off: you switched hardware video off in the app, so it is left off': Code.SWITCHED_OFF,
+    (
+        'off for now: the graphics chip it was set to is not usable here any more, so hardware video was switched '
+        'off in the app (it converts video in software); setup switches it on again once the chip works'
+    ): Code.CHIP_AWAY,
+    'converts video in software: the chip did not pass the video check inside it': Code.SOFTWARE,
+    (
+        'converts video in software: the chip decodes video but has no working encoder, which Immich needs'
+    ): Code.NO_ENCODER,
+    (
+        'converts video in software: the chip encodes only in its low-power mode, which Immich does not use with VA-API'
+    ): Code.LOW_POWER_ONLY,
+}
+
+
+def state_from_old_words(said):
+    """The State an old report's words stand for (see OLD_FIXED). Words that are none of
+    them (a login missing, an app not reached) are Code.UNKNOWN: never decisive."""
+    if said in OLD_FIXED:
+        return State(OLD_FIXED[said])
+    found = OLD_ON.match(said)
+    if found:
+        return State(Code.DECODING_ONLY if found[2] else Code.ON, found[1])
+    found = OLD_KEPT.match(said)
+    if found:
+        return State(Code.KEPT, found[1])
+    return State(Code.UNKNOWN, detail=said)
 
 
 def decisive(state):
@@ -463,14 +549,15 @@ def decisive(state):
     or by you), switched off by you, or switched off by NekoServer while the chip is away.
     A run that couldn't tell (the app wasn't running, didn't answer, or the chip check
     failed this time) is not."""
-    return isinstance(state, str) and (state.startswith(('on', 'kept')) or state in (SWITCHED_OFF, CHIP_AWAY))
+    return isinstance(state, State) and state.code in DECISIVE
 
 
 def set_by_setup(before):
-    """The method NekoServer itself switched an app to at the last run ("on (qsv)" gives
-    'qsv'), or None: a setting you chose ("kept your setting") is never taken back."""
-    found = re.match(r'on \((\w+)\)', str(before or ''))
-    return found[1] if found else None
+    """The method NekoServer itself switched an app to at the last run ('qsv'), or None:
+    a setting you chose (Code.KEPT) is never taken back."""
+    if before is not None and before.code in (Code.ON, Code.DECODING_ONLY):
+        return before.method
+    return None
 
 
 def jellyfin_back_to_software(entry, client, method):
@@ -480,12 +567,12 @@ def jellyfin_back_to_software(entry, client, method):
         encoding = client.call(JELLYFIN_ENCODING)
         current = encoding.get('HardwareAccelerationType') or 'none'
         if current == 'none':
-            return SWITCHED_OFF
+            return State(Code.SWITCHED_OFF)
         if current != method:
-            return kept_setting(current)
+            return State(Code.KEPT, current)
         encoding['HardwareAccelerationType'] = 'none'
         client.call(JELLYFIN_ENCODING, 'POST', encoding)
-        return CHIP_AWAY
+        return State(Code.CHIP_AWAY)
     finally:
         client.call('/Sessions/Logout', 'POST')
 
@@ -497,12 +584,12 @@ def immich_back_to_software(entry, client, method):
         settings = client.call(IMMICH_SETTINGS)
         current = settings.get('ffmpeg', {}).get('accel') or 'disabled'
         if current == 'disabled':
-            return SWITCHED_OFF
+            return State(Code.SWITCHED_OFF)
         if current != method:
-            return kept_setting(current)
+            return State(Code.KEPT, current)
         settings['ffmpeg']['accel'] = 'disabled'
         client.call(IMMICH_SETTINGS, 'PUT', settings)
-        return CHIP_AWAY
+        return State(Code.CHIP_AWAY)
     finally:
         client.call('/api/auth/logout', 'POST')
 
@@ -546,13 +633,13 @@ def back_to_software(app, config, before, log, client_factory=None, running=None
         return None
     finally:
         client.close()
-    log(video_line(app, state))
+    log(video_line(app, words(app, state)))
     return state
 
 
 def apps_on(config, choices, log, client_factory=None, apps=None, check=probe, before=None, running=None):
     """Switch the selected apps over, each to the first chip (preferred first) that passes
-    the video check inside that app's own container; returns {app: what happened}."""
+    the video check inside that app's own container; returns {app: its State}."""
     import account_setup
 
     client_factory = client_factory or account_setup.Client
@@ -563,9 +650,9 @@ def apps_on(config, choices, log, client_factory=None, apps=None, check=probe, b
         if found is None:
             # A setting NekoServer made for a chip that passed before is taken back.
             taken_back = back_to_software(app, config, earlier, log, client_factory, running)
-            done[app] = taken_back or SOFTWARE
+            done[app] = taken_back or State(Code.SOFTWARE)
             if not taken_back:
-                log(video_line(app, done[app]))
+                log(video_line(app, SOFTWARE))
             continue
         done[app] = switched_over(app, config, found, (earlier, len(choices) > 1), client_factory, log)
     return done
@@ -573,24 +660,24 @@ def apps_on(config, choices, log, client_factory=None, apps=None, check=probe, b
 
 def switched_over(app, config, found, how, client_factory, log):
     """One app switched to the chip that passed its check (`found`: (choice, video)),
-    signed in with its saved login; what happened, in words. `how`: (the app's setting
+    signed in with its saved login; its State. `how`: (the app's State
     before, whether there was more than one chip to choose from)."""
     import account_setup
     import account_store
 
     entry = account_store.get(config, app) if account_store.enabled(config) else None
     if not entry:
-        return 'needs your login: turn it on in the app (see HARDWARE-VIDEO.md)'
+        return State(Code.NEEDS_LOGIN)
     earlier, several = how
     client = client_factory(app)
     try:
         account_setup.wait(app, client, 180)
         done = configure_app(app, found[0], entry, client, found[1], earlier, several)
     except (RuntimeError, OSError, KeyError, ValueError) as exc:
-        done = 'not changed (' + str(exc) + ')'
+        done = State(Code.NOT_CHANGED, detail=str(exc))
     finally:
         client.close()
-    log(video_line(app, done))
+    log(video_line(app, words(app, done)))
     return done
 
 
@@ -640,7 +727,7 @@ def run(ctx):
             taken_back = back_to_software(app, ctx.config, memory.get(app), ctx.log)
             if taken_back:
                 memory[app] = taken_back
-        atomic_json(report, {'status': 'software', 'reason': why, 'vendors': vendors, 'memory': memory})
+        atomic_json(report, {'status': 'software', 'reason': why, 'vendors': vendors, **saved('memory', memory)})
         return
     for vendor in dict.fromkeys(c[0] for c in choices):
         install_drivers(vendor, ctx.log)
@@ -648,16 +735,56 @@ def run(ctx):
     return outcome(ctx, report, choices, switch_apps(ctx, choices, apps=apps, before=before), before)
 
 
+# Where the report keeps each part's states as codes, beside the words under the part's
+# own key ('apps', 'memory'), which older releases read on the way back.
+CODES_KEY = {'apps': 'states', 'memory': 'memory_states'}
+
+
+def saved(key, states):
+    """One part of the report: {app: words} under `key` and {app: code} beside it."""
+    return {
+        key: {app: words(app, state) for app, state in states.items()},
+        CODES_KEY[key]: {
+            app: {'state': state.code.value, 'method': state.method, 'detail': state.detail}
+            for app, state in states.items()
+        },
+    }
+
+
+def state_from_record(record):
+    """The State saved as {'state': code, 'method': …, 'detail': …}, or None when the
+    record is missing or not one."""
+    if not isinstance(record, dict) or record.get('state') not in {c.value for c in Code}:
+        return None
+    method, detail = record.get('method', ''), record.get('detail', '')
+    if not isinstance(method, str) or not isinstance(detail, str):
+        return None
+    return State(Code(record['state']), method, detail)
+
+
+def saved_states(value, key):
+    """{app: State} of one part of the report: by its codes, or by the words of a report an
+    older release wrote (state_from_old_words)."""
+    said, codes = value.get(key), value.get(CODES_KEY[key])
+    said = said if isinstance(said, dict) else {}
+    codes = codes if isinstance(codes, dict) else {}
+    found = {}
+    for app in {**said, **codes}:
+        state = state_from_record(codes.get(app))
+        if state is None and isinstance(said.get(app), str):
+            state = state_from_old_words(said[app])
+        if state is not None:
+            found[app] = state
+    return found
+
+
 def previous(report):
-    """What the last run did in each app ({app: "on (qsv)"}), or {}. Where that run
-    couldn't tell (the app wasn't running, say), the last state it knew for sure is used
+    """What the last run did in each app ({app: State}), or {}. Where that run couldn't
+    tell (the app wasn't running, say), the last state it knew for sure is used
     (`memory`): one such run must not forget that you switched hardware video off."""
     value = json_object(report)
-    found = {}
-    for key in ('apps', 'memory'):
-        part = value.get(key)
-        if isinstance(part, dict):
-            found.update({k: v for k, v in part.items() if isinstance(v, str) and (key == 'apps' or decisive(v))})
+    found = saved_states(value, 'apps')
+    found.update({app: state for app, state in saved_states(value, 'memory').items() if decisive(state)})
     return found
 
 
@@ -674,20 +801,20 @@ def remembered(done, before):
 def outcome(ctx, report, choices, done, before=None):
     """Record what each app now uses (and the last state known for sure, see previous());
     the step waits only for an app the chip works with but that couldn't be switched over."""
-    using = [a for a, s in done.items() if s.startswith(('on', 'kept'))]
+    using = [a for a, s in done.items() if s.code in USING]
     atomic_json(
         report,
         {
             'status': 'hardware' if using else 'software',
             'chips': [c[0] for c in choices],
             'devices': [c[1] for c in choices],
-            'apps': done,
-            'memory': remembered(done, before),
+            **saved('apps', done),
+            **saved('memory', remembered(done, before)),
         },
     )
     # Waiting for you: an app the chip works with but that couldn't be switched over.
     # A chip that fails an app's own check is an answer, not a step left to do.
-    waiting = [a for a, s in done.items() if not s.startswith(('on', 'kept')) and s not in ANSWERS]
+    waiting = [a for a, s in done.items() if s.code not in USING and s.code not in ANSWERS]
     if waiting:
         return {
             'status': 'needs_setup',

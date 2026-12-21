@@ -101,10 +101,10 @@ class HardwareVideoMemoryTests(unittest.TestCase):
         not_running = lambda app, node: None
         with tempfile.TemporaryDirectory() as d:
             report, jellyfin = Path(d) / 'hardware-video.json', Jellyfin()
-            self.assertEqual(self.setup_run(hv, report, jellyfin, works)['jellyfin'], 'on (qsv)')
+            self.assertEqual(self.setup_run(hv, report, jellyfin, works)['jellyfin'], hv.State(hv.Code.ON, 'qsv'))
             jellyfin.accel = 'none'  # you switch it off
-            self.assertEqual(self.setup_run(hv, report, jellyfin, not_running)['jellyfin'], hv.SOFTWARE)
-            self.assertEqual(self.setup_run(hv, report, jellyfin, works)['jellyfin'], hv.SWITCHED_OFF)
+            self.assertEqual(self.setup_run(hv, report, jellyfin, not_running)['jellyfin'], hv.State(hv.Code.SOFTWARE))
+            self.assertEqual(self.setup_run(hv, report, jellyfin, works)['jellyfin'], hv.State(hv.Code.SWITCHED_OFF))
             self.assertEqual(jellyfin.accel, 'none')
 
     def test_a_run_without_a_chip_keeps_the_memory(self):
@@ -121,7 +121,7 @@ class HardwareVideoMemoryTests(unittest.TestCase):
                 mock.patch.object(hv, 'GPU_DEVICE', Path(d) / 'dri'),
             ):
                 hv.run(ctx)
-            self.assertEqual(hv.previous(report), {'jellyfin': hv.SWITCHED_OFF})
+            self.assertEqual(hv.previous(report), {'jellyfin': hv.State(hv.Code.SWITCHED_OFF)})
 
 
 class ChipTakenOutTests(unittest.TestCase):
@@ -171,52 +171,92 @@ class ChipTakenOutTests(unittest.TestCase):
 
     works = staticmethod(lambda app, node: {'codecs': ['h264'], 'encode': True, 'qsv': True})
 
+    @property
+    def on_qsv(self):
+        return self.hv.State(self.hv.Code.ON, 'qsv')
+
     def test_the_setting_setup_made_is_taken_back_and_made_again_when_the_chip_returns(self):
-        self.assertEqual(self.with_chip(self.works), 'on (qsv)')
-        self.assertEqual(self.without_chip(), self.hv.CHIP_AWAY)
+        self.assertEqual(self.with_chip(self.works), self.on_qsv)
+        self.assertEqual(self.without_chip(), self.hv.State(self.hv.Code.CHIP_AWAY))
         self.assertEqual(self.jellyfin.accel, 'none')  # Jellyfin converts in software now
         self.assertTrue(any('switched off in the app' in line for line in self.said), self.said)
         # A second run without the chip changes nothing and remembers the same.
-        self.assertEqual(self.without_chip(), self.hv.CHIP_AWAY)
+        self.assertEqual(self.without_chip(), self.hv.State(self.hv.Code.CHIP_AWAY))
         # The chip is back: on again, never taken for "you switched it off".
-        self.assertEqual(self.with_chip(self.works), 'on (qsv)')
+        self.assertEqual(self.with_chip(self.works), self.on_qsv)
         self.assertEqual(self.jellyfin.accel, 'qsv')
 
     def test_a_chip_that_no_longer_passes_the_apps_check_is_taken_back_too(self):
-        self.assertEqual(self.with_chip(self.works), 'on (qsv)')
-        self.assertEqual(self.with_chip(lambda app, node: None), self.hv.CHIP_AWAY)
+        self.assertEqual(self.with_chip(self.works), self.on_qsv)
+        self.assertEqual(self.with_chip(lambda app, node: None), self.hv.State(self.hv.Code.CHIP_AWAY))
         self.assertEqual(self.jellyfin.accel, 'none')
-        self.assertEqual(self.with_chip(self.works), 'on (qsv)')
+        self.assertEqual(self.with_chip(self.works), self.on_qsv)
 
     def test_a_setting_you_chose_yourself_is_never_taken_back(self):
         self.jellyfin.accel = 'vaapi'  # chosen in Jellyfin before setup ever ran
-        self.assertEqual(self.with_chip(self.works), 'kept your setting (vaapi)')
-        self.assertEqual(self.without_chip(), 'kept your setting (vaapi)')
+        self.assertEqual(self.with_chip(self.works), self.hv.State(self.hv.Code.KEPT, 'vaapi'))
+        self.assertEqual(self.without_chip(), self.hv.State(self.hv.Code.KEPT, 'vaapi'))
         self.assertEqual(self.jellyfin.accel, 'vaapi')
         # Nor one you changed after setup made its own.
         self.report.write_text(json.dumps({'apps': {'jellyfin': 'on (qsv)'}}))
-        self.assertEqual(self.without_chip(), 'kept your setting (vaapi)')
+        self.assertEqual(self.without_chip(), self.hv.State(self.hv.Code.KEPT, 'vaapi'))
         self.assertEqual(self.jellyfin.accel, 'vaapi')
 
     def test_switched_off_by_you_stays_your_choice(self):
-        self.assertEqual(self.with_chip(self.works), 'on (qsv)')
+        self.assertEqual(self.with_chip(self.works), self.on_qsv)
         self.jellyfin.accel = 'none'
-        self.assertEqual(self.without_chip(), self.hv.SWITCHED_OFF)
-        self.assertEqual(self.with_chip(self.works), self.hv.SWITCHED_OFF)
+        self.assertEqual(self.without_chip(), self.hv.State(self.hv.Code.SWITCHED_OFF))
+        self.assertEqual(self.with_chip(self.works), self.hv.State(self.hv.Code.SWITCHED_OFF))
 
     def test_an_app_that_cannot_be_reached_is_said_and_tried_again_next_time(self):
-        self.assertEqual(self.with_chip(self.works), 'on (qsv)')
+        self.assertEqual(self.with_chip(self.works), self.on_qsv)
         with mock.patch('account_setup.wait', side_effect=RuntimeError('jellyfin: unavailable')):
-            self.assertEqual(self.without_chip(), 'on (qsv)')  # still what it is set to
+            self.assertEqual(self.without_chip(), self.on_qsv)  # still what it is set to
         self.assertTrue(any('still set to convert video on the graphics chip (qsv)' in line for line in self.said))
         self.assertEqual(self.jellyfin.accel, 'qsv')
-        self.assertEqual(self.without_chip(), self.hv.CHIP_AWAY)
+        self.assertEqual(self.without_chip(), self.hv.State(self.hv.Code.CHIP_AWAY))
 
     def test_an_app_that_is_not_running_is_left_for_the_next_run(self):
-        self.assertEqual(self.with_chip(self.works), 'on (qsv)')
+        self.assertEqual(self.with_chip(self.works), self.on_qsv)
         with mock.patch.object(self.hv, 'container', return_value=None):
-            self.assertEqual(self.without_chip(), 'on (qsv)')
+            self.assertEqual(self.without_chip(), self.on_qsv)
         self.assertEqual(self.jellyfin.accel, 'qsv')
+
+    def test_switched_off_stays_off_when_the_words_change(self):
+        """A release with other words for "you switched it off" reads the earlier run's code."""
+        self.with_chip(self.works)
+        self.jellyfin.accel = 'none'  # you switch it off
+        self.with_chip(self.works)
+        with mock.patch.object(self.hv, 'SWITCHED_OFF', 'Made-up words for a switched-off app'):
+            self.with_chip(self.works)
+        self.assertEqual(self.jellyfin.accel, 'none')
+
+    def test_setups_own_setting_is_known_when_the_words_change(self):
+        """The Quick Sync setup made on a chip that fails it is replaced, whatever its words."""
+        self.with_chip(self.works)
+        no_qsv = lambda app, node: {'codecs': ['h264'], 'encode': True, 'qsv': False}
+        with mock.patch.object(self.hv, 'ON_WORDS', 'Hardware video in use ({method})'):
+            self.with_chip(no_qsv)
+        self.assertEqual(self.jellyfin.accel, 'vaapi')
+
+    def test_an_old_report_without_codes_is_read_by_its_frozen_words(self):
+        """A report as 2.0.0-rc.14 wrote it: only the words, no codes beside them."""
+        self.report.write_text(
+            json.dumps({'apps': {'jellyfin': 'off: you switched hardware video off in the app, so it is left off'}})
+        )
+        self.with_chip(self.works)
+        self.assertEqual(self.jellyfin.accel, 'none')
+        self.report.write_text(json.dumps({'apps': {'jellyfin': 'on (qsv)'}}))
+        self.jellyfin.accel = 'qsv'
+        self.with_chip(lambda app, node: {'codecs': ['h264'], 'encode': True, 'qsv': False})
+        self.assertEqual(self.jellyfin.accel, 'vaapi')  # recognised as setup's own Quick Sync
+
+    def test_the_report_keeps_the_words_for_an_older_release(self):
+        """The way back reads only the words: they stay beside the codes."""
+        self.with_chip(self.works)
+        saved = json.loads(self.report.read_text())
+        self.assertEqual(saved['apps'], {'jellyfin': 'on (qsv)'})
+        self.assertEqual(saved['states']['jellyfin']['state'], 'on')
 
     def test_immichs_setting_is_taken_back_the_same_way(self):
         immich = mock.Mock(headers={})
@@ -225,7 +265,7 @@ class ChipTakenOutTests(unittest.TestCase):
             {'isAdmin': True, 'accessToken': 't'} if endpoint == '/api/auth/login' else settings
         )
         state = self.hv.immich_back_to_software({'username': 'u', 'password': 'p'}, immich, 'qsv')
-        self.assertEqual(state, self.hv.CHIP_AWAY)
+        self.assertEqual(state, self.hv.State(self.hv.Code.CHIP_AWAY))
         self.assertEqual(immich.call.call_args_list[2], mock.call('/api/system-config', 'PUT', settings))
         self.assertEqual(settings['ffmpeg']['accel'], 'disabled')
 
@@ -278,12 +318,12 @@ class LowPowerEncoderTests(unittest.TestCase):
         said = hv.configure_jellyfin(
             {'username': 'u', 'password': 'p'}, 'vaapi', '/dev/dri/renderD128', jellyfin, video
         )
-        self.assertEqual(said, 'on (vaapi)')
+        self.assertEqual(said, hv.State(hv.Code.ON, 'vaapi'))
         self.assertIs(jellyfin.saved['EnableIntelLowPowerH264HwEncoder'], True)
         immich = mock.Mock()
         self.assertEqual(
             hv.configure_immich({'username': 'u', 'password': 'p'}, 'vaapi', '/dev/dri/renderD128', immich, video),
-            hv.LOW_POWER_ONLY,
+            hv.State(hv.Code.LOW_POWER_ONLY),
         )
         immich.call.assert_not_called()
         self.assertIsNone(
@@ -291,7 +331,7 @@ class LowPowerEncoderTests(unittest.TestCase):
                 mock.Mock(),
                 Path(tempfile.mkdtemp()) / 'r.json',
                 [('intel', '/dev/dri/renderD128', 'qsv', 'qsv')],
-                {'jellyfin': 'on (vaapi)', 'immich': hv.LOW_POWER_ONLY},
+                {'jellyfin': hv.State(hv.Code.ON, 'vaapi'), 'immich': hv.State(hv.Code.LOW_POWER_ONLY)},
             )
         )
 
