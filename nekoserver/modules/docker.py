@@ -7,7 +7,16 @@ import shutil
 import subprocess
 from pathlib import Path
 import host
-from neko_common import safe_path, mount_path, atomic_write, atomic_json, findmnt, VERSION, DOCKER_STORAGE_DROPIN
+from neko_common import (
+    OWN_FILE_MARK,
+    safe_path,
+    mount_path,
+    atomic_write,
+    atomic_json,
+    findmnt,
+    VERSION,
+    DOCKER_STORAGE_DROPIN,
+)
 
 DEPENDENCIES = ['storage', 'recovery']
 DESCRIPTION = 'Verify dedicated SSD and Docker data-root; --apply configures fresh daemon and mount guard'
@@ -246,7 +255,7 @@ def guard_contents(config, runtime):
         for app in sorted(placement.apps_elsewhere(config))
     ]
     return (
-        '# Managed by NekoServer\n[Unit]\nRequiresMountsFor=' + ' '.join(paths) + '\n'
+        OWN_FILE_MARK + '\n[Unit]\nRequiresMountsFor=' + ' '.join(paths) + '\n'
         'BindsTo=' + ' '.join(units) + '\nAfter=' + ' '.join(units + later) + '\n'
         '[Service]\nExecStartPre=' + guard + ' --config ' + str(runtime / 'storage.json') + '\n'
     )
@@ -270,7 +279,7 @@ def install_storage_guard(config):
         )
     override = DOCKER_STORAGE_DROPIN
     desired = guard_contents(config, runtime)
-    if override.exists() and not safe_path(override).read_text().startswith('# Managed by NekoServer\n'):
+    if override.exists() and not safe_path(override).read_text().startswith(OWN_FILE_MARK + '\n'):
         raise RuntimeError(
             'Docker\'s storage setting file was not written by NekoServer, so setup does not overwrite it'
         )

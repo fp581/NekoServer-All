@@ -9,6 +9,7 @@ import subprocess
 import native_runtime
 import host
 from neko_common import (
+    OWN_FILE_MARK,
     MANAGED_UNIT,
     SHARED,
     whole_number,
@@ -52,7 +53,7 @@ SANDBOX = (
 # kernel's settings and control groups read-only.
 SANDBOX_NAMESPACED = SANDBOX + 'PrivateTmp=yes\nProtectHome=yes\nProtectKernelTunables=yes\nProtectControlGroups=yes\n'
 TARGETS = ('sleep.target', 'suspend.target', 'hibernate.target', 'hybrid-sleep.target', 'suspend-then-hibernate.target')
-MARKER = '# Managed by NekoServer server_os\n'
+MARKER = OWN_FILE_MARK + ' server_os\n'
 
 
 def settings(config):

@@ -20,6 +20,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import neko_common
 from neko_common import (
+    OWN_FILE_MARK,
     VERSION,
     systemd_arg,
     safe_path,
@@ -582,7 +583,7 @@ def reattach(config, bundle, apply=False, confirm=''):
     if default.exists() and docker_module.store_in_use(default):
         raise RuntimeError('Default Docker store contains data; manual migration required')
     override = safe_path(DOCKER_STORAGE_DROPIN)
-    if override.exists() and not override.read_text().startswith('# Managed by NekoServer\n'):
+    if override.exists() and not override.read_text().startswith(OWN_FILE_MARK + '\n'):
         raise RuntimeError('Unmanaged Docker guard preserved; review it first')
     if not apply:
         return {

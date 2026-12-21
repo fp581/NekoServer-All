@@ -101,7 +101,7 @@ def share_config(settings, media, user, placed=None, apps=None):
         else ('tailscale0', network_access.TAILNET)
     )
     out = [
-        '# Managed by NekoServer; never expose Samba to public interfaces',
+        MANAGED_HEADER + '; never expose Samba to public interfaces',
         '[global]',
         '   server role = standalone server',
         '   security = user',
@@ -229,7 +229,7 @@ def storage_guard(media, unit, mode, tailscale, also=()):
     or a share would show (and take files into) the empty folder on the system disk."""
     mounts = ' '.join(str(path) for path in (media, *also))
     text = (
-        f'# Managed by NekoServer\n[Unit]\nRequiresMountsFor={mounts}\nBindsTo={unit}\n'
+        f'{MANAGED_HEADER}\n[Unit]\nRequiresMountsFor={mounts}\nBindsTo={unit}\n'
         f'After={unit} {tailscale if mode == "tailnet" else "network-online.target"}\n'
     )
     if mode == 'tailnet':
@@ -562,7 +562,7 @@ def write_storage_guard(family, service, media, mode, placed):
     unit = call(['systemd-escape', '--path', '--suffix=mount', str(media)])
     override = SYSTEMD_UNITS / (service + '.d') / '10-nekoserver-storage.conf'
     content = storage_guard(media, unit, mode, family.service('tailscale'), placed.values())
-    if override.exists() and not safe_path(override).read_text().startswith('# Managed by NekoServer\n'):
+    if override.exists() and not safe_path(override).read_text().startswith(MANAGED_HEADER + '\n'):
         raise RuntimeError('Unmanaged Samba storage guard')
     atomic_write(override, content, 0o644)
 
@@ -747,7 +747,8 @@ def remember_account(user, path=CREATED_ACCOUNTS):
     if user not in known:
         atomic_write(
             Path(path),
-            '# Managed by NekoServer: Samba accounts it created (the uninstaller removes only these)\n'
+            MANAGED_HEADER
+            + ': Samba accounts it created (the uninstaller removes only these)\n'
             + ''.join(a + '\n' for a in [*known, user]),
             0o600,
         )

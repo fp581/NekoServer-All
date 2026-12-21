@@ -8,6 +8,7 @@ import host
 import selinux_policy
 import setup_progress
 from neko_common import (
+    OWN_FILE_MARK,
     cards_enabled,
     cards_settings,
     nest_enabled,
@@ -688,7 +689,7 @@ def install_openrgb(log):
         family.install(['openrgb'])
     if write_managed(
         I2C_MODULES,
-        '# Managed by NekoServer: lets OpenRGB reach memory and motherboard lighting.\ni2c-dev\n',
+        OWN_FILE_MARK + ': lets OpenRGB reach memory and motherboard lighting.\ni2c-dev\n',
         0o644,
         log,
     ):
@@ -798,7 +799,7 @@ def launcher(port):
 
     url = f'http://127.0.0.1:{port}/'
     return (
-        '#!/bin/sh\n# Managed by NekoServer: opens the dashboard.\n'
+        f'#!/bin/sh\n{OWN_FILE_MARK}: opens the dashboard.\n'
         f'url={url}\n'
         f'for browser in {" ".join(browser_signin.FIREFOXES)}; do\n'
         '  if command -v "$browser" >/dev/null 2>&1; then exec "$browser" --new-window "$url"; fi\n'
@@ -817,12 +818,17 @@ def desktop_entry(code):
     )
 
 
+# The ownership mark's words found anywhere in a file NekoServer wrote (a launcher's or a module
+# file's comment line, after other lines): a format, as OWN_FILE_MARK.
+OWN_MARK_WORDS = OWN_FILE_MARK.removeprefix('# ')
+
+
 def write_managed(path, text, mode, log):
     """Write a file NekoServer owns; one someone else made at that place is kept."""
     path = safe_path(path)
     if (
         path.exists()
-        and 'Managed by NekoServer' not in path.read_text(errors='replace')
+        and OWN_MARK_WORDS not in path.read_text(errors='replace')
         and MANAGED not in path.read_text(errors='replace')
     ):
         log(f'Dashboard: kept your own {path}')
