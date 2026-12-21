@@ -587,6 +587,17 @@ class FirstCheckupTests(unittest.TestCase):
         with mock.patch('acceptance.inspect', side_effect=self.looks(report)), mock.patch('acceptance.save'):
             self.assertEqual(first_checkup.inspect(self.config), (1, ['Phone alerts (still to set up)']))
 
+    def test_a_blocked_step_waits_for_the_steps_its_record_lists(self):
+        # The installer's own list, whatever its reason's words say.
+        states = {
+            'docker': {'status': 'failed'},
+            'media': {'status': 'blocked', 'reason': "Wartet auf 'system'.", 'waiting_for': ['docker']},
+        }
+        self.assertEqual(wizard.causes('media', states), ['docker'])
+        # A record written before 0.40.2 has only its reason, with the step names in quotes.
+        old = {'docker': {'status': 'failed'}, 'media': {'status': 'blocked', 'reason': "Waiting for 'docker'."}}
+        self.assertEqual(wizard.causes('media', old), ['docker'])
+
     def starting_reports(self, *then):
         """Reports in which Immich's two containers are still starting (the checkup's own
         database backup restarted them a moment ago), followed by `then`. A row says it is

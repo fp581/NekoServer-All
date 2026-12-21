@@ -710,9 +710,16 @@ def show_steps(heading, names, states, fallback, output):
             output(f'  - {title(name)}: {states[name].get("reason", fallback)}')
 
 
-# What a blocked step's record names as the steps it waits for: the installer's own list,
-# or (in a record written by an older release) the step names in its reason.
-WAITED_FOR = re.compile(r"'([a-z0-9_]+)'")
+# The step names in quotes in a blocked step's reason: all that a record written before
+# 0.40.2 says of the steps it waits for (later ones have 'waiting_for'). Frozen.
+OLD_WAITED_FOR = re.compile(r"'([a-z0-9_]+)'")
+
+
+def waited_for(record):
+    """The steps a blocked step's record waits for: the installer's own list, or in a record
+    written before 0.40.2, the step names its reason quotes."""
+    named = record.get('waiting_for')
+    return named if isinstance(named, list) else OLD_WAITED_FOR.findall(str(record.get('reason', '')))
 
 
 def causes(name, states, seen=()):
@@ -721,12 +728,10 @@ def causes(name, states, seen=()):
     record = states.get(name) or {}
     if record.get('status') != 'blocked' or name in seen:
         return [name]
-    named = record.get('waiting_for')
-    named = named if isinstance(named, list) else WAITED_FOR.findall(str(record.get('reason', '')))
     # (A step finished since, in a later run, holds nothing up any more.)
     found = [
         cause
-        for dep in named
+        for dep in waited_for(record)
         if (states.get(dep) or {}).get('status') not in ('success', 'unavailable')
         for cause in causes(dep, states, (*seen, name))
     ]
