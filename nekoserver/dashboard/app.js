@@ -10577,7 +10577,7 @@ function mediaUnlock() {
 function mediaFolderRow(kind, f) {
   const row = el('div', 'row media-folder'),
     info = el('div');
-  info.append(el('h3', '', f.path), el('p', '', text(MEDIA_ROLE[f.use], 'Your folder')));
+  info.append(el('h3', '', technical(text(f.path))), el('p', '', text(MEDIA_ROLE[f.use], 'Your folder')));
   if (f.new_files) {
     info.append(el('p', 'media-target', 'New downloads go here'));
   }
@@ -10640,7 +10640,7 @@ function mediaKindCard(kind) {
   );
   const library = el('div', 'row media-folder'),
     info = el('div');
-  info.append(el('h3', '', 'NekoServer library'), el('p', '', text(kind.library)));
+  info.append(el('h3', '', 'NekoServer library'), el('p', '', technical(text(kind.library))));
   if (kind.target === 'library') {
     info.append(el('p', 'media-target', 'New downloads go here'));
   } else if (kind.downloads) {
@@ -10659,7 +10659,7 @@ function mediaKindCard(kind) {
   rows.append(library, ...list(kind.folders).map(f => mediaFolderRow(kind, f)));
   card.append(rows);
   for (const path of words(kind.copies)) {
-    card.append(hint('Waiting to be copied into the library: ' + path));
+    card.append(hint(filled('Waiting to be copied into the library: {path}', { path: technical(path) })));
   }
   if (!kind.downloads) {
     card.append(hint('This server does not download new ' + kind.words + ', so you have no place to choose for them.'));
