@@ -12,6 +12,7 @@ import sys
 import native_runtime
 import outside_request
 from neko_common import SERVICE_SANDBOX, SHARED, VERSION, atomic_json, safe_path, check_units, write_units
+from translatable import counted
 
 DEPENDENCIES = ['system', 'recovery']
 DESCRIPTION = 'Rust HTTPS heartbeat for independent missing-server alerts'
@@ -40,6 +41,13 @@ def interval(config):
     return value
 
 
+TIME_UNITS = {
+    'hour': {'one': '{count} hour', 'other': '{count} hours'},
+    'minute': {'one': '{count} minute', 'other': '{count} minutes'},
+    'second': {'one': '{count} second', 'other': '{count} seconds'},
+}
+
+
 def plain_time(seconds):
     """A number of seconds as a person sets it at the monitor: "5 minutes", "90 seconds"."""
     if seconds % 3600 == 0:
@@ -48,7 +56,7 @@ def plain_time(seconds):
         number, unit = seconds // 60, 'minute'
     else:
         number, unit = seconds, 'second'
-    return f'{number} {unit}' + ('' if number == 1 else 's')
+    return counted(number, TIME_UNITS[unit])
 
 
 def schedule(config):

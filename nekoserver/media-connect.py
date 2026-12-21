@@ -38,6 +38,7 @@ import questions
 import account_store
 import setup_progress
 from neko_common import mounted_here
+import translatable
 
 # The most one request to an app may take, its answer read whole: Prowlarr's catalogue,
 # the biggest, comes in a few seconds; an app answering a byte at a time never ends.
@@ -762,11 +763,6 @@ def offer_waiting(root, names):
         path.unlink(missing_ok=True)
 
 
-def said_together(names):
-    """'A', 'A and B', 'A, B and C'."""
-    return names[0] if len(names) == 1 else ', '.join(names[:-1]) + ' and ' + names[-1]
-
-
 def recommended_added(root, key, schemas, existing, profiles, ask=None):
     """An upgrade, or a rerun (Prowlarr has sources, or last time's answer was kept): the
     recommended sources it lacks are offered with one question, the ones that need no
@@ -793,7 +789,7 @@ def recommended_added(root, key, schemas, existing, profiles, ask=None):
         if names:
             print(
                 'New recommended download sources ('
-                + said_together(names)
+                + translatable.listed(names)
                 + '): the dashboard asks whether to add them'
             )
         return []
@@ -801,7 +797,7 @@ def recommended_added(root, key, schemas, existing, profiles, ask=None):
     if not offered:
         return []
     try:
-        wanted = questions.yes_no('new_recommended_sources', ask, sources=said_together(names))
+        wanted = questions.yes_no('new_recommended_sources', ask, sources=translatable.listed(names))
     except EOFError:
         wanted = None
     if wanted is None:

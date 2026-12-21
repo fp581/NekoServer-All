@@ -19,6 +19,7 @@ import subprocess
 
 import setup_progress
 from neko_common import extra_drives, printable, typed
+import translatable
 
 # The roles a drive can have, by what setup calls them; what goes on each is
 # neko_common.drive_holds, for the apps this server has.
@@ -492,7 +493,7 @@ def how_to(row, config):
         return ''
     roles = [role(key) for key in ROLES if not verdict(row, key, config)]
     if roles:
-        return 'Can be ' + (', '.join(roles[:-1]) + ' or ' + roles[-1] if len(roles) > 1 else roles[0]) + '.'
+        return translatable.filled('Can be {roles}.', roles=translatable.listed(roles, 'or'))
     rest = Verdict.parts(verdict(row, 'media_hdd', config))[1]
     return rest.rstrip('.') + '.' if rest else ''
 

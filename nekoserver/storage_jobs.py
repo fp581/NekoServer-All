@@ -23,6 +23,7 @@ from pathlib import Path
 
 from neko_common import SHARED
 from setup_progress import LOG_FINISHED, LOG_NEEDS_SETUP, LOG_PASS, LOG_UNAVAILABLE, STEP_MARKERS
+from translatable import counted, number
 
 # Disks are told apart by their names under /dev/disk/by-id, never by /dev/sdX alone.
 BY_ID = Path('/dev/disk/by-id')
@@ -4336,9 +4337,8 @@ def shown_path(path):
     return text.replace('\n', '\\n')
 
 
-def counted(count, one, many=None):
-    """ "1 file", "2 files": a count with its word."""
-    return f'{count:,} {one if count == 1 else many or one + "s"}'
+# "1 file", "1,200 files" (counted(), its number shown with number()).
+FILES = {'one': '{count} file', 'other': '{count} files'}
 
 
 def only_here_check(job, kind, path, what):
@@ -4357,7 +4357,7 @@ def only_here_check(job, kind, path, what):
         first = ', '.join(map(shown_path, found[:3])) + (' and more' if len(found) > 3 else '')
         are, named = ('is', f': {first}') if len(found) == 1 else ('are', f', for example {first}')
         raise Stop(
-            f'{counted(len(found), "file")} in this {what} {are} not in your {KIND_WORDS[kind]} now{named}. '
+            f'{counted(len(found), FILES, count=number(len(found)))} in this {what} {are} not in your {KIND_WORDS[kind]} now{named}. '
             'So NekoServer deleted nothing.',
             'Look in it and save what you need. To delete it anyway, tick that you have saved what you need.',
         )

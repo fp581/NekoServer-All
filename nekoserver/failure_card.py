@@ -11,6 +11,7 @@ weekly limit names a time) or would fail the same way until something is done fi
 (a drive to plug in, a full disk), the card says that instead of a plain yes."""
 
 import known_fixes
+from translatable import listed
 
 MOST_NAMED = 3  # steps named in a line before "and 4 more"
 SHORT = 220  # the reason in the "What failed" line; the whole of it is in the details
@@ -50,7 +51,7 @@ def said(names, title):
     words = [title(name) for name in names]
     if len(words) > MOST_NAMED + 1:
         words = words[:MOST_NAMED] + [f'{len(names) - MOST_NAMED} more']
-    return words[0] if len(words) == 1 else ', '.join(words[:-1]) + ' and ' + words[-1]
+    return listed(words)
 
 
 def short(reason, first=''):
