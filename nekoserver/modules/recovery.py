@@ -48,7 +48,7 @@ def bundle_files(project):
 MANIFEST = 'release-manifest.json'  # in the kept copy: the checksum of every file as NekoServer wrote it
 SET_ASIDE = '.replaced-'  # v<VERSION>.replaced-<time>: the kept copy another build of the version replaced
 SETTINGS_FILE = 'config.json'  # in the kept copy: the settings this installation runs with
-INCOMING = '.incoming'  # v<VERSION>.incoming: another build of the version, filled before it takes the kept copy's place
+INCOMING = '.incoming'  # v<VERSION>.incoming: another build of the version, filled before the swap
 
 
 def own_untouched(dest):

@@ -387,7 +387,9 @@ class DashboardInstallTests(unittest.TestCase):
         opens in it, so an app opened from it does not ask for its login (ledger 822)."""
         url = 'http://127.0.0.1:8787/'
         self.assertEqual(self.opened_by_launcher(['chromium', 'firefox']), ['firefox', '--new-window', url])
-        self.assertEqual(self.opened_by_launcher(['google-chrome', 'firefox-esr']), ['firefox-esr', '--new-window', url])
+        self.assertEqual(
+            self.opened_by_launcher(['google-chrome', 'firefox-esr']), ['firefox-esr', '--new-window', url]
+        )
         # Without Firefox nothing was signed in: a Chromium-family app window, else the default browser.
         self.assertEqual(self.opened_by_launcher(['chromium']), ['chromium', f'--app={url}', '--class=NekoServer'])
         self.assertEqual(self.opened_by_launcher([]), ['xdg-open', url])
