@@ -283,6 +283,23 @@ def proxy_settings(current, on):
 PROWLARR_LATER = (
     'Prowlarr could not be changed now: once it answers, press Try again on the Downloads through a VPN card'
 )
+
+
+class ProxySaid(str):
+    """What prowlarr_proxy says, and whether it says Prowlarr's proxy waits for Try again
+    (`prowlarr_pending`): the card's report keeps that fact apart from the words."""
+
+    def __new__(cls, words, prowlarr_pending=False):
+        said = super().__new__(cls, words)
+        said.prowlarr_pending = prowlarr_pending
+        return said
+
+
+def prowlarr_waits(said):
+    """Whether `said` (prowlarr_proxy's answer) says Prowlarr's proxy waits for Try again."""
+    return getattr(said, 'prowlarr_pending', False) is True
+
+
 # Seconds Prowlarr is given to answer: setup and the weekly updates have often only just
 # started it again, and a Prowlarr still starting is no reason to say it was not changed.
 PROWLARR_WAIT = 180
@@ -334,7 +351,8 @@ def proxy_not_changed(config, on, exc, log):
     # With no VPN file ever kept, no proxy of NekoServer's can be there to take away.
     if not on and kept(config['data_mount']) is None:
         return ''
-    return PROWLARR_LATER + ('' if on else '. Until then its searches fail: they still go to the VPN, which is off')
+    later = PROWLARR_LATER + ('' if on else '. Until then its searches fail: they still go to the VPN, which is off')
+    return ProxySaid(later, prowlarr_pending=True)
 
 
 # ---- what was set up ----------------------------------------------------------------------
@@ -362,12 +380,13 @@ def deployed(data):
         return False
 
 
-def report(config, on, message='', asked_at=None, unchanged=False):
+def report(config, on, message='', asked_at=None, unchanged=False, prowlarr_pending=None):
     """What was set up, for the dashboard's card (download_vpn.rs reading). `asked_at`: when
     the switch was read for it (now when not given). A switch pressed after that moment is
     newer than what was set up, so the card goes on saying it is changing. `unchanged`: the
     change asked for was not set up (the message says why), so a VPN file kept with it is
-    not read by the VPN that runs."""
+    not read by the VPN that runs. `prowlarr_pending`: Prowlarr's proxy waits for Try again
+    (by default, as the message, prowlarr_proxy's answer, says it: prowlarr_waits)."""
     data = config['data_mount']
     atomic_json(
         safe_path(Path(data) / FACTS['report']),
@@ -379,7 +398,7 @@ def report(config, on, message='', asked_at=None, unchanged=False):
             'applied_at': asked_at or time.time(),
             'streaming': streaming_on(config),
             'message': message,
-            'prowlarr_pending': PROWLARR_LATER in message,
+            'prowlarr_pending': prowlarr_waits(message) if prowlarr_pending is None else prowlarr_pending,
             'unchanged': unchanged,
         },
     )
@@ -424,7 +443,7 @@ def say_on_card(config, message):
     value = card_report(config['data_mount'])
     if value and value.get('message') != message:
         path = safe_path(Path(config['data_mount']) / FACTS['report'])
-        atomic_json(path, {**value, 'message': message, 'prowlarr_pending': PROWLARR_LATER in message})
+        atomic_json(path, {**value, 'message': message, 'prowlarr_pending': prowlarr_waits(message)})
 
 
 class Step:
@@ -526,6 +545,7 @@ def not_set_up(config, vpn, exc, asked_at, log):
         deployed(config['data_mount']),
         f'qBittorrent could not be set up: {exc}' + (f'. {said}' if said else ''),
         asked_at,
+        prowlarr_pending=prowlarr_waits(said),
     )
     log(f'Downloads through a VPN: qBittorrent could not be set up ({exc})')
 

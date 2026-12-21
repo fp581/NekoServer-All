@@ -14,6 +14,7 @@ import time
 import drive_table
 import guided_setup
 import questions
+import setup_progress
 from neko_common import cloud_files, photo_library, regular_files, sha256_file, usb_mount_command, version_parts
 
 DEPENDENCIES = ['storage']
@@ -547,9 +548,10 @@ def ask_ahead(config, prompt=input, output=print, free_of=free_before_mount):
 
 def asked_to_go_on(warn, prompt, output):
     """The warnings, numbered, and the question whether to go on with them."""
-    output('\n=== Drive space ===')
-    for number, line in enumerate(warn, 1):
-        output(f'{number}. {line}')
+    setup_progress.say_as(setup_progress.HEADING, output, '\n=== Drive space ===')
+    with setup_progress.lines_as(setup_progress.SAID):
+        for number, line in enumerate(warn, 1):
+            output(f'{number}. {line}')
     which = 'this drive' if len(warn) == 1 else 'these drives'
     return bool(questions.yes_no('drive_space', prompt, output, which=which))
 

@@ -559,7 +559,7 @@ class FirstCheckupTests(unittest.TestCase):
         # Checks still waiting for something to be set up do not make the server "need attention".
         run, _ = self.systemctl(set())  # no backup is switched on here: the checks alone decide
         out = []
-        waits = ['Check after a real reboot' + first_checkup.STILL]
+        waits = [first_checkup.Problem('Check after a real reboot', waits=True)]
         ok = first_checkup.run(self.config, out.append, run, checks=lambda config: (80, waits))
         self.assertTrue(ok)
         text = '\n'.join(out)
@@ -568,6 +568,11 @@ class FirstCheckupTests(unittest.TestCase):
         self.assertIn('      Check after a real reboot', text)
         ok = first_checkup.run(self.config, out.append, run, checks=lambda config: (80, [*waits, 'Drive space']))
         self.assertFalse(ok)
+        # Known by the check's state, not its words: a name that ends like STILL is still a fault.
+        out.clear()
+        alike = [first_checkup.Problem('Phone' + first_checkup.STILL)]
+        self.assertFalse(first_checkup.run(self.config, out.append, run, checks=lambda config: (80, alike)))
+        self.assertIn('Needs a look: Phone (still to set up)', '\n'.join(out))
 
     def test_a_partial_backup_is_not_called_done(self):
         # systemctl says it finished fine; its own report says part was left out.

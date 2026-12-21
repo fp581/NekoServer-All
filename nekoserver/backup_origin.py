@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 
 from neko_common import SHARED, atomic_json
+import setup_progress
 
 APPS_RECORD = 'installer/origin.json'  # the apps drive's own id (origin.rs APPS_RECORD)
 EARLIER = 'earlier'  # a backup that records no origin, made before the drive came into being
@@ -171,6 +172,9 @@ def let_go(config, found):
         atomic_json(path, {'format': 'neko-old-backups-v1', 'released': sorted(before | origins)})
 
 
+RELEASE_ASKED = 'Type yes to allow deleting them'  # the question of --release, as the window says it
+
+
 def main(argv=None, ask=input, out=print):
     import argparse
 
@@ -196,7 +200,9 @@ def main(argv=None, ask=input, out=print):
         out('To allow deleting them: sudo python3 backup_origin.py --config my-config.json --release')
         return 0
     out('Once you allow it, each new backup deletes the oldest of them. Restore what you need first.')
-    if ask('Type yes to allow deleting them: ').strip().lower() != 'yes':
+    with setup_progress.asked_as('text', RELEASE_ASKED):
+        allowed = ask('Type yes to allow deleting them: ').strip().lower() == 'yes'
+    if not allowed:
         out('Nothing was changed.')
         return 1
     let_go(config, found)

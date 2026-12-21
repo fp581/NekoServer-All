@@ -422,6 +422,7 @@ class BackRenameRefused(Review4):
         message = last_result(self.root)['message']
         self.assertNotIn('brought up to date', message)
         self.assertIn('Nothing was changed', message)
+        self.assertTrue(promises_nothing_changed(last_result(self.root)), 'by its code too')
 
 
 class NeverStops(Review4):
@@ -476,6 +477,7 @@ class BackRace(Review4):
             self.assertEqual(self.job('back', ID2, kind='movies', copy=ID), 1)
         self.assertEqual((old / 'Only Here (2026)/rescued.mkv').read_text(), 'the owner copied this here by hand')
         self.assertIn('Nothing was changed', last_result(self.root)['message'])
+        self.assertTrue(promises_nothing_changed(last_result(self.root)), 'by its code too')
 
     def test_finish_without_the_new_drive_says_it_is_not_connected(self):
         self.files(self.root / 'media', **UP)

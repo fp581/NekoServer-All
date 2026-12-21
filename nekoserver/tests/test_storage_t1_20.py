@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import migrate  # noqa: E402
 import neko_common  # noqa: E402
 import storage_jobs  # noqa: E402
-from tests.test_storage_jobs import ID, Jobs, last_result, saved_journal  # noqa: E402
+from tests.test_storage_jobs import ID, Jobs, last_result, promises_nothing_changed, saved_journal  # noqa: E402
 
 
 class NameTests(Jobs):
@@ -120,6 +120,7 @@ class StuckAddTests(Jobs):
             self.assertEqual(self.run_job('retry'), 1)
         self.assertEqual(self.started, [['nekoserver-app-backup.timer']])
         self.assertIn('Nothing was changed', last_result(self.root)['message'])
+        self.assertTrue(promises_nothing_changed(last_result(self.root)), 'by its code too')
 
     def test_trying_again_finishes_it(self):
         self.assertEqual(self.run_job('retry'), 0)

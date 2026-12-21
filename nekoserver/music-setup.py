@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 
 import music_client
+import setup_progress
 from neko_common import (
     SETTINGS_HELP,
     read_settings,
@@ -18,6 +19,11 @@ from neko_common import (
     media_services,
     music_library,
 )
+
+
+# The listener's login, asked in the setup window's words.
+LISTENER_ASKED = 'Listener username'
+PASSWORD_ASKED = 'Listener password (never saved as plaintext)'
 
 
 def main(argv=None):
@@ -50,8 +56,10 @@ def main(argv=None):
         print(
             'Open http://127.0.0.1:4533 on the server. Create your administrator, then a separate non-admin listener account.'
         )
-        user = input('Listener username: ').strip()
-        password = getpass.getpass('Listener password (never saved as plaintext): ')
+        with setup_progress.asked_as('text', LISTENER_ASKED):
+            user = input('Listener username: ').strip()
+        with setup_progress.asked_as('secret', PASSWORD_ASKED):
+            password = getpass.getpass('Listener password (never saved as plaintext): ')
         value = music_client.credential(user, password)
         del password
         try:

@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import storage_jobs  # noqa: E402
 from tests import test_storage_jobs as base  # noqa: E402
-from tests.test_storage_jobs import last_result  # noqa: E402
+from tests.test_storage_jobs import last_result, promises_nothing_changed  # noqa: E402
 from tests.test_storage_refusals import TB4, disk, part, world  # noqa: E402
 
 
@@ -51,6 +51,7 @@ class ReplacementDiskTests(base.Jobs):
             said = last_result(self.root)['message']
             self.assertIn('Add the replacement drive', said)
             self.assertIn('Nothing was changed', said)
+            self.assertTrue(promises_nothing_changed(last_result(self.root)), 'by its code too')
             erased.assert_not_called()
             self.page_showed(self.disk)
             self.run_job('use', **erase, extra_ok=True)

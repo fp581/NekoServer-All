@@ -8,6 +8,7 @@ import real_computer_guard  # noqa: F401  (first of all: no test touches the rea
 import contextlib
 import importlib.util
 import io
+import json
 import sys
 import tempfile
 import unittest
@@ -272,18 +273,19 @@ class StepTests(unittest.TestCase):
     def run_steps(self, selected, stop=None):
         ran = []
 
-        def step(label):
+        def step(label, needs):
             def action():
                 if label == stop:
                     raise KeyboardInterrupt
                 ran.append(label)
 
-            return label, action
+            return label, action, needs
 
+        needs = {'indexers': 'prowlarr', 'applications': 'prowlarr', connect.CLIENTS_STEP: 'qbittorrent'}
         labels = ['indexers', 'applications', connect.CLIENTS_STEP, 'pass on login']
         said = io.StringIO()
         with contextlib.redirect_stderr(said):
-            failed = connect.run_actions([step(label) for label in labels], selected)
+            failed = connect.run_actions([step(label, needs.get(label)) for label in labels], selected)
         return ran, failed, said.getvalue().splitlines()
 
     def test_without_prowlarr_its_two_steps_say_so_and_the_rest_run(self):
@@ -303,6 +305,22 @@ class StepTests(unittest.TestCase):
         self.assertEqual(ran, ['indexers', 'applications', 'pass on login'])
         self.assertEqual(failed, [connect.CLIENTS_STEP])
         self.assertEqual(said, [f'{connect.CLIENTS_STEP}: incomplete (qBittorrent is not selected for deployment)'])
+
+    def test_a_step_needs_its_app_by_its_mark_whatever_its_label(self):
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            failed = connect.run_actions([('Downloads', lambda: None, 'qbittorrent')], ['prowlarr'])
+        self.assertEqual(failed, ['Downloads'])
+        self.assertIn('qBittorrent is not selected for deployment', said.getvalue())
+
+    def test_what_could_not_be_done_is_written_for_the_media_folders_page(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(connect, 'PROBLEMS', []):
+            with contextlib.redirect_stdout(io.StringIO()) as said:
+                connect.problem('radarr: root folder incomplete (no answer)')
+            connect.problems_written(Path(folder) / 'problems.json')
+            written = json.loads((Path(folder) / 'problems.json').read_text())
+        self.assertEqual(written, ['radarr: root folder incomplete (no answer)'])
+        self.assertEqual(said.getvalue(), 'radarr: root folder incomplete (no answer)\n')
 
     def test_ctrl_c_in_one_step_stops_the_steps_after_it(self):
         ran, failed, said = self.run_steps(['prowlarr', 'qbittorrent'], stop='applications')

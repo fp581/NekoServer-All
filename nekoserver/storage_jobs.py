@@ -22,6 +22,7 @@ import types
 from pathlib import Path
 
 from neko_common import SHARED
+from setup_progress import LOG_FINISHED, LOG_NEEDS_SETUP, LOG_PASS, LOG_UNAVAILABLE, STEP_MARKERS
 
 # Disks are told apart by their names under /dev/disk/by-id, never by /dev/sdX alone.
 BY_ID = Path('/dev/disk/by-id')
@@ -40,8 +41,8 @@ LSBLK = 'NAME,KNAME,PATH,TYPE,SIZE,SERIAL,MODEL,TRAN,UUID,PARTUUID,FSTYPE,LABEL,
 TEST_FLAG = 'NEKOSERVER_STORAGE_TEST'
 
 WORDS = SHARED.get('storage_jobs', {}).get('role_words', {})
-# A cut-off job finished by the start of the computer (its `by`), not by Try again.
-AT_START = 'the start'
+# Who finishes a job that was cut off (its `by`): the start of the computer, or Try again.
+AT_START, BY_TRY_AGAIN = 'start', 'try_again'
 
 
 def testing():
@@ -70,34 +71,50 @@ class Said:
     """A job's words: `before`, the promise (`promise`, a key of PROMISE_WORDS, then `end`, the
     rest of its sentence), `after`, and a technical detail said last (`detail`, with all that is
     said after it, as in the words). Joined to other words with +, as strings are; str() gives the
-    words as the page shows them."""
+    words as the page shows them. `quoted` holds what setup said that the words quote (Quoted):
+    its steps' own promises that nothing was changed stay in the words only while the job itself
+    makes that promise."""
 
-    def __init__(self, before='', promise=None, end='', after='', detail=''):
+    def __init__(self, before='', promise=None, end='', after='', detail='', quoted=()):
         self.before, self.promise, self.end, self.after, self.detail = before, promise, end, after, detail
+        self.quoted = tuple(quoted)
 
     def but(self, **changed):
         """These words with some of their parts changed."""
         parts = {'before': self.before, 'promise': self.promise, 'end': self.end, 'after': self.after}
-        return Said(**{**parts, 'detail': self.detail, **changed})
+        return Said(**{**parts, 'detail': self.detail, 'quoted': self.quoted, **changed})
 
-    def words(self):
-        """The words without the detail."""
+    def text(self):
+        """The words without the detail, with what they quote as it was said."""
         promised = PROMISE_WORDS[self.promise] + self.end if self.promise else ''
         return self.before + promised + self.after
 
+    def words(self):
+        """The words without the detail."""
+        return self.as_promised(self.text())
+
     def __str__(self):
-        return self.words() + (DETAIL + self.detail if self.detail else '')
+        return self.as_promised(self.text() + (DETAIL + self.detail if self.detail else ''))
+
+    def as_promised(self, words):
+        """`words` of these with what they quote said whole only while they promise that nothing
+        was changed themselves."""
+        if self.promise not in NOTHING_CHANGED_PROMISES:
+            for quote in self.quoted:
+                words = quote.unpromised_in(words)
+        return words
 
     def __add__(self, more):
         if self.detail:
             return self.but(detail=self.detail + str(more))
         if not isinstance(more, Said):
             return self.but(after=self.after + more)
+        quoted = self.quoted + more.quoted
         if self.promise is None:
-            return self.words() + more
+            return more.but(before=self.text() + more.before, quoted=quoted)
         if more.promise is not None:
             raise ValueError('a job makes one promise at most')
-        return self.but(after=self.after + more.words(), detail=more.detail)
+        return self.but(after=self.after + more.text(), detail=more.detail, quoted=quoted)
 
     def __radd__(self, more):
         return self.but(before=more + self.before)
@@ -114,7 +131,7 @@ class Said:
         """The words without a promise that nothing was changed (and the rest of its sentence),
         with no spaces at their end."""
         kept = self.but(promise=None, end='') if self.promise in NOTHING_CHANGED_PROMISES else self
-        return Said(kept.words().rstrip(), detail=kept.detail)
+        return Said(kept.words().rstrip(), detail=kept.detail, quoted=kept.quoted)
 
 
 def said_of(words):
@@ -122,10 +139,54 @@ def said_of(words):
     return words if isinstance(words, Said) else Said(str(words))
 
 
+# The sentences setup's steps end a reason with when they refused before changing anything
+# (modules/storage.py, modules/network_storage.py, modules/docker.py, gateway_tools.py,
+# modules/tv.py, and older releases' steps alike). A Drives job reads setup's reasons back
+# from its log as plain words, where nothing marks them: these exact sentences, frozen, are
+# how the job finds a step's own promise in them (Quoted). Never reworded with the steps' words.
+OLD_STEP_PROMISES = re.compile(
+    r' ?\b(?:Nothing was changed|Everything is as it was before(?: the job| it)?)(?:\.|(?=[;,)]|$))'
+    r'|; nothing was changed\b| \(nothing was changed\)'
+)
+
+
+def old_step_promises_dropped(words):
+    """`words` setup said (plain words from its log) without its steps' own promises that
+    nothing was changed (OLD_STEP_PROMISES)."""
+    return OLD_STEP_PROMISES.sub('', words)
+
+
+class Quoted:
+    """What setup said when a job ran it again and it stopped (`words`), as a job's words quote
+    it: whole while the job promises that nothing was changed, and without its steps' own
+    promises otherwise (`unpromised`), so a quoted step can never make that promise for a job
+    that kept or changed something. Also when the quote's last full stop was left out."""
+
+    def __init__(self, words):
+        self.words = str(words)
+        self.unpromised = old_step_promises_dropped(self.words)
+
+    def __str__(self):
+        return self.words
+
+    def unpromised_in(self, text):
+        """`text` with this quote in it said without its steps' promises."""
+        whole, plain = self.words, self.unpromised
+        text = text.replace(whole, plain)
+        return text.replace(whole.rstrip('.'), plain.rstrip('.'))
+
+
+def quoting(words, *quotes):
+    """`words` (plain) that quote what setup said (each a Quoted, or None), as Said."""
+    return Said(words, quoted=[quote for quote in quotes if quote is not None])
+
+
 # The end of what a refused change says.
 NOTHING_CHANGED = Said(promise='nothing_changed', end='.')
 AND_NOTHING_CHANGED = ' ' + NOTHING_CHANGED
 AND_AS_BEFORE = Said(' ', 'as_before', '.')
+# What a job stopped before its commit point says when the files and settings are as they were.
+FILES_AND_SETTINGS_KEPT = Said(promise='files_and_settings_kept', end='.')
 
 
 # ---- what is plugged in ------------------------------------------------------------------
@@ -2270,11 +2331,16 @@ def drive_setup(job, name):
     except RuntimeError as error:
         # The drive steps passed and the drive is mounted: another step failed (an image
         # download), and the drive is added all the same.
+        quote = Quoted(error)
         if refused_place(job, None) or not os.path.ismount(extra_mount_root() / name):
-            raise
+            # Said in words that never promise nothing was changed (ended_by_error).
+            raise RuntimeError(quote.unpromised) from error
         raise Stop(
-            f'{place_words(name)} is added and ready to use. Setup was run again for it, and a step that does not '
-            f'use the drive failed: {error}',
+            quoting(
+                f'{place_words(name)} is added and ready to use. Setup was run again for it, and a step that '
+                f'does not use the drive failed: {quote}',
+                quote,
+            ),
             'Once that is fixed, run setup again: sudo bash install.sh',
         ) from error
 
@@ -2355,9 +2421,13 @@ def told_every_service(job, done):
     try:
         setup_again(job)
     except RuntimeError as problem:
+        quote = Quoted(problem)
         raise Stop(
-            f'{done} NekoServer could not run setup again to tell every service ({problem}). Until it does, the '
-            'Drives page may still show the drive as in use.',
+            quoting(
+                f'{done} NekoServer could not run setup again to tell every service ({quote}). Until it does, '
+                'the Drives page may still show the drive as in use.',
+                quote,
+            ),
             'Run setup again on your server: sudo bash install.sh',
         ) from problem
 
@@ -3134,19 +3204,20 @@ def finish_lost(job, kind, here):
 
     undo_lost_switch(job, kind, here)
     stopped = migrate.stop_writers(out=job.out, note=lambda units: None, own=left_alone())
-    also = ''
+    also, quote = '', None
     try:
         setup_again(job)
     except Exception as error:  # noqa: BLE001
         # Said; the files and the settings are as before the move.
-        also = f' Setup was run again for {place_words(here)}, and it stopped: {error}'
+        quote = Quoted(error)
+        also = f' Setup was run again for {place_words(here)}, and it stopped: {quote}'
     finally:
         migrate.start_again(stopped, job.out)
     kept, to = job.undo().get('kept'), job.undo()['to']
     gone = away(job.config, to) or f'{place_words(to)} is not connected.'
     went_away = job.undo().get('away') == to
     raise Stop(
-        lost_words(kind, place_words(to), place_words(here), gone, went_away) + also,
+        quoting(lost_words(kind, place_words(to), place_words(here), gone, went_away) + also, quote),
         f'To move {verb(kind, "them")}, start the move again on the Drives page.'
         + (f' What was at the new place is set aside in {kept}. Look there for anything added since.' if kept else ''),
         power_cut_said=not went_away,
@@ -3166,32 +3237,42 @@ def finish_move(job, kind, here, stopped):
         migrate.start_again(stopped, job.out)
         finish_lost(job, kind, here)
     gone = away(job.config, here)
-    other = None if job.undo().get('set_up') else set_up_after_switch(job, kind, here, stopped, gone)
+    error = None if job.undo().get('set_up') else set_up_after_switch(job, kind, here, stopped, gone)
+    other = Quoted(error) if error else None
     not_retired = retire_after_switch(job, kind, here, stopped)
     if not_retired:
         raise Stop(
-            f'Your {KIND_WORDS[kind]} {verb(kind, "are")} on {place_words(to)} now, and {verb(kind, "their")} apps '
-            f'use {verb(kind, "them")} there. NekoServer could not move the old folders on {place_words(here)} '
-            f'aside into the old copy. They stay where they were, and nothing in them is lost: '
-            f'{listed([str(p) for p in paths(job.config, kind, here) if p.exists()], 0)}. The Drives page shows them. '
-            'NekoServer tries again at the next change and the next start.'
-            + (f' Setup was run again for the move, and it stopped too: {other}' if other else '')
-            + ' '
+            quoting(
+                f'Your {KIND_WORDS[kind]} {verb(kind, "are")} on {place_words(to)} now, and {verb(kind, "their")} '
+                f'apps use {verb(kind, "them")} there. NekoServer could not move the old folders on '
+                f'{place_words(here)} aside into the old copy. They stay where they were, and nothing in them is '
+                f'lost: {listed([str(p) for p in paths(job.config, kind, here) if p.exists()], 0)}. The Drives page '
+                'shows them. NekoServer tries again at the next change and the next start.'
+                + (f' Setup was run again for the move, and it stopped too: {other}' if other else '')
+                + ' ',
+                other,
+            )
             + trouble_said(not_retired, job.config),
             READ_ONLY_ADVICE.format(drive=place_words(here)),
         )
     if other and gone:
         raise Stop(
-            f'Your {KIND_WORDS[kind]} {verb(kind, "are")} on {place_words(to)} now. {gone} Setup was run again for the '
-            f'move, and it stopped: {other}',
+            quoting(
+                f'Your {KIND_WORDS[kind]} {verb(kind, "are")} on {place_words(to)} now. {gone} Setup was run again '
+                f'for the move, and it stopped: {other}',
+                other,
+            ),
             f'Run setup again once {place_words(here)} is connected again, or once nothing else is on it and you '
             'have pressed Stop using this drive for it: sudo bash install.sh',
         )
     if other:
         raise Stop(
-            f'Your {KIND_WORDS[kind]} {verb(kind, "are")} on {place_words(job.undo()["to"])} now, and '
-            f'{verb(kind, "their")} apps use {verb(kind, "them")} there. Setup was run again for the move, and a '
-            f'step that does not use {verb(kind, "them")} failed: {other}',
+            quoting(
+                f'Your {KIND_WORDS[kind]} {verb(kind, "are")} on {place_words(job.undo()["to"])} now, and '
+                f'{verb(kind, "their")} apps use {verb(kind, "them")} there. Setup was run again for the move, and '
+                f'a step that does not use {verb(kind, "them")} failed: {other}',
+                other,
+            ),
             'Once that is fixed, run setup again: sudo bash install.sh',
         )
     job.progress('check')
@@ -3293,12 +3374,10 @@ KIND_STEPS = {
     'music': ('media', 'music', 'music_backup', 'samba'),
     'backups': ('app_backup', 'host_backup', 'photo_backup', 'maintenance', 'backup_cards'),
 }
-# The installer's log markers (installer.MARKERS writes them): a format, read in logs an older
-# release wrote too, so never reworded or translated.
-PASSED, NEEDS_SETUP, NOT_HERE = 'PASS', 'NEEDS SETUP', 'UNAVAILABLE'
-STEP_MARKERS = ('START', PASSED, 'FAILED', NEEDS_SETUP, NOT_HERE, 'BLOCKED')
-FINISHED_MARKER = 'Finished:'
-STEP_LINE = re.compile(r'(?:^|\] )(' + '|'.join(STEP_MARKERS) + r') ([a-z_]+)')
+# The installer's log markers, as it writes them (setup_progress holds them, a format read in
+# logs an older release wrote too): a step line's marker, then its step.
+PASSED, NEEDS_SETUP, NOT_HERE = (marker.strip() for marker in (LOG_PASS, LOG_NEEDS_SETUP, LOG_UNAVAILABLE))
+STEP_LINE = re.compile(r'(?:^|\] )(' + '|'.join(marker.strip() for marker in STEP_MARKERS) + r') ([a-z_]+)')
 FINE = (PASSED, NOT_HERE)
 # NEEDS SETUP is a pass only for the backup steps (their drive not plugged in): a step that
 # points an app at its folders may stop for the person before it wrote them.
@@ -3318,7 +3397,7 @@ def refused_place(job, kind):
         found = STEP_LINE.search(line)
         if found:
             last[found[2]], ended = found[1], False
-        elif FINISHED_MARKER in line:
+        elif LOG_FINISHED in line:
             ended = True
     return not ended or any(
         last.get(step, PASSED) not in (*FINE, *((NEEDS_SETUP,) if step in BACKUP_STEPS else ()))
@@ -3341,7 +3420,7 @@ def unswitch(job, kind, here, stopped, why):
     job.journal('unswitch', True, change=back_change, why=str(why))
     job.progress('unswitch')
     earlier = job.undo().get('stopped_again') or []
-    also = ''
+    also, quote = '', None
     try:
         migrate.stop_writers(
             out=job.out,
@@ -3361,14 +3440,19 @@ def unswitch(job, kind, here, stopped, why):
             setup_again(job)
         except Exception as error:  # noqa: BLE001
             # Said; the files and the settings are as before.
-            also = f' Setup was run again for {place_words(here)}, and it stopped too: {error}'
+            quote = Quoted(error)
+            also = f' Setup was run again for {place_words(here)}, and it stopped too: {quote}'
     finally:
         # Whatever stopped the undo, the apps run again: the journal still says "unswitch",
         # so the next start goes on with it before Docker.
         migrate.start_again(list(dict.fromkeys([*(stopped or []), *job.undo().get('stopped_again', [])])), job.out)
         paused(job)
+    # `why` is what setup said when it refused the new place (also as an older release kept it in
+    # the journal): quoted, as `also` is.
+    words = said_of(unswitch_words(job, kind, here, to, why) + also)
     raise Stop(
-        unswitch_words(job, kind, here, to, why) + also, f'Setup\'s log says why: {job.state / f"setup-{job.id}.log"}'
+        words.but(quoted=[*words.quoted, Quoted(why), *([quote] if quote else [])]),
+        f'Setup\'s log says why: {job.state / f"setup-{job.id}.log"}',
     )
 
 
@@ -4480,13 +4564,22 @@ WORK = {'use': use, 'release': release, 'move': move, 'back': back, 'delete_old'
 # ---- D: a mirror's replacement drive (mirror_add.py, with this file's erase) ---------------
 
 
+# The programs whose words mirror_add reads ("missing", "faulty", "write errs"), run in English
+# whatever language the PC is set to: they print device paths and numbers, never a person's names
+# (findmnt does, as the system's language writes them, so it keeps that language).
+IN_ENGLISH = ('btrfs', 'mdadm')
+
+
 def ran(argv, timeout=None):
     """(exit code, what it said) of a command, for mirror_add: a missing tool, or one past
     its time limit, says so."""
     import subprocess
 
+    from neko_common import in_english
+
+    env = in_english() if argv[0] in IN_ENGLISH else None
     try:
-        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False, env=env)
     except (OSError, subprocess.TimeoutExpired) as error:
         return 127, str(error)
     return done.returncode, done.stdout + done.stderr
@@ -4881,7 +4974,7 @@ def tried(job, held):
             return code
         cut = Job(saved['request'], job.config, job.settings_files, job.state, job.folder, job.out)
         cut.held = held
-        return finish_held(cut, saved, by='Try again')
+        return finish_held(cut, saved, by=BY_TRY_AGAIN)
     finally:
         # However it ended, what this run stopped runs again: nothing a finish does after a
         # cut deletes what the apps write meanwhile (carry_over only adds).
@@ -5169,14 +5262,10 @@ def ended_by_error(job, error):
         # Kept, so Try again or the next start put back what it had begun (undo_cut_off).
         job.result('failed', f'The change stopped before it was finished. {said}', stuck_advice(job.config, saved))
         return
-    before = (
-        'Your files are still where they were, and your settings were not changed.'
-        if saved
-        else 'It stopped before it changed anything.'
-    )
+    before = FILES_AND_SETTINGS_KEPT if saved else 'It stopped before it changed anything.'
     job.result(
         'failed',
-        undone_words(job, f'The change stopped. {before} ' + said),
+        undone_words(job, 'The change stopped. ' + before + ' ' + said),
         'Press Look again to see where your files are now.' + (BACK_AGAIN if job.action == 'back' else ''),
     )
     job.done()
@@ -5188,10 +5277,9 @@ def away_promise(job):
     undo = job.undo()
     to, staging = undo.get('to'), undo.get('staging')
     if job.action == 'move' and to and staging and away(job.config, to):
-        return (
-            'Your files are still where they were, and your settings were not changed. What NekoServer had '
-            f'copied so far stays on {place_words(to)}, in {staging}. Once the drive is connected again, the '
-            'Drives page lists it under Set-aside files.'
+        return FILES_AND_SETTINGS_KEPT.then(
+            f' What NekoServer had copied so far stays on {place_words(to)}, in {staging}. Once the drive is '
+            'connected again, the Drives page lists it under Set-aside files.'
         )
     return NOTHING_CHANGED
 
@@ -5270,7 +5358,7 @@ def committed_finished(job, saved, settings_files, hand_off):
         if hand_off:
             hand_to_finish(settings_files)
         return
-    finish_cut_off(job, saved, by=AT_START if hand_off else 'Try again')
+    finish_cut_off(job, saved, by=AT_START if hand_off else BY_TRY_AGAIN)
 
 
 def still_away(config, saved):

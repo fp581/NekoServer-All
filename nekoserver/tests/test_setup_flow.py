@@ -81,6 +81,7 @@ class PreflightTests(unittest.TestCase):
         self.assertIn('setenforce 0', out.getvalue())
         self.assertNotIn('Docker', out.getvalue())  # installed later by setup itself
         self.assertNotIn('Memory', out.getvalue())  # a note, not a reason to stop
+        self.assertEqual(capabilities.missing(rows), [capabilities.SELINUX_ENFORCING], 'only SELinux stops it')
         self.assertEqual(capabilities.preflight(rows[1:], io.StringIO()), 0)
 
     def test_a_folder_older_than_the_server_is_stopped_before_it_sets_the_old_release_up(self):
@@ -1240,6 +1241,7 @@ class SetupWindowTests(unittest.TestCase):
         self.assertEqual(seen['now'], ['IN THE TERMINAL TOO', 'NekoServer recovery', '\n'.join(lines), 'said'])
         self.assertEqual((seen['stepsHidden'], seen['running'], seen['progressHidden']), (True, 'running alone', True))
         self.assertEqual(seen['badge'], 'Working…')
+        self.assertEqual(seen['badgeState'], 'working')
         # A question of the menu is asked as setup's own are, under the menu's name.
         asked = {
             **state,
@@ -1329,11 +1331,14 @@ class SetupWindowTests(unittest.TestCase):
                 said = dict(zip(('badge', 'label'), wizard_badge(outcome)))
                 seen = self.page([{**done, 'outcome': {'outcome': outcome, 'optional': 0, **said}}])
                 self.assertEqual((seen['badge'], seen['label']), (badge, label))
+                self.assertEqual(seen['badgeState'], outcome)
         # A window of an older setup, without the outcome: the verdict, and never FINISHED unless ready.
         seen = self.page([{**done, 'complete': False}])
         self.assertEqual((seen['badge'], seen['label']), ('Needs you', 'NOT FINISHED YET'))
+        self.assertEqual(seen['badgeState'], 'pending')
         seen = self.page([{**done, 'stopped': True, 'complete': False}])
         self.assertEqual((seen['badge'], seen['label']), ('Stopped', 'STOPPED'))
+        self.assertEqual(seen['badgeState'], 'stopped')
 
     def test_the_finishing_page_says_what_is_left_and_tries_a_step_again(self):
         import finish_page

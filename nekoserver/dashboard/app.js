@@ -658,6 +658,12 @@ function keyed(node, key) {
   node.dataset.focus = key;
   return node;
 }
+/* A fixed name for a part of the page that is not a control (data-part), so tests find
+ * the part by it, never by its words, which may change. */
+function marked(node, part) {
+  node.dataset.part = part;
+  return node;
+}
 /* What a control is called for withFocus: its stable name (keyed), else its kind and what
  * a screen reader says for it. */
 function focusName(n) {
@@ -1907,19 +1913,20 @@ const VPN_STREAMING =
   ', so setup leaves it off.';
 const VPN_FREE_PLANS =
   'Free VPN plans usually forbid torrent downloads like these, and they are slow. Use a paid plan that allows them.';
-/* The VPN's state: [badge class, badge word, sentence]. */
+/* The VPN's state: [badge class, badge word, sentence, the state's fixed name]. */
 function vpnState(v) {
   const address = text(v.address);
   return firstOf(
     [
-      [v.state === 'unknown', ['unknown', 'Not known', 'Unknown while the apps drive is not connected.']],
-      [v.changing, ['running', 'Changing', 'Setting up qBittorrent again. This takes a minute.']],
+      [v.state === 'unknown', ['unknown', 'Not known', 'Unknown while the apps drive is not connected.', 'unknown']],
+      [v.changing, ['running', 'Changing', 'Setting up qBittorrent again. This takes a minute.', 'changing']],
       [
         v.not_applied && v.wanted,
         [
           'warning',
           'Not switched on yet',
-          "You switched the VPN on, but it is not in use yet. qBittorrent is stopped, still downloads from your home address or still uses your previous VPN file. Or Prowlarr's searches do not use the VPN yet. The message below says why. Fix that, then press Try again."
+          "You switched the VPN on, but it is not in use yet. qBittorrent is stopped, still downloads from your home address or still uses your previous VPN file. Or Prowlarr's searches do not use the VPN yet. The message below says why. Fix that, then press Try again.",
+          'not_on_yet'
         ]
       ],
       [
@@ -1927,7 +1934,8 @@ function vpnState(v) {
         [
           'warning',
           'Not switched off yet',
-          'You switched the VPN off, but qBittorrent still runs through it, or Prowlarr still sends its searches through it. The message below says why. Fix that, then press Try again.'
+          'You switched the VPN off, but qBittorrent still runs through it, or Prowlarr still sends its searches through it. The message below says why. Fix that, then press Try again.',
+          'not_off_yet'
         ]
       ],
       [
@@ -1937,36 +1945,43 @@ function vpnState(v) {
           'Connected',
           address
             ? 'To the outside world, your downloads come from ' + address + ', not your home address.'
-            : 'Downloads come from the VPN, not your home address.'
+            : 'Downloads come from the VPN, not your home address.',
+          'connected'
         ]
       ],
-      [v.state === 'starting', ['running', 'Connecting', 'The VPN is connecting.']],
+      [v.state === 'starting', ['running', 'Connecting', 'The VPN is connecting.', 'connecting']],
       [
         v.state === 'no_answer',
-        ['unknown', 'Not known', 'Docker did not answer just now. NekoServer checks the VPN again shortly.']
+        [
+          'unknown',
+          'Not known',
+          'Docker did not answer just now. NekoServer checks the VPN again shortly.',
+          'no_answer'
+        ]
       ],
       [
         v.state === 'down',
         [
           'critical',
           'Not connected',
-          'The VPN is on but not connected. Downloads are stopped until it connects, so nothing goes out from your home address.'
+          'The VPN is on but not connected. Downloads are stopped until it connects, so nothing goes out from your home address.',
+          'down'
         ]
       ],
       [
         v.wanted && !v.file,
-        ['warning', 'No VPN file', 'The VPN is switched on, but no VPN file is saved yet. Add one below.']
+        ['warning', 'No VPN file', 'The VPN is switched on, but no VPN file is saved yet. Add one below.', 'no_file']
       ]
     ],
-    ['neutral', 'Off', 'qBittorrent downloads from your home address.']
+    ['neutral', 'Off', 'qBittorrent downloads from your home address.', 'off']
   );
 }
 function vpnCard(s) {
   const v = object(s?.download_vpn);
   if (!s?.download_vpn) return null;
   const card = el('div', 'card download-vpn'),
-    [level, word, said] = vpnState(v);
-  card.append(el('strong', '', 'Downloads through a VPN'), badge(level, word), el('p', '', said));
+    [level, word, said, id] = vpnState(v);
+  card.append(el('strong', '', 'Downloads through a VPN'), marked(badge(level, word), 'vpn:' + id), el('p', '', said));
   if (text(v.message)) card.append(longText('', text(v.message)));
   card.append(
     el(
@@ -2707,12 +2722,18 @@ function restoreTried(s) {
     ...(list(object(s.nest).backups).length ? ['nest_restore'] : [])
   ];
   if (!needed.length) {
-    return { result: ['unknown', 'Nothing to test'], words: 'No backup that can be tested this way is set up yet.' };
+    return {
+      result: ['unknown', 'Nothing to test'],
+      words: 'No backup that can be tested this way is set up yet.',
+      tests: { tested: [], failed: [], untested: [] }
+    };
   }
   const said = s.restore_said && typeof s.restore_said === 'object' ? s.restore_said : {};
   const tested = needed.filter(id => said[id] === 'seen'),
     failed = needed.filter(id => said[id] === 'not_working'),
     untested = needed.filter(id => !['seen', 'not_working'].includes(said[id]));
+  // Which tests are in which state, by their ids (what the words below name).
+  const tests = { tested, failed, untested };
   const names = ids => ids.map(id => RESTORE_NAMES[id]).join(', ');
   const others = [...failed, ...untested].filter(id => id !== 'nest_restore');
   const nestLeft = [...failed, ...untested].includes('nest_restore');
@@ -2727,21 +2748,24 @@ function restoreTried(s) {
         '. Find out why before you rely on those backups. The guide helps. Then try the test again.' +
         (tested.length ? ' Tested: ' + names(tested) + '.' : '') +
         (untested.length ? ' Not tested yet: ' + names(untested) + '.' : '') +
-        how
+        how,
+      tests
     };
   }
   if (!untested.length) {
-    return { result: ['pass', 'Yes'], words: 'Tested and confirmed: ' + names(tested) + '.' };
+    return { result: ['pass', 'Yes'], words: 'Tested and confirmed: ' + names(tested) + '.', tests };
   }
   if (!tested.length) {
     return {
       result: ['needs_setup', 'Not yet'],
-      words: 'Not tested yet: ' + names(untested) + '.' + how
+      words: 'Not tested yet: ' + names(untested) + '.' + how,
+      tests
     };
   }
   return {
     result: ['warning', tested.length + ' of ' + needed.length],
-    words: 'Tested: ' + names(tested) + '. Not tested yet: ' + names(untested) + '.' + how
+    words: 'Tested: ' + names(tested) + '. Not tested yet: ' + names(untested) + '.' + how,
+    tests
   };
 }
 function renderProtection(s, fresh) {
@@ -3405,9 +3429,15 @@ function renderCards() {
     row.append(el('strong', '', offer.name), el('p', offer.action || offer.check ? '' : 'reason', offer.said));
     let act = null;
     if (offer.action) {
-      act = button(offer.action, () => enrolDialog(d, next), 'button small');
+      act = keyed(
+        button(offer.action, () => enrolDialog(d, next), 'button small'),
+        'cards-enrol:' + next
+      );
     } else if (offer.check) {
-      act = button('Check this card', () => checkDialog(d, offer.check), 'button small secondary');
+      act = keyed(
+        button('Check this card', () => checkDialog(d, offer.check), 'button small secondary'),
+        'cards-check:' + offer.check
+      );
     }
     if (act) {
       act.disabled = busy;
@@ -3674,7 +3704,12 @@ function copyBox(textValue) {
   box.rows = 3;
   box.value = textValue;
   const row = el('div', 'dialog-actions');
-  row.append(button('Copy', () => copy(textValue), 'button small'));
+  row.append(
+    keyed(
+      button('Copy', () => copy(textValue), 'button small'),
+      'copy'
+    )
+  );
   return [box, row];
 }
 function when(at) {
@@ -3844,7 +3879,10 @@ function nestHeldBox(c) {
   );
   const row = el('div', 'dialog-actions');
   row.append(
-    button('Restore', () => nestRestoreFrom(c, found), 'button small'),
+    keyed(
+      button('Restore', () => nestRestoreFrom(c, found), 'button small'),
+      'nest-restore-from'
+    ),
     keyed(
       button('Start new backups', () => nestStartNewDialog(c), 'button small secondary'),
       'nest-start-new'
@@ -3898,7 +3936,10 @@ function nestBackupCard(c) {
   card.append(
     cardHeading(
       'Backups to ' + text(nest.from, 'the family nest'),
-      held ? badge('warning', 'Waiting for you') : badge(level, words)
+      marked(
+        held ? badge('warning', 'Waiting for you') : badge(level, words),
+        'nest-state:' + (held ? 'held' : text(status.state, 'idle'))
+      )
     )
   );
   card.append(...nestHeldBox(c));
@@ -4110,17 +4151,17 @@ function nestAskingForPoints(listed) {
 /* The restore card's heading, the last restore's words and how the list of restore points
    was asked for. */
 function nestRestoreHead(card, c, restore, listed) {
-  const [level, heading] = firstOf(
+  const [level, heading, done] = firstOf(
     [
-      [restore.state === 'running', ['running', 'Restoring']],
-      [restore.state === 'completed' && words(restore.left_out).length > 0, ['warning', 'Restored in part']],
-      [restore.state === 'completed', ['pass', 'Restored']],
-      [restore.state === 'failed', ['fail', 'Restore failed']]
+      [restore.state === 'running', ['running', 'Restoring', 'running']],
+      [restore.state === 'completed' && words(restore.left_out).length > 0, ['warning', 'Restored in part', 'in_part']],
+      [restore.state === 'completed', ['pass', 'Restored', 'completed']],
+      [restore.state === 'failed', ['fail', 'Restore failed', 'failed']]
     ],
-    ['neutral', 'Restore']
+    ['neutral', 'Restore', 'none']
   );
   card.id = nestCardId('restore', c);
-  card.append(cardHeading('Restore files', badge(level, heading)));
+  card.append(cardHeading('Restore files', marked(badge(level, heading), 'restore:' + done)));
   if (restore.message) {
     card.append(el('p', restore.state === 'failed' ? 'reason' : '', restore.message));
   }
@@ -4403,7 +4444,10 @@ function nestBrowseBox(c, chosen, target) {
   if (seen.snapshot !== point.id || !seen.path) {
     box.append(
       hint('Look through this backup folder by folder, and bring back only what you need.'),
-      button('Look inside', () => into(tops[0] || '/'), 'button small secondary')
+      keyed(
+        button('Look inside', () => into(tops[0] || '/'), 'button small secondary'),
+        'nest-look-inside'
+      )
     );
     return box;
   }
@@ -4446,11 +4490,11 @@ const KIT_KEPT = {
 };
 function nestKitState(kit) {
   if (numeric(kit.saved_at)) {
-    return ['pass', 'Saved on a USB key', 'Saved on a USB key ' + when(kit.saved_at) + '.'];
+    return ['pass', 'Saved on a USB key', 'Saved on a USB key ' + when(kit.saved_at) + '.', 'saved'];
   }
   if (numeric(kit.kept_elsewhere_at)) {
     const [label, words] = KIT_KEPT[kit.how] || ['You have it', 'You said you keep it'];
-    return ['pass', label, words + ' (' + when(kit.kept_elsewhere_at) + '). Keep it away from your server.'];
+    return ['pass', label, words + ' (' + when(kit.kept_elsewhere_at) + '). Keep it away from your server.', 'kept'];
   }
   const keep =
     ' Save it on a USB key below. Or store it on paper or in a password manager, and press the button that says so. Until then, Needs attention reminds you.';
@@ -4461,17 +4505,18 @@ function nestKitState(kit) {
       'The kit you saved (' +
         when(kit.outdated_at) +
         ') is from before you connected again, so it opens only your old space. Save a new one.' +
-        keep
+        keep,
+      'outdated'
     ];
   }
-  return ['warning', 'Save a copy', 'No copy of the kit is saved yet.' + keep];
+  return ['warning', 'Save a copy', 'No copy of the kit is saved yet.' + keep, 'not_saved'];
 }
 function nestKitCard(c) {
   const card = el('article', 'card');
   const saved = object(c.kit);
   card.id = nestCardId('kit', c);
-  const [level, label, said] = nestKitState(saved);
-  card.append(cardHeading('Recovery Kit', badge(level, label)));
+  const [level, label, said, keptHow] = nestKitState(saved);
+  card.append(cardHeading('Recovery Kit', marked(badge(level, label), 'kit:' + keptHow)));
   card.append(
     el(
       'p',
@@ -4718,10 +4763,10 @@ function nestSlotCheck(slot) {
       : '';
   const head = 'Last check of these backups (' + when(c.at) + ')';
   if (c.result === 'ok') {
-    return [el('p', '', head + ': they read back exactly as they were saved.' + far)];
+    return [marked(el('p', '', head + ': they read back exactly as they were saved.' + far), 'slot-check:ok')];
   }
   if (c.result === 'damaged') {
-    const box = el('div', 'callout');
+    const box = marked(el('div', 'callout'), 'slot-check:damaged');
     box.append(
       el('strong', '', head + ' found damage'),
       el('p', 'reason', text(c.message)),
@@ -4735,7 +4780,7 @@ function nestSlotCheck(slot) {
     );
     return [box];
   }
-  return [el('p', 'reason', head + ': ' + text(c.message))];
+  return [marked(el('p', 'reason', head + ': ' + text(c.message)), 'slot-check:' + text(c.result))];
 }
 /* When the slot last received a backup, and a warning once that is longer ago than the
    server's limit (host.rs LATE_AFTER, 3 days): the person keeping the backups hears it too
@@ -4776,7 +4821,19 @@ function nestSlotCard(h, slot) {
   );
   const card = el('article', 'card');
   card.id = 'nest-slot-' + text(slot.id);
-  card.append(cardHeading(text(slot.name, slot.id), badge(away || usage.nearly_full ? 'warning' : 'pass', said)));
+  const use = firstOf(
+    [
+      [away, 'away'],
+      [usage.nearly_full, 'nearly_full']
+    ],
+    'in_use'
+  );
+  card.append(
+    cardHeading(
+      text(slot.name, slot.id),
+      marked(badge(away || usage.nearly_full ? 'warning' : 'pass', said), 'slot:' + use)
+    )
+  );
   if (away) {
     card.append(
       el(
@@ -4948,7 +5005,7 @@ function machineName(name) {
 function nestMachineShareHelp(slot, machine) {
   const who = text(slot.name, 'the family member');
   const name = text(machine.name, 'the nest machine');
-  const box = el('details');
+  const box = marked(el('details'), 'reach:nest-machine');
   // The help stays open until backups have come in; no usage counts as none.
   box.open = (Number(object(slot.usage).used) || 0) <= 64e6;
   const rule = el('details');
@@ -5013,7 +5070,7 @@ function nestReachHelp(h, slot) {
   }
   const who = text(slot.name, 'the family member');
   const login = text(slot.login);
-  const box = el('details');
+  const box = marked(el('details'), 'reach:server');
   // An empty slot shows some 18 MB (its file system): open until backups have come in.
   box.open = (Number(object(slot.usage).used) || 0) <= 64e6;
   box.append(
@@ -5568,7 +5625,7 @@ function libraryMemberCard(lib, m) {
     if (m.jellyfin && m.way !== 'all') {
       card.append(libraryPicker(m));
     }
-    const change = el('details');
+    const change = marked(el('details'), 'library-change');
     const form = libraryChoices(lib, m);
     change.append(
       el('summary', '', 'Change what ' + who + ' gets'),
@@ -5581,18 +5638,21 @@ function libraryMemberCard(lib, m) {
     card.append(change);
   }
   card.append(
-    button(
-      'Remove ' + who,
-      () =>
-        confirmDialog(
-          'FAMILY NEST',
-          'Remove ' + who + '?',
-          'Their logins in Jellyfin, Navidrome and Seerr are deleted, with their history there. You can’t undo this. Also stop sharing the library machine with them in Tailscale.',
-          'Remove ' + who,
-          () => void libraryAsk('nest-library-remove', { member: text(m.id) }),
-          true
-        ),
-      'button small secondary'
+    keyed(
+      button(
+        'Remove ' + who,
+        () =>
+          confirmDialog(
+            'FAMILY NEST',
+            'Remove ' + who + '?',
+            'Their logins in Jellyfin, Navidrome and Seerr are deleted, with their history there. You can’t undo this. Also stop sharing the library machine with them in Tailscale.',
+            'Remove ' + who,
+            () => void libraryAsk('nest-library-remove', { member: text(m.id) }),
+            true
+          ),
+        'button small secondary'
+      ),
+      'library-remove'
     )
   );
   return card;
@@ -7747,11 +7807,16 @@ function processCount(p, rows) {
   }
   return (numeric(p.count) ? p.count : rows.length) + ' running';
 }
+/* Whether a process row is found by what was typed in the search box: its name, its app's
+ * name, its app's id (the same in every language) or its number. */
+function processMatches(r, query) {
+  return (text(r.name) + ' ' + appName(r) + ' ' + text(r.app) + ' ' + r.pid).toLowerCase().includes(query);
+}
 function renderProcesses() {
   const p = object(state.processes),
     rows = list(p.rows);
   const query = $('process-search').value.trim().toLowerCase();
-  const shown = rows.filter(r => (text(r.name) + ' ' + appName(r) + ' ' + r.pid).toLowerCase().includes(query));
+  const shown = rows.filter(r => processMatches(r, query));
   shown.sort(PROCESS_SORTS[$('process-sort').value] || PROCESS_SORTS.cpu);
   const pages = Math.max(1, Math.ceil(shown.length / 50));
   state.processPage = Math.min(state.processPage, pages - 1);
@@ -8440,7 +8505,10 @@ function waitingRow(app, name, w, waiting = [w]) {
   const actions = el('div', 'update-actions');
   if (!(app in PART_NAMES)) {
     actions.append(
-      button('Update now', () => confirmUpdateNow(app, name, text(w.version, 'the new version'), text(w.sig)))
+      keyed(
+        button('Update now', () => confirmUpdateNow(app, name, text(w.version, 'the new version'), text(w.sig))),
+        'update-now:' + app
+      )
     );
   }
   if (!w.approved) {
@@ -8494,13 +8562,16 @@ function updateCard(u) {
     last = object(history.last_update);
   if (!(app in PART_NAMES)) {
     card.append(
-      el(
-        'p',
-        'section-note',
-        joined([
-          'Last snapshot: ' + (numeric(history.last_snapshot) ? ago(history.last_snapshot) : 'none yet'),
-          lastUpdate(last)
-        ])
+      marked(
+        el(
+          'p',
+          'section-note',
+          joined([
+            'Last snapshot: ' + (numeric(history.last_snapshot) ? ago(history.last_snapshot) : 'none yet'),
+            lastUpdate(last)
+          ])
+        ),
+        'last-snapshot'
       )
     );
   }
@@ -8676,8 +8747,8 @@ function betaChoice(r) {
   const row = el('div', 'update-actions');
   row.append(
     onBeta
-      ? button('Leave the beta', leave, 'button small secondary')
-      : button('Join the beta', join, 'button small secondary')
+      ? keyed(button('Leave the beta', leave, 'button small secondary'), 'beta-leave')
+      : keyed(button('Join the beta', join, 'button small secondary'), 'beta-join')
   );
   return row;
 }
@@ -8747,10 +8818,13 @@ function nekoserverTab(s) {
     );
   } else if (upgradeAtWork(r, s, state.upgradeAsked)) {
     nodes.push(
-      el(
-        'p',
-        'callout',
-        'An upgrade is running, or NekoServer is fixing one that stopped half way. App updates and the monthly check wait for it.'
+      marked(
+        el(
+          'p',
+          'callout',
+          'An upgrade is running, or NekoServer is fixing one that stopped half way. App updates and the monthly check wait for it.'
+        ),
+        'upgrade-at-work'
       )
     );
     const progress = upgradeProgress(r.upgrade_progress);
@@ -8779,12 +8853,15 @@ function nekoserverTab(s) {
       // The update night upgrades by itself once the release has waited.
       const from = new Date((next.first_seen + r.settle_days * 86400) * 1000);
       card.append(
-        el(
-          'p',
-          'section-note',
-          'Installs by itself on the first update night from ' +
-            from.toLocaleDateString() +
-            '. Press Upgrade NekoServer to install it now.'
+        marked(
+          el(
+            'p',
+            'section-note',
+            'Installs by itself on the first update night from ' +
+              from.toLocaleDateString() +
+              '. Press Upgrade NekoServer to install it now.'
+          ),
+          'installs-by-itself'
         )
       );
     }
@@ -9297,7 +9374,10 @@ function commandBox(command) {
   const box = el('div', 'command-box');
   box.append(
     el('code', '', command),
-    button('Copy', () => copy(command))
+    keyed(
+      button('Copy', () => copy(command)),
+      'copy'
+    )
   );
   return box;
 }
@@ -10262,7 +10342,10 @@ function mediaOutcomeNodes(answer) {
   }
   const [level, title, message] = said,
     r = object(object(answer).result),
-    box = el('div', 'callout media-outcome');
+    box = marked(
+      el('div', 'callout media-outcome'),
+      'media-outcome:' + (level === 'starting' ? 'working' : text(r.state))
+    );
   box.setAttribute('role', 'status');
   box.append(
     cardHeading(level === 'starting' ? title : 'Last change', badge(level, level === 'starting' ? 'Working' : title))
@@ -10328,7 +10411,7 @@ function renderMediaLocked() {
         ? 'Your media folders need a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server.'
         : 'Unlock with your PIN to see and change your media folders. NekoServer asks for it on every device, the server too.'
     ),
-    pin === false ? el('span') : button('Unlock media folders', mediaUnlock, 'button small')
+    pin === false ? el('span') : keyed(button('Unlock media folders', mediaUnlock, 'button small'), 'media-unlock')
   ]);
 }
 function renderMedia() {
@@ -10343,7 +10426,7 @@ function renderMedia() {
   const nodes = mediaOutcomeNodes(MEDIA.answer);
   const refused = MEDIA.answer?.working ? null : MEDIA.refused;
   if (refused) {
-    const box = el('div', 'callout media-outcome');
+    const box = marked(el('div', 'callout media-outcome'), 'media-not-looked');
     box.setAttribute('role', 'status');
     box.append(
       cardHeading('NekoServer cannot look at your folders right now', badge('warning', 'Not looked at')),
@@ -10584,7 +10667,7 @@ function mediaForm(kinds) {
     f.kind = kinds[0].kind;
   }
   const askedSaid = mediaAskedDrive(kinds, f, mediaLookedSince());
-  const form = el('form', 'card media-form');
+  const form = marked(el('form', 'card media-form'), 'media-add-form');
   form.append(el('h3', '', 'Add a folder'));
   const kindField = el('label', 'field', 'What is in it'),
     kindSelect = el('select');
@@ -10604,7 +10687,10 @@ function mediaForm(kinds) {
     f.path = path.value;
   });
   pathField.append(path);
-  const pick = button('Pick a folder', () => void mediaBrowse(''));
+  const pick = keyed(
+    button('Pick a folder', () => void mediaBrowse('')),
+    'media-pick'
+  );
   pick.id = 'media-pick';
   // A new folder on an Extra drive (part C): the drives the server offers for the kind.
   const driveField = el('label', 'field', 'The Extra drive'),
@@ -11206,7 +11292,7 @@ function typedDialog(
     pinField = el('label', 'field', 'Your PIN');
   typedField.append(typed);
   pinField.append(pin);
-  const go = el('button', look, action);
+  const go = keyed(el('button', look, action), DIALOG_GO);
   go.type = 'submit';
   go.disabled = true;
   const asked = wanted !== null;
@@ -11338,7 +11424,10 @@ function extraDriveActions(d, row, busy, actions, nodes) {
     actions.append(media);
   }
   if (row.can_release) {
-    const stop = button('Stop using this drive', () => releaseDisk(d));
+    const stop = keyed(
+      button('Stop using this drive', () => releaseDisk(d)),
+      'release:' + d.drive
+    );
     stop.disabled = busy;
     actions.append(stop);
   } else if (row.why_not) {
@@ -11360,8 +11449,11 @@ function awayDriveCard(row, busy) {
     )
   );
   if (row.can_release) {
-    const stop = button('Stop using this drive', () =>
-      releaseDisk({ drive: row.drive, drive_words: name, old_copy_words: row.old_copy_words })
+    const stop = keyed(
+      button('Stop using this drive', () =>
+        releaseDisk({ drive: row.drive, drive_words: name, old_copy_words: row.old_copy_words })
+      ),
+      'release:' + row.drive
     );
     stop.setAttribute('aria-label', 'Stop using ' + name);
     stop.disabled = busy;
@@ -11684,7 +11776,10 @@ function oldCopyActions(row, k, copy, busy, whyNot, backWhyNot) {
     instead.disabled = busy || t.ok !== true;
     actions.append(instead);
   }
-  const gone = button('Delete the old copy', () => deleteOld(k, copy), 'button small danger');
+  const gone = keyed(
+    button('Delete the old copy', () => deleteOld(k, copy), 'button small danger'),
+    'delete-old:' + text(copy.id)
+  );
   gone.disabled = busy || !!whyNot;
   actions.append(gone);
   row.append(actions);
@@ -11707,7 +11802,10 @@ function keptCard(row, busy) {
     card.append(el('p', '', 'What is in it: ' + words(row.names).join(', ')));
   }
   card.append(hint(text(row.where_words)));
-  const gone = button(KEPT_DELETE, () => deleteKept(row), 'button small danger');
+  const gone = keyed(
+    button(KEPT_DELETE, () => deleteKept(row), 'button small danger'),
+    'delete-kept:' + row.id
+  );
   gone.disabled = busy || !!text(row.delete_why_not);
   const actions = el('div', 'update-actions');
   actions.append(gone);
@@ -11810,7 +11908,7 @@ function tickDialog(title, heading, said, tickWords, label, go) {
   tick.addEventListener('change', () => {
     press.disabled = !tick.checked;
   });
-  openDialog(title, heading, [...said.map(line => el('p', '', line)), ack, press]);
+  openDialog(title, heading, [...said.map(line => el('p', '', line)), ack, keyed(press, DIALOG_GO)]);
 }
 function kindCard(k, busy, signed, outcome) {
   const card = el('article', 'card drive-kind');
@@ -11970,7 +12068,10 @@ function stuckBox(job) {
     nodes.push(el('h4', '', 'Drives this change needs'), drives);
   }
   const actions = el('div', 'update-actions');
-  const again = button('Try again', () => finishStuck('data-retry'), 'button small');
+  const again = keyed(
+    button('Try again', () => finishStuck('data-retry'), 'button small'),
+    'data-retry'
+  );
   again.disabled = needs.away.length > 0;
   actions.append(again);
   // Cancel this change also once a Try again could not finish it with every drive there
@@ -11979,7 +12080,13 @@ function stuckBox(job) {
   if (needs.away.length || !needs.named || tried) {
     const away = needs.away.length > 0;
     const label = away ? FINISH['data-give-up'][2] : LET_GO_LABEL;
-    actions.append(button(label, () => finishStuck('data-give-up', away), 'button small danger'));
+    // Keyed by what it is for: a lost drive, or a change let go with every drive here.
+    actions.append(
+      keyed(
+        button(label, () => finishStuck('data-give-up', away), 'button small danger'),
+        away ? 'data-give-up' : 'data-let-go'
+      )
+    );
   }
   nodes.push(actions);
   if (needs.away.length) {
@@ -12129,7 +12236,12 @@ function renderDrives() {
   );
   const kept = list(look?.kept).filter(row => typeof object(row).id === 'string');
   if (kept.length) {
-    nodes.push(drivesGrid(kept, row => keptCard(row, busy), 'Set-aside files', ''));
+    nodes.push(
+      marked(
+        drivesGrid(kept, row => keptCard(row, busy), 'Set-aside files', ''),
+        'drives-kept'
+      )
+    );
   }
   // Found and not recorded by NekoServer (storage_jobs.py found_rows): information only, no button.
   const found = list(look?.found).filter(row => typeof object(row).words === 'string');

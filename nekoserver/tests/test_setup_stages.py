@@ -213,7 +213,7 @@ class FailureCardTests(unittest.TestCase):
         self.assertEqual(said['What is left'], 'Setting up your phone is left for when you want it.')
         self.assertIn('The one part already set up is not affected', said['What still works'])
         self.assertIn('This part is optional', said['What still works'])
-        self.assertIn('Do it now, here. Or leave it for later', said['What you can do'])
+        self.assertIn('Do it now, here. Or leave it for later', said[failure_card.CAN_DO])
         self.assertTrue(card['optional'])
 
     def test_a_known_fix_is_what_you_can_do(self):
@@ -228,20 +228,20 @@ class FailureCardTests(unittest.TestCase):
             'Docker did not finish: Cannot connect to the Docker daemon at unix:///var/run/docker.sock.',
         )
         self.assertEqual(card['fix']['id'], 'docker_down')
-        self.assertIn('Docker, which runs the apps, is not running', lines['What you can do'])
-        self.assertIn('Do what usually fixes it first', lines['Is it safe to try again'])
+        self.assertIn('Docker, which runs the apps, is not running', lines[failure_card.CAN_DO])
+        self.assertIn('Do what usually fixes it first', lines[failure_card.SAFE_TO_RETRY])
         # The whole reason and the log stay with it.
         self.assertIn('Is it running?', card['reason'])
         self.assertEqual(card['log'], '/x/install.log')
 
     def test_an_unknown_failure_says_what_to_do_in_general(self):
         lines = self.lines(self.card('the wobbler wobbled'))
-        self.assertIn('Setup asks whether to try it again. Or try later', lines['What you can do'])
-        self.assertIn('sudo bash install.sh', lines['What you can do'])
+        self.assertIn('Setup asks whether to try it again. Or try later', lines[failure_card.CAN_DO])
+        self.assertIn('sudo bash install.sh', lines[failure_card.CAN_DO])
         self.assertTrue(
-            lines['Is it safe to try again'].startswith('Yes. Trying again runs only this step and the 2 steps')
+            lines[failure_card.SAFE_TO_RETRY].startswith('Yes. Trying again runs only this step and the 2 steps')
         )
-        self.assertIn('What is done stays done', lines['Is it safe to try again'])
+        self.assertIn('What is done stays done', lines[failure_card.SAFE_TO_RETRY])
 
     def test_what_still_works_is_worked_out_from_the_run(self):
         states = {
@@ -272,14 +272,14 @@ class FailureCardTests(unittest.TestCase):
             self.lines(alone)['What still works'], 'No other step has finished yet. No other step waits for this one.'
         )
         self.assertEqual(
-            self.lines(alone)['Is it safe to try again'],
+            self.lines(alone)[failure_card.SAFE_TO_RETRY],
             'Yes. Trying again runs only this step. What is done stays done.',
         )
 
     def test_a_step_tried_three_times_says_so(self):
         lines = self.lines(self.card('x', tried_out=3))
-        self.assertIn('Setup tried it 3 times and it still does not finish', lines['What you can do'])
-        self.assertIn('Run  sudo bash install.sh  again later', lines['What you can do'])
+        self.assertIn('Setup tried it 3 times and it still does not finish', lines[failure_card.CAN_DO])
+        self.assertIn('Run  sudo bash install.sh  again later', lines[failure_card.CAN_DO])
 
     def test_a_retry_that_cannot_work_yet_is_not_promised(self):
         reason = (
@@ -287,8 +287,8 @@ class FailureCardTests(unittest.TestCase):
             'certificates a week; it allows the next one after 2026-12-01 10:00:00 UTC.'
         )
         lines = self.lines(self.card(reason))
-        self.assertNotIn('Yes.', lines['Is it safe to try again'])
-        self.assertIn('cannot work before the time named', lines['Is it safe to try again'])
+        self.assertNotIn('Yes.', lines[failure_card.SAFE_TO_RETRY])
+        self.assertIn('cannot work before the time named', lines[failure_card.SAFE_TO_RETRY])
 
     def test_an_optional_part_says_so(self):
         works = self.lines(self.card('x', optional=True))['What still works']
@@ -302,6 +302,13 @@ class FailureCardTests(unittest.TestCase):
         self.assertTrue(shown[3].startswith('      1. '))  # the known fix's steps under it
         self.assertTrue(any(line.startswith('    Is it safe to try again: Yes.') for line in shown))
         self.assertEqual(shown[-2:], ['    Details: Docker is not running', '    The full log: /x/install.log'])
+
+    def test_the_fix_goes_under_its_line_whatever_the_headings_say(self):
+        card = self.card('Docker is not running')
+        card['lines'] = [(f'Heading {n}', text) for n, (_, text) in enumerate(card['lines'])]
+        shown = failure_card.lines(card)
+        self.assertTrue(shown[2].startswith('    Heading 2: '))
+        self.assertTrue(shown[3].startswith('      1. '))
 
     def test_no_em_dashes_for_people(self):
         for reason in ('x', 'Docker is not running', 'No space left on device'):
@@ -420,12 +427,12 @@ class WindowStateTests(unittest.TestCase):
         # Tried three times: the window says so on the card, as the terminal does.
         setup_progress.event('tried_out', name='docker', times=3)
         card = dict({s['id']: s for s in self.window.state()['steps']}['docker']['card']['lines'])
-        self.assertIn('Setup tried it 3 times', card['What you can do'])
+        self.assertIn('Setup tried it 3 times', card[failure_card.CAN_DO])
         # Offered again at the end of the run: the card offers the retry anew.
         setup_progress.step('docker', 'running')
         setup_progress.step('docker', 'failed', 'Docker is not running')
         card = dict({s['id']: s for s in self.window.state()['steps']}['docker']['card']['lines'])
-        self.assertNotIn('tried 3 times', card['What you can do'])
+        self.assertNotIn('tried 3 times', card[failure_card.CAN_DO])
 
 
 class WindowPageTests(unittest.TestCase):

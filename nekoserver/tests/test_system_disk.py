@@ -340,6 +340,16 @@ class SnapshotTests(unittest.TestCase):
         # The caution says how the drive stands already: the window does not say it twice.
         self.assertEqual([card['state_in_caution'] for card in cards], [True, False])
         self.assertEqual(usb[0]['state_in_caution'], False)
+        # Known by how the drive stands, not by the words that say it.
+        with (
+            mock.patch.object(storage, 'system_filesystem', return_value=('root-0001', 'btrfs')),
+            mock.patch.object(storage, 'system_free_gb', return_value=300),
+            mock.patch.object(storage, 'system_snapshots', return_value=['snapper']),
+            mock.patch.object(drive_table, 'verdict', side_effect=lambda row, key, config: ''),
+            mock.patch.object(drive_table, 'state', return_value=drive_table.Standing('Systemlaufwerk', 'system')),
+        ):
+            reworded = drive_table.for_window([system], 'data_ssd', dict(MOUNTS))
+        self.assertEqual((reworded[0]['state'], reworded[0]['state_in_caution']), ('Systemlaufwerk', True))
         # Its details without their heading, the terminal's line with it.
         self.assertEqual(cards[1]['details'], 'Details: ' + cards[1]['about'])
         self.assertTrue(cards[1]['about'].startswith('sdb1 on sdb; ext4'))
@@ -351,10 +361,12 @@ class SnapshotTests(unittest.TestCase):
         row = {'system': False, 'number': 2, 'name': 'sdb1', 'uuid': 'x', 'device': None, 'backup': None}
         row.update(size='1T', size_note='', type='HDD', model='M', label='', fstype='ext4', mountpoint=None)
         row.update(disks=['sdb'], full=None, files=None, problem='', export='', twin='', on_disks={})
-        why = 'it has no filesystem. Format it first.'
+        why = drive_table.Verdict('it has no filesystem', 'Format it first.')
         with mock.patch.object(drive_table, 'verdict', return_value=why):
             [card] = drive_table.for_window([row], 'data_ssd', dict(MOUNTS))
-        self.assertEqual((card['why'], card['why_short']), (why, 'it has no filesystem'))
+        self.assertEqual(
+            (card['why'], card['why_short']), ('it has no filesystem. Format it first.', 'it has no filesystem')
+        )
 
 
 if __name__ == '__main__':

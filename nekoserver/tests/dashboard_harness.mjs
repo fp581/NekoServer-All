@@ -110,7 +110,9 @@ const CALLS = new Set([
   'sensorRowLabel',
   // A program opened on the desktop: the close at work for its row, and its menu's title.
   'desktopAction',
-  'desktopMenu'
+  'desktopMenu',
+  // The Processes page's search: whether a row is found by what was typed.
+  'processMatches'
 ]);
 /* Calls answered from another function's result, with more of it; the ask* and media*
    ones run a piece of the page on a page that keeps what is put on it (ASK_PAGE below). */
@@ -173,7 +175,9 @@ const DETAILED = new Set([
   // A fan curve's preset buttons.
   'fanPresets',
   // The Media folders page's backup question: what it says for a share, then a new folder.
-  'mediaBackupSaid'
+  'mediaBackupSaid',
+  // Another call's keys and parts, in place of its words.
+  'marksOf'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -408,6 +412,11 @@ const SPECIAL = {
     return app.desktopAction(row)?.key ?? null;
   },
   desktopMenu: ([r, name]) => app.desktopMenu(r, name).title,
+  // With the apps as the server names them (their shown names may be translated).
+  processMatches: ([r, query, applications]) => {
+    app.state.status = { applications };
+    return app.processMatches(r, query);
+  },
   // The Sensors page's temperature cards: each one's group, name and row labels.
   temperatureGroups: temps =>
     app
@@ -575,8 +584,13 @@ function keptPage() {
   return byIdOf;
 }
 /* Every word under an element, in the order the page shows it. */
+const wordsUnder = node => [node.textContent, node.value, ...node.children.map(wordsUnder)].filter(Boolean).join('\n');
+/* The keys and parts of each element a call has shown so far, as they were when shown
+   (marksOf below). */
+let seen = [];
 function shown(node) {
-  return [node.textContent, node.value, ...node.children.map(shown)].filter(Boolean).join('\n');
+  seen.push({ keys: keysIn(node), parts: partsIn(node) });
+  return wordsUnder(node);
 }
 function find(node, wanted) {
   if (wanted(node)) return node;
@@ -595,6 +609,15 @@ const keyedFrom = (node, start) => find(node, n => String(n.dataset?.focus ?? ''
 const control = (node, name) => keyedIn(node, name) ?? buttonNamed(node, name);
 /* The keys of the controls in a node, in order. */
 const keysIn = node => [node.dataset?.focus, ...node.children.flatMap(keysIn)].filter(Boolean);
+/* The fixed names of the parts in a node (marked() on the page), in order. */
+const partsIn = node => [node.dataset?.part, ...node.children.flatMap(partsIn)].filter(Boolean);
+/* A call as it is, then the keys and parts of each element it showed, in order: what a
+   test checks instead of the words, so a change of words keeps the check. */
+SPECIAL.marksOf = async call => {
+  seen = [];
+  await called(call);
+  return seen;
+};
 /* A press as a browser makes it: a button that is off does nothing. */
 const press = (node, ...given) => (node.disabled === true ? undefined : node.clicked(...given));
 /* The server: `answer(op or path, body)` gives each reply; every request is noted. */
@@ -917,7 +940,7 @@ SPECIAL.nestBrowse = async ({ browse, point, target, click, id }) => {
   const box = app.nestBrowseBox({ browse, id }, () => point, { value: target });
   const words = shown(box);
   if (click) {
-    await find(box, n => n.tag === 'button' && n.textContent === click).clicked();
+    await control(box, click).clicked();
     await settle();
   }
   return { words, sent: sent.filter(([, body]) => body && body.op !== 'nest-state') };
@@ -1104,6 +1127,7 @@ SPECIAL.vpnCard = async ({ status, press, file, user, password }) => {
   if (!card) return null;
   const words = shown(card);
   const keys = keysIn(card);
+  const parts = partsIn(card);
   if (press) await control(card, press).clicked();
   if (file) {
     const form = find(card, n => n.tag === 'form');
@@ -1117,13 +1141,14 @@ SPECIAL.vpnCard = async ({ status, press, file, user, password }) => {
     return {
       words,
       keys,
+      parts,
       sent,
       password: input('password').value,
       said: globalThis.document.getElementById('toast').textContent
     };
   }
   await settle();
-  return { words, sent, keys };
+  return { words, sent, keys, parts };
 };
 
 /* An Add apps card on a page just loaded (no tick chosen yet), for a reading: whether its
@@ -1398,10 +1423,11 @@ SPECIAL.nestSlotSaves = async () => {
 /* The steps both flows below take as a person does, in the window when one is open, else on
    the page: shared so each flow keeps only its own. */
 const showing = (byId, dialog, id) => (dialog.open ? byId('dialog-content') : byId(id));
-/* The button with these words pressed; a missing one is an error that shows what is there. */
+/* The button with this key (or else these words) pressed; a missing one is an error that
+   shows what is there. */
 function pressNamed(node, words) {
-  const pressed = buttonNamed(node, words);
-  if (!pressed) throw new Error('No button ' + words + ' in:\n' + shown(node));
+  const pressed = control(node, words);
+  if (!pressed) throw new Error('No button ' + words + ' in:\n' + wordsUnder(node));
   return press(pressed);
 }
 /* A tick whose words start so ticked, or words typed into a box by its id. */
@@ -1439,6 +1465,10 @@ function seenAfter(byId, dialog, id) {
     title: dialog.open ? byId('dialog-title').textContent : null,
     buttons: buttonsIn(byId(id)),
     windowButtons: dialog.open ? buttonsIn(byId('dialog-content')) : [],
+    // The same by key, for the buttons that have one, and the page's marked parts.
+    controls: controlsIn(byId(id)),
+    windowControls: dialog.open ? controlsIn(byId('dialog-content')) : [],
+    parts: partsIn(byId(id)),
     said: byId('toast').textContent
   };
 }
@@ -1522,6 +1552,15 @@ SPECIAL.drivesFlow = async ({
 };
 const text = v => (typeof v === 'string' ? v : '');
 
+/* Each button under a node that has a key, by its key, with whether it is off. */
+function controlsIn(node) {
+  return buttonsOf(node)
+    .filter(n => n.dataset?.focus)
+    .map(n => [n.dataset.focus, n.disabled === true]);
+}
+function buttonsOf(node) {
+  return [...(node.tag === 'button' ? [node] : []), ...node.children.flatMap(buttonsOf)];
+}
 /* Each button under a node, with whether it is off. */
 function buttonsIn(node) {
   const found = [];

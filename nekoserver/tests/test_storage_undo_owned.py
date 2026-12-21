@@ -126,6 +126,8 @@ class UndoOwnedTests(Owned):
         self.assertFalse((self.d3 / 'library/downloads/a.part').exists())
         message = last_result(self.root)['message']
         self.assertIn('your settings were not changed.', message)
+        # Said by its code, as every promise is: the result keeps it beside the words.
+        self.assertEqual(last_result(self.root)['promise'], 'files_and_settings_kept')
         self.assertIn(str(self.d3 / 'library/tv/theirs.mkv'), message)
         self.assertFalse((self.d3 / f'nekoserver-new-movies-{ID}').exists())
         self.assert_films_still_on_media()

@@ -177,7 +177,9 @@ class Jobs(unittest.TestCase):
         journal a test wrote by hand has no such moment and is not checked). A drive whose folder is
         gone (unplugged) is not compared. Checked when the test ends, so an error handler in the job
         can not swallow it. The flags are held to today's words too (PROMISES, POWER_CUT_WORDS), so
-        a promise said without its code, or a code without its words, is caught."""
+        a promise said without its code, or a code without its words, is caught: in the whole message,
+        what it quotes included (setup's words, whose steps make promises of their own; the fake
+        setup of test_storage_setup_refused ends every refusal with one)."""
         from tests.foreign_files import tree_listing
 
         drives = [self.root / name for name in ('ssd', 'media', 'drives')]
@@ -741,6 +743,7 @@ class DriveTests(Jobs):
         with mock.patch.object(migrate, 'nothing_at_work', return_value=waits):
             self.assertEqual(self.run_job('move', kind='photos', to='media'), 1)
         self.assertEqual(last_result(self.root)['message'], f'{waits}. Nothing was changed.')
+        self.assertEqual(last_result(self.root)['promise'], 'nothing_changed')
         self.assertEqual(self.setups, [])
 
     def test_a_drive_with_data_on_it_is_never_given_up(self):
@@ -994,8 +997,11 @@ class PromiseWordsTests(unittest.TestCase):
             and id(node) not in docstrings
             and PROMISES.search(node.value)
         ]
+        # Besides, only the frozen forms by which a step's own promise is found in setup's words.
+        found_by = storage_jobs.OLD_STEP_PROMISES.pattern
         self.assertEqual(
-            sorted(typed), sorted(storage_jobs.PROMISE_WORDS[c] for c in storage_jobs.NOTHING_CHANGED_PROMISES)
+            sorted(typed),
+            sorted([found_by, *(storage_jobs.PROMISE_WORDS[c] for c in storage_jobs.NOTHING_CHANGED_PROMISES)]),
         )
 
     def test_the_words_around_a_promise_are_joined_as_strings_are(self):
@@ -1014,6 +1020,44 @@ class PromiseWordsTests(unittest.TestCase):
         self.assertEqual(str(said.unpromised()), 'The copy stopped.')
         with self.assertRaises(ValueError):
             said + said  # noqa: B018
+
+    def test_a_quoted_steps_promise_is_said_only_while_the_job_makes_it(self):
+        """What setup said when it stopped may end with a step's own "Nothing was changed.": a
+        job's words that quote it keep it while the job promises the same, and drop it as soon
+        as the job's own promise is taken back or was never made, also from the detail."""
+        Said, Quoted, quoting = storage_jobs.Said, storage_jobs.Quoted, storage_jobs.quoting
+        quote = Quoted('its setup ended with a failed step (FAILED storage: No NAS. Nothing was changed.; the log: x)')
+        promised = quoting(f'Setup stopped: {quote}.', quote) + storage_jobs.AND_NOTHING_CHANGED
+        self.assertEqual(promised.promise, 'nothing_changed')
+        self.assertEqual(str(promised).count('Nothing was changed'), 2)
+        unsaid = 'Setup stopped: its setup ended with a failed step (FAILED storage: No NAS.; the log: x). '
+        self.assertEqual(str(promised.instead('settings_kept')), unsaid + 'Your settings were not changed.')
+        self.assertEqual(str(promised.unpromised()), unsaid.rstrip())
+        self.assertEqual(str(quoting(f'It stopped: {quote}', quote)), 'It stopped: ' + quote.unpromised)
+        # A detail that quotes it, and a quote whose last full stop the words left out.
+        detailed = Said('The change stopped.', detail=f'{quote}', quoted=[quote])
+        self.assertNotIn('Nothing was changed', str(detailed))
+        why = Quoted('FAILED photos: the paths differ. Nothing was changed.')
+        self.assertEqual(
+            str(quoting(f'(Setup could not use them: {str(why).rstrip(".")}).', why)),
+            '(Setup could not use them: FAILED photos: the paths differ).',
+        )
+
+    def test_a_steps_promise_is_found_in_setups_plain_words_by_its_frozen_sentences(self):
+        """Setup's reasons come back from its log as plain words (also an older release's, from a
+        journal): each frozen form a step ends a reason with is taken out whole, and nothing else."""
+        dropped = storage_jobs.old_step_promises_dropped
+        for said, plain in (
+            ('No NAS. Nothing was changed.', 'No NAS.'),
+            ('Docker refuses it (x). Nothing was changed', 'Docker refuses it (x).'),
+            ('Docker refuses it (x). Nothing was changed; the log: y', 'Docker refuses it (x).; the log: y'),
+            ('It could not be read (x); nothing was changed. Try again.', 'It could not be read (x). Try again.'),
+            ('Then try again (nothing was changed)', 'Then try again'),
+            ('Undone. Everything is as it was before the job.', 'Undone.'),
+            ('Nothing was changed yet: a backup runs.', 'Nothing was changed yet: a backup runs.'),
+            ('so nothing was changed in it.', 'so nothing was changed in it.'),
+        ):
+            self.assertEqual(dropped(said), plain)
 
 
 class UnitTests(unittest.TestCase):

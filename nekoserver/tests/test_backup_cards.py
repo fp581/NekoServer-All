@@ -65,6 +65,8 @@ class SwitchTests(unittest.TestCase):
         with mock.patch.object(neko_common, 'server_exists', return_value=True):
             self.assertIs(neko_common.cards_enabled(cfg), True)
             self.assertIn('Backup cards', [line for _, lines in explanations.review(cfg) for line in lines])
+            # The same by the extra's own title, whatever its words.
+            self.assertIn(extra['title'], [line for _, lines in explanations.review(cfg) for line in lines])
 
     def test_a_saved_switch_is_a_setting_setup_knows(self):
         from config_checks import unknown_settings
@@ -255,6 +257,7 @@ class PageTests(unittest.TestCase):
         said = page(('driveOffer', empty), ('driveOffer', theirs), ('driveOffer', ours))
         # driveOffer(d, next) with next missing: the harness passes one argument.
         self.assertIn('Use as backup card', said[0]['action'])
+        self.assertIsNotNone(said[0]['action'], 'an empty drive is offered as a card')
         self.assertEqual(
             said[1], {'name': 'OLD · ext4', 'said': 'This card belongs to another backup set.', 'action': None}
         )
@@ -497,6 +500,14 @@ class PageInBrowserTests(unittest.TestCase):
         self.assertIn('Card 2 is plugged in.', shown)
         self.assertIn('1234 files on the cards, 1 file waiting for a card.', shown)
         self.assertIn('Write to the card now', shown)
+        done = subprocess.run(
+            [NODE, str(BROWSER), self.address, json.dumps([('pageKeys', {'route': 'backups', 'id': 'backups'})])],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=True,
+        )
+        self.assertIn('backup-cards-write', json.loads(done.stdout)[0])
 
     def test_a_card_is_found_and_enrolled_through_the_page(self):
         for width in (1280, 390):
@@ -513,6 +524,7 @@ class PageInBrowserTests(unittest.TestCase):
                 self.assertTrue(seen['nav'])
                 self.assertIn('Card 2 is plugged in.', seen['set'])
                 self.assertIn('Write to the card now', seen['set'])
+                self.assertIn('cards-write', seen['setKeys'])
                 self.assertIn('Empty. It can become backup card 2.', seen['drives'][0])
                 self.assertIn('formatted as ntfs', seen['drives'][1])
                 self.assertEqual(seen['dialog'], 'Use this as backup card 2?')
@@ -563,10 +575,13 @@ class CardTasksInBrowserTests(unittest.TestCase):
                     self.setUp()
                     StandInControl.drives = [OUR_CARD]
                     StandInControl.after_start = [*self.RUNNING_CHECK, a_task('check', False, 4, 4, True, self.CHECKED)]
-                    seen = self.run_task(look=look, width=width, start='Check this card', go='Check card 2')
+                    seen = self.run_task(look=look, width=width, start='cards-check:2', go='dialog-go')
                     self.assertIn(['Check this card', True], seen['offered'])
                     self.assertIn(['Write to the card now', True], seen['offered'])
                     self.assertNotIn('Use these cards again', [b[0] for b in seen['offered']])
+                    self.assertIn(['cards-check:2', True], seen['keys'])
+                    self.assertIn(['cards-write', True], seen['keys'])
+                    self.assertNotIn('cards-take-back', [key for key, _ in seen['keys']])
                     self.assertEqual(seen['dialog'][:2], ['BACKUP CARDS', 'Check card 2?'])
                     self.assertIn('Nothing on the card is changed or erased.', seen['dialog'][2])
                     self.assertEqual(seen['toast'], 'Checking card 2. Leave it in until the check has finished.')
@@ -588,9 +603,11 @@ class CardTasksInBrowserTests(unittest.TestCase):
                     a_task('take_back', True, 10, 52),
                     a_task('take_back', False, 52, 52, True, taken),
                 ]
-                seen = self.run_task(look=look, width=390, start='Use these cards again', go='Use these cards again')
+                seen = self.run_task(look=look, width=390, start='cards-take-back', go='dialog-go')
                 self.assertIn(['Use these cards again', True], seen['offered'])
                 self.assertNotIn('Check this card', [b[0] for b in seen['offered']])
+                self.assertIn(['cards-take-back', True], seen['keys'])
+                self.assertFalse([key for key, _ in seen['keys'] if key.startswith('cards-check:')])
                 self.assertEqual(seen['dialog'][:2], ['BACKUP CARDS', 'Use these cards again?'])
                 self.assertIn('cards 1 and 2', seen['dialog'][2])
                 self.assertIn('Only do this with your own cards', seen['dialog'][3])
@@ -608,7 +625,7 @@ class CardTasksInBrowserTests(unittest.TestCase):
         StandInControl.drives = [OUR_CARD]
         out = 'Card 2 was unplugged or stopped answering during the check. Nothing was changed. Plug it in again and press the button again.'
         StandInControl.after_start = [self.RUNNING_CHECK[0], a_task('check', False, 1, 4, False, out)]
-        seen = self.run_task(look='neko', width=1280, start='Check this card', go='Check card 2')
+        seen = self.run_task(look='neko', width=1280, start='cards-check:2', go='dialog-go')
         self.assertEqual(seen['lines'][-1], [out, True, False])
 
     def test_a_look_that_fails_mid_check_is_tried_again(self):
@@ -616,14 +633,14 @@ class CardTasksInBrowserTests(unittest.TestCase):
         # "Checking card 2: 1 of 4 files…" with every button off.
         StandInControl.drives, StandInControl.fail_look = [OUR_CARD], 2
         StandInControl.after_start = [*self.RUNNING_CHECK, a_task('check', False, 4, 4, True, self.CHECKED)]
-        seen = self.run_task(look='neko', width=1280, start='Check this card', go='Check card 2')
+        seen = self.run_task(look='neko', width=1280, start='cards-check:2', go='dialog-go')
         self.assertEqual(seen['lines'][-1], [self.CHECKED, False, False])
 
     def test_a_refused_start_says_why_and_shows_no_progress(self):
         StandInControl.drives = [OUR_CARD]
         why = 'The nightly run is still running: try again when it has finished.'
         StandInControl.start = {'ok': False, 'error': 'E42', 'message': why}
-        seen = self.run_task(look='professional', width=1280, start='Check this card', go='Check card 2')
+        seen = self.run_task(look='professional', width=1280, start='cards-check:2', go='dialog-go')
         self.assertEqual(seen['toast'], 'E42 · ' + why)
         self.assertEqual((seen['asked'], seen['lines']), ([], []))
 
@@ -633,26 +650,33 @@ class CardTasksInBrowserTests(unittest.TestCase):
         StandInControl.drives, StandInControl.gone = [OUR_CARD], True
         why = "This is not one of your server's backup cards, or it was unplugged. Look for cards again."
         StandInControl.start = {'ok': False, 'error': 'E42', 'message': why}
-        seen = self.run_task(look='neko', width=390, start='Check this card', go='Check card 2')
+        seen = self.run_task(look='neko', width=390, start='cards-check:2', go='dialog-go')
         self.assertEqual(seen['toast'], 'E42 · ' + why)
         self.assertEqual(len(seen['after']), 2, seen['after'])
         self.assertFalse([a for a in seen['after'] if 'Check this card' in a], seen['after'])
+        self.assertNotIn('cards-check:2', seen['afterKeys'])
 
     def test_the_pin_is_asked_for_when_this_device_is_not_signed_in(self):
         StandInControl.drives = OLDER_CARDS
         StandInControl.start = {'ok': False, 'error': 'E43', 'message': 'Enter your PIN to change this'}
-        seen = self.run_task(look='neko', width=1280, start='Use these cards again', go='Use these cards again')
+        seen = self.run_task(look='neko', width=1280, start='cards-take-back', go='dialog-go')
         self.assertEqual(seen['asked'], ['BACKUP CARDS', 'Unlock changes'])
         self.assertEqual(seen['lines'], [])
 
     def test_while_a_task_runs_nothing_else_can_be_started(self):
-        for drives, start in (([OUR_CARD], 'Check this card'), (OLDER_CARDS, 'Use these cards again')):
+        for drives, start, key in (
+            ([OUR_CARD], 'Check this card', 'cards-check:2'),
+            (OLDER_CARDS, 'Use these cards again', 'cards-take-back'),
+        ):
             with self.subTest(start=start):
                 StandInControl.drives, StandInControl.plan = drives, [self.RUNNING_CHECK[0]]
                 seen = self.run_task(look='neko', width=1280)
                 self.assertIn([start, False], seen['offered'])
                 self.assertIn(['Write to the card now', False], seen['offered'])
                 self.assertIn(['Look again', True], seen['offered'])
+                self.assertIn([key, False], seen['keys'])
+                self.assertIn(['cards-write', False], seen['keys'])
+                self.assertIn(['cards-look', True], seen['keys'])
 
 
 class RecoveryMenuTests(unittest.TestCase):

@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT))
 
 import nfs_exports  # noqa: E402
 import recovery_wizard  # noqa: E402
+import storage_jobs  # noqa: E402
 from modules import samba, storage  # noqa: E402
 
 GERMAN = {'LANG': 'de_DE.UTF-8', 'LC_ALL': 'de_DE.UTF-8', 'LANGUAGE': 'de:en'}
@@ -44,6 +45,15 @@ class CLocaleTests(unittest.TestCase):
 
     def test_the_storage_step_reads_btrfs_in_english(self):
         self.assert_english(self.env_of(lambda: storage.call(['btrfs', 'filesystem', 'show', 'uuid'])))
+
+    def test_the_mirror_job_reads_btrfs_and_mdadm_in_english(self):
+        for argv in (['btrfs', 'filesystem', 'show', '--raw'], ['mdadm', '/dev/md0', '--add', '/dev/sdb']):
+            self.assert_english(self.env_of(lambda argv=argv: storage_jobs.ran(argv)))
+
+    def test_the_mirror_job_reads_findmnt_in_the_pcs_language(self):
+        """findmnt prints a mount folder, which may hold a person's own name: in the C locale it
+        would come back with its letters escaped."""
+        self.assertEqual(self.env_of(lambda: storage_jobs.ran(['findmnt', '-n', '-o', 'TARGET'])), {})
 
     def test_the_recovery_menu_reads_tar_in_english(self):
         with mock.patch.dict(os.environ, GERMAN):

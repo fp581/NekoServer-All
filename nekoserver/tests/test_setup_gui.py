@@ -1414,6 +1414,15 @@ def tearDownModule():
     _DOCKER.stop()
 
 
+class StopLinesTests(unittest.TestCase):
+    def test_the_command_that_runs_setup_is_a_frozen_command_not_words(self):
+        """A reason that names the command already says what to do: the window adds it once."""
+        self.assertEqual(setup_gui.SETUP_COMMAND, 'install.sh')
+        self.assertEqual(setup_gui.AGAIN, 'Once that is fixed, run  sudo bash install.sh  again.')
+        self.assertEqual(setup_gui.stop_lines('Then: sudo bash install.sh')[-1], setup_gui.NOTHING_TOUCHED)
+        self.assertTrue(setup_gui.stop_lines('Disk full.')[-1].endswith(setup_gui.AGAIN))
+
+
 if __name__ == '__main__':
     unittest.main()
 

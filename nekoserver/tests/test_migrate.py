@@ -1208,6 +1208,19 @@ class MoveTests(unittest.TestCase):
         self.assertEqual(migrate.which_back(storage, 'data_ssd'), ('data_ssd', None))
         self.assertIsNone(migrate.which_back({'storage': {}}, 'media_hdd')[0])
 
+    def test_nothing_moved_is_known_by_its_kind_whatever_its_words(self):
+        """No drive moved at all ends with 1 (nothing to do); a drive named that was not moved
+        is a mistake (2): told apart by the answer's kind, not by its words."""
+        nothing = (None, migrate.NothingMoved('Kein Laufwerk wurde verschoben.'))
+        named = (None, migrate.NOT_MOVED)
+        for answer, code in ((nothing, 1), (named, 2)):
+            said = []
+            with mock.patch.object(migrate, 'which_back', return_value=answer):
+                self.assertEqual(
+                    migrate.back_held(self.settings, said.append, self.journal, self.staging, self.fstab), code
+                )
+            self.assertEqual(said, [answer[1]])
+
     def test_resume_after_the_check_failed_does_not_unmount_the_drive_in_use(self):
         # The final check failed after the apps had started again on the new drive:
         # resume must not try to unmount it (they use it), but run setup and the check again.

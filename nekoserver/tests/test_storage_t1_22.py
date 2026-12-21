@@ -172,6 +172,7 @@ class StoppedWordsTests(Jobs):
         use_journal(self.root, 'd5')
         self.assertEqual(self.finish(), 0)
         self.assertIn('The power went off', last_result(self.root)['message'])
+        self.assertTrue(last_result(self.root)['power_cut_said'], 'said by its flag too')
         self.assertTrue(last_result(self.root)['power_cut'])
 
 

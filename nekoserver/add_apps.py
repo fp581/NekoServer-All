@@ -442,6 +442,20 @@ def own_steps(item, plan):
     return [step for step in plan if step in wanted]
 
 
+def same_apps_waiting(record, earlier):
+    """Whether the accounts step waited for the same apps in two runs (its records): by the
+    list it keeps (apps_waiting), or by the words for a record an older release wrote."""
+    mine, theirs = record.get('apps_waiting'), earlier.get('apps_waiting')
+    if isinstance(mine, list) and isinstance(theirs, list):
+        return sorted(mine) == sorted(theirs)
+    return old_same_reason(record, earlier)
+
+
+def old_same_reason(record, earlier):
+    """For a record of 2.0.0-rc.14 or earlier, which keeps only the words: the same words."""
+    return record.get('reason') == earlier.get('reason')
+
+
 def outcome(item, plan, states, config, ran, before=None):
     """What came of the add, for the page: (status, what to say, links). "pass": every one
     of the item's steps is done; "needs_you": one waits for something only a person can do
@@ -469,7 +483,7 @@ def outcome(item, plan, states, config, ran, before=None):
         if status == 'success' or (step != main and status == 'unavailable'):
             continue
         earlier = before.get(step, {})
-        same_logins = step == 'accounts' and record.get('reason') == earlier.get('reason')
+        same_logins = step == 'accounts' and same_apps_waiting(record, earlier)
         if (step in joining or same_logins) and status == earlier.get('status'):
             continue
         reason = str(record.get('reason') or 'it did not finish')[:600]

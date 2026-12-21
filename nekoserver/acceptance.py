@@ -8,6 +8,7 @@ import download_vpn
 import installer, recovery_tools
 import gateway_checks, native_runtime
 import guided_setup
+import setup_progress
 import host
 import permission_checks
 import os_checks
@@ -1447,7 +1448,10 @@ def summarize(report):
 def record_manual(report, prompt=input):
     for check in report['manual']:
         print('\n' + check['name'] + '\n' + check['detail'])
-        value = prompt('Type PASS ' + check['id'] + ', FAIL ' + check['id'] + ', or Enter to leave pending: ').strip()
+        with setup_progress.asked_as('text', 'Type PASS ' + check['id'] + ', FAIL ' + check['id']):
+            value = prompt(
+                'Type PASS ' + check['id'] + ', FAIL ' + check['id'] + ', or Enter to leave pending: '
+            ).strip()
         if value in ('PASS ' + check['id'], 'FAIL ' + check['id']):
             check.update(
                 status='pass' if value.startswith('PASS ') else 'fail',

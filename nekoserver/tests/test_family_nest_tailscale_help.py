@@ -12,7 +12,7 @@ import time
 import unittest
 from pathlib import Path
 
-from test_dashboard_page import page
+from test_dashboard_page import marks, page
 
 RULE = '{"grants":[{"src":["amy@example.org"],"dst":["100.64.0.9/32"],"ip":["tcp:8765"]}]}'
 EXAMPLES = ('Gran', 'Dana')
@@ -40,6 +40,11 @@ class TailscaleHelpTests(unittest.TestCase):
         self.assertIn('Amy must accept it', words)
         self.assertIn(RULE, words)
         self.assertIn('Copy', words)
+        reach = {
+            'host': {'host_name': 'nest-box'},
+            'slot': {'name': 'Amy', 'login': 'amy@example.org', 'policy': RULE, 'usage': {'used': 18e6}},
+        }
+        self.assertLessEqual({'copy', 'reach:server'}, marks('nestReach', reach))
         self.assertEqual(
             help_['links'],
             ['https://login.tailscale.com/admin/machines', 'https://login.tailscale.com/admin/acls/file'],
@@ -125,6 +130,9 @@ class LastBackupTests(unittest.TestCase):
         )
         self.assertIn('Its drive is not connected', card)
         self.assertNotIn('In use', card)
+        slot = {'id': 's1', 'name': 'Amy', 'usage': {'mounted': False}, 'created': 1}
+        self.assertIn('slot:away', marks('nestSlot', {'host': {}, 'slot': slot}))
+        self.assertNotIn('slot:in_use', marks('nestSlot', {'host': {}, 'slot': slot}))
         self.assertIn('no backup from them can arrive', card)
 
     def test_a_slot_left_copy_on_write_says_to_make_a_new_one(self):
@@ -224,6 +232,9 @@ class NestMachineTests(unittest.TestCase):
         [help_] = page(('nestReach', {'host': {'machine': {'state': 'off'}, 'host_name': 'nekotest'}, 'slot': slot}))
         self.assertIn('Share the nest machine with Amy', help_['words'])
         self.assertNotIn('Share this server', help_['words'])
+        shared = marks('nestReach', {'host': {'machine': {'state': 'off'}, 'host_name': 'nekotest'}, 'slot': slot})
+        self.assertIn('reach:nest-machine', shared)
+        self.assertNotIn('reach:server', shared)
         self.assertNotIn('policy is strict', help_['words'])  # its rule would name this server
 
     def test_a_slot_invited_before_keeps_the_two_steps_and_says_what_the_share_opens(self):
@@ -257,7 +268,9 @@ class BringBackOneFileTests(unittest.TestCase):
         return [call for call in answer['sent'] if call[0] != '/api/control/nest-state']
 
     def test_look_inside_starts_at_the_backed_up_folder(self):
-        [answer] = page(('nestBrowse', {'browse': {}, 'point': self.POINT, 'target': '/srv/r', 'click': 'Look inside'}))
+        [answer] = page(
+            ('nestBrowse', {'browse': {}, 'point': self.POINT, 'target': '/srv/r', 'click': 'nest-look-inside'})
+        )
         self.assertEqual(
             self.sent(answer), [['/api/control/nest-browse', {'snapshot': 'ab12', 'path': '/srv/photos', 'nest': ''}]]
         )
@@ -297,7 +310,10 @@ class BringBackOneFileTests(unittest.TestCase):
     def test_a_second_nest_s_card_says_which_nest(self):
         # docs/family-sharing-design.md idea 5: each nest's cards send its id ("" for the first).
         [answer] = page(
-            ('nestBrowse', {'browse': {}, 'point': self.POINT, 'target': '/srv/r', 'click': 'Look inside', 'id': 'n2'})
+            (
+                'nestBrowse',
+                {'browse': {}, 'point': self.POINT, 'target': '/srv/r', 'click': 'nest-look-inside', 'id': 'n2'},
+            )
         )
         self.assertEqual(self.sent(answer)[0][1]['nest'], 'n2')
 
@@ -336,6 +352,8 @@ class BringBackOneFileTests(unittest.TestCase):
         self.assertFalse(answer['offered'])
         self.assertNotIn('a b.jpg', answer['words'])
         self.assertIn('Look inside', answer['words'])
+        offered = marks('nestRestoreAfterPick', {'c': self.nest_with_ab12_listed(), 'choose': 'cd34'})
+        self.assertIn('nest-look-inside', offered)
         self.assertEqual(answer['sent'], [])
 
     def test_a_bring_back_pressed_after_another_point_was_chosen_sends_nothing(self):
@@ -393,6 +411,8 @@ class EachNestTests(unittest.TestCase):
         part, whole = page(('nestRestore', card(['/home/anna/Documents'])), ('nestRestore', card([])))
         self.assertIn('Restored in part', part)
         self.assertNotIn('Restored in part', whole)
+        self.assertIn('restore:in_part', marks('nestRestore', card(['/home/anna/Documents'])))
+        self.assertIn('restore:completed', marks('nestRestore', card([])))
 
     def test_a_second_restore_of_a_day_is_offered_a_new_folder(self):
         def card(last):

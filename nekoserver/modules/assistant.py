@@ -29,6 +29,7 @@ import urllib.request
 from pathlib import Path
 
 import guided_setup
+import setup_progress
 import importlib.util
 from finish_states import BROKEN_STEP
 from neko_common import (
@@ -450,7 +451,7 @@ def ask_model(ctx, total, room, cores, prompt=None, output=None):
     if not fits(room):
         raise NotHere(not_enough(total, room, MODELS[0][2]))
     prompt, output = prompt or input, output or print
-    output(f'\n=== Optional: {TITLE} ("Ask Neko" in the dashboard) ===')
+    setup_progress.say_as(setup_progress.HEADING, output, f'\n=== Optional: {TITLE} ("Ask Neko" in the dashboard) ===')
     for line in EXPLAIN:
         output(line)
     lines, answers = choices(total, room, cores)

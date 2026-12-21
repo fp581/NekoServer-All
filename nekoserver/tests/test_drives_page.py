@@ -553,6 +553,7 @@ class DrivesNewWordsTests(unittest.TestCase):
         self.assertNotIn(MOVE_BACK, [label for label, _ in said['buttons']])
         self.assertIn(why, said['page'])
         self.assertIn(['Delete the old copy', False], said['buttons'])
+        self.assertIn(['delete-old:feedfacefeedface', False], said['controls'])
 
     def test_an_old_copy_on_a_drive_that_is_away_says_so_once_and_offers_nothing(self):
         why = 'Extra drive d3 is not connected. Plug Extra drive d3 in, then press Look again.'
@@ -561,6 +562,7 @@ class DrivesNewWordsTests(unittest.TestCase):
         self.assertEqual(said['page'].count(why), 1)
         self.assertNotIn(MOVE_BACK, [label for label, _ in said['buttons']])
         self.assertIn(['Delete the old copy', True], said['buttons'])
+        self.assertIn(['delete-old:feedfacefeedface', True], said['controls'])
         self.assertIn('not connected', said['page'].split('Old copy on')[1].split('\n')[0])
 
     def test_stop_using_a_drive_that_is_away_with_an_old_copy_needs_the_tick_and_sends_it(self):
@@ -570,18 +572,19 @@ class DrivesNewWordsTests(unittest.TestCase):
         )
         row = {'drive': 'd3', 'drive_words': 'Extra drive d3', 'can_release': True, 'why_not': None}
         away = [{**row, 'old_copy_words': words}]
-        opened = drives(look={'away': away}, steps=[('press', 'Stop using this drive')])
+        opened = drives(look={'away': away}, steps=[('press', 'release:d3')])
         self.assertIn(words, opened['window'])
         self.assertIn(['Stop using this drive', True], opened['windowButtons'])
+        self.assertIn(['dialog-go', True], opened['windowControls'], 'waits for the tick')
         done = drives(
             look={'away': away},
-            steps=[('press', 'Stop using this drive'), ('tick', 'I understand'), ('press', 'Stop using this drive')],
+            steps=[('press', 'release:d3'), ('tick', 'I understand'), ('press', 'dialog-go')],
         )
         self.assertEqual(done['sent'], [['/api/control/drive-release', {'drive': 'd3', 'old_copy_ok': True}]])
         # Nothing on it: no tick, and none sent.
         plain = drives(
             look={'away': [{**row, 'old_copy_words': None}]},
-            steps=[('press', 'Stop using this drive'), ('press', 'Stop using this drive')],
+            steps=[('press', 'release:d3'), ('press', 'dialog-go')],
         )
         self.assertEqual(plain['sent'], [['/api/control/drive-release', {'drive': 'd3'}]])
 
@@ -713,6 +716,9 @@ class DrivesNewWordsTests(unittest.TestCase):
             self.assertIn(words, said['page'])
         self.assertIn([KEPT_DELETE, False], said['buttons'])
         self.assertNotIn('Set-aside files', drives(look={'kept': []})['page'])
+        self.assertIn('drives-kept', said['parts'])
+        self.assertIn(['delete-kept:' + row['id'], False], said['controls'])
+        self.assertNotIn('drives-kept', drives(look={'kept': []})['parts'])
 
     def test_named_kept_entries_say_their_names(self):
         said = drives(look={'kept': [kept_row(names=['Up (2009)', 'Cars [2006]'])]})
@@ -748,6 +754,7 @@ class DrivesNewWordsTests(unittest.TestCase):
         self.assertIn('NekoServer does not use them', said['page'])
         self.assertIn('Kept (2026)', said['page'])
         self.assertEqual([b for b in said['buttons'] if 'Delete' in b[0]], [])
+        self.assertEqual([key for key, _ in said['controls'] if key.startswith('delete')], [])
 
     def test_kept_files_that_may_not_be_deleted_now_say_why_and_offer_no_delete(self):
         why = 'These files changed after NekoServer set them aside, so NekoServer no longer offers to delete it.'
@@ -784,11 +791,13 @@ class DrivesNewWordsTests(unittest.TestCase):
         }
         answer = {'ok': True, 'looked_at': NOW, 'look': {'disks': [], 'away': []}, 'storage_job': stuck}
         flow = {'status': {'generated_at': NOW, 'disks': [], 'data_kinds': [], 'arrays': []}, 'answer': answer,
-                'steps': [['press', 'Finish without that drive']]}  # fmt: skip
+                'steps': [['press', 'data-give-up']]}  # fmt: skip
         [said] = page(('drivesFlow', flow))
         self.assertIn('only if you have lost that drive for good', said['page'])
         self.assertEqual(said['title'], 'Finish without that drive?')
         self.assertIn(['Finish without that drive', True], said['windowButtons'])  # waits for the PIN
+        self.assertIn(['dialog-go', True], said['windowControls'])
+        self.assertIn(['data-retry', True], said['controls'], 'Try again waits for the drive')
         self.assertTrue(said['window'].startswith('Do this only if you have lost that drive for good.'))
 
     def test_cancel_this_change_comes_once_a_try_again_failed_with_every_drive_here(self):
@@ -805,10 +814,13 @@ class DrivesNewWordsTests(unittest.TestCase):
                 }
                 answer = {'ok': True, 'looked_at': NOW, 'look': {'disks': [], 'away': []}, 'storage_job': stuck}
                 flow = {'status': {'generated_at': NOW, 'disks': [], 'data_kinds': [], 'arrays': []},
-                        'answer': answer, 'steps': [['press', 'Cancel this change']] if offered else []}  # fmt: skip
+                        'answer': answer, 'steps': [['press', 'data-let-go']] if offered else []}  # fmt: skip
                 [said] = page(('drivesFlow', flow))
                 self.assertEqual('Cancel this change' in said['page'], offered)
                 self.assertNotIn('Finish without that drive', said['page'])
+                keys = [key for key, _ in said['controls']]
+                self.assertEqual('data-let-go' in keys, offered)
+                self.assertNotIn('data-give-up', keys)
                 if offered:
                     self.assertEqual(said['title'], 'Cancel this change?')
 

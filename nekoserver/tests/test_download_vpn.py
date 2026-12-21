@@ -467,11 +467,38 @@ class ProwlarrTests(unittest.TestCase):
                 self.assertEqual(download_vpn.prowlarr_proxy(config, False, [].append, Opener()), '')
         slept.assert_called_once()
 
+    def test_a_prowlarr_not_changed_is_marked_by_the_fact_not_by_its_words(self):
+        """Prowlarr's proxy that could not be changed marks the card's report whatever words say
+        it, also inside a longer message (qBittorrent not set up, switching off)."""
+
+        def failing(*given, **named):
+            raise OSError('Connection refused')
+
+        with tempfile.TemporaryDirectory() as folder:
+            config = {'data_mount': folder, 'media': {'services': ['prowlarr', 'qbittorrent']}}
+            Path(folder, 'reports').mkdir()
+            download_vpn.folder(folder).mkdir(parents=True)
+            (download_vpn.folder(folder) / download_vpn.KINDS['wireguard']).write_text('[Interface]\n')
+            with (
+                mock.patch.object(download_vpn, 'prowlarr_key', return_value='key'),
+                mock.patch.object(download_vpn, 'prowlarr_host_settings', failing),
+                mock.patch.object(download_vpn, 'PROWLARR_LATER', 'Prowlarr waits: press Try again later'),
+            ):
+                said = download_vpn.prowlarr_proxy(config, True, [].append)
+                download_vpn.not_set_up(config, None, RuntimeError('no image'), None, [].append)
+            read = lambda: json.loads(Path(folder, 'reports/download-vpn.json').read_text())  # noqa: E731
+            self.assertIn('Prowlarr waits', read()['message'])
+            self.assertIs(read()['prowlarr_pending'], True)
+            download_vpn.report(config, True, said)
+            self.assertIs(read()['prowlarr_pending'], True)
+            download_vpn.report(config, True, str(said) + ' Said again in other words.', prowlarr_pending=False)
+            self.assertIs(read()['prowlarr_pending'], False)
+
     def test_a_prowlarr_not_changed_is_marked_on_the_card_until_it_is(self):
         with tempfile.TemporaryDirectory() as folder:
             config = {'data_mount': folder, 'media': {'services': ['prowlarr', 'qbittorrent']}}
             Path(folder, 'reports').mkdir()
-            download_vpn.report(config, True, download_vpn.PROWLARR_LATER)
+            download_vpn.report(config, True, download_vpn.ProxySaid(download_vpn.PROWLARR_LATER, True))
             read = lambda: json.loads(Path(folder, 'reports/download-vpn.json').read_text())  # noqa: E731
             self.assertIs(read()['prowlarr_pending'], True)
             download_vpn.say_on_card(config, '')  # setup changed it since
@@ -565,7 +592,7 @@ class SetupSaysTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 media._run(ctx)
             proxy.assert_called_once_with(config, False, ctx.log)
-            report.assert_called_once_with(config, False, 'said', unchanged=False)
+            report.assert_called_once_with(config, False, 'said', unchanged=False, prowlarr_pending=False)
             # qBittorrent not set up again with the VPN as it was: it still runs behind it.
             stack.enter_context(
                 mock.patch.object(media, 'deploy_manifests', return_value={'qbittorrent': 'qbittorrent: pull refused'})
@@ -577,14 +604,14 @@ class SetupSaysTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 media._run(ctx)
             proxy.assert_called_once_with(config, True, ctx.log)
-            report.assert_called_once_with(config, True, 'said', unchanged=False)
+            report.assert_called_once_with(config, True, 'said', unchanged=False, prowlarr_pending=False)
             # Switched off, and qBittorrent could not be stopped: it still runs behind the VPN.
             stack.enter_context(mock.patch.object(download_vpn, 'for_setup', return_value=None))
             proxy.reset_mock()
             report.reset_mock()
             with self.assertRaises(RuntimeError):
                 media._run(ctx)
-            report.assert_called_once_with(config, True, 'said', unchanged=False)
+            report.assert_called_once_with(config, True, 'said', unchanged=False, prowlarr_pending=False)
             # Logins not verified yet: the connecting step returns early.
             stack.enter_context(mock.patch.object(onboarding, 'docker_running'))
             stack.enter_context(mock.patch.object(onboarding, 'follow_favourite_shows'))

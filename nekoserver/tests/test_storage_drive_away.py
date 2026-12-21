@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import migrate  # noqa: E402
 import neko_common  # noqa: E402
 import storage_jobs  # noqa: E402
-from tests.test_storage_jobs import ID, Jobs, copy, last_result, saved_journal  # noqa: E402
+from tests.test_storage_jobs import ID, Jobs, copy, last_result, promises_nothing_changed, saved_journal  # noqa: E402
 from tests.test_storage_refusals import world  # noqa: E402
 
 OLD = 'f' * 16
@@ -125,6 +125,7 @@ class BeforeTheStartTests(Jobs):
         self.assertEqual(result['state'], 'failed')
         self.assertIn('Extra drive d3 is not connected', result['message'])
         self.assertIn('Nothing was changed', result['message'])
+        self.assertTrue(promises_nothing_changed(result), 'by its code too')
         self.assertIn('Plug Extra drive d3 back in', result['advice'])
         self.assertEqual(listing(self.root / 'drives/d3'), [])
         self.assertIsNone(saved_journal(self.root))

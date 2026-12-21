@@ -1028,13 +1028,15 @@ def session(title, config, output=print, opener=None):
 STOPPED_TITLE = 'Setup stopped before it began'
 STOP_WAIT = 30  # seconds the window may take to open and show it
 NOTHING_TOUCHED = 'Nothing on your drives was touched.'
-AGAIN = 'Once that is fixed, run  sudo bash install.sh  again.'
+# The command that runs setup, as the reasons quote it: a command, never reworded or translated.
+SETUP_COMMAND = 'install.sh'
+AGAIN = f'Once that is fixed, run  sudo bash {SETUP_COMMAND}  again.'
 
 
 def stop_lines(reason):
     """The stopped window's words: the reason once, and what to do once (the reason
-    usually says it already: "…then run  sudo bash install.sh  again")."""
-    return [reason, '', NOTHING_TOUCHED + ('' if 'install.sh' in reason else ' ' + AGAIN)]
+    usually says it already, naming the command: "…then run  sudo bash install.sh  again")."""
+    return [reason, '', NOTHING_TOUCHED + ('' if SETUP_COMMAND in reason else ' ' + AGAIN)]
 
 
 def _settings(path):

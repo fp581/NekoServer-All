@@ -36,6 +36,9 @@ from modules import dashboard, nextcloud, photos, storage  # noqa: E402
 from tests.test_storage_jobs import ID, Jobs, last_result, saved_journal  # noqa: E402
 
 REFUSED = 'FAILED photos: Existing Immich paths differ'
+# How a setup step ends the reason it refuses with (modules/storage.py and others): its own
+# promise, which a Drives job quoting it may not make for the job (Said.quoted).
+STEP_PROMISE = ' Nothing was changed.'
 # The real one: the jobs' fixture replaces it with a fake for every test.
 REAL_SETUP_AGAIN = storage_jobs.setup_again
 
@@ -66,7 +69,9 @@ class Refusing:
             log = setup_log(*(f'FAILED {step}: no' for step in re.findall(r'FAILED ([a-z_]+)', error or '')))
         (job.state / f'setup-{job.id}.log').write_text(log)
         if error:
-            raise RuntimeError(error)
+            # Every refusal ends as a step's does, with the step's own promise: the jobs' harness
+            # (Jobs.promise_checked) holds each result's words to its own promise's code.
+            raise RuntimeError(error + STEP_PROMISE)
 
 
 class UnswitchTests(Jobs):
@@ -279,18 +284,7 @@ class UnswitchTests(Jobs):
 
 class LogMarkerTests(unittest.TestCase):
     """The installer's log markers refused_place reads are a format, never words: an older
-    release's log is read with them, so their bytes are pinned, as the installer writes them."""
-
-    def test_the_markers_are_the_installers_own_and_never_change(self):
-        import installer
-
-        self.assertEqual(
-            storage_jobs.STEP_MARKERS, ('START', 'PASS', 'FAILED', 'NEEDS SETUP', 'UNAVAILABLE', 'BLOCKED')
-        )
-        self.assertEqual(storage_jobs.FINISHED_MARKER, 'Finished:')
-        for marker in storage_jobs.STEP_MARKERS:
-            self.assertIn(marker + ' ', installer.MARKERS)
-        self.assertIn(storage_jobs.FINISHED_MARKER, installer.MARKERS)
+    release's log is read with them (their bytes are pinned in test_installer_log_format.py)."""
 
     def test_each_step_line_is_read_by_its_marker(self):
         lines = setup_log('START storage', 'PASS storage', 'NEEDS SETUP photo_backup: plug in the drive', REFUSED)

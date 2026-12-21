@@ -28,6 +28,7 @@ from pathlib import Path
 import custom_indexers
 import host
 import selinux_policy
+import setup_progress
 from neko_common import OWN_FILE_MARK, SETUP_LOCK, SHARED, answered_within
 
 ROOT = Path(__file__).resolve().parent
@@ -467,12 +468,16 @@ def find_settings(root=ROOT, system='/'):
     Drives page last wrote (neko_common.current_places, read before anything is removed): a
     my-config.json from before a move never wins silently."""
     settings, source = _found_settings(root, system)
-    if not settings or source.startswith('the template'):
+    if not settings or isinstance(source, FromTemplate):
         return settings, source  # nothing on the drives is removed: no places to take
     from neko_common import current_places
 
     settings, line = current_places(settings, Path(system) / PLACES)
     return settings, source + ('. ' + line if line else '')
+
+
+class FromTemplate(str):
+    """Where _found_settings took the settings from when only the template was there (in words)."""
 
 
 def _found_settings(root, system):
@@ -489,7 +494,7 @@ def _found_settings(root, system):
             + "; the USB backup drive is not in that record)"
         )
     if template:
-        return template, (
+        return template, FromTemplate(
             'the template '
             + str(Path(root) / TEMPLATE)
             + ' (no '
@@ -563,11 +568,15 @@ def unchanged_routes(owned, current):
 NOT_MOUNTED = 'not mounted'
 
 
+class NotMounted(str):
+    """mismatch's answer when no drive is mounted at the folder (said in NOT_MOUNTED's words)."""
+
+
 def mismatch(found, record):
     """How the drive mounted at a folder (neko_common.mounted_identity) differs from the
     one its settings record names, in words."""
     if found is None:
-        return NOT_MOUNTED
+        return NotMounted(NOT_MOUNTED)
     uuid, fstype, tree = found
     if uuid != record.get('uuid'):
         return other_drive('UUID', uuid, record.get('uuid'))
@@ -1011,7 +1020,7 @@ class Plan:
         found = lines[-1] if lines else ''  # stacked mounts: the last is the one in use
         if found.lower() == uuid.lower():
             return None
-        return NOT_MOUNTED if not found else other_drive('UUID', found, uuid)
+        return NotMounted(NOT_MOUNTED) if not found else other_drive('UUID', found, uuid)
 
     def owned(self, drive, names):
         """These top-level entries of a drive, when they exist and the drive is identified."""
@@ -1505,6 +1514,12 @@ def unmount_note(folder, what=''):
     return 'Unmount ' + folder + what + ' and remove the empty folder'
 
 
+# The checklist's and the plan's questions, in the setup window's words (the terminal says
+# after them how to answer there).
+SWITCH_ASKED = 'Numbers to switch, "all" for everything'
+REMOVE_ASKED = 'Remove everything listed above?'
+
+
 def choose(ask=input, out=print):
     """The checklist: numbers toggle, "all" takes everything, Enter goes on."""
     chosen = {key for key, on, _, _ in CHOICES if on}
@@ -1513,7 +1528,8 @@ def choose(ask=input, out=print):
         out('What should go? NekoServer itself always does. Type numbers to switch the others on or off.')
         for number, (key, _, title, _) in enumerate(CHOICES, 1):
             out(' [' + ('x' if key in chosen else ' ') + '] ' + str(number) + '. ' + title)
-        answer = ask('Numbers to switch, "all" for everything, or Enter to go on: ').strip().lower()
+        with setup_progress.asked_as('text', SWITCH_ASKED):
+            answer = ask('Numbers to switch, "all" for everything, or Enter to go on: ').strip().lower()
         if answer == '':
             return chosen
         if answer == 'all':
@@ -1541,12 +1557,16 @@ def confirm(plan, chosen, ask=input, out=print):
     out('')
     out(plan.describe(chosen))
     out('')
-    if ask('Remove everything listed above? Type yes to go on, anything else to stop: ').strip().lower() != 'yes':
+    with setup_progress.asked_as('text', REMOVE_ASKED):
+        typed = ask('Remove everything listed above? Type yes to go on, anything else to stop: ')
+    if typed.strip().lower() != 'yes':
         return False
     phrase = plan.phrase(chosen)
     out('')
     out('Last check: nothing listed can be brought back afterwards.')
-    return ask('Type exactly  ' + phrase + '  to go on: ').strip() == phrase
+    # The window says the phrase with single spaces, as the terminal's words read there.
+    with setup_progress.asked_as('text', f'Type exactly {phrase} to go on'):
+        return ask('Type exactly  ' + phrase + '  to go on: ').strip() == phrase
 
 
 def system_file(root, path):
@@ -2323,8 +2343,8 @@ def open_drive(plan, drive):
 
 
 def _now_there(problem):
-    """What is at a drive's folder now, from identity_problem's words."""
-    return 'no drive is open there now' if problem == NOT_MOUNTED else 'the drive there now is ' + problem
+    """What is at a drive's folder now, from identity_problem's answer."""
+    return 'no drive is open there now' if isinstance(problem, NotMounted) else 'the drive there now is ' + problem
 
 
 def open_drives(plan, out):

@@ -926,6 +926,11 @@ def set_drive(settings, config, drive, record_, previous=None):
     atomic_json(settings, config)
 
 
+# How setup run again for a drive is named in what it says when it did not work (an upgrade
+# names a release's: upgrade.ITS_SETUP).
+SETUP = 'setup'
+
+
 def setup_again(config, settings, log_file, out=print, said=None, strict=False):
     """This release's setup, without questions and without a system update, so every
     service and backup learns the new drive (upgrade.py runs it the same way). `said` is
@@ -939,9 +944,10 @@ def setup_again(config, settings, log_file, out=print, said=None, strict=False):
     bundle = upgrade.kept_release(config, mount_path(config['data_mount']) / 'installer/releases' / ('v' + VERSION))
     unfinished = [] if strict else {*upgrade.steps_unfinished(config), *upgrade.steps_failed(config)}
     out(said or 'Running setup again so every service knows the new drive. This takes a while...')
-    problem = upgrade.setup_problem(upgrade.run_setup, bundle, settings, upgrade.owner(config), log_file, unfinished)
+    owner = upgrade.owner(config)
+    problem = upgrade.setup_problem(upgrade.run_setup, bundle, settings, owner, log_file, unfinished, SETUP)
     if problem:
-        raise RuntimeError(problem.replace('its setup', 'setup', 1))
+        raise RuntimeError(problem)
 
 
 def steps_working(config):
@@ -1424,6 +1430,10 @@ def back(settings, out=print, journal=JOURNAL, staging=STAGING, fstab=FSTAB, dri
 NOT_MOVED = 'No drive was moved, so there is nothing to go back to. Your settings name no earlier drive'
 
 
+class NothingMoved(str):
+    """which_back's why when no drive was moved at all: nothing to do, which is no failure."""
+
+
 def which_back(config, drive):
     """The drive `back` takes back, or (None, why not)."""
     moved = [d for d in DRIVES if config['storage'].get(d, {}).get('previous_drive')]
@@ -1442,7 +1452,7 @@ def which_back(config, drive):
             'or --drive media_hdd for the media drive'
         )
     if not moved:
-        return None, NOT_MOVED
+        return None, NothingMoved(NOT_MOVED)
     return moved[0], None
 
 
@@ -1480,7 +1490,7 @@ def back_held(settings, out, journal, staging, fstab, wanted=None):
     drive, why = which_back(config, wanted)
     if drive is None:
         out(why)
-        return 1 if why == NOT_MOVED else 2
+        return 1 if isinstance(why, NothingMoved) else 2
     mount_key, label = DRIVES[drive]
     previous = config['storage'][drive]['previous_drive']
     current = {k: v for k, v in config['storage'][drive].items() if k != 'previous_drive'}

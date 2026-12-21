@@ -60,6 +60,41 @@ class LogFormatTests(unittest.TestCase):
             installer.tried_step('media', {'media': {'object': module}}, None, {}, Path(folder) / 's.json', log, False)
         self.assertEqual(said, ['START media', 'FAILED media: broke'])
 
+    def test_the_readers_take_the_markers_from_the_one_place_that_holds_them(self):
+        """upgrade.py and storage_jobs.py read the lines with these very markers: a line the
+        installer writes is read back by each, so no second copy of a marker can drift."""
+        import storage_jobs
+        import upgrade
+
+        stamped = [f'[2026-12-21 10:00:0{n}] {line}' for n, line in enumerate(self.a_run())]
+        said = '\n'.join(stamped) + '\n'
+        self.assertEqual(upgrade.FAILED_LINE.findall(said), ['FAILED media: broke'])
+        self.assertTrue(upgrade.FINISHED_LINE.search(said))
+        self.assertEqual([mark for _, mark in upgrade.STARTED_LINE.findall(said)], ['START ', 'START ', 'Finished: '])
+        found = [m.groups() for m in map(storage_jobs.STEP_LINE.search, stamped) if m]
+        self.assertEqual(found, [('START', 'storage'), ('PASS', 'storage'), ('START', 'media'), ('FAILED', 'media')])
+        self.assertEqual(
+            (storage_jobs.PASSED, storage_jobs.NEEDS_SETUP, storage_jobs.NOT_HERE),
+            ('PASS', 'NEEDS SETUP', 'UNAVAILABLE'),
+        )
+
+    def a_run(self):
+        """The lines the installer writes for a run of two steps, the second failing."""
+        said = []
+        tally = installer.Tally()
+        tally.failures = ['media']
+        with tempfile.TemporaryDirectory() as folder:
+            log = mock.Mock(side_effect=said.append, path=Path(folder) / 'install.log')
+            fine = SimpleNamespace(run=mock.Mock())
+            broken = SimpleNamespace(run=mock.Mock(side_effect=RuntimeError('broke')))
+            for name, module in (('storage', fine), ('media', broken)):
+                installer.tried_step(name, {name: {'object': module}}, None, {}, Path(folder) / 's.json', log, False)
+                if module is fine:
+                    steps = {name: {'status': 'running'}}
+                    installer.record_outcome(name, None, steps, 'success', installer.Tally(), log)
+            installer.finished(['storage', 'media'], tally, log)
+        return said
+
 
 if __name__ == '__main__':
     unittest.main()

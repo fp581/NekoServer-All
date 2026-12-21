@@ -190,7 +190,7 @@ class MenuTests(Server, unittest.TestCase):
             raise KeyboardInterrupt
 
         def approved_then_stopped(config, prompt, output):
-            recovery_wizard.ask('Check it now?', prompt, output)
+            recovery_wizard.asked('check_drive', prompt, output)
             raise KeyboardInterrupt
 
         with mock.patch.dict(recovery_wizard.DRIVE_ACTIONS, {'check': approved_then_stopped}):
@@ -220,7 +220,7 @@ class MenuTests(Server, unittest.TestCase):
         self.assertEqual(self.out[-1], '\nStopped. Nothing was changed.')
         # A question answered no changes nothing either.
         self.out.clear()
-        asks = {'check': lambda c, p, o: recovery_wizard.ask('Check it now?', p, o)}
+        asks = {'check': lambda c, p, o: recovery_wizard.asked('check_drive', p, o)}
         with mock.patch.dict(recovery_wizard.DRIVE_ACTIONS, asks):
             self.assertEqual(menu(self.config, typed_then_ctrl_d('2', '1', 'no'), self.out.append), 1)
         self.assertEqual(self.out[-1], '\nStopped. Nothing was changed.')

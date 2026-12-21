@@ -111,6 +111,7 @@ class OwnedTests(Jobs):
         said = last_result(self.root)['message']
         self.assertIn('old copy of your photos', said)
         self.assertIn('Nothing was changed', said)
+        self.assertTrue(promises_nothing_changed(last_result(self.root)), 'by its code too')
         self.assertIn('d3', self.config['storage'])
         # The drive is gone for good: the owner ticks that the old copy is forgotten.
         self.assertEqual(self.release_away(old_copy_ok=True), 0)
@@ -139,6 +140,7 @@ class OwnedTests(Jobs):
         result = last_result(self.root)
         self.assertEqual(result['state'], 'undone')
         self.assertIn('Everything is as it was before', result['message'])
+        self.assertTrue(promises_nothing_changed(result), 'by its code too')
         self.assertFalse(result['power_cut'])
         self.assertFalse((self.d3 / f'nekoserver-new-movies-{ID}').exists())
         self.assertEqual((self.root / 'media/library/tv/show.mkv').read_text(), 'show')
