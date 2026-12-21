@@ -38,6 +38,7 @@ import placement
 import source_import
 from neko_common import (
     EXTRA_MOUNTS,
+    Fact,
     SHARED,
     app_port,
     atomic_json,
@@ -957,7 +958,8 @@ def use_in_place(
     # the new ones no longer name is disconnected, so no app goes on seeing it.
     for point in sorted(set(fstab_mounts('\n'.join(own_lines(before)))) - set(fstab_mounts('\n'.join(lines)))):
         if mounted(point) is not None and not disconnected(run, mounted, point):
-            log(STILL_CONNECTED.format(point=point, written=written_there(closed_to_new_files(run, point))))
+            written = written_there(closed_to_new_files(run, point))
+            log(Fact(Fact.STILL_CONNECTED, STILL_CONNECTED.format(point=point, written=written)))
     return [mounted_row(config, entry, (run, find, kind, mounted), log) for entry in wanted]
 
 

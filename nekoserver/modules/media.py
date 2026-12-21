@@ -12,6 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 from neko_common import (
+    Fact,
     APP_PORTS,
     files_root,
     DASHBOARD_DEFAULT_PORT,
@@ -657,6 +658,7 @@ def not_started(failed):
 
 # The place in the apps where the person's own folders are seen (existing_media.CONTAINER).
 OWN_FOLDERS = '/data/existing'
+NOT_RESTARTED = '{name}: not restarted ({why}); it sees your own folders as they are only after a restart'
 
 
 def restart_for_own_folders(manifests, failed, log, run=None):
@@ -676,7 +678,7 @@ def restart_for_own_folders(manifests, failed, log, run=None):
         try:
             run([*base, 'restart'], timeout=300)
         except RuntimeError as exc:
-            log(f'{name}: not restarted ({exc}); it sees your own folders as they are only after a restart')
+            log(Fact(Fact.NOT_RESTARTED, NOT_RESTARTED.format(name=name, why=exc)))
             continue
         restarted.append(name)
     if restarted:

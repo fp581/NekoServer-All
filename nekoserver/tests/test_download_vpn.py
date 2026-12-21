@@ -833,11 +833,11 @@ class ApplyTests(unittest.TestCase):
         self.assertFalse((files / download_vpn.KINDS['wireguard']).exists())
 
     def test_a_backup_holding_the_lock_too_long_is_said_on_the_card(self):
-        from recovery_tools import BUSY
+        from recovery_tools import BUSY, Busy
 
         download_vpn.choose(self.folder, True)
         held = mock.MagicMock()
-        held.__enter__.side_effect = RuntimeError(BUSY)
+        held.__enter__.side_effect = Busy(BUSY)
         said = []
         with (
             mock.patch.object(media, 'redeploy') as redeploy,
@@ -865,11 +865,11 @@ class ApplyTests(unittest.TestCase):
     def test_a_change_not_set_up_still_waits_when_the_words_change(self):
         """The report says the change was not set up in a field of its own: a release with
         other words (an upgrade) still restarts qBittorrent for the waiting VPN file."""
-        from recovery_tools import BUSY
+        from recovery_tools import BUSY, Busy
 
         download_vpn.choose(self.folder, True)
         held = mock.MagicMock()
-        held.__enter__.side_effect = RuntimeError(BUSY)
+        held.__enter__.side_effect = Busy(BUSY)
         with (
             mock.patch('recovery_tools.lock', return_value=held),
             mock.patch.object(download_vpn, 'held_lock_reason', return_value=None),

@@ -545,11 +545,11 @@ def forget_unbound_files(data, vpn):
 
 def lock_not_taken(exc):
     """What the card says when the shared lock was not taken (`exc`): nothing was changed."""
-    from recovery_tools import BUSY
+    from recovery_tools import BUSY, Busy
 
     # Setup (an app added, an upgrade, a run at a terminal) holds the shared lock too.
     holder = held_lock_reason([(SETUP_LOCK, 'setup (an app being added, an upgrade or a run at a terminal)')])
-    if str(exc) != BUSY:
+    if not isinstance(exc, Busy):
         return f'{NOTHING_CHANGED}: {exc}'
     where = '' if holder else ' (the Backups page shows it)'
     return (

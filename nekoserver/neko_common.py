@@ -1021,6 +1021,26 @@ def _copy_ledger(path, out, root, entries, how, replace, retire):
     return [rel for rel in entries if rel in added] + [rel for rel in retire if rel in retired]
 
 
+class Fact(str):
+    """A log line that is also a fact another step acts on (the Media folders page reads
+    them, media_locations.py): `kind` names it, so no reader looks for words in the line."""
+
+    NOT_RESTARTED = 'not_restarted'  # an app that sees the person's own folders
+    NOT_COPIED = 'not_copied'  # one of the person's folders waiting to be copied
+    FILES_LEFT_OUT = 'files_left_out'  # a folder copied with files left out
+    STILL_CONNECTED = 'still_connected'  # a folder taken away that an app holds open
+
+    def __new__(cls, kind, line):
+        fact = super().__new__(cls, line)
+        fact.kind = kind
+        return fact
+
+
+def facts(lines, kind):
+    """The lines that are Facts of this kind, in their order."""
+    return [line for line in lines if getattr(line, 'kind', None) == kind]
+
+
 def sha256_file(path):
     """SHA-256 of a file, read in full."""
     with open(path, 'rb') as stream:

@@ -22,7 +22,7 @@ import existing_media
 import placement
 import questions
 import source_import
-from neko_common import FINDING, media_group, typed_folder
+from neko_common import FINDING, Fact, media_group, typed_folder
 
 # The kinds asked about, each with the group whose apps play it and its words.
 KINDS = (
@@ -356,6 +356,7 @@ def copy_said(shown):
 # An import row that means the folder is in the library (source_import.import_one).
 COPIED = ('copied', 'imported_earlier')
 LEFT_OUT = 'Copied into the library, with files left out'
+NOT_COPIED = 'Your own folder {path} was not copied: {why}. Setup tries again at its next run.'
 
 
 def copied_one(ctx, config, folder):
@@ -371,23 +372,23 @@ def copied_one(ctx, config, folder):
         # files copied before are not copied again (source_import.copied_files).
         row = existing_media.copy_now(config, kind, path, again=True, **told)
     except (RuntimeError, OSError, TypeError, source_import.DriveGone) as problem:
-        ctx.log(f'Your own folder {path} was not copied: {problem}. Setup tries again at its next run.')
+        ctx.log(Fact(Fact.NOT_COPIED, NOT_COPIED.format(path=path, why=problem)))
         return False
     if row.get('status') not in COPIED:
         # The import said why it stopped (no room, the drive away, a file that could
         # not be read) without raising: the folder stays on the list, so a run after
         # fixing it copies it.
         why = row.get('reason') or 'the copy did not finish'
-        ctx.log(f'Your own folder {path} was not copied: {why}. Setup tries again at its next run.')
+        ctx.log(Fact(Fact.NOT_COPIED, NOT_COPIED.format(path=path, why=why)))
         return False
     # Files left out (a name that cannot be used, an old ".part" file) may never become
     # copyable, so they keep no folder on the list: the reason names them and says how
     # to copy them, and the Media folders page shows it as a next step.
     left_out = row.get('still_downloading') or row.get('skipped_names')
-    ctx.log(
-        f"{LEFT_OUT if left_out else 'Copied into the library'}: {row.get('copied', 0)} files from {path}"
-        + (f" ({row['reason']})" if row.get('reason') else '')
+    said = f"{LEFT_OUT if left_out else 'Copied into the library'}: {row.get('copied', 0)} files from {path}" + (
+        f" ({row['reason']})" if row.get('reason') else ''
     )
+    ctx.log(Fact(Fact.FILES_LEFT_OUT, said) if left_out else said)
     return True
 
 

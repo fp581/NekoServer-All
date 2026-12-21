@@ -1047,7 +1047,9 @@ class MediaFoldersTests(unittest.TestCase):
         self.assertEqual(answer['message'], media_locations.SETUP_RUNNING)
         self.assertNotIn('placement', self.pc.settings())
         # A backup at work holds the apps: refused in the page's words.
-        busy = mock.Mock(side_effect=RuntimeError('A NekoServer backup or monthly update is running right now'))
+        import recovery_tools
+
+        busy = mock.Mock(side_effect=recovery_tools.Busy(recovery_tools.BUSY))
         path.write_text(
             json.dumps(
                 {
@@ -1136,6 +1138,53 @@ class MediaFoldersTests(unittest.TestCase):
         self.assertIn('were not restarted', said)
         self.assertIn('the daemon did not answer', said)
         self.assertIn('Restart the server, or run setup again.', said)
+
+    def test_an_app_not_restarted_is_said_whatever_the_words(self):
+        """The restart step says which app was not restarted as a fact of its own: other
+        words for it still make the change partial, never done."""
+        from modules import media
+
+        def refused(command, **_):
+            raise RuntimeError('docker: the daemon did not answer')
+
+        own = self.pc.steps
+
+        def steps():
+            return {
+                **own(),
+                'restart': lambda found, failed, log: media.restart_for_own_folders(found, failed, log, refused),
+            }
+
+        with (
+            mock.patch.object(self.pc, 'steps', steps),
+            mock.patch.object(media, 'NOT_RESTARTED', 'App {name} kept running as before ({why})'),
+        ):
+            answer = self.add(downloads=False)
+        self.assertEqual(answer['state'], 'partial', answer)
+        self.assertIn('restart', answer['failed'])
+
+    def test_a_folder_still_connected_is_a_next_step_whatever_the_words(self):
+        self.add(downloads=True)
+        self.pc.load_state()
+        self.pc.state['busy'] = [self.pc.point()]
+        self.pc.save_state()
+        with mock.patch.object(existing_media, 'STILL_CONNECTED', 'Made-up words for {point}. {written}'):
+            answer = self.pc.ask(change='remove', kind='movies', slot='movies')
+        (step,) = answer['next']
+        self.assertIn('Made-up words for', step)
+
+    def test_a_backup_holding_the_lock_is_said_whatever_its_words(self):
+        """The shared lock's refusal is known by its kind, not its words."""
+        import recovery_tools
+
+        path = self.pc.control / 'request.json'
+        request = {'id': 'abcdef0123456789', 'change': 'add', 'kind': 'movies', 'path': str(self.pc.films)}
+        path.write_text(json.dumps({**request, 'how': 'in_place', 'downloads': False}))
+        path.chmod(0o600)
+        busy = mock.Mock(side_effect=recovery_tools.Busy('Made-up words for a busy lock'))
+        media_locations.run(self.pc.kept, path, self.pc.own, steps=self.pc.steps(), lock=busy)
+        said = json.loads((self.pc.control / 'result.json').read_text())
+        self.assertEqual(said['message'], media_locations.BACKUP_RUNNING)
 
     def test_copy_into_the_library_is_setups_copy_with_the_folder_kept(self):
         copied, seen = [], []
@@ -1425,10 +1474,11 @@ class DriveFolderTests(unittest.TestCase):
         it has finished" over the person's own last answer: they did not ask for it."""
         self.assertEqual(self.make(downloads=False, when_full=True)['state'], 'done')
         shown = (self.pc.control / 'result.json').read_bytes()
+        import recovery_tools
 
         @contextlib.contextmanager
         def backup_at_work(config):
-            raise RuntimeError('A NekoServer backup or monthly update is running')
+            raise recovery_tools.Busy(recovery_tools.BUSY)
             yield
 
         request = self.pc.control / 'overflow-request.json'
