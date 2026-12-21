@@ -41,9 +41,18 @@ p {
   margin: 0 0 8px;
   color: var(--muted);
 }
+/* Commands, paths and addresses read left to right, also inside a sentence or a page that
+   reads right to left. */
 code {
   font-family: ui-monospace, 'JetBrains Mono', Menlo, monospace;
   font-size: 12px;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+/* What a person types reads in its own direction (as dir="auto" would), whatever the page's. */
+input,
+textarea {
+  unicode-bidi: plaintext;
 }
 .muted {
   color: var(--muted);
@@ -93,13 +102,13 @@ button:disabled {
   font-weight: 400;
 }
 .brand .eyebrow {
-  margin-left: 8px;
+  margin-inline-start: 8px;
 }
 .progress {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-left: auto;
+  margin-inline-start: auto;
   min-width: 360px;
 }
 .track {
@@ -123,17 +132,17 @@ button:disabled {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
   min-width: 9.5em;
-  text-align: right;
+  text-align: end;
 }
 .bar-end {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-left: 12px;
+  margin-inline-start: 12px;
   flex-shrink: 0;
 }
 .progress[hidden] + .bar-end {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 /* The badge's words change with the phase ("Working…", "Waiting for you"): it has the
    width of the longest, so the progress bar beside it never slides. */
@@ -304,7 +313,8 @@ main > section {
   overflow: auto;
   scrollbar-gutter: stable;
   align-content: start;
-  padding: 2px 4px 2px 2px; /* room for a card's focus ring */
+  padding-block: 2px; /* room for a card's focus ring */
+  padding-inline: 2px 4px;
 }
 /* A card: its title across the top, what it is under it, and at the bottom what it
    installs beside its switch. A card stretched to its row's height keeps its text under
@@ -363,7 +373,7 @@ main > section {
   height: 18px;
   color: var(--muted);
   width: 6.5em;
-  text-align: right;
+  text-align: end;
   white-space: nowrap;
 }
 /* A switch that needs its card on first (finding and downloading), or a card that needs
@@ -455,7 +465,7 @@ main > section {
 }
 .review-part ul {
   margin: 0;
-  padding-left: 18px;
+  padding-inline-start: 18px;
   font-size: 13px;
   line-height: 1.5;
 }
@@ -466,7 +476,7 @@ main > section {
   background: none;
   border: 0;
   padding: 2px 4px;
-  margin-left: -4px;
+  margin-inline-start: -4px;
   border-radius: 6px;
   font-size: 12px;
   color: var(--muted);
@@ -766,7 +776,7 @@ main > section {
   display: flex;
   gap: 10px;
   align-items: baseline;
-  text-align: left;
+  text-align: start;
   padding: 8px 12px;
   border-radius: 10px;
   border: 1px solid var(--line);
@@ -803,7 +813,7 @@ main > section {
 }
 .retry-fix ol {
   margin: 4px 0 0;
-  padding-left: 1.4em;
+  padding-inline-start: 1.4em;
 }
 .retry-fix li {
   margin: 2px 0;
@@ -815,7 +825,7 @@ main > section {
   gap: 8px;
 }
 .ask-choices button {
-  text-align: left;
+  text-align: start;
 }
 /* a part of several steps: a card each, its sliding yes at the bottom right */
 .part-step {
@@ -828,7 +838,7 @@ main > section {
 }
 .part-step ul {
   margin: 0;
-  padding-left: 1.3em;
+  padding-inline-start: 1.3em;
   font-size: 13.5px;
 }
 .part-step li {
@@ -916,7 +926,7 @@ a.button {
 /* the numbered steps of a step that sends you to a page in your browser */
 .handoff-steps {
   margin: 0;
-  padding-left: 1.4em;
+  padding-inline-start: 1.4em;
   display: grid;
   gap: 4px;
   font-size: 13.5px;
@@ -1037,7 +1047,7 @@ a.button {
 }
 .pick-top small {
   min-width: 6.5em;
-  text-align: right;
+  text-align: end;
 }
 .pick {
   display: grid;
@@ -1286,14 +1296,14 @@ a.button {
     flex-wrap: wrap;
   }
   .bar-end {
-    margin-left: auto;
+    margin-inline-start: auto;
     order: 2;
   }
   .progress {
     min-width: 0;
     flex-basis: 100%;
     order: 3;
-    margin-left: 0;
+    margin-inline-start: 0;
   }
 }
 
@@ -1383,7 +1393,8 @@ a.button {
 }
 .group-steps {
   margin: 0;
-  padding: 0 0 0 18px;
+  padding-block: 0;
+  padding-inline: 18px 0;
   list-style: none;
   border-top: 1px solid var(--line);
 }
@@ -1458,7 +1469,7 @@ a.button {
   display: block;
   margin: 0;
   padding: 8px 12px;
-  border-left: 3px solid var(--amber, var(--purple));
+  border-inline-start: 3px solid var(--amber, var(--purple));
   border-radius: 6px;
   background: var(--raised);
   font-size: 14px;
