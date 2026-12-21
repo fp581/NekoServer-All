@@ -1,9 +1,11 @@
 """Current GET-only Jellyfin/Seerr readiness; no prompts or credentials in reports."""
 
+from http import HTTPStatus
 import json
 from media_libraries import (
     Client,
     SetupRequired,
+    http_status,
     SEERR_OTHER_JELLYFIN,
     seerr_server_id,
     folders,
@@ -53,7 +55,7 @@ class ReadClient(Client):
 
 
 # Jellyfin's answer to a key it does not (or no longer) accept.
-REJECTED = ('jellyfin: HTTP 401', 'jellyfin: HTTP 403')
+REJECTED = (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN)  # a key Jellyfin no longer takes
 
 
 def jellyfin_key(root, settings, server_id):
@@ -111,7 +113,7 @@ def jellyfin_folders(client):
     try:
         return folders(client)
     except RuntimeError as exc:
-        if str(exc) in REJECTED:
+        if http_status(exc) in REJECTED:
             raise SetupRequired(
                 'Jellyfin no longer accepts NekoServer\'s key (it was revoked or replaced): run  sudo bash install.sh  again to renew it'
             ) from None

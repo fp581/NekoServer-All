@@ -14,10 +14,11 @@ neither installed nor changed; one installed before stays as it is, for the pers
 remove in Jellyfin (Dashboard, Plugins).
 """
 
+from http import HTTPStatus
 import time
 import urllib.parse
 
-from media_libraries import SetupRequired, row, seerr_key
+from media_libraries import SetupRequired, http_status, row, seerr_key
 
 NAME = 'Jellyfin Enhanced'
 # The plugin's own ID (its manifest): it is installed and found by this, never by a name
@@ -86,11 +87,11 @@ def install(client, log, clock, sleep, name=NAME, guid=GUID, repository=REPOSITO
             client.call(f'/Packages/Installed/{urllib.parse.quote(name)}?{query}', 'POST')
             break
         except RuntimeError as exc:
-            if str(exc) == 'jellyfin: HTTP 404':
+            if http_status(exc) == HTTPStatus.NOT_FOUND:
                 # Jellyfin finds no build of it for this Jellyfin (a new Jellyfin, a day
                 # before the plugin's build for it), or could not read the repository.
                 raise SetupRequired(NO_BUILD.format(name=name, waits=waits)) from None
-            if str(exc) != 'jellyfin: HTTP 500':
+            if http_status(exc) != HTTPStatus.INTERNAL_SERVER_ERROR:
                 raise
             # Jellyfin downloads the plugin from GitHub, and answers 500 when that download
             # is refused or cut off: 2 of 3 CI runs on 2026-12-01, with the same Jellyfin
