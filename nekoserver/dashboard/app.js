@@ -951,6 +951,39 @@ function jobLabel(job) {
 function onDemand(job) {
   return job.scheduled === false;
 }
+/* A timer systemd was too busy to tell about is not known to be off (timer.known). */
+function backupScheduleOff(job) {
+  const timer = object(job.timer);
+  return !onDemand(job) && timer.known !== false && (timer.installed || numeric(job.last_success)) && !timer.active;
+}
+function backupJobIssues(job, add) {
+  const name = text(job.name, 'Backup'),
+    unit = jobUnit(job);
+  const scheduleOff = backupScheduleOff(job);
+  // A backup out of date because its schedule is off is one problem: the schedule's alert
+  // says it, with how old the last copy is; a failed run is a problem of its own.
+  if (['fail', 'partial', 'stale'].includes(job.status) && !(scheduleOff && job.status === 'stale')) {
+    add(
+      'job:' + job.id,
+      name + ' · ' + jobLabel(job),
+      text(job.reason, 'Open the guide to see what happened in the last backup.'),
+      guideFor('job:' + job.id),
+      severity(job.status === 'fail' && job.usb_away !== true),
+      unit
+    );
+  } // a backup that has not run yet is no problem: Home's "Getting started" says when it will
+  if (scheduleOff) {
+    add(
+      'timer:' + job.id,
+      name + ' schedule is off',
+      'Its schedule is missing or stopped, so no new backups are made.' +
+        (job.status === 'stale' && text(job.reason) ? ' ' + text(job.reason) : ''),
+      'backup',
+      'warning',
+      unit
+    );
+  }
+}
 function backupIssues(s, add) {
   for (const job of s.backups) {
     if (job.status === 'disabled') {
@@ -959,35 +992,7 @@ function backupIssues(s, add) {
     if (job.blocked) {
       continue;
     } // waits for a missing drive: its alert says so
-    const name = text(job.name, 'Backup'),
-      unit = jobUnit(job),
-      timer = object(job.timer);
-    // A timer systemd was too busy to tell about is not known to be off (timer.known).
-    const scheduleOff =
-      !onDemand(job) && timer.known !== false && (timer.installed || numeric(job.last_success)) && !timer.active;
-    // A backup out of date because its schedule is off is one problem: the schedule's alert
-    // says it, with how old the last copy is; a failed run is a problem of its own.
-    if (['fail', 'partial', 'stale'].includes(job.status) && !(scheduleOff && job.status === 'stale')) {
-      add(
-        'job:' + job.id,
-        name + ' · ' + jobLabel(job),
-        text(job.reason, 'Open the guide to see what happened in the last backup.'),
-        guideFor('job:' + job.id),
-        severity(job.status === 'fail' && job.usb_away !== true),
-        unit
-      );
-    } // a backup that has not run yet is no problem: Home's "Getting started" says when it will
-    if (scheduleOff) {
-      add(
-        'timer:' + job.id,
-        name + ' schedule is off',
-        'Its schedule is missing or stopped, so no new backups are made.' +
-          (job.status === 'stale' && text(job.reason) ? ' ' + text(job.reason) : ''),
-        'backup',
-        'warning',
-        unit
-      );
-    }
+    backupJobIssues(job, add);
   }
 }
 /* A backup that is set up and has not run yet (nothing went wrong: its first run is still
@@ -1232,7 +1237,7 @@ function backupSummary(s) {
   );
 }
 function freeSpace(disk) {
-  if (disk && disk.status && disk.status !== 'mounted') {
+  if (disk?.status && disk.status !== 'mounted') {
     return 'Drive not connected';
   }
   return disk && numeric(disk.total) && numeric(disk.used) ? bytes(disk.total - disk.used) + ' free' : '—';
@@ -2895,7 +2900,7 @@ function oldBackupsBox(s) {
   box.append(el('strong', '', 'Backups from before the drive change'), el('p', '', text(held.words)), rows);
   const origins = Object.fromEntries(shown.map(k => [k.kind, k.origins]));
   const key = JSON.stringify(origins);
-  if (OLD_BACKUPS.sent === key && !(s.generated_at > OLD_BACKUPS.at)) {
+  if (OLD_BACKUPS.sent === key && s.generated_at <= OLD_BACKUPS.at) {
     box.append(
       el('p', '', 'You chose to delete these. This list goes away once your server checks again, in a minute or two.')
     );
@@ -2945,9 +2950,7 @@ function oldBackupsGoDialog(shown, origins) {
       }
       return answer;
     },
-    'button danger',
-    null,
-    ['APP CONTROLS', APP_PIN]
+    { unlock: ['APP CONTROLS', APP_PIN] }
   );
 }
 
@@ -3978,9 +3981,9 @@ function restoreTarget(point, last) {
 function nestAskingForPoints(listed) {
   return numeric(listed.asking_at) && nowSeconds() - listed.asking_at < 900;
 }
-function nestRestoreCard(c) {
-  const card = el('article', 'card');
-  const restore = object(c.restore);
+/* The restore card's heading, the last restore's words and how the list of restore points
+   was asked for. */
+function nestRestoreHead(card, c, restore, listed) {
   const [level, heading] = firstOf(
     [
       [restore.state === 'running', ['running', 'Restoring']],
@@ -3995,28 +3998,16 @@ function nestRestoreCard(c) {
   if (restore.message) {
     card.append(el('p', restore.state === 'failed' ? 'reason' : '', restore.message));
   }
-  const listed = object(c.snapshots);
-  const points = list(listed.snapshots);
   // The list job's own words, so a failed look (the nest offline) is said on the page.
   if (nestAskingForPoints(listed)) {
     card.append(el('p', '', 'Asking the nest for its list of backups…'));
   } else if (text(listed.error) && (listed.error_at || 0) >= (listed.at || 0)) {
     card.append(el('p', 'reason', 'Could not get the list of backups from the nest. ' + text(listed.error)));
   }
-  const look = button(
-    points.length ? 'Look again' : 'Show the backups',
-    () => void askFor(c, 'nest-snapshots'),
-    'button small secondary'
-  );
-  if (!points.length) {
-    card.append(el('p', '', 'Restored files go into a new folder, so nothing on your server is overwritten.'), look);
-    return card;
-  }
-  const nest = text(c.id),
-    picked = NEST.restorePick[nest];
-  // A restore point chosen here that the nest no longer lists (its tidy-up removed it): said,
-  // and Restore waits for another one to be chosen, never the newest in its place.
-  const gone = picked && !points.some(p => p.id === picked.id) ? picked : null;
+}
+/* The list of restore points to choose from; "Choose a backup" first when the one chosen
+   before is gone. */
+function nestRestorePicker(points, gone) {
   const pick = el('select');
   if (gone) {
     const none = el('option', '', 'Choose a backup');
@@ -4042,8 +4033,10 @@ function nestRestoreCard(c) {
     option.value = p.id;
     pick.append(option);
   }
-  pick.value = gone ? '' : text(picked?.id, points[0].id);
-  const chosen = () => points.find(p => p.id === pick.value) || null;
+  return pick;
+}
+/* Said when the restore point chosen before is no longer at the nest. */
+function nestGoneSaid(gone) {
   const goneSaid = el(
     'p',
     'reason',
@@ -4054,6 +4047,32 @@ function nestRestoreCard(c) {
       : ''
   );
   goneSaid.hidden = !gone;
+  return goneSaid;
+}
+function nestRestoreCard(c) {
+  const card = el('article', 'card');
+  const restore = object(c.restore);
+  const listed = object(c.snapshots);
+  const points = list(listed.snapshots);
+  nestRestoreHead(card, c, restore, listed);
+  const look = button(
+    points.length ? 'Look again' : 'Show the backups',
+    () => void askFor(c, 'nest-snapshots'),
+    'button small secondary'
+  );
+  if (!points.length) {
+    card.append(el('p', '', 'Restored files go into a new folder, so nothing on your server is overwritten.'), look);
+    return card;
+  }
+  const nest = text(c.id),
+    picked = NEST.restorePick[nest];
+  // A restore point chosen here that the nest no longer lists (its tidy-up removed it): said,
+  // and Restore waits for another one to be chosen, never the newest in its place.
+  const gone = picked && !points.some(p => p.id === picked.id) ? picked : null;
+  const pick = nestRestorePicker(points, gone);
+  pick.value = gone ? '' : text(picked?.id, points[0].id);
+  const chosen = () => points.find(p => p.id === pick.value) || null;
+  const goneSaid = nestGoneSaid(gone);
   const refused = NEST.said['nest-restore ' + nest];
   // What is chosen for each restore point, kept for it; anything chosen holds the point.
   const draftOf = point =>
@@ -4618,17 +4637,16 @@ function nestLastBackup(h, slot) {
 function nestSlotCard(h, slot) {
   const usage = object(slot.usage);
   const away = usage.mounted === false;
+  const said = firstOf(
+    [
+      [away, 'Its drive is not connected'],
+      [usage.nearly_full, 'Nearly full']
+    ],
+    'In use'
+  );
   const card = el('article', 'card');
   card.id = 'nest-slot-' + text(slot.id);
-  card.append(
-    cardHeading(
-      text(slot.name, slot.id),
-      badge(
-        away || usage.nearly_full ? 'warning' : 'pass',
-        away ? 'Its drive is not connected' : usage.nearly_full ? 'Nearly full' : 'In use'
-      )
-    )
-  );
+  card.append(cardHeading(text(slot.name, slot.id), badge(away || usage.nearly_full ? 'warning' : 'pass', said)));
   if (away) {
     card.append(
       el(
@@ -10845,13 +10863,13 @@ function eraseDialog(row, title, action, send, said = [], tick = null) {
     text(row.confirm_words),
     action,
     send,
-    'button danger',
-    tick
+    { tick }
   );
 }
 /* A dialog that needs words typed and the PIN again before its button works. */
 /* With `wanted` null only the PIN is asked (Try again, Finish without that drive); with `tick` (its words)
- * the button also waits for that tick. */
+ * the button also waits for that tick. `look` is the button's class, `unlock` the unlock dialog's
+ * eyebrow and PIN kind. */
 function typedDialog(
   eyebrow,
   title,
@@ -10859,9 +10877,7 @@ function typedDialog(
   wanted,
   action,
   send,
-  look = 'button danger',
-  tick = null,
-  unlock = ['DRIVES', DRIVES_PIN]
+  { look = 'button danger', tick = null, unlock = ['DRIVES', DRIVES_PIN] } = {}
 ) {
   const form = el('form', 'unlock drive-confirm');
   const typed = el('input'),
@@ -10905,7 +10921,7 @@ function typedDialog(
     // This device's unlock ran out (12 hours, or the control service restarted): the PIN
     // typed here is only the second check, so the unlock comes first, then this dialog again.
     if (answer.error === 'E43' && state.control?.access?.pin_set) {
-      unlockDialog(() => typedDialog(eyebrow, title, intro, wanted, action, send, look, tick, unlock), ...unlock);
+      unlockDialog(() => typedDialog(eyebrow, title, intro, wanted, action, send, { look, tick, unlock }), ...unlock);
       return;
     }
     said.textContent = ['E44', 'E45'].includes(answer.error) ? pinRefusal(answer) : controlMessage(answer);
@@ -11282,8 +11298,7 @@ function deleteOld(k, copy) {
         { kind: k.kind, copy: copy.id, confirm, pin, ...(copy.newer_words ? { saved_ok: true } : {}) },
         'Deleting the old copy…'
       ),
-    'button danger',
-    copy.newer_words ? 'I have saved what I need from this old copy.' : null
+    { tick: copy.newer_words ? 'I have saved what I need from this old copy.' : null }
   );
 }
 /* Why the old copy may not be deleted now (the drive with the files now is away, or they
@@ -11313,44 +11328,53 @@ function oldCopyRow(k, copy, busy, signed) {
         '.'
     )
   );
-  row.append(
-    hint(
-      'This is where your ' +
-        kindWords +
-        (kindWords === 'music' ? ' was' : ' were') +
-        ' before the last move. NekoServer leaves it there until you delete it' +
-        (backWhyNot ? '.' : ', so you can move ' + (kindWords === 'music' ? 'it' : 'them') + ' back.')
-    )
-  );
+  row.append(hint(oldCopyWhere(kindWords, backWhyNot)));
   // Files in it that may be in no other place (storage_jobs.py newer_words), said before
   // either button is pressed.
   if (copy.newer_words) {
     row.append(el('p', 'reason', text(copy.newer_words)));
   }
   if (signed) {
-    const actions = el('div', 'update-actions');
-    if (!backWhyNot) {
-      const back = button(moveBackLabel(k, copy), () => moveBack(k, copy));
-      back.disabled = busy;
-      actions.append(back);
-    }
-    // Move back may not go into this old copy: the ordinary move to its drive is the way.
-    const t = copy.instead ? list(k.targets).find(t => object(t).to === copy.instead) : null;
-    if (t) {
-      const instead = button(insteadLabel(k, t), () => moveInstead(k, t), 'button small');
-      instead.disabled = busy || t.ok !== true;
-      actions.append(instead);
-    }
-    const gone = button('Delete the old copy', () => deleteOld(k, copy), 'button small danger');
-    gone.disabled = busy || !!whyNot;
-    actions.append(gone);
-    row.append(actions);
-    // Each reason once: a drive that is away is the reason for both.
-    for (const why of new Set([backWhyNot, whyNot, t && t.ok !== true ? text(t.why_not) : null].filter(Boolean))) {
-      row.append(hint(why));
-    }
+    oldCopyActions(row, k, copy, busy, whyNot, backWhyNot);
   }
   return row;
+}
+/* Where the old copy came from, and that it can be moved back unless that is refused. */
+function oldCopyWhere(kindWords, backWhyNot) {
+  const music = kindWords === 'music';
+  const canMoveBack = ', so you can move ' + (music ? 'it' : 'them') + ' back.';
+  return (
+    'This is where your ' +
+    kindWords +
+    (music ? ' was' : ' were') +
+    ' before the last move. NekoServer leaves it there until you delete it' +
+    (backWhyNot ? '.' : canMoveBack)
+  );
+}
+/* The old copy's buttons (Move back, the ordinary move instead, Delete), each with why it can
+ * not be pressed now. */
+function oldCopyActions(row, k, copy, busy, whyNot, backWhyNot) {
+  const actions = el('div', 'update-actions');
+  if (!backWhyNot) {
+    const back = button(moveBackLabel(k, copy), () => moveBack(k, copy));
+    back.disabled = busy;
+    actions.append(back);
+  }
+  // Move back may not go into this old copy: the ordinary move to its drive is the way.
+  const t = copy.instead ? list(k.targets).find(t => object(t).to === copy.instead) : null;
+  if (t) {
+    const instead = button(insteadLabel(k, t), () => moveInstead(k, t), 'button small');
+    instead.disabled = busy || t.ok !== true;
+    actions.append(instead);
+  }
+  const gone = button('Delete the old copy', () => deleteOld(k, copy), 'button small danger');
+  gone.disabled = busy || !!whyNot;
+  actions.append(gone);
+  row.append(actions);
+  // Each reason once: a drive that is away is the reason for both.
+  for (const why of new Set([backWhyNot, whyNot, t && t.ok !== true ? text(t.why_not) : null].filter(Boolean))) {
+    row.append(hint(why));
+  }
 }
 /* What a job kept aside (storage_jobs.py kept_rows): older versions a copy replaced, or a copy
  * an undo could not delete. Said with where it is; deleted only after its words, a tick that it
@@ -11407,8 +11431,7 @@ function deleteKept(row) {
         { kind: row.kind, copy: row.id, confirm, pin, ...(row.needs_tick === false ? {} : { saved_ok: true }) },
         'Deleting the set-aside files…'
       ),
-    'button danger',
-    row.needs_tick === false ? null : 'I have looked at them and saved what I need.'
+    { tick: row.needs_tick === false ? null : 'I have looked at them and saved what I need.' }
   );
 }
 /* Where a kind is, as its card says it: [state, label, words or null]. A kind backed up on
@@ -11683,7 +11706,9 @@ function finishStuck(op, named = true) {
       ? ['Cancel this change?', '', LET_GO_LABEL, 'button danger', 'Cancelling the change…']
       : FINISH[op],
     words = stuckWords(op, named);
-  typedDialog('DRIVES', title, [el('p', '', words)], null, action, (_, pin) => drivesSent(op, { pin }, starting), look);
+  typedDialog('DRIVES', title, [el('p', '', words)], null, action, (_, pin) => drivesSent(op, { pin }, starting), {
+    look
+  });
 }
 function drivesProgress(p) {
   if (numeric(p.bytes_total) && p.bytes_total > 0 && numeric(p.bytes_done)) {
@@ -11881,8 +11906,10 @@ function addOffer(item, state, busy) {
   } else if (state === 'not_here') {
     lines.push('You can’t add it on this server: ' + text(item.reason, 'this computer can’t run it') + '.');
   } else if (state === 'terminal') {
-    lines.push(text(item.why, 'Setup needs something only you can give, so you add it in a terminal.'));
-    lines.push('To add it, run  sudo bash install.sh  on the server and switch it on on the first page.');
+    lines.push(
+      text(item.why, 'Setup needs something only you can give, so you add it in a terminal.'),
+      'To add it, run  sudo bash install.sh  on the server and switch it on on the first page.'
+    );
   } else if (state === 'card') {
     lines.push(text(item.why));
     action = yourApps;

@@ -493,7 +493,11 @@ function keptPage() {
       querySelectorAll(selector) {
         const found = [];
         const wanted = child => (selector.startsWith('#') ? child.id === selector.slice(1) : child.tag === selector);
-        const walk = n => n.children.forEach(child => (wanted(child) && found.push(child), walk(child)));
+        const walk = n =>
+          n.children.forEach(child => {
+            if (wanted(child)) found.push(child);
+            walk(child);
+          });
         walk(node);
         return found;
       },
@@ -1329,6 +1333,81 @@ SPECIAL.nestSlotSaves = async () => {
   return held.map(h => [h.body.slot, h.body.daily]);
 };
 
+/* The steps both flows below take as a person does, in the window when one is open, else on
+   the page: shared so each flow keeps only its own. */
+const showing = (byId, dialog, id) => (dialog.open ? byId('dialog-content') : byId(id));
+/* The button with these words pressed; a missing one is an error that shows what is there. */
+function pressNamed(node, words) {
+  const pressed = buttonNamed(node, words);
+  if (!pressed) throw new Error('No button ' + words + ' in:\n' + shown(node));
+  return press(pressed);
+}
+/* A tick whose words start so ticked, or words typed into a box by its id. */
+function tickOrType(node, what, value, more) {
+  if (what === 'tick') {
+    const label = find(node, n => n.tag === 'label' && text(n.textContent).startsWith(value));
+    const tick = label.children[0];
+    tick.checked = true;
+    tick.clicked();
+  } else if (what === 'type') {
+    const box = find(node, n => n.id === value);
+    box.value = more;
+    box.clicked();
+  }
+}
+/* The window's form sent: [what sending it does], or [] when its button is off (Enter on a
+   form whose button is off sends nothing). */
+function submitted(node) {
+  const form = find(node, n => n.tag === 'form');
+  const go = find(form, n => n.tag === 'button' && n.type === 'submit');
+  return go?.disabled !== true ? [form.clicked({ preventDefault() {} })] : [];
+}
+/* The answers held so far given. */
+function releaseHeld(run) {
+  const now = run.releases;
+  run.releases = [];
+  now.forEach(go => go());
+}
+/* What a flow ends with: the page's and the window's words and buttons, the window's title
+   and the last message. */
+function seenAfter(byId, dialog, id) {
+  return {
+    page: shown(byId(id)),
+    window: dialog.open ? shown(byId('dialog-content')) : null,
+    title: dialog.open ? byId('dialog-title').textContent : null,
+    buttons: buttonsIn(byId(id)),
+    windowButtons: dialog.open ? buttonsIn(byId('dialog-content')) : [],
+    said: byId('toast').textContent
+  };
+}
+
+/* What the server answers the Drives page: its look, and a change (held until a ['release']
+   step with `held`). */
+function drivesAnswer(run, path, reply, held) {
+  if (path === '/api/control/storage-state') return run.looked;
+  if (path === '/api/control/storage-look') return { ok: true };
+  if (held) return new Promise(resolve => run.releases.push(() => resolve(reply)));
+  return reply;
+}
+/* One step of drivesFlow; `waiting` holds what was pressed or sent and not waited for. */
+async function drivesStep(run, waiting, where, [what, value, more]) {
+  if (what === 'press') {
+    const pressing = pressNamed(where(), value);
+    if (run.held) waiting.push(pressing);
+    else await pressing;
+  } else if (what === 'release') {
+    releaseHeld(run);
+  } else if (what === 'submit') {
+    waiting.push(...submitted(where()));
+    if (!run.held) await Promise.all(waiting.splice(0));
+  } else if (what === 'answer') {
+    run.looked = value;
+  } else if (what === 'redraw') {
+    app.renderDrives();
+  } else {
+    tickOrType(where(), what, value, more);
+  }
+}
 /* The Drives page drawn from `status` (/api/status) and `answer` (storage-state), signed in,
    then `steps` one after the other:
    ['press', words]       the button with these words (in the window, when one is open)
@@ -1352,7 +1431,6 @@ SPECIAL.drivesFlow = async ({
   app.state.status = status;
   app.state.controlError = null;
   app.state.control = { access: { signed_in: true, pin_set: true } };
-  let looked = answer;
   Object.assign(app.DRIVES, {
     answer,
     asked: Date.now(),
@@ -1362,72 +1440,22 @@ SPECIAL.drivesFlow = async ({
     refused: null
   });
   // `held`: a change's answer waits for a ['release'] step, so a second press meanwhile is seen.
-  let releases = [];
-  const sent = server(path =>
-    path === '/api/control/storage-state'
-      ? looked
-      : path === '/api/control/storage-look'
-        ? { ok: true }
-        : held
-          ? new Promise(resolve => releases.push(() => resolve(reply)))
-          : reply
-  );
+  const run = { looked: answer, releases: [], held };
+  const sent = server(path => drivesAnswer(run, path, reply, held));
   app.renderDrives();
   const dialog = byId('dialog');
-  const where = () => (dialog.open ? byId('dialog-content') : byId('drives-page'));
+  const where = () => showing(byId, dialog, 'drives-page');
   const waiting = [];
-  for (const [what, value, more] of steps) {
-    if (what === 'press') {
-      const pressed = buttonNamed(where(), value);
-      if (!pressed) throw new Error('No button ' + value + ' in:\n' + shown(where()));
-      if (held) waiting.push(press(pressed));
-      else await press(pressed);
-    } else if (what === 'release') {
-      const now = releases;
-      releases = [];
-      now.forEach(go => go());
-    } else if (what === 'tick') {
-      const label = find(where(), n => n.tag === 'label' && text(n.textContent).startsWith(value));
-      const tick = label.children[0];
-      tick.checked = true;
-      tick.clicked();
-    } else if (what === 'type') {
-      const box = find(where(), n => n.id === value);
-      box.value = more;
-      box.clicked();
-    } else if (what === 'submit') {
-      const form = find(where(), n => n.tag === 'form');
-      const go = find(form, n => n.tag === 'button' && n.type === 'submit');
-      // Enter on a form whose button is off sends nothing.
-      if (go?.disabled !== true) waiting.push(form.clicked({ preventDefault() {} }));
-      if (!held) await Promise.all(waiting.splice(0));
-    } else if (what === 'answer') {
-      looked = value;
-    } else if (what === 'redraw') {
-      app.renderDrives();
-    }
+  for (const step of steps) {
+    await drivesStep(run, waiting, where, step);
     await settle();
   }
-  releases.forEach(go => go());
+  run.releases.forEach(go => go());
   await Promise.all(waiting);
   await settle();
-  const buttons = node => {
-    const found = [];
-    const walk = n => {
-      if (n.tag === 'button') found.push([n.textContent, n.disabled === true]);
-      n.children.forEach(walk);
-    };
-    walk(node);
-    return found;
-  };
   return {
     sent: sent.filter(([path]) => !['/api/control/storage-state', '/api/control/storage-look'].includes(path)),
-    page: shown(byId('drives-page')),
-    window: dialog.open ? shown(byId('dialog-content')) : null,
-    title: dialog.open ? byId('dialog-title').textContent : null,
-    buttons: buttons(byId('drives-page')),
-    windowButtons: dialog.open ? buttons(byId('dialog-content')) : [],
-    said: byId('toast').textContent
+    ...seenAfter(byId, dialog, 'drives-page')
   };
 };
 const text = v => (typeof v === 'string' ? v : '');
@@ -1441,6 +1469,14 @@ function buttonsIn(node) {
   };
   walk(node);
   return found;
+}
+/* What the server answers a flow: the reading, the page's own asks signed in, and the
+   flow's routes `reply` (held until a ['release'] step with `held`). */
+function flowAnswer(run, path, body, { routes, reply, held }) {
+  if (path === '/api/status') return run.reading;
+  if (!routes.includes(path)) return { access: { signed_in: true, pin_set: true } };
+  const answer = typeof reply === 'function' ? reply(body) : reply;
+  return held ? new Promise(resolve => run.releases.push(() => resolve(answer))) : answer;
 }
 /* A page drawn by `draw` into `id`, then `steps` one after the other, as a person takes them:
    ['press', words]       the button with these words (in the window, when one is open)
@@ -1456,54 +1492,35 @@ async function flow({ draw, id, status, steps, reply, routes, held = false }) {
   const byId = keptPage();
   app.state.status = app.validStatus(status);
   app.state.controlError = null;
-  let releases = [],
-    reading = status;
-  const sent = server((path, body) => {
-    if (path === '/api/status') return reading;
-    if (!routes.includes(path)) return { access: { signed_in: true, pin_set: true } };
-    const answer = typeof reply === 'function' ? reply(body) : reply;
-    return held ? new Promise(resolve => releases.push(() => resolve(answer))) : answer;
-  });
+  const run = { releases: [], reading: status };
+  const sent = server((path, body) => flowAnswer(run, path, body, { routes, reply, held }));
   // The page's reading after a change would draw the whole page, which this stand-in does
   // not have: one on its way that never answers stands in, and the page is drawn at the end.
   app.loading.status = new Promise(() => {});
   app.loadingNext.status = Promise.resolve();
   draw();
   const dialog = byId('dialog');
-  const where = () => (dialog.open ? byId('dialog-content') : byId(id));
+  const where = () => showing(byId, dialog, id);
   const waiting = [];
   for (const [what, value, more] of steps) {
     if (what === 'press') {
-      const pressed = buttonNamed(where(), value);
-      if (!pressed) throw new Error('No button ' + value + ' in:\n' + shown(where()));
-      waiting.push(press(pressed));
-    } else if (what === 'tick') {
-      const label = find(where(), n => n.tag === 'label' && text(n.textContent).startsWith(value));
-      const tick = label.children[0];
-      tick.checked = true;
-      tick.clicked();
-    } else if (what === 'type') {
-      const box = find(where(), n => n.id === value);
-      box.value = more;
-      box.clicked();
+      waiting.push(pressNamed(where(), value));
     } else if (what === 'submit') {
-      const form = find(where(), n => n.tag === 'form');
-      const go = find(form, n => n.tag === 'button' && n.type === 'submit');
-      if (go?.disabled !== true) waiting.push(form.clicked({ preventDefault() {} }));
+      waiting.push(...submitted(where()));
     } else if (what === 'status') {
-      reading = value;
+      run.reading = value;
       app.state.status = app.validStatus(value);
       draw();
     } else if (what === 'redraw') {
       draw(value);
     } else if (what === 'release') {
-      const now = releases;
-      releases = [];
-      now.forEach(go => go());
+      releaseHeld(run);
+    } else {
+      tickOrType(where(), what, value, more);
     }
     await settle();
   }
-  releases.forEach(go => go());
+  run.releases.forEach(go => go());
   await Promise.all(waiting);
   await settle();
   delete app.loading.status;
@@ -1511,12 +1528,7 @@ async function flow({ draw, id, status, steps, reply, routes, held = false }) {
   draw();
   return {
     sent: sent.filter(([path]) => routes.includes(path)).map(([path, body]) => [path.split('/').pop(), body]),
-    page: shown(byId(id)),
-    window: dialog.open ? shown(byId('dialog-content')) : null,
-    title: dialog.open ? byId('dialog-title').textContent : null,
-    buttons: buttonsIn(byId(id)),
-    windowButtons: dialog.open ? buttonsIn(byId('dialog-content')) : [],
-    said: byId('toast').textContent
+    ...seenAfter(byId, dialog, id)
   };
 }
 /* One card of a nest (`card`: nestBackupCard, nestKitCard, nestSettingsCard, nestRestoreCard,
