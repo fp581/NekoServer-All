@@ -401,7 +401,7 @@ def launch_setup(project, arguments, account, log_file, run=subprocess.run, env=
         ).returncode
 
 
-def setup_problem(setup, project, settings, account, log_file, failing=()):
+def setup_problem(setup, project, settings, account, log_file, failing=(), subject=None):
     """Why a release's setup did not work, or None. Setup that could not be started or
     that ran past its time (six hours) is a failure like any other, never an exception
     that would skip putting the previous release back. Exit code 1 alone says little:
@@ -413,31 +413,33 @@ def setup_problem(setup, project, settings, account, log_file, failing=()):
     release, which the check never looks at), and without any START or Finished line of
     the installer the steps never ran (a refusal with any exit code, which changed nothing).
     A step in `failing` did not work before the upgrade: it failing again is not the
-    release's doing and does not count."""
+    release's doing and does not count. `subject`: how the words name the setup run
+    (ITS_SETUP, the release's, unless given)."""
+    subject = subject or ITS_SETUP
     log_file = Path(log_file)
     if not is_inside(log_file.parent, log_file):
-        return f'its setup did not run: the log {log_file} is a link to a file outside {log_file.parent}'
+        return f'{subject} did not run: the log {log_file} is a link to a file outside {log_file.parent}'
     written = log_file.stat().st_size if log_file.is_file() else 0
     try:
         code = setup(project, settings, account, log_file)
     except subprocess.TimeoutExpired:
-        return f'its setup ran for more than six hours and was stopped (the log: {log_file})'
+        return f'{subject} ran for more than six hours and was stopped (the log: {log_file})'
     except (OSError, subprocess.SubprocessError) as exc:
-        return f'its setup could not run ({exc}; the log: {log_file})'
+        return f'{subject} could not run ({exc}; the log: {log_file})'
     if code == 0:
         return None
     said = log_since(log_file, written)
     failed = FAILED_LINE.findall(said)
     new = [line for line in failed if line[len(installer.LOG_FAILED) :].split(':')[0] not in failing]
     if new or (code == installer.STEP_FAILED and not failed):
-        return f'its setup ended with a failed step ({"; ".join(new) or f"exit code {code}"}; the log: {log_file})'
+        return f'{subject} ended with a failed step ({"; ".join(new) or f"exit code {code}"}; the log: {log_file})'
     if code in (installer.WAITING, installer.STEP_FAILED) and FINISHED_LINE.search(said):
         return None
     if not STARTED_LINE.search(said):
         last = next((line.strip() for line in reversed(said.splitlines()) if line.strip()), 'nothing was said')
         terminal = code == NEEDS_TERMINAL or OLD_ARCH_NEW_PACKAGES in last
-        return SetupRefused(f'{REFUSED} ({last}; the log: {log_file})', needs_terminal=terminal)
-    return f'its setup stopped (exit code {code}; the log says why: {log_file})'
+        return SetupRefused(f'{subject} {REFUSED_WORDS} ({last}; the log: {log_file})', needs_terminal=terminal)
+    return f'{subject} stopped (exit code {code}; the log says why: {log_file})'
 
 
 class SetupRefused(str):
@@ -462,8 +464,11 @@ FINISHED_LINE = re.compile(r'^\[[^\]\n]*\] ' + installer.LOG_FINISHED + ' ', re.
 STARTED_LINE = re.compile(
     r'^\[([^\]\n]*)\] (' + installer.LOG_START + '|' + installer.LOG_FINISHED + ' )', re.MULTILINE
 )
-# A setup that changed nothing: install.sh refused (a pending restart, the setup lock).
-REFUSED = 'its setup stopped before any step ran'
+# How setup_problem's words name the release's setup run, and what they say of one that changed
+# nothing: install.sh refused (a pending restart, the setup lock).
+ITS_SETUP = 'its setup'
+REFUSED_WORDS = 'stopped before any step ran'
+REFUSED = f'{ITS_SETUP} {REFUSED_WORDS}'
 # install.sh's exit code when only setup run in a terminal can go on (NEKOSERVER_KEEP_SYSTEM:
 # Arch's new packages, openSUSE's Python needing a system update). A protocol code.
 NEEDS_TERMINAL = 4

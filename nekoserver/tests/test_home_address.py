@@ -73,8 +73,8 @@ class SetupTests(unittest.TestCase):
 
         seen = {}
 
-        def setup(run, bundle, settings, account, log, failing):
-            seen['umask'] = os.umask(0o077)
+        def setup(run, bundle, settings, account, log, failing, subject):
+            seen['umask'], seen['subject'] = os.umask(0o077), subject
             os.umask(seen['umask'])
             # upgrade.run_setup's launch tells setup to wait for the backups' lock.
             seen['setup'] = run
@@ -92,7 +92,7 @@ class SetupTests(unittest.TestCase):
                 self.assertEqual(os.umask(0o077), 0o077)  # the job's own again afterwards
         finally:
             os.umask(before)
-        self.assertEqual(seen, {'umask': 0o022, 'setup': upgrade.run_setup})
+        self.assertEqual(seen, {'umask': 0o022, 'setup': upgrade.run_setup, 'subject': 'setup'})
 
     def test_a_step_failing_before_the_run_does_not_fail_it(self):
         """A step that already failed (an image that cannot be downloaded) failing again is
@@ -116,8 +116,9 @@ class SetupTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as tmp,
         ):
             migrate.setup_again({'data_mount': tmp}, 'kept.json', Path(tmp) / 'log', out=lambda line: None)
-            # A Drives page job counts it: its refused_place reads the failed steps.
-            with self.assertRaisesRegex(RuntimeError, 'FAILED shows'):
+            # A Drives page job counts it: its refused_place reads the failed steps. The words name
+            # it "setup", where an upgrade's name the release's ("its setup").
+            with self.assertRaisesRegex(RuntimeError, '^setup ended with a failed step \\(FAILED shows'):
                 migrate.setup_again({'data_mount': tmp}, 'kept.json', Path(tmp) / 'log', lambda line: None, strict=True)
             states['shows'] = {'status': 'success'}
             with self.assertRaisesRegex(RuntimeError, 'FAILED shows'):
