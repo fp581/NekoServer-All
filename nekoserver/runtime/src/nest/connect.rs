@@ -56,10 +56,17 @@ pub fn peer_in_status(status: &Value, address: &str) -> Peer {
 /// (100.101.102.103) via 203.0.113.9:41641 in 23ms" is direct, "via DERP(fra)" relayed
 /// through Tailscale's relay in Frankfurt. The last answer counts: Tailscale starts
 /// through a relay and switches to direct once it has found a way through both routers.
+/// `tailscale ping`'s own words for an answer, the route it came by, and a relay. Tailscale
+/// prints them in English only, and its `ping` has no output for programs (no --json, as of
+/// tailscale 1.104 here; the nest runs tailscale/tailscale:stable): kept as they are, and
+/// pinned by the test below.
+const PONG: &str = "pong from";
+const VIA: &str = " via ";
+const RELAY: &str = "DERP(";
 pub fn path_in_ping(said: &str) -> Option<(String, String)> {
-    let line = said.lines().rfind(|l| l.contains("pong from"))?;
-    let via = line.split(" via ").nth(1)?.split_whitespace().next()?;
-    if let Some(relay) = via.strip_prefix("DERP(").and_then(|r| r.strip_suffix(')')) {
+    let line = said.lines().rfind(|l| l.contains(PONG))?;
+    let via = line.split(VIA).nth(1)?.split_whitespace().next()?;
+    if let Some(relay) = via.strip_prefix(RELAY).and_then(|r| r.strip_suffix(')')) {
         Some(("relayed".into(), relay.to_string()))
     } else {
         Some(("direct".into(), String::new()))
@@ -249,6 +256,8 @@ mod tests {
             Some(("direct".into(), String::new()))
         );
         assert_eq!(path_in_ping("timeout waiting for ping reply"), None);
+        // tailscale's own words, pinned: they decide direct or relayed.
+        assert_eq!((PONG, VIA, RELAY), ("pong from", " via ", "DERP("));
     }
 
     #[test]

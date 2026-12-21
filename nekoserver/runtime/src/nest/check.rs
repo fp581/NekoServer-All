@@ -66,6 +66,14 @@ fn part(record: &Value, parts: u64) -> u64 {
     record["next"].as_u64().unwrap_or(1).clamp(1, parts)
 }
 
+/// What `restic check` says when what it read does not match what was saved: damage, not
+/// a check that could not run. restic's own words (it has no other locale; NekoServer
+/// runs it with LC_ALL=C): no restic from minimum_restic (0.17.0, shared.json) to the
+/// release setup installs (0.18.1) says this in a form for programs, as its `check` has
+/// no JSON output before 0.18, so these words are kept as they are. A restic that words
+/// them differently would file damage as "could not run": the test below pins them.
+const RESTIC_DAMAGE: [&str; 2] = ["repository contains errors", "Pack ID does not match"];
+
 /// How a check of part `n` of `parts` ended (restic's exit code and what it said), as the
 /// record keeps it. The part read next is the following one, but after damage, which is
 /// read again until it reads well.
@@ -77,8 +85,7 @@ pub fn result(code: i32, said: &str, n: u64, parts: u64, now: u64) -> Value {
             following,
             "The check found no damage: everything it read matches what was saved.".to_string(),
         )
-    } else if said.contains("repository contains errors") || said.contains("Pack ID does not match")
-    {
+    } else if RESTIC_DAMAGE.iter().any(|words| said.contains(words)) {
         (
             "damaged",
             n,
@@ -256,6 +263,18 @@ mod tests {
             (damaged["result"].as_str(), damaged["next"].as_u64()),
             (Some("damaged"), Some(3))
         );
+        // restic's own words for damage, each alone, as restic 0.17 and 0.18 print them:
+        // pinned, as they decide "damaged" (no output for programs says it).
+        assert_eq!(
+            RESTIC_DAMAGE,
+            ["repository contains errors", "Pack ID does not match"]
+        );
+        for words in [
+            "Fatal: repository contains errors",
+            "error: pack 1a2b: Pack ID does not match",
+        ] {
+            assert_eq!(result(1, words, 3, 12, 5)["result"], "damaged", "{words}");
+        }
         let cut = result(130, "", 4, 12, 5);
         assert_eq!(
             (cut["result"].as_str(), cut["next"].as_u64()),
