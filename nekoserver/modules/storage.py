@@ -1916,7 +1916,7 @@ def drives_ahead(draft, chosen, log):
     # seen without running all of setup again. What it had asked so far is dropped.
     start, asked_before = copy.deepcopy(draft), copy.deepcopy(chosen)
     if page_fields(draft) and sys.stdin.isatty():
-        log(drive_table.LOOK_AGAIN_SAID)
+        drive_table.say_look_again(log)
     while True:
         try:
             with storage_page(context, inventory, again=True):

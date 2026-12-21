@@ -219,8 +219,11 @@ class AskedAheadTests(unittest.TestCase):
             mock.patch.object(storage, 'choose_usb'),
             mock.patch.object(existing_page, 'ask', return_value=False),
             mock.patch.object(drive_table, 'forget_shown') as forgotten,
+            mock.patch.object(drive_table, 'say_look_again', wraps=drive_table.say_look_again) as tip,
         ):
             chosen = storage.choose_ahead(config, said.append)
+        # The tip is said as a terminal line (the window has its own button for it).
+        tip.assert_called_once_with(said.append)
         # Asked twice: the second time from the new look, and from the settings as they
         # were (nothing the first page had chosen is left in them).
         self.assertEqual(seen, [(looks[0], {}), (looks[1], {})])
