@@ -451,8 +451,8 @@ def save_choices(path, window, changes, settle=False):
 
 
 APPROVED, STOPPED = 'approved', 'stopped'
-GO_ON = 'go on'
-SHOW_MORE = 'show more'  # first_answer: the line under "More options" was asked for (or to fold it)
+GO_ON = 'go_on'
+SHOW_MORE = 'show_more'  # first_answer: the line under "More options" was asked for (or to fold it)
 
 
 def first_answer(config, extras, question, asking):
