@@ -215,12 +215,12 @@ class AfterALostDriveTests(unittest.TestCase):
         """Removing a slot takes a family's off-site copy (they hear of it only at their next
         backup), and a new pairing leaves the old backups at the old nest and needs a new kit."""
         nest = doc('FAMILY-NEST.md')
-        removing = nest.split('- **Remove the slot**')[1].split('\n- ')[0]
+        removing = nest.split('- **Delete the space**')[1].split('\n- ')[0]
         self.assertIn('off-site copy', removing)
-        self.assertIn('**Tell them before you remove it**', removing)
+        self.assertIn('**Tell them before you delete it**', removing)
         pairing_again = ' '.join(nest.split('The first nest has no such button')[1].split('\n\n')[0].split())
         self.assertIn('changed by pairing with another invite', pairing_again)
-        self.assertIn('they stay there until its owner removes your slot', pairing_again)
+        self.assertIn('they stay there until its owner deletes your space', pairing_again)
         self.assertIn('Save the **Recovery Kit** again', pairing_again)
 
 
