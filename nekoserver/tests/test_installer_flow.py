@@ -753,7 +753,8 @@ class SettingsFollowTheAppsTests(unittest.TestCase):
         self.config['media']['services'] = ['jellyfin', 'sonarr']
         self.assertTrue(app_backup.refresh(self.config, logs.append, nightly))
         self.assertTrue(maintenance.refresh(self.config, logs.append, monthly))
-        self.assertEqual(json.loads(nightly.read_text())['media']['services'], ['jellyfin', 'sonarr'])
+        # Bazarr comes with Jellyfin and Sonarr (neko_common.media_services).
+        self.assertEqual(json.loads(nightly.read_text())['media']['services'], ['jellyfin', 'sonarr', 'bazarr'])
         self.assertEqual(json.loads(monthly.read_text())['media']['services'], ['jellyfin', 'sonarr'])
         # Nothing changed: nothing written again.
         self.assertFalse(app_backup.refresh(self.config, logs.append, nightly))

@@ -54,6 +54,7 @@ class DesktopShortcutTests(unittest.TestCase):
         self.assertEqual(
             sorted(names),
             [
+                'nekoserver-bazarr.desktop',
                 'nekoserver-dashboard.desktop',
                 'nekoserver-immich.desktop',
                 'nekoserver-jellyfin.desktop',

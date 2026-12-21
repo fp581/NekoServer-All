@@ -688,6 +688,8 @@ QUIET = frozenset(
         'nekoserver-system-check.service',
         # It only asks Jellyfin to scan its streaming libraries.
         'nekoserver-streaming-sync.service',
+        # It runs nothing: it only stops Bazarr when an older release is put back.
+        'nekoserver-subtitles-guard.service',
     }
 )
 

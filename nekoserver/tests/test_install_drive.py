@@ -47,7 +47,9 @@ class TableTests(unittest.TestCase):
         self.assertEqual(neko_common.drives_in_use(config), ['d3'])
         # Movies and shows takes the apps that find and download with it.
         elsewhere = placement.apps_elsewhere(settings(install={'movies': 'd3'}))
-        self.assertEqual(sorted(elsewhere), ['jellyfin', 'prowlarr', 'qbittorrent', 'radarr', 'seerr', 'sonarr'])
+        self.assertEqual(
+            sorted(elsewhere), ['bazarr', 'jellyfin', 'prowlarr', 'qbittorrent', 'radarr', 'seerr', 'sonarr']
+        )
         self.assertEqual(sorted(placement.apps_elsewhere(settings(install={'music': 'd3'}))), ['lidarr', 'navidrome'])
 
     def test_nothing_says_so_on_every_other_server(self):

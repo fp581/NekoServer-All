@@ -8,110 +8,31 @@ The result is saved in the settings as "languages" under "subtitles", where the 
 change it; a saved list is used as it is.
 """
 
+import json
 import re
 from pathlib import Path
 
 from neko_common import SUBTITLES, host_timezone, listed
 
 ENGLISH = 'en'
-# The languages NekoServer can choose, by their two-letter code (ISO 639-1, the codes
-# Bazarr's own list uses), with the name the setup log says.
-LANGUAGE_NAMES = {
-    'ar': 'Arabic',
-    'bg': 'Bulgarian',
-    'cs': 'Czech',
-    'da': 'Danish',
-    'de': 'German',
-    'el': 'Greek',
-    'en': 'English',
-    'es': 'Spanish',
-    'et': 'Estonian',
-    'fa': 'Persian',
-    'fi': 'Finnish',
-    'fr': 'French',
-    'he': 'Hebrew',
-    'hr': 'Croatian',
-    'hu': 'Hungarian',
-    'id': 'Indonesian',
-    'is': 'Icelandic',
-    'it': 'Italian',
-    'ja': 'Japanese',
-    'ko': 'Korean',
-    'lt': 'Lithuanian',
-    'lv': 'Latvian',
-    'ms': 'Malay',
-    'nl': 'Dutch',
-    'no': 'Norwegian',
-    'pl': 'Polish',
-    'pt': 'Portuguese',
-    'ro': 'Romanian',
-    'ru': 'Russian',
-    'sk': 'Slovak',
-    'sl': 'Slovenian',
-    'sr': 'Serbian',
-    'sv': 'Swedish',
-    'th': 'Thai',
-    'tr': 'Turkish',
-    'uk': 'Ukrainian',
-    'vi': 'Vietnamese',
-    'zh': 'Chinese',
-}
-# The language of each time zone's country, for a server whose Linux language is English
-# or not set. A zone not listed (and every English-speaking country's) adds nothing.
-ZONE_LANGUAGES = {
-    'Asia/Jerusalem': 'he',
-    'Asia/Tel_Aviv': 'he',
-    'Israel': 'he',
-    'Europe/Amsterdam': 'nl',
-    'Europe/Athens': 'el',
-    'Europe/Belgrade': 'sr',
-    'Europe/Berlin': 'de',
-    'Europe/Bratislava': 'sk',
-    'Europe/Bucharest': 'ro',
-    'Europe/Budapest': 'hu',
-    'Europe/Copenhagen': 'da',
-    'Europe/Helsinki': 'fi',
-    'Europe/Istanbul': 'tr',
-    'Europe/Kiev': 'uk',
-    'Europe/Kyiv': 'uk',
-    'Europe/Lisbon': 'pt',
-    'Europe/Ljubljana': 'sl',
-    'Europe/Madrid': 'es',
-    'Europe/Moscow': 'ru',
-    'Europe/Oslo': 'no',
-    'Europe/Paris': 'fr',
-    'Europe/Prague': 'cs',
-    'Europe/Riga': 'lv',
-    'Europe/Rome': 'it',
-    'Europe/Sofia': 'bg',
-    'Europe/Stockholm': 'sv',
-    'Europe/Tallinn': 'et',
-    'Europe/Vienna': 'de',
-    'Europe/Vilnius': 'lt',
-    'Europe/Warsaw': 'pl',
-    'Europe/Zagreb': 'hr',
-    'Europe/Zurich': 'de',
-    'Atlantic/Reykjavik': 'is',
-    'America/Argentina/Buenos_Aires': 'es',
-    'America/Bogota': 'es',
-    'America/Buenos_Aires': 'es',
-    'America/Caracas': 'es',
-    'America/Lima': 'es',
-    'America/Mexico_City': 'es',
-    'America/Santiago': 'es',
-    'America/Sao_Paulo': 'pt',
-    'Asia/Bangkok': 'th',
-    'Asia/Ho_Chi_Minh': 'vi',
-    'Asia/Jakarta': 'id',
-    'Asia/Kuala_Lumpur': 'ms',
-    'Asia/Riyadh': 'ar',
-    'Asia/Seoul': 'ko',
-    'Asia/Shanghai': 'zh',
-    'Asia/Taipei': 'zh',
-    'Asia/Tehran': 'fa',
-    'Asia/Tokyo': 'ja',
-    'Africa/Cairo': 'ar',
-}
+# The languages NekoServer can choose and the language of each time zone's country: a
+# table kept as data (subtitle-languages.json), checked as it is read.
+TABLE_FILE = Path(__file__).resolve().parent / 'subtitle-languages.json'
+CODE = re.compile(r'[a-z]{2}')
+
+
+def language_table(path=TABLE_FILE):
+    """({code: name}, {time zone: code}) from the table, every code checked."""
+    table = json.loads(path.read_text(encoding='utf-8'))
+    names, zones = table['names'], table['zones']
+    if not all(CODE.fullmatch(code) and isinstance(name, str) for code, name in names.items()):
+        raise RuntimeError(f'{path.name}: every language needs a two-letter code and a name')
+    if not set(zones.values()) <= set(names):
+        raise RuntimeError(f'{path.name}: a time zone names a language the table does not have')
+    return names, zones
+
+
+LANGUAGE_NAMES, ZONE_LANGUAGES = language_table()
 # An old code Linux may still give for a language: the code the table uses for it.
 OLD_CODES = {'iw': 'he'}
 # Where Linux keeps its language setting: Arch and Fedora, then Debian and Ubuntu.
