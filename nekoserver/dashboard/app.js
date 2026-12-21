@@ -2706,9 +2706,12 @@ function blockedNext(job) {
 const USB_COMES_BACK =
   'If you lose both the apps drive and the media drive, the USB drive brings back the photos and Nextcloud files it copies. ' +
   'It also brings back the list of app passwords and the newest app settings. Those two open with your backup password.';
-/* A line under a backup's card saying what it holds, where that is not plain from its name. */
+/* The USB copy is as old as its last good run: said on its card, so nobody unplugs the drive
+ * believing it holds this week's photos. */
+const USB_NOT_YET = 'Photos and files added since the last good backup are not on the USB drive yet.';
+/* Lines under a backup's card saying what it holds, where that is not plain from its name. */
 function backupHolds(job) {
-  return job?.id === 'external' ? USB_COMES_BACK : '';
+  return job?.id === 'external' ? [USB_NOT_YET, USB_COMES_BACK] : [];
 }
 function backupCard(job, fresh) {
   const card = el('article', 'card'),
@@ -2718,9 +2721,7 @@ function backupCard(job, fresh) {
     el('p', '', (COPIES_NOTHING.has(job.id) ? 'Last good run: ' : 'Last good backup: ') + ago(job.last_success)),
     el('p', '', job.blocked ? blockedNext(job) : nextRun(timer))
   );
-  if (backupHolds(job)) {
-    card.append(el('p', '', backupHolds(job)));
-  }
+  card.append(...backupHolds(job).map(line => el('p', '', line)));
   if (job.blocked) {
     card.append(el('p', 'reason', text(job.blocked)));
   }

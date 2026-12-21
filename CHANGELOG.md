@@ -4,6 +4,8 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+- The Backups page's USB copy card says that photos and files added since the last good backup are not on the USB drive yet.
+
 ## v2.0.0-rc.13
 
 Fixes for what an outside review, two audits, review rounds and the soak test found after rc.12. No new features. What changes for an owner: the backups made before a drive change (a new apps drive, or Linux installed again) are kept until you restore from them or let them go; Family Nest always includes what the apps need to come back, and holds a rebuilt server's backups until the ones from before are restored; and several dashboard buttons say more clearly what they do.
