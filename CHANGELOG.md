@@ -57,6 +57,15 @@ After upgrading, the next setup run recreates the app containers once (a setting
 - **Every action leaves a result**, also Cancel this change when undoing keeps failing on a drive that went read-only. System errors are said in plain words naming the drive, with the raw text once at the end, and services by their app names.
 - **Cancel this change after a power cut before setup moves nothing aside** while the apps still use the old folders, and says where the newest files are. An old copy renamed when the power went off gets its own name back once its drive is connected again. The waiting tidying writes the old copy's record, so Move back is offered for it. Look again says when it did tidying up; an empty folder NekoServer left is removed.
 
+
+### Found by a sixth review of the drive changes
+- **Delete the old copy without the tick now checks everything it would delete.** It compared only the folders of that kind, then deleted the whole folder: a file someone put at the old copy's top, in another folder in it, or in the music's downloads folder inside it, was deleted unchecked. Now anything outside the kind's folders stops the delete, and the Drives page asks for the tick for such an old copy from the start. A comparison that did not finish, or a folder of your files now that is missing or empty, never counts as "everything is there".
+- **A copy kept by an undo that found something not its own in it needs the tick**, and its row no longer promises a check. A kept copy whose check found files only in it now shows the tick, so it can be deleted once you have looked.
+- **A file saved into a copy while NekoServer compares it is never deleted.** The copy is checked again after it is moved aside; if it changed, it gets its name back and nothing is deleted.
+- **A delete never goes into another drive connected inside the folder it deletes.** It is refused before anything changes, and names the folder to disconnect. A delete the start finds in that state gives the folder its name back and says so, instead of failing at every start.
+- **Move back is not offered while the folder it would put your files in holds files**, and is refused before it copies anything or stops an app. The words after a stopped Move back no longer mention set-aside files that were never made, and name the drive instead of "the new place".
+- Words: a change finished by Try again says so; a disk error on NekoServer's own notes names the system drive; one file is "1 file"; a Move back that set files aside says where and points to Set-aside files.
+
 ### Found in the soak test
 - The Updates page now uses the settle days you chose for its "installs from" dates, and shows when NekoServer upgrades by itself are switched off: setup now gives the dashboard both settings.
 - **The monthly check no longer fails on a slow or busy media drive while it saves the apps' images.** Saving them (8.2 GB in the soak test, at 3.8 MB a second) had the same 30 minutes as every Docker command, while the file archives beside them had 6 hours. Saving the images, and loading them again when an update is undone, now get time for their size, between 30 minutes and 6 hours.
