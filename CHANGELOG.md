@@ -4,6 +4,10 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+## v2.0.0-rc.14
+
+Fixes for what the owner's outside review found in rc.13. No new features. What changes for an owner: a test you put off never hides an answer you gave before, **Restore tried** counts each restore test and each Family Nest by itself, and setup's finishing page gives addresses that work from the computer you are sitting at.
+
 - The Backups page's USB copy card says that photos and files added since the last good backup are not on the USB drive yet.
 - Pressing Test later on setup's finishing page no longer hides a test that did not work: it stays failed until you try it again and it works, on that page and on the dashboard.
 - With two or more Family Nests, a restore that worked from one nest no longer hides a restore that failed from another: the dashboard's Restore tried counts each nest by its own last restore and names the nests that did not work or are not tested yet.
