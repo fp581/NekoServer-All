@@ -34,6 +34,7 @@ import time
 import backup_origin
 import guided_setup
 from neko_common import checked_run, cloud_files, compose_up, json_object, safe_path
+from translatable import listed
 
 MONTHLY_DIR = 'backups/monthly'  # on the HDD (recovery_wizard.MONTHLY_DIR)
 # The nightly backup of Nextcloud (made by the nightly app backup, app_snapshot.rs):
@@ -75,11 +76,11 @@ NONE_YET = (
     'files into Nextcloud'
 )
 FOREIGN = (
-    'The Nextcloud backup on the HDD ({date}) is not this server\'s: it does not name the folder '
-    'appdata_{ids} that Nextcloud keeps in {files}, so it was not brought back'
+    'The Nextcloud backup on the media drive ({date}) is not this server\'s: it does not name the folder '
+    '{folders} that Nextcloud keeps in {files}, so it was not brought back'
 )
 DAMAGED = (
-    'The Nextcloud backup on the HDD (of {dates}) is damaged: a file of it does not match its checksum, so it '
+    'The Nextcloud backup on the media drive (of {dates}) is damaged: a file of it does not match its checksum, so it '
     'was not brought back'
 )
 
@@ -354,9 +355,11 @@ def found_backup(config, ids, log):
     if newest:
         return newest, None
     if len(damaged) == len(nightly) + len(monthly):
-        return None, DAMAGED.format(dates=', '.join(damaged))
+        return None, DAMAGED.format(dates=listed(damaged))
     latest = max(m['created_at'] for _, m in nightly + monthly)
-    return None, FOREIGN.format(date=shown(latest), ids=' or appdata_'.join(sorted(ids)), files=files)
+    return None, FOREIGN.format(
+        date=shown(latest), folders=listed(['appdata_' + i for i in sorted(ids)], 'or'), files=files
+    )
 
 
 def question(files, backup):

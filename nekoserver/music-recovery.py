@@ -11,6 +11,7 @@ import re
 import sys
 
 from neko_common import copy_checked_into, safe_path
+from translatable import counted, filled, listed, technical
 from snapshot_restore import failure_reason
 
 # What a drive answers when it cannot hold a file's name: exFAT and FAT refuse " * : < > ?
@@ -122,13 +123,34 @@ def copied_into(folder, verified):
 def names_refused(refused, total, dest):
     """What a restore says when the drive it went to refused some file names: which files
     are missing, that the rest is there, and how to get them all."""
-    shown = ', '.join(refused[:10]) + (f' and {len(refused) - 10} more' if len(refused) > 10 else '')
-    return (
-        f'{len(refused)} of {total} music files were not restored, because the drive of {dest} cannot hold '
-        f'their names (exFAT and FAT drives refuse " * : < > ? \\ | in a name): {shown}. '
-        f'The other {total - len(refused)} files are restored there. To get every file, restore into a new '
-        'folder on a Linux drive (ext4), such as the media drive.'
-    )
+    names = [technical(name) for name in refused[:10]]
+    more = len(refused) - len(names)
+    shown = filled('{names} and {count} more', names=listed(names, 'plain'), count=more) if more else listed(names)
+    said = counted(len(refused), NAMES_REFUSED, total=total, dest=technical(str(dest)), shown=shown)
+    return said + ' ' + counted(total - len(refused), RESTORED_THERE)
+
+
+# A restore whose drive refused some file names (names_refused), a whole sentence per count.
+NAMES_REFUSED = {
+    'one': (
+        '{count} of {total} music files was not restored, because the drive of {dest} cannot hold its name '
+        '(exFAT and FAT drives refuse " * : < > ? \\ | in a name): {shown}.'
+    ),
+    'other': (
+        '{count} of {total} music files were not restored, because the drive of {dest} cannot hold their names '
+        '(exFAT and FAT drives refuse " * : < > ? \\ | in a name): {shown}.'
+    ),
+}
+RESTORED_THERE = {
+    'one': (
+        'The other {count} file is restored there. To get every file, restore into a new folder on a Linux drive '
+        '(ext4), such as the media drive.'
+    ),
+    'other': (
+        'The other {count} files are restored there. To get every file, restore into a new folder on a Linux '
+        'drive (ext4), such as the media drive.'
+    ),
+}
 
 
 def write_copy(folder, source, rel, checksum, mtime=None):

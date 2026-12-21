@@ -171,7 +171,7 @@ class ResultsTests(unittest.TestCase):
                 recover.check(SETTINGS, Path('/b')),
                 {
                     'status': 'pass',
-                    'reason': 'Storage identities and preserved installer verified; this is not restore acceptance',
+                    'reason': recover.CHECKED,
                     'bundle_version': '1.0.0',
                 },
             )
@@ -196,7 +196,7 @@ class ResultsTests(unittest.TestCase):
                 {
                     'status': 'pass',
                     'docker_root': '/srv/nekoserver/docker',
-                    'reason': 'Saved on the SSD as installer/host-checkpoint.json. Keep a copy off this PC too '
+                    'reason': 'Saved on the apps drive as installer/host-checkpoint.json. Keep a copy off this PC too '
                     '(RECOVERY.md, "Prepare while the current server works").',
                 },
             )

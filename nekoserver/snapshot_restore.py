@@ -14,6 +14,7 @@ import shutil
 import sys
 
 from neko_common import Destination, safe_path, ensure_room, sha256_file
+from translatable import filled, technical
 
 
 # What the restore did, written into the new folder next to the files.
@@ -349,9 +350,11 @@ def main(kind, description, argv=None):
         print(kind.failed_message + ' Reason: ' + failure_reason(exc), file=sys.stderr)
         if args.command == 'restore' and not existed and Path(args.destination).exists():
             print(
-                'What was restored before it stopped is kept in '
-                + args.destination
-                + ' (incomplete). Look at it or delete it, then restore again into a new folder.',
+                filled(
+                    'What was restored before it stopped is kept in {folder} (incomplete). Look at it or delete it, '
+                    'then restore again into a new folder.',
+                    folder=technical(args.destination),
+                ),
                 file=sys.stderr,
             )
         return 1

@@ -1008,11 +1008,6 @@
    "spliced value": 1
   }
  },
- "music-recovery.py": {
-  "names_refused": {
-   "English list": 1
-  }
- },
  "native_runtime.py": {
   "retire_old": {
    "English list": 1
@@ -1061,11 +1056,6 @@
    "spliced value": 1
   }
  },
- "nextcloud_restore.py": {
-  "found_backup": {
-   "English list": 1
-  }
- },
  "onboard.py": {
   "wait_for_apps": {
    "English list": 1
@@ -1108,32 +1098,6 @@
  "placement.py": {
   "said": {
    "English list": 1
-  }
- },
- "recovery_tools.py": {
-  "differing": {
-   "English list": 1
-  },
-  "docker_installed": {
-   "spliced value": 1
-  },
-  "install_docker": {
-   "English list": 1,
-   "spliced value": 2
-  },
-  "new_folder": {
-   "spliced value": 1
-  },
-  "reattach": {
-   "English list": 1,
-   "spliced value": 3
-  },
-  "restart_owed": {
-   "English list": 1,
-   "spliced value": 1
-  },
-  "runtime_problem": {
-   "spliced value": 1
   }
  },
  "seerr_providers.py": {
@@ -1225,11 +1189,6 @@
   },
   "step_title": {
    "case change": 1
-  }
- },
- "snapshot_restore.py": {
-  "main": {
-   "spliced value": 1
   }
  },
  "source-wizard.py": {
