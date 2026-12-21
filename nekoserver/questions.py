@@ -422,13 +422,13 @@ Q = {
     'existing_backup': {
         'screen': YOUR_MEDIA,
         'title': 'Back this up too?',
-        'hint': 'Your {what} on the network share can be copied each night with the music backup, onto the '
+        'hint': 'Your {what} {where} can be copied each night with the music backup, onto the '
         "backups' drive. That needs as much room there as the folder takes. Nothing in your folder is changed.",
         'kind': 'choice',
         'choices': [('1', 'Yes, back it up (recommended)'), ('2', 'No, I keep my own copy')],
         'how': FIRST_OF_TWO,
         'first': True,
-        'example': {'what': 'music'},
+        'example': {'what': 'music', 'where': 'on the network share'},
     },
     'existing_new_files': {
         'screen': YOUR_MEDIA,

@@ -55,12 +55,12 @@ def backup_question():
     words, for the dashboard's Media folders page to ask the same: {'title', 'hint',
     'hint_made' (its words for a folder made on an Extra drive), 'choices': [{'backup':
     True/False, 'label'}]}, the first one being Enter's."""
-    asked = questions.words('existing_backup', what='music')
+    asked = questions.words('existing_backup', what='music', where=SHARE_PLACE)
     labels = dict(asked['choices'])
     return {
         'title': asked['title'],
         'hint': asked['hint'],
-        'hint_made': asked['hint'].replace(SHARE_PLACE, MADE_PLACE),
+        'hint_made': questions.words('existing_backup', what='music', where=MADE_PLACE)['hint'],
         'choices': [{'backup': True, 'label': labels[FIRST]}, {'backup': False, 'label': labels[SECOND]}],
     }
 
@@ -243,7 +243,7 @@ def one_folder(config, kind, words, found, asking):
         # On a network share: asked once whether the music
         # backup copies it too; yes unless "No". Films and shows have no NekoServer backup
         # job, so they are not asked about and stay listed as not backed up.
-        backed_up = picked('existing_backup', asking, what=words) == FIRST
+        backed_up = picked('existing_backup', asking, what=words, where=SHARE_PLACE) == FIRST
         entries = [{**entry, 'backup': backed_up} for entry in entries]
         output(f'Your {words}: {BACKED_UP[backed_up]}')
     staying = existing_media.download_only(config, kind) if any(e['new_files'] for e in entries) else None

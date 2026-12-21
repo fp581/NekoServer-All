@@ -140,6 +140,16 @@ class PageTests(unittest.TestCase):
             ],
         )  # fmt: skip
 
+    def test_the_backup_question_names_the_folders_place_by_a_value_not_a_cut(self):
+        """The Media folders page's words for a folder made on an Extra drive are the question's
+        own, with its place given, never the share's words with a part replaced."""
+        asked = existing_page.backup_question()
+        self.assertIn(existing_page.SHARE_PLACE, asked['hint'])
+        self.assertEqual(asked['hint_made'], asked['hint'].replace(existing_page.SHARE_PLACE, existing_page.MADE_PLACE))
+        with mock.patch.dict(questions.Q['existing_backup'], hint='{what} is copied each night ({where}).'):
+            reworded = existing_page.backup_question()
+        self.assertEqual(reworded['hint_made'], 'music is copied each night (in the new folder).')
+
     def test_a_music_folder_on_a_drive_of_this_pc_is_not_called_a_share(self):
         """A local drive's "share" is its device: the page said "Your music: /mnt/big/music
         (/dev/sdd1)" and asked "Your music on the network share can be copied each night"
