@@ -45,6 +45,8 @@ class OwnedTests(Jobs):
 
     def test_a_move_back_never_takes_a_folder_of_the_owner_with_the_name_of_its_new_copy(self):
         self.config['locations']['movies'] = 'd3'
+        # The films left the media drive (a Move back into folders that hold files is refused first).
+        shutil.rmtree(self.root / 'media/library')
         self.files(self.d3, **{'library/tv/show.mkv': 'now'})
         old = self.root / f'media/nekoserver-old-movies-{"f" * 16}'
         self.files(old, **{'library/tv/show.mkv': 'before'})

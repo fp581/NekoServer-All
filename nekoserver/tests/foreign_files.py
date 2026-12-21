@@ -45,11 +45,11 @@ def _digest(path):
 
 def _seen(path):
     """What is noted of one planted item: its kind, inode, mode, and its bytes' hash or its
-    link's target."""
+    link's target (a named pipe or a device is never opened: reading one waits forever)."""
     held = os.lstat(path)
     if stat.S_ISLNK(held.st_mode):
         content = os.readlink(path)
-    elif stat.S_ISDIR(held.st_mode):
+    elif not stat.S_ISREG(held.st_mode):
         content = None
     else:
         content = _digest(path)
