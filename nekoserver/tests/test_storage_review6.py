@@ -20,6 +20,7 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -369,22 +370,6 @@ class SavedDuringTheCheck(Review6):
         self.assertFalse(list(self.d3.glob('nekoserver-deleting-*')))
 
 
-def own_mounts():
-    """Whether this computer lets a test have mounts of its own (a user and mount namespace, as
-    `unshare -rm` makes): tried in a child process, which ends at once."""
-    if not hasattr(os, 'unshare'):
-        return False
-    pid = os.fork()
-    if pid == 0:
-        try:
-            os.unshare(os.CLONE_NEWUSER | os.CLONE_NEWNS)
-            os._exit(0)
-        except BaseException:  # noqa: BLE001
-            os._exit(1)
-    return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 0
-
-
-OWN_MOUNTS = own_mounts()
 LIBC = ctypes.CDLL(None, use_errno=True)
 MS_BIND, MS_REC, MS_PRIVATE = 4096, 16384, 1 << 18
 
@@ -393,6 +378,43 @@ def mount(source, target, fs, flags=0, data=None):
     if LIBC.mount(source and source.encode(), str(target).encode(), fs and fs.encode(), flags, data and data.encode()):
         number = ctypes.get_errno()
         raise OSError(number, os.strerror(number), str(target))
+
+
+def mounts_of_its_own(uid, gid):
+    """In a child process: a user and mount namespace of its own (as `unshare -rm` makes), the
+    caller mapped to root in it, and its mounts kept from the computer's."""
+    os.unshare(os.CLONE_NEWUSER | os.CLONE_NEWNS)
+    Path('/proc/self/setgroups').write_text('deny')
+    Path('/proc/self/uid_map').write_text(f'0 {uid} 1')
+    Path('/proc/self/gid_map').write_text(f'0 {gid} 1')
+    mount(None, '/', None, MS_REC | MS_PRIVATE)
+
+
+def own_mounts():
+    """Whether this computer lets a test have mounts of its own and really mount in them: tried in
+    a child process, which ends at once, with the same steps the tests take (a tmpfs and a bind
+    mount on a temporary folder). Some computers allow the namespace but refuse the mounts."""
+    if not hasattr(os, 'unshare'):
+        return False
+    uid, gid = os.getuid(), os.getgid()
+    with tempfile.TemporaryDirectory() as folder:
+        disk, bound = Path(folder, 'disk'), Path(folder, 'bound')
+        disk.mkdir()
+        bound.mkdir()
+        pid = os.fork()
+        if pid == 0:
+            try:
+                mounts_of_its_own(uid, gid)
+                mount('tmpfs', disk, 'tmpfs', 0, 'size=1m')
+                (disk / 'probe').write_text('probe')
+                mount(str(disk), bound, None, MS_BIND)
+                os._exit(0 if (bound / 'probe').exists() else 1)
+            except BaseException:  # noqa: BLE001
+                os._exit(1)
+        return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 0
+
+
+OWN_MOUNTS = own_mounts()
 
 
 @unittest.skipUnless(OWN_MOUNTS, 'this computer gives a test no mounts of its own (unshare -rm)')
@@ -409,11 +431,7 @@ class AnotherDriveInside(Review6):
             os.close(reader)
             answer = {}
             try:
-                os.unshare(os.CLONE_NEWUSER | os.CLONE_NEWNS)
-                Path('/proc/self/setgroups').write_text('deny')
-                Path('/proc/self/uid_map').write_text(f'0 {uid} 1')
-                Path('/proc/self/gid_map').write_text(f'0 {gid} 1')
-                mount(None, '/', None, MS_REC | MS_PRIVATE)
+                mounts_of_its_own(uid, gid)
                 answer = work()
             except BaseException as error:  # noqa: BLE001
                 answer = {'error': repr(error)}
