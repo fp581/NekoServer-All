@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Favourite shows and search in Jellyfin, tried against the real apps.
+"""Favourite shows, search in Jellyfin and automatic subtitles, tried against the real apps.
 
 The unit tests (tests/test_favourite_shows.py, tests/test_jellyfin_requests.py) answer
 as the apps' source code says they do. This runs the same code against the apps
@@ -7,6 +7,7 @@ themselves: Jellyfin, Sonarr and Seerr started from NekoServer's own Compose fil
 (.github/workflows/real-apps.yml starts them; it needs the internet, for Sonarr's show
 list, Seerr's search and the Jellyfin Enhanced plugin).
 
+  python3 lab/real_apps.py seed ROOT    Bazarr's settings file, before Bazarr starts
   python3 lab/real_apps.py ROOT
 
 ROOT is the data folder the apps were started with (NEKO_DATA and NEKO_MEDIA). It is
@@ -19,12 +20,21 @@ disk, marked as a favourite; the libraries are made by setup's own library step.
   2. Search and request in Jellyfin (media_libraries.search_and_request_rows, as setup
      runs it): Jellyfin Enhanced is installed and connected to Seerr; Jellyfin's search
      then finds a show the server does not have, through Seerr.
+  3. Automatic subtitles (bazarr_setup.py and account_setup.bazarr, as setup runs them):
+     Bazarr, started with the settings file setup writes before its first start, kept
+     its key; it takes setup's link to Sonarr, the Hebrew and English profile, the
+     sources and its login; it reads the show from Sonarr with that profile; its health
+     and status answer in the form NekoServer reads. Each fact bazarr_setup.py names as
+     an assumption is checked here. A real subtitle is not waited for (the subtitle sites
+     are outside, and slow or down at times): that is said, never counted.
 
 Each check prints PASS or FAIL with what it saw. A FAIL stops that feature's checks; the
 other feature is still tried (exit 1 when either failed)."""
 
 import http.cookiejar
 import json
+import os
+import re
 import subprocess
 import sys
 import time
@@ -35,6 +45,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import account_setup  # noqa: E402
+import bazarr_setup  # noqa: E402
 import favourite_shows  # noqa: E402
 import jellyfin_requests  # noqa: E402
 import media_libraries  # noqa: E402
@@ -313,6 +325,88 @@ def favourite_shows_test(root, sonarr):
     check(asked == missing, 'and Sonarr was told to search for exactly those', sorted(asked ^ missing))
 
 
+# The login setup would make in Bazarr; a throwaway server, a throwaway password.
+BAZARR_LOGIN = {'username': 'neko', 'password': 'real-apps-test-only', 'allow_create': True}
+SUBTITLES = {'languages': ['he', 'en']}
+# Where `seed` keeps the key it wrote, to compare once Bazarr has started.
+SEEDED_KEY = 'bazarr-seeded-key'
+
+
+def seed(root):
+    """Bazarr's settings file, as the media step writes it before Bazarr first starts."""
+    folder = root / 'appdata' / 'bazarr'
+    folder.mkdir(parents=True, exist_ok=True)
+    bazarr_setup.seed(folder, os.getuid(), os.getgid())
+    (root / SEEDED_KEY).write_text(bazarr_setup.bazarr_key(root))
+    print('Bazarr settings file written with its key')
+    return 0
+
+
+def bazarr_up():
+    """Bazarr answers its "are you there" (no sign-in needed)."""
+    try:
+        with urllib.request.urlopen('http://127.0.0.1:6767/api/system/ping', timeout=10) as answer:
+            return json.loads(answer.read()).get('status') == 'OK'
+    except (OSError, ValueError):
+        return False
+
+
+def bazarr_reads_the_show(bazarr, profile):
+    """The show, as Bazarr read it from Sonarr, once it has NekoServer's profile."""
+    shows = bazarr.call('/api/series').get('data') or []
+    return next((s for s in shows if s.get('profileId') == profile), None)
+
+
+def bazarr_linked(root, config, apps):
+    """Setup's step, twice: linked, read back, and found as it was left."""
+    rows = bazarr_setup.configure(root, True, apps, config)
+    print(json.dumps(rows))
+    check(rows and rows[0]['status'] == 'pass', 'setup links Bazarr to Sonarr and reads its settings back', rows)
+    check(len(rows) == 2, "Bazarr's health answers in the form NekoServer reads", rows)
+    again = bazarr_setup.configure(root, True, apps, config)
+    check(again[0]['status'] == 'pass', 'setup run again finds it as it left it', again)
+
+
+def bazarr_kept(bazarr):
+    """The profile, the sources and the backup switch as setup sent them; the profile."""
+    profiles = bazarr.call(bazarr_setup.PROFILES_API)
+    ours = next((p for p in profiles if p.get('name') == bazarr_setup.PROFILE_NAME), None)
+    check(
+        ours is not None and [i.get('language') for i in ours['items']] == SUBTITLES['languages'],
+        'Bazarr keeps the Hebrew and English profile in the form setup sends',
+        profiles,
+    )
+    settings = bazarr.call(bazarr_setup.SETTINGS_API)
+    providers = sorted(settings['general'].get('enabled_providers') or [])
+    check(providers == sorted(bazarr_setup.PROVIDERS), 'the sources that need no account are on', providers)
+    check(settings['backup'].get('frequency') == bazarr_setup.BACKUPS_OFF, "Bazarr's own weekly backup is off")
+    return ours
+
+
+def subtitles_test(root):
+    section('Automatic subtitles (bazarr_setup.configure and account_setup.bazarr, as setup runs them)')
+    key = wait_for('Bazarr answers', lambda: bazarr_up() and bazarr_setup.bazarr_key(root))
+    check(key == (root / SEEDED_KEY).read_text(), 'Bazarr started with the settings file setup wrote, and kept its key')
+    config = {'data_mount': str(root), 'subtitles': dict(SUBTITLES)}
+    bazarr_linked(root, config, ('jellyfin', 'sonarr', 'seerr', 'bazarr'))
+    bazarr = bazarr_setup.client_for(key)
+    ours = bazarr_kept(bazarr)
+    # Bazarr reads Sonarr's shows on its own schedule; asked to now (its Tasks page's button).
+    bazarr.call('/api/system/tasks', 'POST', form={'taskid': 'update_series'}, raw=True)
+    show = wait_for('Bazarr reads the show from Sonarr', lambda: bazarr_reads_the_show(bazarr, ours['profileId']))
+    check(True, f"Bazarr lists {show.get('title')} with NekoServer's profile, given by default")
+    status = bazarr.call(bazarr_setup.STATUS_API).get('data', {})
+    version = str(status.get('sonarr_version'))
+    check(re.match(r'[0-9]+(\.[0-9]+)+', version) is not None, "Bazarr's status names Sonarr's version", status)
+    login = account_setup.Client('bazarr')
+    try:
+        note = account_setup.bazarr(login, dict(BAZARR_LOGIN), config)
+    finally:
+        login.close()
+    check(note is None, "setup makes Bazarr's login, and its password signs in on Bazarr's own page")
+    print('NOT JUDGED: a real subtitle from Wizdom is not waited for (an outside site, slow or down at times)')
+
+
 def search_in_jellyfin_test(root, jellyfin):
     section('Search and request in Jellyfin (media_libraries.search_and_request_rows, as setup runs it)')
     rows = media_libraries.search_and_request_rows(jellyfin, root, True, True)
@@ -342,6 +436,8 @@ def search_in_jellyfin_test(root, jellyfin):
 
 
 def main(argv):
+    if len(argv) == 3 and argv[1] == 'seed':
+        return seed(Path(argv[2]))
     if len(argv) != 2:
         print(__doc__)
         return 2
@@ -360,6 +456,7 @@ def main(argv):
     for name, test in (
         ('Favourite shows keep coming', lambda: favourite_shows_test(root, sonarr)),
         ('Search and request in Jellyfin', lambda: search_in_jellyfin_test(root, jellyfin)),
+        ('Automatic subtitles', lambda: subtitles_test(root)),
     ):
         try:
             test()

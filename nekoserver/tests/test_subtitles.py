@@ -275,7 +275,9 @@ class ConnectTests(unittest.TestCase):
             self.assertEqual(form[f'settings-general-{kind}_default_profile'], '1')
         record = json.loads((self.root / 'appdata' / 'bazarr' / 'nekoserver-connected.json').read_text())
         self.assertEqual(record, {'format': 'neko-bazarr-connected-v1', 'profile': 1, 'languages': ['he', 'en']})
-        self.assertEqual(self.said, [bazarr_setup.FINDS.format(languages='Hebrew and English')])
+        self.assertEqual(
+            self.said, [bazarr_setup.FINDS.format(languages='Hebrew and English'), neko_common.SOURCES_ADVICE]
+        )
 
     def test_a_later_run_sends_only_the_link_and_keeps_the_persons_changes(self):
         bazarr = FakeBazarr()

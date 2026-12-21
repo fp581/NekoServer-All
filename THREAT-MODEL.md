@@ -19,7 +19,7 @@ NekoServer has **one role**: the person who knows the dashboard PIN. **The PIN i
 | Who | What they can do | What they cannot do |
 | --- | --- | --- |
 | Someone on the internet | Nothing: no part of the server can be reached from the internet | |
-| A device on your home network, not on your Tailscale | Open the apps you chose to share at home (Jellyfin, Seerr, Immich, Navidrome, Nextcloud), each behind its own login | Reach the dashboard, or the apps that manage downloads |
+| A device on your home network, not on your Tailscale | Open the apps you chose to share at home (Jellyfin, Seerr, Immich, Navidrome, Nextcloud), each behind its own login | Reach the dashboard, or the apps that manage downloads and subtitles |
 | A device on your Tailscale, without the PIN | See the dashboard's readings (temperatures, drives, which apps run, the names of Family Nest households), open the apps, each behind its own login | Change anything, or read any saved login |
 | The same device with the PIN | Everything | |
 | A program running on the server under another account | See the dashboard's readings; try the PIN, within a limit | Read the saved logins or the PIN's record |
@@ -38,6 +38,7 @@ NekoServer has **one role**: the person who knows the dashboard PIN. **The PIN i
 Being unreachable from the internet is not the same as never talking to it. **Most apps reach out to the internet by themselves**, and NekoServer does not restrict that:
 
 - the media apps fetch information and pictures about films, shows and music, and ask the download sources;
+- Bazarr asks the subtitle sources for subtitles, so they see which films and episodes the server has;
 - qBittorrent talks to other people's computers, directly or through the download VPN;
 - Immich and Nextcloud fetch map data, updates and their own extras;
 - the server fetches app updates, system updates and NekoServer's own releases, and sends your phone alerts through the alert service you chose.

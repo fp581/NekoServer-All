@@ -1,5 +1,5 @@
-# Favourite shows and search in Jellyfin, against the real Jellyfin, Sonarr and Seerr
-# (nekoserver/lab/real_apps.py says what it checks). The apps are started from
+# Favourite shows, search in Jellyfin and automatic subtitles, against the real Jellyfin,
+# Sonarr, Seerr and Bazarr (nekoserver/lab/real_apps.py says what it checks). The apps are started from
 # NekoServer's own Compose files; this needs the internet, which GitHub's runners have.
 # Like ci.yml, it runs when a pull request opens, not on every change to one.
 name: Real apps
@@ -14,9 +14,9 @@ permissions:
 
 jobs:
   real-apps:
-    name: Favourite shows and search in Jellyfin (real apps)
+    name: Favourite shows, search in Jellyfin and subtitles (real apps)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -28,7 +28,7 @@ jobs:
           root=/srv/nekoserver
           sudo mkdir -p "$root"
           sudo chown "$(id -u):$(id -g)" "$root"
-          mkdir -p "$root"/appdata/{jellyfin,sonarr,seerr} "$root"/library/{movies,tv,existing,streaming}
+          mkdir -p "$root"/appdata/{jellyfin,sonarr,seerr,bazarr} "$root"/library/{movies,tv,existing,streaming}
           # Setup mounts the person's own folders under library/existing (shared, so the
           # apps' rslave binds see them).
           sudo mount --bind "$root/library/existing" "$root/library/existing"
@@ -46,7 +46,11 @@ jobs:
       - name: ffmpeg, to make the show's episodes
         run: command -v ffmpeg || (sudo apt-get update -q && sudo apt-get install -yq ffmpeg)
 
-      - name: Start Jellyfin, Sonarr and Seerr from NekoServer's Compose files
+      - name: Bazarr's settings file, as the media step writes it before Bazarr first starts
+        working-directory: nekoserver
+        run: python3 lab/real_apps.py seed "$NEKO_ROOT"
+
+      - name: Start Jellyfin, Sonarr, Seerr and Bazarr from NekoServer's Compose files
         run: |
           docker network create nekoserver-media
           # The registries limit how fast an image is pulled (toomanyrequests): one layer
@@ -61,16 +65,17 @@ jobs:
           up -p neko-jellyfin -f nekoserver/compose/jellyfin.yaml -f nekoserver/lab/real-apps-no-gpu.yaml
           up -p neko-sonarr -f nekoserver/compose/sonarr.yaml
           up -p neko-seerr -f nekoserver/compose/seerr.yaml
+          up -p neko-bazarr -f nekoserver/compose/bazarr.yaml
           docker ps --format '{{.Names}} {{.Image}} {{.Status}}'
 
-      - name: Run both features against them
+      - name: Run the three features against them
         working-directory: nekoserver
         run: python3 lab/real_apps.py "$NEKO_ROOT"
 
       - name: The apps' logs, when something failed
         if: failure()
         run: |
-          for app in jellyfin sonarr seerr; do
+          for app in jellyfin sonarr seerr bazarr; do
             echo "::group::$app"
             docker logs --tail 300 "neko-$app-$app-1" 2>&1 || true
             echo "::endgroup::"
@@ -155,7 +160,8 @@ jobs:
         # and these jobs upgrade from 1.2 releases that can: 1.2.5 (which also puts a failed
         # upgrade back cleanly), 1.2.8, and 1.2.10, the release stable servers take before 2.0
         # (its own upgrade program carries the rules the jump to 2.0 follows).
-        from: ['', v1.2.5, v1.2.8, v1.2.10]
+        # And the last 2.0 release candidate, from before Bazarr: it must come with the upgrade.
+        from: ['', v1.2.5, v1.2.8, v1.2.10, v2.0.0-rc.13]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

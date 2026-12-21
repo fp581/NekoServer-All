@@ -98,7 +98,7 @@ You choose the drives after you choose the apps, and before you approve the revi
 The three media groups are on setup's first page, and each can be left out:
 
 - **Photos and phone backup**: **Immich**, your own photo backup and gallery, with its archive and its weekly offline copy.
-- **Movies and shows**: **Jellyfin** to watch your films and shows, with video on the graphics chip. With **Also find and download new ones** on (it is, unless you switch it off): **Seerr** to ask for new ones, and **Sonarr, Radarr and Prowlarr** with **qBittorrent**, which find and download them.
+- **Movies and shows**: **Jellyfin** to watch your films and shows, with video on the graphics chip. With **Also find and download new ones** on (it is, unless you switch it off): **Seerr** to ask for new ones, and **Sonarr, Radarr and Prowlarr** with **qBittorrent**, which find and download them. **Bazarr** comes with them and finds their subtitles in your server's language and English, with no question asked ([SUBTITLES.md](SUBTITLES.md)).
 - **Music**: **Navidrome**, your music player, with the music backup. With **Also find and download new ones** on: **Lidarr**, with Prowlarr and qBittorrent, finds and downloads music; it does not need Movies and shows.
 
 Good to know:

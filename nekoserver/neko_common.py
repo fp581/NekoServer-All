@@ -2573,6 +2573,9 @@ def app_wanted(config, app):
     return all(media_group(config, group) for group in APP_GROUPS.get(app, ()))
 
 
+# Said wherever setup adds sources the apps fetch from: the download sources in Prowlarr,
+# and the subtitle sources in Bazarr.
+SOURCES_ADVICE = 'Use only providers and content you are authorized to access.'
 # Automatic subtitles (SUBTITLES.md) come with Sonarr and Radarr, "as a must" for 2.0: Bazarr
 # is counted whenever either of them is set up, whatever media.services lists, so a server
 # whose saved list predates Bazarr (1.2.10, any 2.0 release candidate) gets it by its next

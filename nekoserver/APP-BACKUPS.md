@@ -1,6 +1,6 @@
 # Backups of the apps' settings
 
-Every night NekoServer copies the settings of the media apps to the media drive: Jellyfin (your users, what you watched), Navidrome (playlists, favourites), Seerr, Sonarr, Radarr, Lidarr, Prowlarr and qBittorrent. Each night's copy is a **snapshot**: the settings as they were at that moment, saved with its date. The newest 3 are stored (on setup's backups page you can choose 1 to 7). Your films, shows and music are not in it (they are not backed up), and Immich has backups of its own ([STORAGE.md](STORAGE.md)).
+Every night NekoServer copies the settings of the media apps to the media drive: Jellyfin (your users, what you watched), Navidrome (playlists, favourites), Seerr, Sonarr, Radarr, Bazarr, Lidarr, Prowlarr and qBittorrent. Each night's copy is a **snapshot**: the settings as they were at that moment, saved with its date. The newest 3 are stored (on setup's backups page you can choose 1 to 7). Your films, shows and music are not in it (they are not backed up), and Immich has backups of its own ([STORAGE.md](STORAGE.md)).
 
 The same nightly backup saves **Nextcloud** too. It does so whether or not you have the media apps, and whether or not a USB drive is plugged in. It saves Nextcloud's database (users, shares, calendars, contacts), its settings and its program, in `backups/nextcloud-nightly` on the media drive, with the same number of nights stored. The files people store in Nextcloud are not in it. They stay on their drive, and the weekly USB copy has a copy of them. Nextcloud is paused while its database is copied, usually well under a minute. Uploads and the web page wait until it is running again. Its passwords (`.env` and `config.php`) are encrypted for the backup password, like the list of app passwords. If Nextcloud's part fails, the Backups page says so in plain words, and the other apps' backup is saved as usual. After a new apps drive, setup brings Nextcloud back from the newest of its backups ([RECOVERY.md](RECOVERY.md)).
 
@@ -20,7 +20,7 @@ When a change went wrong (a setting you regret, a library that got muddled), you
    sudo docker start neko-jellyfin-jellyfin-1
    ```
 
-   For another app, write its name in place of `jellyfin` everywhere (`sonarr`, `radarr`, `lidarr`, `prowlarr`, `seerr`, `navidrome`, `qbittorrent`). Seerr is linked to Jellyfin, Sonarr and Radarr. When you put one of those four back on a rebuilt server, put all four back, from the same night. Otherwise Seerr stays linked to the old ones, and setup then says "Seerr is linked to another Jellyfin server". `/srv/nekoserver` is your apps drive's folder. `cp -a` keeps each file's owner, which the app needs.
+   For another app, write its name in place of `jellyfin` everywhere (`sonarr`, `radarr`, `bazarr`, `lidarr`, `prowlarr`, `seerr`, `navidrome`, `qbittorrent`). Seerr is linked to Jellyfin, Sonarr and Radarr. When you put one of those four back on a rebuilt server, put all four back, from the same night. Otherwise Seerr stays linked to the old ones, and setup then says "Seerr is linked to another Jellyfin server". Bazarr is linked to Sonarr and Radarr in the same way: put it back from the same night as them. `/srv/nekoserver` is your apps drive's folder. `cp -a` keeps each file's owner, which the app needs.
 
    **If `mv` says "Device or resource busy"**, nothing was copied, and the app started again with its present settings. It means the app is installed on a drive of its own (a server whose `my-config.json` has `"install"`), and its folder on the apps drive only shows that drive's folder. `grep appdata/jellyfin /etc/fstab` prints a line that starts with the app's folder on that drive, for example `/mnt/nekoserver-drives/big/nekoserver/appdata/jellyfin`. With that folder in place of `ONDRIVE`:
 
@@ -75,7 +75,7 @@ Symlinks, sockets, FIFOs, devices and filesystems opened inside an app's folder 
 
 | Included | Excluded |
 | --- | --- |
-| The chosen apps' appdata: Jellyfin, Navidrome, Sonarr, Radarr, Lidarr, Prowlarr, Seerr and qBittorrent | Films, music, downloads and other media |
+| The chosen apps' appdata: Jellyfin, Navidrome, Sonarr, Radarr, Bazarr, Lidarr, Prowlarr, Seerr and qBittorrent | Films, music, downloads and other media |
 | Their Compose folders, with the settings stored there | Immich's uploads and database; Immich has its own matched backup |
 | The NekoServer release folders saved on the apps drive, with their saved settings | Docker's own storage, image layers, other volumes, VM disks |
 | File checksums, original numeric owners and modes, container identities and image IDs | Steam and the user's home, Samba's password database, Tailscale's sign-in and other settings of this PC |

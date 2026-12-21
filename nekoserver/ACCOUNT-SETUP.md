@@ -28,6 +28,7 @@ A user name setup makes comes from Python's `secrets.token_hex`. A password it m
 | Jellyfin | The first administrator, and the start wizard finished; the automatic router opening stays off | http://127.0.0.1:8096 |
 | Navidrome | The first administrator, plus a separate listener (not an administrator) who can play the music library; the listener's token for checks is saved | http://127.0.0.1:4533 |
 | Sonarr / Radarr | An administrator with a login form, asked for from every address; a real sign-in with the password is checked, without the API key | :8989 / :7878 |
+| Bazarr | Its sign-in page ("Form"), with the password kept only as a hash by Bazarr; a real sign-in with the password is checked, without the API key, on Bazarr's own page | :6767 |
 | Lidarr / Prowlarr | An administrator with a login form, asked for from every address; a real sign-in with the password is checked | :8686 / :9696 |
 | qBittorrent | The first-run temporary login is replaced by your chosen one; the "no login needed at home" shortcut is switched off | http://127.0.0.1:8080 |
 | Seerr | The first owner linked to Jellyfin, a separate email and password of your choice for signing in, and the start wizard finished | http://127.0.0.1:5055 |

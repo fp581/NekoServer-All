@@ -16,6 +16,7 @@ import urllib.request
 import xml.etree.ElementTree as ET  # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml - only for the media app's own config.xml on this server; Python's expat loads no external entities and limits entity expansion
 from pathlib import Path
 from neko_common import (
+    SOURCES_ADVICE,
     atomic_write,
     checked_run,
     compose_image_override,
@@ -195,7 +196,7 @@ def prepared(selected, profiles):
     return entry
 
 
-INDEXER_ADVICE = 'Use only providers and content you are authorized to access.'
+INDEXER_ADVICE = SOURCES_ADVICE
 # The indexers NekoServer may offer as "Recommended": names from Prowlarr's own catalogue,
 # kept as data, not code. Every name in it was approved by the person who ships
 # NekoServer; one that Prowlarr no longer has is left out without a word.

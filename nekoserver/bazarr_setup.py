@@ -25,6 +25,7 @@ from media_libraries import SetupRequired, row
 from neko_common import (
     MANAGED_UNIT,
     RECOVERY,
+    SOURCES_ADVICE,
     SUBTITLE_APP,
     SUBTITLE_SOURCES,
     SYSTEMD_UNITS,
@@ -354,6 +355,7 @@ def configure(root, apply, apps, config, factory=None, key_of=None):
             return [row(CHECK, 'needs_setup', 'Preview: Bazarr would be linked to Sonarr and Radarr')]
         languages = connect(client, root, apps, config, key_of or app_key)
         print(FINDS.format(languages=subtitles.languages_said(languages)))
+        print(SOURCES_ADVICE)
         return [row(CHECK, 'pass'), *health_rows(client)]
     except SetupRequired as exc:
         return [row(CHECK, 'needs_setup', str(exc))]
