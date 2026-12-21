@@ -718,6 +718,8 @@ class Family:
             self._reconcile()
 
 
+# Read in setup's log by the upgrade (upgrade.py OLD_ARCH_NEW_PACKAGES) of releases that
+# know no other sign of it: a format between releases, never reworded or translated.
 ARCH_NEW_PACKAGES = (
     'On Arch new packages come only with a full system update, which the dashboard never does. '
     'Run  sudo bash install.sh  in a terminal: it updates the system first.'

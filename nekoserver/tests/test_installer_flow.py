@@ -258,6 +258,32 @@ class InstallerFlowTests(unittest.TestCase):
         self.assertEqual(installer.WAITING, 1)  # as before, so nothing that reads a waiting run changes
         self.assertNotIn(installer.STEP_FAILED, (0, 1, 2, 3, 4, 130))  # install.sh's own codes, and Ctrl+C
 
+    def test_the_log_markers_are_a_frozen_protocol_between_releases(self):
+        """The upgrade of one release reads the log the other release's installer writes:
+        the markers' bytes, the exit codes and the refusal sentences never change."""
+        import host
+        import upgrade
+
+        self.assertEqual(
+            installer.MARKERS, ('START ', 'PASS ', 'FAILED ', 'NEEDS SETUP ', 'UNAVAILABLE ', 'BLOCKED ', 'Finished:')
+        )
+        self.assertEqual((installer.WAITING, installer.STEP_FAILED, upgrade.NEEDS_TERMINAL), (1, 5, 4))
+        self.assertIn('\n      exit 4\n', (ROOT / 'install.sh').read_text())  # install.sh's NEEDS_TERMINAL
+        self.assertEqual(
+            (upgrade.FAILED_LINE.pattern, upgrade.FINISHED_LINE.pattern, upgrade.STARTED_LINE.pattern),
+            (r'^\[[^\]\n]*\] (FAILED .*)$', r'^\[[^\]\n]*\] Finished: ', r'^\[([^\]\n]*)\] (START |Finished: )'),
+        )
+        self.assertEqual(host.ARCH_NEW_PACKAGES, upgrade.OLD_ARCH_NEW_PACKAGES)
+        # A run as this installer logs it is read by the upgrade.
+        (self.root / 'modules' / 'breaker.py').write_text(
+            'DEPENDENCIES = []\ndef run(ctx):\n    raise RuntimeError("the image could not be pulled")\n'
+        )
+        with mock.patch('config_checks.validate'), mock.patch('builtins.print'):
+            installer._execute(self.args(module='breaker'), self.root)
+        said = (self.state / 'install.log').read_text()
+        self.assertEqual(upgrade.FAILED_LINE.findall(said), ['FAILED breaker: the image could not be pulled'])
+        self.assertTrue(upgrade.FINISHED_LINE.search(said) and upgrade.STARTED_LINE.search(said))
+
     def test_a_drive_under_home_is_refused_before_anything_is_installed(self):
         import neko_common
 

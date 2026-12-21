@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT))
 import host  # noqa: E402
 import storage_jobs  # noqa: E402
 import upgrade  # noqa: E402
-from neko_common import VERSION, hold_operation, release_name, release_rank  # noqa: E402
+from neko_common import VERSION, Fact, hold_operation, release_name, release_rank  # noqa: E402
 
 NEWER = 'v{}.{}.{}Beta'.format(*[n + (1 if i == 1 else 0) for i, n in enumerate(release_rank(VERSION)[:3])])
 FINISHED = 'Finished: 2 of 3 steps done; 1 failed, waiting or unfinished'  # the installer's last line
@@ -579,6 +579,34 @@ class UpgradeTests(unittest.TestCase):
         self.assertIn('exit code 1', problem(1, stamped + 'START photos', 'Traceback'))
         # Only what this run wrote counts: the failed step above belongs to an earlier run.
         self.assertIsNone(problem(installer.WAITING, stamped + FINISHED))
+
+    def refused_for_a_terminal(self, code, line):
+        """The upgrade's report after the new release's setup refused with `code` and `line`
+        (install.sh's or the installer's last words): whether the update night tries it again."""
+
+        def refused(project, settings, account, log_file):
+            with open(log_file, 'a') as log:
+                log.write(line + '\n')
+            return code
+
+        self.assertEqual(self.upgrade(refused), 2)
+        row = upgrade.ended_report({'finished_at': 1}, 2, self.said[-1], self.journal)
+        return row['nothing_changed']
+
+    def test_a_refusal_only_a_terminal_clears_is_not_tried_again_whatever_its_words(self):
+        """install.sh ends with NEEDS_TERMINAL (4) when only a run in a terminal can set the
+        release up (Arch's new packages, openSUSE's Python): known by that code."""
+        self.assertIs(self.refused_for_a_terminal(4, 'Made-up words: run setup in a terminal'), False)
+
+    def test_an_older_releases_refusal_for_a_terminal_is_known_by_its_frozen_words(self):
+        """host.py's sentence, as 2.0.0-rc.14 and earlier end setup with it (exit code 2)."""
+        words = (
+            'ERROR: NekoServer needs packages this system does not have yet (samba). On Arch new packages come only '
+            'with a full system update, which the dashboard never does. Run  sudo bash install.sh  in a terminal: it '
+            'updates the system first.'
+        )
+        self.assertIs(self.refused_for_a_terminal(2, words), False)
+        self.assertIs(self.refused_for_a_terminal(1, 'Another NekoServer setup is running.'), True)
 
     def test_a_setup_refused_before_any_step_ran_changes_nothing_and_runs_no_older_setup(self):
         """The new release's install.sh refused (a restart waiting): nothing was changed, so
@@ -1453,7 +1481,8 @@ class UpgradeReportTests(unittest.TestCase):
         self.assertFalse(back['put_back_before'])
         # Refused until setup runs in a terminal (Arch's new packages): never tried again
         # by the update night, which would be refused the same way every time.
-        terminal = self.report(2, 'its setup stopped before any step ran (ERROR: ' + host.ARCH_NEW_PACKAGES + ')')
+        said = 'its setup stopped before any step ran (ERROR: ' + host.ARCH_NEW_PACKAGES + ')'
+        terminal = self.report(2, Fact(Fact.NEEDS_TERMINAL, said))
         self.assertFalse(terminal['nothing_changed'])
         # Refused for another release: that one is tried again.
         self.assertTrue(self.report(2, 'not newer', unit='nekoserver-upgrade@v999.0.0')['nothing_changed'])

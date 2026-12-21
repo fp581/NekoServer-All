@@ -69,7 +69,7 @@ from neko_common import (
     settings_path,
     tag_rank,
 )
-from neko_common import mounted_here, take_places
+from neko_common import Fact, mounted_here, take_places
 
 # Every module the upgrade uses is loaded now, before any setup runs: a way back runs an
 # older release's setup, and that one may delete this release's folder as a spare.
@@ -435,18 +435,42 @@ def setup_problem(setup, project, settings, account, log_file, failing=()):
         return None
     if not STARTED_LINE.search(said):
         last = next((line.strip() for line in reversed(said.splitlines()) if line.strip()), 'nothing was said')
-        return f'{REFUSED} ({last}; the log: {log_file})'
+        terminal = code == NEEDS_TERMINAL or OLD_ARCH_NEW_PACKAGES in last
+        return SetupRefused(f'{REFUSED} ({last}; the log: {log_file})', needs_terminal=terminal)
     return f'its setup stopped (exit code {code}; the log says why: {log_file})'
+
+
+class SetupRefused(str):
+    """setup_problem's answer for a setup that changed nothing: install.sh refused before
+    any step ran (a pending restart, the setup lock). `needs_terminal`: only setup run in a
+    terminal can clear it, so the update night does not try that release again."""
+
+    def __new__(cls, words, needs_terminal=False):
+        refused = super().__new__(cls, words)
+        refused.needs_terminal = needs_terminal
+        return refused
 
 
 # The installer's own lines in setup's log (installer.MARKERS), each after a time stamp:
 # a step that failed, the end of a run, and any line of a run that began (a step started
-# or the end), which install.sh's own refusals never reach.
+# or the end), which install.sh's own refusals never reach. A protocol between releases,
+# never reworded or translated: this release reads the log of the release it upgrades to,
+# and the way back reads the older release's (tests pin the bytes).
 FAILED_LINE = re.compile(r'^\[[^\]\n]*\] (FAILED .*)$', re.MULTILINE)
 FINISHED_LINE = re.compile(r'^\[[^\]\n]*\] Finished: ', re.MULTILINE)
 STARTED_LINE = re.compile(r'^\[([^\]\n]*)\] (START |Finished: )', re.MULTILINE)
 # A setup that changed nothing: install.sh refused (a pending restart, the setup lock).
 REFUSED = 'its setup stopped before any step ran'
+# install.sh's exit code when only setup run in a terminal can go on (NEKOSERVER_KEEP_SYSTEM:
+# Arch's new packages, openSUSE's Python needing a system update). A protocol code.
+NEEDS_TERMINAL = 4
+# host.py's sentence (ARCH_NEW_PACKAGES) as 2.0.0-rc.14 and earlier end setup with it (exit
+# code 2) when Arch needs new packages: the release upgraded to or put back may be one of
+# them. A format now: never reworded.
+OLD_ARCH_NEW_PACKAGES = (
+    'On Arch new packages come only with a full system update, which the dashboard never does. '
+    'Run  sudo bash install.sh  in a terminal: it updates the system first.'
+)
 
 
 def log_since(log_file, written):
@@ -793,11 +817,12 @@ def upgrade_held(
     out(f'Setting up {tag} (a few minutes; longer when the background program is compiled). The log: {log_file}')
     record('installing', journal, project=str(project))
     problem = setup_problem(setup, project, settings, account, log_file, failing)
-    if problem and problem.startswith(REFUSED):
+    if isinstance(problem, SetupRefused):
         # Nothing was set up, so the older setup is not run (it would be refused the same way).
         journal.unlink(missing_ok=True)
         changed = f'The monthly update was finished by {tag}; nothing else' if downloaded else 'Nothing'
-        out(f'The upgrade to {tag} did not start: {problem}. {changed} was changed; this server stays on {VERSION}')
+        said = f'The upgrade to {tag} did not start: {problem}. {changed} was changed; this server stays on {VERSION}'
+        out(Fact(Fact.NEEDS_TERMINAL, said) if problem.needs_terminal else said)
         return 2
     if problem is None:
         record('verifying', journal)
@@ -903,7 +928,7 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
     # you, or cut off) failing again is not the way back's doing.
     unfinished = {*saved.get('unfinished', ()), *saved.get('failing', ())}
     problem = setup_problem(setup, previous, settings, account, log_file, unfinished)
-    if problem and problem.startswith(REFUSED) and restart_pending():
+    if isinstance(problem, SetupRefused) and restart_pending():
         # A system update during the upgrade owes a restart, and every setup refuses until
         # then. It waits ("back_waits"): the resume service finishes it as the computer starts.
         record('back_waits', journal)
@@ -1155,7 +1180,8 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
     said = []
 
     def told(line):
-        said.append(str(line))
+        # A Fact stays one: ended_report reads it.
+        said.append(line if isinstance(line, str) else str(line))
         out(line)
 
     if not isinstance(old, dict):
@@ -1194,7 +1220,8 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
 
 
 def ended_report(row, code, last, journal):
-    """The report of the upgrade that ended with `code`, `last` the last thing it said."""
+    """The report of the upgrade that ended with `code`, `last` the last thing it said
+    (a Fact of NEEDS_TERMINAL when only setup run in a terminal can go on)."""
     if code == 0:
         row.update(status='pass', last_success=row['finished_at'])
     elif code == 2 and journal.exists():
@@ -1202,7 +1229,7 @@ def ended_report(row, code, last, journal):
     else:
         # A refusal that only a run in a terminal can clear (Arch's new packages) is no
         # refusal the update night tries again: it would be refused the same way each time.
-        retried = code == 2 and host.ARCH_NEW_PACKAGES not in last
+        retried = code == 2 and getattr(last, 'kind', None) != Fact.NEEDS_TERMINAL
         row.update(status='partial', missing=[last], last_partial=row['finished_at'], nothing_changed=retried)
     return row
 

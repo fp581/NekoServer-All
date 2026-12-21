@@ -1029,6 +1029,7 @@ class Fact(str):
     NOT_COPIED = 'not_copied'  # one of the person's folders waiting to be copied
     FILES_LEFT_OUT = 'files_left_out'  # a folder copied with files left out
     STILL_CONNECTED = 'still_connected'  # a folder taken away that an app holds open
+    NEEDS_TERMINAL = 'needs_terminal'  # an upgrade refused until setup runs in a terminal (upgrade.py)
 
     def __new__(cls, kind, line):
         fact = super().__new__(cls, line)
