@@ -1942,14 +1942,17 @@ function vpnCard(s) {
     actions = el('div', 'update-actions');
   if (on || v.file) {
     actions.append(
-      button(on ? 'Switch VPN off' : 'Switch VPN on', () =>
-        withPin(() =>
-          appAction(
-            'download-vpn',
-            { switch: on ? 'off' : 'on' },
-            on ? 'Switching the download VPN off…' : 'Switching the download VPN on…'
+      keyed(
+        button(on ? 'Switch VPN off' : 'Switch VPN on', () =>
+          withPin(() =>
+            appAction(
+              'download-vpn',
+              { switch: on ? 'off' : 'on' },
+              on ? 'Switching the download VPN off…' : 'Switching the download VPN on…'
+            )
           )
-        )
+        ),
+        'vpn-switch'
       )
     );
   }
@@ -1978,7 +1981,10 @@ function vpnFileForm(on) {
     l.append(input);
     return l;
   };
-  const send = el('button', 'button small', on ? 'Use this file' : 'Use this file and switch VPN on');
+  const send = keyed(
+    el('button', 'button small', on ? 'Use this file' : 'Use this file and switch VPN on'),
+    'vpn-file'
+  );
   send.type = 'submit';
   form.append(
     field('VPN file from your provider (.conf or .ovpn)', file),
@@ -5423,8 +5429,14 @@ function libraryPickerResults(items, found, picked, mark) {
         ' shown. ' +
         (picked ? 'Ticked: shared with them.' : 'Unticked: hidden from them.')
     ),
-    button(picked ? 'Share all shown' : 'Let them see all shown', () => mark(ids, picked)),
-    button(picked ? 'Stop sharing all shown' : 'Hide all shown', () => mark(ids, !picked)),
+    keyed(
+      button(picked ? 'Share all shown' : 'Let them see all shown', () => mark(ids, picked)),
+      'library-share-shown'
+    ),
+    keyed(
+      button(picked ? 'Stop sharing all shown' : 'Hide all shown', () => mark(ids, !picked)),
+      'library-hide-shown'
+    ),
     ticks
   ];
 }
@@ -9848,7 +9860,7 @@ function preferences() {
       'normal'
     ),
     el('p', '', 'Browser alerts tell you about urgent problems while this page is open on this device.'),
-    button(alertsOn() ? 'Turn off browser alerts' : 'Turn on browser alerts', toggleAlerts),
+    keyed(button(alertsOn() ? 'Turn off browser alerts' : 'Turn on browser alerts', toggleAlerts), 'browser-alerts'),
     el('h3', 'sub-head', 'Use it like an app'),
     installHelp()
   ]);
@@ -10724,7 +10736,10 @@ function browseTop(answer, here, box) {
   use.id = 'media-use';
   top.append(
     use,
-    button(answer.parent ? 'Up' : 'Back to the drives', () => void mediaBrowse(text(answer.parent)))
+    keyed(
+      button(answer.parent ? 'Up' : 'Back to the drives', () => void mediaBrowse(text(answer.parent))),
+      'media-browse-up'
+    )
   );
   return [el('p', 'hint', 'In ' + here + ':'), top];
 }

@@ -324,5 +324,26 @@ class MediaBackupHintTests(unittest.TestCase):
         self.assertEqual(made, 'Your music in the new folder can be copied each night with the music backup.')
 
 
+@unittest.skipUnless(NODE, 'node is not installed')
+class KeyedControlTests(unittest.TestCase):
+    """A control whose words change with what it does keeps one key (B18), so a refresh
+    gives the keyboard focus back to it, and tests find it without its words."""
+
+    def vpn(self, wanted, **asked):
+        reading = {'state': 'up' if wanted else 'down', 'on': wanted, 'wanted': wanted, 'file': 'wireguard'}
+        return page(['vpnCard', {'status': {'format': 'neko-dashboard-v1', 'download_vpn': reading}, **asked}])[0]
+
+    def test_the_vpn_switch_keeps_its_key_whichever_way_it_switches(self):
+        on, off = self.vpn(True), self.vpn(False)
+        self.assertIn('Switch VPN off', on['words'])
+        self.assertIn('Switch VPN on', off['words'])
+        for card in (on, off):
+            self.assertEqual(card['keys'], ['vpn-switch', 'vpn-file'])
+
+    def test_the_switch_is_pressed_by_its_key(self):
+        sent = self.vpn(True, press='vpn-switch')['sent']
+        self.assertEqual(sent[-1][1], {'switch': 'off'})
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -587,6 +587,10 @@ function find(node, wanted) {
   return null;
 }
 const buttonNamed = (node, label) => find(node, n => n.tag === 'button' && n.textContent === label);
+/* A control by its key (keyed() on the page), or else a button by its words. */
+const control = (node, name) => find(node, n => n.dataset?.focus === name) ?? buttonNamed(node, name);
+/* The keys of the controls in a node, in order. */
+const keysIn = node => [node.dataset?.focus, ...node.children.flatMap(keysIn)].filter(Boolean);
 /* A press as a browser makes it: a button that is off does nothing. */
 const press = (node, ...given) => (node.disabled === true ? undefined : node.clicked(...given));
 /* The server: `answer(op or path, body)` gives each reply; every request is noted. */
@@ -1095,7 +1099,8 @@ SPECIAL.vpnCard = async ({ status, press, file, user, password }) => {
   const card = app.vpnCard(status);
   if (!card) return null;
   const words = shown(card);
-  if (press) await buttonNamed(card, press).clicked();
+  const keys = keysIn(card);
+  if (press) await control(card, press).clicked();
   if (file) {
     const form = find(card, n => n.tag === 'form');
     const input = type => find(form, n => n.tag === 'input' && n.type === type);
@@ -1107,13 +1112,14 @@ SPECIAL.vpnCard = async ({ status, press, file, user, password }) => {
     await settle();
     return {
       words,
+      keys,
       sent,
       password: input('password').value,
       said: globalThis.document.getElementById('toast').textContent
     };
   }
   await settle();
-  return { words, sent };
+  return { words, sent, keys };
 };
 
 /* An Add apps card on a page just loaded (no tick chosen yet), for a reading: whether its
