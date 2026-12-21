@@ -41,9 +41,9 @@ class Marked(Jobs):
             self.marks.append(('progress', step, counts.get('bytes_total')))
             return progress(job, step, **counts)
 
-        def resulted(job, state, message, advice=None, power_cut=False):
+        def resulted(job, state, message, *more, **how):
             self.marks.append(('result', state))
-            return result(job, state, message, advice, power_cut)
+            return result(job, state, message, *more, **how)
 
         def copied(source, target, final=False, out=print, again=False, skip=(), only=None, keep_in=None, newest=False):
             self.copies.append((str(Path(source).relative_to(self.root)), final, again))

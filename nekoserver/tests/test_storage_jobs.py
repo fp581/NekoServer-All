@@ -29,6 +29,8 @@ ID = '0123456789abcdef'
 GB = 10**9
 # What a result may say only of drives left exactly as they were (Jobs.promise_checked).
 PROMISES = re.compile(r'Nothing was changed|Everything is as it was before', re.IGNORECASE)
+# The words of today's results that name a power cut (Jobs.promise_checked holds power_cut_said to them).
+POWER_CUT_WORDS = 'The power went off'
 
 
 def last_result(root):
@@ -173,8 +175,10 @@ class Jobs(unittest.TestCase):
         drives = [self.root / name for name in ('ssd', 'media', 'drives')]
         # A test that writes as the owner or an app would in the middle of a job, other than with
         # files(), notes it here (self.began[job id] = tree_listing(*self.drives)).
-        began, broken = {}, []
+        began, broken, flagged = {}, [], []
         self.began, self.drives, self.not_the_jobs = began, drives, set()
+        # A test that says a power cut in other words on purpose clears what that flagged.
+        self.flagged = flagged
         real_result = storage_jobs.Job.result
         real_run = storage_jobs.run_request
 
@@ -193,6 +197,10 @@ class Jobs(unittest.TestCase):
 
         def result(job, state, message, *given, **named):
             real_result(job, state, message, *given, **named)
+            # The flag the page goes by says what the words say (the words checked here only).
+            said = storage_jobs.read_state(storage_jobs.RESULT, job.state).get('power_cut_said')
+            if said is not None and said != (POWER_CUT_WORDS in (message or '')):
+                flagged.append((message, said))
             if state != 'working' and PROMISES.search(message or '') and job.id in began:
                 before, now = began[job.id], tree_listing(*drives)
                 before = {item for item in before if not unplugged(item[0])}
@@ -225,6 +233,8 @@ class Jobs(unittest.TestCase):
         def none_broken():
             for message, went, came in broken:
                 self.fail(f'said {message!r}, but the drives changed: gone {went}, new {came}')
+            for message, said in flagged:
+                self.fail(f'said {message!r} with power_cut_said {said}')
 
         self.addCleanup(none_broken)
 
@@ -453,6 +463,26 @@ class PowerCutTests(Jobs):
         self.assertEqual((self.root / 'ssd/photos/immich-library/x.jpg').read_text(), 'one')
         self.assertEqual((last_result(self.root)['state'], last_result(self.root)['power_cut']), ('undone', True))
         self.assertIsNone(saved_journal(self.root))
+
+    def test_the_result_says_whether_its_own_words_name_the_power_cut(self):
+        """The page adds "The power went off while it ran." only where the job's words do not say
+        so: the result tells it (power_cut_said), in whatever words the job said it."""
+        reworded = {'move': 'Le courant a été coupé pendant le changement. Tout est comme avant.'}
+        for words in (storage_jobs.UNDONE_WORDS, reworded):
+            with self.subTest(words=words['move']), mock.patch.object(storage_jobs, 'UNDONE_WORDS', words):
+                self.cut('copy', False)
+                self.assertEqual(self.resume(), 0)
+                result = last_result(self.root)
+                self.assertEqual(result['message'], words['move'])
+                self.assertEqual((result['power_cut'], result['power_cut_said']), (True, True))
+                self.flagged.clear()  # the words that say it are not today's here, on purpose
+        # Stopped by something else and finished at the start: no power cut, none said.
+        self.cut('copy', False)
+        stopped = dict(saved_journal(self.root), stopped='the copy stopped')
+        storage_jobs.write_state(storage_jobs.JOURNAL, stopped, self.root / 'state')
+        self.assertEqual(self.resume(), 0)
+        result = last_result(self.root)
+        self.assertEqual((result['power_cut'], result['power_cut_said']), (False, False))
 
     def test_a_cut_during_the_switch_puts_the_new_copy_out_of_the_way_again(self):
         self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})

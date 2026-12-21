@@ -4,12 +4,16 @@ compares it."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import re
+import sys
 import unittest
 from pathlib import Path
 
 from test_dashboard_page import NODE, page
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import storage_jobs  # noqa: E402
 
 
 @unittest.skipUnless(NODE, 'node is not installed')
@@ -72,6 +76,32 @@ class DrivesPageTests(unittest.TestCase):
             ],
         )
 
+    def test_the_power_cut_is_said_once_by_the_results_flag_in_whatever_words(self):
+        """Whether the job's words name the power cut is its result's power_cut_said, never the
+        words; a result an older release wrote (no flag) is read by its words."""
+        cut = ' The power went off while it ran.'
+        reworded = 'Le courant a été coupé pendant le changement. Tout est comme avant.'
+
+        def outcome(message, **flag):
+            result = {'state': 'undone', 'message': message, 'power_cut': True, **flag}
+            return ('driveOutcome', {'working': False, 'result': result})
+
+        said = page(
+            outcome(reworded, power_cut_said=True),
+            outcome('Put back.', power_cut_said=False),
+            outcome('The power went off during the change. Everything is as it was before.'),
+            outcome('Put back.'),
+        )
+        self.assertEqual(
+            [words for _, _, words in said],
+            [
+                reworded,
+                'Put back.' + cut,
+                'The power went off during the change. Everything is as it was before.',
+                'Put back.' + cut,
+            ],
+        )
+
     def test_the_typed_confirm_ignores_case_and_runs_of_spaces_as_the_server_does(self):
         said = page(
             ('confirmMatches', ['4 TB 4567', '4 TB 4567']),
@@ -83,6 +113,27 @@ class DrivesPageTests(unittest.TestCase):
             ('confirmMatches', ['Delete photos', 'delete photos']),
         )
         self.assertEqual(said, [True, True, False, False, False, False, True])
+
+    def test_the_page_and_the_server_compare_the_typed_words_the_same_way(self):
+        """One table, run through the page's confirmMatches and the server's same_words: they agree
+        on every line, also on letters whose lower case differs between Python and JavaScript."""
+        table = [
+            ('4 TB 4567', '4 TB 4567', True),
+            ('  4  tb\t4567 ', '4 TB 4567', True),
+            ('4\u00a0TB 4567', '4 TB 4567', True),  # a space that does not break, as a phone may type
+            ('DELETE kept FILMS and shows', 'delete kept films and shows', True),
+            ('4TB 4567', '4 TB 4567', False),
+            ('4 TB 4568', '4 TB 4567', False),
+            ('STRASSE', 'straße', False),  # ß is only ss in Python's casefold
+            ('İ', 'i\u0307', False),  # the dotted capital I
+            ('Ǆ', 'ǆ', False),  # a letter beyond A to Z keeps its case on both sides
+            ('4\u2003TB 4567', '4 TB 4567', False),  # an em space is no space here
+            ('', '', False),  # no words asked for are never typed
+        ]
+        page_said = page(*(('confirmMatches', [typed, wanted]) for typed, wanted, _ in table))
+        server_said = [storage_jobs.same_words(typed, wanted) for typed, wanted, _ in table]
+        self.assertEqual(page_said, [expected for _, _, expected in table])
+        self.assertEqual(server_said, page_said)
 
     def test_the_page_looks_again_by_itself_when_its_look_is_not_of_these_disks(self):
         """The page asks for a fresh look at the disks when the disks shown are not the ones looked

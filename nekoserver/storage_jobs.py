@@ -328,26 +328,64 @@ def refused(code, words):
     return {'code': code, 'words': words}
 
 
-def size_words(size):
-    """A size the way a disk's box says it: 4 TB, 256 GB, 1.5 TB."""
+def box_size(size):
+    """A size the way a disk's box says it, as (number, unit): ('4', 'TB'), ('256', 'GB'), ('1.5', 'TB')."""
     size = int(size or 0)
     for unit, scale in (('TB', 10**12), ('GB', 10**9), ('MB', 10**6)):
         if size >= scale:
             value = size / scale
             shown = f'{value:.1f}' if value < 10 else f'{value:.0f}'
-            return f'{shown.removesuffix(".0")} {unit}'
-    return f'{size} bytes'
+            return shown.removesuffix('.0'), unit
+    return str(size), 'bytes'
+
+
+def size_words(size):
+    """A size as people are told it: 4 TB, 256 GB, 1.5 TB."""
+    return ' '.join(box_size(size))
+
+
+# ---- the words a person types to confirm an erase or a delete --------------------------------
+# A format, not prose: the page shows the words the look made (look.json, which an older release
+# may have written) and the server makes them again to compare. Never reword or translate them,
+# the kind names and the size's units in them included.
+CONFIRM_ERASE = '{number} {unit} {serial}'
+CONFIRM_DELETE = 'delete {kind}'
+CONFIRM_DELETE_KEPT = 'delete kept {kind}'
+CONFIRM_KINDS = {
+    'backups': 'backups',
+    'photos': 'photos',
+    'movies': 'films and shows',
+    'music': 'music',
+    'cloud': 'Nextcloud files',
+}
+# How the words typed and the words asked for are compared, exactly as the page compares them
+# (app.js confirmMatches): a run of these spaces counts as one and none at the ends, and only A
+# to Z have a case (Python's and JavaScript's lower case differ for other letters, such as ß).
+CONFIRM_SPACES = re.compile(r'[ \t\n\r\f\v\u00a0]+')
+ASCII_LOWER = str.maketrans('ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')
 
 
 def confirm_words(disk):
     """What the person types to erase this disk: its size and its serial's last four, so
     two disks of the same size never share them."""
-    return f'{size_words(disk["size_bytes"])} {disk["serial"][-4:]}'
+    number, unit = box_size(disk['size_bytes'])
+    return CONFIRM_ERASE.format(number=number, unit=unit, serial=disk['serial'][-4:])
+
+
+def delete_words(kind, kept=False):
+    """What the person types to delete an old copy of a kind's files (`kept`: set-aside files)."""
+    return (CONFIRM_DELETE_KEPT if kept else CONFIRM_DELETE).format(kind=CONFIRM_KINDS[kind])
+
+
+def confirm_form(words):
+    """Words typed or asked for, as they are compared (CONFIRM_SPACES, ASCII_LOWER)."""
+    return CONFIRM_SPACES.sub(' ', str(words)).strip(' ').translate(ASCII_LOWER)
 
 
 def same_words(typed, wanted):
-    """The confirm compared as the contract says: case and runs of spaces ignored."""
-    return ' '.join(str(typed).split()).casefold() == ' '.join(str(wanted).split()).casefold()
+    """The confirm compared as the contract says, the same way as on the page: case and runs
+    of spaces ignored, and never a match for no words asked."""
+    return bool(confirm_form(wanted)) and confirm_form(typed) == confirm_form(wanted)
 
 
 # ---- the one way a disk is erased ----------------------------------------------------------
@@ -926,7 +964,7 @@ def old_copies(config, measure=du):
                     'path': str(entry),
                     'bytes': measure([entry]),
                     'at': entry.stat().st_mtime,
-                    'delete_words': f'delete {KIND_WORDS[kind]}',
+                    'delete_words': delete_words(kind),
                 }
             )
     return found
@@ -1571,7 +1609,7 @@ def kept_row(config, state, entry, measure):
         'bytes': 0 if gone else measure(held),
         'words': KEPT_WORDS_OF.get(step, KEPT_WORDS_OF['new_copy']),
         'where_words': f'It is not in a shared folder. On the server it is {path}.',
-        'delete_words': f'delete kept {KIND_WORDS[kind]}',
+        'delete_words': delete_words(kind, kept=True),
         # A move's new copy kept by its undo may be deleted without the tick: its contents are
         # checked first (only_here_check). Everything else needs the tick (kept_needs_tick).
         'needs_tick': bool(tick),
@@ -1863,11 +1901,13 @@ JOBS = ('look', 'use', 'release', 'move', 'back', 'delete_old', 'mirror_add', 'r
 
 
 class Stop(RuntimeError):
-    """A job that ends without a change, with the advice the page shows."""
+    """A job that ends without a change, with the advice the page shows; `power_cut_said` when its
+    words name the power cut that stopped it."""
 
-    def __init__(self, message, advice=None):
+    def __init__(self, message, advice=None, power_cut_said=False):
         super().__init__(message)
         self.advice = advice
+        self.power_cut_said = power_cut_said
 
 
 class Job:
@@ -1923,7 +1963,9 @@ class Job:
     def undo(self):
         return (read_state(JOURNAL, self.state) or {}).get('undo', {})
 
-    def result(self, state, message, advice=None, power_cut=False):
+    def result(self, state, message, advice=None, power_cut=False, power_cut_said=False):
+        """result.json: how the job ended, in words, for the page. `power_cut` when a power cut
+        stopped it, `power_cut_said` when the words say so already (the page adds it otherwise)."""
         if state != 'working':
             # What the result says is on the drives before it is said, so a power cut right
             # after a "done" can not bring back what was deleted.
@@ -1940,6 +1982,7 @@ class Job:
                 'started_at': self.started,
                 'finished_at': None if state == 'working' else time.time(),
                 'power_cut': power_cut,
+                'power_cut_said': power_cut_said,
                 # How long the apps were paused for the last copy and the switch (said on
                 # the page, and before the next move).
                 'paused_seconds': getattr(self, 'paused_seconds', None),
@@ -3020,10 +3063,12 @@ def finish_lost(job, kind, here):
         migrate.start_again(stopped, job.out)
     kept, to = job.undo().get('kept'), job.undo()['to']
     gone = away(job.config, to) or f'{place_words(to)} is not connected.'
+    went_away = job.undo().get('away') == to
     raise Stop(
-        lost_words(kind, place_words(to), place_words(here), gone, job.undo().get('away') == to) + also,
+        lost_words(kind, place_words(to), place_words(here), gone, went_away) + also,
         f'To move {verb(kind, "them")}, start the move again on the Drives page.'
         + (f' What was at the new place is set aside in {kept}. Look there for anything added since.' if kept else ''),
+        power_cut_said=not went_away,
     )
 
 
@@ -4241,7 +4286,7 @@ def delete_kept(job, entry, now):
             'Nothing was deleted.',
             'Press Look again. The page then says what you can do with them.',
         )
-    wanted = f'delete kept {KIND_WORDS[kind]}'
+    wanted = delete_words(kind, kept=True)
     if not same_words(job.request.get('confirm', ''), wanted):
         raise Stop('The words you typed do not match. Nothing was deleted.', f'Type exactly: {wanted}')
     path = Path(entry['path'])
@@ -5120,11 +5165,12 @@ def still_away(config, saved):
 
 def undone_at_start(job, saved):
     """The result of a job cut off before its commit point, undone at the start (or by Try again)."""
+    cut = not saved.get('stopped')
     words = UNDONE_WORDS.get(job.action, UNDONE_WORDS['move'])
-    if saved.get('stopped'):
+    if not cut:
         words = 'NekoServer has now finished undoing the change. Everything is as it was before.'
-    words = name_taken_words(job.config, saved) or words
-    job.result('undone', undone_words(job, words), power_cut=not saved.get('stopped'))
+    taken = name_taken_words(job.config, saved)
+    job.result('undone', undone_words(job, taken or words), power_cut=cut, power_cut_said=cut and not taken)
     job.done()
 
 
@@ -5263,7 +5309,7 @@ def undone_without_drive(job, saved, gone, words):
         else NOTHING_CHANGED
     )
     words = undone_words(job, f'The power went off during the change. {words} {promise}{also}')
-    job.result('undone', words, power_cut=True)
+    job.result('undone', words, power_cut=True, power_cut_said=True)
     job.done()
 
 
@@ -5396,7 +5442,7 @@ def finish_cut_off(job, saved, by=AT_START):
     if job.action == 'delete_old' and not deleted_after_commit(job, saved):
         return
     words, power_cut = finished_words(saved, by)
-    job.result('resumed', words, power_cut=power_cut)
+    job.result('resumed', words, power_cut=power_cut, power_cut_said=power_cut)
     job.done()
 
 
@@ -5633,7 +5679,7 @@ def finish_held(job, saved, by=AT_START):
         state = stopped_state(read_state(JOURNAL, job.state) or saved)
         looked_again(job)
         words = undone_words(job, str(stop)) + carried_words(job)
-        job.result(state, words, stop.advice, power_cut=not saved.get('stopped'))
+        job.result(state, words, stop.advice, power_cut=not saved.get('stopped'), power_cut_said=stop.power_cut_said)
         job.done()
         return 1
     except Exception as error:  # noqa: BLE001
@@ -5643,7 +5689,7 @@ def finish_held(job, saved, by=AT_START):
     if job.action == 'use' and name and not os.path.ismount(extra_mount_root() / name):
         words = f'{words} {NOT_CONNECTED.format(drive=place_words(name))}'
     looked_again(job)
-    job.result('resumed', words, power_cut=power_cut)
+    job.result('resumed', words, power_cut=power_cut, power_cut_said=power_cut)
     job.done()
     return 0
 
