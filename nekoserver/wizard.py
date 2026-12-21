@@ -291,13 +291,18 @@ def no_window_said(url, user=None):
     tunnel, which reaches it as this PC itself and as the account that ran sudo. Never
     tell the person to open a browser on this PC: it may have none."""
     port = url.split(':')[2].split('/')[0]
-    user = user or os.environ.get('SUDO_USER') or 'you'
     return (
         '\nNo window could be opened on this PC. Every question is asked here in the terminal; nothing is '
-        'missing. To answer in a browser on another computer instead, connect from it with  '
-        f'ssh -L {port}:127.0.0.1:{port} {user}@<this server\'s address>  and open  {url}  there '
-        '(or open it in a browser on this PC, if it has one).'
+        f'missing. To answer in a browser on another computer instead, connect from it with  {tunnel(port, user)}'
+        f'  and open  {url}  there (or open it in a browser on this PC, if it has one).'
     )
+
+
+def tunnel(port, user=None):
+    """The SSH command that brings a port of this server to another computer, as the
+    account that ran sudo (the setup window lets that account in)."""
+    user = user or os.environ.get('SUDO_USER') or 'you'
+    return f"ssh -L {port}:127.0.0.1:{port} {user}@<this server's address>"
 
 
 WINDOW_FETCHES_END = 5  # seconds an open setup window may take to fetch how setup ended
@@ -1685,7 +1690,9 @@ def window_finish_page(config, summary, judged=None, run=None):
         import finish_page
 
         retryable = unfinished(run[0], planned(config, run[0], run[1])[0]) if run else ()
-        return finish_page.page(config, summary, PIN_FILE.exists(), judged, retryable)
+        # No window on this PC: the page is seen on another computer, through the tunnel.
+        elsewhere = not setup_progress.has_window()
+        return finish_page.page(config, summary, PIN_FILE.exists(), judged, retryable, elsewhere)
     except (ImportError, OSError, RuntimeError, KeyError, TypeError, ValueError):
         return None
 

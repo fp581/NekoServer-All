@@ -2009,13 +2009,15 @@
     const addresses = app.addresses || [];
     parts.push(...addresses.map(addressRow));
     const buttons = [];
-    // An app with neither address set up opens on this PC only.
+    // An app with neither address set up opens on this PC only. Seen on another computer,
+    // the page says how to reach it from there instead (finish_page.opened_here).
     if (app.url && !addresses.some(address => address.url)) {
       parts.push(el('code', { text: app.url }));
       buttons.push(
         el('a', { class: 'secondary button', href: app.url, target: '_blank', rel: 'noopener', text: 'Open' })
       );
     }
+    if (app.reach) parts.push(el('small', { text: app.reach }));
     const signin = signinPart(app.signin);
     if (signin) parts.push(signin);
     let shown = null;
@@ -2132,8 +2134,10 @@
           'div',
           { class: 'retry' },
           el('div', { class: 'row-title', text: 'The dashboard' }),
-          el('a', { href: page.dashboard.url, target: '_blank', rel: 'noopener', text: page.dashboard.url }),
-          el('small', { text: 'It opens on this PC. ' + page.dashboard.pin })
+          ...(page.dashboard.url
+            ? [el('a', { href: page.dashboard.url, target: '_blank', rel: 'noopener', text: page.dashboard.url })]
+            : []),
+          el('small', { text: page.dashboard.where + ' ' + page.dashboard.pin })
         )
       );
     }

@@ -129,6 +129,62 @@ class PageTests(unittest.TestCase):
         self.assertIn('dashboard_pin', finish_page.offered(with_secrets)[0])
 
 
+class SeenElsewhereTests(unittest.TestCase):
+    """Setup run over SSH, its window seen on another computer through the tunnel: an
+    address on the server itself (127.0.0.1) would open that computer, so the page never
+    shows one as a link. It gives the Tailscale address where there is one, else the SSH
+    command that brings it to that computer (bug 929)."""
+
+    def page(self, config):
+        with (
+            mock.patch.object(wizard, 'dashboard_port', return_value=8787),
+            mock.patch.dict(os.environ, SUDO_USER='alex'),
+        ):
+            return finish_page.page(config, SUMMARY, pin_set=True, elsewhere=True)
+
+    def test_no_link_to_the_server_itself_and_the_tunnel_for_each(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shown = self.page({**CONFIG, 'data_mount': folder})
+        jellyfin, prowlarr = shown['apps']
+        self.assertEqual((jellyfin['url'], jellyfin['reach']), ('https://neko.example.ts.net:8442', ''))
+        self.assertEqual(prowlarr['url'], '')
+        self.assertEqual(
+            prowlarr['reach'],
+            'Prowlarr opens on the server only. To open it on this computer, connect to the server again with  '
+            "ssh -L 9696:127.0.0.1:9696 alex@<this server's address>  and then open http://127.0.0.1:9696 here.",
+        )
+        self.assertEqual(shown['dashboard']['url'], '')
+        self.assertIn('ssh -L 8787:127.0.0.1:8787 alex@', shown['dashboard']['where'])
+        links = [app['url'] for app in shown['apps']] + [shown['dashboard']['url']]
+        self.assertFalse([url for url in links if '127.0.0.1' in url])
+
+    def test_the_dashboards_tailscale_address_when_it_has_one(self):
+        with tempfile.TemporaryDirectory() as folder:
+            report = Path(folder) / 'reports' / 'gateway-tailnet.json'
+            report.parent.mkdir()
+            links = {'dashboard': 'https://neko.example.ts.net:8448/'}
+            report.write_text(json.dumps({'status': 'configured', 'links': links}))
+            shown = self.page({**CONFIG, 'data_mount': folder})
+        self.assertEqual(shown['dashboard']['url'], 'https://neko.example.ts.net:8448/')
+        self.assertEqual(shown['dashboard']['where'], 'It opens on any computer or phone signed in to your Tailscale.')
+
+    def test_on_this_pc_the_page_is_as_before(self):
+        with mock.patch.object(wizard, 'dashboard_port', return_value=8787):
+            shown = finish_page.page(CONFIG, SUMMARY, pin_set=True)
+        self.assertEqual((shown['apps'][1]['url'], shown['apps'][1]['reach']), ('http://127.0.0.1:9696', ''))
+        self.assertEqual(
+            (shown['dashboard']['url'], shown['dashboard']['where']), ('http://127.0.0.1:8787', 'It opens on this PC.')
+        )
+
+    def test_the_window_on_this_pc_decides(self):
+        with (
+            mock.patch.object(finish_page, 'page') as made,
+            mock.patch.object(setup_progress, 'has_window', return_value=False),
+        ):
+            wizard.window_finish_page(CONFIG, SUMMARY)
+        self.assertIs(made.call_args.args[-1], True)
+
+
 class WindowTests(unittest.TestCase):
     """The window's server answers the finishing page's buttons, and nothing else."""
 
