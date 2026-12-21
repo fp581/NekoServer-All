@@ -401,7 +401,7 @@ const CHECKS = {
     const page = await open(browser, 'cards', width);
     const nav = await page.evaluate(() => !document.getElementById('nav-cards').hidden);
     const set = await page.evaluate(() => document.getElementById('cards-set').innerText);
-    await page.getByRole('button', { name: 'Look for cards' }).click();
+    await page.locator('[data-focus="cards-look"]').click();
     await page.waitForSelector('#cards-drives article');
     const drives = await page.evaluate(() =>
       [...document.querySelectorAll('#cards-drives article')].map(a => a.innerText.replace(/\s+/g, ' ').trim())
@@ -409,7 +409,7 @@ const CHECKS = {
     await page.locator('#cards-drives').getByRole('button', { name: 'Use as backup card 2' }).click();
     const dialog = await page.evaluate(() => document.getElementById('dialog-title').textContent);
     await page.locator('#cards-ack').check();
-    await page.locator('#dialog').getByRole('button', { name: 'Use as backup card 2', exact: true }).click();
+    await page.locator('#dialog [data-focus="dialog-go"]').click();
     await until(page, () => !document.getElementById('toast').hidden);
     const toast = await page.evaluate(() => document.getElementById('toast').textContent);
     const widths = await page.evaluate(() => [
@@ -428,7 +428,7 @@ const CHECKS = {
   async cardsTask(browser, { look, width, start, go }) {
     const page = await open(browser, 'cards', width, [], look);
     await page.waitForResponse(r => r.url().endsWith('/api/control'), { timeout: 5000 }).catch(() => undefined);
-    await page.getByRole('button', { name: 'Look for cards' }).click();
+    await page.locator('[data-focus="cards-look"]').click();
     await until(page, () => document.querySelectorAll('#cards-drives article').length > 0);
     const offered = await page.evaluate(() =>
       [...document.querySelectorAll('#cards-drives button, #cards-set button')].map(b => {
