@@ -35,7 +35,6 @@ import sys
 import zlib
 
 import backup_origin
-import guided_setup
 import nfs_exports
 from neko_restore import read_at_most
 from neko_common import typed_folder as typed_folder_named
@@ -210,16 +209,9 @@ def approved(answer):
     return answer
 
 
-def ask(question, prompt=input, output=print):
-    """yes -> True, no -> False; Ctrl+D or Ctrl+C stops the recovery menu."""
-    answer = guided_setup.yes_no(question, prompt, output)
-    if answer is None:
-        raise EOFError
-    return approved(answer)
-
-
 def asked(key, prompt=input, output=print, **values):
-    """`ask` for a question of questions.py: its own words in the window and the terminal."""
+    """A yes/no question of questions.py, in its own words in the window and the terminal:
+    yes -> True, no -> False; Ctrl+D or Ctrl+C stops the recovery menu."""
     import questions
 
     answer = questions.yes_no(key, prompt, output, **values)
@@ -1924,10 +1916,9 @@ def handed_over(config, target, checked=None):
     return [f'The folder and its files now belong to {name}, so you can open them from your desktop.']
 
 
-# Beside a user's backed-up files: what a later change of shape replaced (a file that
-# became a folder, or a folder that became a file), under the date it was set aside and
-# its own path (backup.rs REPLACED).
-REPLACED = 'neko-replaced'
+# Beside a user's backed-up files, in REPLACED: what a later change of shape replaced (a
+# file that became a folder, or a folder that became a file), under the date it was set
+# aside and its own path (backup.rs REPLACED).
 REPLACED_FOLDER = 'replaced earlier'  # its name in a restore
 
 

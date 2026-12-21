@@ -259,11 +259,6 @@ def take_earlier_settings(root=ROOT, account=None, output=print):
     return True
 
 
-def ask(question, prompt=input, output=print):
-    """yes -> True; no, Ctrl+D or Ctrl+C -> False."""
-    return bool(guided_setup.yes_no(question, prompt, output))
-
-
 def setup_window(path, output):
     """The setup window beside the terminal (see setup_gui), or None when it cannot be
     served; when it cannot be opened on a desktop, its address is printed instead."""
