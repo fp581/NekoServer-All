@@ -372,6 +372,74 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(finish_states.login_states(self.config), {})
 
 
+class PutOffTests(unittest.TestCase):
+    """Pressing "Test later" on the finishing page puts a test off and never erases the last
+    real answer: a test that failed stays failed until a person says it worked, and one that
+    worked stays done (bug 925)."""
+
+    setUp = CollectTests.setUp
+    write = CollectTests.write
+
+    def checklist(self, test, status, at):
+        """The acceptance checklist with one witnessed answer."""
+        row = {'id': test, 'status': status, 'evidence': 'user_reported', 'confirmed_at': at}
+        self.write(('reports', 'acceptance', 'latest.json'), {'manual': [row]})
+
+    def shown(self):
+        """How the finishing page shows the app restore and the Jellyfin playback test."""
+        found = finish_states.collect(self.config, PLAN, self.read)
+        found.update(steps={**found['steps'], 'app_backup': 'success', 'media': 'success'}, off=[])
+        result = finish_states.summary(found)
+        restore = {r['id']: r for r in result['restores']}['app_restore']
+        return restore['state'], states_of(result, 'jellyfin')['tried']
+
+    def test_a_failed_restore_stays_failed_after_test_later(self):
+        self.checklist('app_restore', 'pass', 100.0)  # 1. the checklist says it worked
+        finish_states.record_test(self.config, 'app_restore', NOT_WORKING, now=200.0)  # 2. it did not, since
+        self.assertEqual(self.shown()[0], FAILED)  # 3. the page shows the failure
+        finish_states.record_test(self.config, 'app_restore', LATER, now=300.0)  # 4. Test later
+        self.assertEqual(self.shown()[0], FAILED)  # 5. still failed: no new test worked
+        finish_states.record_test(self.config, 'app_restore', SEEN, now=400.0)  # tried again, and it worked
+        self.assertEqual(self.shown()[0], DONE)
+
+    def test_a_failed_app_test_stays_failed_after_test_later(self):
+        self.checklist('media_workflow', 'pass', 100.0)
+        finish_states.record_test(self.config, 'play_video', NOT_WORKING, now=200.0)
+        finish_states.record_test(self.config, 'play_video', LATER, now=300.0)
+        self.assertEqual(self.shown()[1], FAILED)
+
+    def test_a_newer_pass_stays_done_after_test_later(self):
+        self.checklist('app_restore', 'fail', 100.0)
+        finish_states.record_test(self.config, 'app_restore', SEEN, now=200.0)
+        kept = finish_states.record_test(self.config, 'app_restore', LATER, now=300.0)
+        self.assertEqual(kept, {'said': SEEN, 'at': 200.0, 'later_at': 300.0})
+        self.assertEqual(self.shown()[0], DONE)
+
+    def test_later_with_no_answer_before_is_kept_as_rc13_kept_it(self):
+        kept = finish_states.record_test(self.config, 'app_restore', LATER, now=300.0)
+        self.assertEqual(kept, {'said': LATER, 'at': 300.0})
+        self.assertEqual(self.shown()[0], WAITING)
+
+    def test_a_file_from_rc13_holding_later_is_read_as_put_off(self):
+        tests = {'app_restore': {'said': LATER, 'at': 100.0}, 'play_video': {'said': LATER, 'at': 100.0}}
+        self.write(finish_states.TESTS_FILE, {'format': 'neko-person-tests-v1', 'tests': tests})
+        self.assertEqual(self.shown(), (WAITING, WAITING))
+        self.checklist('app_restore', 'fail', 50.0)  # a failure in the checklist still counts
+        self.assertEqual(self.shown()[0], FAILED)
+        finish_states.record_test(self.config, 'play_video', LATER, now=200.0)
+        self.assertEqual(self.shown()[1], WAITING)
+        finish_states.record_test(self.config, 'play_video', NOT_WORKING, now=300.0)
+        self.assertEqual(self.shown()[1], FAILED)
+
+    def test_a_damaged_entry_is_checked_before_it_is_kept(self):
+        tests = {'app_restore': {'said': SEEN, 'at': 'yesterday'}, 'play_video': {'said': PLANTED, 'at': 1.0}}
+        self.write(finish_states.TESTS_FILE, {'format': 'neko-person-tests-v1', 'tests': tests})
+        kept = finish_states.record_test(self.config, 'app_restore', LATER, now=300.0)
+        self.assertEqual(kept, {'said': SEEN, 'later_at': 300.0})
+        kept = finish_states.record_test(self.config, 'play_video', LATER, now=300.0)
+        self.assertEqual(kept, {'said': LATER, 'at': 300.0})
+
+
 class OptionalOutcomeTests(unittest.TestCase):
     """One outcome: an optional extra that did not finish is counted and listed, and a
     usable server stays ready; a needed step that waits is never ready."""

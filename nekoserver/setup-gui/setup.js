@@ -1943,7 +1943,8 @@
     );
   }
 
-  /* A test a person can try, with its three answers; "Test later" keeps nothing waiting. */
+  /* A test a person can try, with its three answers; "Test later" keeps nothing waiting
+     and never replaces an earlier answer (finish_states.answered). */
   function testRow(test) {
     const said = el('small', { class: 'muted', text: test.words });
     const answers = [
@@ -1960,7 +1961,11 @@
           /* said below */
         }
         said.textContent = answer?.ok
-          ? { seen: 'You said it worked.', not_working: 'You said it did not work.', later: 'Saved for later.' }[word]
+          ? {
+              seen: 'You said it worked.',
+              not_working: 'You said it did not work.',
+              later: 'Saved for later. If you answered before, that answer still counts.'
+            }[word]
           : answer?.reason || 'That did not reach setup. The dashboard has the same tests.';
       });
       return button;

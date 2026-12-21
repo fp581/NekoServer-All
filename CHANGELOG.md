@@ -5,6 +5,7 @@
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
 - The Backups page's USB copy card says that photos and files added since the last good backup are not on the USB drive yet.
+- Pressing Test later on setup's finishing page no longer hides a test that did not work: it stays failed until you try it again and it works, on that page and on the dashboard.
 
 ## v2.0.0-rc.13
 

@@ -23,6 +23,7 @@ or away, reaches them is never known here, and is never said to be.
 
 `summary` judges facts and reads nothing. `collect` reads the facts from the server.
 `record_test` keeps what a person said about a test ("it worked", "it did not", "later").
+"Later" never replaces a real answer: a test that failed stays failed until it works.
 """
 
 import os
@@ -839,9 +840,28 @@ def known_tests():
     return {test for test, *_ in APP_TESTS} | set(TV_TESTS) | {test for test, _ in RESTORES}
 
 
+def real_answer(entry):
+    """The last real answer (SEEN or NOT_WORKING) a saved entry holds, with its time when
+    that is a time, or {} when it holds none (nothing, or LATER as rc.13 saved it)."""
+    if not isinstance(entry, dict) or entry.get('said') not in (SEEN, NOT_WORKING):
+        return {}
+    return {'said': entry['said'], **({'at': entry['at']} if a_time(entry.get('at')) else {})}
+
+
+def answered(entry, word, at):
+    """A test's entry after a person's answer at `at`. A real answer replaces the last one.
+    LATER keeps the last real answer and notes only when the test was put off ('later_at'),
+    so putting a test off never hides that it failed, or that it worked since. Without a
+    real answer, LATER is kept as rc.13 kept it."""
+    kept = real_answer(entry) if word == LATER else {}
+    if kept:
+        return {**kept, 'later_at': at}
+    return {'said': word, 'at': at}
+
+
 def record_test(config, test, word, now=None):
-    """Keep what a person said about a test: SEEN, NOT_WORKING or LATER. Only a test this
-    page has, and only one of the three words; anything else is refused."""
+    """Keep what a person said about a test: SEEN, NOT_WORKING or LATER (answered). Only a
+    test this page has, and only one of the three words; anything else is refused."""
     if test not in known_tests() or word not in (SEEN, NOT_WORKING, LATER):
         raise ValueError('Not a test of this page, or not an answer to one')
     data = app_drive(config)
@@ -850,7 +870,7 @@ def record_test(config, test, word, now=None):
         raise RuntimeError('The app drive is not where the settings say, so the answer was not kept')
     saved = read_object(path)
     tests = saved.get('tests') if isinstance(saved.get('tests'), dict) else {}
-    tests[test] = {'said': word, 'at': time.time() if now is None else now}
+    tests[test] = answered(tests.get(test), word, time.time() if now is None else now)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     atomic_json(path, {'format': 'neko-person-tests-v1', 'tests': tests})
     return tests[test]
