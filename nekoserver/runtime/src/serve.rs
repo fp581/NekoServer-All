@@ -37,7 +37,7 @@ pub const ERRORS: &[(&str, u16, &str)] = &[
     ("E20", 503, "No live readings right now"),
     // Not "fan and light control" (its first job): the control service also unlocks the
     // PIN for app restarts, updates and Ask Neko, where that title made no sense.
-    ("E21", 503, "The control service is not running"),
+    ("E21", 503, "Server controls are unavailable"),
     ("E40", 404, "Page not found"),
     ("E41", 403, "Open the dashboard from its own address"),
     ("E42", 400, "This request is not supported"),
@@ -1755,7 +1755,7 @@ pub(crate) mod tests {
         // With the control service stopped, Ask Neko's PIN dialog must not say "E21 · Fan
         // and light control unavailable" while asking a question.
         let (_, _, said) = error_entry("E21");
-        assert_eq!(said, "The control service is not running");
+        assert_eq!(said, "Server controls are unavailable");
         assert!(!said.to_lowercase().contains("fan"));
     }
     #[test]

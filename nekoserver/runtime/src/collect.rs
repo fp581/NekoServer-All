@@ -447,6 +447,39 @@ const SMART_ERRORS: &str =
     "Its own health check (SMART) reports errors, now or in the past. Check the drive";
 const SMART_ASLEEP: &str =
     "Its health is not known yet. The drive is asleep or does not report it, and NekoServer does not wake it to ask";
+/// Each SMART finding: its id (saved beside the words as "reason_code", a format) and its
+/// words.
+const SMART_REASONS: [(&str, &str); 9] = [
+    ("passed", SMART_PASSED),
+    ("failed", SMART_FAILED),
+    ("nvme_critical", NVME_CRITICAL),
+    ("nvme_worn", NVME_WORN),
+    ("ssd_worn", SSD_WORN),
+    ("bad_sectors", BAD_SECTORS),
+    ("spare_sectors", SPARE_SECTORS),
+    ("smart_errors", SMART_ERRORS),
+    ("asleep", SMART_ASLEEP),
+];
+/// `r` says the SMART finding `code` (SMART_REASONS): its id and its words.
+fn smart_said(r: &mut Value, code: &str) {
+    let words = SMART_REASONS
+        .iter()
+        .find(|(id, _)| *id == code)
+        .map_or("", |(_, words)| words);
+    r["reason_code"] = json!(code);
+    r["reason"] = json!(words);
+}
+/// The SMART finding a reading names: its "reason_code"; for one saved by 2.0.0-rc.14 or
+/// earlier, which has none, its words as those releases wrote them (the same words then).
+fn smart_code(reading: &Value) -> Option<&'static str> {
+    let found = |hit: &dyn Fn(&(&str, &str)) -> bool| {
+        SMART_REASONS.iter().find(|row| hit(row)).map(|row| row.0)
+    };
+    match reading["reason_code"].as_str() {
+        Some(code) => found(&|row| row.0 == code),
+        None => found(&|row| reading["reason"] == row.1),
+    }
+}
 /// How much of a SATA SSD's rated writes are used, in percent (the standard "Percentage
 /// Used Endurance Indicator" of its device statistics, page 7), or Null. NVMe drives
 /// report wear in their own health log; this covers SATA SSDs (a common app SSD).
@@ -463,11 +496,11 @@ fn sata_wear(v: &Value) -> Value {
     num(used, 0.0, 255.0)
 }
 fn smart_summary(v: &Value, code: i32) -> Value {
-    let mut r =
-        json!({"status":"unknown","temperature":null,"wear_percent":null,"reason":SMART_ASLEEP});
+    let mut r = json!({"status":"unknown","temperature":null,"wear_percent":null});
+    smart_said(&mut r, "asleep");
     if let Some(pass) = v["smart_status"]["passed"].as_bool() {
         r["status"] = json!(if pass { "pass" } else { "fail" });
-        r["reason"] = json!(if pass { SMART_PASSED } else { SMART_FAILED });
+        smart_said(&mut r, if pass { "passed" } else { "failed" });
     } else {
         return r;
     }
@@ -489,33 +522,32 @@ fn smart_summary(v: &Value, code: i32) -> Value {
     );
     if critical.as_f64().map(|n| n != 0.0).unwrap_or(false) {
         r["status"] = json!("fail");
-        r["reason"] = json!(NVME_CRITICAL);
+        smart_said(&mut r, "nvme_critical");
     } else if r["status"] == "pass" && r["wear_percent"].as_f64().unwrap_or(0.0) >= 90.0 {
         r["status"] = json!("warning");
-        r["reason"] = json!(
-            if v["nvme_smart_health_information_log"]["percentage_used"].is_null() {
-                SSD_WORN
-            } else {
-                NVME_WORN
-            }
-        );
+        let worn = if v["nvme_smart_health_information_log"]["percentage_used"].is_null() {
+            "ssd_worn"
+        } else {
+            "nvme_worn"
+        };
+        smart_said(&mut r, worn);
     }
     if let Some(table) = v["ata_smart_attributes"]["table"].as_array() {
         for row in table {
             if num(&row["raw"]["value"], 0.0, 1e18).as_f64().unwrap_or(0.0) > 0.0 {
                 if row["id"] == 197 || row["id"] == 198 {
                     r["status"] = json!("fail");
-                    r["reason"] = json!(BAD_SECTORS);
+                    smart_said(&mut r, "bad_sectors");
                 } else if row["id"] == 5 && r["status"] == "pass" {
                     r["status"] = json!("warning");
-                    r["reason"] = json!(SPARE_SECTORS);
+                    smart_said(&mut r, "spare_sectors");
                 }
             }
         }
     }
     if code >= 0 && code & 0b11111000 != 0 && r["status"] == "pass" {
         r["status"] = json!("warning");
-        r["reason"] = json!(SMART_ERRORS);
+        smart_said(&mut r, "smart_errors");
     }
     r
 }
@@ -552,23 +584,17 @@ fn smart(source: &str, identity: &str, cache: &mut Value, now: f64, interval: f6
     let key = format!("{identity}|{dev}");
     let old = &cache[&key];
     let stamp = num(&old["checked_at"], 0.0, now).as_f64();
-    // A reading with words of its own (or of an older version) is asked again.
-    let reasons = [
-        SMART_PASSED,
-        SMART_FAILED,
-        NVME_CRITICAL,
-        NVME_WORN,
-        SSD_WORN,
-        BAD_SECTORS,
-        SPARE_SECTORS,
-        SMART_ERRORS,
-        SMART_ASLEEP,
-    ];
-    if ["pass", "warning", "fail", "unknown"].contains(&text(&old["status"]))
-        && reasons.contains(&text(&old["reason"]))
-        && stamp.map(|s| now - s < interval).unwrap_or(false)
-    {
-        return json!({"status":old["status"],"temperature":num(&old["temperature"],1.0,150.0),"wear_percent":num(&old["wear_percent"],0.0,1000.0),"checked_at":old["checked_at"],"reason":old["reason"]});
+    // A reading with a finding this release does not know is asked again; a known one is
+    // said in this release's words.
+    let known = smart_code(old);
+    if let (Some(code), true, true) = (
+        known,
+        ["pass", "warning", "fail", "unknown"].contains(&text(&old["status"])),
+        stamp.is_some_and(|s| now - s < interval),
+    ) {
+        let mut kept = json!({"status":old["status"],"temperature":num(&old["temperature"],1.0,150.0),"wear_percent":num(&old["wear_percent"],0.0,1000.0),"checked_at":old["checked_at"]});
+        smart_said(&mut kept, code);
+        return kept;
     }
     let (code, s) = probe(&smart_command(&dev), 15);
     let v: Value = serde_json::from_str(&s).unwrap_or_else(|_| empty());
@@ -3017,11 +3043,12 @@ fn space_advice(id: &str, full: bool) -> &'static str {
 }
 /// What a drive's health alert says: what its own health check (SMART) found, in plain
 /// words, and what to do: the drive may fail and should be replaced while it still works.
-fn health_advice(id: &str, reason: &str, failing: bool) -> String {
-    let found = match reason {
-        BAD_SECTORS | SPARE_SECTORS => reason,
-        SMART_FAILED | NVME_CRITICAL => SMART_FAILED,
-        NVME_WORN | SSD_WORN => NVME_WORN,
+fn health_advice(id: &str, code: Option<&str>, failing: bool) -> String {
+    let found = match code {
+        Some("bad_sectors") => BAD_SECTORS,
+        Some("spare_sectors") => SPARE_SECTORS,
+        Some("failed" | "nvme_critical") => SMART_FAILED,
+        Some("nvme_worn" | "ssd_worn") => NVME_WORN,
         _ => "Its own health check (SMART) reports errors",
     };
     let what = match (id, failing) {
@@ -3256,9 +3283,11 @@ fn docker_silent_since(silent: bool, previous: &Value, cpu: &Value, now: f64) ->
     })
 }
 /// What Docker's alert says when it is down: the apps it stopped and how to start it.
-fn docker_down_advice(apps: &[&str]) -> String {
+/// `command`: how Docker is started again ("start", or "restart" when it runs but does
+/// not answer).
+fn docker_down_advice(apps: &[&str], command: &str) -> String {
     format!(
-        "None of the apps run without it ({}). Restart your server, or start Docker again with this command: sudo systemctl start docker. The apps start with it. If a drive is not connected, connect it first. If Docker stops again, this command shows why: sudo journalctl -u docker.service -n 60",
+        "None of the apps run without it ({}). Restart your server, or start Docker again with this command: sudo systemctl {command} docker. The apps start with it. If a drive is not connected, connect it first. If Docker stops again, this command shows why: sudo journalctl -u docker.service -n 60",
         apps.join(", ")
     )
 }
@@ -3319,13 +3348,39 @@ fn setup_unfinished(report: &Value) -> Value {
                 .take(6)
                 .map(|line| chars(line, 600))
                 .collect();
-            json!({"id": chars(text(&step["id"]), 60), "title": chars(text(&step["title"]), 120),
+            // Which step is setup's "press Retry", as setup says (known_fixes.py retry_step).
+            let mut row = json!({"id": chars(text(&step["id"]), 60), "title": chars(text(&step["title"]), 120),
                 "reason": chars(text(&step["reason"]), 1000),
-                "fix": chars(text(&step["fix"]["title"]), 200), "fix_steps": fix_steps})
+                "fix": chars(text(&step["fix"]["title"]), 200), "fix_steps": fix_steps});
+            // Which step is setup's "press Retry", when setup says (known_fixes.py
+            // retry_step; null: none of them).
+            if let Some(retry) = step["fix"].get("retry_step") {
+                row["retry_step"] = json!(retry.as_u64().filter(|n| *n < 6));
+            }
+            row
         })
         .collect();
     json!({ "unfinished": steps })
 }
+/// A fix's steps the page can say: all but setup's "press Retry" (the page has no Retry
+/// button), known by its number (`retry_step`); in a report an older setup wrote, without
+/// one, by its frozen first words (OLD_RETRY_STEP).
+fn page_steps<'a>(step: &Value, lines: &[&'a str]) -> Vec<&'a str> {
+    let retry = step["retry_step"].as_u64();
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(at, line)| match retry {
+            Some(retry) => *at as u64 != retry,
+            None if step["retry_step"].is_null() && step.get("retry_step").is_some() => true,
+            None => !line.starts_with(OLD_RETRY_STEP),
+        })
+        .map(|(_, line)| *line)
+        .collect()
+}
+/// How setup's "press Retry" step began in the reports of 2.0.0-rc.14 and earlier, which
+/// do not number it. Never shown, never reworded.
+const OLD_RETRY_STEP: &str = "Then press Retry";
 /// What Needs attention says of a setup step that failed: its reason, the fix when
 /// there is one, and the command to run. Setup itself is never started from the page:
 /// that would be root's setup run from a web page.
@@ -3337,14 +3392,13 @@ fn setup_step_detail(step: &Value) -> String {
     let fix = text(&step["fix"]);
     if !fix.is_empty() {
         said.push_str(&format!(" What usually fixes it: {fix}."));
-        for (number, line) in step["fix_steps"]
+        let lines: Vec<&str> = step["fix_steps"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
-            .filter(|line| !line.starts_with("Then press Retry"))
-            .enumerate()
-        {
+            .collect();
+        for (number, line) in page_steps(step, &lines).into_iter().enumerate() {
             said.push_str(&format!(" {}. {line}", number + 1));
         }
     }
@@ -3985,8 +4039,8 @@ fn startup_alerts(out: &mut Alerts, s: &Value) {
         // services everything else depends on must start with the computer.
         let name = text(&unit["unit"]);
         let core = !name.ends_with(".timer") || name == "nekoserver-dashboard-collect.timer";
-        let docker_apps = (name == "docker.service" && !without_docker.is_empty())
-            .then(|| docker_down_advice(&without_docker));
+        let docker_down = name == "docker.service" && !without_docker.is_empty();
+        let docker_apps = docker_down.then(|| docker_down_advice(&without_docker, "start"));
         // Enabled is not the same as healthy: a failed service is reported either way
         // (a finished one-shot, such as a resume service, is "inactive", not failed).
         if unit["active"] == "failed" {
@@ -4008,16 +4062,13 @@ fn startup_alerts(out: &mut Alerts, s: &Value) {
                 format!("{} is not running", text(&unit["name"])),
                 docker_apps.as_deref().unwrap_or("It is stopped. If a drive is not connected, connect it and restart your server. Otherwise the guide shows how to start it."),
             );
-        } else if let Some(apps) = docker_apps {
+        } else if docker_down {
             // Running, yet it has not answered for DOCKER_SILENT (apps_without_docker).
             out.add(
                 format!("startup:{name}:silent"),
                 "critical",
                 "Docker is not answering, so the apps' state is not known".into(),
-                &apps.replace(
-                    "sudo systemctl start docker",
-                    "sudo systemctl restart docker",
-                ),
+                &docker_down_advice(&without_docker, "restart"),
             );
         }
         if core && unit["enabled"] == false {
@@ -4058,6 +4109,8 @@ fn running_on<'a>(s: &'a Value, d: &Value) -> Vec<&'a str> {
         .map(|a| text(&a["name"]))
         .collect()
 }
+/// Said of a drive that is connected but did not answer when asked how much space it has.
+const NOT_ANSWERING: &str = "The drive is connected, but it did not answer when NekoServer asked how much space it has. Files on it may be out of reach until it answers. Wait a minute. If it stays like this, check the drive's cable and power, or, for a drive on a network storage box, that the box is on.";
 const GONE_FOR_GOOD: &str = " If you no longer have this drive, first press Disconnect folder for each of its folders on the Media folders page. Then press Stop using this drive on the Drives page.";
 /// A drive that is away, has errors, waits, turned read-only or is filling up.
 /// `stopped`: the apps held while it is away, when its alert names them; `running`: the
@@ -4065,7 +4118,21 @@ const GONE_FOR_GOOD: &str = " If you no longer have this drive, first press Disc
 fn drive_state_alert(out: &mut Alerts, d: &Value, stopped: &str, running: &str) {
     let id = text(&d["id"]);
     let name = text(&d["name"]);
-    if d["status"] != "mounted" {
+    if d["status"] == UNANSWERED {
+        // Connected, but its space check got no answer: never said as not connected.
+        let mut detail = NOT_ANSWERING.to_string();
+        if !running.is_empty() {
+            detail.push_str(&format!(
+                " These apps may not reach their files until it answers: {running}."
+            ));
+        }
+        out.add(
+            format!("mount:{id}"),
+            "critical",
+            format!("{name} is not responding"),
+            &detail,
+        );
+    } else if d["status"] != "mounted" {
         let mut detail = unavailable_detail(text(&d["status"]), stopped);
         if !running.is_empty() {
             detail.push_str(&format!(
@@ -4081,7 +4148,7 @@ fn drive_state_alert(out: &mut Alerts, d: &Value, stopped: &str, running: &str) 
             format!("mount:{id}"),
             "critical",
             if d["status"] == "wrong_drive" {
-                format!("{name}: another drive is in its place")
+                format!("{name}: different drive detected")
             } else {
                 format!("{name} is not connected")
             },
@@ -4141,7 +4208,7 @@ fn drive_health_alert(out: &mut Alerts, d: &Value) {
             } else {
                 format!("{name} may fail")
             },
-            &health_advice(id, text(&d["smart"]["reason"]), failing),
+            &health_advice(id, smart_code(&d["smart"]), failing),
         );
     }
 }
@@ -6289,6 +6356,42 @@ mod os_tests {
         assert!(held_apps(&plain).is_empty());
         assert!(!alerts(&plain).to_string().contains("share:"));
     }
+    /// A drive that is connected but did not answer the space check is said so, never as
+    /// not connected; another drive in its place is "different drive detected", as the
+    /// page says.
+    #[test]
+    fn a_drive_that_does_not_answer_is_not_said_as_not_connected() {
+        let s = json!({"storage": [
+            {"id": "media_hdd", "name": "Media drive", "status": UNANSWERED},
+            {"id": "data_ssd", "name": "Apps drive", "status": "wrong_drive"}]});
+        let shown = alerts(&s);
+        let said: Vec<(&str, &str)> = shown
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|a| text(&a["id"]).starts_with("mount:"))
+            .map(|a| (text(&a["title"]), text(&a["detail"])))
+            .collect();
+        let quiet = said
+            .iter()
+            .find(|(t, _)| t.starts_with("Media drive"))
+            .unwrap();
+        assert_eq!(quiet.0, "Media drive is not responding");
+        assert!(
+            quiet
+                .1
+                .starts_with("The drive is connected, but it did not answer"),
+            "{}",
+            quiet.1
+        );
+        assert!(!quiet.1.contains("not connected"), "{}", quiet.1);
+        let other = said
+            .iter()
+            .find(|(t, _)| t.starts_with("Apps drive"))
+            .unwrap();
+        assert_eq!(other.0, "Apps drive: different drive detected");
+        assert!(other.1.contains("run setup again"), "{}", other.1);
+    }
     /// Apps are held by their ids: two with the same name (two services NekoServer does
     /// not know, both "The app", or names in another language) never hold each other.
     #[test]
@@ -6509,6 +6612,21 @@ mod os_tests {
             !detail.contains("Retry this step"),
             "the page has no Retry: {detail}"
         );
+        // A report that numbers the Retry step: that one is left out, whatever its words.
+        let numbered = json!({"steps": [{"id": "docker", "title": "Docker", "reason": "r",
+            "fix": {"title": "t", "steps": ["Reworded start", "Reworded retry"], "retry_step": 1}}]});
+        let said =
+            text(&alerts(&json!({"setup": setup_unfinished(&numbered)}))[0]["detail"]).to_string();
+        assert!(
+            said.contains("1. Reworded start") && !said.contains("Reworded retry"),
+            "{said}"
+        );
+        // One that says none is the Retry step keeps every step, whatever their words.
+        let none = json!({"steps": [{"id": "docker", "title": "Docker", "reason": "r",
+            "fix": {"title": "t", "steps": ["Then press Retry, or wait"], "retry_step": null}}]});
+        let said =
+            text(&alerts(&json!({"setup": setup_unfinished(&none)}))[0]["detail"]).to_string();
+        assert!(said.contains("1. Then press Retry, or wait"), "{said}");
         // No fix known: the reason and the command.
         let plain = shown[1]["detail"].as_str().unwrap();
         assert!(
@@ -8672,10 +8790,34 @@ mod round_two_tests {
         assert!(
             smart_summary(&json!({"smart_status": {"passed": true}}), 0)["wear_percent"].is_null()
         );
+        assert_eq!(smart_summary(&nvme, 0)["reason_code"], "nvme_worn");
         // Asked of SATA disks only.
         assert!(smart_command("/dev/sda").contains(&"--log=devstat"));
         assert!(!smart_command("/dev/nvme0n1").contains(&"--log=devstat"));
         assert_eq!(smart_command("/dev/sda").last(), Some(&"/dev/sda"));
+    }
+    /// A SMART reading kept from the last collection is known by its finding's id, and
+    /// said in this release's words; one an earlier release kept, with no id, by its words.
+    /// The advice follows the id too.
+    #[test]
+    fn a_kept_smart_reading_is_known_by_its_finding_not_its_words() {
+        let key = "id-1|/dev/sdzz";
+        let kept = |reading: Value| {
+            let mut cache = json!({ key: reading });
+            smart("/dev/sdzz", "id-1", &mut cache, 1000.0, 3600.0)
+        };
+        let reworded = kept(json!({"status": "warning", "checked_at": 900.0,
+            "reason_code": "spare_sectors", "reason": "Reworded"}));
+        assert_eq!(
+            (&reworded["reason"], &reworded["reason_code"]),
+            (&json!(SPARE_SECTORS), &json!("spare_sectors"))
+        );
+        let old = kept(json!({"status": "fail", "checked_at": 900.0, "reason": BAD_SECTORS}));
+        assert_eq!(old["reason_code"], "bad_sectors");
+        let advice = health_advice("media_hdd", smart_code(&reworded), false);
+        assert!(advice.starts_with(SPARE_SECTORS), "{advice}");
+        assert!(health_advice("os", None, true)
+            .starts_with("Its own health check (SMART) reports errors"));
     }
     /// The upgrade runs as nekoserver-upgrade@<release>; asking the plain unit
     /// "nekoserver-upgrade", which does not exist, would read a run at work as cut off.

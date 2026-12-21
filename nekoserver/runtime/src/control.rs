@@ -214,12 +214,20 @@ fn wait_words(wait: Duration) -> String {
         m => format!("about {} hours", m.div_ceil(60)),
     }
 }
-/// A refusal that asks the device to wait, with how long (also as wait_seconds).
-fn refuse_waiting(code: &str, message: &str, wait: Duration) -> Value {
+/// A refusal that asks the device to wait, with how long (also as wait_seconds) and whose
+/// wrong PINs it waits for ("lockout": LOCKOUT_DEVICE, LOCKOUT_SHARED or LOCKOUT_SERVER),
+/// so the page can say the time where it belongs, whatever the words.
+fn refuse_waiting(code: &str, message: &str, wait: Duration, lockout: &str) -> Value {
     let mut answer = refuse(code, message);
     answer["wait_seconds"] = json!(wait.as_secs().max(1));
+    answer["lockout"] = json!(lockout);
     answer
 }
+/// Whose wrong PINs a refusal waits for: this device's own, the devices' together, or the
+/// server's own. A format the page reads, never reworded.
+const LOCKOUT_DEVICE: &str = "device";
+const LOCKOUT_SHARED: &str = "shared";
+const LOCKOUT_SERVER: &str = "server";
 /// This device is locked out: for how long.
 fn locked_out(wait: Duration) -> Value {
     refuse_waiting(
@@ -229,6 +237,7 @@ fn locked_out(wait: Duration) -> Value {
             wait_words(wait)
         ),
         wait,
+        LOCKOUT_DEVICE,
     )
 }
 /// A wrong PIN: the tries still left, or (the last one) the lockout it starts.
@@ -241,6 +250,7 @@ fn wrong_pin(left: usize, wait: Option<Duration>) -> Value {
                 wait_words(wait)
             ),
             wait,
+            LOCKOUT_DEVICE,
         ),
         None => {
             let mut answer = refuse(
@@ -326,6 +336,8 @@ const PROGRAM: &str = "remote:program:";
 const SHARED_USED_UP: &str = "Other devices together typed too many wrong PINs. Phones and tablets now get one more try every 2 hours. You can still unlock on the server itself.";
 /// The same for the server itself: phones and tablets can still unlock.
 const SERVER_USED_UP: &str = "Too many wrong PINs were typed on the server itself. It now gets one more try every 2 hours. Phones and tablets can still unlock. To start over, choose a new PIN in setup.";
+/// What is said when wrong PINs shared with others ran out, and whose they are.
+type UsedUp = (&'static str, &'static str);
 impl Gate {
     pub fn new(pin: Option<Value>) -> Self {
         Gate {
@@ -442,11 +454,11 @@ impl Gate {
         self.strikes.entry(key.to_string()).or_default()
     }
     /// The wrong PINs this source shares with others, and what is said when they run out.
-    fn allowance(&mut self, source: &str) -> (&mut Allowance, &'static str) {
+    fn allowance(&mut self, source: &str) -> (&mut Allowance, UsedUp) {
         if is_local(source) || source.starts_with(PROGRAM) {
-            (&mut self.on_server, SERVER_USED_UP)
+            (&mut self.on_server, (SERVER_USED_UP, LOCKOUT_SERVER))
         } else {
-            (&mut self.shared, SHARED_USED_UP)
+            (&mut self.shared, (SHARED_USED_UP, LOCKOUT_SHARED))
         }
     }
     pub fn unlock(&mut self, pin: &str, request: &Value) -> Value {
@@ -469,9 +481,9 @@ impl Gate {
         if let Some(wait) = self.strikes_for(&source).wait() {
             return Some(locked_out(wait));
         }
-        let (shared, used_up) = self.allowance(&source);
+        let (shared, (used_up, lockout)) = self.allowance(&source);
         if shared.used_up() {
-            return Some(refuse_waiting("E45", used_up, shared.wait()));
+            return Some(refuse_waiting("E45", used_up, shared.wait(), lockout));
         }
         let Some(record) = &self.pin else {
             return Some(refuse(
@@ -485,13 +497,14 @@ impl Gate {
             self.keep();
             let strikes = self.strikes_for(&source);
             let (left, wait) = (strikes.left(), strikes.wait());
-            let (shared, used_up) = self.allowance(&source);
+            let (shared, (used_up, lockout)) = self.allowance(&source);
             // The tries shared with others can run out first.
             if wait.is_none() && shared.left < 1.0 {
                 return Some(refuse_waiting(
                     "E44",
                     &format!("Wrong PIN. {used_up}"),
                     shared.wait(),
+                    lockout,
                 ));
             }
             return Some(wrong_pin(left.min(shared.left as usize), wait));
@@ -4624,6 +4637,8 @@ mod tests {
             (refused["error"].as_str(), refused["message"].as_str()),
             (Some("E45"), Some(SERVER_USED_UP))
         );
+        // Whose wrong PINs it waits for, for the page, whatever the words.
+        assert_eq!(refused["lockout"], "server");
         assert_eq!(gate.shared.left, SHARED_TRIES);
         assert_eq!(
             gate.unlock("4321", &json!({"source": "ip:100.64.0.7"}))["ok"],
@@ -4641,6 +4656,7 @@ mod tests {
             refused["message"],
             "Too many wrong PINs. You can try again on this device in 5 minutes"
         );
+        assert_eq!(refused["lockout"], "device");
         // The devices' allowance used up: the message names that cause.
         gate.shared.left = 0.0;
         let refused = gate.unlock("4321", &json!({"source": "ip:100.64.0.9"}));
@@ -4694,6 +4710,7 @@ mod tests {
         let refused = gate.unlock("0000", &phone);
         assert_eq!(refused["message"], format!("Wrong PIN. {SHARED_USED_UP}"));
         assert!(refused["wait_seconds"].as_u64().is_some_and(|w| w > 3600));
+        assert_eq!(refused["lockout"], "shared");
     }
     fn text_of(answer: &Value) -> String {
         answer["message"].as_str().unwrap_or("").to_string()

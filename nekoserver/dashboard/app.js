@@ -317,8 +317,8 @@ const ERRORS = {
     'Hardware readings come back by themselves. If they don’t, restart the dashboard.'
   ],
   E21: [
-    'The control service is not running',
-    'It handles the PIN, fans and lights, every app change and Ask Neko. Help shows how to check it.'
+    'Server controls are unavailable',
+    'Can’t reach the control service, which handles the PIN, fans, lights, app changes and Ask Neko. See Help.'
   ],
   E40: ['Page not found', 'Use the menu to go back.'],
   E41: [

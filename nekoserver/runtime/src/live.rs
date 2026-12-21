@@ -695,6 +695,14 @@ impl Live {
         // processor, then memory). Cutting the list off by process number instead would
         // leave out the newest processes, a runaway program among them, and miscount.
         let count = rows.len();
+        // How many are in each state (the kernel's letter: R running, S sleeping, ...),
+        // counted before the list is cut, so the page can say how many really run.
+        let mut by_state = serde_json::Map::new();
+        for row in &rows {
+            let state = row["state"].as_str().unwrap_or("").to_string();
+            let seen = by_state.get(&state).and_then(Value::as_u64).unwrap_or(0);
+            by_state.insert(state, json!(seen + 1));
+        }
         if count > MAX_PROCESSES {
             let load = |r: &Value| {
                 (
@@ -711,7 +719,8 @@ impl Live {
         }
         self.processes_before = Some((now, boot, ticks));
         json!({"format": "neko-processes-v1", "generated_at": crate::common::now(),
-            "rows": rows, "count": count, "skipped": skipped, "truncated": truncated})
+            "rows": rows, "count": count, "by_state": by_state, "skipped": skipped,
+            "truncated": truncated, "limit": MAX_PROCESSES})
     }
 }
 
@@ -1378,6 +1387,9 @@ mod tests {
         t.put(&format!("proc/{busy}/stat"), &stat(busy, 500));
         let v = live.scan(&apps);
         assert_eq!(v["count"], busy, "every process is counted");
+        // ... and by its state, also past the ones listed.
+        assert_eq!(v["by_state"], json!({"S": busy}));
+        assert_eq!(v["limit"], MAX_PROCESSES, "the most it lists, for the page");
         assert_eq!(v["truncated"], true);
         let rows = v["rows"].as_array().unwrap();
         assert_eq!(rows.len(), MAX_PROCESSES);

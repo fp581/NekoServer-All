@@ -154,10 +154,20 @@ pub(crate) fn app_name(app: &str) -> &'static str {
 /// A backup, snapshot or update at work, or cut off and still to be finished: until it is
 /// over, it may start or stop these same apps. Each job writes its journal as it runs, so
 /// the words never call it interrupted; they say what finishes it.
+/// An app update, as `unfinished_job` names it: its name, then when it runs.
+macro_rules! app_update {
+    (name) => {
+        "An app update"
+    };
+    (when) => {
+        " (the update night, Update now or the monthly check)"
+    };
+}
 pub fn unfinished_job(journals: &[&Path]) -> Option<String> {
+    const APP_UPDATE: &str = concat!(app_update!(name), app_update!(when));
     const ON_ITS_OWN: &str = "NekoServer finishes it on its own";
     const WHAT: [(&str, &str); 7] = [
-        ("An app update (the update night, Update now or the monthly check)", "NekoServer finishes it, or undoes it if it failed, on its own and tries again every hour until that is done. The Updates page shows how it went"),
+        (APP_UPDATE, "NekoServer finishes it, or undoes it if it failed, on its own and tries again every hour until that is done. The Updates page shows how it went"),
         ("An app backup", ON_ITS_OWN),
         ("A host backup", ON_ITS_OWN),
         ("An Immich snapshot", ON_ITS_OWN),
@@ -166,24 +176,32 @@ pub fn unfinished_job(journals: &[&Path]) -> Option<String> {
         ("A change on the Drives page", "The Drives page shows how far it is. If it stopped half way, press Try again there. For a drive that is lost for good, press Finish without that drive"),
     ];
     // A shorter list holds the last of these journals, so each keeps its own words.
-    let (path, (job, how)) = journals
+    let first = WHAT.len() - journals.len();
+    let (at, (path, (job, how))) = journals
         .iter()
-        .zip(&WHAT[WHAT.len() - journals.len()..])
-        .find(|(p, _)| p.exists())?;
-    // An app update names the apps it stopped and snapshotted ("models"); the monthly
-    // check (its journal's kind "audit") changes no version, so it is said as itself.
+        .zip(&WHAT[first..])
+        .enumerate()
+        .find(|(_, (p, _))| p.exists())?;
     let (mut job, mut how) = (job.to_string(), *how);
-    if job == WHAT[0].0 {
+    // An app update (the first journal) names the apps it stopped and snapshotted
+    // ("models"); the monthly check (its journal's kind "audit") changes no version, so it
+    // is said as itself.
+    if first + at == 0 {
         let journal = common::json(path, 2_000_000);
-        let mut named = "An app update";
+        let (mut named, mut when) = (app_update!(name), app_update!(when));
         if journal["kind"] == "audit" {
-            named = "The monthly check";
-            (job, how) = (named.to_string(), ON_ITS_OWN);
+            (named, when, how) = ("The monthly check", "", ON_ITS_OWN);
         }
-        if let Some(apps) = journal["models"].as_object().filter(|m| !m.is_empty()) {
-            let apps: Vec<&str> = apps.keys().map(|app| app_name(app)).collect();
-            job = job.replacen(named, &format!("{named} of {}", apps.join(", ")), 1);
-        }
+        let apps: Vec<&str> = journal["models"]
+            .as_object()
+            .into_iter()
+            .flat_map(|m| m.keys())
+            .map(|app| app_name(app))
+            .collect();
+        job = match apps.is_empty() {
+            true => format!("{named}{when}"),
+            false => format!("{named} of {}{when}", apps.join(", ")),
+        };
     }
     Some(format!(
         "{job} is still running, or stopped half way. {how}"
