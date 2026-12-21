@@ -340,6 +340,16 @@ class SnapshotTests(unittest.TestCase):
         # The caution says how the drive stands already: the window does not say it twice.
         self.assertEqual([card['state_in_caution'] for card in cards], [True, False])
         self.assertEqual(usb[0]['state_in_caution'], False)
+        # Known by how the drive stands, not by the words that say it.
+        with (
+            mock.patch.object(storage, 'system_filesystem', return_value=('root-0001', 'btrfs')),
+            mock.patch.object(storage, 'system_free_gb', return_value=300),
+            mock.patch.object(storage, 'system_snapshots', return_value=['snapper']),
+            mock.patch.object(drive_table, 'verdict', side_effect=lambda row, key, config: ''),
+            mock.patch.object(drive_table, 'state', return_value=drive_table.Standing('Systemlaufwerk', 'system')),
+        ):
+            reworded = drive_table.for_window([system], 'data_ssd', dict(MOUNTS))
+        self.assertEqual((reworded[0]['state'], reworded[0]['state_in_caution']), ('Systemlaufwerk', True))
         # Its details without their heading, the terminal's line with it.
         self.assertEqual(cards[1]['details'], 'Details: ' + cards[1]['about'])
         self.assertTrue(cards[1]['about'].startswith('sdb1 on sdb; ext4'))

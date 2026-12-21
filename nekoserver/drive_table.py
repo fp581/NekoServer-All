@@ -455,18 +455,30 @@ def linux_words(row):
     return '; '.join(part for part in (name, inside(row)) if part)
 
 
+class Standing(str):
+    """How a drive stands, in words, and which way (`kind`: one of STANDINGS)."""
+
+    def __new__(cls, words, kind):
+        stands = super().__new__(cls, words)
+        stands.kind = kind
+        return stands
+
+
+STANDINGS = ('chosen', 'unusable', 'system', 'files', 'ready')
+
+
 def state(row, config):
-    """How the drive stands, after its name: chosen already, ready to use, holding files
-    that are kept, or why it cannot be used (the first sentence of it: the way to make it
-    usable is said under it, and when it is chosen all the same)."""
+    """How the drive stands, after its name (a Standing): chosen already, ready to use,
+    holding files that are kept, or why it cannot be used (the first sentence of it: the way
+    to make it usable is said under it, and when it is chosen all the same)."""
     has = role_of(row, config)
     if has:
-        return f'chosen as {role(has)}'
+        return Standing(f'chosen as {role(has)}', 'chosen')
     if not any(not verdict(row, key, config) for key in ROLES):
-        return "can't be used: " + first_sentence(verdict(row, 'media_hdd', config))
+        return Standing("can't be used: " + first_sentence(verdict(row, 'media_hdd', config)), 'unusable')
     if row['system']:
-        return SYSTEM_STATE
-    return 'has files: kept as they are' if row['files'] else 'ready to use'
+        return Standing(SYSTEM_STATE, 'system')
+    return Standing('has files: kept as they are', 'files') if row['files'] else Standing('ready to use', 'ready')
 
 
 def first_sentence(text):
@@ -840,7 +852,7 @@ def window_card(row, key, config):
         'why': why,
         'why_short': Verdict.parts(why)[0],
         'caution': caution,
-        'state_in_caution': bool(caution) and stands == SYSTEM_STATE,  # SYSTEM_DISK names it
+        'state_in_caution': bool(caution) and stands.kind == 'system',  # SYSTEM_DISK names it
     }
 
 
