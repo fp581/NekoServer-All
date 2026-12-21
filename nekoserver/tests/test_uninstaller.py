@@ -1533,6 +1533,20 @@ class FollowUpTests(unittest.TestCase):
             self.assertIn('the template', source)
             self.assertIn('nothing on the drives is removed', source)
 
+    def test_settings_from_the_template_are_known_by_their_kind_not_their_words(self):
+        """Only the template found: nothing on the drives is removed, whatever words say where the
+        settings came from (the places the Drives page wrote are not taken on top of them)."""
+        said = uninstaller.FromTemplate('die Vorlage config.json')
+        with (
+            mock.patch.object(uninstaller, '_found_settings', return_value=({'data_mount': '/x'}, said)),
+            mock.patch('neko_common.current_places', side_effect=AssertionError('places taken')),
+        ):
+            self.assertEqual(uninstaller.find_settings('/nowhere', self.system.root), ({'data_mount': '/x'}, said))
+
+    def test_no_drive_at_a_folder_is_known_by_its_kind_not_its_words(self):
+        self.assertEqual(uninstaller._now_there(uninstaller.NotMounted('nicht da')), 'no drive is open there now')
+        self.assertEqual(uninstaller._now_there('UUID b, not a'), 'the drive there now is UUID b, not a')
+
     def test_main_says_which_settings_it_used(self):
         shown = []
         with (

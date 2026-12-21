@@ -468,12 +468,16 @@ def find_settings(root=ROOT, system='/'):
     Drives page last wrote (neko_common.current_places, read before anything is removed): a
     my-config.json from before a move never wins silently."""
     settings, source = _found_settings(root, system)
-    if not settings or source.startswith('the template'):
+    if not settings or isinstance(source, FromTemplate):
         return settings, source  # nothing on the drives is removed: no places to take
     from neko_common import current_places
 
     settings, line = current_places(settings, Path(system) / PLACES)
     return settings, source + ('. ' + line if line else '')
+
+
+class FromTemplate(str):
+    """Where _found_settings took the settings from when only the template was there (in words)."""
 
 
 def _found_settings(root, system):
@@ -490,7 +494,7 @@ def _found_settings(root, system):
             + "; the USB backup drive is not in that record)"
         )
     if template:
-        return template, (
+        return template, FromTemplate(
             'the template '
             + str(Path(root) / TEMPLATE)
             + ' (no '
@@ -564,11 +568,15 @@ def unchanged_routes(owned, current):
 NOT_MOUNTED = 'not mounted'
 
 
+class NotMounted(str):
+    """mismatch's answer when no drive is mounted at the folder (said in NOT_MOUNTED's words)."""
+
+
 def mismatch(found, record):
     """How the drive mounted at a folder (neko_common.mounted_identity) differs from the
     one its settings record names, in words."""
     if found is None:
-        return NOT_MOUNTED
+        return NotMounted(NOT_MOUNTED)
     uuid, fstype, tree = found
     if uuid != record.get('uuid'):
         return other_drive('UUID', uuid, record.get('uuid'))
@@ -1012,7 +1020,7 @@ class Plan:
         found = lines[-1] if lines else ''  # stacked mounts: the last is the one in use
         if found.lower() == uuid.lower():
             return None
-        return NOT_MOUNTED if not found else other_drive('UUID', found, uuid)
+        return NotMounted(NOT_MOUNTED) if not found else other_drive('UUID', found, uuid)
 
     def owned(self, drive, names):
         """These top-level entries of a drive, when they exist and the drive is identified."""
@@ -2335,8 +2343,8 @@ def open_drive(plan, drive):
 
 
 def _now_there(problem):
-    """What is at a drive's folder now, from identity_problem's words."""
-    return 'no drive is open there now' if problem == NOT_MOUNTED else 'the drive there now is ' + problem
+    """What is at a drive's folder now, from identity_problem's answer."""
+    return 'no drive is open there now' if isinstance(problem, NotMounted) else 'the drive there now is ' + problem
 
 
 def open_drives(plan, out):
