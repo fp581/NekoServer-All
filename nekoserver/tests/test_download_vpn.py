@@ -553,7 +553,9 @@ class SetupSaysTests(unittest.TestCase):
             stack.enter_context(mock.patch.object(media, 'prepared_manifests', return_value=({}, {})))
             stack.enter_context(mock.patch.object(media, 'checked_ids', return_value=(1000, 1000, 'UTC', '')))
             stack.enter_context(mock.patch.object(media, 'chosen_services', return_value=['prowlarr', 'qbittorrent']))
-            stack.enter_context(mock.patch.object(media, 'deploy_manifests', return_value=['sonarr: port in use']))
+            stack.enter_context(
+                mock.patch.object(media, 'deploy_manifests', return_value={'sonarr': 'sonarr: port in use'})
+            )
             stack.enter_context(mock.patch.object(media.custom_indexers, 'install', return_value=[]))
             stack.enter_context(mock.patch.object(media.os, 'geteuid', return_value=0))
             stack.enter_context(mock.patch.object(download_vpn, 'for_setup', return_value=None))
@@ -566,7 +568,7 @@ class SetupSaysTests(unittest.TestCase):
             report.assert_called_once_with(config, False, 'said', unchanged=False)
             # qBittorrent not set up again with the VPN as it was: it still runs behind it.
             stack.enter_context(
-                mock.patch.object(media, 'deploy_manifests', return_value=['qbittorrent: pull refused'])
+                mock.patch.object(media, 'deploy_manifests', return_value={'qbittorrent': 'qbittorrent: pull refused'})
             )
             stack.enter_context(mock.patch.object(download_vpn, 'for_setup', return_value='wireguard'))
             stack.enter_context(mock.patch.object(download_vpn, 'deployed', return_value=True))
@@ -607,7 +609,7 @@ class SetupSaysTests(unittest.TestCase):
             )
             stack.enter_context(mock.patch.object(media, 'checked_ids', return_value=(1000, 1000, 'UTC', '')))
             stack.enter_context(mock.patch.object(media, 'chosen_services', return_value=['qbittorrent']))
-            stack.enter_context(mock.patch.object(media, 'deploy_manifests', return_value=[]))
+            stack.enter_context(mock.patch.object(media, 'deploy_manifests', return_value={}))
             stack.enter_context(mock.patch.object(media.os, 'geteuid', return_value=0))
             stack.enter_context(mock.patch('sys.stdin.isatty', return_value=False))
             stack.enter_context(mock.patch.object(download_vpn, 'for_setup', return_value='wireguard'))
@@ -619,7 +621,10 @@ class SetupSaysTests(unittest.TestCase):
             media._run(ctx)
             self.assertEqual(run.call_args.args[0][-1], 'restart')
             # Another app that did not start does not hold the restart up; qBittorrent's own does.
-            for failed, restarts in ((['seerr: slow to start'], True), (['qbittorrent: no VPN'], False)):
+            for failed, restarts in (
+                ({'seerr': 'seerr: slow to start'}, True),
+                ({'qbittorrent': 'qbittorrent: no VPN'}, False),
+            ):
                 run.reset_mock()
                 media.deploy_manifests.return_value = failed
                 with self.assertRaises(RuntimeError):
@@ -632,12 +637,12 @@ class SetupSaysTests(unittest.TestCase):
             # A restart that fails is said with the app that did not start, and the report is still written.
             run.side_effect = RuntimeError('docker compose restart failed')
             report.reset_mock()
-            media.deploy_manifests.return_value = ['jellyfin: slow to start']
+            media.deploy_manifests.return_value = {'jellyfin': 'jellyfin: slow to start'}
             with self.assertRaisesRegex(RuntimeError, 'jellyfin: slow to start.*qbittorrent: not restarted'):
                 media._run(ctx)
             self.assertIs(report.call_args.kwargs['unchanged'], True)
             run.side_effect = None
-            media.deploy_manifests.return_value = []
+            media.deploy_manifests.return_value = {}
             # Set up as the dashboard asked: the VPN that runs reads the file kept, no restart.
             waits.return_value = False
             run.reset_mock()

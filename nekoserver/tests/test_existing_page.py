@@ -602,7 +602,7 @@ class SetupTests(unittest.TestCase):
         restarted = []
         with mock.patch.object(media, 'compose_image_override', return_value=[]):
             done = media.restart_for_own_folders(
-                manifests, ['sonarr: did not start'], ctx.log, lambda argv, timeout: restarted.append(argv)
+                manifests, {'sonarr': 'sonarr: did not start'}, ctx.log, lambda argv, timeout: restarted.append(argv)
             )
         # The apps that see /data/existing; not the ones that don't, nor one that failed to start.
         self.assertEqual(done, ['jellyfin', 'radarr'])
@@ -617,6 +617,27 @@ class SetupTests(unittest.TestCase):
         self.assertFalse(ctx.existing_mounts_changed)
         source = (ROOT / 'modules/media.py').read_text()
         self.assertLess(source.index('restart_for_own_folders(manifests'), source.index('stop_unselected(compose_dir'))
+
+    def test_an_app_that_did_not_start_is_known_by_its_name_not_its_reason(self):
+        """Which app failed is the key of its reason: a reason worded without the app's name
+        first still keeps that app from being restarted."""
+        from modules import media
+
+        manifests = {
+            name: (Path(f'/srv/neko/compose/{name}/compose.yaml'), (ROOT / f'compose/{name}.yaml').read_text())
+            for name in ('jellyfin', 'radarr')
+        }
+        context = SimpleNamespace(existing_mounts_changed=True, log=lambda line: None)
+        reasons = {'jellyfin': None, 'radarr': 'Radarr did not start: port in use'}
+        restarted = []
+        with (
+            mock.patch.object(media, 'deployed', side_effect=lambda ctx, name, *_: reasons[name]),
+            mock.patch.object(media, 'compose_image_override', return_value=[]),
+            mock.patch.object(media, 'run_cmd', side_effect=lambda argv, timeout: restarted.append(argv)),
+        ):
+            failed = media.deploy_manifests(context, manifests, {}, [])
+        self.assertEqual([argv[-2] for argv in restarted], ['neko-jellyfin'])
+        self.assertIn('Radarr did not start: port in use', media.not_started(failed))
 
     def test_setup_run_again_restarts_no_app_for_a_folder_as_it_was(self):
         """A folder that is connected already is remounted at every setup run, with the

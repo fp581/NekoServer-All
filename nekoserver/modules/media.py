@@ -431,12 +431,13 @@ def media_network():
 
 
 def deploy_manifests(context, manifests, migrations, new_definitions):
-    """Starts every app's Compose project, and returns why each one that did not start failed."""
-    failed = []
+    """Starts every app's Compose project, and returns why each one that did not start
+    failed ({app: reason})."""
+    failed = {}
     for name, (dest, content) in manifests.items():
         problem = deployed(context, name, (dest, content), migrations.get(name), new_definitions)
         if problem is not None:
-            failed.append(problem)
+            failed[name] = problem
     if getattr(context, 'existing_mounts_changed', False):
         restart_for_own_folders(manifests, failed, context.log)
     return failed
@@ -445,14 +446,14 @@ def deploy_manifests(context, manifests, migrations, new_definitions):
 def download_vpn_settled(context, data, manifests, failed):
     """After the apps start: qBittorrent restarted when a new VPN file is still waiting,
     Prowlarr's proxy set when an app failed, and the download VPN's state reported. A
-    restart that fails is added to failed."""
+    restart that fails is added to failed ({app: reason})."""
     import download_vpn
 
     # As its Compose file now stands: not set up again, it runs as before; stopped and
     # then not started again, it runs as the new file says once it starts.
     on = download_vpn.deployed(data)
     waits = on and download_vpn.change_waits(data)
-    if waits and not any(str(reason).startswith('qbittorrent') for reason in failed):
+    if waits and 'qbittorrent' not in failed:
         # The dashboard's new VPN file (or login) waited too long for the lock, and the
         # running VPN still reads the one before. Another app that did not start does
         # not hold it up, and a restart that fails is said with it.
@@ -460,7 +461,7 @@ def download_vpn_settled(context, data, manifests, failed):
             restarted(context, 'qbittorrent', manifests['qbittorrent'][0])
             waits = False
         except (RuntimeError, subprocess.SubprocessError) as exc:
-            failed.append(f'qbittorrent: not restarted with the new VPN file: {exc}')
+            failed['qbittorrent'] = f'qbittorrent: not restarted with the new VPN file: {exc}'
     # Failed, the connecting step that sets Prowlarr's proxy does not run: it is set here.
     said = download_vpn.prowlarr_proxy(context.config, on, context.log) if failed else ''
     if waits:
@@ -649,8 +650,9 @@ def deployed(context, name, manifest, migration, new_definitions):
 
 
 def not_started(failed):
-    """Why some apps did not start, for the finishing screen too, not only the log."""
-    reasons = ' | '.join(failed)
+    """Why some apps did not start ({app: reason}), for the finishing screen too, not only
+    the log."""
+    reasons = ' | '.join(failed.values())
     if 'run setup again' not in reasons:
         reasons += '. Fix that, then run setup again'
     return f'Some apps did not start. {reasons} (the apps that started keep running)'
@@ -667,12 +669,12 @@ def restart_for_own_folders(manifests, failed, log, run=None):
     as Linux copies it: read-write, whatever the PC's own mount says (a folder connected
     read-only, or switched back to read-only, stays writable for Sonarr, Radarr, Lidarr
     and qBittorrent). An app started anew takes the
-    folders as the PC has them, so each app that sees them is restarted. Returns the
-    apps restarted."""
+    folders as the PC has them, so each app that sees them is restarted, but not one in
+    `failed` (the apps that did not start). Returns the apps restarted."""
     run = run or run_cmd
     restarted = []
     for name, (dest, content) in manifests.items():
-        if OWN_FOLDERS not in content or any(str(reason).startswith(name) for reason in failed):
+        if OWN_FOLDERS not in content or name in failed:
             continue
         base = ['docker', 'compose', '-f', str(dest), '-p', f'neko-{name}', *compose_image_override(dest)]
         try:

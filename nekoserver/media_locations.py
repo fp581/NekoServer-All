@@ -1165,7 +1165,7 @@ def restart_apps(ctx, steps, out):
     """The media apps restarted, as a folder they see changed; one not restarted is said."""
     logged = len(out['log'])
     try:
-        out['restarted'] = steps['restart'](manifests(ctx.config), [], ctx.log)
+        out['restarted'] = steps['restart'](manifests(ctx.config), {}, ctx.log)
     except Exception as exc:
         failed(out, 'restart', exc)
     # An app not restarted still sees the folders as before (one switched to
