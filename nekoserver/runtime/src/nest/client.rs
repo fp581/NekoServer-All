@@ -2240,7 +2240,7 @@ mod tests {
     /// forked while this test's last job held the lock keeps its descriptor (and the lock)
     /// until the child runs its program, and a job that finds the lock held does nothing.
     fn when_free(place: &Place, name: &str) {
-        drop(common::lock_wait(&place.client_file(name), Duration::from_secs(10)).unwrap());
+        drop(crate::testkit::lock_now(&place.client_file(name)));
     }
 
     /// `tick`, once backup.lock is free (when_free).
@@ -3008,7 +3008,7 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let lock = common::lock(&place.client_file("backup.lock")).unwrap();
+        let lock = crate::testkit::lock_now(&place.client_file("backup.lock"));
         let settings = json!({"folders": [root.display().to_string()]});
         Backup::new(&place, invite, settings, json!({}), lock)
             .run(Why::Asked)
@@ -3023,7 +3023,7 @@ mod tests {
     #[test]
     fn a_backup_with_files_skipped_still_counts_as_a_backup() {
         let (root, place, invite) = paired_place("skipped");
-        let lock = common::lock(&place.client_file("backup.lock")).unwrap();
+        let lock = crate::testkit::lock_now(&place.client_file("backup.lock"));
         let ended = Ended {
             kind: Kind::DoneWithUnreadable,
             snapshot: "abc123".into(),
@@ -3059,7 +3059,7 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let lock = common::lock(&place.client_file("backup.lock")).unwrap();
+        let lock = crate::testkit::lock_now(&place.client_file("backup.lock"));
         let before = json!({"usage": usage_value(100_000_000_000, 500)});
         let full = Ended::stopped(Kind::StorageFull, "507 Insufficient Storage".into());
         Backup::new(&place, invite, json!({}), before, lock)
@@ -3080,7 +3080,7 @@ mod tests {
     #[test]
     fn a_backup_that_could_not_read_most_files_is_not_a_success() {
         let (root, place, invite) = paired_place("mostly-unreadable");
-        let lock = common::lock(&place.client_file("backup.lock")).unwrap();
+        let lock = crate::testkit::lock_now(&place.client_file("backup.lock"));
         let ended = Ended {
             kind: Kind::DoneWithUnreadable,
             snapshot: "abc123".into(),
@@ -3228,7 +3228,7 @@ mod tests {
         write(&place.client_file("restore.json"), &mark).unwrap();
         tick_when_free(&place.for_nest(""));
         std::fs::remove_file(place.client_file("restore.json")).unwrap();
-        let lock = common::lock(&place.client_file("backup.lock")).unwrap();
+        let lock = crate::testkit::lock_now(&place.client_file("backup.lock"));
         let status = read(&place.client_file("status.json"));
         let mut backup = Backup::new(&place, invite, json!({}), status, lock);
         backup.say("failed", "The nest is full.").unwrap();
@@ -3244,7 +3244,7 @@ mod tests {
     #[test]
     fn a_restore_started_during_the_wait_holds_the_next_try() {
         let (root, place, invite) = paired_place("held-retry");
-        let lock = common::lock(&place.client_file("backup.lock")).unwrap();
+        let lock = crate::testkit::lock_now(&place.client_file("backup.lock"));
         let ended = Ended {
             kind: Kind::Network,
             snapshot: String::new(),
@@ -3369,7 +3369,7 @@ mod tests {
             .ends_with(FINISH_IN_SETUP));
         // Its job holds the lock: at work, however long it has run.
         write(&mark, &json!({"state": "running", "started_at": old})).unwrap();
-        let held = common::lock(&place.client_file("restore.lock")).unwrap();
+        let held = crate::testkit::lock_now(&place.client_file("restore.lock"));
         assert!(restore_at_work(&place));
         drop(held);
         // Just written by the page: its job may be starting.
@@ -3381,7 +3381,7 @@ mod tests {
         assert!(restore_at_work(&place));
         // A backup is at work only while its job holds the backup's lock.
         assert!(!backup_at_work(&place));
-        let held = common::lock(&place.client_file("backup.lock")).unwrap();
+        let held = crate::testkit::lock_now(&place.client_file("backup.lock"));
         assert!(backup_at_work(&place));
         // Only waiting to try again: a restart may cut that wait off.
         write(
@@ -3440,7 +3440,7 @@ mod tests {
     #[test]
     fn a_backup_waiting_to_try_again_takes_a_new_invite() {
         let (root, place, invite) = paired_place("new-invite");
-        let lock = common::lock(&place.client_file("backup.lock")).unwrap();
+        let lock = crate::testkit::lock_now(&place.client_file("backup.lock"));
         let mut backup = Backup::new(
             &place,
             invite.clone(),
@@ -3473,7 +3473,7 @@ mod tests {
         assert!(backup.status["last_success"].is_null());
         // "Stop backing up" during the wait, and another nest paired in the same place.
         std::fs::remove_dir_all(place.client()).unwrap();
-        let _other = common::lock(&place.client_file("backup.lock")).unwrap();
+        let _other = crate::testkit::lock_now(&place.client_file("backup.lock"));
         write(&place.client_file("run-now"), &json!({})).unwrap();
         assert!(!backup.try_again(&lost).unwrap());
         let _ = std::fs::remove_dir_all(&root);
@@ -3482,7 +3482,7 @@ mod tests {
     #[test]
     fn a_backup_waiting_to_try_again_keeps_its_history_when_the_nest_moves() {
         let (root, place, invite) = paired_place("nest-moved");
-        let lock = common::lock(&place.client_file("backup.lock")).unwrap();
+        let lock = crate::testkit::lock_now(&place.client_file("backup.lock"));
         let history = json!({"attempt": 3, "last_success": {"at": 5}, "last_scheduled_day": 9});
         let mut backup = Backup::new(&place, invite.clone(), json!({}), history, lock);
         let moved = Invite {
@@ -3515,7 +3515,7 @@ mod tests {
         // to them.
         let second = place.for_nest("n2");
         std::fs::create_dir_all(second.client()).unwrap();
-        let lock = common::lock(&second.client_file("backup.lock")).unwrap();
+        let lock = crate::testkit::lock_now(&second.client_file("backup.lock"));
         let other = Invite {
             user: "nest-other1".into(),
             ..invite.clone()

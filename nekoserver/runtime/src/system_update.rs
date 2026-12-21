@@ -2108,7 +2108,7 @@ mod tests {
         assert_eq!(backup_elsewhere(&settings), usb);
         let mark = json!({"state": "running", "started_at": 1});
         std::fs::write(place.client_file("restore.json"), mark.to_string()).unwrap();
-        let held = common::lock(&place.client_file("restore.lock")).unwrap();
+        let held = crate::testkit::lock_now(&place.client_file("restore.lock"));
         assert!(backup_elsewhere(&settings));
         drop(held);
         std::fs::remove_file(place.client_file("restore.json")).unwrap();
@@ -2118,7 +2118,7 @@ mod tests {
         std::fs::write(second.pairing_file(), "{}").unwrap();
         std::fs::create_dir_all(second.client()).unwrap();
         std::fs::write(second.client_file("restore.json"), mark.to_string()).unwrap();
-        let held = common::lock(&second.client_file("restore.lock")).unwrap();
+        let held = crate::testkit::lock_now(&second.client_file("restore.lock"));
         assert!(backup_elsewhere(&settings));
         drop(held);
         std::fs::remove_dir_all(&root).unwrap();
