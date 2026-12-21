@@ -2323,7 +2323,7 @@ def place_checked(target, uuid, fstype, a_folder):
     if current is not None:
         mounted = current.split('[')[0]
         if mounted_filesystem(target) != (uuid, fstype):
-            raise RuntimeError(f'Wrong filesystem already mounted at {target}: {mounted}')
+            raise RuntimeError(f'Another drive ({mounted}) is already open at {target}, not the one your settings name')
         if not a_folder:
             only_a_folder(target, fstype, mounted_subvolume(target))
     elif Path(target).exists() and not clear_leftovers(Path(target)):
@@ -2695,7 +2695,7 @@ def mount_and_check(uuid, target, subvolume, fstype='btrfs', log=None, folder=No
     elif waits_for_first_use(target):
         open_shared_folder(target)
     if mounted_filesystem(target) != (uuid, fstype):
-        raise RuntimeError(f'Post-mount validation failed for {target}')
+        raise RuntimeError(f'The drive opened at {target} is not the one your settings name')
     found = mounted_subvolume(target)
     if folder:
         the_folder_mounted(target, folder, found)

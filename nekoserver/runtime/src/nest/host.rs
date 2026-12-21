@@ -337,7 +337,7 @@ pub fn grow(place: &Place, id: &str, quota_gb: u64) -> Result<String> {
             super::size_words(extra)
         )));
     }
-    common::stage("setting the slot's new room aside");
+    common::stage("setting the new room aside for the space");
     let file = OpenOptions::new()
         .write(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
@@ -351,7 +351,7 @@ pub fn grow(place: &Place, id: &str, quota_gb: u64) -> Result<String> {
         code => return Err(std::io::Error::from_raw_os_error(code).into()),
     }
     drop(file);
-    common::stage("growing the slot's filesystem");
+    common::stage("making the space bigger");
     let (code, said) = common::probe(
         &[
             "losetup",
@@ -554,7 +554,7 @@ fn make(
     machine: &Value,
 ) -> Result<()> {
     let image = image_of(place, slot);
-    common::stage("setting the slot's room aside");
+    common::stage("setting room aside for the space");
     reserve(&image, bytes)?;
     tool(
         &restic::args(&[
@@ -576,7 +576,7 @@ fn make(
         3600,
     )?;
     mount_one(place, slot)?;
-    common::stage("making the slot's repository");
+    common::stage("making the place where the space keeps its backups");
     let maintenance = invite::secret(40)?;
     let family_key = invite::secret(40)?;
     let password = invite::secret(32)?;
@@ -603,7 +603,7 @@ fn make(
             restic::reason(&added.stderr, &[&maintenance, &family_key])
         )));
     }
-    common::stage("adding the slot's login");
+    common::stage("adding the space's login");
     let host = &place.settings["host"];
     if let Some(auth) = host["auth_file"].as_str() {
         let auth = Path::new(auth);
@@ -1101,7 +1101,7 @@ pub fn maintain(place: &Place, slot: &Value) -> Result<Value> {
             let low = !extra.is_empty();
             (true, low, if low { "Done. The space was nearly full, so only unused room was freed, such as what a backup that did not fit left behind." } else { "Done." })
         }
-        None => (false, true, "Old backups were deleted, but the space is too full to free their room safely. Make the space bigger with Change size or remove."),
+        None => (false, true, "Old backups were deleted, but the space is too full to free their room safely. Make the space bigger with Change size or delete on the Family Nest page."),
     };
     let _ = fs::remove_file(place.host_file(&format!("preview-{id}.json")));
     let mut done = json!({"result": "done", "at": super::now(), "removed": ids, "pruned": pruned, "low_space": low_space, "message": message});

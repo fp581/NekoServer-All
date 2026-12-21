@@ -181,7 +181,7 @@ class WhatTheNestSeesTests(unittest.TestCase):
     def test_the_page_and_the_guide_say_the_same_about_the_key(self):
         guide = (Path(__file__).resolve().parents[1] / 'FAMILY-NEST.md').read_text()
         flat = ' '.join(guide.split())
-        said = 'Their server also keeps a key of its own, to delete your old backups. Either key opens your backups'
+        said = 'Their server also stores a key of its own, to delete your old backups. Either key opens your backups'
         self.assertIn(said, flat)
         [words] = page(('nestVisible', {}))
         self.assertIn(said, words)

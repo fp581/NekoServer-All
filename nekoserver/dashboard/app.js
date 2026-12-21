@@ -301,7 +301,7 @@ const ERRORS = {
   E42: ['This request is not supported', 'Reload the page.'],
   E43: [
     'Enter your PIN to change this',
-    'Fans, lights on other devices. Apps, updates, Ask Neko, media, drives, cards, old backups, Family Nest on all.'
+    'Apps, updates, Ask Neko, media, drives, cards, old backups and Family Nest need it. Fans, on other devices.'
   ],
   E44: [
     'Wrong PIN',
@@ -317,7 +317,7 @@ const ERRORS = {
   ],
   E47: [
     'Not now, your server is busy',
-    'A backup, the monthly update or another restart is running. Try again when it has finished.'
+    'A backup, the monthly check or another restart is running. Try again when it is done.'
   ],
   E48: [
     'This can’t be stopped from here',
@@ -925,7 +925,7 @@ function driveIssues(s, add) {
     } else if (count(disk.used_percent) >= 90) {
       add(
         'space:' + disk.id,
-        name + ' is nearly full',
+        name + ' is filling up',
         pct(disk.used_percent) + ' used. Free some space before the next big copy.',
         'storage'
       );
@@ -933,7 +933,7 @@ function driveIssues(s, add) {
     if (['fail', 'warning'].includes(smart.status)) {
       add(
         'smart:' + disk.id,
-        'The health check found a problem with ' + name,
+        name + (smart.status === 'fail' ? ' is failing' : ' may fail'),
         text(smart.reason, 'Open the drive health report to see what it found.'),
         'health',
         severity(smart.status === 'fail')
@@ -1232,6 +1232,9 @@ function backupSummary(s) {
   );
 }
 function freeSpace(disk) {
+  if (disk && disk.status && disk.status !== 'mounted') {
+    return 'Drive not connected';
+  }
   return disk && numeric(disk.total) && numeric(disk.used) ? bytes(disk.total - disk.used) + ' free' : '—';
 }
 /* "8 of 10 running", counting only the apps setup has set up. */
@@ -1477,10 +1480,7 @@ function companionWords(mood, s, issues) {
       top?.level === 'critical' ? 'Urgent' : 'Needs a look',
       issues.length === 1 ? text(top?.title, 'Something needs a look.') : issues.length + ' things need a look.',
       issues.length === 1
-        ? voice(
-            'Neko spotted it. “What should I do?” beside it says how to fix it.',
-            '“What should I do?” beside it says how to fix it.'
-          )
+        ? voice('Neko spotted it. Press See what to do to fix it.', 'Press See what to do to fix it.')
         : 'The first one: ' + text(top?.title, 'see the list') + '.',
       'See what to do',
       '#attention'
@@ -1815,7 +1815,7 @@ function streamingKeyCard(s) {
   input.setAttribute('aria-label', 'TMDB API key');
   const label = el('label', 'field', 'TMDB API key');
   label.append(input);
-  const save = el('button', 'button small', 'Save');
+  const save = el('button', 'button small', 'Save this key');
   save.type = 'submit';
   form.append(label, save);
   form.addEventListener('submit', e => {
@@ -1977,7 +1977,9 @@ function vpnFileForm(on) {
       return;
     }
     if (chosen.size > VPN_FILE_MAX) {
-      toast('This file is too big to be a VPN file. Choose the WireGuard or OpenVPN file for a single VPN server.');
+      toast(
+        "This file is too big to be a VPN file. A VPN file is under 32 KB. On your VPN provider's site, download a WireGuard file (.conf) or an OpenVPN file (.ovpn) for one server. Then add that file here."
+      );
       return;
     }
     const body = { file: await chosen.text(), switch: 'on' };
@@ -2971,10 +2973,13 @@ function cardsInside(inside, total) {
 }
 /* What the set is, in a few lines: which card is in, how many files are on the cards and
  * how many wait for one, when a card was last written. The Backups page says the same. */
-function cardsSummary(set) {
+function cardsSummary(set, here = false) {
   const cards = list(set.cards);
   if (!cards.length) {
-    return ['No card is set up yet. Plug in an empty SD card or USB stick and choose it on the Backup cards page.'];
+    return [
+      'No card is set up yet. Plug in an empty SD card or USB stick, then choose it ' +
+        (here ? 'below, under “Cards and USB sticks plugged in”.' : 'on the Backup cards page.')
+    ];
   }
   const inside = cards.filter(c => c.plugged === true).map(c => c.number);
   const lines = [cardsInside(inside, cards.length)];
@@ -2988,9 +2993,7 @@ function cardsSummary(set) {
   }
   lines.push(numeric(set.last_write_at) ? 'Last written to ' + ago(set.last_write_at) + '.' : 'Not written to yet.');
   if (numeric(set.full_card)) {
-    lines.push(
-      'Card ' + set.full_card + ' is full. Plug in a new card, and it becomes card ' + (set.full_card + 1) + '.'
-    );
+    lines.push('Card ' + set.full_card + ' is full. Plug in a new card. It becomes card ' + (set.full_card + 1) + '.');
   }
   return lines;
 }
@@ -3264,7 +3267,7 @@ function renderCards() {
   const set = cardSet(s);
   const box = el('div', 'callout');
   box.append(el('strong', '', text(set.set_name, 'Your backup cards')));
-  for (const line of cardsSummary(set)) {
+  for (const line of cardsSummary(set, true)) {
     box.append(el('p', '', line));
   }
   const look = state.cardsLook;
@@ -3396,6 +3399,13 @@ async function lookAtNest(quiet = false) {
     forgetNest();
     unlockDialog(lookAtNest, 'FAMILY NEST', NEST_PIN);
     return;
+  } else if (answer.error === 'E43' && state.control?.access?.pin_set === false) {
+    // No PIN on this server at all: the server's own sentence says how to choose one.
+    forgetNest();
+    NEST.refused = text(
+      answer.message,
+      'The Family Nest page needs a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server.'
+    );
   } else if (answer.error === 'E43') {
     // The unlock ran out while the page looked again by itself: what it showed goes, so a
     // last state ("Uploading 40%") is not left up for good, and the page says why.
@@ -3856,7 +3866,7 @@ function nestVisibleHelp(nest) {
       '',
       'The key that opens them is in the invite. ' +
         sentenceStart(who) +
-        ' sees it once, when they send it to you. Their server also keeps a key of its own, to delete your old backups. Either key opens your backups, so choose a nest you trust.'
+        ' sees it once, when they send it to you. Their server also stores a key of its own, to delete your old backups. Either key opens your backups, so choose a nest you trust.'
     )
   );
   return box;
@@ -4424,7 +4434,7 @@ function nestKitCard(c) {
 /* ---- the slots this server keeps ---- */
 function nestNewSlotCard(h) {
   const card = el('article', 'card');
-  card.append(el('h3', '', 'Keep a family member’s backups here'));
+  card.append(el('h3', '', 'Store a family member’s backups here'));
   const result = object(h.slot_result);
   if (result.state === 'running') {
     card.append(el('p', '', 'Making or changing a space…'));
@@ -4730,7 +4740,7 @@ function machineCard(m, w) {
     card.append(
       el('p', '', w.on(text(m.name, 'its own Tailscale machine') + (m.address ? ' (' + text(m.address) + ')' : ''))),
       hint(
-        'In the Tailscale admin console (Machines), open its menu and choose Disable key expiry, so it stays signed in.'
+        'In the Tailscale admin console, under Machines, open its menu and choose Disable key expiry, so it stays signed in.'
       )
     );
     return card;
@@ -8247,7 +8257,7 @@ function appsTab(s) {
     'section-note',
     'NekoServer looks for new versions every day. Each one waits ' +
       (numeric(found.settle_days) ? found.settle_days : 7) +
-      ' days, so there is time for a bad release to be reported. To skip the wait, choose a newer version below. Then it installs on the weekly update night, one app at a time. NekoServer takes a snapshot first, checks the app afterwards, and undoes the update if it fails. Bigger version jumps wait for you.'
+      ' days, so there is time for a bad release to be reported. Then it installs on the weekly update night, one app at a time. To skip the wait, press Update now or Install at the next update night beside a version below. NekoServer takes a snapshot first, checks the app afterwards, and undoes the update if it fails. Bigger version jumps wait for you.'
   );
   const actions = el('div', 'update-actions');
   actions.append(
@@ -8784,7 +8794,7 @@ const GUIDES = {
     steps: [
       'On themoviedb.org, make a free account and sign in.',
       'Open Settings, then API, and copy the API Key (32 letters and digits).',
-      'Open Your apps, paste it in the card “Streaming in Jellyfin needs a TMDB key”, and press Save.',
+      'Open Your apps, paste it in the card “Streaming in Jellyfin needs a TMDB key”, and press Save this key.',
       'After a minute, search in Jellyfin for a film you don’t have.'
     ],
     unit: 'nekoserver-streaming-key.service'
@@ -11811,10 +11821,10 @@ const ADD_BADGES = {
 };
 const TAILSCALE_SIGN_IN =
   'Your server is not signed in to Tailscale. To sign it in, run  sudo tailscale up  on the server and open the link it prints.';
-/* Said on a part's Add while the reading has the "Available RAM is low" alert (collect.rs
+/* Said on a part's Add while the reading has the "Your server is low on memory" alert (collect.rs
  * memory-pressure): an add on a server already short of memory can stall it for long. */
 const SHORT_OF_MEMORY =
-  'Your server is short of memory right now (the "Available RAM is low" alert). Adding an app now can freeze the server for a long time, and the add can fail. Free some memory first, or restart the computer. Processes shows what uses the memory.';
+  'Your server is low on memory right now (the alert "Your server is low on memory"). Adding an app now can freeze your server for a long time, and the add can fail. Free some memory first, or restart your server. The Processes page shows what uses the memory.';
 /* What one part's card says and offers: its badge, the lines under it and its button (Add,
  * Try again, or the card on Your apps that adds it), or none. `s`: the reading (the
  * download VPN's own switch, and Tailscale's sign-in); `busy`: an add is at work. */

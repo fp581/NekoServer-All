@@ -923,7 +923,7 @@ impl<'a> Backup<'a> {
         // an earlier failure's kind must not stay beside "Trying again".
         self.status["error_kind"] = Value::Null;
         let words = match ended.kind {
-            Kind::Locked => "The nest is cleaning up its old backups. This backup tries again by itself.".to_string(),
+            Kind::Locked => "The nest is busy with its clean-up of old backups or its weekly check of them. This backup tries again by itself.".to_string(),
             Kind::Interrupted => "The backup stopped half way. It tries again by itself, and does not send again what the nest already has.".to_string(),
             Kind::NoRepository => format!("The nest cannot find your backups right now. Your space there may not be connected yet. Trying again by itself in {}.", common::plural(wait.as_secs() / 60, "minute", "minutes")),
             Kind::Network => format!("The connection to the nest was lost. Trying again by itself in {}. What the nest already has is not sent again.", common::plural(wait.as_secs() / 60, "minute", "minutes")),
@@ -1283,7 +1283,7 @@ pub fn restore_target(target: &str) -> Result<PathBuf> {
     }
     if let Some(drive) = drive_not_mounted(&path) {
         return Err(Error::new(&format!(
-            "That folder is on the drive at {}, which is not connected right now. The files would go onto the system disk, into the empty folder left there. Connect that drive, or choose a folder on a connected drive",
+            "That folder is on the drive at {}, which is not connected right now. The files would go onto the system drive, into the empty folder left there. Connect that drive, or choose a folder on a connected drive",
             drive.display()
         )));
     }
@@ -1780,7 +1780,7 @@ fn not_here_words(left_out: &[String], cut_off: impl Fn(&String) -> bool) -> Str
         .map(String::as_str)
         .collect();
     if !late.is_empty() {
-        not_here += &format!(" The earlier try stopped half way while it restored {}. A file there may be half written. Once its drive is back, restore it into a new folder and keep that copy.", late.join(", "));
+        not_here += &format!(" The earlier try stopped half way while it restored {}. A file there may be half written. Once its drive is connected again, restore it into a new folder and keep that copy.", late.join(", "));
     }
     not_here
 }

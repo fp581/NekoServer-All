@@ -50,10 +50,10 @@ def snapshot():
         'acceptance': {'status': 'complete'},
         'applications': apps,
         'storage': [
-            {'id': 'data_ssd', 'name': 'Application SSD', 'status': 'mounted', 'total': 1e12, 'used': 4e11},
+            {'id': 'data_ssd', 'name': 'Apps drive', 'status': 'mounted', 'total': 1e12, 'used': 4e11},
             {
                 'id': 'media_hdd',
-                'name': 'Media HDD',
+                'name': 'Media drive',
                 'status': 'mounted',
                 'total': 8e12,
                 'used': 7.7e12,

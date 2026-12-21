@@ -213,7 +213,7 @@ class PageTests(unittest.TestCase):
         self.assertEqual(said[0][1], '1234 files on the cards, 1 file waiting for a card.')
         self.assertTrue(said[0][2].startswith('Last written '))
         self.assertEqual(said[1][0], 'None of your backup cards is plugged in. You have 1 card.')
-        self.assertEqual(said[1][-1], 'Card 2 is full. Plug in a new card, and it becomes card 3.')
+        self.assertEqual(said[1][-1], 'Card 2 is full. Plug in a new card. It becomes card 3.')
         self.assertTrue(said[2][0].startswith('No card is set up yet.'))
         self.assertEqual(said[3], 'Card 1 · not plugged in · 1200 files · full')
         self.assertEqual(said[4:], [True, False])

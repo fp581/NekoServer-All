@@ -211,7 +211,7 @@ class PinTests(unittest.TestCase):
             with self.assertRaises(assistant.NotHere) as said:
                 assistant.need_pin(ctx)
             dashboard.choose_pin.assert_called_once()
-            self.assertIn('needs a dashboard PIN', str(said.exception))
+            self.assertIn('needs a PIN, and this server has none yet', str(said.exception))
             dashboard.restart_control.assert_not_called()
             dashboard.choose_pin.return_value = True
             assistant.need_pin(context({}))  # a PIN chosen there: on with the install
@@ -222,7 +222,7 @@ class PinTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             dashboard = self.step(tmp, interactive=False)
             ctx = context({})
-            with self.assertRaisesRegex(assistant.NotHere, 'needs a dashboard PIN'):
+            with self.assertRaisesRegex(assistant.NotHere, 'needs a PIN, and this server has none yet'):
                 assistant.need_pin(ctx)
             dashboard.choose_pin.assert_not_called()
         mock.patch.stopall()
@@ -240,7 +240,7 @@ class PinTests(unittest.TestCase):
         ready.install.assert_not_called()
         ready.stop.assert_called_once()
         self.assertEqual(answer['status'], 'unavailable')
-        self.assertIn('dashboard PIN', answer['reason'])
+        self.assertIn('needs a PIN', answer['reason'])
 
     def test_the_dashboard_is_told_once_it_is_installed(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -319,7 +319,7 @@ class LabelTests(unittest.TestCase):
     def test_the_nest_s_cards_say_what_their_buttons_do(self):
         host = {'slots': [], 'maintenance_time': '13:00', 'room_gb': 500}
         [new, keeper] = [flow('nestNewSlotCard', host), flow('nestHostCard', host)]
-        self.assertIn('Keep a family member’s backups here', new['page'])
+        self.assertIn('Store a family member’s backups here', new['page'])
         self.assertIn(['Make room for their backups', False], new['buttons'])
         self.assertNotIn('New slot', new['page'])
         self.assertIn('When old backups are deleted', keeper['page'])

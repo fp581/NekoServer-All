@@ -38,7 +38,7 @@ class ImmichDatabaseBackTests(unittest.TestCase):
         self.assertIn('/mnt/nekoserver-media/backups/immich-database/', row)
         # The keep_dump folder on the HDD.
         self.assertIn('media.join("backups/immich-database")', BACKUP_RS)
-        self.assertIn('or the SSD alone', rebuild_section())
+        self.assertIn('or the apps drive alone', rebuild_section())
 
     def test_the_rebuild_puts_the_dump_back_with_commands_that_match_it(self):
         """Immich's guide, followed as it is with NekoServer's copy (checked with a real

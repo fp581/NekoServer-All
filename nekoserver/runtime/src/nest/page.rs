@@ -40,7 +40,7 @@ pub fn answer(cfg: &Value, op: &str, request: &Value) -> Value {
         Ok(place) if common::mounted(place.folder.parent().unwrap_or(Path::new("/"))) => place,
         _ => {
             return refuse(
-                "The app SSD is not connected, so Family Nest can't be changed right now.",
+                "The apps drive is not connected, so Family Nest can't be changed right now.",
             )
         }
     };

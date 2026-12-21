@@ -50,7 +50,7 @@ APPS = Kind(
     aside='.usb-copy',
     report={'containers_started': False, 'application_startup_verified': False},
     restored_message='Files restored into a new folder. Your apps were not changed or restarted.',
-    failed_message='Snapshot verification or restoration failed. Live app data was not changed.',
+    failed_message="The snapshot could not be checked or restored. Your apps' files were not changed.",
 )
 
 HOST = Kind(
@@ -177,7 +177,7 @@ def restore(kind, snapshot, destination, preserve_owners=False):
     snapshot = safe_path(Path(snapshot))
     destination = safe_path(Path(destination))
     if not destination.is_absolute() or destination.exists():
-        raise RuntimeError('Restore needs a new absolute directory')
+        raise RuntimeError('The folder to restore into must be new, and given as a full path (starting with /)')
     if destination == snapshot or snapshot in destination.parents or destination in snapshot.parents:
         raise RuntimeError('the restore folder must be outside the snapshot, and the snapshot outside it')
     if not destination.parent.is_dir():

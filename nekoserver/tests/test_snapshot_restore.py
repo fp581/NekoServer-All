@@ -203,7 +203,7 @@ class SnapshotRestoreTests(unittest.TestCase):
         snap = self.root / 'snap'
         make(snap, sr.APPS, {'compose/a.yaml': b'a'})
         (self.root / 'exists').mkdir()
-        with self.assertRaisesRegex(RuntimeError, 'new absolute directory'):
+        with self.assertRaisesRegex(RuntimeError, 'must be new, and given as a full path'):
             sr.restore(sr.APPS, snap, self.root / 'exists')
 
     def test_a_restore_folder_that_goes_away_stops_the_restore(self):

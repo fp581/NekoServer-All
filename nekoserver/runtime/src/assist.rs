@@ -2178,13 +2178,13 @@ pub(crate) mod tests {
         let status = json!({"version": "0.49.0",
             "alerts": [{"id": "backup:host", "title": "Host and user snapshot failed", "level": "critical"}],
             "backups": [{"id": "host", "name": "Host and user snapshot", "status": "fail", "reason": "No space left"}],
-            "storage": [{"name": "Media HDD", "status": "mounted", "total": 20_000_000_000u64, "used": 8_000_000_000u64}],
+            "storage": [{"name": "Media drive", "status": "mounted", "total": 20_000_000_000u64, "used": 8_000_000_000u64}],
             "applications": [{"name": "Jellyfin", "state": "running", "health": "unhealthy"}]});
         let s = readings(&status, 1_800_000_000.0);
         assert!(s.contains("NekoServer 0.49.0"));
         assert!(s.contains("Needs attention: Host and user snapshot failed (critical)"));
         assert!(s.contains("Backup Host and user snapshot: fail (No space left)"));
-        assert!(s.contains("Drive Media HDD: mounted, 12.0 GB free"));
+        assert!(s.contains("Drive Media drive: mounted, 12.0 GB free"));
         assert!(s.contains("App Jellyfin: running, unhealthy"));
     }
 
@@ -2223,7 +2223,7 @@ pub(crate) mod tests {
     #[test]
     fn the_summary_says_which_backups_wait_and_which_jobs_are_no_backups() {
         let now = 1_800_000_000.0;
-        let waiting = "The Media HDD is missing, so this backup can't run until it is back.";
+        let waiting = "The media drive is not connected, so this backup can't run until it is connected again.";
         let status = json!({"backups": [
             {"id": "host", "name": "Host and user snapshot", "status": "pass", "last_success": now - 3600.0,
              "timer": {"next_run_at": now + 6.0 * 3600.0}, "blocked": waiting},
@@ -2251,7 +2251,7 @@ pub(crate) mod tests {
             .contains("Job NekoServer upgrade (not a backup): fail (Failed: download)"));
     }
 
-    /// The model gets each alert's own words of what to do, not only its title ("Media HDD
+    /// The model gets each alert's own words of what to do, not only its title ("Media drive
     /// is almost full"), and with many things wrong the urgent ones come first.
     #[test]
     fn the_summary_says_what_to_do_about_the_urgent_things_first() {
@@ -2266,7 +2266,7 @@ pub(crate) mod tests {
             "battery": {"discharging": true, "percent": 23.0},
             "tailscale": {"state": "NeedsLogin", "signed_in_before": true},
             "metrics": {"memory_percent": 98.0},
-            "storage": [{"id": "media_hdd", "name": "Media HDD", "status": "mounted", "used_percent": 98.0,
+            "storage": [{"id": "media_hdd", "name": "Media drive", "status": "mounted", "used_percent": 98.0,
                 "total": 4e12, "used": 3.92e12}],
             "applications": [{"id": "jellyfin", "name": "Jellyfin", "state": "exited", "health": "unknown"},
                 {"id": "immich", "name": "Immich", "state": "running", "health": "unhealthy"},
@@ -2297,12 +2297,15 @@ pub(crate) mod tests {
         assert!(urgent >= 5, "{s}");
         // What to do, in the alert's own words.
         assert!(
-            s.contains("Needs attention: Media HDD is almost full (critical): "),
+            s.contains("Needs attention: Media drive is almost full (critical): "),
             "{s}"
         );
         assert!(s.contains("sudo tailscale up"), "{s}");
         // And the rest still fits.
-        assert!(s.contains("Drive Media HDD: mounted, 80.0 GB free"), "{s}");
+        assert!(
+            s.contains("Drive Media drive: mounted, 80.0 GB free"),
+            "{s}"
+        );
         assert!(s.contains("App Seerr: restarting"), "{s}");
         assert!(s.contains("Backup Photo archive: fail"), "{s}");
     }
@@ -2429,7 +2432,7 @@ pub(crate) mod tests {
         // The row as the collector makes it, filled in as it fills a mounted drive.
         let mut row = collect::drive_row(
             "media_hdd",
-            "Media HDD",
+            "Media drive",
             Path::new("/mnt/nekoserver-media"),
             &json!("mounted"),
         );
@@ -2437,13 +2440,16 @@ pub(crate) mod tests {
         assert!(row.get("free").is_none(), "the collector gives no \"free\"");
         let not_mounted = readings(&json!({"storage": [row.clone()]}), 0.0);
         assert!(
-            not_mounted.contains("Drive Media HDD: mounted, ? free"),
+            not_mounted.contains("Drive Media drive: mounted, ? free"),
             "{not_mounted}"
         );
         row["total"] = json!(2_000_000_000_000u64);
         row["used"] = json!(1_487_500_000_000u64);
         let s = readings(&json!({"storage": [row]}), 0.0);
-        assert!(s.contains("Drive Media HDD: mounted, 512.5 GB free"), "{s}");
+        assert!(
+            s.contains("Drive Media drive: mounted, 512.5 GB free"),
+            "{s}"
+        );
         // A reading that makes no sense (more used than there is) is never a negative.
         let odd =
             json!({"storage": [{"name": "SSD", "status": "mounted", "total": 10, "used": 20}]});
@@ -2455,7 +2461,7 @@ pub(crate) mod tests {
         let status = json!({"alerts": [
             {"id": "backup:host", "title": "Host and user snapshot", "detail": "failed"},
             {"id": "app:jellyfin", "title": "Jellyfin needs attention", "detail": "exited"},
-            {"id": "mount:media_hdd", "title": "Media HDD", "detail": "missing"}]});
+            {"id": "mount:media_hdd", "title": "Media drive", "detail": "missing"}]});
         assert_eq!(
             item(&status, "backup:host").unwrap().1,
             Source::Unit("nekoserver-host-backup.service".into())

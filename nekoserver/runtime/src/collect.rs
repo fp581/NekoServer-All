@@ -13,7 +13,7 @@ use std::{
 };
 /// Backup trees whose checksum checks the dashboard shows (reports/integrity.json).
 pub(crate) const CHECKS: [(&str, &str); 3] = [
-    ("archive", "HDD photo archive"),
+    ("archive", "Photo copy on the media drive"),
     ("usb_photos", "USB photo copy"),
     ("usb_nextcloud", "USB Nextcloud copy"),
 ];
@@ -50,7 +50,7 @@ fn integrity(data: &Path, ok: bool, away: Option<&str>, usb: &str) -> Value {
         if id == "archive" {
             if let (Some(row), Some(drive)) = (rows.last_mut(), away) {
                 row["blocked"] = json!(format!(
-                    "The {drive} is not connected, so this copy can't be checked or kept up to date until it is back."
+                    "The {drive} is not connected, so this copy can't be checked or kept up to date until it is connected again."
                 ));
             }
         }
@@ -852,21 +852,21 @@ fn storage_rows(cfg: &Value) -> Result<Vec<DriveCard>> {
     let mut rows = vec![
         (
             "os".to_string(),
-            "OS SSD".to_string(),
+            "System drive".to_string(),
             PathBuf::from("/"),
             None,
             String::new(),
         ),
         (
             "data_ssd".to_string(),
-            "Application SSD".to_string(),
+            "Apps drive".to_string(),
             common::unlooked_mount_path(text(&cfg["data_mount"]))?,
             Some(saved("data_ssd", "uuid")),
             saved("data_ssd", "fstype"),
         ),
         (
             "media_hdd".to_string(),
-            "Media HDD".to_string(),
+            "Media drive".to_string(),
             common::unlooked_mount_path(text(&cfg["media_mount"]))?,
             Some(saved("media_hdd", "uuid")),
             saved("media_hdd", "fstype"),
@@ -1494,7 +1494,7 @@ fn parse_startup(out: &str) -> Vec<Value> {
 /// back, the NAS check or setup starts it: said, with the command that starts it now.
 fn failed_advice(unit: &str) -> &'static str {
     match unit {
-        "nekoserver-gateway-lan.service" => "It stopped trying after several failed starts. It stays stopped until a drive comes back, the NAS check runs, or setup runs. Until then the apps' home addresses don't answer. The Tailscale addresses keep working. Once the drives are connected, you can start it now with two commands. The first is needed because a plain start is refused for up to 30 minutes after it stops trying: sudo systemctl reset-failed nekoserver-gateway-lan.service && sudo systemctl start nekoserver-gateway-lan.service. If it stops again, this command shows why: sudo journalctl -u nekoserver-gateway-lan.service",
+        "nekoserver-gateway-lan.service" => "It stopped trying after several failed starts. It stays stopped until a drive is connected again, the NAS check runs, or setup runs. Until then the apps' home addresses don't answer. The Tailscale addresses keep working. Once the drives are connected, you can start it now with two commands. The first is needed because a plain start is refused for up to 30 minutes after it stops trying: sudo systemctl reset-failed nekoserver-gateway-lan.service && sudo systemctl start nekoserver-gateway-lan.service. If it stops again, this command shows why: sudo journalctl -u nekoserver-gateway-lan.service",
         _ => "Its last start or run failed. The guide shows how to read its log, and setup can start it again.",
     }
 }
@@ -2153,7 +2153,7 @@ fn blocked_words(key: &str, drive: &str) -> String {
         "update_check" => "new app versions can't be looked for",
         _ => "this backup can't run",
     };
-    format!("The {drive} is not connected, so {what} until it is back.")
+    format!("The {drive} is not connected, so {what} until it is connected again.")
 }
 /// Why job `key` is overdue (`said`), with what to do for the night-only ones. The monthly
 /// check and the update nights run only at night and never make up a missed night in the
@@ -2435,8 +2435,8 @@ fn partial_reason(missing: &Value) -> String {
         ),
         (
             no_room,
-            "is too big for the room left on the USB drive. Make room on it or use a bigger one",
-            "are too big for the room left on the USB drive. Make room on it or use a bigger one",
+            "is too big for the room left on the USB drive. Use a bigger USB drive, and keep this one as an older copy (deleting files on it does not help)",
+            "are too big for the room left on the USB drive. Use a bigger USB drive, and keep this one as an older copy (deleting files on it does not help)",
         ),
     ]
     .into_iter()
@@ -3184,7 +3184,7 @@ fn share_alerts(s: &Value) -> Vec<(String, String, String)> {
             } else {
                 let verb = if apps.len() == 1 { "is" } else { "are" };
                 format!(
-                    "{} {verb} stopped until it is back, so nothing is saved in its place.",
+                    "{} {verb} stopped until it is connected again, so nothing is saved in its place.",
                     apps.join(", ")
                 )
             };
@@ -3392,8 +3392,8 @@ fn unavailable_detail(status: &str, stopped: &str) -> String {
     match (status == "wrong_drive", stopped.is_empty()) {
         (true, true) => format!("Another drive is connected in its place, or this one was reformatted or replaced. The apps on it are stopped so nothing is saved there. {WRONG_DRIVE_STEPS}"),
         (true, false) => format!("Not the drive you chose at setup. Stopped so nothing is saved there: {stopped}. It is another drive, or this one was reformatted or replaced. {WRONG_DRIVE_STEPS}"),
-        (false, true) => "The drive is not connected, or it is not the one you chose at setup. The apps on it are stopped so nothing is saved in its place. Connect it again. Once it is back, the apps start by themselves within a minute. If they do not, restart your server.".to_string(),
-        (false, false) => format!("Not connected, or not the drive you chose at setup. Stopped until it is back, so nothing is saved in its place: {stopped}. Connect it again. The apps then start by themselves within a minute. If they do not, restart your server."),
+        (false, true) => "The drive is not connected, or it is not the one you chose at setup. The apps on it are stopped so nothing is saved in its place. Connect it again. Once it is connected again, the apps start by themselves within a minute. If they do not, restart your server.".to_string(),
+        (false, false) => format!("Not connected, or not the drive you chose at setup. Stopped until it is connected again, so nothing is saved in its place: {stopped}. Connect it again. The apps then start by themselves within a minute. If they do not, restart your server."),
     }
 }
 /// The quiet reminder of the backup cards: no card of the set written for
@@ -3716,7 +3716,7 @@ fn nest_alerts(out: &mut Alerts, s: &Value) {
         };
         // The cause the nest knows itself comes first (nest::host::late_slots).
         let detail = if let Some(percent) = slot["full"].as_f64() {
-            format!("Their space here is {percent}% full, so their backups may no longer fit. Make the space bigger with Change size or remove on the Family Nest page, or ask {name} to back up fewer folders. The backups stored here are safe.")
+            format!("Their space here is {percent}% full, so their backups may no longer fit. Make the space bigger with Change size or delete on the Family Nest page, or ask {name} to back up fewer folders. The backups stored here are safe.")
         } else if slot["nest_off"].is_object() {
             format!("Your server was off, or its Family Nest timer stopped, from {} to {}, after their last backup came in. So their backups could not reach it. Their next backup should come by itself. If none comes within a day, ask {name}: the Family Nest page on their dashboard says why. The backups stored here are safe.", when("from"), when("until"))
         } else {
@@ -3888,7 +3888,7 @@ fn tailscale_alerts(out: &mut Alerts, s: &Value) {
         out.add(
             "tailscale:expiry".into(),
             "warning",
-            "Phone access stops soon: Tailscale sign-in runs out".into(),
+            "Phone access stops soon: your Tailscale sign-in runs out".into(),
             "In the Tailscale admin console, under Machines, open your server's menu and choose Disable key expiry, so it stays signed in.",
         );
     }
@@ -3998,7 +3998,7 @@ fn drive_state_alert(out: &mut Alerts, d: &Value, stopped: &str, running: &str) 
         let mut detail = unavailable_detail(text(&d["status"]), stopped);
         if !running.is_empty() {
             detail.push_str(&format!(
-                " These apps are without their files until it is back: {running}. They restart once it is."
+                " These apps are without their files until it is connected again: {running}. They restart once it is."
             ));
         }
         // An Extra drive that is gone for good can be let go: the alert says how, or it
@@ -4021,7 +4021,7 @@ fn drive_state_alert(out: &mut Alerts, d: &Value, stopped: &str, running: &str) 
             format!("mount:{id}"),
             "critical",
             format!("{name} has file system errors"),
-            &format!("Linux met errors while writing to it. A loose cable, a long break from the network storage box or a failing drive can cause this. Some changes may be missing, and the drive may have turned read-only. Check it in the recovery menu: run sudo bash install.sh --recover and choose {}. A check changes nothing. A repair is a separate choice there, and needs your yes.", check_drive_choice()),
+            &format!("Linux met errors while writing to it. A loose cable, a long break from the network storage box or a failing drive can cause this. Some changes may be missing, and the drive may have stopped taking new files. Check it in the recovery menu: run sudo bash install.sh --recover and choose {}. A check changes nothing. A repair is a separate choice there, and needs your yes.", check_drive_choice()),
         );
     } else if d["waiting"] == true {
         out.add(
@@ -4034,7 +4034,7 @@ fn drive_state_alert(out: &mut Alerts, d: &Value, stopped: &str, running: &str) 
         out.add(
             format!("mount:{id}"),
             "critical",
-            format!("{name} turned read-only"),
+            format!("{name} stopped taking new files"),
             &if d["network"] == true {
                 format!("Linux stopped writing to it after errors. Most likely the connection to the network storage box was lost for a while. So the apps' changes fail. Nothing more is written. Do not restart the apps yet. Check the NAS and the network. Then, in a terminal, run sudo bash install.sh --recover and choose {}.", check_drive_choice())
             } else {
@@ -4087,7 +4087,7 @@ fn nas_target_alerts(out: &mut Alerts, s: &Value) {
                 "critical",
                 "The connection to the network storage box is down".into(),
                 &format!(
-                    "Your server has no working connection to {} on the NAS ({}), so the drives on it can't be read or written. Check that the NAS is on and connected to the network. Once it answers, the connection comes back by itself. If a drive then shows as read-only, follow that drive's alert.",
+                    "Your server has no working connection to {} on the NAS ({}), so the drives on it can't be read or written. Check that the NAS is on and connected to the network. Once it answers, the connection comes back by itself. If a drive then stops taking new files, follow that drive's alert.",
                     text(&t["target"]),
                     text(&s["network_storage"]["portal"])
                 ),
@@ -4584,9 +4584,9 @@ fn home_network_status(cfg: &Value, rows: Option<&Value>) -> &'static str {
 /// The drive the backups wait for, when one is missing.
 fn away_drive(data_ok: bool, media_ok: bool) -> Option<&'static str> {
     if !data_ok {
-        Some("Application SSD")
+        Some("apps drive")
     } else if !media_ok {
-        Some("Media HDD")
+        Some("media drive")
     } else {
         None
     }
@@ -6143,7 +6143,7 @@ mod os_tests {
     fn a_failed_state_write_keeps_the_ssds_own_urgent_alert() {
         // The titles of the SSD's alerts after the failed write.
         let titles_after = |extra: Value| -> Vec<String> {
-            let mut ssd = json!({"id": "data_ssd", "name": "Application SSD", "status": "mounted"});
+            let mut ssd = json!({"id": "data_ssd", "name": "Apps drive", "status": "mounted"});
             ssd.as_object_mut()
                 .unwrap()
                 .extend(extra.as_object().unwrap().clone());
@@ -6161,11 +6161,11 @@ mod os_tests {
         let cant = "Nothing can be saved on the apps drive";
         assert_eq!(
             titles_after(json!({"read_only": true})),
-            ["Application SSD turned read-only"]
+            ["Apps drive stopped taking new files"]
         );
         assert_eq!(
             titles_after(json!({"used_percent": 100.0})),
-            ["Application SSD is almost full"]
+            ["Apps drive is almost full"]
         );
         assert_eq!(
             titles_after(json!({"smart": {"status": "fail", "reason": "reallocated sectors"}}))
@@ -6178,7 +6178,7 @@ mod os_tests {
         // A warning (filling up) is not enough for a drive the apps can't write to.
         assert_eq!(
             titles_after(json!({"used_percent": 91.0})),
-            [cant, "Application SSD is filling up"]
+            [cant, "Apps drive is filling up"]
         );
     }
     /// The share of your films does not answer: the page names it, the folder and the apps
@@ -6212,7 +6212,7 @@ mod os_tests {
             "Your shared folder nas:/tank does not answer"
         );
         let detail = text(&found[0]["detail"]);
-        assert!(detail.starts_with("/mnt/tank/films on nas:/tank is not connected. Jellyfin, Radarr are stopped until it is back"), "{detail}");
+        assert!(detail.starts_with("/mnt/tank/films on nas:/tank is not connected. Jellyfin, Radarr are stopped until it is connected again"), "{detail}");
         // Held on purpose: those two; Navidrome, stopped for another reason, is not.
         assert_eq!(held_apps(&s), ["Jellyfin", "Radarr"]);
         // No report: nothing said, nothing held.
@@ -6228,8 +6228,8 @@ mod os_tests {
         let with = |answers: bool, drive: &str| {
             json!({
                 "storage": [
-                    {"id": "data_ssd", "name": "App SSD", "mount": "/srv/nekoserver", "status": "mounted"},
-                    {"id": "media_hdd", "name": "Media HDD", "mount": "/mnt/nekoserver-media", "status": "mounted"},
+                    {"id": "data_ssd", "name": "Apps drive", "mount": "/srv/nekoserver", "status": "mounted"},
+                    {"id": "media_hdd", "name": "Media drive", "mount": "/mnt/nekoserver-media", "status": "mounted"},
                     {"id": "d3", "name": "Drive d3", "mount": "/mnt/nekoserver-drives/d3", "status": drive},
                 ],
                 "applications": [{"id": "navidrome", "name": "Navidrome", "state": "exited"}],
@@ -6317,7 +6317,7 @@ mod os_tests {
         let row = |status: &str| {
             drive_row(
                 "media_hdd",
-                "Media HDD",
+                "Media drive",
                 Path::new("/mnt/nekoserver-media"),
                 &json!(status),
             )
@@ -6336,7 +6336,10 @@ mod os_tests {
             .iter()
             .map(|a| text(&a["title"]))
             .collect();
-        assert_eq!(titles, ["Media HDD is waiting for the network storage box"]);
+        assert_eq!(
+            titles,
+            ["Media drive is waiting for the network storage box"]
+        );
         // Not mounted, or no word from the NAS check: as before.
         for (status, verdict) in [("missing", Some("waits")), (UNANSWERED, None)] {
             let mut r = row(status);
@@ -7185,7 +7188,7 @@ mod os_tests {
         let said = shown[0]["detail"].as_str().unwrap_or_default().to_string()
             + shown[0]["action"].as_str().unwrap_or_default();
         assert!(
-            said.contains("stays stopped until a drive comes back"),
+            said.contains("stays stopped until a drive is connected again"),
             "{said}"
         );
         assert!(
@@ -7630,18 +7633,18 @@ mod os_tests {
     }
     #[test]
     fn a_full_hdd_says_what_stops_and_how_to_free_it() {
-        let drive = |percent: f64| json!({"storage":[{"id":"media_hdd","name":"Media HDD","status":"mounted","used_percent":percent}]});
+        let drive = |percent: f64| json!({"storage":[{"id":"media_hdd","name":"Media drive","status":"mounted","used_percent":percent}]});
         let full = alerts(&drive(100.0));
         let row = &full.as_array().unwrap()[0];
         assert_eq!(row["id"], "space:media_hdd");
         assert_eq!(row["level"], "critical");
-        assert_eq!(row["title"], "Media HDD is almost full");
+        assert_eq!(row["title"], "Media drive is almost full");
         assert!(text(&row["detail"]).contains("Downloads, the nightly backups"));
         let filling = alerts(&drive(92.0));
         let row = &filling.as_array().unwrap()[0];
         assert_eq!(
             (text(&row["level"]), text(&row["title"])),
-            ("warning", "Media HDD is filling up")
+            ("warning", "Media drive is filling up")
         );
         assert!(alerts(&drive(50.0)).as_array().unwrap().is_empty());
     }
@@ -7932,21 +7935,21 @@ mod user_panel_tests {
     #[test]
     fn only_a_backup_says_this_backup_while_a_drive_is_missing() {
         for (key, ..) in JOBS {
-            let said = blocked_words(key, "Media HDD");
+            let said = blocked_words(key, "media drive");
             assert!(
-                said.starts_with("The Media HDD is not connected, so "),
+                said.starts_with("The media drive is not connected, so "),
                 "{said}"
             );
-            assert!(said.ends_with(" until it is back."), "{said}");
+            assert!(said.ends_with(" until it is connected again."), "{said}");
             let backup = !["upgrade", "maintenance", "updates", "update_check"].contains(&key);
             assert_eq!(said.contains("this backup"), backup, "{key}: {said}");
         }
         assert_eq!(
-            blocked_words("upgrade", "Application SSD"),
-            "The Application SSD is not connected, so NekoServer can't be upgraded until it is back."
+            blocked_words("upgrade", "apps drive"),
+            "The apps drive is not connected, so NekoServer can't be upgraded until it is connected again."
         );
         // The list itself says it (the rows the page shows).
-        let rows = backups(&json!({}), 1000.0, false, Some("Media HDD"));
+        let rows = backups(&json!({}), 1000.0, false, Some("media drive"));
         let row = |id: &str| {
             rows.as_array()
                 .unwrap()
@@ -7970,11 +7973,11 @@ mod user_panel_tests {
             ])
             .collect();
         let s = json!({
-            "storage": [{"id": "os", "name": "OS SSD", "status": "mounted"},
-                        {"id": "media_hdd", "name": "Media HDD", "status": "missing"}],
+            "storage": [{"id": "os", "name": "System drive", "status": "mounted"},
+                        {"id": "media_hdd", "name": "Media drive", "status": "missing"}],
             "applications": apps,
             "backups": [{"id": "archive", "name": "Photo archive", "status": "stale",
-                         "blocked": "The Media HDD is not connected, so this backup can't run until it is back."}]});
+                         "blocked": "The media drive is not connected, so this backup can't run until it is connected again."}]});
         let shown = alerts(&s);
         let ids: Vec<&str> = shown
             .as_array()
@@ -7983,7 +7986,7 @@ mod user_panel_tests {
             .map(|a| text(&a["id"]))
             .collect();
         assert_eq!(ids, ["mount:media_hdd", "app:seerr"], "{shown}");
-        assert!(text(&shown[0]["detail"]).starts_with("Not connected, or not the drive you chose at setup. Stopped until it is back, so nothing is saved in its place: Jellyfin, Immich, Nextcloud. Connect it again"));
+        assert!(text(&shown[0]["detail"]).starts_with("Not connected, or not the drive you chose at setup. Stopped until it is connected again, so nothing is saved in its place: Jellyfin, Immich, Nextcloud. Connect it again"));
         // An app that is not stopped by the drive still has its own alert, with advice
         // a household can follow.
         assert!(text(&shown[1]["detail"]).contains("Restart app"));
@@ -8010,8 +8013,8 @@ mod user_panel_tests {
     #[test]
     fn a_reformatted_or_replaced_drive_is_told_to_run_setup_not_to_reconnect() {
         let storage = |status: &str| {
-            json!([{"id": "os", "name": "OS SSD", "status": "mounted"},
-                   {"id": "media_hdd", "name": "Media HDD", "status": status}])
+            json!([{"id": "os", "name": "System drive", "status": "mounted"},
+                   {"id": "media_hdd", "name": "Media drive", "status": status}])
         };
         let detail = |s: &Value| text(&alerts(s)[0]["detail"]).to_string();
         let wrong = detail(&json!({"storage": storage("wrong_drive")}));
@@ -8168,7 +8171,7 @@ mod user_panel_tests {
         // Apps the NAS hold stopped are one alert for the hold, not one "choose Restart app"
         // each (the start guard would refuse that).
         let mut s = json!({
-        "storage": [{"id": "media_hdd", "name": "Media HDD", "status": "mounted",
+        "storage": [{"id": "media_hdd", "name": "Media drive", "status": "mounted",
                      "network": true, "held_by_nas_watch": true}],
         "applications": [
             {"id": "jellyfin", "name": "Jellyfin", "state": "exited"},
@@ -8209,13 +8212,13 @@ mod user_panel_tests {
     fn a_failing_drive_says_so_and_to_move_it_while_it_works() {
         // smartctl reporting unreadable sectors on the HDD: the alert says what that means and
         // what to do, not only "Pending or uncorrectable sectors".
-        let drive = |id: &str, smart: Value| json!({"storage": [{"id": id, "name": "Media HDD", "status": "mounted", "smart": smart}]});
+        let drive = |id: &str, smart: Value| json!({"storage": [{"id": id, "name": "Media drive", "status": "mounted", "smart": smart}]});
         let failing = alerts(&drive(
             "media_hdd",
             json!({"status": "fail", "reason": BAD_SECTORS}),
         ));
         assert_eq!(failing[0]["level"], "critical");
-        assert_eq!(failing[0]["title"], "Media HDD is failing");
+        assert_eq!(failing[0]["title"], "Media drive is failing");
         let said = text(&failing[0]["detail"]);
         for words in [
             "can no longer be read",
@@ -8270,7 +8273,7 @@ mod user_panel_tests {
         // checked yet" with "try opening it" for each app.
         for docker in ["failed", "inactive"] {
             let mut s = json!({
-            "storage": [{"id": "media_hdd", "name": "Media HDD", "status": "mounted"}],
+            "storage": [{"id": "media_hdd", "name": "Media drive", "status": "mounted"}],
             "startup": [{"unit": "docker.service", "name": "Apps (Docker)", "enabled": true, "active": docker}],
             // The app checks fail too: said by Docker's alert, not as one of their own.
             "media": {"counts": {"fail": 2}, "checks": [{"name": "jellyfin", "status": "fail"},
@@ -8354,7 +8357,7 @@ mod user_panel_tests {
             )
             .unwrap();
         }
-        let rows = integrity(&data, true, Some("Media HDD"), "");
+        let rows = integrity(&data, true, Some("media drive"), "");
         let blocked = |id: &str| {
             rows.as_array()
                 .unwrap()
@@ -8365,7 +8368,7 @@ mod user_panel_tests {
         };
         assert_eq!(
             blocked("archive"),
-            "The Media HDD is not connected, so this copy can't be checked or kept up to date until it is back."
+            "The media drive is not connected, so this copy can't be checked or kept up to date until it is connected again."
         );
         assert!(
             blocked("usb_photos").is_null(),
@@ -8696,8 +8699,8 @@ mod round_two_tests {
         assert_eq!(network_storage(&json!({}), &root), Value::Null);
         let raised = alerts(&json!({"network_storage": shown,
         "storage": [
-            {"id": "media_hdd", "name": "Media HDD", "status": "mounted", "read_only": true, "network": true},
-            {"id": "data_ssd", "name": "Application SSD", "status": "mounted", "waiting": true},
+            {"id": "media_hdd", "name": "Media drive", "status": "mounted", "read_only": true, "network": true},
+            {"id": "data_ssd", "name": "Apps drive", "status": "mounted", "waiting": true},
         ]}));
         let ids: Vec<&str> = raised
             .as_array()
@@ -8715,14 +8718,14 @@ mod round_two_tests {
             .as_array()
             .unwrap()
             .iter()
-            .find(|a| a["title"] == "Media HDD turned read-only")
+            .find(|a| a["title"] == "Media drive stopped taking new files")
             .unwrap();
         assert!(text(&read_only["detail"]).contains("choose \"Check or repair a drive\", then \"Check a drive that stopped taking new files\""));
         assert!(raised
             .as_array()
             .unwrap()
             .iter()
-            .any(|a| a["title"] == "Application SSD is waiting for the network storage box"));
+            .any(|a| a["title"] == "Apps drive is waiting for the network storage box"));
         // A NAS drive's health is the NAS's: never a SMART alert from here.
         assert!(on_nas(
             &json!({"storage": {"media_hdd": {"network": {"transport": "iscsi"}}}}),
@@ -8748,10 +8751,10 @@ mod round_two_tests {
         );
         assert_eq!(common::ext4_errors("/dev/none", &root.join("sys")), None);
         let shown = alerts(
-            &json!({"storage": [{"id": "media_hdd", "name": "Media HDD", "status": "mounted", "fs_errors": 3}]}),
+            &json!({"storage": [{"id": "media_hdd", "name": "Media drive", "status": "mounted", "fs_errors": 3}]}),
         );
         let alert = &shown.as_array().unwrap()[0];
-        assert_eq!(alert["title"], "Media HDD has file system errors");
+        assert_eq!(alert["title"], "Media drive has file system errors");
         assert!(text(&alert["detail"]).contains("choose \"Check or repair a drive\", then \"Check a drive that stopped taking new files\""));
         let _ = fs::remove_dir_all(root);
     }
@@ -8775,7 +8778,7 @@ mod round_two_tests {
         assert!(said.starts_with("2 files were not copied"), "{said}");
         assert!(
             said.contains(
-                "not copied. 2 are too big for the room left on the USB drive. Make room"
+                "not copied. 2 are too big for the room left on the USB drive. Use a bigger USB drive"
             ),
             "{said}"
         );
@@ -8867,7 +8870,7 @@ mod round_two_tests {
         off["photos"]["deploy_immich"] = json!(false);
         assert!(!holds_photos(&off, Path::new("/srv/nekoserver")));
         let detail = |photos: bool, used: f64| {
-            let mut row = json!({"id": "data_ssd", "name": "Application SSD", "status": "mounted",
+            let mut row = json!({"id": "data_ssd", "name": "Apps drive", "status": "mounted",
                 "used_percent": used});
             if photos {
                 row["photos"] = json!(true);
@@ -9113,14 +9116,14 @@ mod behaviour_pins {
                 {"unit": "nekoserver-archive.timer", "name": "Photo archive", "active": "failed", "enabled": false}
             ],
             "storage": [
-                {"id": "media", "name": "Media HDD", "status": "missing"},
-                {"id": "data", "name": "App SSD", "status": "mounted", "used_percent": 98, "smart": {"status": "warning", "reason": "worn"}},
+                {"id": "media", "name": "Media drive", "status": "missing"},
+                {"id": "data", "name": "Apps drive", "status": "mounted", "used_percent": 98, "smart": {"status": "warning", "reason": "worn"}},
                 {"id": "nas", "name": "NAS drive", "status": "mounted", "read_only": true, "network": true, "held_by_nas_watch": true},
                 {"id": "os", "name": "System disk", "status": "mounted", "fs_errors": 2}
             ],
             "network_storage": {"targets": [{"target": "iqn.2026-01.nas:media", "state": "down"}], "portal": "10.0.0.2"},
             "arrays": [
-                {"id": "md0", "name": "Pool", "status": "rebuilding", "reason": "one drive was replaced", "progress": 50, "holds_names": ["App SSD"]},
+                {"id": "md0", "name": "Pool", "status": "rebuilding", "reason": "one drive was replaced", "progress": 50, "holds_names": ["Apps drive"]},
                 {"id": "md1", "name": "Mirror", "status": "warning", "reason": "mismatches", "mismatches": 3},
                 {"id": "md2", "name": "Spare", "status": "failing", "reason": "errors"}
             ],
@@ -9201,7 +9204,7 @@ mod behaviour_pins {
         "critical", "critical", "critical", "warning", "warning", "warning", "critical", "warning",
         "warning", "warning",
     ];
-    const PINNED_WORDS: &str = "58c773fec9bd89723d053ccb04f75744d0c01bc559604a50a053e6b7f17ce44e";
+    const PINNED_WORDS: &str = "0da5a0996d2a929c3e283537160d945070bb4c5b7e9eaefb9e42bca1e5f5e05d";
 }
 /// Tests of the short functions split out of `applications` and `backups`.
 #[cfg(test)]
@@ -9395,7 +9398,7 @@ mod job_pins {
         assert_eq!(music["restore"], json!([]));
         assert!(music.get("unit").is_none());
         // The app SSD away: no report is read, whatever is on it.
-        let blind = backups(&cfg, 1000.0, false, Some("Application SSD"));
+        let blind = backups(&cfg, 1000.0, false, Some("apps drive"));
         let archive = blind
             .as_array()
             .unwrap()
@@ -9403,7 +9406,7 @@ mod job_pins {
             .find(|r| r["id"] == "archive")
             .unwrap();
         assert!(archive["last_attempt"].is_null() && archive["last_success"].is_null());
-        assert!(text(&archive["blocked"]).starts_with("The Application SSD is not connected"));
+        assert!(text(&archive["blocked"]).starts_with("The apps drive is not connected"));
         fs::remove_dir_all(root).unwrap();
     }
 }
@@ -9561,7 +9564,7 @@ mod split_tests {
     #[test]
     fn filesystem_errors_are_said_from_the_first_one() {
         let said = |id: &str, errors: u64| {
-            let d = json!({"id":id,"name":"App SSD","status":"mounted","fs_errors":errors});
+            let d = json!({"id":id,"name":"Apps drive","status":"mounted","fs_errors":errors});
             alerts(|out| drive_state_alert(out, &d, "", ""))
                 .into_iter()
                 .any(|(_, title)| title.ends_with("has file system errors"))
@@ -9626,7 +9629,7 @@ mod split_tests {
         // and a drive that is the wrong one, do not (there is nothing to stop using).
         assert!(text(&out.0[0]["detail"]).ends_with(GONE_FOR_GOOD));
         for other in [
-            json!({"id": "media", "name": "Media HDD", "status": "missing"}),
+            json!({"id": "media", "name": "Media drive", "status": "missing"}),
             json!({"id": "d3", "name": "Extra drive d3", "status": "wrong_drive"}),
         ] {
             let mut said = Alerts(vec![]);
@@ -9635,7 +9638,7 @@ mod split_tests {
         }
         let said = text(&out.0[0]["detail"]).to_string();
         assert!(
-            said.contains("without their files until it is back: Jellyfin, Immich."),
+            said.contains("without their files until it is connected again: Jellyfin, Immich."),
             "{said}"
         );
         assert!(!said.contains("Another drive is connected"), "{said}");

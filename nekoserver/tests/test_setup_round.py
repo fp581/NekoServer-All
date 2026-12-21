@@ -1036,7 +1036,7 @@ class DocsTests(unittest.TestCase):
         order = [
             steps.index(words)
             for words in (
-                'where to store your apps and files',
+                'where should nekoserver store your apps and files',
                 'dashboard pin',
                 'set up your phone',
                 'uses your home network',

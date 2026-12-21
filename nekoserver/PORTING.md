@@ -60,8 +60,8 @@ Shared code must never call a package manager itself. `tests/test_host.py` fails
 
 ## Rules that stay the same on every family
 
-- **Storage.** A missing data disk must stop Docker, Samba and the apps rather than let them write to the system disk (`RequiresMountsFor=` drop-ins).
-- **Docker.** An existing Docker installation and its data are never adopted or moved silently. Docker must not start before its data folder is on the SSD.
+- **Storage.** A missing data disk must stop Docker, Samba and the apps rather than let them write to the system drive (`RequiresMountsFor=` drop-ins).
+- **Docker.** An existing Docker installation and its data are never adopted or moved silently. Docker must not start before its data folder is on the apps drive.
 - **Apps listen on 127.0.0.1.** Ports Docker publishes skip host firewalls (ufw, firewalld), so the apps are reached only through the gateway, Tailscale and Samba, which are host services a firewall does govern.
 - **Backups.** App data is portable between families. Host settings are not. A restore keeps numeric ownership but maps accounts on the destination, and it never blindly replaces the user database or a service's configuration.
 - **Desktop features** (TV, OpenRGB lighting) are optional. The TV step (`modules/tv.py`) uses the family's `packages` map for Steam, the Vulkan drivers, the browser and BlueZ, and `tv.STEAM_SOURCES` says, per family, what the owner switches on before the repositories offer Steam; a family without a Steam package returns a reason from `tv.unavailable_reason`.

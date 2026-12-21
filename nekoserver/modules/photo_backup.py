@@ -469,7 +469,7 @@ def run(ctx):
     ctx.log(
         'Enabled weekly USB copy of '
         + what_is_copied(photos, cloud)
-        + '; when the USB drive is absent the run fails visibly instead of writing to the OS disk'
+        + '; when the USB drive is absent the run fails visibly instead of writing to the system drive'
     )
 
 
