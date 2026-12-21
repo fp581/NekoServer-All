@@ -3781,7 +3781,8 @@ def trouble(error, config):
 
     raw = str(error).strip()
     if not isinstance(error, (OSError, migrate.CopyStopped)):
-        return app_names(raw).rstrip('.') + '.', ''
+        said = app_names(raw).rstrip('.')
+        return said[:1].upper() + said[1:] + '.', ''
     which = TROUBLE_ERRNO.get(getattr(error, 'errno', None))
     which = which or next((w for text, w in TROUBLE_TEXT if text in raw), None)
     path = getattr(error, 'filename', None) or getattr(error, 'target', None)
@@ -4946,7 +4947,8 @@ def finish_cut_move(job, saved):
     except RuntimeError as error:
         # What was stopped before the refusal is in the journal (note): finish_held starts it
         # again, and the finish is tried again at the next start or with Try again.
-        raise RuntimeError(f'your apps could not be stopped for it. {app_names(str(error)).rstrip(".")}') from error
+        said = app_names(str(error)).rstrip('.')
+        raise RuntimeError(f'Your apps could not be stopped for it. {said[:1].upper()}{said[1:]}.') from error
     # Once the old folders started to be retired there is nothing left to carry over. Carrying
     # over never deletes, and what it can not add stays at the old place (in the old copy), so
     # the finish goes on whatever it says.

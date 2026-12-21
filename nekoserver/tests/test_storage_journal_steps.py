@@ -576,7 +576,7 @@ class FinishedAtTheStartTests(Marked):
         self.assertEqual(self.started, [[UNIT]])
         self.assertEqual(saved_journal(self.root)['undo']['stopped'], [])
         result = last_result(self.root)
-        self.assertIn('your apps could not be stopped for it', result['message'])
+        self.assertIn('Your apps could not be stopped for it', result['message'])
         self.assertIn('The apps it had stopped are running again.', result['message'])
         # Every drive it needs is here: Try again is the way, never "Finish without that drive".
         self.assertNotIn('Finish without that drive', result['advice'])
@@ -626,7 +626,7 @@ class FinishedAtTheStartTests(Marked):
         with mock.patch.object(storage_jobs, 'setup_again', side_effect=RuntimeError('setup failed')):
             self.assertEqual(self.finish(), 1)
         self.assertEqual(last_result(self.root)['state'], 'failed')
-        self.assertEqual(last_result(self.root)['message'], 'Finishing the change at the start stopped. setup failed.')
+        self.assertEqual(last_result(self.root)['message'], 'Finishing the change at the start stopped. Setup failed.')
         self.assertIn('Try again', last_result(self.root)['advice'])
         self.assertIn('Cancel this change', last_result(self.root)['advice'], 'a change that needs no drive')
         self.assertIsNotNone(saved_journal(self.root))
