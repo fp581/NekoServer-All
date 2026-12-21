@@ -377,6 +377,13 @@ class QuotedCommandTests(unittest.TestCase):
         for wanted in ('sudo bash install.sh', 'sudo tailscale up', 'sensors-detect', '"rgb": false', 'my-config.json'):
             self.assertEqual(self.APP.count(wanted), 1, wanted)
 
+    def test_the_recovery_menu_choices_are_the_menu_s_own(self):
+        menu = json.loads((ROOT / 'runtime' / 'src' / 'shared.json').read_text())['recovery_menu']
+        quoted = {'MENU_DRIVES': 'drive_section', 'MENU_CHECK_DRIVE': 'check_drive', 'MENU_FIX_COPIES': 'fix_copies'}
+        for name, key in quoted.items():
+            self.assertEqual(FrozenMarkerTests().constant(name), menu[key], name)
+            self.assertEqual(self.APP.count(menu[key]), 1, name + ' is quoted through its constant only')
+
     def test_they_are_what_setup_and_its_tools_take(self):
         def source(name):
             return (ROOT / name).read_text()

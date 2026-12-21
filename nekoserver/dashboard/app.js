@@ -55,6 +55,11 @@ const SECURITY_UPDATES_OFF = SECURITY_UPDATES_KEY + ': false';
 const MONTHLY_UPDATES_OFF = '"system_updates_monthly": false';
 const MAINTENANCE_KEY = 'maintenance';
 const HEALTH_WAIT_KEY = 'health_wait_seconds';
+// The recovery menu's choices as it shows them (runtime/src/shared.json recovery_menu,
+// which the menu takes them from), for sentences that tell a person which to pick.
+const MENU_DRIVES = 'Check or repair a drive';
+const MENU_CHECK_DRIVE = 'Check a drive that stopped taking new files';
+const MENU_FIX_COPIES = 'Fix damaged backup copies';
 
 /* The value of the first rule whose condition holds, else the fallback: a readable
  * replacement for chains of "a ? b : c ? d : e". Rules: [[condition, value], ...]. */
@@ -934,7 +939,11 @@ function driveIssues(s, add) {
         name + ' stopped taking new files',
         'Linux stopped writing to it after errors. The apps that save files there are stopped. To check the drive, run  ' +
           RECOVER_COMMAND +
-          '  and choose "Check or repair a drive", then "Check a drive that stopped taking new files".',
+          '  and choose "' +
+          MENU_DRIVES +
+          '", then "' +
+          MENU_CHECK_DRIVE +
+          '".',
         'storage',
         'critical'
       );
@@ -8202,7 +8211,11 @@ function driveCard(disk, old, arrays) {
         'This drive no longer accepts new files: Linux made it read-only after errors. The apps that save files there are stopped. ' +
           'To check it, run  ' +
           RECOVER_COMMAND +
-          '  and choose "Check or repair a drive", then "Check a drive that stopped taking new files".'
+          '  and choose "' +
+          MENU_DRIVES +
+          '", then "' +
+          MENU_CHECK_DRIVE +
+          '".'
       )
     );
   } else if (disk.waiting === true) {
@@ -9087,7 +9100,7 @@ const GUIDES = {
       'When a backup copy no longer matches its fingerprint (checksum), you need a copy that still matches. Never delete the other copies.',
     steps: [
       'Connect the USB backup drive if you have one, so both copies are checked.',
-      'Start the recovery helper below and choose “Check or repair a drive”, then “Fix damaged backup copies”.',
+      'Start the recovery helper below and choose “' + MENU_DRIVES + '”, then “' + MENU_FIX_COPIES + '”.',
       'If no copy matches any more, the helper asks what to do. You can leave it as it is for now, or accept that this saved copy is lost (the helper then moves it to the folder neko-damaged). Until you decide, the monthly snapshot and updates wait.'
     ],
     recover: true
