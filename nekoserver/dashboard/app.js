@@ -2573,7 +2573,8 @@ const RESTORE_NAMES = {
   music_restore: 'music',
   app_restore: 'apps',
   host_restore: 'host & user files',
-  // Not a backup row's: asked for whenever a nest is paired (collect.rs nest_restore_said).
+  // Not a backup row's: asked for whenever a nest is paired, each nest counted by its own
+  // last restore (collect.rs nest_restore_said; nestRestoreWords names them).
   nest_restore: 'Family Nest'
 };
 /* How a restore test is tried and how it is recorded: a restore done with the recovery
@@ -2583,6 +2584,27 @@ const RESTORE_HOW =
 /* A restore from a nest counts by itself once it has worked: nothing to record. */
 const NEST_RESTORE_HOW =
   ' For Family Nest, bring back a folder with the Restore files card on the Family Nest page, and look at what came back. It counts as soon as it has worked.';
+/* With more than one nest, which of them a restore was tried from (collect.rs nest_backup
+ * `restore`): from how many it worked, and the names the Family Nest page shows for the
+ * nests where it did not work or was not tested yet. With one nest the other words say it all. */
+function nestRestoreWords(s) {
+  const nests = list(object(s.nest).backups);
+  if (nests.length < 2) {
+    return '';
+  }
+  const names = found => found.map(n => text(n.from, 'the family nest')).join(', ');
+  const failed = nests.filter(n => n.restore === 'not_working'),
+    untested = nests.filter(n => !['seen', 'not_working'].includes(n.restore));
+  return (
+    ' Family Nest: restoring worked from ' +
+    (nests.length - failed.length - untested.length) +
+    ' of ' +
+    nests.length +
+    ' nests.' +
+    (failed.length ? ' Did not work: ' + names(failed) + '.' : '') +
+    (untested.length ? ' Not tested yet: ' + names(untested) + '.' : '')
+  );
+}
 /* Restore confidence for the backups this server actually makes: each kind of data
  * needs its own witnessed restore test, and "Yes" only once every one has passed. Each
  * test's answer is the collector's (collect.rs restore_said, setup's finishing page's own
@@ -2608,8 +2630,9 @@ function restoreTried(s) {
     untested = needed.filter(id => !['seen', 'not_working'].includes(said[id]));
   const names = ids => ids.map(id => RESTORE_NAMES[id]).join(', ');
   const others = [...failed, ...untested].filter(id => id !== 'nest_restore');
+  const nestLeft = [...failed, ...untested].includes('nest_restore');
   const how =
-    (others.length ? RESTORE_HOW : '') + ([...failed, ...untested].includes('nest_restore') ? NEST_RESTORE_HOW : '');
+    (nestLeft ? nestRestoreWords(s) : '') + (others.length ? RESTORE_HOW : '') + (nestLeft ? NEST_RESTORE_HOW : '');
   if (failed.length) {
     return {
       result: ['fail', 'Did not work'],
