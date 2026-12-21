@@ -348,6 +348,8 @@ class DashboardInBrowserTests(unittest.TestCase):
         (media,) = self.browse(('pageText', {'route': 'media', 'id': 'media-folders'}))
         self.assertIn('E21', media)
         self.assertNotIn('Unlock', media)
+        (keys,) = self.browse(('pageKeys', {'route': 'media', 'id': 'media-folders'}))
+        self.assertNotIn('media-unlock', keys)
 
     def test_a_phone_at_200_percent_zoom_needs_no_sideways_scrolling(self):
         # A 390 px phone at 200% zoom is 195 CSS pixels wide: the cards' badges ("Won't start
@@ -628,6 +630,7 @@ class DrivesStuckInBrowserTests(DrivesInBrowserTests):
                         shown['needs'], ['Media and backups drive: connected', 'Extra drive d3: not connected']
                     )
                     self.assertEqual(shown['buttons'], [['Try again', True], ['Finish without that drive', False]])
+                    self.assertEqual(shown['keys'], [['data-retry', True], ['data-give-up', False]])
                     self.assertFalse(shown['wide'], shown['out'])
                     self.assertEqual(answer['dialog'], {'typed': False, 'focused': 'drive-pin', 'wide': False})
                     sent = [r for r in self.control.asked if r.get('op') == 'app_data_give_up']

@@ -11239,7 +11239,7 @@ function typedDialog(
     pinField = el('label', 'field', 'Your PIN');
   typedField.append(typed);
   pinField.append(pin);
-  const go = el('button', look, action);
+  const go = keyed(el('button', look, action), DIALOG_GO);
   go.type = 'submit';
   go.disabled = true;
   const asked = wanted !== null;
@@ -11371,7 +11371,10 @@ function extraDriveActions(d, row, busy, actions, nodes) {
     actions.append(media);
   }
   if (row.can_release) {
-    const stop = button('Stop using this drive', () => releaseDisk(d));
+    const stop = keyed(
+      button('Stop using this drive', () => releaseDisk(d)),
+      'release:' + d.drive
+    );
     stop.disabled = busy;
     actions.append(stop);
   } else if (row.why_not) {
@@ -11393,8 +11396,11 @@ function awayDriveCard(row, busy) {
     )
   );
   if (row.can_release) {
-    const stop = button('Stop using this drive', () =>
-      releaseDisk({ drive: row.drive, drive_words: name, old_copy_words: row.old_copy_words })
+    const stop = keyed(
+      button('Stop using this drive', () =>
+        releaseDisk({ drive: row.drive, drive_words: name, old_copy_words: row.old_copy_words })
+      ),
+      'release:' + row.drive
     );
     stop.setAttribute('aria-label', 'Stop using ' + name);
     stop.disabled = busy;
@@ -11717,7 +11723,10 @@ function oldCopyActions(row, k, copy, busy, whyNot, backWhyNot) {
     instead.disabled = busy || t.ok !== true;
     actions.append(instead);
   }
-  const gone = button('Delete the old copy', () => deleteOld(k, copy), 'button small danger');
+  const gone = keyed(
+    button('Delete the old copy', () => deleteOld(k, copy), 'button small danger'),
+    'delete-old:' + text(copy.id)
+  );
   gone.disabled = busy || !!whyNot;
   actions.append(gone);
   row.append(actions);
@@ -11740,7 +11749,10 @@ function keptCard(row, busy) {
     card.append(el('p', '', 'What is in it: ' + words(row.names).join(', ')));
   }
   card.append(hint(text(row.where_words)));
-  const gone = button(KEPT_DELETE, () => deleteKept(row), 'button small danger');
+  const gone = keyed(
+    button(KEPT_DELETE, () => deleteKept(row), 'button small danger'),
+    'delete-kept:' + row.id
+  );
   gone.disabled = busy || !!text(row.delete_why_not);
   const actions = el('div', 'update-actions');
   actions.append(gone);
@@ -11843,7 +11855,7 @@ function tickDialog(title, heading, said, tickWords, label, go) {
   tick.addEventListener('change', () => {
     press.disabled = !tick.checked;
   });
-  openDialog(title, heading, [...said.map(line => el('p', '', line)), ack, press]);
+  openDialog(title, heading, [...said.map(line => el('p', '', line)), ack, keyed(press, DIALOG_GO)]);
 }
 function kindCard(k, busy, signed, outcome) {
   const card = el('article', 'card drive-kind');
@@ -12003,7 +12015,10 @@ function stuckBox(job) {
     nodes.push(el('h4', '', 'Drives this change needs'), drives);
   }
   const actions = el('div', 'update-actions');
-  const again = button('Try again', () => finishStuck('data-retry'), 'button small');
+  const again = keyed(
+    button('Try again', () => finishStuck('data-retry'), 'button small'),
+    'data-retry'
+  );
   again.disabled = needs.away.length > 0;
   actions.append(again);
   // Cancel this change also once a Try again could not finish it with every drive there
@@ -12012,7 +12027,13 @@ function stuckBox(job) {
   if (needs.away.length || !needs.named || tried) {
     const away = needs.away.length > 0;
     const label = away ? FINISH['data-give-up'][2] : LET_GO_LABEL;
-    actions.append(button(label, () => finishStuck('data-give-up', away), 'button small danger'));
+    // Keyed by what it is for: a lost drive, or a change let go with every drive here.
+    actions.append(
+      keyed(
+        button(label, () => finishStuck('data-give-up', away), 'button small danger'),
+        away ? 'data-give-up' : 'data-let-go'
+      )
+    );
   }
   nodes.push(actions);
   if (needs.away.length) {
@@ -12162,7 +12183,12 @@ function renderDrives() {
   );
   const kept = list(look?.kept).filter(row => typeof object(row).id === 'string');
   if (kept.length) {
-    nodes.push(drivesGrid(kept, row => keptCard(row, busy), 'Set-aside files', ''));
+    nodes.push(
+      marked(
+        drivesGrid(kept, row => keptCard(row, busy), 'Set-aside files', ''),
+        'drives-kept'
+      )
+    );
   }
   // Found and not recorded by NekoServer (storage_jobs.py found_rows): information only, no button.
   const found = list(look?.found).filter(row => typeof object(row).words === 'string');

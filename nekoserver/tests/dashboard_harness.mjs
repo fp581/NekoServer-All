@@ -577,8 +577,7 @@ function keptPage() {
   return byIdOf;
 }
 /* Every word under an element, in the order the page shows it. */
-const wordsUnder = node =>
-  [node.textContent, node.value, ...node.children.map(wordsUnder)].filter(Boolean).join('\n');
+const wordsUnder = node => [node.textContent, node.value, ...node.children.map(wordsUnder)].filter(Boolean).join('\n');
 /* The keys and parts of each element a call has shown so far, as they were when shown
    (marksOf below). */
 let seen = [];
@@ -1417,10 +1416,11 @@ SPECIAL.nestSlotSaves = async () => {
 /* The steps both flows below take as a person does, in the window when one is open, else on
    the page: shared so each flow keeps only its own. */
 const showing = (byId, dialog, id) => (dialog.open ? byId('dialog-content') : byId(id));
-/* The button with these words pressed; a missing one is an error that shows what is there. */
+/* The button with this key (or else these words) pressed; a missing one is an error that
+   shows what is there. */
 function pressNamed(node, words) {
-  const pressed = buttonNamed(node, words);
-  if (!pressed) throw new Error('No button ' + words + ' in:\n' + shown(node));
+  const pressed = control(node, words);
+  if (!pressed) throw new Error('No button ' + words + ' in:\n' + wordsUnder(node));
   return press(pressed);
 }
 /* A tick whose words start so ticked, or words typed into a box by its id. */
@@ -1458,6 +1458,10 @@ function seenAfter(byId, dialog, id) {
     title: dialog.open ? byId('dialog-title').textContent : null,
     buttons: buttonsIn(byId(id)),
     windowButtons: dialog.open ? buttonsIn(byId('dialog-content')) : [],
+    // The same by key, for the buttons that have one, and the page's marked parts.
+    controls: controlsIn(byId(id)),
+    windowControls: dialog.open ? controlsIn(byId('dialog-content')) : [],
+    parts: partsIn(byId(id)),
     said: byId('toast').textContent
   };
 }
@@ -1541,6 +1545,15 @@ SPECIAL.drivesFlow = async ({
 };
 const text = v => (typeof v === 'string' ? v : '');
 
+/* Each button under a node that has a key, by its key, with whether it is off. */
+function controlsIn(node) {
+  return buttonsOf(node)
+    .filter(n => n.dataset?.focus)
+    .map(n => [n.dataset.focus, n.disabled === true]);
+}
+function buttonsOf(node) {
+  return [...(node.tag === 'button' ? [node] : []), ...node.children.flatMap(buttonsOf)];
+}
 /* Each button under a node, with whether it is off. */
 function buttonsIn(node) {
   const found = [];

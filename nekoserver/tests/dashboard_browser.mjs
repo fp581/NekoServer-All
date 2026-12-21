@@ -161,6 +161,7 @@ const CHECKS = {
       title: document.querySelector('.media-outcome .badge').textContent.trim(),
       needs: [...document.querySelectorAll('.drive-needs li')].map(li => li.textContent),
       buttons: [...document.querySelectorAll('.media-outcome button')].map(b => [b.textContent, b.disabled]),
+      keys: [...document.querySelectorAll('.media-outcome button')].map(b => [b.dataset.focus, b.disabled]),
       wide: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
       out: [...document.querySelectorAll('body *')]
         .filter(
@@ -393,6 +394,11 @@ const CHECKS = {
   async pageText(browser, { route, id }) {
     const page = await open(browser, route);
     return page.evaluate(n => document.getElementById(n).innerText, id);
+  },
+  /* The keys of the controls in the element `id` on page `route`. */
+  async pageKeys(browser, { route, id }) {
+    const page = await open(browser, route);
+    return page.evaluate(n => [...document.querySelectorAll('#' + n + ' [data-focus]')].map(c => c.dataset.focus), id);
   },
   /* The Backup cards page against a stand-in control service: whether it is in the menu,
      what it says of the set, the drives it finds when asked, and an enrolment through its
