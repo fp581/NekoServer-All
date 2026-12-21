@@ -212,6 +212,12 @@ html [hidden][hidden] {
   background: var(--raised);
   color: var(--text);
 }
+/* A longer label (a translation) wraps inside the sidebar instead of pushing out of it. */
+.nav-text,
+.brand-name {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
 .count {
   font-size: 12px;
   padding: 1px 7px;
@@ -689,9 +695,7 @@ h1 {
   font-size: 16px;
   display: block;
   font-weight: 560;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: break-word;
 }
 .summary-icon {
   color: var(--purple);
@@ -2423,6 +2427,9 @@ body.tv {
     border: 0;
     border-radius: 12px;
     padding: 4px 0;
+    min-width: 0;
+    text-align: center;
+    overflow-wrap: break-word;
   }
   .tabbar span {
     font-size: 21px;
