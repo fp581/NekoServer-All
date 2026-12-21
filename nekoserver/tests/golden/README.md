@@ -38,7 +38,10 @@ renders; the shipped file leaves them off until setup asks.
 
 ## The files
 
-Unit files keep their own names (`nekoserver-app-backup.timer`, ...). Drop-ins are named
+Unit files keep their own names (`nekoserver-app-backup.timer`, ...): among them
+`nekoserver-subtitles-guard.service` (`bazarr_setup.guard_unit`, written by the media step
+wherever Bazarr is set up), which stops Bazarr when a failed upgrade puts back a release
+that does not know it. Drop-ins are named
 by their folder and file, and the settings files by where setup writes them:
 
 | Golden name | Written to | By |
