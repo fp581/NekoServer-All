@@ -3211,8 +3211,13 @@ KIND_STEPS = {
     'music': ('media', 'music', 'music_backup', 'samba'),
     'backups': ('app_backup', 'host_backup', 'photo_backup', 'maintenance', 'backup_cards'),
 }
-STEP_LINE = re.compile(r'(?:^|\] )(START|PASS|FAILED|NEEDS SETUP|UNAVAILABLE|BLOCKED) ([a-z_]+)')
-FINE = ('PASS', 'UNAVAILABLE')
+# The installer's log markers (installer.MARKERS writes them): a format, read in logs an older
+# release wrote too, so never reworded or translated.
+PASSED, NEEDS_SETUP, NOT_HERE = 'PASS', 'NEEDS SETUP', 'UNAVAILABLE'
+STEP_MARKERS = ('START', PASSED, 'FAILED', NEEDS_SETUP, NOT_HERE, 'BLOCKED')
+FINISHED_MARKER = 'Finished:'
+STEP_LINE = re.compile(r'(?:^|\] )(' + '|'.join(STEP_MARKERS) + r') ([a-z_]+)')
+FINE = (PASSED, NOT_HERE)
 # NEEDS SETUP is a pass only for the backup steps (their drive not plugged in): a step that
 # points an app at its folders may stop for the person before it wrote them.
 BACKUP_STEPS = ('photo_backup', 'music_backup', 'backup_cards', 'app_backup', 'host_backup')
@@ -3231,10 +3236,10 @@ def refused_place(job, kind):
         found = STEP_LINE.search(line)
         if found:
             last[found[2]], ended = found[1], False
-        elif 'Finished:' in line:
+        elif FINISHED_MARKER in line:
             ended = True
     return not ended or any(
-        last.get(step, 'PASS') not in (*FINE, *(('NEEDS SETUP',) if step in BACKUP_STEPS else ()))
+        last.get(step, PASSED) not in (*FINE, *((NEEDS_SETUP,) if step in BACKUP_STEPS else ()))
         for step in (*PLACE_STEPS, *KIND_STEPS.get(kind, ()))
     )
 
