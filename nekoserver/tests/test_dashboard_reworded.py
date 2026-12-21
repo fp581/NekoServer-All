@@ -165,5 +165,20 @@ class ProcessTableTests(unittest.TestCase):
         self.assertEqual([c['label'] for c in cells], ['Process', 'App', 'Processor', 'Memory', 'Number'])
 
 
+@unittest.skipUnless(NODE, 'node is not installed')
+class FanPresetTests(unittest.TestCase):
+    """The fan curve presets are found by id, never by their buttons' names (B4)."""
+
+    def test_each_preset_has_an_id_beside_its_name(self):
+        (presets,) = page(('fanPresets', None))
+        self.assertEqual(
+            presets['buttons'],
+            [['preset:silent', 'Silent'], ['preset:balanced', 'Balanced'], ['preset:performance', 'Performance']],
+        )
+        # A curve set up afresh starts as Balanced.
+        self.assertEqual(presets['start'], presets['curves'][1])
+        self.assertEqual(len({json.dumps(c) for c in presets['curves']}), 3)
+
+
 if __name__ == '__main__':
     unittest.main()

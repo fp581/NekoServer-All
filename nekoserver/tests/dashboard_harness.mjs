@@ -166,7 +166,9 @@ const DETAILED = new Set([
   // A drive array member's row: its badge.
   'memberBadge',
   // A row of the Processes table: its cells.
-  'processCells'
+  'processCells',
+  // A fan curve's preset buttons.
+  'fanPresets'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -243,7 +245,8 @@ const ASK_PAGE = [
   'nestHostCard',
   'nestNewSlotCard',
   'memberRow',
-  'processRow'
+  'processRow',
+  'presetRow'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -1624,6 +1627,28 @@ SPECIAL.processCells = process => {
     label: td.dataset.label,
     menu: td.children.some(n => n.tag === 'button')
   }));
+};
+
+/* A fan card's preset buttons: their names and keys, and the curve a new card starts with
+   next to the one each button puts in. */
+SPECIAL.fanPresets = () => {
+  keptPage();
+  const card = {
+    draft: { points: [] },
+    editor: { selected: 0 },
+    edited() {
+      /* the chart is not drawn here */
+    }
+  };
+  const presets = app.presetRow(card).children.filter(b => text(b.dataset.focus).startsWith('preset:'));
+  return {
+    buttons: presets.map(b => [b.dataset.focus, b.textContent]),
+    start: app.draftFrom(null, []).points,
+    curves: presets.map(b => {
+      b.clicked();
+      return card.draft.points;
+    })
+  };
 };
 
 /* One call after the other: the ones above each bring their own page and server. */

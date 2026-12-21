@@ -5926,28 +5926,38 @@ function renderSensors() {
  * slider being moved is never replaced by a refresh. */
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const CURVE = { left: 38, right: 312, top: 12, bottom: 172, tMin: 20, tMax: 100 };
+/* The fan curve presets: each one's id, the name on its button, and its points. */
 const PRESETS = {
-  Silent: [
-    [30, 20],
-    [50, 30],
-    [65, 50],
-    [78, 80],
-    [88, 100]
-  ],
-  Balanced: [
-    [30, 25],
-    [45, 35],
-    [60, 55],
-    [72, 80],
-    [84, 100]
-  ],
-  Performance: [
-    [30, 40],
-    [45, 55],
-    [58, 75],
-    [68, 90],
-    [78, 100]
-  ]
+  silent: {
+    label: 'Silent',
+    points: [
+      [30, 20],
+      [50, 30],
+      [65, 50],
+      [78, 80],
+      [88, 100]
+    ]
+  },
+  balanced: {
+    label: 'Balanced',
+    points: [
+      [30, 25],
+      [45, 35],
+      [60, 55],
+      [72, 80],
+      [84, 100]
+    ]
+  },
+  performance: {
+    label: 'Performance',
+    points: [
+      [30, 40],
+      [45, 55],
+      [58, 75],
+      [68, 90],
+      [78, 100]
+    ]
+  }
 };
 const FAN_MODES = [
   ['auto', 'Motherboard'],
@@ -6471,7 +6481,7 @@ function draftFrom(setting, temps) {
     fixed: numeric(s.fixed) ? Math.max(20, s.fixed) : 60, // never below the 20 % floor
     sensors: curveSensors(s, temps),
     hysteresis: savedHysteresis(s),
-    points: list(s.points).length ? s.points.map(p => [...p]) : PRESETS.Balanced.map(p => [...p]),
+    points: list(s.points).length ? s.points.map(p => [...p]) : PRESETS.balanced.points.map(p => [...p]),
     min: numeric(s.min) ? s.min : 20,
     name: text(s.name)
   };
@@ -6590,18 +6600,17 @@ function sensorPicker(card, temps) {
 }
 function presetRow(card) {
   const row = el('div', 'chips presets');
-  for (const [name, points] of Object.entries(PRESETS)) {
-    row.append(
-      button(
-        name,
-        () => {
-          card.draft.points = points.map(p => [...p]);
-          card.editor.selected = -1;
-          card.edited();
-        },
-        'button small secondary'
-      )
+  for (const [id, { label, points }] of Object.entries(PRESETS)) {
+    const preset = button(
+      label,
+      () => {
+        card.draft.points = points.map(p => [...p]);
+        card.editor.selected = -1;
+        card.edited();
+      },
+      'button small secondary'
     );
+    row.append(keyed(preset, 'preset:' + id));
   }
   row.append(button('+ Point', () => addPoint(card), 'button small secondary'));
   return row;
