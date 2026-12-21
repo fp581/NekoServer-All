@@ -70,6 +70,7 @@ from neko_common import (
     tag_rank,
 )
 from neko_common import Fact, mounted_here, take_places
+from translatable import filled, listed, technical
 
 # Every module the upgrade uses is loaded now, before any setup runs: a way back runs an
 # older release's setup, and that one may delete this release's folder as a spare.
@@ -127,8 +128,7 @@ UNFINISHED_MONTHLY = 'An app update or the monthly check is not finished yet; it
 # Every job that holds the backups' shared lock (installer/recovery.lock), so the person
 # knows what to wait for.
 SHARED_LOCK_HELD = (
-    'A backup, an app update or a change from Your apps (the download VPN, the TMDB key or the download '
-    'sources) is running'
+    'A backup, an app update or a change to the download VPN, the TMDB key or the download sources is running'
 )
 
 
@@ -432,7 +432,8 @@ def setup_problem(setup, project, settings, account, log_file, failing=(), subje
     failed = FAILED_LINE.findall(said)
     new = [line for line in failed if line[len(installer.LOG_FAILED) :].split(':')[0] not in failing]
     if new or (code == installer.STEP_FAILED and not failed):
-        return f'{subject} ended with a failed step ({"; ".join(new) or f"exit code {code}"}; the log: {log_file})'
+        failed_words = listed([technical(line) for line in new], 'plain') if new else f'exit code {code}'
+        return f'{subject} ended with a failed step ({failed_words}; the log: {log_file})'
     if code in (installer.WAITING, installer.STEP_FAILED) and FINISHED_LINE.search(said):
         return None
     if not STARTED_LINE.search(said):
@@ -520,13 +521,17 @@ def works_on(config, tag, before, version_now, running_now):
     now = step_states(config)
     lost = sorted(step for step in set(before) - {ASSISTANT} if now.get(step) not in (DONE, *WAITING_STATES))
     if lost:
-        return 'these steps worked before and do not now: ' + ', '.join(lost)
+        return filled('these steps worked before and do not now: {steps}', steps=listed([technical(s) for s in lost]))
     wanted = release_name(numbers(tag))
     if version_now(wanted) != wanted:
         return f'the dashboard does not answer with {wanted}'
     behind = running_now(wanted)
     if behind:
-        return f'these services do not run {wanted}: ' + ', '.join(behind)
+        return filled(
+            'these services do not run {release}: {units}',
+            release=wanted,
+            units=listed([technical(unit) for unit in behind]),
+        )
     return None
 
 
@@ -759,7 +764,7 @@ def room_short(config, free=None):
     if left >= UPGRADE_ROOM:
         return None
     return (
-        f'The app SSD has {left / 1000**3:.1f} GB free, and an upgrade needs about {UPGRADE_ROOM // 1000**3} GB '
+        f'The apps drive has {left / 1000**3:.1f} GB free, and an upgrade needs about {UPGRADE_ROOM // 1000**3} GB '
         '(its download and build); nothing was changed. Free some room on it, then start the upgrade again'
     )
 
@@ -785,7 +790,8 @@ def upgrade_held(
     previous = kept_release(config, ssd(config) / RELEASES / ('v' + VERSION))
     if not (previous / 'install.sh').is_file():
         out(
-            f'This release\'s files are not kept on the SSD ({previous}), so there would be no way back; run  sudo bash install.sh  first'
+            f'This release\'s files are not kept on the apps drive ({previous}), so there would be no way back. '
+            'Nothing was changed. Run  sudo bash install.sh  first, then start the upgrade again'
         )
         return 2
     downloaded = None
@@ -813,6 +819,8 @@ def upgrade_held(
         unfinished=steps_unfinished(config),
         units=[unit.name for unit in installed_units()],
     )
+    if not downloaded:
+        out(f'Downloading NekoServer {tag}...')
     try:
         project = downloaded or download(tag, work, get)
     except DOWNLOAD_ERRORS as exc:
@@ -823,18 +831,17 @@ def upgrade_held(
         return 2
     # Not "it builds the background program": since 1.2.8 it is mostly the release's
     # ready-built one, taken in seconds (seen on a real server: 2 minutes 41 in all).
-    out(f'Setting up {tag} (a few minutes; longer when the background program is compiled). The log: {log_file}')
+    out(f'Installing {tag} (a few minutes; longer when the background program is compiled). The log: {log_file}')
     record('installing', journal, project=str(project))
     problem = setup_problem(setup, project, settings, account, log_file, failing)
     if isinstance(problem, SetupRefused):
         # Nothing was set up, so the older setup is not run (it would be refused the same way).
         journal.unlink(missing_ok=True)
-        changed = f'The monthly update was finished by {tag}; nothing else' if downloaded else 'Nothing'
-        said = f'The upgrade to {tag} did not start: {problem}. {changed} was changed; this server stays on {VERSION}'
-        out(Fact(Fact.NEEDS_TERMINAL, said) if problem.needs_terminal else said)
+        out(refused_words(tag, problem, downloaded))
         return 2
     if problem is None:
         record('verifying', journal)
+        out(f'Checking that the server works with {tag}...')
         problem = checked(check or (lambda: verify(config, tag, before)))
     if problem is None:
         journal.unlink(missing_ok=True)
@@ -845,8 +852,38 @@ def upgrade_held(
         )
         return 0
     record('failed', journal, problem=problem)
-    out(f'The upgrade to {tag} did not pass: {problem}. Putting {VERSION} back...')
+    out(f'The upgrade to {tag} did not pass: {problem}. Going back to {VERSION}...')
     return go_back(previous, settings, account, log_file, out, setup, journal, before)
+
+
+# An upgrade whose setup changed nothing (SetupRefused), and one only setup run in a
+# terminal can clear (Arch's new packages, openSUSE's Python): said with the command.
+NOT_STARTED = 'The upgrade to {tag} did not start: {problem}. Nothing was changed; this server stays on {version}'
+NOT_STARTED_AFTER_MONTHLY = (
+    'The upgrade to {tag} did not start: {problem}. {tag} finished the monthly update, and nothing else was '
+    'changed; this server stays on {version}'
+)
+TERMINAL_FIRST = (
+    'The upgrade to {tag} needs setup run in a terminal first. Nothing was changed; this server stays on {version}. '
+    'On the server, run  sudo bash install.sh  in a terminal, then start the upgrade again. What setup said: '
+    '{problem}'
+)
+TERMINAL_FIRST_AFTER_MONTHLY = (
+    'The upgrade to {tag} needs setup run in a terminal first. {tag} finished the monthly update, and nothing else '
+    'was changed; this server stays on {version}. On the server, run  sudo bash install.sh  in a terminal, then '
+    'start the upgrade again. What setup said: {problem}'
+)
+
+
+def refused_words(tag, problem, downloaded):
+    """What the upgrade says when its setup changed nothing (a SetupRefused `problem`); a
+    Fact of NEEDS_TERMINAL when only setup run in a terminal can clear it. `downloaded`:
+    the release finished an unfinished monthly update first."""
+    if problem.needs_terminal:
+        words = TERMINAL_FIRST_AFTER_MONTHLY if downloaded else TERMINAL_FIRST
+        return Fact(Fact.NEEDS_TERMINAL, filled(words, tag=tag, problem=problem, version=VERSION))
+    words = NOT_STARTED_AFTER_MONTHLY if downloaded else NOT_STARTED
+    return filled(words, tag=tag, problem=problem, version=VERSION)
 
 
 def refusal_before_start(tag, config, lock, journal, recovery):
@@ -870,16 +907,20 @@ def refusal_before_start(tag, config, lock, journal, recovery):
         waited += 5
     busy = (found[1] if found else None) or restart_pending()
     if busy:
-        return busy + '; the upgrade did not start, nothing was changed. Try again later.'
+        return filled(BUSY_NOW, busy=busy)
     return None
+
+
+# Other work keeps the upgrade from starting (work_at_hand's words, or a pending restart).
+BUSY_NOW = '{busy}. The upgrade did not start, and nothing was changed. Try again when it is done.'
 
 
 # What a download, an archive or a check over the network can raise when it fails part-way.
 DOWNLOAD_ERRORS = (RuntimeError, OSError, tarfile.TarError, EOFError, ValueError, http.client.HTTPException)
 # Said when the release did not fit on the SSD, where it is downloaded and unpacked.
 NO_ROOM = (
-    'The SSD is full, so the download of {tag} did not fit in {work} (the release and its unpacked files take '
-    'a few hundred MB); nothing was changed. Make room on the SSD, then start the upgrade again'
+    'The apps drive is full, so the download of {tag} did not fit in {work} (the release and its unpacked files '
+    'take a few hundred MB); nothing was changed. Make room on the apps drive, then start the upgrade again'
 )
 
 
@@ -926,10 +967,14 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
         # be removed already, and resume finishes it.
         record('back_waits', journal)
         out(
-            'These services of the newer release did not stop: '
-            + ', '.join(stuck)
-            + f'. Nothing else was changed. Stop them (sudo systemctl stop {" ".join(stuck)}), then run  '
-            'sudo python3 upgrade.py resume  to put the release back. App updates and the monthly check wait until then.'
+            filled(
+                'Going back to {release} stopped before its setup ran: these services of the newer release did not '
+                'stop: {units}. Stop them ({command}), then run  sudo python3 upgrade.py resume  to finish going back. '
+                'App updates and the monthly check wait until then.',
+                release=previous.name,
+                units=listed([technical(unit) for unit in stuck]),
+                command=technical('sudo systemctl stop ' + ' '.join(stuck)),
+            )
         )
         return 2
     show_hidden(ssd(config) / 'installer/runtime')
@@ -942,8 +987,9 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
         # then. It waits ("back_waits"): the resume service finishes it as the computer starts.
         record('back_waits', journal)
         out(
-            f'Putting {previous.name} back waits for a restart that a system update asked for: restart the computer, '
-            'and the way back finishes by itself as it starts. App updates and the monthly check wait until then.'
+            f'Going back to {previous.name} needs a restart first: a system update asked for one. Restart the '
+            'computer; going back then finishes by itself as it starts. App updates and the monthly check wait '
+            'until then.'
         )
         return 2
     if problem is None:
@@ -956,17 +1002,18 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
         to = saved.get('to') or 'the newer release'
         why = f'did not pass: {saved["problem"]}' if saved.get('problem') else 'was cut off before it was checked'
         out(
-            f'Nothing was lost: this server runs {previous.name.lstrip("v")} again and passed its check. '
-            "Try the upgrade again when you're ready; this note goes away once one succeeds. "
-            f'The upgrade to {to} {why}'
+            f'The upgrade to {to} was not installed: this server went back to {previous.name.lstrip("v")} and passed '
+            "its check. Try the upgrade again when you're ready; this note goes away once one succeeds. "
+            f'The upgrade {why}'
         )
         return 1
     # Said apart from a way back cut off or waiting: this one ended, and a person
     # who then sets a release up by hand may close the record at the next start (settled).
     record('back_failed', journal)
     out(
-        f'Putting {previous.name} back did not pass either: {problem}. Run  sudo bash install.sh  in {previous} '
-        f'(it carries on where it stopped); the log: {log_file}. App updates and the monthly check wait until then.'
+        f'The upgrade did not pass, and going back to {previous.name} did not pass either. App updates and the '
+        f'monthly check are paused until this is fixed. On the server, run  sudo bash install.sh  in {previous} (it '
+        f'carries on where it stopped). Why: {problem}. The log: {log_file}'
     )
     return 2
 
@@ -1030,7 +1077,7 @@ def resume_held(settings, out, setup, journal):
     if settled(config, out, journal, saved=saved):
         return 0
     previous = kept_release(config, saved.get('previous', ''))
-    out('An upgrade was cut off before it was checked; putting ' + previous.name + ' back')
+    out(filled('An upgrade was cut off before it was checked. Going back to {release}...', release=previous.name))
     log_file = upgrade_log(ssd(config) / UPGRADES, saved.get('to') or 'resume')
     before = [step for step in saved.get('before') or [] if isinstance(step, str)]
     settings = settings_of(previous, settings)

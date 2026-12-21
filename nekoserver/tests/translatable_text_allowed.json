@@ -1267,20 +1267,6 @@
    "English list": 1
   }
  },
- "upgrade.py": {
-  "go_back": {
-   "English list": 1
-  },
-  "resume_held": {
-   "spliced value": 1
-  },
-  "setup_problem": {
-   "English list": 1
-  },
-  "works_on": {
-   "English list": 2
-  }
- },
  "wizard.py": {
   "choice_said": {
    "spliced value": 1
