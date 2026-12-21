@@ -88,9 +88,6 @@
   "GUIDES": {
    "spliced value": 1
   },
-  "NEST_MACHINE": {
-   "spliced value": 1
-  },
   "acceptanceIssue": {
    "spliced value": 1
   },
@@ -196,25 +193,6 @@
    "case change": 1,
    "spliced value": 1
   },
-  "libraryAddedCard": {
-   "spliced value": 2
-  },
-  "libraryHelp": {
-   "case change": 1,
-   "spliced value": 6
-  },
-  "libraryMachineCard": {
-   "spliced value": 2
-  },
-  "libraryMemberCard": {
-   "spliced value": 2
-  },
-  "libraryShares": {
-   "English list": 2
-  },
-  "machineCard": {
-   "spliced value": 3
-  },
   "mediaFolderRow": {
    "spliced value": 1
   },
@@ -262,70 +240,8 @@
   "nekoserverTab": {
    "spliced value": 1
   },
-  "nestBackupCard": {
-   "spliced value": 2
-  },
-  "nestForgetCard": {
-   "spliced value": 1
-  },
-  "nestHeldBox": {
-   "case change": 1,
-   "spliced value": 1
-  },
-  "nestHostCard": {
-   "spliced value": 2
-  },
-  "nestKitState": {
-   "spliced value": 1
-  },
-  "nestLastBackup": {
-   "spliced value": 3
-  },
-  "nestMachineShareHelp": {
-   "case change": 1,
-   "spliced value": 4
-  },
-  "nestNewSlotCard": {
-   "spliced value": 1
-  },
-  "nestPairCard": {
-   "spliced value": 1
-  },
-  "nestPreview": {
-   "spliced value": 3
-  },
-  "nestReachHelp": {
-   "case change": 1,
-   "spliced value": 5
-  },
   "nestRestoreWords": {
    "spliced value": 1
-  },
-  "nestShareHelp": {
-   "case change": 1,
-   "spliced value": 3
-  },
-  "nestSlotCard": {
-   "spliced value": 6
-  },
-  "nestSlotChange": {
-   "spliced value": 4
-  },
-  "nestSlotCheck": {
-   "spliced value": 3
-  },
-  "nestStartNewDialog": {
-   "spliced value": 1
-  },
-  "nestStatusLines": {
-   "spliced value": 3
-  },
-  "nestUsage": {
-   "spliced value": 1
-  },
-  "nestVisibleHelp": {
-   "case change": 1,
-   "spliced value": 3
   },
   "oldCopyWhere": {
    "grammar in code": 2,

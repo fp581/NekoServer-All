@@ -49,8 +49,8 @@ class HeldBackupsTests(unittest.TestCase):
     def test_a_nest_holding_older_backups_says_so_and_does_not_offer_back_up_now(self):
         said = flow('nestBackupCard', nest(pairing=HELD))
         self.assertIn('This nest has older backups of your home', said['page'])
-        self.assertIn('Gran has 4 backups of your home from before your server was connected', said['page'])
-        self.assertIn('New backups to it are paused', said['page'])
+        self.assertIn('It has 4 backups of your home from before your server was connected', said['page'])
+        self.assertIn('New backups to this nest are paused', said['page'])
         self.assertIn(['Back up now', True], said['buttons'])
         self.assertIn('Back up now is paused too', said['page'])
         self.assertIn(['Restore', False], said['buttons'])
@@ -70,7 +70,7 @@ class HeldBackupsTests(unittest.TestCase):
     def test_start_new_backups_asks_for_the_tick_and_says_what_is_lost(self):
         opened = flow('nestBackupCard', nest(pairing=HELD), [('press', 'nest-start-new')])
         self.assertIn('Over the coming weeks and months', opened['window'])
-        self.assertIn('can’t be brought back', opened['window'])
+        self.assertIn('can’t be restored', opened['window'])
         self.assertIn(['Start new backups', True], opened['windowButtons'])
         self.assertIn(['dialog-go', True], opened['windowControls'], 'waits for the tick')
         steps = [('press', 'nest-start-new'), ('tick', 'I understand'), ('press', 'dialog-go')]
@@ -134,20 +134,20 @@ class KitTests(unittest.TestCase):
                 shown = flow('nestKitCard', nest(kit=kit))
                 said = shown['page']
                 self.assertIn(words, said)
-                self.assertNotIn('Outdated', said)
+                self.assertNotIn('Out of date', said)
                 self.assertIn(shown['parts'], (['kit:saved'], ['kit:kept']))
 
     def test_an_outdated_kit_says_to_save_a_new_one(self):
         shown = flow('nestKitCard', nest(kit={'outdated_at': NOW - 86400 * 40}))
         said = shown['page']
-        self.assertIn('Outdated', said)
+        self.assertIn('Out of date', said)
         self.assertEqual(shown['parts'], ['kit:outdated'])
         self.assertIn('from before you connected again', said)
-        self.assertIn('Save a new one', said)
+        self.assertIn('Save a new kit for your current space', said)
 
     def test_the_kept_buttons_answer_the_alert_and_say_where(self):
         none = flow('nestKitCard', nest())
-        self.assertIn('Needs attention reminds you', none['page'])
+        self.assertIn('Until then, an alert reminds you', none['page'])
         for label, how in (('I keep it on paper', 'paper'), ('I keep it in a password manager', 'password_manager')):
             with self.subTest(how):
                 said = flow('nestKitCard', nest(), [('press', label)], ['nest-kit-kept'])
@@ -268,7 +268,7 @@ class HostSlotTests(unittest.TestCase):
         said = slot_card(slot(check=ok))['page']
         self.assertIn('Last check of these backups', said)
         self.assertIn('slot-check:ok', slot_card(slot(check=ok))['parts'])
-        self.assertIn('section 3 of 12 was read back', said)
+        self.assertIn('section 3 of 12 read back exactly as it was saved', said)
         damaged = {
             **ok,
             'result': 'damaged',
@@ -367,6 +367,42 @@ class AlertPlaceTests(unittest.TestCase):
         }
         said = page(*[('issuePlace', alert) for alert in cases])
         self.assertEqual(dict(zip(cases, said)), cases)
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class SpaceAndStopWordsTests(unittest.TestCase):
+    def test_a_family_member_s_full_space_is_said_as_theirs_with_what_the_owner_can_do(self):
+        # The host's card once said "Your space is nearly full. Ask for a bigger space": words
+        # for the family member, shown to the person who keeps their backups.
+        nearly = slot(usage={'used': 96e9, 'total': 100e9, 'percent': 96.0, 'mounted': True, 'nearly_full': True})
+        said = slot_card(nearly)['page']
+        self.assertIn('Amy’s space is nearly full (95% or more)', said)
+        self.assertIn('Make it bigger under Change size or delete', said)
+        self.assertNotIn('Your space', said)
+        mine = flow('nestBackupCard', nest(status={'usage': {'bytes': 96e9, 'percent': 96, 'nearly_full': True}}))
+        self.assertIn('Your space is nearly full (95% or more). Ask the nest’s owner for a bigger space', mine['page'])
+
+    def test_a_check_of_one_section_never_says_all_of_it_was_read(self):
+        ok = {'at': NOW - 3600, 'result': 'ok', 'part': '3/12', 'message': 'Fine.'}
+        said = slot_card(slot(check=ok))['page']
+        self.assertNotIn('they read back exactly', said)
+        self.assertIn('all of them are read every 12 weeks', said)
+
+    def test_stopping_a_nest_says_what_stays_what_goes_and_what_continues(self):
+        more = nest(id='n2', nest={'from': 'Aunt May', 'quota_gb': 50})
+        card = flow('nestForgetCard', more)
+        self.assertIn(['Stop sending backups', False], card['buttons'])
+        opened = flow('nestForgetCard', more, [('press', 'Stop sending backups')])
+        self.assertEqual(opened['title'], 'Stop sending backups to Aunt May?')
+        # What stays, that this server can no longer open them without the kit, and that other
+        # backups go on: each part true of page.rs forget.
+        self.assertIn('stay there until its owner deletes your space', opened['window'])
+        self.assertIn('you need the Recovery Kit you saved for this nest', opened['window'])
+        self.assertIn('Your other backups, to other nests or anywhere else, continue as before.', opened['window'])
+        done = flow(
+            'nestForgetCard', more, [('press', 'Stop sending backups'), ('press', 'dialog-go')], ['nest-forget']
+        )
+        self.assertEqual(done['sent'], [['nest-forget', {'nest': 'n2'}]])
 
 
 if __name__ == '__main__':

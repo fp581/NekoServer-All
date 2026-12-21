@@ -267,6 +267,7 @@ const ASK_PAGE = [
   'nestSettingsCard',
   'nestHostCard',
   'nestNewSlotCard',
+  'nestForgetCard',
   'memberRow',
   'processRow',
   'mediaBackupField',
