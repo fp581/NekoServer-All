@@ -287,7 +287,7 @@ const under = node =>
 // unless it is greyed out (a browser sends no click then).
 function finishRetry(state) {
   if (!state.finishRetry) return;
-  const button = under(elements['finish-page']).find(node => node.textContent === 'Try this step again');
+  const button = under(elements['finish-page']).find(node => node['data-action'] === 'retry');
   if (!button?.disabled) button?.fire('click');
 }
 // {"toggleGroup": 2} opens (or closes) the second heading of the step list, as a person does.

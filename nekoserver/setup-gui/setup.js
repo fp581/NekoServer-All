@@ -2118,7 +2118,12 @@
   /* "Try this step again" on the finishing page: setup is waiting on its last question
      (press Enter in the terminal), and this button answers it with the step to run. */
   function retryButton(step) {
-    const button = el('button', { type: 'button', class: 'primary', text: 'Try this step again' });
+    const button = el('button', {
+      type: 'button',
+      class: 'primary',
+      'data-action': 'retry',
+      text: 'Try this step again'
+    });
     const note = el('small', { class: 'muted' });
     button.addEventListener('click', async () => {
       const seq = finishQuestion?.seq;
