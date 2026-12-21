@@ -2481,7 +2481,7 @@ function renderAttention() {
  * (it uses the server's processor); the answer comes from the server, which takes every
  * password and key out of what the model sees. The chat is kept in this page only:
  * reloading or closing it clears it. A repair Neko suggests is one from a short list,
- * checked by the server, and runs only when Approve is pressed. */
+ * checked by the server, and runs only when Run this fix is pressed. */
 const ASK = { log: [], busy: false, pending: null, item: null };
 const ASK_TIME = 200000; // longer than the server lets an answer take (assist.rs LIMITS: 3 minutes)
 const ASK_POLL = 1000; // how often the page asks for the answer so far
@@ -2492,7 +2492,10 @@ function assistantSetUp(s = state.status) {
  * names the server's backup alerts job:<id>, the server backup:<id>. */
 function askItem(issue) {
   const item = issue.id.startsWith('job:') ? 'backup:' + issue.id.slice(4) : issue.id;
-  return { item, question: 'What does "' + issue.title + '" mean, and what should I do?' };
+  return {
+    item,
+    question: filled('What does “{alert}” mean, and what should I do?', { alert: asGiven(text(issue.title)) })
+  };
 }
 function askAbout(issue) {
   ASK.pending = askItem(issue);
@@ -2512,7 +2515,7 @@ function askIntro(s = state.status, control = state.control) {
   if (!s) {
     // The first readings are not in yet (a server just started): whether the assistant is
     // set up is not known, so no claim either way.
-    return 'Waiting for your server’s first readings…';
+    return 'Waiting for your server’s status…';
   }
   if (!assistantSetUp(s)) {
     return 'The AI assistant is not set up on your server. Setup offers it when your server has enough room for it.';
@@ -2520,14 +2523,15 @@ function askIntro(s = state.status, control = state.control) {
   if (askNeedsPin(control)) {
     return ASK_NO_PIN;
   }
-  return (
-    'Neko uses ' +
-    text(a.model, 'its model') +
-    '. It can use up to ' +
-    gigabytes(a.memory) +
-    ' of memory and ' +
-    text(a.cpus, '1') +
-    ' processor cores, and your other apps always go first.'
+  const cpus = Number(text(a.cpus, '1')) || 1;
+  return counted(
+    cpus,
+    {
+      one: 'Neko uses {model}. It can use up to {memory} of memory and {count} processor core. Your other apps get priority.',
+      other:
+        'Neko uses {model}. It can use up to {memory} of memory and {count} processor cores. Your other apps get priority.'
+    },
+    { model: technical(text(a.model, '?')), memory: gigabytes(a.memory) }
   );
 }
 function renderAsk() {
@@ -2626,7 +2630,7 @@ function repairCard(entry) {
   const r = entry.repair,
     card = el('div', 'ask-repair');
   if (r.state === 'refused') {
-    card.append(el('p', '', 'Neko suggested a fix it is not allowed to make here. ' + r.message));
+    card.append(el('p', '', filled('Neko suggested a fix that can’t run from here. {why}', { why: r.message })));
     return card;
   }
   card.append(el('strong', '', 'Neko suggests a fix'), el('p', '', r.does));
@@ -2642,13 +2646,13 @@ function repairCard(entry) {
         button('Run this fix', () => approveRepair(entry), 'button small'),
         'ask-run-fix'
       ),
-      button('No, thanks', () => {
+      button('Don’t run this fix', () => {
         r.state = 'declined';
         renderAskLog();
       })
     );
   } else {
-    card.append(el('p', 'hint', r.state === 'declined' ? 'You chose not to run it.' : r.message || 'Running…'));
+    card.append(el('p', 'hint', r.state === 'declined' ? 'You chose not to run this fix.' : r.message || 'Running…'));
   }
   return card;
 }
@@ -2667,14 +2671,14 @@ function bugBox(report) {
     el(
       'p',
       'hint',
-      'This looks like a problem in NekoServer itself. Nothing is sent anywhere. Read the report, then copy it to report the problem.'
+      'This looks like a problem in NekoServer itself. The dashboard doesn’t send this report anywhere. Copy it to report the problem yourself.'
     ),
     el('p', 'hint', REPORT_CARE),
     area,
     keyed(
       button('Copy report', async () => {
         if (await copied(report)) {
-          toast('Copied.');
+          toast('Report copied.');
           return;
         }
         // The browser cannot copy here, or did not allow it: the report is selected instead.
@@ -2708,16 +2712,13 @@ function askTooLong(question, s = state.status) {
   if (Number.isNaN(limit) || limit <= 0 || length <= limit) {
     return '';
   }
-  return (
-    'Your question is ' +
-    length +
-    ' characters long. Neko reads only the first ' +
-    limit +
-    '. Shorten it so nothing important is left out.'
+  return filled(
+    'Your question is {length} characters long. Neko reads only the first {limit}. Shorten it so nothing important is left out.',
+    { length, limit }
   );
 }
 /* Ask pressed with nothing but spaces in the box: said, rather than doing nothing. */
-const ASK_EMPTY = 'The box is empty or has only spaces. Type your question first.';
+const ASK_EMPTY = 'Type a question first.';
 function askNote() {
   $('ask-note').textContent = askTooLong($('ask-input').value.trim());
 }
@@ -2820,7 +2821,7 @@ async function followAnswer(entry, id) {
     try {
       now = object(await getJson('/api/ask/' + encodeURIComponent(id), 8000, tokenHeader()));
     } catch {
-      entry.error = 'Neko can’t answer right now, because your server could not be reached.';
+      entry.error = 'Neko can’t answer right now: your server can’t be reached. Check your connection, then ask again.';
       return;
     }
     askProgress(entry, now);
@@ -2889,11 +2890,11 @@ function watchJobs() {
     const row = values(state.status?.backups).find(j => j.id === r.job);
     if (row && numeric(row.last_attempt) && row.last_attempt >= r.since && row.status !== 'running') {
       r.state = 'done';
+      const named = { backup: asGiven(text(row.name, 'The backup')), why: text(row.reason, LABELS[row.status] || '') };
       r.message =
-        text(row.name, 'The backup') +
-        (row.status === 'pass'
-          ? ' has finished and worked.'
-          : ' has finished but needs a look (' + text(row.reason, row.status) + ').');
+        row.status === 'pass'
+          ? filled('{backup} finished and worked.', named)
+          : filled('{backup} finished with a problem: {why}', named);
     }
   }
 }

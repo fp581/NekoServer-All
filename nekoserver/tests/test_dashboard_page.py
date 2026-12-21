@@ -1504,7 +1504,7 @@ class AskNekoPageTests(unittest.TestCase):
         )
         self.assertEqual(said[0]['item'], 'backup:host')
         self.assertEqual(said[1]['item'], 'app:jellyfin')
-        self.assertEqual(said[0]['question'], 'What does "Host and user snapshot failed" mean, and what should I do?')
+        self.assertEqual(said[0]['question'], 'What does “Host and user snapshot failed” mean, and what should I do?')
 
     def test_the_answer_is_shown_without_its_action_line_and_bug_report(self):
         answer = 'The disk is full.\nFree some space.\nACTION: run_job:host\nBUG REPORT: the cleanup never ran'
@@ -1565,7 +1565,7 @@ class AskNekoPageTests(unittest.TestCase):
     def test_before_the_first_readings_the_page_does_not_say_the_assistant_is_missing(self):
         # In a server's first minute, before /api/status has a reading, Ask Neko makes no
         # claim that the assistant is not set up.
-        self.assertEqual(page(('askIntro', {}))[0], 'Waiting for your server’s first readings…')
+        self.assertEqual(page(('askIntro', {}))[0], 'Waiting for your server’s status…')
 
     def test_without_a_pin_the_page_says_so_instead_of_asking_for_one(self):
         ready = status(assistant={'set_up': True, 'model': 'qwen3.5:4b', 'memory': '5g', 'cpus': '2'})
@@ -1663,7 +1663,7 @@ class AskNekoPageTests(unittest.TestCase):
         self.assertEqual(cut['note'], '')  # sent: the box and its note are empty again
         [blank] = page(('askTyped', {'typed': '   \n  ', 'limit': 500}))
         self.assertEqual(blank['sent'], [])
-        self.assertIn('The box is empty or has only spaces. Type your question first.', blank['note'])
+        self.assertIn('Type a question first.', blank['note'])
         [fits] = page(('askTyped', {'typed': 'Why?', 'limit': 500}))
         self.assertEqual((fits['typing'], fits['note']), ('', ''))
         self.assertNotIn('only the start', fits['shown'])
@@ -1739,7 +1739,7 @@ class AskNekoPageTests(unittest.TestCase):
     def test_copy_on_a_bug_report_selects_it_when_the_browser_cannot_copy(self):
         """Without a Clipboard API, Copy selects the text and says so."""
         works, missing, refuses = page(('bugBoxCopy', 'works'), ('bugBoxCopy', 'missing'), ('bugBoxCopy', 'refuses'))
-        self.assertEqual((works['selected'], works['said']), (False, 'Copied.'))
+        self.assertEqual((works['selected'], works['said']), (False, 'Report copied.'))
         for cannot in (missing, refuses):
             self.assertEqual(
                 (cannot['selected'], cannot['said']),
