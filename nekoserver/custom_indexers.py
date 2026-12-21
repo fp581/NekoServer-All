@@ -27,6 +27,8 @@ DEFINITIONS = {
     ),
 }
 # The first line of every file NekoServer writes there, so it knows its own.
+# A format (how NekoServer knows its own file, in every release): never reworded or
+# translated (tests/test_ownership_marks.py pins it).
 MARK = '# Installed by NekoServer (custom_indexers.py); setup replaces this file, edits are lost.\n'
 
 

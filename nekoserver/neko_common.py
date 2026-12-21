@@ -1027,6 +1027,12 @@ def _copy_ledger(path, out, root, entries, how, replace, retire):
     return [rel for rel in entries if rel in added] + [rel for rel in retire if rel in retired]
 
 
+# The first line (or the start of one) of the configuration files NekoServer writes, by
+# which setup, the upgrade and the uninstaller of every release know them as its own. A
+# format, not prose: never reworded or translated (tests/test_ownership_marks.py pins it).
+OWN_FILE_MARK = '# Managed by NekoServer'
+
+
 def in_english():
     """The environment for a program whose messages are read here: its messages in English
     (LC_ALL=C) whatever language the PC is set to, so a translated message is never taken

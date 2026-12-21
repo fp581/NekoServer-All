@@ -1472,6 +1472,8 @@ def place_drives(context, inventory):
 # (<apps' drive>/appdata/<app>), so every path stays what it is. The folder underneath is
 # made unwritable: with the drive away, the app finds a folder it cannot write to
 # instead of starting over empty on the apps' drive.
+# A format (how NekoServer knows its own file, in every release): never reworded or
+# translated (tests/test_ownership_marks.py pins it).
 INSTALL_BEGIN = '# NekoServer: apps installed on another drive (written by setup from my-config.json)'
 INSTALL_END = '# NekoServer: end of apps installed on another drive'
 

@@ -70,6 +70,8 @@ SESSIONS = Path('/sys/class/iscsi_session')
 # minutes above. Only for disks on an iSCSI session (a NAS), at every start (udev).
 COMMAND_TIMEOUT = 120
 UDEV_RULE = Path('/etc/udev/rules.d/90-nekoserver-nas-disks.rules')
+# A format (how NekoServer knows its own file, in every release): never reworded or
+# translated (tests/test_ownership_marks.py pins it).
 RULE = (
     '# NekoServer: disks on a NAS (iSCSI) wait for it to come back instead\n'
     '# of failing writes after 3 minutes (network_storage.py).\n'

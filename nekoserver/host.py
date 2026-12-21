@@ -29,7 +29,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 import setup_progress
-from neko_common import atomic_write, stop_on_hangup
+from neko_common import OWN_FILE_MARK, atomic_write, stop_on_hangup
 
 OS_RELEASE = '/etc/os-release'
 # Every system package the apps need outside their containers, by NekoServer's names.
@@ -820,7 +820,7 @@ def _open_files(fds):
 class Repository:
     """A maker's apt repository: where it is, its signing key and its source line."""
 
-    MARKER = '# Managed by NekoServer\n'
+    MARKER = OWN_FILE_MARK + '\n'
 
     def __init__(self, name, address, key_url, key_path, line):
         self.name, self.address, self.key_url, self.key_path, self.line = name, address, key_url, key_path, line
@@ -876,6 +876,8 @@ DPKG_LOCKS = ('/var/lib/dpkg/lock-frontend', '/var/lib/dpkg/lock')
 APT_LISTS_LOCK = '/var/lib/apt/lists/lock'
 # deb-systemd-helper's record of units a package masked itself.
 PACKAGE_MASKS = '/var/lib/systemd/deb-systemd-helper-masked'
+# A format (how NekoServer knows its own file, in every release): never reworded or
+# translated (tests/test_ownership_marks.py pins it).
 OUR_POLICY = '#!/bin/sh\n# NekoServer: no service starts while packages install.\nexit 101\n'
 
 
@@ -1564,7 +1566,7 @@ class RpmRepository:
     """A maker's dnf repository, written from known text rather than a downloaded .repo
     file; dnf checks its packages with the maker's key from the https address it names."""
 
-    MARKER = '# Managed by NekoServer\n'
+    MARKER = OWN_FILE_MARK + '\n'
 
     def __init__(self, name, maker, address, text, release_url=None):
         self.name, self.maker, self.address, self.text = name, maker, address, text

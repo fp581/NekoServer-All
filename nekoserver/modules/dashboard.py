@@ -68,6 +68,8 @@ ASSETS = (
 # Opens the dashboard in its own window from the desktop's app menu.
 LAUNCHER = Path('/usr/local/bin/nekoserver-dashboard')
 DESKTOP_ENTRY = Path('/usr/share/applications/nekoserver-dashboard.desktop')
+# A format (how NekoServer knows its own file, in every release): never reworded or
+# translated (tests/test_ownership_marks.py pins it).
 MANAGED = 'X-NekoServer-Managed=true'
 SERVICE = 'nekoserver-dashboard.service'
 # Its port, opened by systemd at the start of the computer and handed to it, so no other

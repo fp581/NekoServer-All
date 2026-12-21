@@ -28,7 +28,7 @@ from pathlib import Path
 import custom_indexers
 import host
 import selinux_policy
-from neko_common import SETUP_LOCK, SHARED, answered_within
+from neko_common import OWN_FILE_MARK, SETUP_LOCK, SHARED, answered_within
 
 ROOT = Path(__file__).resolve().parent
 SETTINGS = 'my-config.json'
@@ -48,7 +48,9 @@ SAMBA_BEFORE = (
     '/etc/samba/nekoserver-samba-before.json'  # was Samba on before NekoServer switched it on (modules/samba.py)
 )
 SAMBA_UNITS = ('smbd.service', 'smb.service')  # its name on Debian and Ubuntu, then on Arch and Fedora
-MANAGED = '# Managed by NekoServer'
+MANAGED = OWN_FILE_MARK
+# Every desktop shortcut NekoServer wrote names it near its start (a format: never reworded).
+SHORTCUT_MARK = b'NekoServer'
 DAEMON_JSON = '/etc/docker/daemon.json'
 DOCKER_GUARD = '/etc/systemd/system/docker.service.d/10-nekoserver-storage.conf'  # modules/docker.py
 FSTAB = '/etc/fstab'
@@ -64,7 +66,9 @@ OS_DROPINS = (
     '/etc/systemd/logind.conf.d/90-nekoserver.conf',
     '/etc/systemd/journald.conf.d/90-nekoserver.conf',
 )
-OS_MARKER = '# Managed by NekoServer server_os'
+# A format (how NekoServer knows its own file, in every release): never reworded or
+# translated (tests/test_ownership_marks.py pins it).
+OS_MARKER = OWN_FILE_MARK + ' server_os'
 SLEEP_TARGETS = (
     'sleep.target',
     'suspend.target',
@@ -813,7 +817,7 @@ class Plan:
         """A shortcut NekoServer wrote: a plain file (never followed through a link) that
         names it. The desktop folders are each person's own: a pipe named like a shortcut
         would keep the plan waiting for good, and a link to /dev/zero would fill the memory."""
-        return b'NekoServer' in (start_of(path, follow=False) or b'')
+        return SHORTCUT_MARK in (start_of(path, follow=False) or b'')
 
     def samba(self):
         """(share file, smb.conf to remove or None, accounts NekoServer created). An account

@@ -5,6 +5,7 @@ import network_access
 from pathlib import Path
 import host
 from neko_common import (
+    OWN_FILE_MARK,
     in_english,
     look_alike_letters,
     printable,
@@ -256,7 +257,7 @@ def wanted_shares(config):
     return shares
 
 
-MANAGED_HEADER = '# Managed by NekoServer'
+MANAGED_HEADER = OWN_FILE_MARK
 SHARE_FILE = '/etc/samba/nekoserver.conf'
 # Default share folders that other setup steps create (relative to the media HDD).
 MADE_BY_SETUP = {

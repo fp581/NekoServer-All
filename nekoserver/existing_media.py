@@ -77,6 +77,8 @@ EXISTING = 'existing'
 CONTAINER = '/data/existing'
 FSTAB = Path('/etc/fstab')
 # The lines setup keeps in /etc/fstab for these folders, between two marks.
+# A format (how NekoServer knows its own file, in every release): never reworded or
+# translated (tests/test_ownership_marks.py pins it).
 BEGIN = '# NekoServer: existing media used where it is (written by setup from my-config.json)'
 END = '# NekoServer: end of existing media'
 # Never a media folder: the system's own.
