@@ -50,9 +50,33 @@ class MustTests(unittest.TestCase):
         self.assertIn('bazarr', apps(settings(['jellyfin', 'radarr'])))
         # Without Sonarr and Radarr there is nothing for it to find subtitles for (D2).
         self.assertNotIn('bazarr', apps(settings(['jellyfin', 'navidrome', 'lidarr'])))
+        self.assertNotIn('bazarr', apps(settings(['sonarr', 'radarr'])))  # no Jellyfin
         self.assertNotIn('bazarr', apps(settings(['jellyfin', 'bazarr'])))
         off = {'media_apps': {'movies': True, 'movies_downloads': False}}
         self.assertEqual(apps(settings(SHIPPED, **off)), ['jellyfin', 'navidrome', 'lidarr', 'prowlarr', 'qbittorrent'])
+
+    def test_never_without_jellyfin(self):
+        # The owner's rule: a server without Jellyfin is not given it, nor its subtitles.
+        # Today Sonarr and Radarr come only with Jellyfin's group, but a list written by
+        # hand ("services" under "media" wins over the groups) can hold them without it.
+        apps = neko_common.media_services
+        self.assertEqual(
+            apps(settings(['sonarr', 'radarr', 'prowlarr', 'qbittorrent'])),
+            ['sonarr', 'radarr', 'prowlarr', 'qbittorrent'],
+        )
+        self.assertEqual(apps(settings(['sonarr', 'radarr', 'bazarr'])), ['sonarr', 'radarr'])
+        self.assertEqual(apps(settings(['jellyfin'])), ['jellyfin'])
+        self.assertEqual(apps(settings(['jellyfin', 'navidrome', 'bazarr'])), ['jellyfin', 'navidrome'])
+
+    def test_jellyfin_added_later_brings_bazarr_with_it(self):
+        import add_apps
+
+        config = json.loads((ROOT / 'config.json').read_text())
+        config['media']['services'] = ['sonarr', 'radarr', 'prowlarr', 'seerr', 'qbittorrent']
+        self.assertNotIn('bazarr', neko_common.media_services(config))
+        add_apps.switch_on(config, 'media_movies', True)  # the Add apps page's Movies and shows
+        self.assertIn('jellyfin', config['media']['services'])
+        self.assertIn('bazarr', neko_common.media_services(config))
 
     def test_only_the_hidden_setting_leaves_it_out(self):
         apps = neko_common.media_services

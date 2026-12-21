@@ -12,7 +12,9 @@ your languages and saves each subtitle file next to its video, where Jellyfin fi
 films and shows you have now and for every new one that arrives.
 
 Bazarr only finds subtitles for what Sonarr and Radarr keep. The folders you added yourself (**Add existing
-libraries**) are not in its list. On a server without Sonarr and Radarr there is no Bazarr.
+libraries**) are not in its list. On a server without Sonarr and Radarr there is no Bazarr, and on a server
+without Jellyfin there is none either: NekoServer never adds Jellyfin, or Bazarr, to a server that does not
+have Jellyfin.
 
 Jellyfin is told not to download subtitles for the films and shows libraries that Bazarr looks after, so the
 two never fetch the same subtitle twice.

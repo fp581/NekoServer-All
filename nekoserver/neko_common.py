@@ -2579,12 +2579,15 @@ SOURCES_ADVICE = 'Use only providers and content you are authorized to access.'
 # Automatic subtitles (SUBTITLES.md) come with Sonarr and Radarr, "as a must" for 2.0: Bazarr
 # is counted whenever either of them is set up, whatever media.services lists, so a server
 # whose saved list predates Bazarr (1.2.10, any 2.0 release candidate) gets it by its next
-# setup run, upgrade or Add apps, with no change to its settings. The one way to leave it
-# out is the hidden setting "wanted": false under SUBTITLES. Mirrored by the runtime
-# (common.rs media_services).
+# setup run, upgrade or Add apps, with no change to its settings. Only with Jellyfin (the
+# owner's rule: a server without Jellyfin is not given it, nor its subtitles); a list
+# written by hand can hold Sonarr or Radarr without it. The one way to leave it out is the
+# hidden setting "wanted": false under SUBTITLES. Mirrored by the runtime (common.rs
+# media_services).
 SUBTITLES = 'subtitles'
 SUBTITLE_APP = 'bazarr'
 SUBTITLE_SOURCES = ('sonarr', 'radarr')
+SUBTITLE_PLAYER = 'jellyfin'
 
 
 def subtitles_wanted(config):
@@ -2594,10 +2597,10 @@ def subtitles_wanted(config):
 
 
 def listed_media_apps(config, listed):
-    """`listed` (a media.services list) as setup reads it: Bazarr added when Sonarr or
-    Radarr is on it and the subtitles are not switched off, and taken off when they are."""
+    """`listed` (a media.services list) as setup reads it: Bazarr added when Jellyfin and
+    Sonarr or Radarr are on it and the subtitles are not switched off, else taken off."""
     others = [app for app in listed if app != SUBTITLE_APP]
-    if not (subtitles_wanted(config) and set(others) & set(SUBTITLE_SOURCES)):
+    if not (subtitles_wanted(config) and SUBTITLE_PLAYER in others and set(others) & set(SUBTITLE_SOURCES)):
         return others
     return list(listed) if SUBTITLE_APP in listed else [*others, SUBTITLE_APP]
 

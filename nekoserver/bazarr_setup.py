@@ -206,7 +206,7 @@ def checked_profiles(value):
 
 def our_profile_id(profiles, record):
     """The id of NekoServer's profile: the one it made before (its record), else a new one."""
-    if isinstance(record, dict) and type(record.get('profile')) is int:
+    if record is not None:
         return record['profile']
     return max((p['profileId'] for p in profiles), default=0) + 1
 
@@ -258,8 +258,8 @@ def settings_now(client):
 
 def differs(settings, apps, keys):
     """The first link setting Bazarr does not have as sent, or None. Assumption, checked
-    by the real-apps run: Bazarr 1.6.3 gives back the switches as true or false and the
-    port as a number."""
+    by the real-apps run: Bazarr 1.6.3 gives back the switches as true or false, the port
+    as a number and the API keys unmasked."""
     for app in SUBTITLE_SOURCES:
         if settings['general'].get(f'use_{app}') is not (app in apps):
             return f'use_{app}'
@@ -280,10 +280,13 @@ def read_record(root):
         value = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return None
-    return value if isinstance(value, dict) and value.get('format') == RECORD_FORMAT else None
+    if not isinstance(value, dict) or value.get('format') != RECORD_FORMAT:
+        return None
+    return value if type(value.get('profile')) is int and isinstance(value.get('languages'), list) else None
 
 
 def write_record(root, profile_id, languages):
+    """What this run sent Bazarr, for the next run (read_record)."""
     atomic_json(
         safe_path(Path(root) / 'appdata' / SUBTITLE_APP / RECORD),
         {'format': RECORD_FORMAT, 'profile': profile_id, 'languages': languages},
