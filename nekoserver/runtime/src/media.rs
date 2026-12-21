@@ -804,8 +804,9 @@ fn readiness(cfg: &Value, data: &Path, selected: &[&str]) -> Value {
     rows
 }
 /// Apps that import, move, rename or delete files in the media library. Jellyfin is one
-/// of them: you delete films and shows from its apps.
-pub(crate) const LIBRARY_WRITERS: [&str; 4] = ["sonarr", "radarr", "lidarr", "jellyfin"];
+/// of them: you delete films and shows from its apps. Bazarr writes each subtitle next
+/// to its film or episode.
+pub(crate) const LIBRARY_WRITERS: [&str; 5] = ["sonarr", "radarr", "lidarr", "jellyfin", "bazarr"];
 /// The mount's writability is what the app needs; while a monthly update checks the
 /// apps, a library writer's writable library may be read-only instead.
 fn writable_as_expected(app: &str, expected: bool, actual: &Value, checking: bool) -> bool {
@@ -868,7 +869,7 @@ fn inspect(app: &str, data: &Path, media: &Path, music: &Path, checking: bool) -
         "navidrome" => vec![("music", "/music", false)],
         // Lidarr only handles music: one SSD mount keeps downloads and library on the same mount.
         "lidarr" => vec![("", "/data", true)],
-        "sonarr" | "radarr" => vec![("", "/data", true)],
+        "sonarr" | "radarr" | "bazarr" => vec![("", "/data", true)],
         // qBittorrent sees only the downloads (the music's checked below).
         "qbittorrent" => vec![("downloads", "/data/downloads", true)],
         _ => vec![],
@@ -1023,6 +1024,51 @@ fn integration(app: &str, data: &Path, selected: &[&str]) -> Value {
     }
     row
 }
+/// Bazarr's API key, under "auth" in its settings file (bazarr_setup.auth_key): the
+/// "sonarr" and "radarr" sections hold one too.
+fn bazarr_key(data: &Path) -> Option<String> {
+    let raw = common::bytes(&data.join("appdata/bazarr/config/config.yaml"), 256_000).ok()?;
+    auth_key(std::str::from_utf8(&raw).ok()?)
+}
+fn auth_key(text: &str) -> Option<String> {
+    let key = regex::Regex::new(r#"^\s+apikey:\s*['"]?([0-9a-f]{32})['"]?\s*$"#).ok()?;
+    let mut inside = false;
+    for line in text.lines() {
+        if line.starts_with(|c: char| !c.is_whitespace()) {
+            inside = line.trim_end() == "auth:";
+        } else if let Some(found) = key.captures(line).filter(|_| inside) {
+            return Some(found[1].to_string());
+        }
+    }
+    None
+}
+/// Bazarr's link to Sonarr and Radarr (bazarr_setup.py), through its API with its key:
+/// "fail" when Bazarr does not answer, "needs_setup" when it does not reach one of them.
+/// Bazarr asks each one for its version, and gives "unknown" or nothing when it cannot
+/// (an assumption about Bazarr 1.6.3's /api/system/status that the real-apps run checks).
+/// A subtitle not found is never a row here: only the link is checked.
+fn subtitles_link(data: &Path, selected: &[&str]) -> Value {
+    let Some(key) = bazarr_key(data) else {
+        return json!({"result":"needs_setup","reason":"Application API key unavailable"});
+    };
+    let Ok(status) = get("bazarr", "/api/system/status", Some(("X-API-KEY", &key))) else {
+        return json!({"result":"fail"});
+    };
+    let version = regex::Regex::new(r"^[0-9]+(\.[0-9]+)+").unwrap();
+    let mut row = json!({"result":"pass"});
+    for (app, name) in [("sonarr", "Sonarr"), ("radarr", "Radarr")] {
+        if !selected.contains(&app) {
+            continue;
+        }
+        let reached = version.is_match(text(&status["data"][format!("{app}_version")]));
+        row[format!("{app}_reached")] = json!(reached);
+        if !reached {
+            row["result"] = json!("needs_setup");
+            row["reason"] = json!(format!("Bazarr cannot reach {name}"));
+        }
+    }
+    row
+}
 /// The media check's report (`check`) judged by `judge`, checked again every 5 seconds for
 /// up to `wait` seconds while the judgement fails and an app started less than `wait`
 /// seconds ago. An app started moments ago can answer its page while its accounts, keys,
@@ -1095,6 +1141,9 @@ pub fn run(a: &Args) -> Result<()> {
         .filter(|a| selected.contains(a))
     {
         integrations[app] = integration(app, &data, &selected);
+    }
+    if selected.contains(&"bazarr") {
+        integrations["bazarr"] = subtitles_link(&data, &selected);
     }
     let mut report = json!({"services":services,"integrations":integrations,"readiness":readiness(&cfg, &data, &selected)});
     let mut counts = json!({"pass":0,"warning":0,"fail":0,"needs_setup":0});
@@ -1192,17 +1241,32 @@ mod tests {
                 "radarr",
                 "prowlarr",
                 "seerr",
-                "qbittorrent"
+                "qbittorrent",
+                "bazarr"
             ]
         );
-        // Settings without groups check the whole list.
+        // Settings without groups check the whole list, and Bazarr with Sonarr and Radarr.
         let before = json!({"media": {"services": all}});
-        assert_eq!(checked_apps(&before).unwrap().len(), 8);
+        assert_eq!(checked_apps(&before).unwrap().len(), 9);
         // A name it does not know is still refused, even in a group that is off.
         let wrong = json!({"media": {"services": ["jellyfin", "plex"]}});
         assert!(checked_apps(&wrong).is_err());
         let none = json!({"media": {"services": ["navidrome"]}, "media_apps": {"music": false}});
         assert!(checked_apps(&none).is_err());
+    }
+    /// Bazarr's key is read from the "auth" section of its settings file only.
+    #[test]
+    fn bazarrs_key_is_its_own_not_sonarrs() {
+        let key = "0123456789abcdef0123456789abcdef";
+        let text = format!(
+            "sonarr:\n  apikey: {}\nauth:\n  type: form\n  apikey: '{key}'\nradarr:\n  apikey: {}\n",
+            "a".repeat(32),
+            "b".repeat(32)
+        );
+        assert_eq!(auth_key(&text).as_deref(), Some(key));
+        assert_eq!(auth_key(&format!("sonarr:\n  apikey: {key}\n")), None);
+        assert_eq!(auth_key("auth:\n  apikey: not-a-key\n"), None);
+        assert!(LIBRARY_WRITERS.contains(&"bazarr"));
     }
     /// "Save new ones here too": Seerr's provider may save into the person's own folder,
     /// and the readiness check does not call that a changed provider. Anything else is.

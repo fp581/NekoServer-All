@@ -842,7 +842,8 @@ mod tests {
             "photos": {"deploy_immich": true}, "nextcloud": {"enabled": true}});
         let mut all = installed(&cfg);
         all.sort_unstable();
-        assert_eq!(all, ["immich", "jellyfin", "nextcloud", "sonarr"]);
+        // Bazarr comes with Sonarr (common::media_services).
+        assert_eq!(all, ["bazarr", "immich", "jellyfin", "nextcloud", "sonarr"]);
         cfg["media_apps"] = serde_json::json!({"wanted": false});
         assert_eq!(installed(&cfg), ["nextcloud"]);
     }
@@ -933,7 +934,7 @@ mod tests {
     #[test]
     fn only_apps_chosen_in_setup_can_be_restarted() {
         let cfg = json!({"media": {"services": ["jellyfin", "sonarr"]}, "photos": {"deploy_immich": true}, "nextcloud": {"enabled": false}});
-        assert_eq!(installed(&cfg), ["jellyfin", "immich", "sonarr"]);
+        assert_eq!(installed(&cfg), ["jellyfin", "immich", "sonarr", "bazarr"]);
         let actions = Arc::new(Actions::default());
         let root = crate::testkit::temp_dir().join(format!("neko-apps-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();

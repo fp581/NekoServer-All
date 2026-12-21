@@ -155,6 +155,7 @@ fn label(id: &str) -> Option<String> {
             "navidrome" => "Navidrome",
             "sonarr" => "Sonarr",
             "radarr" => "Radarr",
+            "bazarr" => "Bazarr",
             "lidarr" => "Lidarr",
             "prowlarr" => "Prowlarr",
             "seerr" => "Seerr",

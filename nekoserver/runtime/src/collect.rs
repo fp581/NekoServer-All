@@ -9632,7 +9632,7 @@ mod split_tests {
             "locations": {"movies": "d3"}, "installed": {"immich": "d3"}});
         assert_eq!(
             apps_on_drive(&cfg, "d3"),
-            ["jellyfin", "immich", "seerr", "sonarr", "radarr"]
+            ["jellyfin", "immich", "seerr", "sonarr", "radarr", "bazarr"]
         );
         // Music on the SSD and Nextcloud's files on the media drive, by default.
         assert_eq!(apps_on_drive(&cfg, "media_hdd"), ["nextcloud"]);
