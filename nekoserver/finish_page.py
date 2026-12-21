@@ -175,7 +175,7 @@ def later_shown(config):
         ),
         # Show login first: the command is for when this window is closed.
         'To see a password, press Show login on this page. After you close this window, type this in a '
-        'terminal on this PC, with the app\'s name in place of <app>: ' + guided_setup.login_command(data),
+        'terminal on your server, with the app\'s name in place of <app>: ' + guided_setup.login_command(data),
     ]
 
 
