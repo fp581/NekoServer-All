@@ -933,7 +933,7 @@ SPECIAL.nestBrowse = async ({ browse, point, target, click, id }) => {
   const box = app.nestBrowseBox({ browse, id }, () => point, { value: target });
   const words = shown(box);
   if (click) {
-    await find(box, n => n.tag === 'button' && n.textContent === click).clicked();
+    await control(box, click).clicked();
     await settle();
   }
   return { words, sent: sent.filter(([, body]) => body && body.op !== 'nest-state') };

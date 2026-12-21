@@ -3695,7 +3695,12 @@ function copyBox(textValue) {
   box.rows = 3;
   box.value = textValue;
   const row = el('div', 'dialog-actions');
-  row.append(button('Copy', () => copy(textValue), 'button small'));
+  row.append(
+    keyed(
+      button('Copy', () => copy(textValue), 'button small'),
+      'copy'
+    )
+  );
   return [box, row];
 }
 function when(at) {
@@ -3865,7 +3870,10 @@ function nestHeldBox(c) {
   );
   const row = el('div', 'dialog-actions');
   row.append(
-    button('Restore', () => nestRestoreFrom(c, found), 'button small'),
+    keyed(
+      button('Restore', () => nestRestoreFrom(c, found), 'button small'),
+      'nest-restore-from'
+    ),
     keyed(
       button('Start new backups', () => nestStartNewDialog(c), 'button small secondary'),
       'nest-start-new'
@@ -3919,7 +3927,10 @@ function nestBackupCard(c) {
   card.append(
     cardHeading(
       'Backups to ' + text(nest.from, 'the family nest'),
-      held ? badge('warning', 'Waiting for you') : badge(level, words)
+      marked(
+        held ? badge('warning', 'Waiting for you') : badge(level, words),
+        'nest-state:' + (held ? 'held' : text(status.state, 'idle'))
+      )
     )
   );
   card.append(...nestHeldBox(c));
@@ -4131,17 +4142,17 @@ function nestAskingForPoints(listed) {
 /* The restore card's heading, the last restore's words and how the list of restore points
    was asked for. */
 function nestRestoreHead(card, c, restore, listed) {
-  const [level, heading] = firstOf(
+  const [level, heading, done] = firstOf(
     [
-      [restore.state === 'running', ['running', 'Restoring']],
-      [restore.state === 'completed' && words(restore.left_out).length > 0, ['warning', 'Restored in part']],
-      [restore.state === 'completed', ['pass', 'Restored']],
-      [restore.state === 'failed', ['fail', 'Restore failed']]
+      [restore.state === 'running', ['running', 'Restoring', 'running']],
+      [restore.state === 'completed' && words(restore.left_out).length > 0, ['warning', 'Restored in part', 'in_part']],
+      [restore.state === 'completed', ['pass', 'Restored', 'completed']],
+      [restore.state === 'failed', ['fail', 'Restore failed', 'failed']]
     ],
-    ['neutral', 'Restore']
+    ['neutral', 'Restore', 'none']
   );
   card.id = nestCardId('restore', c);
-  card.append(cardHeading('Restore files', badge(level, heading)));
+  card.append(cardHeading('Restore files', marked(badge(level, heading), 'restore:' + done)));
   if (restore.message) {
     card.append(el('p', restore.state === 'failed' ? 'reason' : '', restore.message));
   }
@@ -4424,7 +4435,10 @@ function nestBrowseBox(c, chosen, target) {
   if (seen.snapshot !== point.id || !seen.path) {
     box.append(
       hint('Look through this backup folder by folder, and bring back only what you need.'),
-      button('Look inside', () => into(tops[0] || '/'), 'button small secondary')
+      keyed(
+        button('Look inside', () => into(tops[0] || '/'), 'button small secondary'),
+        'nest-look-inside'
+      )
     );
     return box;
   }
@@ -4467,11 +4481,11 @@ const KIT_KEPT = {
 };
 function nestKitState(kit) {
   if (numeric(kit.saved_at)) {
-    return ['pass', 'Saved on a USB key', 'Saved on a USB key ' + when(kit.saved_at) + '.'];
+    return ['pass', 'Saved on a USB key', 'Saved on a USB key ' + when(kit.saved_at) + '.', 'saved'];
   }
   if (numeric(kit.kept_elsewhere_at)) {
     const [label, words] = KIT_KEPT[kit.how] || ['You have it', 'You said you keep it'];
-    return ['pass', label, words + ' (' + when(kit.kept_elsewhere_at) + '). Keep it away from your server.'];
+    return ['pass', label, words + ' (' + when(kit.kept_elsewhere_at) + '). Keep it away from your server.', 'kept'];
   }
   const keep =
     ' Save it on a USB key below. Or store it on paper or in a password manager, and press the button that says so. Until then, Needs attention reminds you.';
@@ -4482,17 +4496,18 @@ function nestKitState(kit) {
       'The kit you saved (' +
         when(kit.outdated_at) +
         ') is from before you connected again, so it opens only your old space. Save a new one.' +
-        keep
+        keep,
+      'outdated'
     ];
   }
-  return ['warning', 'Save a copy', 'No copy of the kit is saved yet.' + keep];
+  return ['warning', 'Save a copy', 'No copy of the kit is saved yet.' + keep, 'not_saved'];
 }
 function nestKitCard(c) {
   const card = el('article', 'card');
   const saved = object(c.kit);
   card.id = nestCardId('kit', c);
-  const [level, label, said] = nestKitState(saved);
-  card.append(cardHeading('Recovery Kit', badge(level, label)));
+  const [level, label, said, keptHow] = nestKitState(saved);
+  card.append(cardHeading('Recovery Kit', marked(badge(level, label), 'kit:' + keptHow)));
   card.append(
     el(
       'p',
@@ -4739,10 +4754,10 @@ function nestSlotCheck(slot) {
       : '';
   const head = 'Last check of these backups (' + when(c.at) + ')';
   if (c.result === 'ok') {
-    return [el('p', '', head + ': they read back exactly as they were saved.' + far)];
+    return [marked(el('p', '', head + ': they read back exactly as they were saved.' + far), 'slot-check:ok')];
   }
   if (c.result === 'damaged') {
-    const box = el('div', 'callout');
+    const box = marked(el('div', 'callout'), 'slot-check:damaged');
     box.append(
       el('strong', '', head + ' found damage'),
       el('p', 'reason', text(c.message)),
@@ -4756,7 +4771,7 @@ function nestSlotCheck(slot) {
     );
     return [box];
   }
-  return [el('p', 'reason', head + ': ' + text(c.message))];
+  return [marked(el('p', 'reason', head + ': ' + text(c.message)), 'slot-check:' + text(c.result))];
 }
 /* When the slot last received a backup, and a warning once that is longer ago than the
    server's limit (host.rs LATE_AFTER, 3 days): the person keeping the backups hears it too
@@ -4797,7 +4812,19 @@ function nestSlotCard(h, slot) {
   );
   const card = el('article', 'card');
   card.id = 'nest-slot-' + text(slot.id);
-  card.append(cardHeading(text(slot.name, slot.id), badge(away || usage.nearly_full ? 'warning' : 'pass', said)));
+  const use = firstOf(
+    [
+      [away, 'away'],
+      [usage.nearly_full, 'nearly_full']
+    ],
+    'in_use'
+  );
+  card.append(
+    cardHeading(
+      text(slot.name, slot.id),
+      marked(badge(away || usage.nearly_full ? 'warning' : 'pass', said), 'slot:' + use)
+    )
+  );
   if (away) {
     card.append(
       el(
@@ -4969,7 +4996,7 @@ function machineName(name) {
 function nestMachineShareHelp(slot, machine) {
   const who = text(slot.name, 'the family member');
   const name = text(machine.name, 'the nest machine');
-  const box = el('details');
+  const box = marked(el('details'), 'reach:nest-machine');
   // The help stays open until backups have come in; no usage counts as none.
   box.open = (Number(object(slot.usage).used) || 0) <= 64e6;
   const rule = el('details');
@@ -5034,7 +5061,7 @@ function nestReachHelp(h, slot) {
   }
   const who = text(slot.name, 'the family member');
   const login = text(slot.login);
-  const box = el('details');
+  const box = marked(el('details'), 'reach:server');
   // An empty slot shows some 18 MB (its file system): open until backups have come in.
   box.open = (Number(object(slot.usage).used) || 0) <= 64e6;
   box.append(
@@ -9330,7 +9357,10 @@ function commandBox(command) {
   const box = el('div', 'command-box');
   box.append(
     el('code', '', command),
-    button('Copy', () => copy(command))
+    keyed(
+      button('Copy', () => copy(command)),
+      'copy'
+    )
   );
   return box;
 }
