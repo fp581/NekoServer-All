@@ -23,7 +23,10 @@ use super::catalogue::{Catalogue, CopyState, VersionRow};
 use super::error::{CardError, Kind, Res};
 use super::format::{self, Fields};
 use super::fsat::Dir;
-use super::store::{self, InventoryMark, SourceRow, Store, VolumeState};
+use super::store::{
+    self, old_damaged_count, InventoryMark, SourceRow, Store, VolumeState, RECHECK_DAMAGED,
+    RECHECK_OK,
+};
 use super::volume::Volume;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -51,7 +54,9 @@ pub struct VolumeEntry {
     pub enrolled_at: String,
     pub last_seen_at: Option<String>,
     pub last_recheck_at: Option<String>,
+    /// RECHECK_OK or RECHECK_DAMAGED, with the number of damaged copies beside it.
     pub last_recheck_result: Option<String>,
+    pub last_recheck_damaged: Option<u64>,
     pub record_count: u64,
     pub payload_bytes: u64,
     pub filesystem_type: String,
@@ -206,6 +211,7 @@ fn volume_entries(store: &Store) -> Res<Vec<Value>> {
             "last_seen_at": v.last_seen_at,
             "last_recheck_at": v.last_recheck_at,
             "last_recheck_result": v.last_recheck_result,
+            "last_recheck_damaged": v.last_recheck_damaged,
             "record_count": held.len(),
             "payload_bytes": payload,
             "filesystem_type": v.filesystem_type,
@@ -448,13 +454,34 @@ fn source_entry(m: &Map<String, Value>) -> Res<SourceRow> {
     })
 }
 
+/// A volume entry's check result and its count of damaged copies. A count is a number
+/// within the copies a card can hold; a result as releases up to 2.0.0-rc.14 wrote it
+/// ("<count> damaged") is read as damaged with that count.
+fn recheck_entry(m: &Map<String, Value>) -> Res<(Option<String>, Option<u64>)> {
+    let count = match m.get("last_recheck_damaged") {
+        None | Some(Value::Null) => None,
+        Some(n) => Some(
+            n.as_u64()
+                .filter(|n| *n <= MAX_RECORDS)
+                .ok_or_else(|| format::bad("last_recheck_damaged"))?,
+        ),
+    };
+    match m.get("last_recheck_result") {
+        Some(Value::Null) => Ok((None, count)),
+        Some(Value::String(s)) if s == RECHECK_OK || s == RECHECK_DAMAGED => {
+            Ok((Some(s.clone()), count))
+        }
+        Some(Value::String(s)) => match old_damaged_count(s) {
+            Some(old) if old <= MAX_RECORDS => Ok((Some(RECHECK_DAMAGED.to_string()), Some(old))),
+            _ => Err(format::bad("last_recheck_result")),
+        },
+        _ => Err(format::bad("last_recheck_result")),
+    }
+}
+
 fn volume_entry(m: &Map<String, Value>) -> Res<VolumeEntry> {
     let f = Fields(m);
-    let result = match m.get("last_recheck_result") {
-        Some(Value::Null) => None,
-        Some(Value::String(s)) if s == "ok" || s == "damaged" => Some(s.clone()),
-        _ => return Err(format::bad("last_recheck_result")),
-    };
+    let (result, damaged) = recheck_entry(m)?;
     let fs_type = f.str("filesystem_type")?;
     if fs_type != "ext4" && fs_type != "exfat" {
         return Err(format::bad("filesystem_type"));
@@ -468,6 +495,7 @@ fn volume_entry(m: &Map<String, Value>) -> Res<VolumeEntry> {
         last_seen_at: opt_time(&f, "last_seen_at")?,
         last_recheck_at: opt_time(&f, "last_recheck_at")?,
         last_recheck_result: result,
+        last_recheck_damaged: damaged,
         record_count: f.int("record_count", 0, MAX_RECORDS)?,
         payload_bytes: f.bytes("payload_bytes")?,
         filesystem_type: fs_type.to_string(),

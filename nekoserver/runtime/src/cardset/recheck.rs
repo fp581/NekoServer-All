@@ -89,10 +89,6 @@ pub fn check(store: &mut Store, vol: &Volume, progress: &mut dyn FnMut(u64, u64)
     }
     checked.damaged.sort();
     checked.waiting.sort();
-    let result = match checked.damaged.len() {
-        0 => "ok".to_string(),
-        n => format!("{n} damaged"),
-    };
-    store.rechecked(&volume_id, &now, &result)?;
+    store.rechecked(&volume_id, &now, checked.damaged.len() as u64)?;
     Ok(checked)
 }
