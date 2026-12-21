@@ -676,12 +676,20 @@ impl Live {
                 (None, Some(_)) => "desktop",
                 (None, None) => "system",
             };
-            rows.push(json!({
+            let mut row = json!({
                 "pid": pid, "start": start, "name": name, "state": f[0], "cpu": cpu,
                 "memory": n(21) * page, "threads": n(17),
                 "app": owner.as_ref().map(|o| &o.0), "service": owner.as_ref().map(|o| &o.1),
-                "kind": kind, "desktop": desktop.map(|d| d.label),
-            }));
+                "kind": kind, "desktop": desktop.as_ref().map(|d| &d.label),
+            });
+            if let (Some(d), "desktop") = (&desktop, kind) {
+                // For the page: the app's path, as the control service names it in a
+                // close's target, and whether this is the app itself or a program
+                // started from it.
+                row["desktop_path"] = json!(d.path);
+                row["desktop_own"] = json!(d.runs_itself(&name));
+            }
+            rows.push(row);
         }
         // Every process is counted; past MAX_PROCESSES only the busiest are listed (by
         // processor, then memory). Cutting the list off by process number instead would
@@ -709,14 +717,14 @@ impl Live {
 
 /// One reading of a hardware monitoring chip as the page shows it, or None when it is no
 /// reading (an input with nothing connected, a file that is not one).
-fn sensor_row(chip: &Path, file: &str, group: &str, source: &str) -> Option<Value> {
+fn sensor_row(chip: &Path, file: &str, group: Group, source: &str) -> Option<Value> {
     let (kind, unit, scale, channel) = reading_kind(file)?;
     let raw = number(&chip.join(file))?;
     let label = read(&chip.join(format!("{channel}_label")));
     let value = raw / scale;
     let mut row = json!({
         "id": format!("{}:{}", name_of(chip), channel),
-        "group": group, "chip": source, "kind": kind,
+        "group": group.words(), "group_id": group.id(), "chip": source, "kind": kind,
         "label": clean(if label.is_empty() { &channel } else { &label }, 60),
         "value": round1(value), "unit": unit,
     });
@@ -760,7 +768,8 @@ fn thermal_zones(folder: &Path) -> Vec<Value> {
         let found = number(&zone.join("temp")).map(|t| t / 1000.0);
         if let Some(v) = found.filter(|v| (-40.0..=200.0).contains(v)) {
             let kind = clean(&read(&zone.join("type")), 40);
-            rows.push(json!({"id": name_of(&zone), "group": "System",
+            rows.push(json!({"id": name_of(&zone), "group": Group::System.words(),
+                "group_id": Group::System.id(),
                 "chip": kind, "kind": "temperature", "label": kind,
                 "value": round1(v), "unit": "°C"}));
         }
@@ -768,14 +777,58 @@ fn thermal_zones(folder: &Path) -> Vec<Value> {
     rows
 }
 
+/// The group of a sensor: its id for programs (the page picks the processor's
+/// temperature by it: "group_id") and its name for people ("group").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Group {
+    Processor,
+    Graphics,
+    Drives,
+    System,
+    WiFi,
+    Motherboard,
+    Cooling,
+    Other,
+}
+
+impl Group {
+    /// The id the page reads. A format, never reworded or translated.
+    fn id(self) -> &'static str {
+        match self {
+            Group::Processor => "cpu",
+            Group::Graphics => "gpu",
+            Group::Drives => "drives",
+            Group::System => "system",
+            Group::WiFi => "wifi",
+            Group::Motherboard => "board",
+            Group::Cooling => "cooling",
+            Group::Other => "other",
+        }
+    }
+
+    /// The group's name as the page shows it.
+    fn words(self) -> &'static str {
+        match self {
+            Group::Processor => "Processor",
+            Group::Graphics => "Graphics",
+            Group::Drives => "Drives",
+            Group::System => "System",
+            Group::WiFi => "Wi-Fi",
+            Group::Motherboard => "Motherboard",
+            Group::Cooling => "Cooling",
+            Group::Other => "Other",
+        }
+    }
+}
+
 /// People-friendly groups for hwmon chips.
-fn group_of(driver: &str) -> &'static str {
+fn group_of(driver: &str) -> Group {
     match driver {
-        "coretemp" | "k10temp" | "zenpower" | "cpu_thermal" => "Processor",
-        "amdgpu" | "radeon" | "nouveau" | "i915" | "xe" | "nvidia" => "Graphics",
-        "nvme" | "drivetemp" => "Drives",
-        "acpitz" | "pch_cannonlake" | "pch_skylake" | "pch_cometlake" => "System",
-        "iwlwifi_1" | "iwlwifi" | "mt7921_phy0" | "ath11k_hwmon" => "Wi-Fi",
+        "coretemp" | "k10temp" | "zenpower" | "cpu_thermal" => Group::Processor,
+        "amdgpu" | "radeon" | "nouveau" | "i915" | "xe" | "nvidia" => Group::Graphics,
+        "nvme" | "drivetemp" => Group::Drives,
+        "acpitz" | "pch_cannonlake" | "pch_skylake" | "pch_cometlake" => Group::System,
+        "iwlwifi_1" | "iwlwifi" | "mt7921_phy0" | "ath11k_hwmon" => Group::WiFi,
         d if d.starts_with("nct")
             || d.starts_with("it8")
             || d.starts_with("asus")
@@ -784,13 +837,15 @@ fn group_of(driver: &str) -> &'static str {
             || d.starts_with("thinkpad")
             || d.starts_with("f71") =>
         {
-            "Motherboard"
+            Group::Motherboard
         }
-        d if d.starts_with("iwlwifi") || d.starts_with("mt79") || d.starts_with("ath") => "Wi-Fi",
+        d if d.starts_with("iwlwifi") || d.starts_with("mt79") || d.starts_with("ath") => {
+            Group::WiFi
+        }
         d if d.starts_with("corsair") || d.starts_with("nzxt") || d.contains("aquacomputer") => {
-            "Cooling"
+            Group::Cooling
         }
-        _ => "Other",
+        _ => Group::Other,
     }
 }
 
@@ -836,6 +891,19 @@ pub(crate) struct Desktop {
     pub uid: u32,
     /// A readable name ("Dolphin"), only for showing.
     pub label: String,
+    /// The app's short name from its unit, lower case ("dolphin").
+    short: String,
+}
+
+impl Desktop {
+    /// Whether a process named `process` (its name in /proc) is the app itself rather
+    /// than another program started from it (a terminal opened from the file manager):
+    /// its name and the app's short name share their first word.
+    fn runs_itself(&self, process: &str) -> bool {
+        let process = process.to_lowercase();
+        let first = process.split(' ').next().unwrap_or("");
+        self.short.contains(first) || process.contains(&self.short)
+    }
 }
 pub(crate) fn desktop_of(cgroup: &str) -> Option<Desktop> {
     let path = cgroup
@@ -875,14 +943,16 @@ pub(crate) fn desktop_of(cgroup: &str) -> Option<Desktop> {
     {
         return None;
     }
+    let short = app_short_name(name);
     Some(Desktop {
         path: parts[..=at].join("/"),
         uid,
-        label: desktop_label(name),
+        label: desktop_label(&short),
+        short: short.to_lowercase(),
     })
 }
-/// "flatpak-org.mozilla.firefox-1234" → "Firefox", "org.kde.dolphin@a1b2" → "Dolphin".
-fn desktop_label(name: &str) -> String {
+/// "flatpak-org.mozilla.firefox-1234" → "firefox", "org.kde.dolphin@a1b2" → "dolphin".
+fn app_short_name(name: &str) -> String {
     let name = name.split('@').next().unwrap_or(name).replace("\\x2d", "-");
     let mut name = name.as_str();
     for prefix in ["flatpak-", "gnome-", "kde-", "snap-"] {
@@ -896,7 +966,10 @@ fn desktop_label(name: &str) -> String {
             name = base;
         }
     }
-    let short = name.rsplit('.').next().unwrap_or(name);
+    name.rsplit('.').next().unwrap_or(name).to_string()
+}
+/// An app's short name for showing: "firefox" → "Firefox".
+fn desktop_label(short: &str) -> String {
     let mut chars = short.chars();
     let label = match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect::<String>(),
@@ -1093,6 +1166,35 @@ mod tests {
         assert_eq!(find("hwmon1:pwm2")["mode"], "automatic");
         assert_eq!(find("hwmon1:in0")["value"], 1.1);
         assert_eq!(find("hwmon1:in0")["group"], "Motherboard");
+        // Each group's id beside its name, for the page (a format: pinned).
+        assert_eq!(cpu["group_id"], "cpu");
+        assert_eq!(find("hwmon1:in0")["group_id"], "board");
+        assert_eq!(find("hwmon10:power1")["group_id"], "gpu");
+        assert_eq!(find("hwmon2:temp1")["group_id"], "drives");
+        let ids = [
+            Group::Processor,
+            Group::Graphics,
+            Group::Drives,
+            Group::System,
+            Group::WiFi,
+            Group::Motherboard,
+            Group::Cooling,
+            Group::Other,
+        ]
+        .map(|g| (g.id(), g.words()));
+        assert_eq!(
+            ids,
+            [
+                ("cpu", "Processor"),
+                ("gpu", "Graphics"),
+                ("drives", "Drives"),
+                ("system", "System"),
+                ("wifi", "Wi-Fi"),
+                ("board", "Motherboard"),
+                ("cooling", "Cooling"),
+                ("other", "Other")
+            ]
+        );
         assert!(!rows.iter().any(|r| r["id"] == "hwmon1:temp9"));
         assert_eq!(find("hwmon10:power1")["value"], 35.0);
         assert_eq!(find("hwmon2:temp1")["chip"], "nvme · Example NVMe 1TB");
@@ -1126,6 +1228,10 @@ mod tests {
         let rows = Live::new(&t.0.join("proc"), &t.0.join("sys")).sensors();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["value"], 51.0);
+        assert_eq!(
+            (&rows[0]["group_id"], &rows[0]["group"]),
+            (&json!("system"), &json!("System"))
+        );
     }
 
     #[test]
@@ -1373,17 +1479,40 @@ mod tests {
                     r["pid"].as_u64().unwrap(),
                     r["kind"].as_str().unwrap().to_string(),
                     r["desktop"].clone(),
+                    (r["desktop_path"].clone(), r["desktop_own"].clone()),
                 )
             })
             .collect::<Vec<_>>();
+        let dolphin =
+            "/user.slice/user-1000.slice/user@1000.service/app.slice/app-org.kde.dolphin-1.scope";
         assert_eq!(
             kinds,
             vec![
-                (7, "app_part".to_string(), Value::Null),
-                (8, "desktop".to_string(), json!("Dolphin")),
-                (9, "system".to_string(), Value::Null),
+                (
+                    7,
+                    "app_part".to_string(),
+                    Value::Null,
+                    (Value::Null, Value::Null)
+                ),
+                (
+                    8,
+                    "desktop".to_string(),
+                    json!("Dolphin"),
+                    (json!(dolphin), json!(true))
+                ),
+                (
+                    9,
+                    "system".to_string(),
+                    Value::Null,
+                    (Value::Null, Value::Null)
+                ),
             ]
         );
+        // The path is the one a close's target names (apps.rs), and a program started
+        // from the app is not the app itself.
+        let app = desktop_of(&format!("0::{dolphin}\n")).unwrap();
+        assert_eq!(app.path, dolphin);
+        assert!(app.runs_itself("dolphin") && !app.runs_itself("konsole"));
     }
 }
 
@@ -1408,13 +1537,13 @@ mod split_tests {
         fs::write(chip.join("temp1_input"), "45000").unwrap();
         fs::write(chip.join("temp1_max"), "85000").unwrap();
         fs::write(chip.join("temp1_crit"), "250000").unwrap();
-        let row = sensor_row(&chip, "temp1_input", "Processor", "coretemp").unwrap();
+        let row = sensor_row(&chip, "temp1_input", Group::Processor, "coretemp").unwrap();
         assert_eq!(row["value"], 45.0);
         assert_eq!(row["max"], 85.0);
         assert!(row.get("crit").is_none(), "{row}");
         fs::write(chip.join("temp1_max"), "0").unwrap();
         fs::write(chip.join("temp1_crit"), "200000").unwrap();
-        let row = sensor_row(&chip, "temp1_input", "Processor", "coretemp").unwrap();
+        let row = sensor_row(&chip, "temp1_input", Group::Processor, "coretemp").unwrap();
         assert!(row.get("max").is_none(), "{row}");
         assert_eq!(row["crit"], 200.0);
         let _ = fs::remove_dir_all(&chip);

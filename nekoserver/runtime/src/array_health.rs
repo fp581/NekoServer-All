@@ -44,11 +44,14 @@ fn members(md: &Path) -> Vec<Value> {
         let Some(device) = name.strip_prefix("dev-") else {
             continue;
         };
-        rows.push(json!({
+        let mut row = json!({
             "device": device,
             "state": line(&entry.path().join("state")).unwrap_or_else(|| "unknown".into()),
             "errors": count(&entry.path().join("errors")),
-        }));
+        });
+        // Said for the page too, so it needs no reading of md's words of its own.
+        row["faulty"] = json!(faulty(&row));
+        rows.push(row);
     }
     rows.sort_by_key(|r| r["device"].as_str().unwrap_or("").to_string());
     rows
@@ -337,6 +340,17 @@ pub(crate) mod tests {
         );
         let a = &md_arrays(&root)[0];
         assert_eq!(a["status"], "degraded");
+        // Each drive says whether md marked it failed.
+        let faulty: Vec<_> = a["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| (m["device"].clone(), m["faulty"].clone()))
+            .collect();
+        assert_eq!(
+            faulty,
+            [(json!("sda1"), json!(false)), (json!("sdb1"), json!(true))]
+        );
         let reason = a["reason"].as_str().unwrap();
         assert!(
             reason.contains("sdb1") && reason.contains("no second copy"),

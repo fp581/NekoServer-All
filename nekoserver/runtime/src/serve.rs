@@ -2160,6 +2160,7 @@ pub(crate) mod tests {
         };
         // The server's own browser.
         assert_eq!(ask(None, "", None)["who"], "this server");
+        assert_eq!(ask(None, "", None)["local"], true);
         let saved = ask(None, "", Some(r#"{"look":"neko","theme":"light"}"#));
         assert_eq!(
             saved["preferences"],
@@ -2169,7 +2170,7 @@ pub(crate) mod tests {
         let amy = "X-Forwarded-For: 100.64.0.7\r\nTailscale-User-Login: amy@x\r\n";
         assert_eq!(
             ask(Some(0), amy, None),
-            json!({"ok": true, "who": "amy@x", "kept": true, "preferences": null})
+            json!({"ok": true, "who": "amy@x", "local": false, "kept": true, "preferences": null})
         );
         ask(Some(0), amy, Some(r#"{"look":"professional"}"#));
         assert_eq!(
@@ -2182,7 +2183,7 @@ pub(crate) mod tests {
         let posed = ask(Some(968), amy, Some(r#"{"look":"neko"}"#));
         assert_eq!(
             posed,
-            json!({"ok": true, "who": null, "kept": false, "preferences": null})
+            json!({"ok": true, "who": null, "local": false, "kept": false, "preferences": null})
         );
         assert_eq!(
             ask(Some(0), amy, None)["preferences"],
