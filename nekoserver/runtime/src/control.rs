@@ -2305,6 +2305,14 @@ fn detect_wait(
     }
     None
 }
+/// Detection's error in words: when it stopped because of something its wait saw
+/// (`why`: too warm, Stop pressed), that reason.
+fn detect_error_said(e: fans::DetectError, why: Option<&str>) -> String {
+    match (e, why) {
+        (fans::DetectError::Stopped, Some(reason)) => reason.to_string(),
+        (e, _) => e.to_string(),
+    }
+}
 fn detect_finished(
     f: &mut Fans,
     result: std::result::Result<BTreeMap<String, Vec<String>>, String>,
@@ -2379,10 +2387,7 @@ fn start_detect(service: &Arc<Service>) -> Value {
             why = detect_wait(c, seconds, &cancel, &watched);
             why.is_none()
         });
-        let result = result.map_err(|e| match (e.as_str(), why) {
-            ("Stopped", Some(reason)) => reason.to_string(),
-            _ => e,
-        });
+        let result = result.map_err(|e| detect_error_said(e, why));
         {
             let mut f = service.fans();
             detect_finished(&mut f, result);
@@ -3796,6 +3801,20 @@ mod tests {
         assert!(!board.0.join("run/originals.json").exists());
     }
 
+    /// Detection that its wait stopped says the wait's reason (too warm, Stop pressed);
+    /// a failure is said as it is, even one whose words happen to be "Stopped".
+    #[test]
+    fn a_detection_stopped_by_its_wait_says_why() {
+        let warm = "detection stopped because your server got too warm";
+        let stopped = detect_error_said(fans::DetectError::Stopped, Some(warm));
+        assert_eq!(stopped, warm);
+        assert_eq!(
+            detect_error_said(fans::DetectError::Stopped, None),
+            "Stopped"
+        );
+        let failed = fans::DetectError::Failed("Stopped".into());
+        assert_eq!(detect_error_said(failed, Some(warm)), "Stopped");
+    }
     /// Detection's own journal holds every output it drives while it tests them.
     #[test]
     fn a_crash_during_detection_still_hands_fans_back() {

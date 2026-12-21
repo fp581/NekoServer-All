@@ -1,7 +1,7 @@
 //! Private host/user snapshots. Links are stored as inert text, never followed.
 use crate::{
     app_snapshot, backup,
-    common::{self, Error, Result},
+    common::{self, Error, ErrorKind, Result},
     origin, Args, VERSION,
 };
 use serde_json::{json, Value};
@@ -179,7 +179,7 @@ fn steam_left_out(all: &[Source], steam_open: bool) -> Option<&'static str> {
         let part: Vec<Source> = all.iter().filter(|s| s.3 == steam).cloned().collect();
         inventory(&part).map_or(usize::MAX, |i| i.0.len())
     };
-    if all.iter().any(|s| s.3) && inventory(all).is_err_and(|e| e.to_string() == TOO_MANY) {
+    if all.iter().any(|s| s.3) && inventory(all).is_err_and(|e| e.is(ErrorKind::TooMany)) {
         Some(if entries(true) >= entries(false) {
             STEAM_TOO_BIG
         } else {
@@ -268,7 +268,7 @@ fn walk(
     }
     out.push(row);
     if out.len() > MOST_ENTRIES {
-        return Err(Error::new(TOO_MANY));
+        return Err(Error::of(ErrorKind::TooMany, TOO_MANY));
     }
     if m.is_dir() {
         let mut children = fs::read_dir(source)?.collect::<std::io::Result<Vec<_>>>()?;

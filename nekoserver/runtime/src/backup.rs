@@ -1,6 +1,6 @@
 use crate::ledger::{self, Ledger, Recorded, LEDGER};
 use crate::{
-    common::{self, Error, Result},
+    common::{self, Error, ErrorKind, Result},
     inventory::{self, Inventory},
     origin, Args,
 };
@@ -183,7 +183,9 @@ fn copy_verified_with(
     let before = common::file(source)?.metadata()?;
     if target.exists() {
         if !target.is_file() || common::digest(target)? != common::digest(source)? {
-            return Err(Error::new("A different file is already saved under this name, or the original changed. Nothing was overwritten"));
+            // Kept as "in use" (`in_use_now`): the two cannot be told apart here, as the
+            // original may have changed since it was compared.
+            return Err(Error::of(ErrorKind::SourceChanged, "A different file is already saved under this name, or the original changed. Nothing was overwritten"));
         }
         return Ok(None);
     }
@@ -213,7 +215,10 @@ fn copy_verified_with(
     let result = (|| {
         let mut input = common::file(source)?;
         if !same(&before, &input.metadata()?) {
-            return Err(Error::new("The file changed before it could be copied"));
+            return Err(Error::of(
+                ErrorKind::SourceChanged,
+                "The file changed before it could be copied",
+            ));
         }
         let mut out = OpenOptions::new()
             .write(true)
@@ -238,7 +243,8 @@ fn copy_verified_with(
         streamed_hook();
         let streamed = format!("{:x}", stream.finalize());
         if !same(&before, &input.metadata()?) || !same(&before, &fs::metadata(source)?) {
-            return Err(Error::new(
+            return Err(Error::of(
+                ErrorKind::SourceChanged,
                 "The file changed while it was being copied, so this copy was not saved",
             ));
         }
@@ -246,7 +252,8 @@ fn copy_verified_with(
         let landed = common::digest_landed(&temp)?;
         let original = common::digest(source)?;
         if !same(&before, &fs::metadata(source)?) {
-            return Err(Error::new(
+            return Err(Error::of(
+                ErrorKind::SourceChanged,
                 "The file changed while it was being copied, so this copy was not saved",
             ));
         }
@@ -2115,7 +2122,7 @@ fn remove_emptied(source: &Path, dest: &Path, from: &Path) -> Result<()> {
 /// A copy that failed because its source changed (or went) meanwhile: an app still at
 /// work on it, as a live copy allows; anything else is a real failure.
 fn in_use_now(e: &Error, source: &Path) -> bool {
-    e.to_string().contains("changed") || !source.exists()
+    e.is(ErrorKind::SourceChanged) || !source.exists()
 }
 fn replace_damaged(source: &Path, target: &Path, quarantine: &Path) -> Result<()> {
     if let Some(parent) = quarantine.parent() {
@@ -3746,13 +3753,12 @@ fn gave_way(e: &Error) -> bool {
 /// over the weekly job's report: damage (INTEGRITY) is one, a drive that could not be
 /// copied to this month is not.
 fn monthly_check_keeps(e: &Error) -> bool {
-    gave_way(e) || !e.to_string().starts_with(INTEGRITY)
+    gave_way(e) || !e.is(ErrorKind::BackupDamaged)
 }
 /// A job gave way to the monthly run: the weekly USB copy (the monthly run copies the
 /// drive itself), or a nightly job that waited its 3 hours for it (MONTHLY_SKIP).
 pub fn yielded(e: &Error) -> bool {
-    let said = e.to_string();
-    said.starts_with(MONTHLY_YIELD) || said.starts_with(MONTHLY_SKIP)
+    e.is(ErrorKind::GaveWayToMonthly)
 }
 /// Said by a nightly or weekly job that waited its 3 hours while the monthly update
 /// still held the jobs' lock. On the 1st the monthly run keeps that lock for its whole
@@ -3760,7 +3766,7 @@ pub fn yielded(e: &Error) -> bool {
 /// failure: no alert, the report stays as it was.
 const MONTHLY_SKIP: &str = "Skipped for the monthly update";
 fn monthly_skip() -> Error {
-    Error::new(&format!(
+    Error::of(ErrorKind::GaveWayToMonthly, &format!(
         "{MONTHLY_SKIP}: it was still running after this task waited 3 hours for it, and only one of them runs at a time. Nothing failed and you need to do nothing. This task runs again at its usual time"
     ))
 }
@@ -5753,7 +5759,7 @@ fn unit_state(unit: &str) -> String {
 fn monthly_admission(state: &dyn Fn(&str) -> String, journal: &Path) -> Result<()> {
     no_unfinished_update_at(journal)?;
     if monthly_run_at_work(state) {
-        return Err(Error::new(MONTHLY_YIELD));
+        return Err(Error::of(ErrorKind::GaveWayToMonthly, MONTHLY_YIELD));
     }
     Ok(())
 }
@@ -5800,6 +5806,14 @@ fn no_weekly_copy_at(lock: &Path, max: std::time::Duration) -> Result<()> {
 /// monthly run stops only for damage.
 pub(crate) const INTEGRITY: &str =
     "Some backup copies are damaged: they failed their fingerprint check. ";
+/// The failure of a copy that found `damage` (what each check found): BackupDamaged,
+/// which stops the monthly run whatever its words.
+pub(crate) fn damaged(damage: &[String]) -> Error {
+    Error::of(
+        ErrorKind::BackupDamaged,
+        &format!("{INTEGRITY}{}", settle(&damage.join(". "))),
+    )
+}
 /// The monthly run's first step for the USB drive: the weekly copy, with every copy on
 /// the drive compared with its checksum (the weekly runs compare size and date only).
 pub fn monthly_usb_check(a: &Args) -> Result<()> {
@@ -6233,10 +6247,7 @@ fn copy_onto_usb(run: &UsbRun) -> Result<Option<Value>> {
     .flatten()
     .collect();
     if !damage.is_empty() {
-        return Err(Error::new(&format!(
-            "{INTEGRITY}{}",
-            settle(&damage.join(". "))
-        )));
+        return Err(damaged(&damage));
     }
     let unstorable = photos
         .as_ref()
@@ -11721,7 +11732,14 @@ mod tests {
         };
         let yielded = || monthly_admission(&monthly, &journal).unwrap_err();
         assert!(gave_way(&yielded()), "{}", yielded());
-        assert!(gave_way(&Error::new(common::POSTPONED)));
+        assert!(gave_way(&Error::of(
+            ErrorKind::Postponed,
+            common::POSTPONED
+        )));
+        // Told by its kind: reworded it still gave way, and the words alone are no proof.
+        assert!(gave_way(&yielded().reworded("Reworded")));
+        assert!(!gave_way(&Error::new(MONTHLY_YIELD)));
+        assert!(!gave_way(&Error::new(common::POSTPONED)));
         // A monthly update cut off half-way is a problem to act on, so it is recorded.
         assert!(!gave_way(&Error::new(UNFINISHED)));
         let old = json!({"job":"external","status":"pass","started_at":100.0,"finished_at":160.0,"last_success":160.0});
@@ -11771,6 +11789,7 @@ mod tests {
             "{said}"
         );
         assert!(yielded(&skipped) && gave_way(&skipped), "{said}");
+        assert!(yielded(&skipped.reworded("Reworded")));
         // Its report says what it said before the run.
         let old = json!({"job":"music","status":"pass","last_success":160.0});
         let row = running_row("music", 200.0, &old);
@@ -11805,10 +11824,16 @@ mod tests {
             "fail"
         );
         // Damage is the copies' failure, found by either run.
-        let damage = || Error::new(&format!("{INTEGRITY}HDD archive: 2 files"));
+        let damage = || damaged(&["HDD archive: 2 files".to_string()]);
         let failed = settled_report(row.clone(), &old, &Err(damage()), &monthly_check_keeps);
         assert_eq!(failed["status"], "fail");
         assert!(failed["reason"].as_str().unwrap().starts_with(INTEGRITY));
+        // Damage whatever its words, and a sentence that only starts like it is not.
+        let reworded = damage().reworded("Reworded damage");
+        let failed = settled_report(row.clone(), &old, &Err(reworded), &monthly_check_keeps);
+        assert_eq!(failed["status"], "fail");
+        let lookalike = Error::new(&format!("{INTEGRITY}HDD archive: 2 files"));
+        assert!(monthly_check_keeps(&lookalike));
         // A copy that went through is the weekly job's result too.
         let passed = settled_report(row, &old, &Ok(Outcome::default()), &monthly_check_keeps);
         assert_eq!(passed["status"], "pass");

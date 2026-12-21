@@ -2,7 +2,7 @@
 //! The journal on the OS disk survives process death and SSD application restores.
 use crate::{
     backup,
-    common::{self, Error, Result},
+    common::{self, Error, ErrorKind, Result},
     media, Args, VERSION,
 };
 use serde_json::{json, Value};
@@ -101,7 +101,7 @@ fn names(cfg: &Value) -> Result<Vec<String>> {
         names.push("nextcloud".into());
     }
     if names.is_empty() {
-        return Err(Error::new(NO_APPS));
+        return Err(Error::of(ErrorKind::NoApps, NO_APPS));
     }
     Ok(names)
 }
@@ -111,7 +111,7 @@ const NO_APPS: &str = "No maintenance applications selected";
 /// with it its look for a new NekoServer release (the 2.0.0-rc.1 VMs).
 fn names_or_none(cfg: &Value) -> Result<Vec<String>> {
     match names(cfg) {
-        Err(e) if e.to_string() == NO_APPS => Ok(vec![]),
+        Err(e) if e.is(ErrorKind::NoApps) => Ok(vec![]),
         other => other,
     }
 }
@@ -1650,15 +1650,16 @@ const PROBE_FAILED: &str = "Nextcloud could not write a test file: ";
 /// for Nextcloud's own start (Redis, the first request), far short of the hour.
 const PROBE_GRACE: u64 = 120;
 /// Whether the health check stops waiting now: the test file failed again after PROBE_GRACE.
-fn probe_gave_up(error: &str, elapsed: u64) -> bool {
-    error.starts_with(PROBE_FAILED) && elapsed >= PROBE_GRACE
+fn probe_gave_up(error: &Error, elapsed: u64) -> bool {
+    error.is(ErrorKind::ProbeFailed) && elapsed >= PROBE_GRACE
 }
-/// What the health check says when it gives up on the test file.
-fn probe_advice(error: &str, elapsed: u64) -> String {
+/// What the health check says when it gives up on the test file (`error`, PROBE_FAILED).
+fn probe_advice(error: &Error, elapsed: u64) -> String {
+    let said = error.to_string();
     format!(
         "{} after {elapsed} seconds, though Nextcloud answers ({}). Its files folder on the media drive may no longer belong to Nextcloud, after a new drive for example. Run setup again so it gives the folder back, or look in Nextcloud's log. The command is  sudo bash install.sh",
         PROBE_FAILED.trim_end_matches(": "),
-        error.trim_start_matches(PROBE_FAILED)
+        said.strip_prefix(PROBE_FAILED).unwrap_or(&said)
     )
 }
 /// Whether the health check goes on waiting after `wait` seconds (`elapsed` now): for an
@@ -1837,7 +1838,7 @@ impl Probe<'_> {
                 &script,
             ],
         )
-        .map_err(|e| Error::new(&format!("{PROBE_FAILED}{e}")))?;
+        .map_err(|e| Error::of(ErrorKind::ProbeFailed, &format!("{PROBE_FAILED}{e}")))?;
         Ok(())
     }
     /// Immich's database answers a query.
@@ -1896,8 +1897,8 @@ fn health(
         };
         let elapsed = start.elapsed().as_secs();
         // Nextcloud answers but cannot write: not a migration, so no hour's wait.
-        if probe_gave_up(&e.to_string(), elapsed) {
-            return Err(Error::new(&probe_advice(&e.to_string(), elapsed)));
+        if probe_gave_up(&e, elapsed) {
+            return Err(Error::new(&probe_advice(&e, elapsed)));
         }
         if elapsed >= wait {
             let working = keep_waiting(name, elapsed, wait, rehearsal, || {
@@ -2241,7 +2242,7 @@ fn rehearse(
 /// failed to create task for container..."), so it is the end that is kept. Docker cut off
 /// at its time limit wrote nothing of this run, so its own error stands then.
 fn docker_refused(e: Error) -> Error {
-    if !e.to_string().contains(" exited with ") {
+    if !e.is(ErrorKind::ProgramFailed) {
         return e;
     }
     let said = common::last_errors();
@@ -4328,7 +4329,7 @@ fn check_copies(cfgpath: &Path, cfg: &Value) -> Result<Vec<String>> {
 }
 /// The USB check found damage (rather than failing to run): that stops the monthly run.
 fn usb_damage(e: &Error) -> bool {
-    e.to_string().starts_with(backup::INTEGRITY)
+    e.is(ErrorKind::BackupDamaged)
 }
 /// Said when the night ended before the apps were stopped even with the checksum check
 /// postponed: no monthly snapshot can be taken until the night is longer.
@@ -4345,9 +4346,14 @@ fn mark_night_ran_out(data: &Path) {
 fn clear_night_ran_out(data: &Path) {
     let _ = fs::remove_file(data.join(NIGHT_MARKER));
 }
-/// How a failure that the night ran out begins (NIGHT_BEFORE_STOP, and the end of the
-/// night before an update): done in part, not failed.
-const NIGHT_ENDED: &str = "The night ended";
+/// Whether `failure` is that the night ran out, before the apps were
+/// stopped or before the updates: done in part, not failed.
+fn night_was_over(failure: &Error) -> bool {
+    matches!(
+        failure.kind(),
+        ErrorKind::NightEnded | ErrorKind::NightEndedBeforeStop
+    )
+}
 /// Said when the night ended before the apps were stopped: nothing was changed.
 const NIGHT_BEFORE_STOP: &str = "The night ended before the apps were stopped, because checking every copy took all night. So no monthly snapshot was taken and nothing was updated. The next try takes the snapshot and installs the updates first. The check of every copy waits for next month";
 /// Waits between tries of a download refused for now (a busy registry, GitHub's hourly
@@ -4416,7 +4422,8 @@ fn sleep_seconds(seconds: u64) {
     std::thread::sleep(std::time::Duration::from_secs(seconds));
 }
 /// `attempt`, tried again after each wait in `waits` while it fails for a reason that
-/// passes (TRANSIENT); any other failure, or one that keeps failing, is returned.
+/// passes (TRANSIENT, in the program's own words only, never NekoServer's around them);
+/// any other failure, or one that keeps failing, is returned.
 fn retry_transient<T>(
     waits: &[u64],
     sleep: impl Fn(u64),
@@ -4428,7 +4435,7 @@ fn retry_transient<T>(
             Ok(value) => return Ok(value),
             Err(e) => {
                 match left.next() {
-                    Some(&wait) if transient(&e.to_string()) => {
+                    Some(&wait) if transient(e.program_said()) => {
                         println!("Monthly update: a download was refused for now ({e}); trying again in {}", common::plural(wait, "second", "seconds"));
                         sleep(wait);
                     }
@@ -4671,7 +4678,8 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     // every night (all apps stopped for hours), and each run, complete, would push the
     // earlier months' snapshots out of those kept.
     if !audit && !in_window() {
-        return Err(Error::new(
+        return Err(Error::of(
+            ErrorKind::NightEnded,
             "The night ended before the updates. The snapshot and its restore test are done, and the updates wait",
         ));
     }
@@ -5002,7 +5010,7 @@ fn night_ended(cfg: &Value, postponed: bool, audit: bool, data_root: &Path) -> E
     if audit {
         mark_night_ran_out(data_root);
     }
-    Error::new(NIGHT_BEFORE_STOP)
+    Error::of(ErrorKind::NightEndedBeforeStop, NIGHT_BEFORE_STOP)
 }
 fn set_phase(phase: &str) -> Result<()> {
     let mut journal = load(Path::new(*JOURNAL))?;
@@ -5228,7 +5236,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         {
             Ok(held) => held,
             Err(e) if common::postponed(&e) => {
-                return Err(Error::new(&format!(
+                return Err(e.reworded(&format!(
                     "{}. {}",
                     common::POSTPONED,
                     again_next_night(&cfg)
@@ -5385,12 +5393,12 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
                     .then(|| notes.clone()),
             });
         }
-        if failure.to_string().starts_with(NIGHT_ENDED) {
+        if night_was_over(&failure) {
             // The night ran out: after the snapshot and its restore test (only the update
             // waits), or before the apps were stopped (no snapshot either, said as it is).
             // Done in part, not failed: the next run goes on from there.
             let said = failure.to_string();
-            let said = if said == NIGHT_BEFORE_STOP {
+            let said = if failure.is(ErrorKind::NightEndedBeforeStop) {
                 said
             } else {
                 format!("app updates: {said}")
@@ -6459,7 +6467,7 @@ fn install_due(
                 if installed {
                     crate::updates::installed(data, &app, &sig)?;
                     done.push(format!("{app} {version}"));
-                } else if failure.to_string().starts_with(NIGHT_ENDED) {
+                } else if night_was_over(&failure) {
                     failed.push(format!(
                         "{app}: the night ended first, so it is updated on the next update night"
                     ));
@@ -7928,13 +7936,11 @@ pub(crate) mod tests {
             .unwrap();
         assert!(body[..late]
             .trim_end()
-            .ends_with("if !audit && !in_window() {\n        return Err(Error::new("));
+            .ends_with("if !audit && !in_window() {\n        return Err(Error::of(\n            ErrorKind::NightEnded,"));
         // An update the night ended for after its snapshot is deferred, not undone, and
         // its snapshot is not left to be listed as an undone update.
         let due = &source[source.find("fn install_due(").unwrap()..];
-        let deferred = due
-            .find("} else if failure.to_string().starts_with(NIGHT_ENDED) {")
-            .unwrap();
+        let deferred = due.find("} else if night_was_over(&failure) {").unwrap();
         assert!(
             deferred
                 < due
@@ -10317,13 +10323,22 @@ pub(crate) mod tests {
     /// check gives up after a short grace, not after the hour a migration may take.
     #[test]
     fn a_test_file_nextcloud_cannot_write_ends_the_wait_early() {
-        let probe = format!("{PROBE_FAILED}docker exited with 255 (thrown in /var/www/html/lib/private/Files/Node/Folder.php on line 180)");
+        let probe = Error::of(ErrorKind::ProbeFailed, &format!("{PROBE_FAILED}docker exited with 255 (thrown in /var/www/html/lib/private/Files/Node/Folder.php on line 180)"));
         assert!(!probe_gave_up(&probe, PROBE_GRACE - 1));
         assert!(probe_gave_up(&probe, PROBE_GRACE));
         assert!(
-            !probe_gave_up("Container not healthy", MIGRATION_WAIT),
+            !probe_gave_up(&Error::new("Container not healthy"), MIGRATION_WAIT),
             "not the test file"
         );
+        // Told by its kind, not its words.
+        assert!(probe_gave_up(
+            &probe.reworded("Some other words"),
+            PROBE_GRACE
+        ));
+        assert!(!probe_gave_up(
+            &Error::new(&format!("{PROBE_FAILED}not from the probe")),
+            PROBE_GRACE
+        ));
         let said = probe_advice(&probe, 130);
         assert!(said.starts_with("Nextcloud could not write a test file after 130 seconds, though Nextcloud answers (docker exited with 255"), "{said}");
         assert!(said.contains("sudo bash install.sh"));
@@ -11095,7 +11110,7 @@ pub(crate) mod tests {
             || {
                 tries.set(tries.get() + 1);
                 if tries.get() < 3 {
-                    Err(Error::new("Error response from daemon: toomanyrequests: You have reached your pull rate limit"))
+                    Err(pull_failed("Error response from daemon: toomanyrequests: You have reached your pull rate limit"))
                 } else {
                     Ok("pulled")
                 }
@@ -11110,7 +11125,7 @@ pub(crate) mod tests {
             |_| panic!("waited"),
             || {
                 tries.set(tries.get() + 1);
-                Err(Error::new("manifest unknown"))
+                Err(pull_failed("manifest unknown"))
             },
         );
         assert!(missing.is_err());
@@ -11122,13 +11137,37 @@ pub(crate) mod tests {
             |_| (),
             || {
                 tries.set(tries.get() + 1);
-                Err(Error::new(
+                Err(pull_failed(
                     "curl: (22) The requested URL returned error: 503",
                 ))
             },
         );
         assert!(busy.is_err());
         assert_eq!(tries.get(), 3);
+        // Only the program's own words count: NekoServer's around them never decide.
+        tries.set(0);
+        let ours: Result<()> = retry_transient(
+            &[30],
+            |_| panic!("waited"),
+            || {
+                tries.set(tries.get() + 1);
+                Err(Error::by_program(
+                    "The download timed out: docker exited with 1 (manifest unknown)",
+                    "manifest unknown",
+                ))
+            },
+        );
+        assert!(ours.is_err());
+        assert_eq!(tries.get(), 1);
+    }
+    /// A download that failed as `checked` says it, the program having said `said`.
+    fn pull_failed(said: &str) -> Error {
+        Error::by_program(
+            &format!(
+                "A step of the monthly check or app update failed: docker exited with 1 ({said})"
+            ),
+            said,
+        )
     }
 
     #[test]
@@ -11145,8 +11184,10 @@ pub(crate) mod tests {
         let check = &source[source.find("fn look_for_updates(").unwrap()..];
         let check = &check[..check.find("\n}\n").unwrap()];
         assert!(check.contains("download_updates(") && !check.contains("stop(&"));
-        // The night ended before anything stopped: done in part, not a failure.
-        assert!(NIGHT_BEFORE_STOP.starts_with(NIGHT_ENDED));
+        // The night ended before anything stopped: done in part, not a failure, whatever
+        // the words.
+        let before_stop = night_ended(&json!({}), false, false, Path::new("/nonexistent"));
+        assert!(night_was_over(&before_stop) && night_was_over(&before_stop.reworded("x")));
     }
 
     #[test]
@@ -11525,7 +11566,13 @@ pub(crate) mod tests {
     }
     #[test]
     fn only_damage_on_the_usb_drive_stops_the_monthly_run() {
-        assert!(usb_damage(&Error::new(&format!(
+        let damage = backup::damaged(&["2 HDD archive files no longer match".to_string()]);
+        assert!(usb_damage(&damage), "{damage}");
+        // Damage whatever its words: a rewording never lets the monthly run go on to
+        // update over damaged backups.
+        assert!(usb_damage(&damage.reworded("Reworded")));
+        // Nor do the words alone make damage of a drive that could not be checked.
+        assert!(!usb_damage(&Error::new(&format!(
             "{}2 HDD archive files no longer match",
             backup::INTEGRITY
         ))));
@@ -11572,7 +11619,9 @@ pub(crate) mod tests {
         assert!(night_ran_out(&data));
         clear_night_ran_out(&data);
         assert!(!night_ran_out(&data));
-        assert!(!NIGHT_TOO_SHORT.starts_with(NIGHT_ENDED)); // a failure, not "done in part"
+        // A failure, not "done in part".
+        let too_short = night_ended(&json!({}), true, false, &data);
+        assert!(!night_was_over(&too_short), "{too_short}");
         let source = include_str!("maintenance.rs");
         let first = &source[source.find("fn checks_first(").unwrap()..];
         assert!(
@@ -11624,7 +11673,7 @@ pub(crate) mod tests {
             |_| panic!("waited"),
             || {
                 tries.set(tries.get() + 1);
-                Err(Error::new(digest))
+                Err(pull_failed(digest))
             },
         );
         assert!(r.is_err());

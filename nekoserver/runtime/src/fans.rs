@@ -704,7 +704,7 @@ fn fan_speeds<F: FnMut(&Controller, u64) -> bool>(
     c: &Controller,
     fans: &[Channel],
     wait: &mut F,
-) -> Result<BTreeMap<String, Option<f64>>, String> {
+) -> Result<BTreeMap<String, Option<f64>>, DetectError> {
     let mut speeds = fans
         .iter()
         .map(|f| (f.id.clone(), rpm(f)))
@@ -714,7 +714,7 @@ fn fan_speeds<F: FnMut(&Controller, u64) -> bool>(
             break;
         }
         if !wait(c, 1) {
-            return Err("Stopped".to_string());
+            return Err(DetectError::Stopped);
         }
         for f in fans {
             if speeds[&f.id].is_none() {
@@ -750,35 +750,58 @@ fn detect_outputs<F: FnMut(&Controller, u64) -> bool>(
     outputs: &[Channel],
     fans: &[Channel],
     wait: &mut F,
-) -> Result<BTreeMap<String, Vec<String>>, String> {
+) -> Result<BTreeMap<String, Vec<String>>, DetectError> {
     for out in outputs {
         set_speed(control, out, 100.0)?;
     }
     if !wait(control, 6) {
-        return Err("Stopped".to_string());
+        return Err(DetectError::Stopped);
     }
     let baseline = fan_speeds(control, fans, wait)?;
     let mut found = BTreeMap::new();
     for out in outputs {
         set_speed(control, out, 35.0)?;
         if !wait(control, 7) {
-            return Err("Stopped".to_string());
+            return Err(DetectError::Stopped);
         }
         let now = fan_speeds(control, fans, wait)?;
         found.insert(out.id.clone(), slowed_fans(fans, &baseline, &now));
         set_speed(control, out, 100.0)?;
         if !wait(control, 3) {
-            return Err("Stopped".to_string());
+            return Err(DetectError::Stopped);
         }
     }
     Ok(found)
 }
+/// Why fan detection ended without a result.
+#[derive(Debug, PartialEq)]
+pub enum DetectError {
+    /// `wait` said to stop (Stop pressed, too warm, shutting down): its caller knows why.
+    Stopped,
+    /// Anything else, in words.
+    Failed(String),
+}
+impl std::fmt::Display for DetectError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DetectError::Stopped => f.write_str("Stopped"),
+            DetectError::Failed(why) => f.write_str(why),
+        }
+    }
+}
+impl From<String> for DetectError {
+    fn from(why: String) -> Self {
+        DetectError::Failed(why)
+    }
+}
 pub fn detect<F: FnMut(&Controller, u64) -> bool>(
     control: &mut Controller,
     mut wait: F,
-) -> Result<BTreeMap<String, Vec<String>>, String> {
+) -> Result<BTreeMap<String, Vec<String>>, DetectError> {
     if !control.release_all() {
-        return Err("A fan didn't go back to the motherboard, so detection can't start".into());
+        return Err(DetectError::Failed(
+            "A fan didn't go back to the motherboard, so detection can't start".into(),
+        ));
     }
     let outputs = control.inventory.outputs.clone();
     let fans = control.inventory.fans.clone();
@@ -1190,7 +1213,7 @@ pub mod tests {
             calls += 1;
             seconds != 1
         });
-        assert!(stopped.is_err() && calls == 2);
+        assert!(stopped == Err(DetectError::Stopped) && calls == 2);
         assert_eq!(b.get("pwm1_enable"), "5");
     }
 

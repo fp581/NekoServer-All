@@ -21,7 +21,7 @@
 //! REFRESH_GAP. A scan asked for is looked at again after VERIFY, which also catches the
 //! episodes the plugin writes for a few minutes after a show was found.
 use crate::{
-    common::{self, Error, Result},
+    common::{self, Error, ErrorKind, Result},
     media, Args,
 };
 use serde_json::{json, Value};
@@ -389,7 +389,7 @@ fn unless_job_at_work(result: Result<()>, lock: &Path) -> Result<()> {
             println!("Streaming in Jellyfin: skipped while a NekoServer job is at work ({e}); the next run catches up");
             Ok(())
         }
-        Err(e) if e.to_string().ends_with(media::STARTING) => {
+        Err(e) if e.is(ErrorKind::NotReady) => {
             println!("Streaming in Jellyfin: Jellyfin is not answering yet ({e}); trying again at the next run");
             Ok(())
         }
@@ -420,11 +420,19 @@ mod tests {
     fn a_jellyfin_still_starting_is_tried_again_at_the_next_run() {
         let lock =
             crate::testkit::temp_dir().join(format!("neko-sync-starting-{}", std::process::id()));
-        let silent = Error::new(&format!(
-            "The app did not answer within 5 seconds. {}",
-            media::STARTING
-        ));
+        let silent = Error::of(
+            ErrorKind::NotReady,
+            &format!(
+                "The app did not answer within 5 seconds. {}",
+                media::STARTING
+            ),
+        );
         assert!(unless_job_at_work(Err(silent), &lock).is_ok());
+        // Told by its kind, not by how its words end (a full stop dropped, a rewording).
+        let reworded = Error::of(ErrorKind::NotReady, "Reworded");
+        assert!(unless_job_at_work(Err(reworded), &lock).is_ok());
+        let words = Error::new(&format!("Refused. {}", media::STARTING));
+        assert!(unless_job_at_work(Err(words), &lock).is_err());
     }
     use std::cell::{Cell, RefCell};
     use std::time::Duration;

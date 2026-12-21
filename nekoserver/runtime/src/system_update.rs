@@ -18,7 +18,7 @@
 //! run again; one that does not is said.
 use crate::{
     backup,
-    common::{self, Error, Result},
+    common::{self, Error, ErrorKind, Result},
     Args,
 };
 use serde_json::{json, Value};
@@ -440,7 +440,9 @@ pub fn run(a: &Args) -> Result<()> {
         // Recorded, so the Backups page never keeps showing the last result for a night
         // whose updates were not installed.
         held => {
-            let e = held.err().unwrap_or_else(|| Error::new(common::POSTPONED));
+            let e = held
+                .err()
+                .unwrap_or_else(|| Error::of(ErrorKind::Postponed, common::POSTPONED));
             return backup::execute_with(Some(&data), kind.job(), &cfgpath, || {
                 let given_up = lock_given_up(e, next)?;
                 Ok(backup::Outcome {
@@ -1055,7 +1057,7 @@ fn after_updates(restart: bool, in_night: bool) -> After {
 pub(crate) fn lock_given_up(e: Error, next: &str) -> Result<backup::Outcome> {
     let why = format!("{e}. The updates wait for {next}");
     if !common::postponed(&e) {
-        return Err(Error::new(&why));
+        return Err(e.reworded(&why));
     }
     Ok(backup::Outcome {
         partial: Some(json!([format!("Not installed: {why}")])),
@@ -1469,7 +1471,7 @@ mod tests {
         let lock = body.find("job_lock_within(&data, LOCK_WAIT)").unwrap();
         // A wait that gave up is recorded in the job's report.
         assert!(body[lock..]
-            .contains("held => {\n            let e = held.err().unwrap_or_else(|| Error::new(common::POSTPONED));"));
+            .contains("held => {\n            let e = held\n                .err()\n                .unwrap_or_else(|| Error::of(ErrorKind::Postponed, common::POSTPONED));"));
         assert!(body.contains("lock_given_up(e, next)"));
         // A run that did not start says it waits for the next run of its kind, a week or
         // a month away.
@@ -2001,9 +2003,16 @@ mod tests {
     #[test]
     fn a_wait_that_gave_way_is_recorded_as_not_installed() {
         let gave = lock_given_up(
-            Error::new(common::POSTPONED_FOR_WORK),
+            Error::of(ErrorKind::Postponed, common::POSTPONED_FOR_WORK),
             "the next update night",
         );
+        // Told by its kind, not its words.
+        let reworded = lock_given_up(
+            Error::of(ErrorKind::Postponed, "Reworded"),
+            "the next update night",
+        );
+        assert!(reworded.is_ok());
+        assert!(lock_given_up(Error::new(common::POSTPONED), "next month's check").is_err());
         let line = gave.unwrap().partial.unwrap()[0].to_string();
         assert!(line.contains("Not installed: ") && line.contains("the next update night"));
         let timed_out = lock_given_up(Error::new("Timed out"), "next month's check");

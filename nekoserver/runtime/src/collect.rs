@@ -1,7 +1,7 @@
 /// Every monitored app (shared.json); notify.rs names an alert for each (checked by a test).
 pub(crate) use crate::common::APPS;
 use crate::{
-    common::{self, num, probe, round, turned_read_only, Error, Result},
+    common::{self, num, probe, round, turned_read_only, Error, ErrorKind, Result},
     Args, VERSION,
 };
 use regex::Regex;
@@ -4633,7 +4633,7 @@ fn home_network(cfg: &Value) -> Value {
 fn home_network_status(cfg: &Value, rows: Option<&Value>) -> &'static str {
     match rows.map(|rows| crate::startup::lan(cfg, rows)) {
         Some(Ok(())) => "ok",
-        Some(Err(e)) if e.to_string() == crate::startup::LAN_GONE => "moved",
+        Some(Err(e)) if e.is(ErrorKind::LanGone) => "moved",
         _ => "unknown",
     }
 }

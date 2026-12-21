@@ -1,7 +1,7 @@
 //! Cheap native startup guards use the same stored filesystem identities as jobs.
 use crate::{
     backup,
-    common::{self, Error, Result},
+    common::{self, Error, ErrorKind, Result},
     Args,
 };
 use serde_json::Value;
@@ -62,7 +62,7 @@ pub(crate) fn lan(cfg: &Value, rows: &Value) -> Result<()> {
             }
         }
     }
-    Err(Error::new(LAN_GONE))
+    Err(Error::of(ErrorKind::LanGone, LAN_GONE))
 }
 /// The saved home-network address is on none of this PC's connections (a new router, or
 /// one that gave the PC another address): the dashboard says so (collect.rs home_network).
@@ -315,7 +315,7 @@ fn wait_for_lan(
     let tries = wait.as_secs() / LAN_POLL.as_secs();
     for done in 0..tries {
         match rows().and_then(|rows| lan(cfg, &rows)) {
-            Err(e) if e.to_string() == LAN_GONE => {
+            Err(e) if e.is(ErrorKind::LanGone) => {
                 if done == 0 {
                     println!(
                         "Waiting up to {} s for this server's home-network address {} (after a power cut the router may still be starting)",
@@ -383,8 +383,20 @@ mod tests {
         // Never there: refused as gone (what the dashboard's own check says), after the wait.
         slept.set(0);
         let gone = wait_for_lan(&cfg, wait, || Ok(json!([])), |_| slept.set(slept.get() + 1));
-        assert_eq!(gone.unwrap_err().to_string(), LAN_GONE);
+        let gone = gone.unwrap_err();
+        assert_eq!(gone.to_string(), LAN_GONE);
+        assert!(gone.is(ErrorKind::LanGone));
         assert_eq!(slept.get() as u64, wait.as_secs() / LAN_POLL.as_secs());
+        // Waited for by its kind, whatever its words.
+        slept.set(0);
+        let reworded = || Err(Error::of(ErrorKind::LanGone, "Reworded"));
+        assert!(wait_for_lan(&cfg, wait, reworded, |_| slept.set(slept.get() + 1)).is_err());
+        assert_eq!(slept.get() as u64, wait.as_secs() / LAN_POLL.as_secs());
+        // The words alone are not waited for.
+        slept.set(0);
+        let words = || Err(Error::new(LAN_GONE));
+        assert!(wait_for_lan(&cfg, wait, words, |_| slept.set(1)).is_err());
+        assert_eq!(slept.get(), 0);
         // Settings that name no usable address are refused at once.
         slept.set(0);
         let bad = json!({"gateway":{"lan_ip":"8.8.8.8","lan_cidr":"8.8.0.0/16"}});
