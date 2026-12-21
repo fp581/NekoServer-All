@@ -125,7 +125,7 @@ class FoundAllowRule(Review5):
 
     def test_not_on_a_server_with_one_drive(self):
         self.files(self.d3, **{f'nekoserver-new-movies-{ID}/library/movies/x.mkv': 'left by a move'})
-        with mock.patch.object(storage_jobs, 'on_one_drive', lambda config, a, b: True):
+        with mock.patch.object(storage_jobs, 'on_one_drive', return_value=True):
             self.assertEqual(self.found(), [])
 
     def test_an_empty_folder_nekoserver_named_is_taken_away_not_shown(self):
@@ -412,19 +412,21 @@ class FifthRoundChecksHeld(Review5):
 
     def test_n1_never_across_folders(self):
         old, gone = self.renamed()
-        storage_jobs.old_copy_named_again({'deleting': str(gone), 'original': str(self.d3 / old.name)})
+        storage_jobs.old_copy_named_again(self.config, {'deleting': str(gone), 'original': str(self.d3 / old.name)})
         self.assertTrue(gone.is_dir())
 
     def test_n2_never_over_a_taken_name(self):
         old, gone = self.renamed()
         self.files(old, **{'mine.txt': 'the owner'})
-        storage_jobs.old_copy_named_again({'deleting': str(gone), 'original': str(old)})
+        storage_jobs.old_copy_named_again(self.config, {'deleting': str(gone), 'original': str(old)})
         self.assertTrue(gone.is_dir())
         self.assertEqual((old / 'mine.txt').read_text(), 'the owner')
 
     def test_n3_only_to_an_old_copy_name(self):
         old, gone = self.renamed()
-        storage_jobs.old_copy_named_again({'deleting': str(gone), 'original': str(self.root / 'media/library2')})
+        storage_jobs.old_copy_named_again(
+            self.config, {'deleting': str(gone), 'original': str(self.root / 'media/library2')}
+        )
         self.assertTrue(gone.is_dir())
         self.assertFalse((self.root / 'media/library2').exists())
 
@@ -457,7 +459,9 @@ class FifthRoundChecksHeld(Review5):
         gone = self.root / f'media/nekoserver-deleting-movies-{ID}'
         self.files(gone, **{'f.part': 'moved in'})
         self.files(self.root / 'media', **{'here/f.part': 'made since'})
-        storage_jobs.set_aside_put_back({'deleting': str(gone), 'moving': [str(self.root / 'media/here/f.part')]})
+        storage_jobs.set_aside_put_back(
+            self.config, {'deleting': str(gone), 'moving': [str(self.root / 'media/here/f.part')]}
+        )
         self.assertEqual((self.root / 'media/here/f.part').read_text(), 'made since')
         self.assertEqual((gone / 'f.part').read_text(), 'moved in')
 
@@ -511,7 +515,7 @@ class FifthRoundChecksHeld(Review5):
             self.assertRaises(PowerCut),
         ):
             self.job('move', ID, kind='movies', to='d3')
-        with mock.patch.object(storage_jobs, 'setup_again', lambda job: None):
+        with mock.patch.object(storage_jobs, 'setup_again', return_value=None):
             self.resume()
             self.finish()
         message = last_result(self.root)['message']

@@ -246,7 +246,7 @@ class MirrorLockTests(Jobs):
             return {'state': 'done', 'message': 'The new drive is in the pool.', 'advice': None}
 
         with (
-            mock.patch.object(mirror_add, 'find', lambda *args: array),
+            mock.patch.object(mirror_add, 'find', return_value=array),
             mock.patch.object(mirror_add, 'finish_btrfs', waited),
         ):
             self.assertEqual(

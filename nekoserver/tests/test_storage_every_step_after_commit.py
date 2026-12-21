@@ -43,7 +43,7 @@ class EveryStepAfterCommit(Jobs):
         self.d3 = self.root / 'drives/d3'
         for patch in (
             mock.patch.object(storage_jobs, 'run'),
-            mock.patch.object(storage_jobs, 'sync_drives', lambda *folders: None),
+            mock.patch.object(storage_jobs, 'sync_drives', return_value=None),
         ):
             patch.start()
             self.addCleanup(patch.stop)

@@ -46,7 +46,7 @@ class SentinelTests(unittest.TestCase):
     def test_it_plants_at_the_top_one_level_down_and_in_the_colliding_names(self):
         planted = self.sentinel.plant([self.place], colliding=['nekoserver-new-movies-0123'])
         folders = {p.parent for p in planted}
-        self.assertTrue({self.place, self.place / 'films', self.place / 'nekoserver-new-movies-0123'} <= folders)
+        self.assertLessEqual({self.place, self.place / 'films', self.place / 'nekoserver-new-movies-0123'}, folders)
         self.assertTrue(any(p.is_symlink() for p in planted))
         self.sentinel.assert_untouched()
 

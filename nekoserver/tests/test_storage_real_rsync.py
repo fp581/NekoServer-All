@@ -49,7 +49,7 @@ class RealRsync(Jobs):
             mock.patch.object(migrate, 'copy', REAL_COPY),
             mock.patch.object(migrate, 'differences', REAL_DIFFERENCES),
             mock.patch.object(migrate, 'run', run),
-            mock.patch.object(storage_jobs, 'sync_drives', lambda *folders: None),
+            mock.patch.object(storage_jobs, 'sync_drives', return_value=None),
         ):
             patch.start()
             self.addCleanup(patch.stop)

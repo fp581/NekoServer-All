@@ -552,8 +552,8 @@ class EveryUndoStepTests(Jobs):
         for patch in (
             mock.patch.object(storage_jobs, 'run'),
             # Hundreds of runs: what reaches the disk when is not what these tests are about.
-            mock.patch.object(os, 'fsync', lambda fd: None),
-            mock.patch.object(storage_jobs, 'sync_drives', lambda *folders: None),
+            mock.patch.object(os, 'fsync', return_value=None),
+            mock.patch.object(storage_jobs, 'sync_drives', return_value=None),
         ):
             patch.start()
             self.addCleanup(patch.stop)

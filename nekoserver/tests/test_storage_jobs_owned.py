@@ -90,7 +90,7 @@ class OwnedTests(Jobs):
         with (
             mock.patch('modules.storage.FSTAB', fstab),
             mock.patch.object(storage_jobs, 'run', mock.Mock()),
-            mock.patch.object(storage_jobs.os.path, 'ismount', lambda folder: False),
+            mock.patch.object(storage_jobs.os.path, 'ismount', return_value=False),
         ):
             return self.run_job('release', drive='d3', **fields)
 

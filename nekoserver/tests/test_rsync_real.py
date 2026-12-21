@@ -206,8 +206,9 @@ class WhatIsReplacedIsKept(RealRsync):
     def test_a_folder_at_the_target_where_the_source_has_a_file_stops_the_pass_and_stays(self):
         make(self.target, {'Extras/only here.mkv': 'only here'})
         make(self.source, {'Extras': 'a file now'})
+        kept = self.kept_folder()
         with self.assertRaises(migrate.CopyStopped) as stopped:
-            self.copy(keep_in=self.kept_folder())
+            self.copy(keep_in=kept)
         self.assertEqual(stopped.exception.code, 23)
         self.assertFalse(stopped.exception.full)
         self.assertEqual(tree(self.target), {'Extras/only here.mkv': 'only here'})

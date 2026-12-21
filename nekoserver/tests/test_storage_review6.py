@@ -483,7 +483,7 @@ class AnotherDriveInside(Review6):
 
         def work():
             self.other_disk(inside)
-            with mock.patch('neko_common.mount_table', lambda table=None: None):
+            with mock.patch('neko_common.mount_table', return_value=None):
                 found = storage_jobs.drive_inside(self.old_copy())
             return {'found': str(found)}
 
@@ -611,7 +611,7 @@ class AnotherDriveInsideEveryDelete(Review6):
         row = self.kept_copy()
         inside = Path(row['path']) / 'library/movies/Extra'
         before = self.drives_now()
-        with mock.patch.object(storage_jobs, 'drive_inside', lambda folder: inside):
+        with mock.patch.object(storage_jobs, 'drive_inside', return_value=inside):
             code = self.job('delete_old', ID3, kind='movies', copy=row['id'], confirm=KEPT_WORDS, saved_ok=True)
         self.nothing_deleted(before, code)
         self.assertIn(f'Another drive is connected inside this folder: {inside}.', last_result(self.root)['message'])

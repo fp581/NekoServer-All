@@ -156,7 +156,7 @@ class Jobs(unittest.TestCase):
             # The look written after a job reads the computer's disks: never in these tests.
             mock.patch.object(storage_jobs, 'look', lambda config, state=None: {'disks': []}),
             # The mirrors of this server: none unless a test puts one here (never the computer's).
-            mock.patch.object(storage_jobs, 'mirror_arrays', lambda: self.arrays),
+            mock.patch.object(storage_jobs, 'mirror_arrays', return_value=self.arrays),
         ):
             patch.start()
             self.addCleanup(patch.stop)

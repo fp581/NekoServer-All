@@ -598,7 +598,7 @@ class DrivesNewWordsTests(unittest.TestCase):
         import storage_jobs
 
         found = {'kind': 'photos', 'place': 'd3', 'path': '/mnt/nekoserver-drives/d3/nekoserver-old-photos-' + OLD}
-        why = storage_jobs.unproven_words({}, found, 'changed')
+        why = storage_jobs.unproven_words(found, 'changed')
         copy = an_old_copy(back_why_not=why, instead='d3')
         target = {'to': 'd3', 'words': 'Extra drive d3', 'ok': True, 'why_not': None, 'beside': []}
         row = kind_row(copy, targets=[target])
