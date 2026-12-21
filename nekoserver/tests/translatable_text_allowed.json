@@ -145,9 +145,6 @@
   "desktopMenu": {
    "spliced value": 2
   },
-  "diskCard": {
-   "spliced value": 1
-  },
   "driveOffer": {
    "spliced value": 1
   },
@@ -347,9 +344,6 @@
    "spliced value": 1
   },
   "upgradeStage": {
-   "spliced value": 1
-  },
-  "waitingWorkCard": {
    "spliced value": 1
   }
  },

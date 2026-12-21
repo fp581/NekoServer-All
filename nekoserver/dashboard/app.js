@@ -6120,14 +6120,11 @@ function renderNest() {
 
 /* ---------- hardware ---------- */
 function processorCard(cpu) {
-  const clock = numeric(cpu.clock_mhz) ? (cpu.clock_mhz / 1000).toFixed(1) + ' GHz' : '';
-  const threads = numeric(cpu.logical_cpus)
-    ? counted(cpu.logical_cpus, { one: '{count} thread', other: '{count} threads' })
-    : '';
+  const clock = numeric(cpu.clock_mhz) ? filled('{ghz} GHz', { ghz: (cpu.clock_mhz / 1000).toFixed(1) }) : '';
   return stat(
-    'Processor',
+    'CPU',
     pct(cpu.percent),
-    joined([text(cpu.name, 'Processor'), threads, clock]),
+    joined([text(cpu.name, 'CPU'), clock]),
     spark(
       state.history.map(r => r.cpu),
       100
@@ -6135,11 +6132,11 @@ function processorCard(cpu) {
   );
 }
 function memoryCard(mem) {
-  const swap = count(mem.swap_used) ? ' · swap ' + bytes(mem.swap_used) : '';
+  const named = { used: bytes(mem.used), total: bytes(mem.total), swap: bytes(mem.swap_used) };
   return stat(
     'Memory',
     pct(mem.percent),
-    bytes(mem.used) + ' of ' + bytes(mem.total) + swap,
+    count(mem.swap_used) ? filled('{used} of {total} · swap {swap}', named) : filled('{used} of {total}', named),
     spark(
       state.history.map(r => r.memory),
       100,
@@ -6147,20 +6144,34 @@ function memoryCard(mem) {
     )
   );
 }
+function gpuMemory(g) {
+  if (!numeric(g.memory_used)) {
+    return '';
+  }
+  const named = { used: bytes(g.memory_used), total: bytes(g.memory_total) };
+  return numeric(g.memory_total)
+    ? filled('{used} of {total} video memory', named)
+    : filled('{used} video memory', named);
+}
+function gpuClock(g) {
+  if (!numeric(g.clock_mhz)) {
+    return '';
+  }
+  const named = { clock: g.clock_mhz, max: g.clock_max_mhz };
+  return numeric(g.clock_max_mhz) ? filled('Clock {clock} of {max} MHz', named) : filled('Clock {clock} MHz', named);
+}
 function gpuDetail(g) {
-  const total = numeric(g.memory_total) ? ' of ' + bytes(g.memory_total) : '';
-  const memory = numeric(g.memory_used) ? bytes(g.memory_used) + total + ' video memory' : '';
-  const max = numeric(g.clock_max_mhz) ? ' of ' + g.clock_max_mhz : '';
-  const clock = numeric(g.clock_mhz) ? 'clock ' + g.clock_mhz + max + ' MHz' : '';
-  const measured = numeric(g.sampled_at) ? 'measured ' + ago(g.sampled_at) : '';
-  return joined([text(g.driver), memory, clock, measured]) || 'Graphics';
+  const measured = numeric(g.sampled_at) ? filled('Measured {time}', { time: ago(g.sampled_at) }) : '';
+  return joined([text(g.driver), gpuMemory(g), gpuClock(g), measured]) || 'Graphics';
 }
 function gpuValue(g) {
   if (numeric(g.percent)) {
     return pct(g.percent);
   }
   const clockKnown = numeric(g.clock_mhz) && numeric(g.clock_max_mhz) && g.clock_max_mhz > 0;
-  return clockKnown ? Math.round((g.clock_mhz / g.clock_max_mhz) * 100) + '% clock' : 'No load reading';
+  return clockKnown
+    ? filled('{percent}% clock speed', { percent: Math.round((g.clock_mhz / g.clock_max_mhz) * 100) })
+    : 'No load data';
 }
 function gpuCard(g) {
   const extra = numeric(g.percent)
@@ -6175,21 +6186,26 @@ function npuCard(n) {
   const known = numeric(n.percent);
   return stat(
     text(n.name, 'AI accelerator'),
-    known ? pct(n.percent) : 'No load reading',
-    'AI chip · ' + text(n.driver, 'no driver'),
+    known ? pct(n.percent) : 'No load data',
+    text(n.driver) ? filled('AI chip · {driver}', { driver: technical(n.driver) }) : 'AI chip · no driver',
     known ? meter(n.percent) : hint('Its driver doesn’t report a load.')
   );
 }
-function waitingWorkCard(cpu) {
+/* The load averages beside the minutes they cover, and the logical processors as a fact of
+ * their own: what a load means depends on the work, so no verdict is drawn from them. */
+function systemLoadCard(cpu) {
   const load = values(cpu.load);
   if (!numeric(load[0])) {
     return null;
   }
+  const at = i => (numeric(load[i]) ? load[i].toFixed(2) : '—');
   return stat(
-    'Waiting work',
-    load[0].toFixed(2),
-    'Average over 1, 5 and 15 minutes: ' + load.map(v => v.toFixed(2)).join(' · '),
-    hint('Below ' + (cpu.logical_cpus || 1) + ' means the processor keeps up.')
+    'System load',
+    at(0),
+    filled('1 min {one} · 5 min {five} · 15 min {fifteen}', { one: at(0), five: at(1), fifteen: at(2) }),
+    numeric(cpu.logical_cpus)
+      ? hint(counted(cpu.logical_cpus, { one: '{count} logical processor', other: '{count} logical processors' }))
+      : null
   );
 }
 function coreCell(value, index) {
@@ -6197,25 +6213,30 @@ function coreCell(value, index) {
   cell.append(el('span', '', '#' + (index + 1)), el('strong', '', pct(value)), meter(value));
   return cell;
 }
-const NETWORK_KINDS = { tailscale: () => 'Tailscale', wifi: n => 'Wi-Fi · ' + n.id };
+const NETWORK_KINDS = {
+  tailscale: () => 'Tailscale',
+  wifi: n => filled('Wi-Fi · {id}', { id: technical(n.id) })
+};
 function networkCard(n) {
-  const name = (NETWORK_KINDS[n.kind] || (x => 'Wired · ' + x.id))(n);
-  const link = numeric(n.speed_mbps) ? ' · link ' + linkSpeed(n.speed_mbps) : '';
+  const name = (NETWORK_KINDS[n.kind] || (x => filled('Wired · {id}', { id: technical(x.id) })))(n);
   return stat(
     name,
-    '↓ ' + rate(n.receive_bps),
-    '↑ ' + rate(n.send_bps) + ' sent' + link + (n.up ? '' : ' · disconnected'),
-    hint(bytes(n.received) + ' received since start')
+    filled('↓ {rate}', { rate: rate(n.receive_bps) }),
+    joined([
+      filled('↑ {rate} sent', { rate: rate(n.send_bps) }),
+      numeric(n.speed_mbps) ? filled('Link {speed}', { speed: linkSpeed(n.speed_mbps) }) : '',
+      n.up ? '' : 'Disconnected'
+    ]),
+    hint(filled('{amount} received since the server started', { amount: bytes(n.received) }))
   );
 }
-const DISK_KINDS = { hdd: 'Hard drive', nvme: 'NVMe SSD' };
+const DISK_KINDS = { hdd: 'Hard drive', nvme: 'NVMe SSD', ssd: 'SSD' };
 function diskCard(d) {
-  const size = numeric(d.size) ? ' ' + bytes(d.size) : '';
   return stat(
-    (DISK_KINDS[d.kind] || 'SSD') + ' · ' + d.id,
-    numeric(d.busy_percent) ? pct(d.busy_percent) + ' busy' : '—',
-    text(d.model) + size,
-    hint('Reading ' + rate(d.read_bps) + ' · writing ' + rate(d.write_bps))
+    filled('{kind} · {id}', { kind: DISK_KINDS[d.kind] || DISK_KINDS.ssd, id: technical(d.id) }),
+    numeric(d.busy_percent) ? filled('{percent} busy', { percent: pct(d.busy_percent) }) : '—',
+    joined([text(d.model), numeric(d.size) ? bytes(d.size) : '']),
+    hint(filled('Reading {read} · writing {write}', { read: rate(d.read_bps), write: rate(d.write_bps) }))
   );
 }
 function batteryCard(b) {
@@ -6227,11 +6248,15 @@ function batteryCard(b) {
   );
 }
 function liveBadge() {
-  const kept = state.live ? ' · last reading ' + ago(state.live.generated_at) : '';
+  const time = ago(state.live?.generated_at);
   return firstOf(
     [
-      [state.liveError, ['warning', state.liveError + kept]],
-      [state.live && !liveFresh(), ['warning', 'Last reading ' + ago(state.live?.generated_at)]],
+      [
+        state.liveError && state.live,
+        ['warning', filled('Last updated {time} ({code})', { code: state.liveError, time })]
+      ],
+      [state.liveError, ['warning', filled('Unavailable ({code})', { code: state.liveError })]],
+      [state.live && !liveFresh(), ['warning', filled('Last updated {time}', { time })]],
       [state.live, ['pass', 'Live']]
     ],
     ['unknown', 'Waiting']
@@ -6241,27 +6266,25 @@ function renderHardware() {
   const live = state.live;
   setBadge('live-state', ...liveBadge());
   if (!live) {
-    put('load-cards', [empty(state.liveError ? codeLine(state.liveError) : 'Waiting for the first live reading…')]);
+    put('load-cards', [empty(state.liveError ? codeLine(state.liveError) : 'Waiting for live data…')]);
+    put('chip-cards', []);
+    $('chip-head').hidden = true;
     return;
   }
   const cpu = object(live.cpu);
-  const cards = [
-    processorCard(cpu),
-    memoryCard(object(live.memory)),
-    ...list(live.gpus).map(gpuCard),
-    ...list(live.npus).map(npuCard),
-    waitingWorkCard(cpu)
-  ];
-  put('load-cards', cards.filter(Boolean));
+  put('load-cards', [processorCard(cpu), memoryCard(object(live.memory)), systemLoadCard(cpu)].filter(Boolean));
+  const chips = [...list(live.gpus).map(gpuCard), ...list(live.npus).map(npuCard)];
+  put('chip-cards', chips);
+  $('chip-head').hidden = !chips.length;
   const cores = values(cpu.cores);
   put(
     'cpu-cores',
     cores.length
       ? cores.map((value, index) => coreCell(value, index))
-      : [empty('Core readings appear after the second reading.')]
+      : [empty('CPU cores appear after the second update.')]
   );
   const networks = list(live.network);
-  put('network', networks.length ? networks.map(networkCard) : [empty('No network card reported.')]);
+  put('network', networks.length ? networks.map(networkCard) : [empty('No network adapter found.')]);
   put('disk-io', list(live.disks).map(diskCard));
   put('batteries', list(live.power).map(batteryCard));
 }
@@ -6279,7 +6302,7 @@ function sensorLimit(t) {
 /* The sensor groups the live service sends as group_id (live.rs group_of), and what the
  * page calls each. */
 const SENSOR_GROUPS = {
-  cpu: 'Processor',
+  cpu: 'CPU',
   gpu: 'Graphics',
   drives: 'Drives',
   system: 'System',
@@ -6307,7 +6330,9 @@ function sensorGroup(t) {
 /* Groups whose readings are told apart by their chip, as their labels repeat. */
 const CHIP_SHOWN = new Set(['drives', 'other']);
 function sensorRowLabel(t, group) {
-  return text(t.label) + (CHIP_SHOWN.has(group) ? ' · ' + text(t.chip) : '');
+  return CHIP_SHOWN.has(group)
+    ? filled('{label} · {chip}', { label: text(t.label), chip: text(t.chip) })
+    : text(t.label);
 }
 function sensorRow(t, group) {
   const row = el('div', 'sensor-row'),
@@ -6337,25 +6362,31 @@ function temperatureGroup({ id, name, rows }) {
   return box;
 }
 function fanCard(f) {
+  if (!numeric(f.value)) {
+    return stat(fanName(f), '—', text(f.chip), hint('No speed reading.'));
+  }
   const spinning = f.value > 0;
   return stat(
     fanName(f),
-    spinning ? rpm(f.value) : 'Stopped',
+    spinning ? rpm(f.value) : 'Not spinning',
     text(f.chip),
-    hint(spinning ? 'Spinning' : 'Not spinning. This can be normal when it is cool.')
+    hint(spinning ? 'Spinning' : 'Or no fan is connected here. Fans can stop when it is cool.')
   );
 }
 function dutyCard(d) {
   return stat(
-    'Fan output ' + text(d.label).replace(/^pwm/, ''),
+    filled('Fan output {number}', { number: technical(text(d.label).replace(/^pwm/, '')) }),
     pct(d.value),
-    text(d.chip) + ' · ' + text(d.mode, 'unknown'),
+    filled('{chip} · {mode}', { chip: technical(text(d.chip)), mode: text(d.mode, 'unknown') }),
     meter(d.value)
   );
 }
 function voltageRow(v) {
   const row = el('div', 'row');
-  row.append(el('span', '', text(v.label) + ' · ' + text(v.chip)), el('strong', '', v.value.toFixed(2) + ' V'));
+  row.append(
+    el('span', '', filled('{label} · {chip}', { label: text(v.label), chip: technical(text(v.chip)) })),
+    el('strong', '', filled('{volts} V', { volts: v.value.toFixed(2) }))
+  );
   return row;
 }
 /* The badge sits on the Temperatures card: it counts the temperatures shown there, not
@@ -6364,7 +6395,9 @@ function sensorBadge({ live, temps, fresh }) {
   if (!live) {
     return ['unknown', state.liveError || 'Waiting'];
   }
-  return fresh ? ['neutral', temps.length + ' found'] : ['warning', 'Last reading ' + ago(live.generated_at)];
+  return fresh
+    ? ['neutral', counted(temps.length, { one: '{count} temperature', other: '{count} temperatures' })]
+    : ['warning', filled('Last updated {time}', { time: ago(live.generated_at) })];
 }
 /* Hard drive temperatures come from the collector's SMART check (every 30 minutes,
  * never waking a sleeping drive): reading them live could keep a drive awake. */
@@ -6376,7 +6409,7 @@ function driveTemperatures() {
       group_id: 'drives',
       label: text(d.name, 'Drive'),
       value: d.smart.temperature,
-      chip: 'health check ' + ago(d.smart.checked_at)
+      chip: filled('Checked {time}', { time: ago(d.smart.checked_at) })
     }));
 }
 function renderSensors() {
@@ -6399,16 +6432,18 @@ function renderSensors() {
   const fans = [...of('fan').map(fanCard), ...of('fan_duty').map(dutyCard)];
   put(
     'fans',
-    fans.length
-      ? fans
-      : [empty('No fan sensors found. Many computer cases wire their fans so only the motherboard sees them.')]
+    fans.length ? fans : [empty('No fan speeds detected. Your motherboard may be the only device that can read them.')]
   );
   const power = of('power').map(p =>
-    stat(text(p.group) + ' · ' + text(p.label), p.value.toFixed(1) + ' W', text(p.chip))
+    stat(
+      filled('{group} · {label}', { group: text(p.group), label: text(p.label) }),
+      filled('{watts} W', { watts: p.value.toFixed(1) }),
+      text(p.chip)
+    )
   );
-  put('power', power.length ? power : [empty('No power readings reported.')]);
+  put('power', power.length ? power : [empty('No power readings found.')]);
   const volts = of('voltage');
-  $('voltage-count').textContent = volts.length ? '(' + volts.length + ')' : '(none reported)';
+  $('voltage-count').textContent = volts.length ? filled('({count})', { count: volts.length }) : '(none found)';
   put('voltages', volts.map(voltageRow));
 }
 

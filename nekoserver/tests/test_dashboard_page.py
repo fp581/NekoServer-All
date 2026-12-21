@@ -158,7 +158,7 @@ class DashboardPageTests(unittest.TestCase):
             ('temperatureName', {'label': 'AUXTIN', 'chip': 'nct6798', 'value': None}),
             ('temperatureName', {'label': 'CPUTIN', 'chip': 'nct6798', 'value': 45.5}),
         )
-        self.assertEqual(said[0], ['neutral', '1 found'])
+        self.assertEqual(said[0], ['neutral', '1 temperature'])
         self.assertEqual(said[1:], ['AUXTIN · nct6798 (no reading)', 'CPUTIN · nct6798'])
         source = (ROOT / 'dashboard/app.js').read_text()
         self.assertIn("sensorBadge({ live, temps, fresh: liveFresh() })", source)
