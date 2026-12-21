@@ -132,6 +132,28 @@ def check_media(config):
         raise RuntimeError(f'media.torrent_port {peer} is the dashboard port; choose another port for one of them')
     if values.get('bind_ip', '127.0.0.1') != '127.0.0.1':
         raise RuntimeError('Media web interfaces must bind to localhost')
+    check_subtitles(config)
+
+
+# Said when the hidden switch of the automatic subtitles is not true or false.
+SUBTITLES_SWITCH = (
+    'The subtitles switch in the settings file ("wanted" under "subtitles") must be true or false. Take it '
+    'out to keep the automatic subtitles, or set it to false to leave Bazarr out'
+)
+
+
+def check_subtitles(config):
+    """The automatic subtitles' settings (SUBTITLES.md): the hidden switch and the languages."""
+    section = config.get('subtitles', {})
+    if not isinstance(section, dict):
+        raise RuntimeError(
+            '"subtitles" in the settings file must be a group of settings, like {"languages": ["he", "en"]}'
+        )
+    if 'wanted' in section and type(section['wanted']) is not bool:
+        raise RuntimeError(SUBTITLES_SWITCH)
+    import subtitles
+
+    subtitles.saved_languages(config)
 
 
 def check_numbers(config, plan):
@@ -191,6 +213,7 @@ SETTINGS_BEYOND_TEMPLATE = {
         'existing_media_answered',  # existing_page.ANSWERED
         'cards',  # the backup cards switch (explanations.EXTRAS "backup_cards"), saved once chosen
         'family_nest',  # the Family Nest switch and its sides (modules/family_nest.py), saved once chosen
+        'subtitles',  # the automatic subtitles' languages and hidden switch (subtitles.py, SUBTITLES.md)
     ),
     'tv': ('big_picture',),  # asked once by the TV step (modules/tv.big_picture), saved once answered
     'docker': ('persistent_root',),
@@ -205,6 +228,7 @@ SETTINGS_BEYOND_TEMPLATE = {
     'networking': ('allow_tailnet_to_lan', 'lan_cidr', 'lan_ip'),
     'gateway': ('lan_ports',),
     'dashboard': ('remote',),
+    'subtitles': ('languages',),
 }
 # Groups whose keys are names you choose (a step, a profile, a drive): not checked.
 FREE_NAMES = ('modules', 'profiles', 'storage', 'drives', 'placement', 'install', 'locations')

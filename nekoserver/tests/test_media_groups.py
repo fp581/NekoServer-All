@@ -36,8 +36,8 @@ from modules import (  # noqa: E402
     storage,
 )
 
-SERVICES = ['jellyfin', 'navidrome', 'sonarr', 'radarr', 'lidarr', 'prowlarr', 'seerr', 'qbittorrent']
-MOVIES = ['jellyfin', 'sonarr', 'radarr', 'prowlarr', 'seerr', 'qbittorrent']
+SERVICES = ['jellyfin', 'navidrome', 'sonarr', 'radarr', 'bazarr', 'lidarr', 'prowlarr', 'seerr', 'qbittorrent']
+MOVIES = ['jellyfin', 'sonarr', 'radarr', 'bazarr', 'prowlarr', 'seerr', 'qbittorrent']
 MUSIC = ['navidrome', 'lidarr', 'prowlarr', 'qbittorrent']
 GROUPS = neko_common.MEDIA_GROUPS
 
@@ -84,7 +84,7 @@ class MembershipTests(unittest.TestCase):
         # Prowlarr and qBittorrent, which both use, with either.
         groups = neko_common.APP_GROUPS
         self.assertEqual((groups['prowlarr'], groups['qbittorrent']), (('downloads',), ('downloads',)))
-        for app in ('sonarr', 'radarr', 'seerr'):
+        for app in ('sonarr', 'radarr', 'bazarr', 'seerr'):
             self.assertEqual(groups[app], ('movies', 'movies_downloads'))
         self.assertEqual(groups['lidarr'], ('music', 'music_downloads'))
         # Nextcloud is in no group: it has its own switch, as before.
@@ -101,7 +101,7 @@ class MembershipTests(unittest.TestCase):
                 expected = [
                     app
                     for app in SERVICES
-                    if (app in MOVIES[:1] + ['sonarr', 'radarr', 'seerr'] and answers['movies'])
+                    if (app in MOVIES[:1] + ['sonarr', 'radarr', 'bazarr', 'seerr'] and answers['movies'])
                     or (app in ('navidrome', 'lidarr') and answers['music'])
                     or (app in ('prowlarr', 'qbittorrent') and (answers['movies'] or answers['music']))
                 ]

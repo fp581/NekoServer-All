@@ -40,6 +40,10 @@ REPORTED_ONLY = WITNESSED | {
     'jellyfin:streamyfin',
     'jellyfin:streaming',
     'navidrome:catalogue',
+    # Bazarr's own list of problems (bazarr_setup.health_rows): a subtitle source paused
+    # for a while is no reason to hold setup up.
+    'bazarr:health',
+    'jellyfin:subtitles',
 }
 
 

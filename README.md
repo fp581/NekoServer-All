@@ -15,7 +15,7 @@
 | | |
 | --- | --- |
 | 📷 **Photos** | [Immich](https://immich.app): browse your photos and back them up from your phone |
-| 🎬 **Films and shows** | [Jellyfin](https://jellyfin.org), with optional requests and downloads (Seerr, Sonarr, Radarr, Prowlarr, qBittorrent) |
+| 🎬 **Films and shows** | [Jellyfin](https://jellyfin.org), with optional requests and downloads (Seerr, Sonarr, Radarr, Prowlarr, qBittorrent) and automatic subtitles (Bazarr) |
 | 🎵 **Music** | [Navidrome](https://www.navidrome.org), with optional downloads (Lidarr) |
 | ☁️ **Files** | [Nextcloud](https://nextcloud.com): your files on all your devices |
 | 🛡️ **Backups** | Every night, every week and every month, each one checked, with a monthly restore test |

@@ -41,6 +41,7 @@ from neko_common import (
     OPERATION_LOCK,
     SETUP_LOCK,
     SHARED,
+    SUBTITLE_APP,
     atomic_json,
     checked_settings,
     ensure_directory,
@@ -105,9 +106,11 @@ def switched_on(config, extra):
     if extra['id'] == 'media_photos':
         return immich_wanted(config)
     # Setup sets up only the media apps on the settings' own list, when they have one
-    # (media.services, as a 1.x server may have left an app off it).
+    # (media.services, as a 1.x server may have left an app off it). Bazarr is not looked
+    # for there: it comes with Sonarr and Radarr whatever the list says (SUBTITLE_APP).
     services = config.get('media', {}).get('services')
-    if extra.get('group') and isinstance(services, list) and not set(item_apps(extra)) <= set(services):
+    needed = set(item_apps(extra)) - {SUBTITLE_APP}
+    if extra.get('group') and isinstance(services, list) and not needed <= set(services):
         return False
     return explanations.extra_state(config, extra, server=True) is True
 

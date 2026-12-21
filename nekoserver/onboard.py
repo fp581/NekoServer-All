@@ -13,6 +13,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+import bazarr_setup
 import media_libraries
 import media_readiness
 import seerr_providers
@@ -27,6 +28,7 @@ from neko_common import (
     checked_settings,
     default_settings,
     files_root,
+    listed_media_apps,
     local_opener,
     music_library,
     safe_path,
@@ -36,7 +38,7 @@ from neko_common import mounted_here
 # The apps on this computer: no proxy (sudo can keep http_proxy), no redirects.
 OPENER = local_opener()
 
-APPS = ('jellyfin', 'navidrome', 'sonarr', 'radarr', 'lidarr', 'prowlarr', 'seerr', 'qbittorrent')
+APPS = ('jellyfin', 'navidrome', 'sonarr', 'radarr', 'bazarr', 'lidarr', 'prowlarr', 'seerr', 'qbittorrent')
 PORTS = app_ports(MEDIA_APPS)
 
 
@@ -191,7 +193,7 @@ def apps_set_up(p, config):
     listed = tuple(config.get('media', {}).get('services', APPS))
     if not set(listed) <= set(APPS):
         p.error('Unknown media service in config')
-    return tuple(app for app in listed if app_wanted(config, app))
+    return tuple(listed_media_apps(config, [app for app in listed if app_wanted(config, app)]))
 
 
 NOT_TWO_DRIVES = 'Expected two distinct mounted data/media filesystems; refusing to proceed'
@@ -277,6 +279,14 @@ def library_step(a, config, root, films, apps):
 def provider_step(a, config, root, apps):
     """Seerr's request providers (--request-providers), as results, printed."""
     results = seerr_providers.configure(root, a.apply, apps, folders=seerr_providers.request_folders(config))
+    printed(results)
+    return results
+
+
+def subtitle_step(a, config, root, apps):
+    """Bazarr linked to Sonarr and Radarr, with its languages (bazarr_setup.py), as
+    results, printed. Without a terminal too: an upgrade links a Bazarr it has just added."""
+    results = bazarr_setup.configure(root, a.apply, apps, config)
     printed(results)
     return results
 
@@ -418,10 +428,12 @@ def main(argv=None):
         return finish_without_connector(a, config, apps, root, media, output, findings)
     result, has_connector = run_connector(p, a, apps, root, media)
     provider_results = provider_step(a, config, root, apps) if a.request_providers else []
+    subtitle_results = subtitle_step(a, config, root, apps)
     findings = report(root, films, not a.skip_http, apps, music)
     findings += source_results
     findings += library_results
     findings += provider_results
+    findings += subtitle_results
     final_findings(a, findings, has_connector, result)
     if not a.skip_http:
         findings += readiness(a, config, root, media)

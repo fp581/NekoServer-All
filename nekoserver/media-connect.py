@@ -16,6 +16,7 @@ import urllib.request
 import xml.etree.ElementTree as ET  # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml - only for the media app's own config.xml on this server; Python's expat loads no external entities and limits entity expansion
 from pathlib import Path
 from neko_common import (
+    SOURCES_ADVICE,
     atomic_write,
     checked_run,
     compose_image_override,
@@ -24,6 +25,7 @@ from neko_common import (
     app_ports,
     app_wanted,
     files_root,
+    listed_media_apps,
     safe_path,
     local_opener,
     checked_settings,
@@ -195,7 +197,7 @@ def prepared(selected, profiles):
     return entry
 
 
-INDEXER_ADVICE = 'Use only providers and content you are authorized to access.'
+INDEXER_ADVICE = SOURCES_ADVICE
 # The indexers NekoServer may offer as "Recommended": names from Prowlarr's own catalogue,
 # kept as data, not code. Every name in it was approved by the person who ships
 # NekoServer; one that Prowlarr no longer has is left out without a word.
@@ -1597,7 +1599,7 @@ def main(argv=None):
     # the media step: there is nothing to connect it to, and the connections setup made to
     # it are taken away (--remove-stale) as for an app taken out of media.services.
     listed = config.get('media', {}).get('services', list(PORTS) + ['qbittorrent'])
-    selected = [x for x in listed if app_wanted(config, x)]
+    selected = listed_media_apps(config, [x for x in listed if app_wanted(config, x)])
     apps = tuple(x for x in ('sonarr', 'radarr', 'lidarr') if x in selected)
     root = mounted_ssd(parser, args, config)
     actions = chosen_actions(args, root, config, apps, selected)

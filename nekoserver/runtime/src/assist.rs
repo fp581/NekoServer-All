@@ -136,7 +136,7 @@ const ORDINARY: &[&str] = &[
     "gone", "being", "been", "asked", "used", "safe", "secure", "secret", "something", "nothing",
     "anything", "protected", "encrypted", "hashed", "written", "printed", "given", "sent",
     "removed", "log", "sign", "get", "access", "open", "enter", "continue", "login", "use",
-    "jellyfin", "immich", "nextcloud", "navidrome", "sonarr", "radarr", "prowlarr", "seerr",
+    "jellyfin", "immich", "nextcloud", "navidrome", "sonarr", "radarr", "bazarr", "prowlarr", "seerr",
     "qbittorrent", "tailscale", "nekoserver", "neko", "dashboard", "server", "nas", "app",
     "apps", "account", "admin", "user", "root", "wifi", "router",
 ];
@@ -2526,6 +2526,7 @@ pub(crate) mod tests {
                 "restart_app:jellyfin",
                 "restart_app:immich",
                 "restart_app:sonarr",
+                "restart_app:bazarr",
                 "update_check",
                 "run_job:applications",
                 "run_job:host"
