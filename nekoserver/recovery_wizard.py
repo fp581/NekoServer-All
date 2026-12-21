@@ -1205,6 +1205,11 @@ def missing_copies(missing, files_listed, sums):
     return {copy: sha for copy, sha in pairs if copy is not None}
 
 
+# Why a saved copy was accepted as lost, as accept_lost writes it into the backup ledgers
+# ("retired") and every release reads it back (lost_note, accepted_check): a format kept on
+# the backup drives, never reworded or translated (tests pin it).
+LOST_MISSING = 'missing'
+LOST_DAMAGED = 'damaged; kept in ' + QUARANTINE + '/{aside}'
 ACCEPTED = ', accepted as lost in the recovery menu'  # how accept_lost ends its reason
 KEPT_ASIDE = re.compile(r'kept in ' + re.escape(QUARANTINE) + r'/([0-9TZ]+)')
 
@@ -2904,7 +2909,7 @@ def accept_lost(key, present, ledgers, prompt, output, aside):
     for _, _, saved in present:
         if saved.lexists():
             saved.set_aside(aside)
-    why = ('missing' if gone else f'damaged; kept in {QUARANTINE}/{aside}') + ', accepted as lost in the recovery menu'
+    why = (LOST_MISSING if gone else LOST_DAMAGED.format(aside=aside)) + ACCEPTED
     for tree, known in ledgers:
         if key in known and tree.usable():
             record_ledger(tree.root, {}, 'lost', retire={key: why})

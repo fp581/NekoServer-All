@@ -16,6 +16,7 @@ import custom_indexers  # noqa: E402
 import existing_media  # noqa: E402
 import host  # noqa: E402
 import neko_common  # noqa: E402
+import recovery_wizard  # noqa: E402
 import uninstaller  # noqa: E402
 from modules import dashboard, network_storage, samba, storage  # noqa: E402
 
@@ -45,6 +46,25 @@ class OwnershipMarkTests(unittest.TestCase):
         self.assertEqual(
             custom_indexers.MARK,
             '# Installed by NekoServer (custom_indexers.py); setup replaces this file, edits are lost.\n',
+        )
+
+    def test_the_backup_ledgers_reason_for_a_copy_accepted_as_lost_keeps_its_bytes(self):
+        """Written into the ledgers on the backup drives and read back by every release."""
+        damaged = recovery_wizard.LOST_DAMAGED.format(aside='20261201T010203Z') + recovery_wizard.ACCEPTED
+        self.assertEqual(
+            damaged, 'damaged; kept in neko-damaged/20261201T010203Z, accepted as lost in the recovery menu'
+        )
+        self.assertEqual(
+            recovery_wizard.LOST_MISSING + recovery_wizard.ACCEPTED, 'missing, accepted as lost in the recovery menu'
+        )
+        # A reason as 2.0.0-rc.14 and earlier wrote it is read back.
+        self.assertIn(
+            '/srv/usb/neko-damaged/20261201T010203Z/photos/a.jpg',
+            recovery_wizard.lost_note('/srv/usb', 'photos/a.jpg', damaged),
+        )
+        self.assertEqual(
+            recovery_wizard.lost_note('/srv/usb', 'photos/a.jpg', 'missing, accepted as lost in the recovery menu'),
+            'it was already missing',
         )
 
 
