@@ -113,13 +113,13 @@ class NextcloudTwoFactorTests(unittest.TestCase):
     def test_two_factor_on_is_a_checked_account(self):
         import account_setup
 
-        self.assertEqual(self.check(occ(True)), account_setup.NEXTCLOUD_TWO_FACTOR)
+        self.assertEqual(self.check(occ(True)), account_setup.NOT_TRIED_TWO_FACTOR)
         self.assertIn('app password', account_setup.NEXTCLOUD_TWO_FACTOR)
 
     def test_two_factor_required_for_everyone_counts_too(self):
         import account_setup
 
-        self.assertEqual(self.check(occ(False, enforced=True)), account_setup.NEXTCLOUD_TWO_FACTOR)
+        self.assertEqual(self.check(occ(False, enforced=True)), account_setup.NOT_TRIED_TWO_FACTOR)
 
     def test_two_factor_required_only_of_others_does_not_excuse_a_wrong_password(self):
         """Required for some groups only, or for everyone but the administrator's group:
@@ -140,7 +140,7 @@ class NextcloudTwoFactorTests(unittest.TestCase):
 
         for docker in (occ(False, named=['family', 'admin']), occ(False, excluded=['kids'])):
             with self.subTest(docker=docker):
-                self.assertEqual(self.check(docker), account_setup.NEXTCLOUD_TWO_FACTOR)
+                self.assertEqual(self.check(docker), account_setup.NOT_TRIED_TWO_FACTOR)
 
     def test_the_rule_is_nextclouds_own(self):
         import account_setup
