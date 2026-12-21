@@ -1,6 +1,6 @@
 # What is supported
 
-Not every way of setting up NekoServer has been tried equally hard. NekoServer 2.0 is still in its release candidates, and even a **tested** setup hasn't run on many real servers yet, so try a full round on your own PC (play a video, upload a photo, restore a file) before trusting it. This page says, for each choice, how much you can lean on it. Setup follows the same list: its first page says how well your Linux is supported (from `linux-support.json`, which a test keeps the same as the Linux table below), it says so when you pick something experimental, and it refuses what it cannot run safely instead of guessing.
+Not every way of setting up NekoServer has been tried equally hard. NekoServer 2.0 is still in its release candidates, and even a **tested** setup hasn't run on many real servers yet. So try a full round on your own PC (play a video, upload a photo, bring back a file) before you trust it. This page says, for each choice, how much you can lean on it. Setup follows the same list. Its first page says how well your Linux is supported (from `linux-support.json`, which a test keeps the same as the Linux table below). Setup says so when you pick something experimental, and it refuses what it cannot run safely instead of guessing.
 
 | Level | What it means for you |
 |---|---|
@@ -12,15 +12,15 @@ Not every way of setting up NekoServer has been tried equally hard. NekoServer 2
 
 | Setup | Level | Notes |
 |---|---|---|
-| SSD, media drive and USB backup drive connected to this PC (inside it or by USB) | **Tested** | The layout NekoServer was made for. |
-| The media drive or the backup drive on a NAS over **iSCSI** | **Experimental** | STORAGE.md, "Drives on a network storage box (NAS)". Tried in a test lab with a real iSCSI target: restarts, the NAS starting after the PC, network cuts short and long, a power cut. Not yet on a real NAS box. |
-| A NAS login with a password (**CHAP**) | **Experimental** | Tried in the test lab: a wrong password is refused, the right one connects, and it is kept when setup runs again. |
-| Choosing per app where its files go (photos, music, Nextcloud on the SSD or the media drive) | **Experimental** | New in 0.46.0. Every backup, restore and check follows the choice; the default layout (photos and music on the SSD) is the tested one. |
-| The **SSD** (the apps' settings and databases) on a NAS | **Not supported** | The databases need a disk that never goes away while they run. Setup never offers a NAS disk or a shared folder for the SSD. |
-| The media drive or the backup drive as a folder a NAS shares over **NFS** | **Experimental** | New in 0.50.0. STORAGE.md, "Folders a NAS shares over NFS". Setup tries each folder out first (files, owners, permissions, file locks, root not squashed, free space) and refuses one that fails, with what to change on the NAS. Slower than a drive on this PC or an iSCSI disk. Tried in a test setup with a Linux NFS server, not yet on a real NAS box. |
-| Drives shared by a NAS over **SMB/Samba** (Windows shares) | **Not supported** | The apps need a real Linux filesystem (owners, permissions, file locks), which SMB does not give. Use iSCSI or NFS instead. |
-| A drive that is just a folder of another drive | **Not supported** | Setup stops and says to unmount it: only a whole drive (or a Btrfs subvolume) can be a NekoServer drive. |
-| The same app's files on both the SSD and the media drive | **Not supported** | Setup can't tell which ones the app uses. It stops and asks you to say which (`"locations"` in `my-config.json`). |
+| Apps drive, media drive and USB backup drive connected to this PC (inside it or by USB) | **Tested** | The layout NekoServer was made for. |
+| The media drive or the backup drive on a NAS over **iSCSI** | **Experimental** | STORAGE.md, "Drives on a network storage box (NAS)". Tried in a test lab with a real iSCSI target: restarts, the NAS starting after the PC, short and long network cuts, a power cut. Not yet on a real NAS box. |
+| A NAS login with a password (**CHAP**) | **Experimental** | Tried in the test lab: a wrong password is refused, the right one connects, and it stays saved when setup runs again. |
+| Choosing per app where its files go (photos, music, Nextcloud on the apps drive or the media drive) | **Experimental** | New in 0.46.0. Every backup, restore and check follows the choice. The default layout (photos and music on the apps drive) is the tested one. |
+| The **apps drive** (the apps' settings and databases) on a NAS | **Not supported** | The databases need a drive that never goes away while they run. Setup never offers a NAS disk or a shared folder for the apps drive. |
+| The media drive or the backup drive as a folder a NAS shares over **NFS** | **Experimental** | New in 0.50.0. STORAGE.md, "Folders a NAS shares over NFS". Setup tries each folder out first (files, owners, permissions, file locks, root not squashed, free space). It refuses a folder that fails, and says what to change on the NAS. Slower than a drive on this PC or an iSCSI disk. Tried in a test setup with a Linux NFS server, not yet on a real NAS box. |
+| Drives shared by a NAS over **SMB/Samba** (Windows shares) | **Not supported** | The apps need a real Linux filesystem (owners, permissions, file locks), and SMB does not give one. Use iSCSI or NFS instead. |
+| A drive that is just a folder of another drive | **Not supported** | Setup stops and asks you to close it (unmount it). Only a whole drive (or a Btrfs subvolume) can be a NekoServer drive. |
+| The same app's files on both the apps drive and the media drive | **Not supported** | Setup can't tell which ones the app uses. It stops and asks you to say which (`"locations"` in `my-config.json`). |
 
 ## Linux
 
@@ -30,8 +30,8 @@ Not every way of setting up NekoServer has been tried equally hard. NekoServer 2
 | **Debian 12** | **Tested** | A Debian 12 test machine was upgraded through 2.0's release candidates from its dashboard, and its nightly backup and monthly check were run for real. So were updates of the parts beside the apps (MONTHLY-MAINTENANCE.md), with failures forced and the power cut in the middle, and holding another home's Family Nest backups. |
 | **Arch Linux** / **CachyOS** / **Nyarch**, other Debian- or Ubuntu-based systems | **Experimental** | The automatic tests cover their package handling. The maintainer's own server runs CachyOS; no test machine runs every release on them. |
 | **Fedora** | **Tested** | A Fedora 45 test machine runs every release candidate of 2.0: each one is installed as an upgrade from its dashboard, the monthly check runs with its system updates, and its Family Nest backup goes to a Debian 12 nest and is restored from there. SELinux may stay enforcing: setup adds the rules NekoServer needs (SERVER-OS.md, "SELinux"). |
-| **RHEL** (Rocky, AlmaLinux, CentOS Stream), **openSUSE Leap** | **Experimental** | The automatic tests cover their package handling; they share Fedora's and Tumbleweed's code, and PORTING.md says how each one is handled. Not tried end to end with 2.0. |
-| **openSUSE Tumbleweed** / **Slowroll** | **Experimental** | Tumbleweed was the test rig the recordings on the front page come from, but **2.0 has not been run end to end on openSUSE yet**: the automatic tests cover its package handling only. Try it on a spare PC first, and tell us what happens. |
+| **RHEL** (Rocky, AlmaLinux, CentOS Stream), **openSUSE Leap** | **Experimental** | The automatic tests cover their package handling. They share Fedora's and Tumbleweed's code, and PORTING.md says how each one is handled. Not tried end to end with 2.0. |
+| **openSUSE Tumbleweed** / **Slowroll** | **Experimental** | Tumbleweed was the test rig the recordings on the front page come from, but **2.0 has not been run end to end on openSUSE yet**. The automatic tests cover only its package handling. Try it on a spare PC first, and tell us what happens. |
 | Anything else, or a processor that isn't x86-64 | **Not supported** | Setup checks this first and stops before changing anything. |
 
 ## When something moves between levels
