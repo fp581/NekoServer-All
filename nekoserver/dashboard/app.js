@@ -4018,15 +4018,27 @@ function nestAlwaysIncluded(always) {
     )
   ];
 }
+/* The start of the folder name a restore is offered. A format: it becomes a real folder
+   on the server, and the next restore reads its number back from the last one's path
+   (the nest client's restore.target keeps it), so it is never reworded or translated. */
+const RESTORE_FOLDER = 'Restored from Family Nest ';
 /* A new folder for the restored files. The last restore's folder is not empty any more,
    so when it had this name the next number is offered. */
 function restoreTarget(point, last) {
   const first = text(words(point?.paths)[0], '/srv/nekoserver');
   const parent = first.replace(/\/[^/]*\/?$/, '') || '/srv';
   const day = text(point?.time).slice(0, 10) || 'restore';
-  const name = parent + '/Restored from Family Nest ' + day;
-  const used = text(last).startsWith(name) ? Number(text(last).slice(name.length).trim() || 1) : 0;
+  const name = parent + '/' + RESTORE_FOLDER + day;
+  const used = restoreNumber(text(last), name);
   return used ? name + ' ' + (used + 1) : name;
+}
+/* Which of the restore folders called `name` a path is: 1 for `name` itself, n for
+   "`name` n", and 0 for any other folder. */
+function restoreNumber(path, name) {
+  const folder = path.replace(/\/+$/, '');
+  if (folder === name) return 1;
+  const number = folder.startsWith(name + ' ') ? folder.slice(name.length + 1) : '';
+  return /^\d{1,6}$/.test(number) ? Number(number) : 0;
 }
 /* The list of restore points asked for and not there yet (a quarter of an hour at most). */
 function nestAskingForPoints(listed) {

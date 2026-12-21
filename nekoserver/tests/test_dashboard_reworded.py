@@ -228,5 +228,29 @@ class FrozenMarkerTests(unittest.TestCase):
         self.assertEqual(self.APP.count("'ACTION:'"), 1)
 
 
+@unittest.skipUnless(NODE, 'node is not installed')
+class RestoreFolderTests(unittest.TestCase):
+    """The folder a Family Nest restore is offered is a real folder on the server, and the
+    next restore of the same day reads its number back from the last one's path (B13)."""
+
+    BASE = '/srv/Restored from Family Nest 2026-12-15'
+
+    def offered(self, last):
+        point = {'id': 'a1', 'time': '2026-12-15T08:35:00Z', 'paths': ['/srv/Photos']}
+        nest = {'id': '', 'restore': {'state': 'completed', 'target': last}, 'snapshots': {'snapshots': [point]}}
+        (shown,) = page(('nestRestore', nest))
+        return [line for line in shown.split('\n') if line.startswith(self.BASE)]
+
+    def test_the_folder_name_is_a_frozen_format(self):
+        self.assertEqual(FrozenMarkerTests().constant('RESTORE_FOLDER'), 'Restored from Family Nest ')
+
+    def test_the_number_is_read_back_only_from_a_folder_of_that_name(self):
+        self.assertEqual(self.offered(self.BASE + '/'), [self.BASE + ' 2'])
+        self.assertEqual(self.offered(self.BASE + ' 4/'), [self.BASE + ' 5'])
+        # A folder whose name only starts the same way is another folder.
+        self.assertEqual(self.offered(self.BASE + ' notes'), [self.BASE])
+        self.assertEqual(self.offered(self.BASE + ' 2/Photos'), [self.BASE])
+
+
 if __name__ == '__main__':
     unittest.main()
