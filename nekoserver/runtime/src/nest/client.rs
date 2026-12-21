@@ -251,18 +251,18 @@ pub fn tick(place: &Place) -> Result<()> {
     // restore at work ends by itself, so it is a wait; setup's restore left unfinished
     // waits for a person, so it is a failure. What the status said before the hold is kept
     // in before_hold and comes back once the hold ends.
-    if let Some(why) = backup_held(place) {
-        let state = if why == RESTORE_AT_WORK {
-            "waiting_retry"
-        } else {
+    if let Some(hold) = backup_held(place) {
+        let state = if hold.waits_for_a_person() {
             "failed"
+        } else {
+            "waiting_retry"
         };
-        if status["message"] != why || status["state"] != state {
+        if status["hold"] != hold.id() || status["state"] != state {
             if status.get("before_hold").is_none() {
                 status["before_hold"] = before_hold(&status);
             }
             status["state"] = json!(state);
-            status["message"] = json!(why);
+            held(&mut status, hold);
             write(&place.client_file("status.json"), &status)?;
         }
         return Ok(());
@@ -271,17 +271,18 @@ pub fn tick(place: &Place) -> Result<()> {
     let mut asked = place.client_file("run-now").exists();
     let ended = match status.as_object_mut().and_then(|f| f.remove("before_hold")) {
         Some(before) => Some(before),
-        None if waits_for_a_person(&status["message"]) => Some(before_hold(&status)),
+        None if waits_for_a_person(&status) => Some(before_hold(&status)),
         None => None,
     };
     if let Some(before) = ended {
         // Once setup's restore was answered No to (or the hold of older restore points
         // ended), a backup runs at once where the schedule runs them. Run to the end,
         // setup's restore asks for that backup itself (completed).
-        if waits_for_a_person(&status["message"]) {
+        if waits_for_a_person(&status) {
             asked |= on_schedule(&settings);
         }
         if let Some(fields) = status.as_object_mut() {
+            fields.remove("hold");
             for key in ["state", "message"] {
                 match &before[key] {
                     Value::Null => fields.remove(key),
@@ -309,7 +310,7 @@ pub fn tick(place: &Place) -> Result<()> {
 /// unfinished restore held already has no note of that (an earlier version kept none): it
 /// said "Backed up." if its last backup did not fail, and nothing otherwise.
 fn before_hold(status: &Value) -> Value {
-    if !waits_for_a_person(&status["message"]) {
+    if !waits_for_a_person(status) {
         json!({"state": status["state"], "message": status["message"]})
     } else if status["last_success"].is_object() && status["error_kind"].is_null() {
         json!({"state": "completed", "message": "Backed up."})
@@ -370,35 +371,112 @@ pub const SETUP_RESTORE_UNFINISHED: &str = "Backups wait: setup's restore did no
 /// is unfinished: setup stopped part-way keeps the timer on for the nest's side
 /// (family_nest.py), and those folders may be half restored. Nor while this nest holds
 /// restore points from before this server was paired with it (see pairing).
-pub fn backup_held(place: &Place) -> Option<&'static str> {
+pub fn backup_held(place: &Place) -> Option<Hold> {
     if any_restore_at_work(place) {
-        return Some(RESTORE_AT_WORK);
+        return Some(Hold::RestoreAtWork);
     }
     let unfinished = place.for_nest("").client_file("restore-original.json");
     if unfinished.exists() {
-        return Some(SETUP_RESTORE_UNFINISHED);
+        return Some(Hold::SetupRestore);
     }
-    (pairing(place)["old_points"] == "held").then_some(OLD_POINTS_HELD)
+    (pairing(place)["old_points"] == "held").then_some(Hold::OldPoints)
+}
+
+/// Why the backups to a nest are held (`backup_held`). Saved in status.json as its id
+/// ("hold") beside the words the page shows ("message"), so that any release knows the
+/// hold whatever its words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hold {
+    /// A restore is at work: it ends by itself.
+    RestoreAtWork,
+    /// Setup's restore into the folders' own places is unfinished.
+    SetupRestore,
+    /// The nest holds restore points from before this server was paired with it.
+    OldPoints,
+}
+
+impl Hold {
+    const ALL: [Hold; 3] = [Hold::RestoreAtWork, Hold::SetupRestore, Hold::OldPoints];
+
+    /// The id saved in status.json "hold". A format, never reworded or translated.
+    pub fn id(self) -> &'static str {
+        match self {
+            Hold::RestoreAtWork => "restore_at_work",
+            Hold::SetupRestore => "setup_restore",
+            Hold::OldPoints => "old_points",
+        }
+    }
+
+    /// What the page and "Back up now" say of it.
+    pub fn words(self) -> &'static str {
+        match self {
+            Hold::RestoreAtWork => RESTORE_AT_WORK,
+            Hold::SetupRestore => SETUP_RESTORE_UNFINISHED,
+            Hold::OldPoints => OLD_POINTS_HELD,
+        }
+    }
+
+    /// A hold only a person ends (setup's restore, or a choice on the page), as opposed
+    /// to a restore at work, which ends by itself.
+    pub fn waits_for_a_person(self) -> bool {
+        self != Hold::RestoreAtWork
+    }
+}
+
+/// `status` says `hold`: its words, and its id beside them.
+fn held(status: &mut Value, hold: Hold) {
+    status["message"] = json!(hold.words());
+    status["hold"] = json!(hold.id());
+}
+
+/// The hold a status names (status.json, or a nest's row on the dashboard): its "hold"
+/// id; for one an earlier release wrote without an id, its words (OLD_HOLD_WORDS).
+pub fn hold_of(status: &Value) -> Option<Hold> {
+    match status["hold"].as_str() {
+        Some(id) => Hold::ALL.into_iter().find(|hold| hold.id() == id),
+        None => OLD_HOLD_WORDS
+            .iter()
+            .find(|(_, words)| status["message"] == *words)
+            .map(|(hold, _)| *hold),
+    }
 }
 
 /// Why the backups to a nest wait while its slot holds restore points from before this
 /// server was paired with it (pairing.json "held").
 pub const OLD_POINTS_HELD: &str = "Backups to this nest wait. It holds backups from before your server was paired with it, for example from the server this one replaces. New backups would make the nest's clean-up delete those older backups. Restore them first: run setup again and choose Restore from a Family Nest (sudo bash install.sh), or restore folders on the Family Nest page. If you do not need them, choose Start new backups on the Family Nest page.";
 
-/// A hold only a person ends (setup's restore, or a choice on the page), as opposed to a
-/// restore at work, which ends by itself.
-fn waits_for_a_person(message: &Value) -> bool {
-    [SETUP_RESTORE_UNFINISHED, OLD_POINTS_HELD]
-        .iter()
-        .chain(EARLIER_HOLDS.iter())
-        .any(|hold| message == *hold)
+/// Whether `status` is held until a person ends the hold (`Hold::waits_for_a_person`).
+fn waits_for_a_person(status: &Value) -> bool {
+    hold_of(status).is_some_and(Hold::waits_for_a_person)
 }
 
-/// The words of those two holds as rc.12 and earlier wrote them into status.json: a status
-/// left in them by the release before is still known as a hold only a person ends.
-const EARLIER_HOLDS: [&str; 2] = [
-    "Backups wait: setup's restore into the folders' own places did not finish, and a backup now would save half-restored folders as the newest restore point. Run  sudo bash install.sh  on this server to finish that restore, or answer No to it there.",
-    "Backups to this nest wait: it holds backups from before this server was paired with it (from the server this one replaces, say), and new backups would push those older restore points out at the nest's tidy-up. Restore them first (run  sudo bash install.sh  and choose Restore from a Family Nest, or restore folders on the Family Nest page). If you do not need them, choose Start new backups on the Family Nest page.",
+/// The words of the holds as releases up to 2.0.0-rc.14 wrote them into status.json,
+/// with no "hold" id beside them: a status left in them by an earlier release is still
+/// known as its hold. Never shown, never reworded.
+const OLD_HOLD_WORDS: [(Hold, &str); 5] = [
+    // 2.0.0-rc.14 and earlier.
+    (
+        Hold::RestoreAtWork,
+        "A restore is running. Back up once it has finished.",
+    ),
+    // 2.0.0-rc.13 and rc.14.
+    (
+        Hold::SetupRestore,
+        "Backups wait: setup's restore did not finish putting the folders back in their own places. A backup now would save half-restored folders as your newest backup. Run setup again on your server to finish that restore, or answer No to it there: sudo bash install.sh",
+    ),
+    (
+        Hold::OldPoints,
+        "Backups to this nest wait. It holds backups from before your server was paired with it, for example from the server this one replaces. New backups would make the nest's clean-up delete those older backups. Restore them first: run setup again and choose Restore from a Family Nest (sudo bash install.sh), or restore folders on the Family Nest page. If you do not need them, choose Start new backups on the Family Nest page.",
+    ),
+    // 2.0.0-rc.12 and earlier.
+    (
+        Hold::SetupRestore,
+        "Backups wait: setup's restore into the folders' own places did not finish, and a backup now would save half-restored folders as the newest restore point. Run  sudo bash install.sh  on this server to finish that restore, or answer No to it there.",
+    ),
+    (
+        Hold::OldPoints,
+        "Backups to this nest wait: it holds backups from before this server was paired with it (from the server this one replaces, say), and new backups would push those older restore points out at the nest's tidy-up. Restore them first (run  sudo bash install.sh  and choose Restore from a Family Nest, or restore folders on the Family Nest page). If you do not need them, choose Start new backups on the Family Nest page.",
+    ),
 ];
 
 /// This pairing's record (pairing.json): when this server was paired with the nest's slot
@@ -521,8 +599,8 @@ pub fn backup_now(place: &Place) -> Result<()> {
         .ok_or_else(|| Error::new("Your server is not paired with a family nest yet"))?;
     let lock = common::lock(&place.client_file("backup.lock"))
         .map_err(|_| Error::new("A backup is already running"))?;
-    if let Some(why) = backup_held(place) {
-        return Err(Error::new(why));
+    if let Some(hold) = backup_held(place) {
+        return Err(Error::new(hold.words()));
     }
     let status = status_now(place, super::now())?;
     let settings = read(&place.client_file("settings.json"));
@@ -588,6 +666,7 @@ impl<'a> Backup<'a> {
         // own words, whether it starts at the next tick or at "Back up now".
         if let Some(fields) = status.as_object_mut() {
             fields.remove("before_hold");
+            fields.remove("hold");
         }
         Backup {
             place,
@@ -641,8 +720,19 @@ impl<'a> Backup<'a> {
     }
 
     fn say(&mut self, state: &str, message: &str) -> Result<()> {
+        if let Some(fields) = self.status.as_object_mut() {
+            fields.remove("hold");
+        }
         self.status["state"] = json!(state);
         self.status["message"] = json!(message);
+        self.status["at"] = json!(super::now());
+        self.save()
+    }
+
+    /// `say` a hold: its words, and its id beside them (`held`).
+    fn say_held(&mut self, state: &str, hold: Hold) -> Result<()> {
+        self.status["state"] = json!(state);
+        held(&mut self.status, hold);
         self.status["at"] = json!(super::now());
         self.save()
     }
@@ -669,7 +759,7 @@ impl<'a> Backup<'a> {
                 Some(then) => then,
                 None => {
                     if pairing(self.place)["old_points"] == "held" {
-                        return self.say("failed", OLD_POINTS_HELD);
+                        return self.say_held("failed", Hold::OldPoints);
                     }
                     let ended = self.attempt(&present)?;
                     self.after_attempt(ended, &present)?
@@ -994,8 +1084,8 @@ impl<'a> Backup<'a> {
         // A restore started during the wait holds this try too, or it would save
         // half-restored folders as the newest restore point: the next tick tries again
         // once the hold ends.
-        if let Some(why) = backup_held(self.place) {
-            self.say("waiting_retry", why)?;
+        if let Some(hold) = backup_held(self.place) {
+            self.say_held("waiting_retry", hold)?;
             return Ok(false);
         }
         if !invite.same_slot(&self.invite) {
@@ -2072,17 +2162,33 @@ fn back_up_restored(place: &Place, paths: &Value) -> Result<()> {
 mod tests {
     use super::*;
 
-    /// A hold written in the words of the release before is still one only a person ends,
+    /// A hold written in the words of an earlier release (no "hold" id) is still known,
     /// so the card does not keep its old words once the hold is over.
     #[test]
     fn a_hold_in_the_earlier_words_is_still_known() {
-        for said in EARLIER_HOLDS
-            .iter()
-            .chain([SETUP_RESTORE_UNFINISHED, OLD_POINTS_HELD].iter())
-        {
-            assert!(waits_for_a_person(&json!(said)), "{said}");
+        for (hold, said) in OLD_HOLD_WORDS {
+            let status = json!({"state": "failed", "message": said});
+            assert_eq!(hold_of(&status), Some(hold), "{said}");
+            assert_eq!(waits_for_a_person(&status), hold.waits_for_a_person());
         }
-        assert!(!waits_for_a_person(&json!(RESTORE_AT_WORK)));
+        assert!(!waits_for_a_person(&json!({"message": RESTORE_AT_WORK})));
+        assert_eq!(hold_of(&json!({"message": "Backed up."})), None);
+    }
+
+    /// A hold is known by its id, whatever the words beside it, and the ids are a format.
+    #[test]
+    fn a_hold_is_known_by_its_id_not_its_words() {
+        for hold in Hold::ALL {
+            let mut status = json!({"message": "Reworded"});
+            held(&mut status, hold);
+            status["message"] = json!("Reworded");
+            assert_eq!(hold_of(&status), Some(hold));
+        }
+        let ids = Hold::ALL.map(Hold::id);
+        assert_eq!(ids, ["restore_at_work", "setup_restore", "old_points"]);
+        // An id this release does not know is no hold, whatever the words say.
+        let unknown = json!({"hold": "later_kind", "message": SETUP_RESTORE_UNFINISHED});
+        assert_eq!(hold_of(&unknown), None);
     }
 
     #[test]
@@ -2162,6 +2268,7 @@ mod tests {
         let status = read(&place.client_file("status.json"));
         assert_eq!(status["state"], "failed");
         assert_eq!(status["message"], SETUP_RESTORE_UNFINISHED);
+        assert_eq!(status["hold"], "setup_restore");
         when_free(&place, "backup.lock");
         let refused = backup_now(&place).unwrap_err().to_string();
         assert_eq!(refused, SETUP_RESTORE_UNFINISHED);
@@ -2175,6 +2282,7 @@ mod tests {
         assert!(root.join("ran").exists());
         let status = read(&place.client_file("status.json"));
         assert_ne!(status["message"], SETUP_RESTORE_UNFINISHED);
+        assert!(status.get("hold").is_none(), "{status}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2217,6 +2325,7 @@ mod tests {
         assert_eq!(pairing["found"]["newest"], "2026-01-01T02:00:00Z");
         let status = read(&place.client_file("status.json"));
         assert_eq!(status["message"], OLD_POINTS_HELD);
+        assert_eq!(status["hold"], "old_points");
         when_free(&place, "backup.lock");
         assert_eq!(backup_now(&place).unwrap_err().to_string(), OLD_POINTS_HELD);
         // The owner chooses to start new backups: a backup runs at once.
@@ -2278,7 +2387,7 @@ mod tests {
             true,
             &place.client_file("restore-original.json"),
         );
-        assert_eq!(backup_held(&place), Some(OLD_POINTS_HELD));
+        assert_eq!(backup_held(&place), Some(Hold::OldPoints));
         assert!(state["message"]
             .as_str()
             .unwrap()
@@ -2291,7 +2400,7 @@ mod tests {
             false,
             &place.client_file("restore-original.json"),
         );
-        assert_eq!(backup_held(&place), Some(OLD_POINTS_HELD));
+        assert_eq!(backup_held(&place), Some(Hold::OldPoints));
         let _ = std::fs::remove_dir_all(&root);
     }
 

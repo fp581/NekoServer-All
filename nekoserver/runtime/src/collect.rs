@@ -3484,7 +3484,7 @@ fn nest_backup(one: &crate::nest::Place, id: String) -> Option<Value> {
     let tested = crate::nest::read(&one.client_file("restore-tested.json"));
     Some(
         json!({"id": id, "from": invite.from, "state": status["state"],
-        "message": status["message"], "last_success": status["last_success"]["at"],
+        "message": status["message"], "hold": status["hold"], "last_success": status["last_success"]["at"],
         "paired_at": modified_at(&one.pairing_file()),
         "no_folders": crate::nest::client::folders(&settings).is_empty(),
         "missing_folders": status["missing_folders"],
@@ -3645,11 +3645,11 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
         let message = text(&nest["message"]).to_string();
         // A hold (nest::client::backup_held) is no fault of the connection: it says itself
         // what ends it.
-        let held = [
-            crate::nest::client::RESTORE_AT_WORK,
-            crate::nest::client::SETUP_RESTORE_UNFINISHED,
-        ]
-        .contains(&message.as_str());
+        use crate::nest::client::{hold_of, Hold};
+        let held = matches!(
+            hold_of(nest),
+            Some(Hold::RestoreAtWork | Hold::SetupRestore)
+        );
         let (title, detail) = match (failed, stale, last) {
             (true, _, _) if held => (
                 format!("Backups to {who} wait until setup's restore is done"),
@@ -9901,6 +9901,29 @@ mod split_tests {
         assert_eq!(
             crate::notify::label_of("nest:backup:first").unwrap(),
             "Family Nest: your backups to a nest need you"
+        );
+    }
+
+    /// A hold is known by its id whatever its words, and one an earlier release wrote in
+    /// its own words (rc.12's, no id) is still a wait for setup's restore, not a failure.
+    #[test]
+    fn a_nest_hold_in_other_words_is_still_said_as_a_wait() {
+        let day = 86_400;
+        let s = json!({"generated_at": (10 * day) as f64, "nest": {"backups": [
+            {"id": "", "from": "Gran", "state": "failed", "last_success": 9 * day,
+                "hold": "setup_restore", "message": "Reworded"},
+            {"id": "n2", "from": "Eve", "state": "failed", "last_success": 9 * day,
+                "message": "Backups wait: setup's restore into the folders' own places did not finish, and a backup now would save half-restored folders as the newest restore point. Run  sudo bash install.sh  on this server to finish that restore, or answer No to it there."},
+        ]}});
+        let mut out = Alerts::default();
+        nest_backup_alerts(&mut out, &s);
+        let titles: Vec<_> = out.0.iter().map(|a| a["title"].as_str().unwrap()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Backups to Gran wait until setup's restore is done",
+                "Backups to Eve wait until setup's restore is done"
+            ]
         );
     }
 
