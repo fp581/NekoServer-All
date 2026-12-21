@@ -23,9 +23,17 @@
     blocked: 'waiting',
     pending: 'waiting'
   };
-  // A group's status as a class, for its mark and colour: WORDS turned round ('waiting'
-  // is 'pending', the last of its two).
-  const GROUP_CLASS = Object.fromEntries(Object.entries(WORDS).map(([key, word]) => [word, key]));
+  // A group's words as setup 2.0.0-rc.14 and earlier sent them, with no state beside them:
+  // what a window of this release shows such a group by (an upgrade, or its way back).
+  // Frozen: never reworded or translated with the words above.
+  const OLD_GROUP_WORDS = {
+    completed: 'success',
+    running: 'running',
+    'needs you': 'needs_setup',
+    'not on this PC': 'unavailable',
+    failed: 'failed',
+    waiting: 'pending'
+  };
   const HEADERS = { 'Content-Type': 'application/json' };
   const chosen = {}; // the switches pressed here that are not saved yet
   let switches = {}; // every switch as it stands: {id: on}
@@ -1784,14 +1792,22 @@
     return item;
   }
 
-  const opened = {}; // the groups opened or closed here by the person, by title: kept over each poll
+  const opened = {}; // the groups opened or closed here by the person, by id: kept over each poll
+
+  /* A group's state, for its mark and colour: the key setup sends (setup_stages.grouped),
+     or the words alone from a setup of 2.0.0-rc.14 or earlier. */
+  function groupState(group) {
+    if (Object.hasOwn(MARKS, group.state ?? '')) return group.state;
+    return OLD_GROUP_WORDS[group.status] || 'pending';
+  }
 
   /* A heading with its status, folded open on its steps. It is open at first while one of
      them runs or needs the person (setup says which); once the person opens or closes
      it, it stays as they left it. */
   function groupItem(group, rows) {
-    const open = group.title in opened ? opened[group.title] : group.open;
-    const kind = GROUP_CLASS[group.status] || 'pending';
+    const key = group.id ?? group.title; // an earlier setup's group has no id: its title is the key
+    const open = key in opened ? opened[key] : group.open;
+    const kind = groupState(group);
     const node = el(
       'details',
       // Its own name for the status: "running" alone is the class of the window's two-column
@@ -1808,7 +1824,7 @@
     );
     node.open = open;
     node.addEventListener('toggle', () => {
-      if (node.open !== open) opened[group.title] = node.open;
+      if (node.open !== open) opened[key] = node.open;
     });
     return el('li', { class: 'group-row' }, node);
   }

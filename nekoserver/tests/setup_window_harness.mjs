@@ -282,7 +282,14 @@ function finishRetry(state) {
   const button = under(elements['finish-page']).find(node => node.textContent === 'Try this step again');
   if (!button?.disabled) button?.fire('click');
 }
-const AFTER_LOGIN = [retryCard, leaveCards, chooseOption, finishRetry];
+// {"toggleGroup": 2} opens (or closes) the second heading of the step list, as a person does.
+function toggleGroup(state) {
+  if (!state.toggleGroup) return;
+  const group = elements.steps.children[state.toggleGroup - 1].children[0];
+  group.open = !group.open;
+  group.fire('toggle');
+}
+const AFTER_LOGIN = [retryCard, leaveCards, chooseOption, finishRetry, toggleGroup];
 
 // One poll after another, in order: each step waits for the page to settle, does what the
 // state asks (the plain actions at once, as a person's clicks come; the two that wait for
