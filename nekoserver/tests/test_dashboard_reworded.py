@@ -447,7 +447,6 @@ class HarnessByKeyTests(unittest.TestCase):
             self.assertEqual(answer['sent'][0][1]['email'], 'amy@example.com')
 
 
-
 @unittest.skipUnless(NODE, 'node is not installed')
 class ProcessSearchTests(unittest.TestCase):
     """The Processes page's search finds an app's programs by the app's id too, so a
