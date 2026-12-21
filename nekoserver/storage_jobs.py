@@ -185,6 +185,8 @@ def quoting(words, *quotes):
 NOTHING_CHANGED = Said(promise='nothing_changed', end='.')
 AND_NOTHING_CHANGED = ' ' + NOTHING_CHANGED
 AND_AS_BEFORE = Said(' ', 'as_before', '.')
+# What a job stopped before its commit point says when the files and settings are as they were.
+FILES_AND_SETTINGS_KEPT = Said(promise='files_and_settings_kept', end='.')
 
 
 # ---- what is plugged in ------------------------------------------------------------------
@@ -5260,14 +5262,10 @@ def ended_by_error(job, error):
         # Kept, so Try again or the next start put back what it had begun (undo_cut_off).
         job.result('failed', f'The change stopped before it was finished. {said}', stuck_advice(job.config, saved))
         return
-    before = (
-        'Your files are still where they were, and your settings were not changed.'
-        if saved
-        else 'It stopped before it changed anything.'
-    )
+    before = FILES_AND_SETTINGS_KEPT if saved else 'It stopped before it changed anything.'
     job.result(
         'failed',
-        undone_words(job, f'The change stopped. {before} ' + said),
+        undone_words(job, 'The change stopped. ' + before + ' ' + said),
         'Press Look again to see where your files are now.' + (BACK_AGAIN if job.action == 'back' else ''),
     )
     job.done()
@@ -5279,10 +5277,9 @@ def away_promise(job):
     undo = job.undo()
     to, staging = undo.get('to'), undo.get('staging')
     if job.action == 'move' and to and staging and away(job.config, to):
-        return (
-            'Your files are still where they were, and your settings were not changed. What NekoServer had '
-            f'copied so far stays on {place_words(to)}, in {staging}. Once the drive is connected again, the '
-            'Drives page lists it under Set-aside files.'
+        return FILES_AND_SETTINGS_KEPT.then(
+            f' What NekoServer had copied so far stays on {place_words(to)}, in {staging}. Once the drive is '
+            'connected again, the Drives page lists it under Set-aside files.'
         )
     return NOTHING_CHANGED
 
