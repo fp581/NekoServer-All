@@ -189,19 +189,19 @@ function listed(items, how = 'and') {
 const FILES = { one: '{count} file', other: '{count} files' };
 const BACKUPS = { one: '{count} backup', other: '{count} backups' };
 
-/* A sentence with its named values put in, as nodes for the page: a value marked
- * technical() or asGiven() is in a <bdi> of its own (el above), so it keeps its direction in
- * a sentence that reads the other way. */
+/* A sentence with its named values put in, for append(): its words as text, and a value
+ * marked technical() or asGiven() in a <bdi> of its own (el above), so it keeps its
+ * direction in a sentence that reads the other way. */
 function filledNodes(sentence, named) {
-  const nodes = sentence.split(MARK).map((part, i) => (i % 2 ? markNode(part, named) : document.createTextNode(part)));
-  return nodes.filter(node => node.textContent !== '');
+  const parts = sentence.split(MARK).map((part, i) => (i % 2 ? markPart(part, named) : part));
+  return parts.filter(part => part !== '');
 }
 // split() gives the sentence's words and the names in its marks by turns.
-function markNode(key, named) {
-  return Object.hasOwn(named, key) ? valueNode(named[key]) : document.createTextNode('{' + key + '}');
-}
-function valueNode(value) {
-  return isMarked(value) ? el('bdi', '', value) : document.createTextNode(String(value));
+function markPart(key, named) {
+  if (!Object.hasOwn(named, key)) {
+    return '{' + key + '}';
+  }
+  return isMarked(named[key]) ? el('bdi', '', named[key]) : String(named[key]);
 }
 
 /* ---------- formatting ---------- */
