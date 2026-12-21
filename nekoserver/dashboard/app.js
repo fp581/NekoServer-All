@@ -3392,8 +3392,11 @@ function cardsInside(inside, total) {
       other: 'None of your backup cards is plugged in. You have {count} cards.'
     });
   }
-  const one = inside.length === 1;
-  return (one ? 'Card ' : 'Cards ') + inside.join(' and ') + (one ? ' is' : ' are') + ' plugged in.';
+  return counted(
+    inside.length,
+    { one: 'Card {cards} is plugged in.', other: 'Cards {cards} are plugged in.' },
+    { cards: listed(inside.map(String)) }
+  );
 }
 /* What the set is, in a few lines: which card is in, how many files are on the cards and
  * how many wait for one, when a card was last written. The Backups page says the same. */
@@ -3401,24 +3404,34 @@ function cardsSummary(set, here = false) {
   const cards = list(set.cards);
   if (!cards.length) {
     return [
-      'No card is set up yet. Plug in an empty SD card or USB stick, then choose it ' +
-        (here ? 'below, under “Cards and USB sticks plugged in”.' : 'on the Backup cards page.')
+      here
+        ? 'No backup card is set up yet. Plug in an empty SD card or USB stick, then choose it below, under “Cards and USB sticks plugged in”.'
+        : 'No backup card is set up yet. Plug in an empty SD card or USB stick, then choose it on the Backup cards page.'
     ];
   }
   const inside = cards.filter(c => c.plugged === true).map(c => c.number);
   const lines = [cardsInside(inside, cards.length)];
   if (numeric(set.files_on_cards)) {
     lines.push(
-      counted(set.files_on_cards, { one: '{count} file on the cards, ', other: '{count} files on the cards, ' }) +
-        counted(count(set.files_waiting), {
-          one: '{count} file waiting for a card.',
-          other: '{count} files waiting for a card.'
-        })
+      counted(set.files_on_cards, { one: '{count} file is on the cards.', other: '{count} files are on the cards.' }),
+      counted(count(set.files_waiting), {
+        one: '{count} file is waiting for a card.',
+        other: '{count} files are waiting for a card.'
+      })
     );
   }
-  lines.push(numeric(set.last_write_at) ? 'Last written to ' + ago(set.last_write_at) + '.' : 'Not written to yet.');
+  lines.push(
+    numeric(set.last_write_at)
+      ? filled('A card was last written to {ago}.', { ago: ago(set.last_write_at) })
+      : 'No card has been written to yet.'
+  );
   if (numeric(set.full_card)) {
-    lines.push('Card ' + set.full_card + ' is full. Plug in a new card. It becomes card ' + (set.full_card + 1) + '.');
+    lines.push(
+      filled('Card {full} is full. Plug in a new card: it becomes card {next}.', {
+        full: set.full_card,
+        next: set.full_card + 1
+      })
+    );
   }
   return lines;
 }
@@ -3435,7 +3448,7 @@ const CARD_STATES = {
 function cardLine(c) {
   const st = text(c.state);
   return joined([
-    'Card ' + c.number,
+    filled('Card {number}', { number: c.number }),
     c.plugged ? 'plugged in' : 'not plugged in',
     counted(count(c.files), FILES),
     c.full ? 'full' : '',
@@ -3447,20 +3460,22 @@ function cardLine(c) {
 function driveOffer(d, next) {
   const name = joined([text(d.label, 'A drive'), d.size ? bytes(d.size) : '', text(d.fstype)]);
   if (numeric(d.card)) {
-    return { name, said: 'Your backup card ' + d.card + '.', action: null, check: d.card };
+    return { name, said: filled('This is backup card {number}.', { number: d.card }), action: null, check: d.card };
   }
   const older = object(d.older_set);
   if (numeric(older.number)) {
+    const named = { number: older.number, made: numeric(older.made) ? madeOn(older.made) : '' };
     return {
       name,
       // The server's own words say whose set it is and what taking it back does.
       said: text(
         d.why,
-        'Card ' +
-          older.number +
-          ' of your earlier backup cards' +
-          (numeric(older.made) ? ', made on ' + madeOn(older.made) : '') +
-          '. Your server can use it again.'
+        filled(
+          numeric(older.made)
+            ? 'Card {number} of your earlier backup cards, made on {made}. Your server can use it again.'
+            : 'Card {number} of your earlier backup cards. Your server can use it again.',
+          named
+        )
       ),
       action: null,
       older: older.number,
@@ -3470,8 +3485,8 @@ function driveOffer(d, next) {
   if (d.usable === true) {
     return {
       name,
-      said: 'Empty. It can become backup card ' + next + '.',
-      action: 'Use as backup card ' + next
+      said: filled('Empty. It can become backup card {next}.', { next }),
+      action: filled('Use as backup card {next}', { next })
     };
   }
   return { name, said: text(d.why, 'This can’t be used as a backup card.'), action: null };
@@ -3490,20 +3505,52 @@ function cardsTaskLine(task) {
   }
   const check = task.kind === 'check';
   if (task.running === true) {
-    let doing = 'Reading the cards so your server can use them again';
-    if (check) {
-      doing = numeric(task.card) ? 'Checking card ' + task.card : 'Checking card';
-    }
-    const far =
-      numeric(task.total) && task.total > 0 ? ': ' + count(task.done) + ' of ' + counted(task.total, FILES) : '';
-    return { line: doing + far + '…', running: true, failed: false };
+    return { line: cardsTaskRunning(task, check), running: true, failed: false };
   }
   const done = check ? 'The check has finished.' : 'Your server uses these cards again.';
+  const stopped = check ? 'The check stopped before it finished.' : 'Reading the cards stopped before it finished.';
   return {
-    line: text(task.message, task.ok === false ? 'It stopped before the end.' : done),
+    line: text(task.message, task.ok === false ? stopped : done),
     running: false,
     failed: task.ok === false
   };
+}
+/* What a check or a take-back that is running says: which card, and how far it has come
+ * when the task counts its files. */
+function cardsTaskRunning(task, check) {
+  const far = numeric(task.total) && task.total > 0;
+  const named = { card: task.card, done: count(task.done) };
+  if (!check) {
+    return far
+      ? counted(
+          task.total,
+          {
+            one: 'Reading the cards so your server can use them again: {done} of {count} file…',
+            other: 'Reading the cards so your server can use them again: {done} of {count} files…'
+          },
+          named
+        )
+      : 'Reading the cards so your server can use them again…';
+  }
+  if (!numeric(task.card)) {
+    return far
+      ? counted(
+          task.total,
+          { one: 'Checking the card: {done} of {count} file…', other: 'Checking the card: {done} of {count} files…' },
+          named
+        )
+      : 'Checking the card…';
+  }
+  return far
+    ? counted(
+        task.total,
+        {
+          one: 'Checking card {card}: {done} of {count} file…',
+          other: 'Checking card {card}: {done} of {count} files…'
+        },
+        named
+      )
+    : filled('Checking card {card}…', named);
 }
 /* Whether a check or a take-back is running now (as the page last looked). */
 function cardsBusy(look = state.cardsLook) {
@@ -3577,15 +3624,17 @@ function cardsConfirm(title, words, go, run) {
   requestAnimationFrame(() => cancel.focus());
 }
 function checkDialog(d, number) {
+  const named = { number };
   cardsConfirm(
-    'Check card ' + number + '?',
+    filled('Check card {number}?', named),
     [
-      'NekoServer reads every file on card ' +
-        number +
-        ' and compares it with what it saved there. Nothing on the card is changed or erased.',
-      'If a file is damaged, the next copy to the cards saves it again on your newest card. A full card can take a while to check. You can close this page meanwhile, but leave the card plugged in until it has finished.'
+      filled(
+        'NekoServer reads every file on card {number} and compares it with what it saved there. Nothing on the card is changed or erased.',
+        named
+      ),
+      'If a file is damaged, the next copy to the cards saves it again on your newest card. A full card can take a while to check. You can close this page meanwhile, but leave the card plugged in until the check has finished.'
     ],
-    'Check card ' + number,
+    filled('Check card {number}', named),
     () => startCardsTask('cards-check', { mount: d.mount, number })
   );
 }
@@ -3593,13 +3642,18 @@ function checkDialog(d, number) {
  * again. The request names that set and the cards shown (`set`, `numbers`), and the server
  * refuses when the cards plugged in are not those (cards/tasks.rs not_as_shown). */
 function takeBackDialog(set, numbers) {
-  const which = numbers.length === 1 ? 'card ' + numbers[0] : 'cards ' + listed(numbers);
   cardsConfirm(
     'Use these cards again?',
     [
-      'NekoServer reads what is on ' +
-        which +
-        ', so it knows which files are already on a card. Then it keeps adding to them as before. Nothing on the cards is erased.',
+      counted(
+        numbers.length,
+        {
+          one: 'NekoServer reads what is on card {cards}, so it knows which files are already on a card. Then it keeps adding to your cards as before. Nothing on the cards is erased.',
+          other:
+            'NekoServer reads what is on cards {cards}, so it knows which files are already on a card. Then it keeps adding to them as before. Nothing on the cards is erased.'
+        },
+        { cards: listed(numbers.map(String)) }
+      ),
       'Only do this with your own cards. A card from someone else’s server would get mixed into your backups.'
     ],
     'Use these cards again',
@@ -3617,7 +3671,7 @@ function enrolDialog(d, next) {
   );
   label.prepend(tick);
   const go = button(
-    'Use as backup card ' + next,
+    filled('Use as backup card {next}', { next }),
     () => {
       go.disabled = true; // once: a second press would ask for the card twice
       void startCardsTask('cards-enrol', { mount: d.mount, number: next, acknowledged: tick.checked });
@@ -3627,7 +3681,7 @@ function enrolDialog(d, next) {
   const cancel = button('Cancel', () => $('dialog').close(), 'button secondary');
   const row = el('div', 'dialog-actions');
   row.append(keyed(go, DIALOG_GO), cancel);
-  openDialog('BACKUP CARDS', 'Use this as backup card ' + next + '?', [
+  openDialog('BACKUP CARDS', filled('Use this as backup card {next}?', { next }), [
     el(
       'p',
       '',
@@ -3660,7 +3714,7 @@ function useAgain(older, busy) {
   if (sets.size > 1) {
     return [
       hint(
-        'Cards from two different groups of backup cards are plugged in. Leave in only the cards that belong together, then press Look again.'
+        'Cards from two different groups of backup cards are plugged in. Leave in only the cards that belong together, then press Refresh card list.'
       )
     ];
   }
@@ -3734,9 +3788,15 @@ function renderCards() {
       offers.map(([, offer]) => offer).filter(offer => offer.older),
       busy
     ),
-    ...(look && !found.length ? [empty('No card or USB stick is plugged in and ready.')] : found),
+    ...(look && !found.length
+      ? [
+          empty(
+            'No SD card or USB stick is ready for backup. A card or stick is listed here once your server has opened it. Your server’s own drives, such as the USB backup drive, are never listed.'
+          )
+        ]
+      : found),
     keyed(
-      button(look ? 'Look again' : 'Look for cards', () => lookForCards(), 'button small secondary'),
+      button(look ? 'Refresh card list' : 'Look for cards', () => lookForCards(), 'button small secondary'),
       'cards-look'
     )
   ]);
@@ -4274,7 +4334,11 @@ function nestBackupCard(c) {
     )
   );
   card.append(...nestHeldBox(c));
-  card.append(el('p', '', text(status.message, 'No backup has run yet.')));
+  // The job's own words; without them, only a nest never backed up to says so.
+  const said = text(status.message, ['idle', undefined].includes(status.state) ? 'No backup has run yet.' : '');
+  if (said) {
+    card.append(el('p', '', said));
+  }
   card.append(...nestStatusLines(status));
   const lastAt = object(status.last_success).at;
   card.append(
@@ -4874,17 +4938,17 @@ function nestBrowseBox(c, chosen, target) {
 }
 /* Where the kit is kept (kit.json): [badge level, badge words, the sentence]. */
 const KIT_KEPT = {
-  paper: ['On paper', 'You said you keep it on paper ({when}). Keep it away from your server.'],
+  paper: ['On paper', 'You said on {when} that you keep it on paper. Keep it away from your server.'],
   password_manager: [
     'In a password manager',
-    'You said you keep it in a password manager ({when}). Keep it away from your server.'
+    'You said on {when} that you keep it in a password manager. Keep it away from your server.'
   ],
   used_to_restore: [
     'You have it',
-    'Your server was restored with it ({when}), so you have it. Keep it away from your server.'
+    'Your server was restored with it on {when}, so you have it. Keep it away from your server.'
   ]
 };
-const KIT_KEPT_ANYHOW = ['You have it', 'You said you keep it ({when}). Keep it away from your server.'];
+const KIT_KEPT_ANYHOW = ['You have it', 'You said on {when} that you keep it. Keep it away from your server.'];
 /* How to save the kit, said while no copy of it is known to be kept. */
 const KIT_HOW =
   'Save it on a USB key below. Or keep it on paper or in a password manager, and press the button that says so. Until then, an alert reminds you.';
@@ -4902,7 +4966,7 @@ function nestKitState(kit) {
       'Out of date',
       [
         filled(
-          'The Recovery Kit you saved ({when}) is from before you connected again, so it opens only your old space. Save a new kit for your current space.',
+          'The Recovery Kit you saved on {when} is from before you connected again, so it opens only your old space. Save a new kit for your current space.',
           { when: when(kit.outdated_at) }
         ),
         KIT_HOW
@@ -5163,19 +5227,19 @@ function nestSlotCheck(slot) {
         ? counted(
             parts,
             {
-              one: 'Last check of these backups ({when}): section {n} of {count} read back exactly as it was saved. Each week the next section is read, so all of them are read every week.',
+              one: 'Last check of these backups, {when}: section {n} of {count} read back exactly as it was saved. Each week the next section is read, so all of them are read every week.',
               other:
-                'Last check of these backups ({when}): section {n} of {count} read back exactly as it was saved. Each week the next section is read, so all of them are read every {count} weeks.'
+                'Last check of these backups, {when}: section {n} of {count} read back exactly as it was saved. Each week the next section is read, so all of them are read every {count} weeks.'
             },
             named
           )
-        : filled('Last check of these backups ({when}): they read back exactly as they were saved.', named);
+        : filled('Last check of these backups, {when}: they read back exactly as they were saved.', named);
     return [marked(el('p', '', said), 'slot-check:ok')];
   }
   if (c.result === 'damaged') {
     const box = marked(el('div', 'callout'), 'slot-check:damaged');
     box.append(
-      el('strong', '', filled('Last check of these backups ({when}) found damage', named)),
+      el('strong', '', filled('Last check of these backups, {when}, found damage', named)),
       el('p', 'reason', text(c.message)),
       el(
         'p',
@@ -5190,7 +5254,7 @@ function nestSlotCheck(slot) {
   }
   return [
     marked(
-      el('p', 'reason', filled('Last check of these backups ({when}): {message}', named)),
+      el('p', 'reason', filled('Last check of these backups, {when}: {message}', named)),
       'slot-check:' + text(c.result)
     )
   ];
@@ -6045,11 +6109,14 @@ function qualityLimit(lib, m) {
 function libraryMemberCard(lib, m) {
   const card = el('article', 'card');
   const named = { name: nameOr(m.name, 'this family member') };
+  // What is shared, in a line of its own: it is too long for a badge on a phone.
+  const shares = libraryShares(m);
   card.append(
     cardHeading(
       text(m.name) ? asGiven(text(m.name)) : 'Family member',
-      badge('neutral', libraryShares(m) || 'Nothing shared')
+      badge('neutral', shares ? 'Sharing' : 'Nothing shared')
     ),
+    ...(shares ? [el('p', '', shares)] : []),
     el(
       'p',
       '',

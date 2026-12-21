@@ -125,8 +125,8 @@ class KitTests(unittest.TestCase):
     def test_each_way_of_keeping_the_kit_is_said_with_its_day(self):
         cases = {
             'Saved on a USB key': {'saved_at': NOW - 60},
-            'You said you keep it on paper': {'kept_elsewhere_at': NOW - 60, 'how': 'paper'},
-            'You said you keep it in a password manager': {'kept_elsewhere_at': NOW - 60, 'how': 'password_manager'},
+            'that you keep it on paper': {'kept_elsewhere_at': NOW - 60, 'how': 'paper'},
+            'that you keep it in a password manager': {'kept_elsewhere_at': NOW - 60, 'how': 'password_manager'},
             'Your server was restored with it': {'kept_elsewhere_at': NOW - 60, 'how': 'used_to_restore'},
         }
         for words, kit in cases.items():
