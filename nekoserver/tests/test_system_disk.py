@@ -351,10 +351,12 @@ class SnapshotTests(unittest.TestCase):
         row = {'system': False, 'number': 2, 'name': 'sdb1', 'uuid': 'x', 'device': None, 'backup': None}
         row.update(size='1T', size_note='', type='HDD', model='M', label='', fstype='ext4', mountpoint=None)
         row.update(disks=['sdb'], full=None, files=None, problem='', export='', twin='', on_disks={})
-        why = 'it has no filesystem. Format it first.'
+        why = drive_table.Verdict('it has no filesystem', 'Format it first.')
         with mock.patch.object(drive_table, 'verdict', return_value=why):
             [card] = drive_table.for_window([row], 'data_ssd', dict(MOUNTS))
-        self.assertEqual((card['why'], card['why_short']), (why, 'it has no filesystem'))
+        self.assertEqual(
+            (card['why'], card['why_short']), ('it has no filesystem. Format it first.', 'it has no filesystem')
+        )
 
 
 if __name__ == '__main__':

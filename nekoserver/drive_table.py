@@ -164,6 +164,24 @@ def look_inside(name, uuid, fstype, mountpoint):
 NOT_A_DRIVE = re.compile(r'(loop|sr|zram|ram|nbd|fd)\d|mmcblk\d+(boot|rpmb)')
 # What a partition holds when it is part of something else (listed under it), or swap.
 PART_OF_ANOTHER = ('LVM2_member', 'crypto_LUKS', 'linux_raid_member', 'swap')
+
+
+class Verdict(str):
+    """Why a drive cannot have a role, in two parts: why (what the lists say after the
+    drive's name) and how to make it usable (said under the drive in the full list). As a
+    string it is both, as one sentence after the other. Any other string is a why alone."""
+
+    def __new__(cls, why, how=''):
+        said = super().__new__(cls, f'{why}. {how}' if how else why)
+        said.why, said.how = why, how
+        return said
+
+    @staticmethod
+    def parts(text):
+        """(why, how to make it usable) of a verdict; ('', '') for none."""
+        return (text.why, text.how) if isinstance(text, Verdict) else (str(text or ''), '')
+
+
 HOW_TO_FORMAT = (
     'format it as ext4 yourself with the Disks app (GNOME) or KDE Partition Manager, or in a terminal with  '
     'sudo mkfs.ext4 /dev/{name}  (this erases what is on it; setup never formats a drive)'
@@ -252,9 +270,9 @@ def shared_rows(config):
 # A network share mounted on this PC by hand or by the desktop: listed, with why it is no
 # drive for NekoServer's roles, so the person is not left wondering where it went.
 NETWORK_FILESYSTEMS = ('nfs', 'nfs4', 'cifs', 'smb3')
-SHARE_NOT_A_DRIVE = (
-    'a network share can hold data, not the apps. To use its films, shows or music, give its folder on the '
-    '"Media you already have" page'
+SHARE_NOT_A_DRIVE = Verdict(
+    'a network share can hold data, not the apps',
+    'To use its films, shows or music, give its folder on the "Media you already have" page',
 )
 
 
@@ -313,7 +331,7 @@ def rows_of(top, seen, usable, backups, look):
                 found.append(filesystem_row(dev, top, usable, backups, look))
         elif storage.empty_disk(dev):
             how = HOW_TO_FORMAT.format(name=dev.get('name', ''))
-            found.append(entry(dev, top, problem='it has no filesystem yet. To use it, ' + how))
+            found.append(entry(dev, top, problem=Verdict('it has no filesystem yet', 'To use it, ' + how)))
     if not found and top.get('type') == 'disk':
         found.append(entry(top, top, problem='nothing on it is a filesystem Linux apps can keep files on'))
     return found
@@ -452,7 +470,8 @@ def state(row, config):
 
 
 def first_sentence(text):
-    return text.split('. ')[0].rstrip('.')
+    """Why a drive cannot have a role, without how to make it usable (Verdict)."""
+    return Verdict.parts(text)[0].rstrip('.')
 
 
 def how_to(row, config):
@@ -462,8 +481,8 @@ def how_to(row, config):
     roles = [role(key) for key in ROLES if not verdict(row, key, config)]
     if roles:
         return 'Can be ' + (', '.join(roles[:-1]) + ' or ' + roles[-1] if len(roles) > 1 else roles[0]) + '.'
-    rest = verdict(row, 'media_hdd', config).split('. ', 1)[1:]
-    return rest[0].rstrip('.') + '.' if rest else ''
+    rest = Verdict.parts(verdict(row, 'media_hdd', config))[1]
+    return rest.rstrip('.') + '.' if rest else ''
 
 
 def brief(row):
@@ -591,9 +610,9 @@ def system_verdict(key, config):
     needed = sum(storage.sizes(role_key)[0] for role_key in {key, *system_roles(config)})
     if free < needed:
         both = ' together with what is already kept there' if set(system_roles(config)) - {key} else ''
-        return (
-            f'it has too little room: {free} GB free, and {role(key)} needs at least {needed} GB there{both}. '
-            f'Free {needed - free} GB more on it to use it'
+        return Verdict(
+            f'it has too little room: {free} GB free, and {role(key)} needs at least {needed} GB there{both}',
+            f'Free {needed - free} GB more on it to use it',
         )
     return ''
 
@@ -604,7 +623,10 @@ def in_use(row, folder):
     where = row['mountpoint']
     if not where or where == folder or str(where).startswith(('/run/media/', '/media/')):
         return ''
-    return f'it is in use at {where}. To use it, unmount it first (sudo umount {where}, and take out its line in /etc/fstab if you added one)'
+    return Verdict(
+        f'it is in use at {where}',
+        f'To use it, unmount it first (sudo umount {where}, and take out its line in /etc/fstab if you added one)',
+    )
 
 
 def verdict(row, key, config):
@@ -648,9 +670,10 @@ def not_a_device(row):
 
     if row['fstype'] in ('ext4', 'xfs', 'btrfs'):
         return 'it is not a drive, a partition, an LVM volume, a RAID array or an encrypted drive'
-    return (
+    return Verdict(
         f"it is formatted {storage.NOT_LINUX.get(row['fstype'], row['fstype'])}, which Linux apps can't keep "
-        'their files on. To use it, copy its files elsewhere first, then ' + HOW_TO_FORMAT.format(name=row['name'])
+        'their files on',
+        'To use it, copy its files elsewhere first, then ' + HOW_TO_FORMAT.format(name=row['name']),
     )
 
 
@@ -689,10 +712,11 @@ def backup_verdict(row, config):
     if row['backup'] is not None:
         return backup_size_verdict(row)
     if row['fstype'] not in BACKUP_FILESYSTEMS:
-        return (
+        return Verdict(
             f"it is formatted {UNSUITABLE.get(row['fstype'], row['fstype'])}; a backup drive must be exFAT or ext4 "
-            '(FAT32 cannot hold files over 4 GB, such as videos). Copy off anything you need from it, then format '
-            'it yourself (this erases it) with the Disks app (GNOME) or KDE Partition Manager'
+            '(FAT32 cannot hold files over 4 GB, such as videos)',
+            'Copy off anything you need from it, then format it yourself (this erases it) with the Disks app '
+            '(GNOME) or KDE Partition Manager',
         )
     busy = in_use(row, config.get('external_backup_mount'))
     if busy:
@@ -802,7 +826,7 @@ def window_card(row, key, config):
         'about': linux_words(row),
         'role': (f'Chosen as {role(has)}' if (has := role_of(row, config)) else ''),
         'why': why,
-        'why_short': why.split('. ')[0],
+        'why_short': Verdict.parts(why)[0],
         'caution': caution,
         'state_in_caution': bool(caution) and stands == SYSTEM_STATE,  # SYSTEM_DISK names it
     }

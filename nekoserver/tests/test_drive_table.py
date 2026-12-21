@@ -592,6 +592,60 @@ class WindowFormTests(DriveListCase):
         self.assertEqual(talk.pages[0]['needs'], '')
 
 
+def split_as_before(text):
+    """A verdict cut at its first ". ", as 2.0.0-rc.14 cut it: (why, how to make it usable)."""
+    why, _, how = str(text).partition('. ')
+    return why, how
+
+
+class VerdictPartsTests(DriveListCase):
+    """Why a drive cannot have a role and how to make it usable are said apart (Verdict),
+    so the lists show the first without cutting a sentence at its first ". "."""
+
+    def verdicts(self):
+        table = self.table()
+        config = dict(FOLDERS)
+        rows = [row for row in table if any(drive_table.verdict(row, key, config) for key in drive_table.ROLES)]
+        with mock.patch.object(storage, 'system_free_gb', return_value=5):
+            system = drive_table.system_verdict('data_ssd', config)
+        bad_usb = {**table[3], 'backup': None, 'fstype': 'vfat'}
+        return [drive_table.verdict(row, key, config) for row in rows for key in drive_table.ROLES] + [
+            system,
+            drive_table.backup_verdict(bad_usb, config),
+            drive_table.in_use({**table[2], 'mountpoint': '/mnt/media'}, '/srv'),
+        ]
+
+    def test_the_parts_are_what_the_cut_sentence_gave(self):
+        found = [said for said in self.verdicts() if said]
+        self.assertTrue(any(drive_table.Verdict.parts(said)[1] for said in found))
+        for said in found:
+            with self.subTest(said):
+                why, how = split_as_before(said)
+                self.assertEqual(drive_table.Verdict.parts(said), (why, how))
+                self.assertEqual(drive_table.first_sentence(said), why.rstrip('.'))
+
+    def test_the_rows_show_as_before(self):
+        table, config = self.table(), dict(FOLDERS)
+        unusable = [row for row in table if all(drive_table.verdict(row, key, config) for key in drive_table.ROLES)]
+        self.assertTrue(any(split_as_before(drive_table.verdict(row, 'media_hdd', config))[1] for row in unusable))
+        for row in unusable:
+            with self.subTest(row['name']):
+                why, rest = split_as_before(drive_table.verdict(row, 'media_hdd', config))
+                self.assertEqual(drive_table.how_to(row, config), rest.rstrip('.') + '.' if rest else '')
+                self.assertEqual(drive_table.state(row, config), "can't be used: " + why.rstrip('.'))
+
+    def test_a_why_with_a_full_stop_inside_is_shown_whole(self):
+        # Reworded, a why may hold ". " itself: the list still names all of it, and the
+        # line under the drive only how to make it usable.
+        row = {**self.table()[2], 'mountpoint': '/mnt/My. Films'}
+        busy = drive_table.in_use(row, '/srv')
+        self.assertEqual(drive_table.first_sentence(busy), 'it is in use at /mnt/My. Films')
+        reworded = drive_table.Verdict('it is busy, e.g. open. Elsewhere', 'Close it')
+        self.assertEqual(drive_table.first_sentence(reworded), 'it is busy, e.g. open. Elsewhere')
+        self.assertEqual(drive_table.Verdict.parts(reworded)[1], 'Close it')
+        self.assertEqual(str(reworded), 'it is busy, e.g. open. Elsewhere. Close it')
+
+
 class StoragePageTests(DriveListCase):
     """The drives step's questions are one page in the window."""
 
