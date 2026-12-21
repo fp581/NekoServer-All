@@ -92,7 +92,7 @@ class ExtraDriveTests(unittest.TestCase):
     def test_the_plan_names_each_extra_drive_with_what_is_on_it(self):
         places = '\n'.join(self.plan.places())
         self.assertIn(
-            D3 + " (a drive of its own: the backups, Nextcloud's files, Movies and shows's files, Photos's files)",
+            D3 + " (a drive of its own: the backups, Nextcloud's files, the films and shows and the photos)",
             places,
         )
         for path, key in (('/backups', 'backups'), ('/photos', 'photos'), ('/library', 'media'), ('/cloud', 'cloud')):
@@ -145,7 +145,7 @@ class ExtraDriveTests(unittest.TestCase):
             'The photo archive in ' + D3 + '/photos/archive goes with your photos (choice ' + str(NUMBER['photos']),
             backups,
         )
-        films = said.split('== Your movies')[1].split('\n== ')[0]
+        films = said.split('== Your films')[1].split('\n== ')[0]
         self.assertIn('remove ' + self.at(D3 + '/library') + '  (', films)
         self.remove({'server', 'backups'})
         self.assertFalse(self.there(D3 + '/backups'))

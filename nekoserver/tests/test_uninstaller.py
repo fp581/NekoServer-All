@@ -425,8 +425,8 @@ class PlanTests(unittest.TestCase):
         self.assertIn('Stop and remove 1 service or timer: nekoserver-dashboard.service', one)
         self.assertIn('with the account neko it created', notes)
         self.assertIn('smb.conf (only the include NekoServer wrote) goes too', notes)
-        self.assertIn("the package's example smb.conf, set aside by setup, comes back", notes)
-        self.assertIn('switched off (ports 8443, 8448); any of your own stay', notes)
+        self.assertIn("The package's example smb.conf, set aside by setup, comes back.", notes)
+        self.assertIn('switched off (ports 8443 and 8448); any of your own stay', notes)
         self.assertIn('nekoserver-control group goes', notes)
 
     def test_someones_own_smb_conf_stays(self):
@@ -435,7 +435,7 @@ class PlanTests(unittest.TestCase):
         )
         plan = self.system.plan()
         self.assertNotIn(self.system.root / 'etc/samba/smb.conf', plan.groups['server']['paths'])
-        self.assertIn('your own smb.conf stays', '\n'.join(plan.groups['server']['notes']))
+        self.assertIn('Your own smb.conf stays', '\n'.join(plan.groups['server']['notes']))
 
     def test_the_drives_are_split_into_what_is_whose(self):
         rel = lambda key: sorted(str(p.relative_to(self.system.root)) for p in self.plan.groups[key]['paths'])  # noqa: E731
@@ -518,7 +518,7 @@ class PlanTests(unittest.TestCase):
     def test_apps_and_mounts_say_what_they_do(self):
         self.assertEqual(
             self.plan.groups['apps']['notes'],
-            ['Remove the containers of neko-immich, neko-jellyfin', 'Remove the Docker networks neko-jellyfin_default'],
+            ['Remove the containers of neko-immich and neko-jellyfin', 'Remove the Docker networks neko-jellyfin_default'],
         )
         notes = '\n'.join(self.plan.groups['mounts']['notes'])
         self.assertIn('UUID=aaaa-1111 /srv/nekoserver', notes)
@@ -555,7 +555,7 @@ class PlanTests(unittest.TestCase):
         text = self.plan.describe({'server', 'photos'})
         self.assertIn('== NekoServer itself', text)
         self.assertIn('remove ' + str(self.system.root / 'srv/nekoserver/photos') + '  (12M)', text)
-        self.assertNotIn('== Your movies', text)
+        self.assertNotIn('== Your films', text)
         self.assertEqual(self.plan.phrase({'server', 'apps'}), 'remove NekoServer')
         self.assertEqual(
             self.plan.phrase({'server', 'photos', 'backups', 'media'}),
@@ -700,7 +700,7 @@ class ChoiceTests(unittest.TestCase):
         shown = []
         self.assertTrue(uninstaller.confirm(plan, chosen, ask=lambda p: next(answers), out=shown.append))
         self.assertIn('the plan', shown)
-        self.assertIn('Last check: nothing listed can be brought back afterwards.', shown)
+        self.assertIn(uninstaller.LAST_CHECK, shown)
 
 
 class RemoveTests(unittest.TestCase):
@@ -939,7 +939,7 @@ class RemoveTests(unittest.TestCase):
         (self.system.root / 'etc/samba/nekoserver-accounts').unlink()  # setup reused 'neko', so it never wrote it down
         self.plan = self.system.plan()
         notes = '\n'.join(self.plan.groups['server']['notes'])
-        self.assertIn('the account neko was there before NekoServer and stays', notes)
+        self.assertIn('The account neko was there before NekoServer and stays', notes)
         self.remove({'server'})
         self.assertFalse(any(c[0] == 'smbpasswd' for c in self.system.calls))
         self.assertFalse(self.exists('/etc/samba/nekoserver.conf'))  # NekoServer's shares still go
@@ -967,7 +967,7 @@ class RemoveTests(unittest.TestCase):
         notes = '\n'.join(self.plan.groups['server']['notes'])
         self.assertIn('The PC may sleep again', notes)
         self.assertIn(
-            'unmasked: sleep.target, suspend.target, hybrid-sleep.target, suspend-then-hibernate.target', notes
+            'unmasked: sleep.target, suspend.target, hybrid-sleep.target and suspend-then-hibernate.target', notes
         )
         self.remove({'server'})
         for dropin in uninstaller.OS_DROPINS:
@@ -1489,8 +1489,8 @@ class FollowUpTests(unittest.TestCase):
             self.assertEqual(uninstaller.main([]), 0)
         text = '\n'.join(shown)
         self.assertIn('could not be removed or switched off', text)
-        self.assertIn('Finished, but not everything went', text)
-        self.assertNotIn('Done.', text)
+        self.assertIn('Removal incomplete. Review the items listed above.', text)
+        self.assertNotIn('Removal complete.', text)
 
     # ---- settings from a fresh download
     def test_a_fresh_download_uses_the_drives_setup_recorded(self):
