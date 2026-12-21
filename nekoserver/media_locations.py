@@ -31,6 +31,7 @@ import stat
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import types
 from pathlib import Path
@@ -1033,15 +1034,26 @@ def root_folders(config, settings, out, run=subprocess.run):
     """Sonarr's, Radarr's and Lidarr's folders, as setup's connecting step makes them."""
     answering_again(out, list(ARR.values()))
     script = Path(__file__).with_name('media-connect.py')
-    argv = [sys.executable, '-Es', str(script), '--config', str(settings), '--root-folders', '--apply']
-    try:
-        done = run(argv, capture_output=True, text=True, timeout=600, check=False)
-    except (OSError, subprocess.SubprocessError) as exc:
-        failed(out, ROOT_FOLDERS, exc)
-        return
+    with tempfile.TemporaryDirectory(prefix='nekoserver-root-folders-') as folder:
+        problems = Path(folder) / 'problems.json'
+        argv = [sys.executable, '-Es', str(script), '--config', str(settings), '--root-folders', '--apply']
+        try:
+            done = run([*argv, '--problems', str(problems)], capture_output=True, text=True, timeout=600, check=False)
+        except (OSError, subprocess.SubprocessError) as exc:
+            failed(out, ROOT_FOLDERS, exc)
+            return
+        said = problems_said(problems)
     if done.returncode:
-        said = [line for line in (done.stdout or '').splitlines() if 'incomplete' in line or 'skipped' in line]
         failed(out, ROOT_FOLDERS, '; '.join(said[-3:]) or 'see the service log')
+
+
+def problems_said(path):
+    """The lines media-connect.py wrote to --problems (a JSON list of lines), or []."""
+    try:
+        value = json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return []
+    return [line for line in value if isinstance(line, str)] if isinstance(value, list) else []
 
 
 def seerr(config, out):

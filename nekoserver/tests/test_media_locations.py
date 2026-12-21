@@ -91,6 +91,10 @@ elif me == 'docker':
 '''
 
 
+# A problem media-connect.py writes for root_folders, in words that are not looked for.
+REWORDED_PROBLEM = 'Radarr: no answer, so its folder was not set'
+
+
 class PC:
     """A stand-in PC: the app SSD, the media drive, and a NAS share (mounted, in
     /etc/fstab) with films, shows and music on it; NekoServer's settings in both places
@@ -862,11 +866,16 @@ class MediaFoldersTests(unittest.TestCase):
                 'Jellyfin: Remove "Shows (your folder)"',
             ],
         )
-        done = mock.Mock(returncode=1, stdout='radarr: root folder incomplete (Radarr did not answer)\n')
-        media_locations.root_folders({}, '/x/my-config.json', out, run=lambda *a, **k: done)
+
+        def done(argv, **named):
+            # The problems as media-connect.py writes them; its output is not read.
+            Path(argv[argv.index('--problems') + 1]).write_text(json.dumps([REWORDED_PROBLEM]))
+            return mock.Mock(returncode=1, stdout='Another words line.\n')
+
+        media_locations.root_folders({}, '/x/my-config.json', out, run=done)
         self.assertIn(
-            'The folder for new downloads in Sonarr, Radarr or Lidarr was not updated: radarr: root folder '
-            'incomplete (Radarr did not answer). Check that they run',
+            f'The folder for new downloads in Sonarr, Radarr or Lidarr was not updated: {REWORDED_PROBLEM}. '
+            'Check that they run',
             out['next'][-1],
         )
         self.assertEqual(out['failed'], ['jellyfin', 'root folders'])

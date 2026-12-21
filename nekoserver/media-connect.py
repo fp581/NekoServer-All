@@ -1120,7 +1120,7 @@ def pass_on_login(root, apps, client_factory=None):
             if not existing_client(app, key, found, expected, True, refused):
                 failures.append(app)
         except RuntimeError as exc:
-            print(f'{app}: skipped ({exc})')
+            problem(f'{app}: skipped ({exc})')
             failures.append(app)
     failures += clear_ban(root, (stored['username'], stored['password']), refused, client_factory)
     if failures:
@@ -1172,7 +1172,7 @@ def stale_download_clients(root, selected, apply):
         try:
             stale_client(app, app_key(app, root), apply)
         except RuntimeError as exc:
-            print(f'{app}: skipped ({exc})')
+            problem(f'{app}: skipped ({exc})')
             failures.append(app)
     if failures:
         raise RuntimeError('Could not check: ' + ', '.join(failures))
@@ -1280,7 +1280,7 @@ def download_client(app, category, root, login, apply, verify_qbit, refused=None
             return existing_client(app, key, found, wanted, verify_qbit, refused, apply)
         return new_client(app, key, wanted, apply)
     except RuntimeError as exc:
-        print(f'{app}: skipped ({exc})')
+        problem(f'{app}: skipped ({exc})')
         return False
 
 
@@ -1436,14 +1436,15 @@ def configure_root_folders(root, media, apply, apps=('sonarr', 'radarr', 'lidarr
         try:
             root_folder(app, root, media, apply, music, config)
         except (RuntimeError, ValueError, OSError, KeyError) as exc:
-            print(f'{app}: root folder incomplete ({exc})')
+            problem(f'{app}: root folder incomplete ({exc})')
             failures.append(f'{app} ({exc})')
     if failures:
         raise RuntimeError('Root folder setup incomplete: ' + ', '.join(failures))
 
 
 def chosen_actions(args, root, config, apps, selected):
-    """[(label, action)] for the steps asked for on the command line, in their order."""
+    """[(label, action, the app it needs or None)] for the steps asked for on the command line, in
+    their order."""
     actions = []
     if args.root_folders:
         actions.append(
@@ -1460,6 +1461,7 @@ def chosen_actions(args, root, config, apps, selected):
                     ),
                     config,
                 ),
+                None,
             )
         )
     if args.indexers:
@@ -1467,6 +1469,7 @@ def chosen_actions(args, root, config, apps, selected):
             (
                 'indexers',
                 lambda: configure_indexers(root, args.apply, config, not args.no_picker, args.answer_recommended),
+                'prowlarr',
             )
         )
         if args.apply:
@@ -1481,16 +1484,17 @@ def chosen_actions(args, root, config, apps, selected):
                     lambda: p2p_stream.refresh_sources(
                         {**config, 'data_mount': str(root)}, installs=not args.answer_recommended
                     ),
+                    'prowlarr',
                 )
             )
     if args.applications:
-        actions.append(('applications', lambda: configure_applications(root, args.apply, apps)))
+        actions.append(('applications', lambda: configure_applications(root, args.apply, apps), 'prowlarr'))
     if args.download_clients:
-        actions.append((CLIENTS_STEP, lambda: configure_download_clients(root, args.apply, apps)))
+        actions.append((CLIENTS_STEP, lambda: configure_download_clients(root, args.apply, apps), 'qbittorrent'))
     if args.pass_on_login:
-        actions.append((CLIENTS_STEP, lambda: pass_on_login(root, apps)))
+        actions.append((CLIENTS_STEP, lambda: pass_on_login(root, apps), 'qbittorrent'))
     if args.remove_stale:
-        actions.append(('removed apps', lambda: remove_stale(root, selected, args.apply)))
+        actions.append(('removed apps', lambda: remove_stale(root, selected, args.apply), None))
     return actions
 
 
@@ -1512,6 +1516,7 @@ def arguments():
     )
     parser.add_argument('--applications', action='store_true', help='Link Sonarr/Radarr/Lidarr to Prowlarr')
     parser.add_argument('--root-folders', action='store_true')
+    parser.add_argument('--problems', help='A file to write what could not be done in, as a JSON list of lines')
     parser.add_argument('--media-root')
     parser.add_argument('--download-clients', action='store_true', help='Set qBittorrent in Sonarr/Radarr/Lidarr')
     parser.add_argument(
@@ -1541,15 +1546,39 @@ def mounted_ssd(parser, args, config):
     return Path(real)
 
 
+# What an app could not have done, each line as it is said: also written as JSON to --problems,
+# for the Media folders page (media_locations.root_folders), which shows them without
+# looking for words in the output.
+PROBLEMS = []
+
+
+def problem(line):
+    """`line` said, and kept as one of the problems (PROBLEMS)."""
+    print(line)
+    PROBLEMS.append(line)
+
+
+def problems_written(path):
+    """PROBLEMS written to `path` (--problems), when one was given."""
+    if path:
+        with open(path, 'w', encoding='utf-8') as written:
+            json.dump(PROBLEMS, written)
+
+
+# Why a step that needs an app does not run when that app is not set up.
+NOT_SELECTED = {
+    'prowlarr': 'Prowlarr is not selected for deployment',
+    'qbittorrent': 'qBittorrent is not selected for deployment',
+}
+
+
 def run_actions(actions, selected):
     """Each chosen step in turn; the labels of those that did not finish."""
     failures = []
-    for label, action in actions:
+    for label, action, needs in actions:
         try:
-            if label in ('indexers', 'applications') and 'prowlarr' not in selected:
-                raise RuntimeError('Prowlarr is not selected for deployment')
-            if label == CLIENTS_STEP and 'qbittorrent' not in selected:
-                raise RuntimeError('qBittorrent is not selected for deployment')
+            if needs and needs not in selected:
+                raise RuntimeError(NOT_SELECTED[needs])
             action()
         except (RuntimeError, ValueError, OSError, KeyboardInterrupt, EOFError) as exc:
             # Ctrl+C or Ctrl+D: nobody is answering any more, so stop asking.
@@ -1581,7 +1610,9 @@ def main(argv=None):
             'Select one or more of --indexers, --applications, --download-clients, --pass-on-login, --remove-stale'
         )
     print('NekoServer media connector:', 'APPLY' if args.apply else 'PREVIEW (no writes)')
-    return 1 if run_actions(actions, selected) else 0
+    failures = run_actions(actions, selected)
+    problems_written(args.problems)
+    return 1 if failures else 0
 
 
 if __name__ == '__main__':
