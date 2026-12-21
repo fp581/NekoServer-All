@@ -10660,6 +10660,16 @@ function withoutEndSlashes(path) {
   const kept = start === 0 || LINE_BREAKS.has(path[start - 1]) ? start + 1 : start;
   return path.slice(0, Math.min(kept, path.length));
 }
+/* The place the music backup question names in the words of a server of 2.0.0-rc.14 or
+ * earlier, which sends no hint_made, and the words the form puts in its place for a new
+ * folder. Kept as they were for that older server. */
+const OLD_SHARE_PLACE = 'on the network share';
+const OLD_MADE_PLACE = 'in the new folder';
+/* The music backup question's words for a folder made on an Extra drive: the server's
+ * hint_made, else its words for a share with the share's place replaced. */
+function madeFolderHint(asked) {
+  return text(asked.hint_made) || text(asked.hint).replace(OLD_SHARE_PLACE, OLD_MADE_PLACE);
+}
 /* The music backup question, in setup's own words (the server sends them: existing_page
  * backup_question). The answer counts only for a folder on a NAS, as in setup. */
 function mediaBackupField(asked) {
@@ -10673,7 +10683,7 @@ function mediaBackupField(asked) {
   // made on an Extra drive the form says that folder instead (box.said).
   const said = el('p', 'hint', text(asked.hint));
   box.said = made => {
-    said.textContent = made ? text(asked.hint).replace('on the network share', 'in the new folder') : text(asked.hint);
+    said.textContent = made ? madeFolderHint(asked) : text(asked.hint);
   };
   box.append(el('legend', '', text(asked.title)), said);
   for (const choice of list(asked.choices)) {

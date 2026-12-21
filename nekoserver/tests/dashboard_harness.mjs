@@ -171,7 +171,9 @@ const DETAILED = new Set([
   // A row of the Processes table: its cells.
   'processCells',
   // A fan curve's preset buttons.
-  'fanPresets'
+  'fanPresets',
+  // The Media folders page's backup question: what it says for a share, then a new folder.
+  'mediaBackupSaid'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -249,6 +251,7 @@ const ASK_PAGE = [
   'nestNewSlotCard',
   'memberRow',
   'processRow',
+  'mediaBackupField',
   'presetRow'
 ];
 const calls = JSON.parse(process.argv[2]);
@@ -1657,6 +1660,16 @@ SPECIAL.fanPresets = () => {
       return card.draft.points;
     })
   };
+};
+
+SPECIAL.mediaBackupSaid = asked => {
+  keptPage();
+  const box = app.mediaBackupField(asked);
+  const said = find(box, n => n.className === 'hint');
+  box.said(false);
+  const share = said.textContent;
+  box.said(true);
+  return [share, said.textContent];
 };
 
 /* One call after the other: the ones above each bring their own page and server. */

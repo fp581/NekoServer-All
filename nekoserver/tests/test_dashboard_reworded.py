@@ -300,5 +300,24 @@ class DesktopProgramTests(unittest.TestCase):
         self.assertEqual(old_started, 'htop · belongs to Konsole')
 
 
+@unittest.skipUnless(NODE, 'node is not installed')
+class MediaBackupHintTests(unittest.TestCase):
+    """The music backup question names a network share; for a folder made on an Extra drive
+    the page shows the server's own words for that folder (B11), or, from a server that
+    does not send them, its share words with the share's place replaced."""
+
+    SHARE = 'Your music on the network share can be copied each night with the music backup.'
+
+    def test_the_new_folder_s_words_come_from_the_server(self):
+        asked = {'title': 'Back it up?', 'hint': 'Deine Musik auf der Freigabe.', 'hint_made': 'Deine Musik im Ordner.'}
+        ((share, made),) = page(('mediaBackupSaid', asked))
+        self.assertEqual((share, made), ('Deine Musik auf der Freigabe.', 'Deine Musik im Ordner.'))
+
+    def test_a_server_without_them_has_its_share_words_changed(self):
+        ((share, made),) = page(('mediaBackupSaid', {'title': 'Back it up?', 'hint': self.SHARE}))
+        self.assertEqual(share, self.SHARE)
+        self.assertEqual(made, 'Your music in the new folder can be copied each night with the music backup.')
+
+
 if __name__ == '__main__':
     unittest.main()
