@@ -76,9 +76,10 @@ APPS = {
             'iphone': ('Streamyfin', APP_STORE + 'streamyfin/id6593660679'),
             'android': ('Streamyfin', GOOGLE_PLAY + 'com.fredrikburmester.streamyfin'),
         },
+        'sign_in': 2,  # the step that signs in: the login is said just before it
         'steps': [
             OPEN_APP,
-            'Enter the server address below as the server URL and tap "Connect".',
+            'Enter {address} as the server URL and tap "Connect".',
             'Sign in with your Jellyfin username and password.',
             'Play a short video to check it works.',
             'A film or show you do not have yet: open Search and choose "Discover", find it and tap "Request". '
@@ -90,8 +91,9 @@ APPS = {
         'title': 'Seerr: request movies and shows',
         'iphone': 'No app needed: use Safari',
         'android': 'No app needed: use Chrome',
+        'sign_in': 1,
         'steps': [
-            'Open the server address below in your phone\'s browser.',
+            'Open {address} in your phone\'s browser.',
             'Sign in with your Seerr email address and password.',
             'Add it to your home screen: in Safari tap Share > "Add to Home Screen"; '
             'in Chrome tap the menu > "Add to Home screen".',
@@ -105,9 +107,10 @@ APPS = {
             'iphone': ('Immich', APP_STORE + 'immich/id1613945652'),
             'android': ('Immich', GOOGLE_PLAY + 'app.alextran.immich'),
         },
+        'sign_in': 2,
         'steps': [
             OPEN_APP,
-            'In "Server Endpoint URL" enter the server address below and tap "Next".',
+            'In "Server Endpoint URL" enter {address} and tap "Next".',
             'Sign in with your Immich email address and password.',
             'Allow access to your photos when the phone asks.',
             'Tap the cloud icon at the top, choose the albums to back up (e.g. Recents), '
@@ -128,9 +131,10 @@ APPS = {
             'iphone': ('Amperfy', APP_STORE + 'amperfy-music/id1530145038'),
             'android': ('Substreamer', GOOGLE_PLAY + 'com.ghenry22.substream2'),
         },
+        'sign_in': 2,
         'steps': [
             OPEN_APP,
-            'Add a server: enter the server address below as the server URL.',
+            'Add a server: enter {address} as the server URL.',
             'Sign in with your Navidrome username and password.',
             'Play a song to check it works.',
         ],
@@ -143,9 +147,10 @@ APPS = {
             'iphone': ('Nextcloud', APP_STORE + 'nextcloud/id1125420102'),
             'android': ('Nextcloud', GOOGLE_PLAY + 'com.nextcloud.client'),
         },
+        'sign_in': 2,
         'steps': [
             'Install the app and tap "Log in".',
-            'Enter the server address below and continue.',
+            'Enter {address} and continue.',
             'A login page opens: sign in with your Nextcloud username and password, then tap "Grant access".',
             'Optional: turn on "Auto upload" for your camera folder.',
         ],
@@ -155,7 +160,7 @@ APPS = {
         'iphone': 'Safari (no app needed)',
         'android': 'Chrome (no app needed)',
         'steps': [
-            'Open the server address below in the phone browser.',
+            'Open {address} in the phone browser.',
             'Add it to your home screen (Share, then "Add to Home Screen"; or the menu, then "Add to home screen").',
             'It shows drives, apps, backups and alerts. Changing fans and lights, or restarting an app, asks for the dashboard PIN you chose in setup.',
         ],
@@ -208,21 +213,33 @@ def login_lines(config, app, page=False):
     ]
 
 
-def with_login(steps, login):
-    """The login lines go just before the step that signs in, so they are read first."""
-    at = next((n for n, step in enumerate(steps) if 'sign in' in step.lower()), len(steps))
+def with_login(steps, login, app):
+    """The login lines go just before the step that signs in (the app's `sign_in`), so they
+    are read first; after the steps of an app with none."""
+    at = APPS[app].get('sign_in', len(steps))
     return [*steps[:at], *login, *steps[at:]]
+
+
+# Where a step says the app's address ({address} in its words): the terminal names it there,
+# the phone page shows it above the steps with its QR code.
+ADDRESS_HERE = 'this server address: '
+ADDRESS_ABOVE = 'the address above'
+
+
+def with_address(steps, address):
+    """The steps with `address` where they say the app's address."""
+    return [step.replace('{address}', address) for step in steps]
 
 
 def instructions(config, app, url, asks=True):
     """Console steps for one app on the phone. `asks`: the step ends in a question of its
     own (it does not when the phone steps are one part with one question at the end)."""
     info = APPS[app]
-    steps = [step.replace('the server address below', 'this server address: ' + url) for step in steps_of(config, app)]
+    steps = with_address(steps_of(config, app), ADDRESS_HERE + url)
     lines = [
         'Phone app: iPhone: ' + info['iphone'] + '. Android: ' + info['android'] + '.',
         'Make sure Tailscale is ON on the phone.',
-        *with_login(steps, login_lines(config, app)),
+        *with_login(steps, login_lines(config, app), app),
     ]
     return lines + (['Return here and answer yes once it works on the phone.'] if asks else [])
 
@@ -346,8 +363,8 @@ def page_html(config, links, qr=qr_svg):
     ]
     for number, (app, url) in enumerate(((a, links[a]) for a in APPS if a in links), 2):
         info = APPS[app]
-        steps = [s.replace('the server address below', 'the address above') for s in steps_of(config, app)]
-        lines = with_login(steps, login_lines(config, app, page=True))
+        steps = with_address(steps_of(config, app), ADDRESS_ABOVE)
+        lines = with_login(steps, login_lines(config, app, page=True), app)
         intro = 'Phone app: iPhone: ' + info['iphone'] + '. Android: ' + info['android'] + '.'
         cards.append(
             card(str(number) + '. ' + info['title'], url, lines, qr(url), intro, store_codes(info.get('stores'), qr))
