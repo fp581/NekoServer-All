@@ -41,8 +41,8 @@ LSBLK = 'NAME,KNAME,PATH,TYPE,SIZE,SERIAL,MODEL,TRAN,UUID,PARTUUID,FSTYPE,LABEL,
 TEST_FLAG = 'NEKOSERVER_STORAGE_TEST'
 
 WORDS = SHARED.get('storage_jobs', {}).get('role_words', {})
-# A cut-off job finished by the start of the computer (its `by`), not by Try again.
-AT_START = 'the start'
+# Who finishes a job that was cut off (its `by`): the start of the computer, or Try again.
+AT_START, BY_TRY_AGAIN = 'start', 'try_again'
 
 
 def testing():
@@ -4972,7 +4972,7 @@ def tried(job, held):
             return code
         cut = Job(saved['request'], job.config, job.settings_files, job.state, job.folder, job.out)
         cut.held = held
-        return finish_held(cut, saved, by='Try again')
+        return finish_held(cut, saved, by=BY_TRY_AGAIN)
     finally:
         # However it ended, what this run stopped runs again: nothing a finish does after a
         # cut deletes what the apps write meanwhile (carry_over only adds).
@@ -5361,7 +5361,7 @@ def committed_finished(job, saved, settings_files, hand_off):
         if hand_off:
             hand_to_finish(settings_files)
         return
-    finish_cut_off(job, saved, by=AT_START if hand_off else 'Try again')
+    finish_cut_off(job, saved, by=AT_START if hand_off else BY_TRY_AGAIN)
 
 
 def still_away(config, saved):
