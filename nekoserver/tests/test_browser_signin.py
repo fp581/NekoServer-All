@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import account_store
 import browser_signin
+import finish_states
 from modules import desktop
 
 USER = pwd.getpwuid(os.getuid())
@@ -261,13 +262,37 @@ class DesktopStepTests(unittest.TestCase):
 
     def test_an_open_firefox_is_said_with_what_to_do_and_setup_goes_on(self):
         def sign_in_all(logins, user, home, output):
-            raise browser_signin.Refused('Firefox is open')
+            raise browser_signin.Refused('Firefox is open', code=browser_signin.FIREFOX_OPEN)
 
         report = self.step(sign_in_all)
         self.assertEqual(set(report['apps'].values()), {'not_signed_in'})
         # During setup Firefox is open (the setup window is in it); a job finishes it.
         self.assertIn('It is done by itself as soon as Firefox is closed for a minute', self.log[0])
         self.assertEqual(report['tries'], 0)  # nothing was tried
+
+    def test_an_open_firefox_is_known_by_its_code_whatever_its_words(self):
+        """Firefox open is a code beside the words, saved in the report: reworded, nothing
+        is counted as a try and the finishing page still says it waits for Firefox."""
+
+        def firefox_open(logins, user, home, output):
+            raise browser_signin.Refused('Reworded: the browser is busy.', code=browser_signin.FIREFOX_OPEN)
+
+        report = self.step(firefox_open)
+        self.assertEqual(report['tries'], 0)
+        self.assertEqual(set(report['reason_codes'].values()), {browser_signin.FIREFOX_OPEN})
+        self.assertIn('It is done by itself as soon as Firefox is closed for a minute', self.log[0])
+        self.assertEqual(
+            finish_states.browser({'browser': report}, 'jellyfin')['reason'], 'browser_waits_for_firefox_closed'
+        )
+
+    def test_the_browser_says_firefox_is_open_by_its_code(self):
+        with (
+            mock.patch.object(browser_signin, 'find_firefox', return_value='/usr/bin/firefox'),
+            mock.patch.object(browser_signin, 'in_use', return_value=True),
+            self.assertRaises(browser_signin.Refused) as refused,
+        ):
+            browser_signin.sign_in_all([], mock.Mock(), Path('/home/x'))
+        self.assertEqual(refused.exception.code, browser_signin.FIREFOX_OPEN)
 
     def test_the_report_says_which_apps_were_seen_signed_in_now_and_which_earlier(self):
         """An app carried over from an earlier run while Firefox was open was reported as
@@ -276,7 +301,7 @@ class DesktopStepTests(unittest.TestCase):
         self.assertEqual((report['checked'], type(report['at'])), (['jellyfin'], float))
 
         def firefox_open(logins, user, home, output):
-            raise browser_signin.Refused('Firefox is open')
+            raise browser_signin.Refused('Firefox is open', code=browser_signin.FIREFOX_OPEN)
 
         carried = self.step(firefox_open)
         self.assertEqual(carried['apps']['jellyfin'], 'signed_in')  # what the earlier run saw still stands
@@ -432,7 +457,7 @@ class DesktopStepTests(unittest.TestCase):
             return {app: 'signed_in' for app, *_ in logins}
 
         def firefox_open(logins, user, home, output):
-            raise browser_signin.Refused('Firefox is open')
+            raise browser_signin.Refused('Firefox is open', code=browser_signin.FIREFOX_OPEN)
 
         first = desktop.sign_browser_in(self.ctx, USER, Path(USER.pw_dir), sign_in_all=signed)
         self.assertNotIn('not_signed_in', first['apps'].values())

@@ -665,6 +665,30 @@ class SigninTests(unittest.TestCase):
             found = finish_states.browser({'browser': report}, app)
             self.assertEqual(states, (found['state'], found['reason']), app)
 
+    def test_firefox_open_is_read_by_its_code_and_an_old_reports_words(self):
+        """The report's reason_codes say Firefox was open, whatever the reason's words; a
+        report an earlier release wrote has only the words, frozen in OLD_FIREFOX_OPEN."""
+        coded = {
+            'apps': {'sonarr': 'not_signed_in', 'seerr': 'not_signed_in'},
+            'reasons': {'sonarr': 'Reworded words', 'seerr': 'Firefox is open'},
+            'reason_codes': {'sonarr': 'firefox_open'},
+        }
+        old = {'apps': {'sonarr': 'not_signed_in'}, 'reasons': {'sonarr': 'Firefox is open'}}
+        for report, app, reason in (
+            (coded, 'sonarr', 'browser_waits_for_firefox_closed'),
+            (coded, 'seerr', 'browser_not_signed_in'),  # a code is there: the words are not read
+            (old, 'sonarr', 'browser_waits_for_firefox_closed'),
+            ({**old, 'reason_codes': ['bad']}, 'sonarr', 'browser_waits_for_firefox_closed'),
+        ):
+            self.assertEqual(finish_states.browser({'browser': report}, app)['reason'], reason, app)
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / 'reports').mkdir()
+            (Path(folder) / 'reports' / 'browser-signin.json').write_text(json.dumps(coded))
+            read = finish_states.browser_report(Path(folder))
+        self.assertEqual(
+            finish_states.browser({'browser': read}, 'sonarr')['reason'], 'browser_waits_for_firefox_closed'
+        )
+
     def test_a_report_from_before_this_run_says_nothing_was_seen_now(self):
         with tempfile.TemporaryDirectory() as folder:
             data = Path(folder)
