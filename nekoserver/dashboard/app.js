@@ -2722,12 +2722,18 @@ function restoreTried(s) {
     ...(list(object(s.nest).backups).length ? ['nest_restore'] : [])
   ];
   if (!needed.length) {
-    return { result: ['unknown', 'Nothing to test'], words: 'No backup that can be tested this way is set up yet.' };
+    return {
+      result: ['unknown', 'Nothing to test'],
+      words: 'No backup that can be tested this way is set up yet.',
+      tests: { tested: [], failed: [], untested: [] }
+    };
   }
   const said = s.restore_said && typeof s.restore_said === 'object' ? s.restore_said : {};
   const tested = needed.filter(id => said[id] === 'seen'),
     failed = needed.filter(id => said[id] === 'not_working'),
     untested = needed.filter(id => !['seen', 'not_working'].includes(said[id]));
+  // Which tests are in which state, by their ids (what the words below name).
+  const tests = { tested, failed, untested };
   const names = ids => ids.map(id => RESTORE_NAMES[id]).join(', ');
   const others = [...failed, ...untested].filter(id => id !== 'nest_restore');
   const nestLeft = [...failed, ...untested].includes('nest_restore');
@@ -2742,21 +2748,24 @@ function restoreTried(s) {
         '. Find out why before you rely on those backups. The guide helps. Then try the test again.' +
         (tested.length ? ' Tested: ' + names(tested) + '.' : '') +
         (untested.length ? ' Not tested yet: ' + names(untested) + '.' : '') +
-        how
+        how,
+      tests
     };
   }
   if (!untested.length) {
-    return { result: ['pass', 'Yes'], words: 'Tested and confirmed: ' + names(tested) + '.' };
+    return { result: ['pass', 'Yes'], words: 'Tested and confirmed: ' + names(tested) + '.', tests };
   }
   if (!tested.length) {
     return {
       result: ['needs_setup', 'Not yet'],
-      words: 'Not tested yet: ' + names(untested) + '.' + how
+      words: 'Not tested yet: ' + names(untested) + '.' + how,
+      tests
     };
   }
   return {
     result: ['warning', tested.length + ' of ' + needed.length],
-    words: 'Tested: ' + names(tested) + '. Not tested yet: ' + names(untested) + '.' + how
+    words: 'Tested: ' + names(tested) + '. Not tested yet: ' + names(untested) + '.' + how,
+    tests
   };
 }
 function renderProtection(s, fresh) {
@@ -5616,7 +5625,7 @@ function libraryMemberCard(lib, m) {
     if (m.jellyfin && m.way !== 'all') {
       card.append(libraryPicker(m));
     }
-    const change = el('details');
+    const change = marked(el('details'), 'library-change');
     const form = libraryChoices(lib, m);
     change.append(
       el('summary', '', 'Change what ' + who + ' gets'),
@@ -5629,18 +5638,21 @@ function libraryMemberCard(lib, m) {
     card.append(change);
   }
   card.append(
-    button(
-      'Remove ' + who,
-      () =>
-        confirmDialog(
-          'FAMILY NEST',
-          'Remove ' + who + '?',
-          'Their logins in Jellyfin, Navidrome and Seerr are deleted, with their history there. You can’t undo this. Also stop sharing the library machine with them in Tailscale.',
-          'Remove ' + who,
-          () => void libraryAsk('nest-library-remove', { member: text(m.id) }),
-          true
-        ),
-      'button small secondary'
+    keyed(
+      button(
+        'Remove ' + who,
+        () =>
+          confirmDialog(
+            'FAMILY NEST',
+            'Remove ' + who + '?',
+            'Their logins in Jellyfin, Navidrome and Seerr are deleted, with their history there. You can’t undo this. Also stop sharing the library machine with them in Tailscale.',
+            'Remove ' + who,
+            () => void libraryAsk('nest-library-remove', { member: text(m.id) }),
+            true
+          ),
+        'button small secondary'
+      ),
+      'library-remove'
     )
   );
   return card;

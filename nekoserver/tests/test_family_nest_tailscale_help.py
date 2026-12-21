@@ -268,7 +268,9 @@ class BringBackOneFileTests(unittest.TestCase):
         return [call for call in answer['sent'] if call[0] != '/api/control/nest-state']
 
     def test_look_inside_starts_at_the_backed_up_folder(self):
-        [answer] = page(('nestBrowse', {'browse': {}, 'point': self.POINT, 'target': '/srv/r', 'click': 'nest-look-inside'}))
+        [answer] = page(
+            ('nestBrowse', {'browse': {}, 'point': self.POINT, 'target': '/srv/r', 'click': 'nest-look-inside'})
+        )
         self.assertEqual(
             self.sent(answer), [['/api/control/nest-browse', {'snapshot': 'ab12', 'path': '/srv/photos', 'nest': ''}]]
         )
@@ -308,7 +310,10 @@ class BringBackOneFileTests(unittest.TestCase):
     def test_a_second_nest_s_card_says_which_nest(self):
         # docs/family-sharing-design.md idea 5: each nest's cards send its id ("" for the first).
         [answer] = page(
-            ('nestBrowse', {'browse': {}, 'point': self.POINT, 'target': '/srv/r', 'click': 'nest-look-inside', 'id': 'n2'})
+            (
+                'nestBrowse',
+                {'browse': {}, 'point': self.POINT, 'target': '/srv/r', 'click': 'nest-look-inside', 'id': 'n2'},
+            )
         )
         self.assertEqual(self.sent(answer)[0][1]['nest'], 'n2')
 

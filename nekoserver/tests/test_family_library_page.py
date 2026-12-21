@@ -7,7 +7,7 @@ import real_computer_guard  # noqa: F401  (first of all: no test touches the rea
 import shutil
 import unittest
 
-from test_dashboard_page import page
+from test_dashboard_page import marks, page
 
 ON = {'state': 'on', 'name': 'nekotest-library', 'address': '100.101.1.2'}
 APPS = [{'app': 'jellyfin', 'port': 8096}, {'app': 'navidrome', 'port': 4533}, {'app': 'seerr', 'port': 5055}]
@@ -117,6 +117,11 @@ class MemberCardTests(unittest.TestCase):
         self.assertIn('Remove Amy', card['words'])
         self.assertNotIn('Change what Amy gets', card['words'])
         self.assertNotIn('Choose their films and shows', card['words'])
+        # The same by the button's key and the form's part, whatever their words.
+        switched_off = {'lib': {**LIB, 'apps': [], 'machine': {'state': 'off'}}, 'member': AMY}
+        self.assertIn('library-remove', marks('libraryMember', switched_off))
+        self.assertNotIn('library-change', marks('libraryMember', switched_off))
+        self.assertIn('library-change', marks('libraryMember', {'lib': LIB, 'member': AMY}))
 
     def test_an_app_that_did_not_answer_keeps_the_member_s_libraries_in_the_form(self):
         # Without its ticks, a Save would take the member's music away while Navidrome is slow.
@@ -182,6 +187,8 @@ class PickTests(unittest.TestCase):
         )
         self.assertIn('Ticked: shared with them.', done['words'])
         self.assertIn('Share all shown', done['words'])
+        picked = {'lib': LIB, 'member': AMY, 'found': self.FOUND, 'untick': 'Bluey · 2018 · series'}
+        self.assertIn('library-share-shown', marks('libraryPick', picked))
         self.assertEqual(done['sent'], [{'member': 'm-1', 'items': ['bb'], 'mark': True}])
 
     def test_with_everything_except_unticking_one_hides_it(self):

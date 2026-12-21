@@ -55,7 +55,7 @@ def backups(old=KEPT, steps=(), reply=None, held_answers=False):
     return said
 
 
-GO = [('press', 'Delete old backups'), ('type', 'drive-pin', '123456'), ('submit',)]
+GO = [('press', 'old-backups-go'), ('type', 'drive-pin', '123456'), ('submit',)]
 
 
 @unittest.skipUnless(shutil.which('node'), 'needs node')
@@ -64,6 +64,7 @@ class OldBackupsTests(unittest.TestCase):
         said = backups({'count': 0})
         self.assertEqual(said['page'], '')
         self.assertEqual(said['buttons'], [])
+        self.assertEqual(said['controls'], [])
 
     def test_what_is_kept_is_said_by_kind_with_the_warning_before_the_button(self):
         said = backups()
@@ -75,11 +76,13 @@ class OldBackupsTests(unittest.TestCase):
             said['page'],
         )
         self.assertEqual(said['buttons'], [['Delete old backups', False]])
+        self.assertEqual(said['controls'], [['old-backups-go', False]])
 
     def test_the_button_asks_for_the_pin_and_sends_exactly_the_origins_shown(self):
         opened = backups(steps=GO[:1])
         self.assertEqual(opened['title'], 'Delete the old backups?')
         self.assertIn(['Delete old backups', True], opened['windowButtons'])
+        self.assertIn(['dialog-go', True], opened['windowControls'], 'waits for the PIN')
         done = backups(
             steps=GO, reply={'ok': True, 'message': 'The backups from before the drive change can now be deleted.'}
         )
@@ -90,12 +93,14 @@ class OldBackupsTests(unittest.TestCase):
         self.assertIsNone(done['window'])
         # Until the server has read them again, the button is not offered a second time.
         self.assertNotIn(['Delete old backups', False], done['buttons'])
+        self.assertNotIn(['old-backups-go', False], done['controls'])
         self.assertIn('You chose to delete these', done['page'])
 
     def test_a_refusal_is_said_and_nothing_is_taken_as_done(self):
         said = backups(steps=GO, reply={'ok': False, 'error': 'E42', 'message': REFUSED})
         self.assertIn(REFUSED, said['window'])
         self.assertIn(['Delete old backups', False], said['buttons'])
+        self.assertIn(['old-backups-go', False], said['controls'])
 
     def test_pressing_twice_while_the_answer_is_held_sends_once(self):
         said = backups(steps=[*GO, ('submit',), ('release',)], held_answers=True)
