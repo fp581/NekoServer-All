@@ -148,5 +148,22 @@ class ArrayMemberTests(unittest.TestCase):
             self.assertEqual(said['look'], 'badge pass', said)
 
 
+@unittest.skipUnless(NODE, 'node is not installed')
+class ProcessTableTests(unittest.TestCase):
+    """The Processes table puts each row's ⋯ menu (the keyboard's way to Restart and Close)
+    in its first column, and aligns its number columns, by column, not by the column's
+    words (B3)."""
+
+    PROCESS = {'pid': 4242, 'start': 99, 'name': 'jellyfin', 'state': 'S', 'cpu': 2.5, 'memory': 1000}
+
+    def test_each_row_keeps_its_menu_with_the_column_words_changed(self):
+        reword = {'Process': 'Program', 'App': 'Application', 'Number': 'PID'}
+        for (cells,) in both(('processCells', self.PROCESS), reword=reword):
+            self.assertEqual([c['menu'] for c in cells], [True, False, False, False, False])
+            self.assertEqual([c['look'] for c in cells], ['', '', 'num', 'num', 'num'])
+        (cells,) = page(('processCells', self.PROCESS))
+        self.assertEqual([c['label'] for c in cells], ['Process', 'App', 'Processor', 'Memory', 'Number'])
+
+
 if __name__ == '__main__':
     unittest.main()

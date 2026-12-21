@@ -7569,25 +7569,28 @@ function appName(row) {
 function processKey(r) {
   return 'process-' + r.pid + '-' + r.start;
 }
+/* The Processes table's columns that hold words; the others hold numbers. */
+const WORD_COLUMNS = new Set(['process', 'app']);
 function processRow(r) {
   const tr = el('tr');
   const closing = r.kind === 'desktop' && desktopAction(r)?.state === 'running' ? desktopAction(r) : null;
   const owner = appName(r) || (r.kind === 'desktop' ? text(r.desktop, 'Desktop app') + ' (desktop)' : '—');
+  // Each cell: its column, the column's name (shown above it on a phone), what it says.
   const cells = [
-    ['Process', text(r.name, '?'), closing ? closing.message : PROCESS_STATES[r.state]],
-    ['App', owner],
-    ['Processor', pct(r.cpu)],
-    ['Memory', bytes(r.memory)],
-    ['Number', r.pid]
+    ['process', 'Process', text(r.name, '?'), closing ? closing.message : PROCESS_STATES[r.state]],
+    ['app', 'App', owner],
+    ['cpu', 'Processor', pct(r.cpu)],
+    ['memory', 'Memory', bytes(r.memory)],
+    ['pid', 'Number', r.pid]
   ];
-  for (const [label, value, sub] of cells) {
-    const td = el('td', ['Process', 'App'].includes(label) ? '' : 'num');
+  for (const [column, label, value, sub] of cells) {
+    const td = el('td', WORD_COLUMNS.has(column) ? '' : 'num');
     td.dataset.label = label;
     td.append(el('span', '', value));
     if (sub) {
-      td.append(el('small', closing && label === 'Process' ? 'busy' : '', sub));
+      td.append(el('small', closing && column === 'process' ? 'busy' : '', sub));
     }
-    if (label === 'Process') {
+    if (column === 'process') {
       // Its own focus name: a refresh that reorders the rows gives the keyboard focus back
       // to this process, never to another one of the same name (withFocus).
       td.append(

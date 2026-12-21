@@ -164,7 +164,9 @@ const DETAILED = new Set([
   'backupsFlow',
   'nestFlow',
   // A drive array member's row: its badge.
-  'memberBadge'
+  'memberBadge',
+  // A row of the Processes table: its cells.
+  'processCells'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -240,7 +242,8 @@ const ASK_PAGE = [
   'nestSettingsCard',
   'nestHostCard',
   'nestNewSlotCard',
-  'memberRow'
+  'memberRow',
+  'processRow'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -1610,6 +1613,17 @@ SPECIAL.memberBadge = member => {
   keptPage();
   const shownBadge = find(app.memberRow(member), n => n.className.startsWith('badge '));
   return { look: shownBadge.className, words: shownBadge.textContent };
+};
+
+/* A row of the Processes table (argument: a process as the live service lists it): each
+   cell's look, its label for a phone's narrow table, and whether it holds the ⋯ menu. */
+SPECIAL.processCells = process => {
+  keptPage();
+  return app.processRow(process).children.map(td => ({
+    look: td.className,
+    label: td.dataset.label,
+    menu: td.children.some(n => n.tag === 'button')
+  }));
 };
 
 /* One call after the other: the ones above each bring their own page and server. */
