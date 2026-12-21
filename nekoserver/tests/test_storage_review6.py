@@ -195,6 +195,14 @@ class NotProvenIsNeverAllThere(Review6):
             last_result(self.root)['message'],
         )
 
+    def test_a_missing_current_folder_and_a_link_only_in_the_copy(self):
+        os.symlink('Up (2009)', self.old_copy() / 'library/movies/the link')
+        aside = self.root / 'aside'
+        os.rename(self.d3 / 'library/movies', aside)
+        self.addCleanup(lambda: aside.exists() and shutil.rmtree(aside))
+        found = storage_jobs.only_here(self.saved(), 'movies', self.old_copy())
+        self.assertEqual(sorted(found), ['library/movies/Up (2009)/Up.mkv', 'library/movies/the link'])
+
     def test_an_empty_current_folder(self):
         shutil.rmtree(self.d3 / 'library/movies/Up (2009)')
         before = self.drives_now()
@@ -450,6 +458,19 @@ class AnotherDriveInside(Review6):
         self.assertTrue(answer['there'])
         self.assertIsNone(answer['journal'])
 
+    def test_another_filesystem_found_without_the_mount_table(self):
+        """A computer whose mount table can not be read: the walk still finds the other filesystem."""
+        self.moved()
+        inside = self.old_copy() / 'library/movies/Extra'
+
+        def work():
+            self.other_disk(inside)
+            with mock.patch('neko_common.mount_table', lambda table=None: None):
+                found = storage_jobs.drive_inside(self.old_copy())
+            return {'found': str(found)}
+
+        self.assertEqual(self.in_own_mounts(work)['found'], str(inside))
+
     def test_a_bind_mount_of_the_same_filesystem(self):
         self.moved()
         theirs = self.root / 'theirs'
@@ -526,6 +547,42 @@ class AnotherDriveInside(Review6):
         answer = self.in_own_mounts(work)
         self.assertTrue(answer['named_back'])
         self.assertEqual(answer['waiting'], [])
+
+
+class KeptCopyTick(Review6):
+    """918, 919: each reason a kept new copy needs the tick holds on its own."""
+
+    def kept_by_hand(self, foreign=False, **files):
+        copy_ = self.d3 / f'nekoserver-new-movies-{ID}'
+        self.files(copy_, **files)
+        entry = {'kind': 'movies', 'job': ID, 'place': 'd3', 'path': str(copy_), 'step': 'new_copy'}
+        entry.update({'foreign': True} if foreign else {})
+        entry['print'] = storage_jobs.kept_print(entry)
+        storage_jobs.kept_save(self.state, [entry])
+        return self.kept_row(str(copy_))
+
+    def test_found_holding_what_is_not_the_jobs(self):
+        row = self.kept_by_hand(foreign=True, **{'library/movies/Up (2009)/Up.mkv': 'up'})
+        self.assertIs(row['needs_tick'], True)
+
+    def test_holding_files_outside_the_kinds_folders(self):
+        row = self.kept_by_hand(**{'library/movies/Up (2009)/Up.mkv': 'up', 'notes.txt': 'only here'})
+        self.assertIs(row['needs_tick'], True)
+        self.assertEqual(row['words'], storage_jobs.KEPT_WORDS_OF['new_copy_tick'])
+
+    def test_one_changed_since_it_was_set_aside_is_refused_before_anything_moves(self):
+        row = self.kept_by_hand(**{'library/movies/Up (2009)/Up.mkv': 'up'})
+        self.files(Path(row['path']), **{'library/movies/New/n.mkv': 'saved into it later'})
+        row = self.kept_row(row['path'])  # the page shows why it is not offered; a request sent anyway
+        self.assertIn('changed after NekoServer set them aside', row['delete_why_not'])
+        before = self.drives_now()
+        code = self.job('delete_old', ID3, kind='movies', copy=row['id'], confirm=KEPT_WORDS, saved_ok=True)
+        self.nothing_deleted(before, code)
+        self.assertIn('changed after NekoServer set them aside', last_result(self.root)['message'])
+
+    def test_neither(self):
+        row = self.kept_by_hand(**{'library/movies/Up (2009)/Up.mkv': 'up'})
+        self.assertIs(row['needs_tick'], False)
 
 
 class AnotherDriveInsideEveryDelete(Review6):
