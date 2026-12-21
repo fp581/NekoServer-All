@@ -2865,6 +2865,12 @@ def settle_conflict(key, present, sums, recorded, live, original, prompt, output
 
 
 NO_GOOD_COPY = 'no copy matches its recorded checksum any more. Every copy was left untouched'
+
+
+class NoGoodCopy(str):
+    """decide's why when no copy holds what was recorded (said in NO_GOOD_COPY's words)."""
+
+
 LOST_OPTION = (
     'Accept that this saved copy is lost: move it to the "neko-damaged" folder (saved there, never '
     'deleted) and stop checking it, so the monthly snapshot and updates go on'
@@ -2882,14 +2888,14 @@ def decide(key, present, sums, recorded, expected, live, original, prompt, outpu
     good = next((path for label, _, path in present if sums[label] == expected), None)
     good = good or (original if live == expected else None)
     if good is None:
-        return None, NO_GOOD_COPY
+        return None, NoGoodCopy(NO_GOOD_COPY)
     return expected, good
 
 
 def undecided(key, why, present, ledgers, every_copy, asking):
     """Nothing could be repaired (`why`). With no good copy left anywhere (and every copy
     looked at), you may accept that the saved copy is lost; otherwise nothing changes."""
-    if why == NO_GOOD_COPY and every_copy and all(tree.usable() for _, tree, _ in present):
+    if isinstance(why, NoGoodCopy) and every_copy and all(tree.usable() for _, tree, _ in present):
         return accept_lost(key, present, ledgers, *asking)
     return why, set()
 

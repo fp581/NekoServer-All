@@ -501,5 +501,17 @@ class FilesReviewTests(unittest.TestCase):
         )
 
 
+class NoGoodCopyTests(unittest.TestCase):
+    def test_accepting_a_copy_as_lost_is_offered_by_the_reasons_kind_not_its_words(self):
+        """Only "no copy holds it" offers to accept the saved copy as lost, whatever its words."""
+        asking = (None, None, None)
+        with mock.patch.object(wizard, 'accept_lost', return_value=('accepted', {'k'})) as offered:
+            no_copy = wizard.NoGoodCopy('Keine Kopie stimmt mehr.')
+            self.assertEqual(wizard.undecided('k', no_copy, [], {}, True, asking), ('accepted', {'k'}))
+            said_alike = wizard.NO_GOOD_COPY
+            self.assertEqual(wizard.undecided('k', said_alike, [], {}, True, asking), (said_alike, set()))
+        offered.assert_called_once()
+
+
 if __name__ == '__main__':
     unittest.main()
