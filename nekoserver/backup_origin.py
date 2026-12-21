@@ -6,6 +6,7 @@ backup lets that kind's old backups go (the backups keep them until then)."""
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 from neko_common import SHARED, atomic_json
@@ -18,12 +19,22 @@ BEFORE = {
 }
 BEFORE_DRIVE = ' - from before the apps drive was replaced'
 SINCE = ' - made since the drive change'
+MANIFEST = 'manifest.json'  # a backup's own record, in its folder
+
+
+def own_path(path):
+    """`path` by its real path when that is the path itself; None when a link leads elsewhere: only
+    NekoServer's own records are read, never what a link makes of one."""
+    real = os.path.realpath(path)
+    if not real.startswith(os.sep) or real != os.path.abspath(path):
+        return None
+    return Path(real)
 
 
 def read(path, limit=2_000_000):
     try:
-        path = Path(path)
-        if path.stat().st_size > limit:
+        path = own_path(path)
+        if path is None or path.stat().st_size > limit:
             return {}
         found = json.loads(path.read_text())
     except (OSError, ValueError):
@@ -87,7 +98,7 @@ def marked(config, kind, runs, made):
     _, let_go = released(config, kind)
     before = set()
     for folder, _ in runs:
-        origin = origin_of(read(Path(folder) / 'manifest.json', 128_000_000).get('origin'), made(folder), now)
+        origin = origin_of(read(Path(folder) / MANIFEST, 128_000_000).get('origin'), made(folder), now)
         if origin is not None and origin != now[0] and origin not in let_go:
             before.add(folder)
     if not before:
@@ -101,7 +112,7 @@ def nights_from_before(config, folder):
     apps drive was replaced: for setup to say they are kept and how to restore them. None
     are known before the first backup on this drive wrote its id."""
     root = Path(folder)
-    runs = [(path, '') for path in root.glob('snapshot-*-*') if (path / 'manifest.json').is_file()]
+    runs = [(path, '') for path in root.glob('snapshot-*-*') if (path / MANIFEST).is_file()]
     shown = marked(config, 'apps', runs, lambda path: int(path.name.split('-')[1]) / 1e6)
     return sum(label.endswith(BEFORE_DRIVE) for _, label in shown)
 
@@ -113,7 +124,7 @@ def restored_from(config, kind, folder, made):
     now = now_for(config, kind)
     if not now:
         return
-    origin = origin_of(read(Path(folder) / 'manifest.json', 128_000_000).get('origin'), made, now)
+    origin = origin_of(read(Path(folder) / MANIFEST, 128_000_000).get('origin'), made, now)
     if origin is None or origin == now[0]:
         return
     path, let_go = released(config, kind)
@@ -127,19 +138,24 @@ def kept(config):
     jobs last found them (their reports' "old_backups"), but those already let go; with
     their count and size."""
     found, count, size = {}, 0, 0
-    reports = Path(config['data_mount']) / 'reports/jobs'
-    for report in sorted(reports.glob('*.json')) if reports.is_dir() else ():
-        for kind, folders in (read(report, 64_000_000).get('old_backups') or {}).items():
-            if kind not in SHARED['old_backups']['kinds'] or not isinstance(folders, dict):
-                continue
-            _, let_go = released(config, kind)
-            for row in folders.values():
-                held = {o for o in (row.get('origins') or ()) if isinstance(o, str)} - let_go
-                if held and isinstance(row.get('count'), int) and row['count'] > 0:
-                    found.setdefault(kind, set()).update(held)
-                    count += row['count']
-                    size += row.get('bytes') if isinstance(row.get('bytes'), int) else 0
+    for kind, folders in old_backups(config):
+        _, let_go = released(config, kind)
+        for row in folders.values():
+            held = {o for o in (row.get('origins') or ()) if isinstance(o, str)} - let_go
+            if held and isinstance(row.get('count'), int) and row['count'] > 0:
+                found.setdefault(kind, set()).update(held)
+                count += row['count']
+                size += row.get('bytes') if isinstance(row.get('bytes'), int) else 0
     return found, count, size
+
+
+def old_backups(config):
+    """(kind, its folders) of each backup job's report's "old_backups", of the kinds that have them."""
+    reports = own_path(Path(config['data_mount']) / 'reports/jobs')
+    for report in sorted(reports.glob('*.json')) if reports and reports.is_dir() else ():
+        for kind, folders in (read(report, 64_000_000).get('old_backups') or {}).items():
+            if kind in SHARED['old_backups']['kinds'] and isinstance(folders, dict):
+                yield kind, folders
 
 
 def let_go(config, found):

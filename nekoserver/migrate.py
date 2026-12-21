@@ -746,7 +746,12 @@ def start_again(stopped, out=print):
 def mounted_identity(folder):
     """(UUID, filesystem, Btrfs subvolume or "") of what is mounted at `folder` now (the
     last of mounts stacked there), or None when nothing is."""
-    shown = run(['findmnt', '-n', '-o', 'UUID,FSTYPE,SOURCE', '--mountpoint', str(folder)], 30, check=False)
+    # The folder may come from a journal: only a full path is asked about, so findmnt can never
+    # read it as an option.
+    folder = os.path.normpath(str(folder))
+    if not folder.startswith(os.sep):
+        return None
+    shown = run(['findmnt', '-n', '-o', 'UUID,FSTYPE,SOURCE', '--mountpoint', folder], 30, check=False)
     lines = [line.split() for line in shown.stdout.splitlines() if line.split()] if shown.returncode == 0 else []
     if not lines or len(lines[-1]) < 3:
         return None
@@ -1016,18 +1021,8 @@ def move_held(settings, drive, new_uuid, out, journal, staging, fstab):
     if problem:
         out(problem)
         return 2
-    found, left_out = targets(config, drive)
-    target = next((t for t in found if t[0] == new_uuid), None)
+    target = move_target(config, drive, new_uuid, label, out)
     if target is None:
-        why = (
-            'Drives not offered: ' + '; '.join(left_out)
-            if left_out
-            else 'NekoServer did not find it among the drives the move can use'
-        )
-        out(
-            f'The {label} cannot move to the drive {new_uuid}. {why}. Nothing was changed. '
-            'To see the drives you can move to, run: sudo python3 migrate.py list'
-        )
         return 2
     _, fstype, _, name = target
     record(
@@ -1048,6 +1043,23 @@ def move_held(settings, drive, new_uuid, out, journal, staging, fstab):
         return stopped_safely(CTRL_C, label, journal, staging, out)
     switching(journal)
     return switch(path, config, drive, journal, staging, fstab, out)
+
+
+def move_target(config, drive, new_uuid, label, out):
+    """The drive `new_uuid` among those the move can use (targets), or None, said why."""
+    found, left_out = targets(config, drive)
+    target = next((t for t in found if t[0] == new_uuid), None)
+    if target is None:
+        why = (
+            'Drives not offered: ' + '; '.join(left_out)
+            if left_out
+            else 'NekoServer did not find it among the drives the move can use'
+        )
+        out(
+            f'The {label} cannot move to the drive {new_uuid}. {why}. Nothing was changed. '
+            'To see the drives you can move to, run: sudo python3 migrate.py list'
+        )
+    return target
 
 
 def copy_to_new(journal, drive, old, new, places, out):
