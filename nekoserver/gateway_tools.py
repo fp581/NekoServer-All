@@ -376,8 +376,6 @@ STARTING_WAIT = 120
 
 
 def readiness(config, sleep=time.sleep, clock=time.monotonic):
-    from acceptance import STARTING
-
     apps = selected(config)
     if config.get('gateway', {}).get('confirmed_services') != apps:
         raise RuntimeError('Explicit secured-account confirmation required for selected applications')
@@ -396,7 +394,7 @@ def readiness(config, sleep=time.sleep, clock=time.monotonic):
     deadline = clock() + STARTING_WAIT
     while True:
         failed = unverified_containers(config, apps)
-        if not failed or clock() >= deadline or any(r.get('detail') != STARTING for r in failed):
+        if not failed or clock() >= deadline or any(r.get('starting') is not True for r in failed):
             break
         sleep(10)
     if failed:

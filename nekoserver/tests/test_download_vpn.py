@@ -1037,6 +1037,22 @@ class AcceptanceTests(unittest.TestCase):
                 self.assertEqual(checked, ['qbittorrent', 'gluetun'] if on else ['qbittorrent'])
         self.assertEqual(rows[-1]['name'], 'qBittorrent / gluetun')
 
+    def test_a_container_still_starting_is_marked_so_in_its_check(self):
+        config = {'data_mount': '/srv/n', 'media': {'services': ['qbittorrent']}, 'media_apps': {'movies': True}}
+        with (
+            mock.patch.object(download_vpn, 'deployed', return_value=False),
+            mock.patch.object(acceptance, 'container_state', return_value=('fail', True)),
+        ):
+            (row,) = acceptance.containers(config)
+        self.assertIs(row['starting'], True)
+        self.assertEqual(row['detail'], acceptance.STARTING)  # the words are the same
+        with (
+            mock.patch.object(download_vpn, 'deployed', return_value=False),
+            mock.patch.object(acceptance, 'container_state', return_value=('fail', False)),
+        ):
+            (row,) = acceptance.containers(config)
+        self.assertNotIn('starting', row)
+
 
 if __name__ == '__main__':
     unittest.main()
