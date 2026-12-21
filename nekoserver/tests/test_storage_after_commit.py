@@ -548,6 +548,34 @@ class UndoAfterTheSwitch(AfterCommit):
         self.assertEqual((kept / 'library/tv/show.mkv').read_text(), 'edited at the new place, longer')
         self.assertIn('could not all be copied back', message)
         self.assertIn(str(kept), message)
+        # The technical detail stays last, after where the copy is set aside.
+        self.assertTrue(message.endswith('rsync said: rsync: some files could not be copied'), message)
+        self.assertLess(message.index(str(kept)), message.index('Technical detail'))
+
+    def test_why_the_copy_back_stopped_is_read_from_an_older_releases_journal_too(self):
+        """A journal an older release wrote has the words and the detail in one string."""
+        job = storage_jobs.Job(
+            {'id': ID, 'job': 'move', 'kind': 'movies', 'to': 'd3'},
+            self.config,
+            self.settings,
+            self.root / 'state',
+            self.root / 'run',
+        )
+        why = 'A file could not be copied, moved or read. Technical detail: ' + COPY_STOPPED
+        for fields in (
+            {'not_copied_back': why},
+            storage_jobs.not_copied_back_fields(
+                storage_jobs.Said('A file could not be copied, moved or read.', detail=COPY_STOPPED)
+            ),
+        ):
+            with self.subTest(fields=sorted(fields)):
+                job.journal('unswitch', True, here='media', to='d3', kept=str(self.d3 / 'kept'), **fields)
+                said = storage_jobs.undone_words(job, storage_jobs.unswitch_words(job, 'movies', 'media', 'd3', 'no'))
+                self.assertTrue(str(said).endswith('Technical detail: ' + COPY_STOPPED), str(said))
+                self.assertIn('It is set aside in', str(said))
+
+
+COPY_STOPPED = 'The copy did not finish. rsync said: rsync: some files could not be copied'
 
 
 class TrueWordsAndWaysOut(AfterCommit):

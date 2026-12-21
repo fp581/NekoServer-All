@@ -3384,10 +3384,34 @@ def copied_back(job, kind, here, copy):
     job.journal(
         'unswitch',
         True,
-        **({'not_copied_back': problem} if problem else {}),
+        **(not_copied_back_fields(said_of(problem)) if problem else {}),
         **({'copied_any': True} if changed or replaced_words(job, 'undo') else {}),
     )
     return problem
+
+
+def not_copied_back_fields(problem):
+    """The journal's words of why an undo could not copy everything back (a Said): whole, as an
+    older release reads them, and in their parts, so the detail stays last when more is said."""
+    return {
+        'not_copied_back': str(problem),
+        'not_copied_back_words': problem.words(),
+        'not_copied_back_detail': problem.detail,
+    }
+
+
+# How a journal written before it kept the detail apart (not_copied_back_words, NekoServer
+# 2.0.0-rc.13 and earlier) joined it to the words. Frozen: only those journals are read by it.
+OLD_DETAIL = ' Technical detail: '
+
+
+def not_copied_back_said(undo):
+    """Why an undo could not copy everything back, as Said, from the journal (not_copied_back_fields)."""
+    words, detail = undo.get('not_copied_back_words'), undo.get('not_copied_back_detail')
+    if isinstance(words, str) and isinstance(detail, str):
+        return Said(words, detail=detail)
+    words, _, detail = str(undo['not_copied_back']).partition(OLD_DETAIL)
+    return Said(words, detail=detail)
 
 
 def apps_wrote(job, kind):
@@ -3435,7 +3459,7 @@ def unswitch_words(job, kind, here, to, why):
             said += f' What was not copied back is in the old copy on {place_words(to)}.'
         elif not undo.get('kept'):
             said += f' What was not copied back stays on {place_words(to)}.'
-        return said + replaced_words(job, 'undo') + ' ' + undo['not_copied_back']
+        return said + replaced_words(job, 'undo') + ' ' + not_copied_back_said(undo)
     if undo.get('copied_any'):
         return (
             said
@@ -5623,7 +5647,8 @@ def finish_cut_move(job, saved):
     if not away(job.config, here) and not job.undo().get('retiring'):
         # Said each time: a pass after a later cut that adds everything takes back what an
         # earlier one could not add.
-        job.journal('start', True, carry_failed=carry_over(job, kind, here, saved['undo']['to']))
+        failed = carry_over(job, kind, here, saved['undo']['to'])
+        job.journal('start', True, carry_failed=str(failed) if failed else None)
     finish_move(job, kind, here, stopped)
 
 
@@ -5681,10 +5706,10 @@ def add_without_deleting(job, kind, place, step, plan, newest=False, doing='the 
             # deletes, and a change takes no whole-library read (Delete checks contents instead).
             migrate.copy(source, target, out=job.out, keep_in=kept / rel, newest=newest, **extra)
     except migrate.CopyStopped as stopped:
-        return full_words(job.config, place, needed, doing) if stopped.full else trouble_words(stopped, job.config)
+        return full_words(job.config, place, needed, doing) if stopped.full else trouble_said(stopped, job.config)
     except Exception as error:  # noqa: BLE001
         # Whatever stops a copy that only adds, nothing is lost: the job goes on and says it.
-        return trouble_words(error, job.config)
+        return trouble_said(error, job.config)
     finally:
         kept_done(job.state, kept)
     return None
