@@ -402,6 +402,11 @@ def unit_texts(config, cmd, photos, day, when):
     return service, schedule
 
 
+# The start of the weekly timer as an older release wrote it: still NekoServer's own. A
+# format, never reworded.
+OLD_TIMER_UNIT = '[Unit]\nDescription=Weekly NekoServer photo backup\n'
+
+
 def install_units(config, cmd, photos, day, when, unit=None, timer=None):
     """Write the weekly service and timer and switch the timer on. Only a unit NekoServer
     wrote is replaced (the timer's older wording included). With Nextcloud, also its
@@ -413,9 +418,7 @@ def install_units(config, cmd, photos, day, when, unit=None, timer=None):
     service, schedule = unit_texts(config, cmd, photos, day, when)
     for path, text in ((unit, service), (timer, schedule)):
         current = path.read_text() if path.exists() else text
-        if current != text and not current.startswith(
-            (MANAGED_UNIT, '[Unit]\nDescription=Weekly NekoServer photo backup\n')
-        ):
+        if current != text and not current.startswith((MANAGED_UNIT, OLD_TIMER_UNIT)):
             raise RuntimeError(f'Unmanaged systemd unit preserved: {path}')
     resume = unit.parent / (CLOUD_RESUME + '.service')
     if cloud and resume.exists() and f'Description={CLOUD_RESUME}\n' not in resume.read_text():

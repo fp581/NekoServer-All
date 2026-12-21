@@ -317,9 +317,15 @@ class _TimedSocket(socket.socket):
         return super().recv_into(buffer, nbytes, flags)
 
 
-# Where NekoServer's systemd units live; every one it writes starts with this.
+# Where NekoServer's systemd units live; every one it writes starts with MANAGED_UNIT.
 SYSTEMD_UNITS = Path('/etc/systemd/system')
-MANAGED_UNIT = '[Unit]\nDescription=NekoServer '
+# How NekoServer knows its own systemd units: the start of their Description. Setup, the
+# upgrade, its way back to an older release and the uninstaller of every release read
+# it, so each unit's Description is a file format, not prose: never reworded or
+# translated (tests/test_unit_descriptions.py pins every one). Words for a person are
+# never made from a Description.
+OWN_UNIT_DESCRIPTION = 'Description=NekoServer '
+MANAGED_UNIT = '[Unit]\n' + OWN_UNIT_DESCRIPTION
 # What every long-lived NekoServer service of the runtime is kept from (the control and
 # collect services, the heartbeat and the alerts): the kernel's log, the clock, new
 # namespaces, another personality, real-time scheduling, and system calls outside

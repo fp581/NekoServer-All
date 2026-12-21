@@ -639,7 +639,8 @@ def added_units(before, units=None, run=None):
 def nekoservers(unit):
     """Whether a unit file is recognisably one NekoServer's setup writes: it runs a release's
     program (names its folder), or its description is NekoServer's or the unit's own name
-    (as modules/_schedules.retire recognises them)."""
+    (as modules/_schedules.retire recognises them). The Descriptions of every release are
+    read here, so they are a format (neko_common.OWN_UNIT_DESCRIPTION)."""
     try:
         text = unit.read_text(errors='replace')
     except OSError:

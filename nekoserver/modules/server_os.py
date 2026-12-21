@@ -334,17 +334,24 @@ def drive_unit(binary, devices):
     )
 
 
+# The units' Descriptions: also how setup knows they are its own, so a format between
+# releases, never reworded (neko_common.OWN_UNIT_DESCRIPTION).
+NAS_WATCH_DESCRIPTION = 'NekoServer check the drives on the network storage box'
+NAS_WATCH_OWNED = '[Unit]\nDescription=NekoServer check the drives'  # as every release wrote them
+HDD_DESCRIPTION = 'NekoServer verified media HDD standby policy'
+
+
 def nas_watch_units(binary):
     """The check, every minute, of the drives on a network storage box (nas_watch.rs):
     the apps stopped once when one stops taking writes, started again once all do."""
     return {
-        NAS_WATCH: '[Unit]\nDescription=NekoServer check the drives on the network storage box\n'
+        NAS_WATCH: f'[Unit]\nDescription={NAS_WATCH_DESCRIPTION}\n'
         'After=remote-fs.target\n[Service]\nType=oneshot\n'
         f'ExecStart={binary} nas-watch --config {DRIVE_SETTINGS}\n'
         # Each step has its own limit: the test write 20 s, each resume job it runs 3 h
         # (drive_return.rs). The service itself has no limit: one would kill it mid-rollback.
         'TimeoutStartSec=infinity\n' + SANDBOX,
-        NAS_WATCH_TIMER: '[Unit]\nDescription=NekoServer check the drives on the network storage box every minute\n'
+        NAS_WATCH_TIMER: f'[Unit]\nDescription={NAS_WATCH_DESCRIPTION} every minute\n'
         '[Timer]\nOnBootSec=3min\nOnUnitInactiveSec=1min\nAccuracySec=10s\n[Install]\nWantedBy=timers.target\n',
     }
 
@@ -438,13 +445,13 @@ def install_drive_return(config, project, run=subprocess.run):
         run(['systemctl', 'disable', '--now', NAS_WATCH_TIMER], check=False, capture_output=True, timeout=30)
         for name in (NAS_WATCH, NAS_WATCH_TIMER):
             unit = Path('/etc/systemd/system') / name
-            if unit.is_file() and unit.read_text().startswith('[Unit]\nDescription=NekoServer check the drives'):
+            if unit.is_file() and unit.read_text().startswith(NAS_WATCH_OWNED):
                 unit.unlink()
 
 
 def unit(binary, guard, config):
     return (
-        '[Unit]\nDescription=NekoServer verified media HDD standby policy\n'
+        f'[Unit]\nDescription={HDD_DESCRIPTION}\n'
         f'RequiresMountsFor={config["data_mount"]} {config["media_mount"]}\n'
         '[Service]\nType=oneshot\nRemainAfterExit=yes\n'
         f'ExecStart={binary} hdd-policy --config {guard}\nTimeoutStartSec=180\n'
@@ -509,7 +516,7 @@ def hdd_policy_off(context):
     deleted. A file left behind would name an older release and fail an upgrade's last check."""
     previous = safe_path(SYSTEMD_UNITS / HDD_UNIT)
     if previous.exists():
-        if 'Description=NekoServer verified media HDD standby policy\n' not in previous.read_text():
+        if f'Description={HDD_DESCRIPTION}\n' not in previous.read_text():
             raise RuntimeError('Unmanaged HDD unit preserved')
         subprocess.run(['systemctl', 'disable', '--now', HDD_UNIT], check=True, capture_output=True, timeout=30)
         previous.unlink()
