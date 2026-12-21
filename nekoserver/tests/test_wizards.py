@@ -589,14 +589,20 @@ class FirstCheckupTests(unittest.TestCase):
 
     def starting_reports(self, *then):
         """Reports in which Immich's two containers are still starting (the checkup's own
-        database backup restarted them a moment ago), followed by `then`."""
-        from acceptance import STARTING
-
+        database backup restarted them a moment ago), followed by `then`. A row says it is
+        starting by its field, whatever its detail's words (acceptance.still_starting)."""
+        detail = 'Its health check is not done.'
         starting = {
             'automatic': [
                 {'id': 'a', 'name': 'Drives', 'status': 'pass'},
-                {'id': 'immich-server', 'name': 'Immich / immich-server', 'status': 'fail', 'detail': STARTING},
-                {'id': 'immich-ml', 'name': 'Immich / immich-ml', 'status': 'fail', 'detail': STARTING},
+                {
+                    'id': 'immich-server',
+                    'name': 'Immich / immich-server',
+                    'status': 'fail',
+                    'detail': detail,
+                    'starting': True,
+                },
+                {'id': 'immich-ml', 'name': 'Immich / immich-ml', 'status': 'fail', 'detail': detail, 'starting': True},
                 {'id': 'b', 'name': 'Phone alerts', 'status': 'needs_setup', 'detail': 'Not set up yet.'},
             ]
         }
