@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import migrate  # noqa: E402
 import storage_jobs  # noqa: E402
 from tests import foreign_files  # noqa: E402
-from tests.test_storage_jobs import ID, Jobs, copy_deleting, last_result, saved_journal  # noqa: E402
+from tests.test_storage_jobs import ID, Jobs, copy_deleting, last_result, promises_nothing_changed, saved_journal  # noqa: E402
 
 FILMS = {'library/tv/show.mkv': 'show', 'library/downloads/a.part': 'dl', 'library/downloads/music/s.flac': 'song'}
 
@@ -150,7 +150,7 @@ class UndoOwnedTests(Owned):
         self.assertFalse((self.d3 / 'library/tv/show.mkv').exists(), 'the rest went back out of the way')
         message = last_result(self.root)['message']
         self.assertIn(str(self.d3 / 'library/tv/Show'), message)
-        self.assertNotIn('Nothing was changed', message, 'the show\'s own file is left with theirs')
+        self.assertFalse(promises_nothing_changed(last_result(self.root)), 'the show\'s own file is left with theirs')
         self.assertFalse((self.d3 / f'nekoserver-new-movies-{ID}').exists())
         self.assert_films_still_on_media()
 
@@ -182,7 +182,7 @@ class UndoOwnedTests(Owned):
         self.assertEqual((staging / 'library/tv/theirs.nfo').read_text(), 'theirs')
         message = last_result(self.root)['message']
         self.assertIn(str(staging), message)
-        self.assertNotIn('Nothing was changed', message)
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
         self.assert_films_still_on_media()
 
     def test_after_a_power_cut_in_the_switch_the_resume_leaves_what_someone_else_made(self):
@@ -272,7 +272,7 @@ class UndoOwnedTests(Owned):
         self.assertEqual((staging / 'library/tv/show.mkv').read_text(), 'show')
         message = last_result(self.root)['message']
         self.assertIn(str(staging), message)
-        self.assertNotIn('Everything is as it was before', message)
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
         self.assert_films_still_on_media()
 
     def test_an_earlier_releases_switch_undone_without_the_old_drive_leaves_the_new_place_and_says_so(self):
@@ -282,7 +282,7 @@ class UndoOwnedTests(Owned):
         self.assertEqual((self.d3 / 'library/tv/show.mkv').read_text(), 'show')
         message = last_result(self.root)['message']
         self.assertIn(str(self.d3 / 'library/tv/show.mkv'), message)
-        self.assertNotIn('Nothing was changed', message)
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
 
     def test_a_move_put_back_with_nothing_of_anyone_else_there_leaves_no_trace(self):
         for path in self.settings:
@@ -353,7 +353,7 @@ class UndoOwnedTests(Owned):
         # Its copies went into the old copy before it stopped: that is said, not "Nothing was changed".
         message = last_result(self.root)['message']
         self.assertTrue(message.startswith('The change stopped.'), message)
-        self.assertNotIn('Nothing was changed', message)
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
         self.assertIn('The old copy on Media and backups drive was being brought up to date', message)
         self.assertEqual((old / 'library/tv/show.mkv').read_text(), 'show')
         self.assertEqual((old / 'library/downloads/a.part').read_text(), 'dl')
@@ -444,7 +444,7 @@ class MoreUndoWordsTests(Owned):
         self.assertEqual(self.resume(), 0)
         message = last_result(self.root)['message']
         self.assertIn(f'may already be in {self.d3 / "library/tv"}, {self.d3 / "library/downloads"}.', message)
-        self.assertNotIn('Nothing was changed', message)
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
         self.assert_films_still_on_media()
 
     def test_old_folders_moved_aside_when_their_drive_is_back_go_whole_and_flag_the_old_copy(self):
@@ -638,7 +638,9 @@ class EveryUndoStepTests(Jobs):
         for rel, text in self.FILMS.items():
             self.assertEqual((self.where_files() / rel).read_text(), text, rel)
         message = last_result(self.root)['message']
-        foreign_files.assert_unchanged_when_said(self, message, self.before, foreign_files.tree_hash(self.old))
+        foreign_files.assert_unchanged_when_said(
+            self, last_result(self.root), self.before, foreign_files.tree_hash(self.old)
+        )
         owners = {str(path) for path in self.sentinel.items}
         for path in self.new.rglob('*'):
             if path.is_dir() or str(path) in owners or path.name == 's.flac' or 'nekoserver-old-' in str(path):

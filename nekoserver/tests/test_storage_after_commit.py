@@ -6,6 +6,7 @@ Each test plays the family's writes at the moment a real one could happen."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
+import shutil
 import sys
 from pathlib import Path
 from unittest import mock
@@ -14,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import storage_jobs  # noqa: E402
 from tests.foreign_files import PowerCut  # noqa: E402
-from tests.test_storage_jobs import ID, Jobs, copy_deleting, last_result, saved_journal  # noqa: E402
+from tests.test_storage_jobs import ID, Jobs, copy_deleting, last_result, promises_nothing_changed, saved_journal  # noqa: E402
 
 
 class AfterCommit(Jobs):
@@ -302,6 +303,67 @@ class UndoBeforeTheCommit(AfterCommit):
         self.assertIn('did not delete the copy it made', last_result(self.root)['message'])
 
 
+class PromiseByItsCode(AfterCommit):
+    """Whether the words of a job that stopped may still say nothing was changed is decided by the
+    promise's code (storage_jobs.Said), never by finding its words: in other words, an undo that
+    kept something takes the promise back all the same, and the result keeps the code."""
+
+    REWORDED = {'nothing_changed': "Rien n'a été changé", 'as_before': 'Tout est comme avant'}
+
+    def stopped(self, job_id, words, undo=storage_jobs.undo_move):
+        """A move stopped at its commit point (with a promise that nothing was changed) while
+        something is saved into its new copy as it is put back, so its undo keeps that copy; the
+        promises said as `words` say them. Its result."""
+        real_commit, real_take = storage_jobs.Job.commit, storage_jobs.take_out_of_place
+
+        def commit(job, phase, change, **undo_fields):
+            if phase == 'switch':
+                raise storage_jobs.Stop('The settings could not be written.' + storage_jobs.AND_NOTHING_CHANGED)
+            return real_commit(job, phase, change, **undo_fields)
+
+        def take_out(job, kind, to, staging, placed):
+            done = real_take(job, kind, to, staging, placed)
+            (staging / 'library/tv/show.mkv').write_text('written into it while it was put back')
+            return done
+
+        with (
+            mock.patch.object(storage_jobs.Job, 'commit', commit),
+            mock.patch.object(storage_jobs, 'take_out_of_place', take_out),
+            mock.patch.dict(storage_jobs.PROMISE_WORDS, words),
+            mock.patch.object(storage_jobs, 'undo_move', undo),
+        ):
+            self.assertEqual(self.run_job('move', kind='movies', to='d3', id=job_id), 1)
+        self.flagged.clear()  # promises said in other words on purpose: their code is what is checked here
+        return last_result(self.root)
+
+    def assert_no_promise(self, message):
+        for promised in (storage_jobs.PROMISE_WORDS['nothing_changed'], *self.REWORDED.values()):
+            self.assertNotIn(promised, message)
+
+    def test_a_kept_new_copy_takes_the_promise_back_in_whatever_words(self):
+        for job_id, words in (('a' * 16, {}), ('b' * 16, self.REWORDED)):
+            with self.subTest(words=words):
+                result = self.stopped(job_id, words)
+                self.assertEqual(result['promise'], 'files_and_settings_kept')
+                self.assert_no_promise(result['message'])
+                self.assertIn('did not delete the copy it made', result['message'])
+
+    def test_an_undo_that_stops_too_never_promises_in_whatever_words(self):
+        def stuck(job):
+            raise OSError(30, 'Read-only file system')
+
+        for job_id, words in (('a' * 16, {}), ('b' * 16, self.REWORDED)):
+            with self.subTest(words=words):
+                message = self.stopped(job_id, words, undo=stuck)['message']
+                self.assertIn('The change stopped (The settings could not be written)', message)
+                self.assertIn('undoing what it had done stopped too', message)
+                self.assert_no_promise(message)
+                # The next move is not held up by this one, nor by what it left on d3.
+                (self.root / 'state' / storage_jobs.JOURNAL).unlink()
+                shutil.rmtree(self.d3)
+                self.d3.mkdir()
+
+
 class ChangedEntriesAreListed(AfterCommit):
     def test_an_entry_of_the_moves_changed_before_the_undo_is_left_listed_and_deletable(self):
         real_commit = storage_jobs.Job.commit
@@ -351,7 +413,7 @@ class UndoWithTheNewDriveAway(AfterCommit):
     def test_the_result_says_what_stays_on_the_drive_that_is_away(self):
         result = self.refused_with_d3_gone()
         self.assertEqual(self.saved()['locations']['movies'], 'media')
-        self.assertNotIn('Nothing was changed', result['message'])
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
         self.assertIn('What the apps saved there after the switch stays on Extra drive d3', result['message'])
         self.assertIsNone(saved_journal(self.root))
 
@@ -404,7 +466,7 @@ class UndoWithTheNewDriveAway(AfterCommit):
             self.run_job('move', kind='movies', to='d3')
         message = last_result(self.root)['message']
         self.assertIn('copies it back', message)
-        self.assertNotIn('Nothing was changed', message)
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
         self.assertEqual(self.saved()['locations']['movies'], 'media')
         self.plug_in('d3')
         storage_jobs.waiting_work(self.config, self.root / 'state', out=lambda *_: None)
@@ -445,7 +507,7 @@ class UndoAfterTheSwitch(AfterCommit):
         rows = storage_jobs.kept_rows(self.config, self.root / 'state', measure=lambda _p: 0)
         self.assertIn(str(kept), [r['path'] for r in rows])
         self.assertIn('was copied back to Media and backups drive', message)
-        self.assertNotIn('Nothing was changed', message)
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
 
     def test_a_save_between_the_copy_back_and_the_delete_is_kept_and_named(self):
         def samba_save():
@@ -456,7 +518,7 @@ class UndoAfterTheSwitch(AfterCommit):
         self.assertEqual(len(found), 1, 'the save was deleted')
         kept = next(self.d3.glob('nekoserver-new-*'))
         self.assertIn(str(kept), message)
-        self.assertNotIn('Nothing was changed', message)
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
 
     def test_a_file_that_differs_at_the_old_place_is_kept_in_a_folder_of_its_own(self):
         message = self.refused({'library/tv/show.mkv': 'edited at the new place'})
@@ -466,7 +528,7 @@ class UndoAfterTheSwitch(AfterCommit):
         self.assertEqual((kept / 'library/tv/show.mkv').read_text(), 'show')
         self.assertEqual(sorted(p.name for p in tv.iterdir()), ['show.mkv'], 'nothing put beside the films')
         self.assertIn(str(kept), message)
-        self.assertNotIn('Nothing was changed', message)
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
         rows = storage_jobs.kept_rows(self.config, self.root / 'state', measure=lambda _p: 4)
         [row] = [r for r in rows if r['path'] == str(kept)]
         self.assertIsNone(row['delete_why_not'])
@@ -486,6 +548,34 @@ class UndoAfterTheSwitch(AfterCommit):
         self.assertEqual((kept / 'library/tv/show.mkv').read_text(), 'edited at the new place, longer')
         self.assertIn('could not all be copied back', message)
         self.assertIn(str(kept), message)
+        # The technical detail stays last, after where the copy is set aside.
+        self.assertTrue(message.endswith('rsync said: rsync: some files could not be copied'), message)
+        self.assertLess(message.index(str(kept)), message.index('Technical detail'))
+
+    def test_why_the_copy_back_stopped_is_read_from_an_older_releases_journal_too(self):
+        """A journal an older release wrote has the words and the detail in one string."""
+        job = storage_jobs.Job(
+            {'id': ID, 'job': 'move', 'kind': 'movies', 'to': 'd3'},
+            self.config,
+            self.settings,
+            self.root / 'state',
+            self.root / 'run',
+        )
+        why = 'A file could not be copied, moved or read. Technical detail: ' + COPY_STOPPED
+        for fields in (
+            {'not_copied_back': why},
+            storage_jobs.not_copied_back_fields(
+                storage_jobs.Said('A file could not be copied, moved or read.', detail=COPY_STOPPED)
+            ),
+        ):
+            with self.subTest(fields=sorted(fields)):
+                job.journal('unswitch', True, here='media', to='d3', kept=str(self.d3 / 'kept'), **fields)
+                said = storage_jobs.undone_words(job, storage_jobs.unswitch_words(job, 'movies', 'media', 'd3', 'no'))
+                self.assertTrue(str(said).endswith('Technical detail: ' + COPY_STOPPED), str(said))
+                self.assertIn('It is set aside in', str(said))
+
+
+COPY_STOPPED = 'The copy did not finish. rsync said: rsync: some files could not be copied'
 
 
 class TrueWordsAndWaysOut(AfterCommit):
@@ -495,7 +585,7 @@ class TrueWordsAndWaysOut(AfterCommit):
         self.differ.append('show.mkv')
         self.assertEqual(self.run_job('back', kind='movies', copy=ID, id='e' * 16), 1)
         message = last_result(self.root)['message']
-        self.assertNotIn('Nothing was changed', message)
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
         self.assertIn('The old copy on Media and backups drive was being brought up to date', message)
         self.assertIn('Your settings were not changed', message)
 

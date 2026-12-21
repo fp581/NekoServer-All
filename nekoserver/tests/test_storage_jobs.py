@@ -27,8 +27,16 @@ from tests.test_storage_refusals import TB4, disk, part, world  # noqa: E402
 
 ID = '0123456789abcdef'
 GB = 10**9
-# What a result may say only of drives left exactly as they were (Jobs.promise_checked).
+# Today's words of the promise a result may make only of drives left exactly as they were: the
+# promise itself is its code (Jobs.promise_checked), and these words are held to it.
 PROMISES = re.compile(r'Nothing was changed|Everything is as it was before', re.IGNORECASE)
+# The words of today's results that name a power cut (Jobs.promise_checked holds power_cut_said to them).
+POWER_CUT_WORDS = 'The power went off'
+
+
+def promises_nothing_changed(result):
+    """Whether a result promises nothing was changed: its promise's code, never its words."""
+    return result.get('promise') in storage_jobs.NOTHING_CHANGED_PROMISES
 
 
 def last_result(root):
@@ -163,18 +171,22 @@ class Jobs(unittest.TestCase):
         self.promise_checked()
 
     def promise_checked(self):
-        """Every job of every test that uses this harness: a result that says nothing was changed
-        (PROMISES) comes only with drives whose whole tree is as it was when the job's request was
-        sent (also when it is finished or undone after a cut; a journal a test wrote by hand has no
-        such moment and is not checked). A drive whose folder is gone (unplugged) is not compared.
-        Checked when the test ends, so an error handler in the job can not swallow it."""
+        """Every job of every test that uses this harness: a result that promises nothing was changed
+        (its promise's code: promises_nothing_changed) comes only with drives whose whole tree is as
+        it was when the job's request was sent (also when it is finished or undone after a cut; a
+        journal a test wrote by hand has no such moment and is not checked). A drive whose folder is
+        gone (unplugged) is not compared. Checked when the test ends, so an error handler in the job
+        can not swallow it. The flags are held to today's words too (PROMISES, POWER_CUT_WORDS), so
+        a promise said without its code, or a code without its words, is caught."""
         from tests.foreign_files import tree_listing
 
         drives = [self.root / name for name in ('ssd', 'media', 'drives')]
         # A test that writes as the owner or an app would in the middle of a job, other than with
         # files(), notes it here (self.began[job id] = tree_listing(*self.drives)).
-        began, broken = {}, []
+        began, broken, flagged = {}, [], []
         self.began, self.drives, self.not_the_jobs = began, drives, set()
+        # A test that says a power cut in other words on purpose clears what that flagged.
+        self.flagged = flagged
         real_result = storage_jobs.Job.result
         real_run = storage_jobs.run_request
 
@@ -193,7 +205,14 @@ class Jobs(unittest.TestCase):
 
         def result(job, state, message, *given, **named):
             real_result(job, state, message, *given, **named)
-            if state != 'working' and PROMISES.search(message or '') and job.id in began:
+            written = storage_jobs.read_state(storage_jobs.RESULT, job.state)
+            words = written['message'] or ''
+            # The flags say what today's words say (the words are read here only).
+            if written['power_cut_said'] != (POWER_CUT_WORDS in words):
+                flagged.append((words, f'power_cut_said {written["power_cut_said"]}'))
+            if promises_nothing_changed(written) != bool(PROMISES.search(words)):
+                flagged.append((words, f'promise {written["promise"]}'))
+            if state != 'working' and promises_nothing_changed(written) and job.id in began:
                 before, now = began[job.id], tree_listing(*drives)
                 before = {item for item in before if not unplugged(item[0])}
                 # What the test wrote as the owner or an app (files, Sentinel.plant) is not the job's.
@@ -225,6 +244,8 @@ class Jobs(unittest.TestCase):
         def none_broken():
             for message, went, came in broken:
                 self.fail(f'said {message!r}, but the drives changed: gone {went}, new {came}')
+            for message, flag in flagged:
+                self.fail(f'said {message!r} with {flag}')
 
         self.addCleanup(none_broken)
 
@@ -314,6 +335,13 @@ class Jobs(unittest.TestCase):
 
     def saved(self, index=-1):
         return json.loads(self.settings[index].read_text())
+
+    def page_showed(self, *lsblk):
+        """The look the page showed before an erase was pressed, of the disks `lsblk` as they are
+        (an erase goes on only while the disk holds what it said: storage_jobs.as_shown)."""
+        rows = storage_jobs.describe(dict(world(*lsblk), named={}))
+        look = {'at': 1, 'disks': [storage_jobs.disk_entry(self.config, row, 0, []) for row in rows]}
+        storage_jobs.write_state(storage_jobs.LOOK, look, self.root / 'state')
 
 
 class MoveTests(Jobs):
@@ -446,6 +474,27 @@ class PowerCutTests(Jobs):
         self.assertEqual((self.root / 'ssd/photos/immich-library/x.jpg').read_text(), 'one')
         self.assertEqual((last_result(self.root)['state'], last_result(self.root)['power_cut']), ('undone', True))
         self.assertIsNone(saved_journal(self.root))
+
+    def test_the_result_says_whether_its_own_words_name_the_power_cut(self):
+        """The page adds "The power went off while it ran." only where the job's words do not say
+        so: the result tells it (power_cut_said), in whatever words the job said it."""
+        reworded = {'move': 'Le courant a été coupé pendant le changement. Tout est comme avant.'}
+        # (The promise's words are another matter: PromiseByItsCode in test_storage_after_commit.)
+        for words in (storage_jobs.UNDONE_WORDS, reworded):
+            with self.subTest(words=words['move']), mock.patch.object(storage_jobs, 'UNDONE_WORDS', words):
+                self.cut('copy', False)
+                self.assertEqual(self.resume(), 0)
+                result = last_result(self.root)
+                self.assertEqual(result['message'], str(words['move']))
+                self.assertEqual((result['power_cut'], result['power_cut_said']), (True, True))
+                self.flagged.clear()  # the words that say it are not today's here, on purpose
+        # Stopped by something else and finished at the start: no power cut, none said.
+        self.cut('copy', False)
+        stopped = dict(saved_journal(self.root), stopped='the copy stopped')
+        storage_jobs.write_state(storage_jobs.JOURNAL, stopped, self.root / 'state')
+        self.assertEqual(self.resume(), 0)
+        result = last_result(self.root)
+        self.assertEqual((result['power_cut'], result['power_cut_said']), (False, False))
 
     def test_a_cut_during_the_switch_puts_the_new_copy_out_of_the_way_again(self):
         self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})
@@ -760,6 +809,7 @@ class MirrorTests(Jobs):
         return {k: shown[k] for k in ('by_id', 'serial', 'size_bytes')}
 
     def test_the_mirror_job_gets_the_one_erase_after_the_words_of_the_disk(self):
+        self.page_showed(self.disk)
         self.assertEqual(self.run_job('mirror_add', array='md-md0', disk=self.asked(), confirm='4 tb aaaa'), 0)
         self.assertIs(self.handed[0]['refused'], storage_jobs.Refused)
         self.assertEqual(last_result(self.root)['state'], 'done')
@@ -919,6 +969,51 @@ class WhatTheToolReadsTests(unittest.TestCase):
             self.assertEqual(storage_jobs.card_uuids({'data_mount': str(data)}), {'u-card'})
             for unsafe in ('', 'relative/ssd', f'{data}/../ssd', '/'):
                 self.assertEqual(storage_jobs.card_uuids({'data_mount': unsafe}), set())
+
+
+class PromiseWordsTests(unittest.TestCase):
+    def test_the_promise_is_said_only_by_its_code(self):
+        """The words that promise nothing was changed are written in one place, PROMISE_WORDS: a
+        message that typed them itself would make the promise without its code, which no undo
+        could take back."""
+        import ast
+
+        tree = ast.parse(Path(storage_jobs.__file__).read_text())
+        docstrings = {
+            id(node.body[0].value)
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.Module, ast.FunctionDef, ast.ClassDef))
+            and node.body
+            and isinstance(node.body[0], ast.Expr)
+        }
+        typed = [
+            node.value
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and id(node) not in docstrings
+            and PROMISES.search(node.value)
+        ]
+        self.assertEqual(
+            sorted(typed), sorted(storage_jobs.PROMISE_WORDS[c] for c in storage_jobs.NOTHING_CHANGED_PROMISES)
+        )
+
+    def test_the_words_around_a_promise_are_joined_as_strings_are(self):
+        said = 'The copy stopped.' + storage_jobs.AND_NOTHING_CHANGED
+        self.assertEqual(str(said), 'The copy stopped. Nothing was changed.')
+        trouble = storage_jobs.Said('A drive is full.', detail='[Errno 28] No space left on device')
+        joined = said + ' ' + trouble
+        self.assertEqual(
+            str(joined),
+            'The copy stopped. Nothing was changed. A drive is full. Technical detail: [Errno 28] No space left on device',
+        )
+        # More words go after the detail, as they would after a string; then() puts them before it.
+        self.assertTrue(str(joined + ' More.').endswith('on device More.'))
+        self.assertIn('A drive is full. More. Technical detail', str(joined.then(' More.')))
+        self.assertEqual(str(joined.instead('settings_kept')).split('.')[1], ' Your settings were not changed')
+        self.assertEqual(str(said.unpromised()), 'The copy stopped.')
+        with self.assertRaises(ValueError):
+            said + said  # noqa: B018
 
 
 class UnitTests(unittest.TestCase):

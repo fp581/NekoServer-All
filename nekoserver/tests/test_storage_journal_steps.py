@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import migrate
 import storage_jobs
-from tests.test_storage_jobs import ID, Jobs, copy_deleting, last_result, saved_journal
+from tests.test_storage_jobs import ID, Jobs, copy_deleting, last_result, promises_nothing_changed, saved_journal
 from tests.test_storage_refusals import disk, part, world
 
 UNIT = 'nekoserver-immich.service'
@@ -41,9 +41,9 @@ class Marked(Jobs):
             self.marks.append(('progress', step, counts.get('bytes_total')))
             return progress(job, step, **counts)
 
-        def resulted(job, state, message, advice=None, power_cut=False):
+        def resulted(job, state, message, *more, **how):
             self.marks.append(('result', state))
-            return result(job, state, message, advice, power_cut)
+            return result(job, state, message, *more, **how)
 
         def copied(source, target, final=False, out=print, again=False, skip=(), only=None, keep_in=None, newest=False):
             self.copies.append((str(Path(source).relative_to(self.root)), final, again))
@@ -290,6 +290,7 @@ class StoppedTests(Marked):
         ):
             shown = storage_jobs.describe(dict(world(self.disk), named={}))[0]
             asked = {k: shown[k] for k in ('by_id', 'serial', 'size_bytes')}
+            self.page_showed(self.disk)
             self.assertEqual(self.run_job('use', how='erase', disk=asked, confirm='4 TB AAAA'), 1)
         self.assertEqual(last_result(self.root)['state'], 'failed')
         self.assertEqual(
@@ -312,10 +313,11 @@ class StoppedTests(Marked):
         ):
             shown = storage_jobs.describe(dict(world(self.disk), named={}))[0]
             asked = {k: shown[k] for k in ('by_id', 'serial', 'size_bytes')}
+            self.page_showed(self.disk)
             self.assertEqual(self.run_job('use', how='erase', disk=asked, confirm='4 TB AAAA'), 1)
         said = last_result(self.root)['message']
         self.assertIn('The disk was already erased', said)
-        self.assertNotIn('Nothing was changed', said)
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
 
 
 class CutMoveTests(Marked):
@@ -714,6 +716,7 @@ class UseAndReleaseTests(Marked):
             journal({'phase': 'format', 'partuuid': 'p-1', 'uuid': 'u-erased', 'partition': '/dev/sdc1'})
             return '/dev/sdc1'
 
+        self.page_showed(self.disk)
         with mock.patch.object(storage_jobs, 'erase', erase):
             self.assertEqual(self.run_job('use', how='erase', disk=self.asked(), confirm='4 TB AAAA'), 0)
         self.assertEqual(asked, [(self.asked()['by_id'], 'S-AAAA', self.asked()['size_bytes'], 'neko-d4')])

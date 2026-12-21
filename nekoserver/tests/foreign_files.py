@@ -9,9 +9,9 @@ helper checks that rule from the outside, the same way for every job:
   names that collide with the job's own naming scheme. It notes each one's bytes, mode and
   inode, and the link's target (a file outside every place, which must never be followed).
 - Sentinel.assert_untouched checks each one is still there, exactly as it was.
-- tree_hash and assert_unchanged_when_said: a result that says "Nothing was changed",
-  "unchanged" or "nothing was removed/deleted" may only be said of places whose whole tree is
-  as it was before.
+- tree_hash and assert_unchanged_when_said: a result that promises nothing was changed (by its
+  promise's code; a move's terminal line by migrate's promise words) may only be said of places
+  whose whole tree is as it was before.
 - Steps and every_step run a job once per step, with a failure at step N (or a power cut at
   step N, then the resume), let the owner add files before the retry, then check nothing of
   theirs was touched: one loop covers a job.
@@ -147,15 +147,24 @@ def tree_listing(*roots):
     return found
 
 
-# Words that promise the places were left as they were.
-UNCHANGED = re.compile(r'nothing (?:was|has been) changed|\bunchanged\b|nothing was (?:removed|deleted)', re.IGNORECASE)
+def promises_unchanged(said):
+    """Whether `said` promises the places were left as they were: a Drives job's result by its
+    promise's code (storage_jobs.Said), never its words; a move's line in the terminal
+    (migrate.py, which keeps no record of what it said) by migrate's own promise words."""
+    import migrate
+    import storage_jobs
+
+    if isinstance(said, dict):
+        return said.get('promise') in storage_jobs.NOTHING_CHANGED_PROMISES
+    words = str(said or '').casefold()
+    return migrate.NOTHING_CHANGED.casefold() in words or bool(re.search(rf'\b{migrate.UNCHANGED}\b', words))
 
 
-def assert_unchanged_when_said(test, message, before, after):
-    """`message` may promise nothing was changed only when the tree hash `after` equals the
-    one taken `before`."""
-    if UNCHANGED.search(message or ''):
-        test.assertEqual(before, after, f'said {message!r}, but the places changed')
+def assert_unchanged_when_said(test, said, before, after):
+    """`said` (a Drives job's result, or a move's line) may promise nothing was changed only when
+    the tree hash `after` equals the one taken `before`."""
+    if promises_unchanged(said):
+        test.assertEqual(before, after, f'said {said!r}, but the places changed')
 
 
 class Steps:

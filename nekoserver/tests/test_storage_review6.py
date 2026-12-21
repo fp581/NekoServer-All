@@ -247,6 +247,19 @@ class NotProvenIsNeverAllThere(Review6):
             before = self.drives_now()
             self.nothing_deleted(before, self.delete(self.row()))
 
+    def test_a_stopped_comparison_is_known_by_its_exit_code_never_by_its_words(self):
+        """The line that says the comparison did not finish is for people: in other words, the
+        comparison still counts as stopped, and what the copy would lose as not proven."""
+        self.files(self.old_copy(), **{'library/movies/Only (2001)/o.mkv': 'only here'})
+        real = migrate.differences
+
+        def reworded(*given, **named):
+            with mock.patch.object(migrate, 'COMPARISON_STOPPED', 'chopped short'):
+                return real(*given, **named)
+
+        with self.rsync_ending('exit 23'), mock.patch.object(migrate, 'differences', reworded):
+            self.assertIsNone(storage_jobs.only_here(self.config, 'movies', self.old_copy()))
+
     def test_a_current_place_on_a_drive_that_is_away(self):
         self.files(self.old_copy(), **{'library/movies/Only (2001)/o.mkv': 'only here'})
         row = self.row()

@@ -89,22 +89,35 @@ def asked_for(config, key):
 # ----- what each row is
 
 
+# Each kind of disk (a row's `kind`, which the recommendations go by) and the words that show it
+# (its `type`). A folder a NAS shares is a row of kind "network" with words of its own.
+KIND_WORDS = {
+    'iscsi': 'network disk (iSCSI)',
+    'usb': 'USB drive',
+    'nvme': 'NVMe SSD',
+    'sd': 'SD card or eMMC',
+    'ssd': 'SSD',
+    'hdd': 'HDD',
+    'unknown': 'drive',
+}
+# The kinds that do not spin: the apps' databases want one of these.
+SOLID_STATE = ('nvme', 'ssd')
+
+
 def kind_of(disk):
-    """A disk's type in a word or two, from how it is connected and whether it spins."""
+    """A disk's kind (a key of KIND_WORDS), from how it is connected and whether it spins."""
     how, name = disk.get('tran'), str(disk.get('name', ''))
-    if how == 'iscsi':
-        return 'network disk (iSCSI)'
-    if how == 'usb':
-        return 'USB drive'
-    if how == 'nvme' or name.startswith('nvme'):
-        return 'NVMe SSD'
+    if how in ('iscsi', 'usb', 'nvme'):
+        return how
+    if name.startswith('nvme'):
+        return 'nvme'
     if name.startswith('mmcblk'):
-        return 'SD card or eMMC'
+        return 'sd'
     if disk.get('rota') in (False, 0, '0'):
-        return 'SSD'
+        return 'ssd'
     if disk.get('rota') in (True, 1, '1'):
-        return 'HDD'
-    return 'drive'
+        return 'hdd'
+    return 'unknown'
 
 
 def still_that_drive(name, uuid, by_uuid=None):
@@ -161,11 +174,13 @@ def entry(dev, disk, **more):
     """One row of the table from one lsblk row and the disk it is on."""
     from modules.storage import mount_points
 
+    kind = kind_of(disk)
     return {
         'name': str(dev.get('name', '')),
         'size': dev.get('size'),
         'size_note': '',
-        'type': kind_of(disk),
+        'kind': kind,
+        'type': KIND_WORDS[kind],
         # The two names a drive brings with it, printed as they are on the terminal: a
         # label with ESC in it could clear the screen or retitle the window.
         'model': printable(str(dev.get('model') or disk.get('model') or '').strip()),
@@ -223,7 +238,13 @@ def shared_rows(config):
     if backup:
         found.setdefault(config.get('photos', {}).get('external_backup_uuid'), backup)
     return [
-        entry({'name': address, 'uuid': identity, 'fstype': 'nfs'}, {}, type='network folder (NFS)', export=address)
+        entry(
+            {'name': address, 'uuid': identity, 'fstype': 'nfs'},
+            {},
+            kind='network',
+            type='network folder (NFS)',
+            export=address,
+        )
         for identity, address in found.items()
     ]
 
@@ -260,6 +281,7 @@ def mounted_shares(listed, run=None):
         entry(
             {'name': m.get('source', ''), 'fstype': m.get('fstype', ''), 'mountpoint': m.get('target')},
             {},
+            kind='network',
             type=f"network share ({str(m.get('fstype', '')).upper()})",
             problem=SHARE_NOT_A_DRIVE,
         )
@@ -865,7 +887,7 @@ def in_this_pc_first(row):
 
 
 def ssd_first(row):
-    return 'SSD' not in row['type'], -size_bytes(row)
+    return row['kind'] not in SOLID_STATE, -size_bytes(row)
 
 
 def of_its_own(row):
@@ -895,7 +917,7 @@ def recommended(table, config):
     # The apps' drive chosen, and no other drive of its own for the backups: that one, before the system disk.
     chosen['media_hdd'] = media_beside_apps(chosen['media_hdd'], chosen['data_ssd'], config)
     if chosen['usb'] is None:
-        usb = [row for row in drives_of_their_own(table, 'usb', config, chosen) if row['type'] == 'USB drive']
+        usb = [row for row in drives_of_their_own(table, 'usb', config, chosen) if row['kind'] == 'usb']
         chosen['usb'] = usb[0] if usb else None
     return {**chosen, **chosen_before_back(table, config)}
 
@@ -922,7 +944,7 @@ def apps_beside_media(apps, media, config):
         return apps
     if verdict(media, 'data_ssd', config) or shared_verdict(media):
         return apps
-    if apps is not None and 'SSD' in apps['type'] and 'SSD' not in media['type']:
+    if apps is not None and apps['kind'] in SOLID_STATE and media['kind'] not in SOLID_STATE:
         return apps
     return media
 

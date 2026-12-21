@@ -277,6 +277,30 @@ class UnswitchTests(Jobs):
         self.assertTrue(storage_jobs.refused_place(job, 'photos'))
 
 
+class LogMarkerTests(unittest.TestCase):
+    """The installer's log markers refused_place reads are a format, never words: an older
+    release's log is read with them, so their bytes are pinned, as the installer writes them."""
+
+    def test_the_markers_are_the_installers_own_and_never_change(self):
+        import installer
+
+        self.assertEqual(
+            storage_jobs.STEP_MARKERS, ('START', 'PASS', 'FAILED', 'NEEDS SETUP', 'UNAVAILABLE', 'BLOCKED')
+        )
+        self.assertEqual(storage_jobs.FINISHED_MARKER, 'Finished:')
+        for marker in storage_jobs.STEP_MARKERS:
+            self.assertIn(marker + ' ', installer.MARKERS)
+        self.assertIn(storage_jobs.FINISHED_MARKER, installer.MARKERS)
+
+    def test_each_step_line_is_read_by_its_marker(self):
+        lines = setup_log('START storage', 'PASS storage', 'NEEDS SETUP photo_backup: plug in the drive', REFUSED)
+        found = [m.groups() for m in map(storage_jobs.STEP_LINE.search, lines.splitlines()) if m]
+        self.assertEqual(
+            found,
+            [('START', 'storage'), ('PASS', 'storage'), ('NEEDS SETUP', 'photo_backup'), ('FAILED', 'photos')],
+        )
+
+
 class MovedHereTests(unittest.TestCase):
     """What setup run again reads of the job (storage_jobs.moved_here)."""
 

@@ -10947,14 +10947,15 @@ const ONE_PLACE = {
   cloud:
     'Your Nextcloud files are always stored together on one drive. To give them more room, use Move to… to put them all on a bigger drive.'
 };
-/* The words a person types to confirm, compared as the server compares them: case and
- * runs of spaces do not count. */
+/* The words a person types to confirm, compared exactly as the server compares them
+ * (storage_jobs.py same_words): a run of these spaces counts as one and none at the ends, and
+ * only A to Z have a case (JavaScript's and Python's lower case differ for other letters). */
 function confirmMatches(typed, wanted) {
   const flat = v =>
     String(v ?? '')
-      .trim()
-      .toLowerCase()
-      .replace(/\s+/g, ' ');
+      .replace(/[ \t\n\r\f\v\u00a0]+/g, ' ')
+      .replace(/^ | $/g, '')
+      .replace(/[A-Z]/g, letter => letter.toLowerCase());
   return !!flat(wanted) && flat(typed) === flat(wanted);
 }
 function driveLook() {
@@ -10967,6 +10968,14 @@ function storageJob() {
 function jobWorking() {
   const job = storageJob();
   return job.working === true || job.unfinished === true;
+}
+/* The words that name a power cut in a result written before the result said power_cut_said
+ * (NekoServer 2.0.0-rc.13 and earlier). Frozen: only those results are read by them. */
+const OLD_POWER_CUT_WORDS = 'The power went off';
+/* Whether a job's result names the power cut in its own words: its power_cut_said, or an older
+ * result's words. */
+function powerCutSaid(r) {
+  return typeof r.power_cut_said === 'boolean' ? r.power_cut_said : text(r.message).includes(OLD_POWER_CUT_WORDS);
 }
 /* What the last job's end says, as the page shows it: [badge state, title, words] or null. */
 function driveOutcome(job) {
@@ -10990,8 +10999,7 @@ function driveOutcome(job) {
   }
   // Said once: the job's own words name the power cut for most ends, so it is added only
   // when they do not.
-  const cut =
-    r.power_cut === true && !text(r.message).includes('The power went off') ? ' The power went off while it ran.' : '';
+  const cut = r.power_cut === true && !powerCutSaid(r) ? ' The power went off while it ran.' : '';
   return firstOf(
     [
       [!j.result, null],
@@ -11050,6 +11058,13 @@ async function drivesState() {
   }
   return answer;
 }
+/* What on_it said of a blank disk in a look written before the look said `blank` (NekoServer
+ * 2.0.0-rc.13 and earlier). Frozen: only those looks are read by it. */
+const OLD_BLANK_WORDS = 'Nothing: the disk is blank.';
+/* Whether the look's row shows its disk as blank: its `blank`, or an older look's words. */
+function lookedBlank(row) {
+  return typeof row.blank === 'boolean' ? row.blank : text(row.on_it) === OLD_BLANK_WORDS;
+}
 /* Why the last look can no longer be trusted, or ''. An old look can offer a drive as it
  * was then ("Use this drive", nothing erased) though it has changed since, and the server
  * would refuse the press. The page asks for a look itself when the disks it shows are not the
@@ -11076,7 +11091,7 @@ function drivesLookStale(answer) {
   const changed = connected.filter(disk => {
     const row = object(looked.find(found => found.by_id === disk.by_id));
     const blankNow = !text(disk.fstype),
-      blankThen = text(row.on_it).startsWith('Nothing');
+      blankThen = lookedBlank(row);
     return (blankNow && !!row.fs) || (!blankNow && blankThen);
   });
   if (changed.length) {
@@ -11379,7 +11394,7 @@ function diskActions(d, row, busy) {
       // A blank disk read "NekoServer cannot use it as it is (Nothing: the disk is blank.)."
       nodes.push(
         hint(
-          text(row.on_it).startsWith('Nothing')
+          lookedBlank(row)
             ? 'This disk is blank. NekoServer prepares it before using it.'
             : 'NekoServer cannot use this disk as it is (' + text(row.on_it, 'nothing readable on it') + ').'
         )

@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import migrate  # noqa: E402
 import storage_jobs  # noqa: E402
 from tests.foreign_files import PowerCut  # noqa: E402
-from tests.test_storage_jobs import ID, last_result, saved_journal  # noqa: E402
+from tests.test_storage_jobs import ID, last_result, promises_nothing_changed, saved_journal  # noqa: E402
 from tests.test_storage_real_rsync import ID2, ID3, ID4  # noqa: E402
 from tests.test_storage_review4 import FILMS_WORDS, UP, Review4  # noqa: E402
 
@@ -245,7 +245,7 @@ class AResultAtEveryEntry(Review5):
             self.assertEqual(self.job('give_up', ID3), 1)
         result = last_result(self.root)
         self.assertIn('stopped trying', result['message'])
-        self.assertNotIn('Nothing was changed', result['message'])
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
         self.assertIsNone(saved_journal(self.root))
         self.assertEqual(self.job('move', ID4, kind='music', to='ssd'), 0, last_result(self.root))
 
@@ -256,7 +256,7 @@ class AResultAtEveryEntry(Review5):
             self.assertEqual(self.job('give_up', ID3), 1)
         message = last_result(self.root)['message']
         self.assertTrue(saved_journal(self.root))
-        self.assertNotIn('Nothing was changed', message)
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
         self.assertTrue(message.endswith('Technical detail: [Errno 5] Input/output error'), message)
 
     def test_a_read_only_drive_is_said_in_plain_words(self):
@@ -304,7 +304,7 @@ class AResultAtEveryEntry(Review5):
 
         with mock.patch.object(storage_jobs.Job, 'journal', journal):
             self.assertEqual(self.job('delete_old', ID2, kind='movies', copy=copy['id'], confirm=FILMS_WORDS), 1)
-        self.assertNotIn('Nothing was changed', last_result(self.root)['message'])
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
         self.assertTrue(saved_journal(self.root))
         self.resume()
         self.assertTrue(Path(copy['path']).is_dir(), 'the old copy has its own name again')
@@ -350,12 +350,33 @@ class NameBack(Review5):
             self.job('delete_old', ID2, kind='movies', copy=copy['id'], confirm=FILMS_WORDS)
         self.unplug('media')
         self.resume()
-        self.assertNotIn('Nothing was changed', last_result(self.root)['message'])
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
         self.assertIn('own name back', last_result(self.root)['message'])
         self.plug_in('media')
         self.job('look', ID3)
         self.assertTrue(Path(copy['path']).is_dir())
         self.assertIn('tidying up', last_result(self.root)['message'], 'Look again says what it did')
+
+    def test_an_old_copy_named_later_never_comes_with_the_promise_in_whatever_words(self):
+        """Whether the old copy gets its name back later decides the promise, never the words that
+        say so."""
+        self.moved()
+        [copy] = self.look_rows()[0]
+        real = os.rename
+
+        def rename(source, target, *given, **named):
+            real(source, target, *given, **named)
+            if 'nekoserver-deleting-' in str(target):
+                raise PowerCut
+
+        with mock.patch.object(storage_jobs.os, 'rename', rename), self.assertRaises(PowerCut):
+            self.job('delete_old', ID2, kind='movies', copy=copy['id'], confirm=FILMS_WORDS)
+        self.unplug('media')
+        with mock.patch.object(storage_jobs, 'NAMED_LATER', ' Le nom revient plus tard.'):
+            self.resume()
+        result = last_result(self.root)
+        self.assertIn('Le nom revient plus tard.', result['message'])
+        self.assertEqual(result['promise'], 'files_and_settings_kept')
 
 
 class NameTaken(Review5):
@@ -378,7 +399,7 @@ class NameTaken(Review5):
         self.resume()
         message = last_result(self.root)['message']
         self.assertIn('something else now has that name', message)
-        self.assertNotIn('Everything is as it was before', message)
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
         self.assertEqual((Path(copy['path']) / 'mine.txt').read_text(), 'made since')
         self.assertTrue(self.found_in_listed('up, a film longer than ten bytes'))
 
@@ -519,7 +540,7 @@ class FifthRoundChecksHeld(Review5):
             self.resume()
             self.finish()
         message = last_result(self.root)['message']
-        self.assertNotIn('Nothing was changed', message)
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
         self.assertIn('was copied back to Media and backups drive', message)
 
 
