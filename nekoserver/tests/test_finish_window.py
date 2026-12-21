@@ -129,6 +129,62 @@ class PageTests(unittest.TestCase):
         self.assertIn('dashboard_pin', finish_page.offered(with_secrets)[0])
 
 
+class SeenElsewhereTests(unittest.TestCase):
+    """Setup run over SSH, its window seen on another computer through the tunnel: an
+    address on the server itself (127.0.0.1) would open that computer, so the page never
+    shows one as a link. It gives the Tailscale address where there is one, else the SSH
+    command that brings it to that computer (bug 929)."""
+
+    def page(self, config):
+        with (
+            mock.patch.object(wizard, 'dashboard_port', return_value=8787),
+            mock.patch.dict(os.environ, SUDO_USER='alex'),
+        ):
+            return finish_page.page(config, SUMMARY, pin_set=True, elsewhere=True)
+
+    def test_no_link_to_the_server_itself_and_the_tunnel_for_each(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shown = self.page({**CONFIG, 'data_mount': folder})
+        jellyfin, prowlarr = shown['apps']
+        self.assertEqual((jellyfin['url'], jellyfin['reach']), ('https://neko.example.ts.net:8442', ''))
+        self.assertEqual(prowlarr['url'], '')
+        self.assertEqual(
+            prowlarr['reach'],
+            'Prowlarr opens on the server only. To open it on this computer, connect to the server again with  '
+            "ssh -L 9696:127.0.0.1:9696 alex@<this server's address>  and then open http://127.0.0.1:9696 here.",
+        )
+        self.assertEqual(shown['dashboard']['url'], '')
+        self.assertIn('ssh -L 8787:127.0.0.1:8787 alex@', shown['dashboard']['where'])
+        links = [app['url'] for app in shown['apps']] + [shown['dashboard']['url']]
+        self.assertFalse([url for url in links if '127.0.0.1' in url])
+
+    def test_the_dashboards_tailscale_address_when_it_has_one(self):
+        with tempfile.TemporaryDirectory() as folder:
+            report = Path(folder) / 'reports' / 'gateway-tailnet.json'
+            report.parent.mkdir()
+            links = {'dashboard': 'https://neko.example.ts.net:8448/'}
+            report.write_text(json.dumps({'status': 'configured', 'links': links}))
+            shown = self.page({**CONFIG, 'data_mount': folder})
+        self.assertEqual(shown['dashboard']['url'], 'https://neko.example.ts.net:8448/')
+        self.assertEqual(shown['dashboard']['where'], 'It opens on any computer or phone signed in to your Tailscale.')
+
+    def test_on_this_pc_the_page_is_as_before(self):
+        with mock.patch.object(wizard, 'dashboard_port', return_value=8787):
+            shown = finish_page.page(CONFIG, SUMMARY, pin_set=True)
+        self.assertEqual((shown['apps'][1]['url'], shown['apps'][1]['reach']), ('http://127.0.0.1:9696', ''))
+        self.assertEqual(
+            (shown['dashboard']['url'], shown['dashboard']['where']), ('http://127.0.0.1:8787', 'It opens on this PC.')
+        )
+
+    def test_the_window_on_this_pc_decides(self):
+        with (
+            mock.patch.object(finish_page, 'page') as made,
+            mock.patch.object(setup_progress, 'has_window', return_value=False),
+        ):
+            wizard.window_finish_page(CONFIG, SUMMARY)
+        self.assertIs(made.call_args.args[-1], True)
+
+
 class WindowTests(unittest.TestCase):
     """The window's server answers the finishing page's buttons, and nothing else."""
 
@@ -136,6 +192,7 @@ class WindowTests(unittest.TestCase):
         self.window = setup_gui.Window.__new__(setup_gui.Window)
         self.window.config = dict(CONFIG)
         self.window._saved = lambda: dict(CONFIG)
+        self.window.answered_page = None  # no page to make again: wizard.finish_once did not run
         with mock.patch.object(wizard, 'dashboard_port', return_value=8787):
             page = finish_page.page(CONFIG, SUMMARY)
         finished = mock.patch.object(setup_progress, 'last', return_value={'page': page, 'lines': []})
@@ -398,7 +455,7 @@ class TryAgainTests(unittest.TestCase):
             read_json=mock.Mock(return_value={'data_mount': '/x'}),
             state_file=mock.Mock(),
             first_checkup_now=mock.Mock(return_value={'verdict': 'ok'}),
-            read_states=mock.Mock(return_value=(None, None)),
+            read_facts=mock.Mock(return_value=(None, None)),
             planned=mock.Mock(return_value=([],)),
             finishing_screen=mock.Mock(return_value=True),
         ):
@@ -427,6 +484,64 @@ class TryAgainTests(unittest.TestCase):
             self.assertEqual(window.state()['phase'], 'running')
             setup_progress.event('finished', lines=[], complete=True, title='y', page=None, outcome=None)
             self.assertEqual(window.state()['phase'], 'finished')
+
+
+class AnsweredAgainTests(unittest.TestCase):
+    """An answer given on the finishing page shows on that page at once, and again after
+    the page is reloaded or opened again: the page is made again with the answers as they
+    are now, never left as setup made it when it finished (bug 927)."""
+
+    def setUp(self):
+        setup_progress.enable()
+        self.addCleanup(setup_progress.disable)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.config = {'data_mount': folder.name, 'tv': {'wanted': True}}
+        path = Path(folder.name) / 'my-config.json'
+        path.write_text(json.dumps(self.config))
+        jellyfin = {'id': 'jellyfin', 'name': 'Jellyfin', 'url': 'http://127.0.0.1:8096/', 'local_url': ''}
+        facts = {
+            'apps': [jellyfin], 'plan': [], 'steps': {'media': 'success', 'app_backup': 'success', 'tv': 'success'},
+            'off': [], 'tv': True, 'containers': {'jellyfin': ('running', 'healthy')},
+            'logins': {'jellyfin': 'verified'}, 'answers': {'jellyfin': True}, 'library': {},
+            'jobs': {'applications': 'pass'}, 'witnessed': {}, 'person': {},
+        }  # fmt: skip
+        judged = {'outcome': 'pending'}
+        page = wizard.window_finish_page(self.config, wizard.summary_of(facts), judged)
+        setup_progress.event('finished', lines=[], complete=False, title='x', page=page, outcome=judged)
+        self.window = setup_gui.Window(path, {}, wizard.STEPS, ['docker'])
+        self.addCleanup(self.window.stop)
+        self.window.answered_page = lambda: wizard.answered_page(self.config, facts, judged, None)
+
+    def shown(self):
+        """Each test on the page with its state, and the page's Restore tried."""
+        page = self.window.state()['finish_page']
+        tests = {test['id']: test['state'] for test in page['tests']}
+        tests.update({app['test']['id']: app['test']['state'] for app in page['apps'] if app['test']})
+        restore = next(row['state'] for row in page['backups'] if row['label'] == 'Restore tried')
+        return tests, restore
+
+    def test_a_restore_that_did_not_work_stays_shown_after_a_reload(self):
+        self.assertEqual(self.shown()[0]['app_restore'], 'not_tested')
+        self.assertEqual(self.window.tried('app_restore', 'not_working')[0], 200)
+        self.assertEqual(self.shown(), (self.shown()[0], 'failed'))
+        self.assertEqual(self.shown()[0]['app_restore'], 'failed')
+        self.window.get('')  # the page reloaded
+        self.assertEqual(self.shown()[0]['app_restore'], 'failed')
+
+    def test_the_app_and_tv_tests_show_their_answers_too(self):
+        self.window.tried('play_video', 'seen')
+        self.window.tried('tv_sound', 'not_working')
+        tests = self.shown()[0]
+        self.assertEqual(
+            (tests['play_video'], tests['tv_sound'], tests['tv_picture']), ('done', 'failed', 'not_tested')
+        )
+
+    def test_an_answer_saved_elsewhere_shows_when_the_page_is_opened_again(self):
+        finish_states.record_test(self.config, 'tv_picture', 'seen')
+        self.assertEqual(self.shown()[0]['tv_picture'], 'not_tested')  # the page has not asked yet
+        self.window.get('')
+        self.assertEqual(self.shown()[0]['tv_picture'], 'done')
 
 
 class PhoneStepTests(unittest.TestCase):
@@ -491,7 +606,7 @@ class TunnelWindowTests(unittest.TestCase):
                 read_json=mock.Mock(return_value={}),
                 state_file=mock.Mock(),
                 first_checkup_now=mock.Mock(return_value=None),
-                read_states=mock.Mock(return_value=(None, None)),
+                read_facts=mock.Mock(return_value=(None, None)),
                 planned=mock.Mock(return_value=([],)),
                 finishing_screen=mock.Mock(return_value=True),
                 judge=mock.Mock(return_value={'outcome': 'ready'}),

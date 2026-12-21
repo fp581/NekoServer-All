@@ -486,10 +486,13 @@ class DashboardPageTests(unittest.TestCase):
         """The weekly USB copy carries the newest app settings; its card on the Backups page
         says what the USB drive brings back after losing both drives."""
         usb, nightly = page(('backupHolds', {'id': 'external'}), ('backupHolds', {'id': 'applications'}))
-        self.assertIn('the newest app settings', usb)
-        self.assertIn('the list of app passwords', usb)
-        self.assertIn('open with your backup password', usb)
-        self.assertEqual(nightly, '')
+        newer, comes_back = usb
+        self.assertIn('the newest app settings', comes_back)
+        self.assertIn('the list of app passwords', comes_back)
+        self.assertIn('open with your backup password', comes_back)
+        # The copy is as old as its last good run: the card says so, before anyone unplugs the drive.
+        self.assertEqual(newer, 'Photos and files added since the last good backup are not on the USB drive yet.')
+        self.assertEqual(nightly, [])
 
     def test_once_backups_have_run_the_one_still_to_run_is_no_first_run(self):
         """Once backups have passed, a check still to come (such as the monthly one) does not

@@ -1697,10 +1697,13 @@ function appAddress(id) {
   }
   return null; // a phone's "localhost" is the phone itself: never guess an address
 }
+/* The cards that are not the server's apps: YouTube, and Steam Big Picture only where the
+ * TV step set it up (collect.rs tv; older readings don't say, so it stays). */
+function extraApps(s) {
+  return [{ id: 'youtube' }, ...(LOCAL && s?.tv?.set_up !== false ? [{ id: 'steam' }] : [])];
+}
 function shownApps(s, onHome) {
-  // Steam Big Picture only where the TV step set it up (collect.rs tv; older readings
-  // don't say, so it stays).
-  const extras = [{ id: 'youtube' }, ...(LOCAL && s.tv?.set_up !== false ? [{ id: 'steam' }] : [])];
+  const extras = extraApps(s);
   const filter = onHome ? 'all' : state.appFilter;
   const query = onHome ? '' : $('app-search').value.trim().toLowerCase();
   const wanted = a => {
@@ -1798,11 +1801,20 @@ function appCard(app, old) {
   }
   return card;
 }
+/* Why no app card is shown. With Favourites on, "No favourites yet" only when none of the
+ * cards is a favourite; a search that matches none of them says so instead. */
 function noAppsMessage(s) {
+  const favouritesOnly = state.appFilter === 'favorites';
+  const searched = $('app-search').value.trim() !== '';
+  const anyFavourite = () => [...serverApps(s), ...extraApps(s)].some(a => favorites.has(a.id));
   return firstOf(
     [
       [!s, 'Your apps appear when your server sends its first readings.'],
-      [state.appFilter === 'favorites', 'No favourites yet. Tap ☆ on an app to add it.']
+      [
+        favouritesOnly && searched && anyFavourite(),
+        'None of your favourites matches your search. Clear the search to see them.'
+      ],
+      [favouritesOnly, 'No favourites yet. Tap ☆ on an app to add it.']
     ],
     'No matching apps.'
   );
@@ -2035,18 +2047,28 @@ function issuePlace(id) {
   };
   return ['nest', cards[what] ?? '', 'Open the Family Nest page'];
 }
-/* A card to bring into view once its page is drawn (an alert's Open button). */
-let scrollTarget = '';
+/* A card to bring into view once its page is shown and drawn (an alert's Open button),
+ * with the page it is on: { route, card }. */
+let scrollTarget = null;
 function showPlace([route, card]) {
-  scrollTarget = card;
+  scrollTarget = card ? { route, card } : null;
   location.hash = '#' + route;
   scrollToTarget();
 }
+/* Brings the card into view once, when it is drawn on the page shown. A card of a page
+ * visited before is still there while that page is hidden: it has no box on the screen
+ * then, so the target waits for the page to be shown (route, render). */
 function scrollToTarget() {
-  const card = scrollTarget && $(scrollTarget);
-  if (card?.scrollIntoView) {
-    scrollTarget = '';
+  const card = scrollTarget && $(scrollTarget.card);
+  if (card?.scrollIntoView && card.getClientRects().length) {
+    scrollTarget = null;
     card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
+/* Another page chosen before the card could be shown: it is not scrolled to later. */
+function keepTargetOf(route) {
+  if (scrollTarget && scrollTarget.route !== route) {
+    scrollTarget = null;
   }
 }
 function issueRow(issue) {
@@ -2573,7 +2595,8 @@ const RESTORE_NAMES = {
   music_restore: 'music',
   app_restore: 'apps',
   host_restore: 'host & user files',
-  // Not a backup row's: asked for whenever a nest is paired (collect.rs nest_restore_said).
+  // Not a backup row's: asked for whenever a nest is paired, each nest counted by its own
+  // last restore (collect.rs nest_restore_said; nestRestoreWords names them).
   nest_restore: 'Family Nest'
 };
 /* How a restore test is tried and how it is recorded: a restore done with the recovery
@@ -2583,6 +2606,27 @@ const RESTORE_HOW =
 /* A restore from a nest counts by itself once it has worked: nothing to record. */
 const NEST_RESTORE_HOW =
   ' For Family Nest, bring back a folder with the Restore files card on the Family Nest page, and look at what came back. It counts as soon as it has worked.';
+/* With more than one nest, which of them a restore was tried from (collect.rs nest_backup
+ * `restore`): from how many it worked, and the names the Family Nest page shows for the
+ * nests where it did not work or was not tested yet. With one nest the other words say it all. */
+function nestRestoreWords(s) {
+  const nests = list(object(s.nest).backups);
+  if (nests.length < 2) {
+    return '';
+  }
+  const names = found => found.map(n => text(n.from, 'the family nest')).join(', ');
+  const failed = nests.filter(n => n.restore === 'not_working'),
+    untested = nests.filter(n => !['seen', 'not_working'].includes(n.restore));
+  return (
+    ' Family Nest: restoring worked from ' +
+    (nests.length - failed.length - untested.length) +
+    ' of ' +
+    nests.length +
+    ' nests.' +
+    (failed.length ? ' Did not work: ' + names(failed) + '.' : '') +
+    (untested.length ? ' Not tested yet: ' + names(untested) + '.' : '')
+  );
+}
 /* Restore confidence for the backups this server actually makes: each kind of data
  * needs its own witnessed restore test, and "Yes" only once every one has passed. Each
  * test's answer is the collector's (collect.rs restore_said, setup's finishing page's own
@@ -2608,8 +2652,9 @@ function restoreTried(s) {
     untested = needed.filter(id => !['seen', 'not_working'].includes(said[id]));
   const names = ids => ids.map(id => RESTORE_NAMES[id]).join(', ');
   const others = [...failed, ...untested].filter(id => id !== 'nest_restore');
+  const nestLeft = [...failed, ...untested].includes('nest_restore');
   const how =
-    (others.length ? RESTORE_HOW : '') + ([...failed, ...untested].includes('nest_restore') ? NEST_RESTORE_HOW : '');
+    (nestLeft ? nestRestoreWords(s) : '') + (others.length ? RESTORE_HOW : '') + (nestLeft ? NEST_RESTORE_HOW : '');
   if (failed.length) {
     return {
       result: ['fail', 'Did not work'],
@@ -2706,9 +2751,12 @@ function blockedNext(job) {
 const USB_COMES_BACK =
   'If you lose both the apps drive and the media drive, the USB drive brings back the photos and Nextcloud files it copies. ' +
   'It also brings back the list of app passwords and the newest app settings. Those two open with your backup password.';
-/* A line under a backup's card saying what it holds, where that is not plain from its name. */
+/* The USB copy is as old as its last good run: said on its card, so nobody unplugs the drive
+ * believing it holds this week's photos. */
+const USB_NOT_YET = 'Photos and files added since the last good backup are not on the USB drive yet.';
+/* Lines under a backup's card saying what it holds, where that is not plain from its name. */
 function backupHolds(job) {
-  return job?.id === 'external' ? USB_COMES_BACK : '';
+  return job?.id === 'external' ? [USB_NOT_YET, USB_COMES_BACK] : [];
 }
 function backupCard(job, fresh) {
   const card = el('article', 'card'),
@@ -2718,9 +2766,7 @@ function backupCard(job, fresh) {
     el('p', '', (COPIES_NOTHING.has(job.id) ? 'Last good run: ' : 'Last good backup: ') + ago(job.last_success)),
     el('p', '', job.blocked ? blockedNext(job) : nextRun(timer))
   );
-  if (backupHolds(job)) {
-    card.append(el('p', '', backupHolds(job)));
-  }
+  card.append(...backupHolds(job).map(line => el('p', '', line)));
   if (job.blocked) {
     card.append(el('p', 'reason', text(job.blocked)));
   }
@@ -7479,6 +7525,11 @@ const PROCESS_SORTS = {
 function appName(row) {
   return row.app && CATALOG[row.app] ? appSpec(row.app).name : '';
 }
+/* A process's own name for withFocus: its number and start time, as a number is used again
+ * by a new process once the old one has ended. */
+function processKey(r) {
+  return 'process-' + r.pid + '-' + r.start;
+}
 function processRow(r) {
   const tr = el('tr');
   const closing = r.kind === 'desktop' && desktopAction(r)?.state === 'running' ? desktopAction(r) : null;
@@ -7498,7 +7549,14 @@ function processRow(r) {
       td.append(el('small', closing && label === 'Process' ? 'busy' : '', sub));
     }
     if (label === 'Process') {
-      td.append(menuButton(text(r.name, 'this program'), () => processMenu(r)));
+      // Its own focus name: a refresh that reorders the rows gives the keyboard focus back
+      // to this process, never to another one of the same name (withFocus).
+      td.append(
+        keyed(
+          menuButton(text(r.name, 'this program'), () => processMenu(r)),
+          processKey(r)
+        )
+      );
     }
     tr.append(td);
   }
@@ -12145,6 +12203,7 @@ function route() {
     // not shown in its old place here.
     MEDIA.asked = false;
   }
+  keepTargetOf(state.route);
   state.routed = true; // the other pages are hidden from here on: only this page's cats load
   $('page-title').textContent = ROUTES[state.route];
   document.title = 'NekoServer · ' + ROUTES[state.route];

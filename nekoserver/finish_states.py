@@ -23,6 +23,7 @@ or away, reaches them is never known here, and is never said to be.
 
 `summary` judges facts and reads nothing. `collect` reads the facts from the server.
 `record_test` keeps what a person said about a test ("it worked", "it did not", "later").
+"Later" never replaces a real answer: a test that failed stays failed until it works.
 """
 
 import os
@@ -170,7 +171,7 @@ def answered_here(answer):
     if answer is True:
         return row(DONE, 'answered_here')
     if answer is False:
-        return row(FAILED, 'no_answer_here')
+        return row(FAILED, 'no_answer_here', do='open_again')
     return row(NOT_TESTED, 'not_checked_from_here')
 
 
@@ -318,8 +319,10 @@ def backup_run(status, report):
 
 
 def together(rows):
-    """Several rows as one state: failed if any failed; not tested if any was never
-    run; done only when at least one is done and none is failed or untested; else waiting."""
+    """Several backups as one state: failed if any failed; not tested if any was never
+    run; done only when at least one is done and none is failed or untested; else waiting.
+    A backup that waits is an optional one put off (the USB drive not chosen yet) or one
+    running now: it does not stop the others counting as done."""
     states = [r['state'] for r in rows]
     for state in (FAILED, NOT_TESTED):
         if state in states:
@@ -327,6 +330,32 @@ def together(rows):
     if DONE in states:
         return DONE
     return WAITING if states else NOT_TESTED
+
+
+def every_one(rows):
+    """Several tests as one state, done only when every one is done: failed if any failed;
+    else not tested if any was never tried; else waiting (one put off for later). A test
+    put off is not one that worked."""
+    states = {r['state'] for r in rows}
+    for state in (FAILED, NOT_TESTED, WAITING):
+        if state in states:
+            return state
+    return DONE if states else NOT_TESTED
+
+
+def restore_row(restores):
+    """The server's one restore row (every_one): done only when every restore worked. With
+    it, how many worked ('tested' of 'needed'), and the ones that did not work ('failed')
+    or are still to try ('left'), so the page can say how far it is."""
+    if not restores:
+        return row(NOT_TESTED, 'no_backup_to_restore_from')
+    return {
+        **row(every_one(restores)),
+        'tested': sum(r['state'] == DONE for r in restores),
+        'needed': len(restores),
+        'failed': [r['id'] for r in restores if r['state'] == FAILED],
+        'left': [r['id'] for r in restores if r['state'] in (NOT_TESTED, WAITING)],
+    }
 
 
 def restore_rows(facts):
@@ -392,24 +421,37 @@ def step_items(facts):
     return attention, pending
 
 
+# An app's checks that decide the outcome (app_items), and the ones among them whose
+# failure needs attention: the app itself is not there or does not answer on this PC.
+APP_CHECKS = ('installed', 'address', 'login', 'home', 'remote')
+APP_BROKEN = ('installed', 'address')
+
+
 def app_items(apps):
     """(attention, pending) from the apps: one that is not installed or does not answer
-    needs attention; a login NekoServer could not use, an app still starting, or one
-    whose container could not be checked (Docker did not answer) is pending."""
+    needs attention; a login NekoServer could not use, a home or Tailscale address that
+    did not answer when this server opened it, an app still starting, or one whose
+    container could not be checked (Docker did not answer) is pending. An address that is
+    not set up, or was not opened, holds nothing up."""
     attention, pending = [], []
     for app in apps:
-        for name in ('installed', 'address', 'login'):
+        for name in (name for name in APP_CHECKS if name in app['states']):
             state = app['states'][name]
             item = {'id': f"{name}:{app['id']}", **state}
-            if state['state'] == FAILED and name != 'login':
-                attention.append(item)
-            elif (
-                state['state'] == FAILED
-                or (state['state'] == WAITING and state['reason'] != 'not_installed_yet')
-                or (name == 'installed' and state['state'] == NOT_TESTED)
+            if state['state'] == FAILED:
+                (attention if name in APP_BROKEN else pending).append(item)
+            elif (state['state'] == WAITING and state['reason'] != 'not_installed_yet') or (
+                name == 'installed' and state['state'] == NOT_TESTED
             ):
                 pending.append(item)
     return attention, pending
+
+
+def portal_items(portal):
+    """(attention, pending) from the at-home app menu: pending when it did not answer
+    when this server opened it, as an app's home address is (app_items)."""
+    failed = portal is not None and portal['state'] == FAILED
+    return [], ([{**portal, 'id': 'portal:home'}] if failed else [])
 
 
 def backup_items(backups, plan):
@@ -446,7 +488,7 @@ def summary(facts):
      'apps': [{'id', 'name', 'url', 'local_url', 'home_url', 'remote_url', 'test',
                'states': {'installed', 'login', 'address', 'home', 'remote', 'account',
                           'browser', 'tried' (when the app has a test)}}],
-     'server': {'backup': one state for all backups, 'restore': one for all restores},
+     'server': {'backup': one state for all backups, 'restore': one for all restores (restore_row)},
      'backups': [{'id', 'step', state...}], 'restores': [{'id', state...}], 'tv': [{'id', state...}],
      'attention': what failed and is needed, 'pending': what waits or was put off,
      'tests': every test a person can try, with its state,
@@ -457,8 +499,10 @@ def summary(facts):
     """
     apps = app_rows(facts)
     backups, restores, tv = backup_rows(facts), restore_rows(facts), tv_rows(facts)
+    portal = portal_row(facts)
     attention, pending = [], []
-    for found in (step_items(facts), app_items(apps), backup_items(backups, facts['plan'])):
+    checked = (step_items(facts), app_items(apps), portal_items(portal), backup_items(backups, facts['plan']))
+    for found in checked:
         attention += [item for item in found[0] if item['id'] not in {a['id'] for a in attention}]
         pending += found[1]
     tests = [{'id': app['test'], 'app': app['id'], **app['states']['tried']} for app in apps if app['test']]
@@ -470,7 +514,7 @@ def summary(facts):
         # The optional extras still left (they never hold the outcome back).
         'optional_left': sum(bool(item.get('optional')) for item in pending),
         # The at-home app menu: its address and whether it answered when opened here.
-        'portal': portal_row(facts),
+        'portal': portal,
         # The updates and every backup of this server set up (the heading's "scheduled").
         'scheduled': facts['steps'].get('maintenance') == 'success'
         and bool(backups)
@@ -478,7 +522,7 @@ def summary(facts):
         'apps': apps,
         'server': {
             'backup': row(together(backups), None if backups else 'no_backup_set_up'),
-            'restore': row(together(restores), None if restores else 'no_backup_to_restore_from'),
+            'restore': restore_row(restores),
         },
         'backups': backups,
         'restores': restores,
@@ -828,6 +872,14 @@ def collect(config, plan, read=None, since=None):
         'browser': browser_report(data, since),
         'library': asked('library', dict),
         'jobs': job_statuses(data),
+        **answers(data),
+    }
+
+
+def answers(data):
+    """What people said about the tests: in the acceptance checklist, on the finishing
+    page, and in the TV step, with when (said_times)."""
+    return {
         'witnessed': witnessed_tests(data),
         'person': person_tests(data),
         'said_at': said_times(data),
@@ -835,13 +887,38 @@ def collect(config, plan, read=None, since=None):
     }
 
 
+def answered_since(config, facts):
+    """`facts` (collect) with what people said about the tests read again, so the page
+    shows an answer given after setup looked; the rest is as setup found it."""
+    return {**facts, **answers(app_drive(config))}
+
+
 def known_tests():
     return {test for test, *_ in APP_TESTS} | set(TV_TESTS) | {test for test, _ in RESTORES}
 
 
+def real_answer(entry):
+    """The last real answer (SEEN or NOT_WORKING) a saved entry holds, with its time when
+    that is a time, or {} when it holds none (nothing, or LATER as rc.13 saved it)."""
+    if not isinstance(entry, dict) or entry.get('said') not in (SEEN, NOT_WORKING):
+        return {}
+    return {'said': entry['said'], **({'at': entry['at']} if a_time(entry.get('at')) else {})}
+
+
+def answered(entry, word, at):
+    """A test's entry after a person's answer at `at`. A real answer replaces the last one.
+    LATER keeps the last real answer and notes only when the test was put off ('later_at'),
+    so putting a test off never hides that it failed, or that it worked since. Without a
+    real answer, LATER is kept as rc.13 kept it."""
+    kept = real_answer(entry) if word == LATER else {}
+    if kept:
+        return {**kept, 'later_at': at}
+    return {'said': word, 'at': at}
+
+
 def record_test(config, test, word, now=None):
-    """Keep what a person said about a test: SEEN, NOT_WORKING or LATER. Only a test this
-    page has, and only one of the three words; anything else is refused."""
+    """Keep what a person said about a test: SEEN, NOT_WORKING or LATER (answered). Only a
+    test this page has, and only one of the three words; anything else is refused."""
     if test not in known_tests() or word not in (SEEN, NOT_WORKING, LATER):
         raise ValueError('Not a test of this page, or not an answer to one')
     data = app_drive(config)
@@ -850,7 +927,7 @@ def record_test(config, test, word, now=None):
         raise RuntimeError('The app drive is not where the settings say, so the answer was not kept')
     saved = read_object(path)
     tests = saved.get('tests') if isinstance(saved.get('tests'), dict) else {}
-    tests[test] = {'said': word, 'at': time.time() if now is None else now}
+    tests[test] = answered(tests.get(test), word, time.time() if now is None else now)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     atomic_json(path, {'format': 'neko-person-tests-v1', 'tests': tests})
     return tests[test]

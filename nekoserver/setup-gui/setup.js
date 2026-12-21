@@ -1943,7 +1943,8 @@
     );
   }
 
-  /* A test a person can try, with its three answers; "Test later" keeps nothing waiting. */
+  /* A test a person can try, with its three answers; "Test later" keeps nothing waiting
+     and never replaces an earlier answer (finish_states.answered). */
   function testRow(test) {
     const said = el('small', { class: 'muted', text: test.words });
     const answers = [
@@ -1960,7 +1961,11 @@
           /* said below */
         }
         said.textContent = answer?.ok
-          ? { seen: 'You said it worked.', not_working: 'You said it did not work.', later: 'Saved for later.' }[word]
+          ? {
+              seen: 'You said it worked.',
+              not_working: 'You said it did not work.',
+              later: 'Saved for later. If you answered before, that answer still counts.'
+            }[word]
           : answer?.reason || 'That did not reach setup. The dashboard has the same tests.';
       });
       return button;
@@ -2004,13 +2009,15 @@
     const addresses = app.addresses || [];
     parts.push(...addresses.map(addressRow));
     const buttons = [];
-    // An app with neither address set up opens on this PC only.
+    // An app with neither address set up opens on this PC only. Seen on another computer,
+    // the page says how to reach it from there instead (finish_page.opened_here).
     if (app.url && !addresses.some(address => address.url)) {
       parts.push(el('code', { text: app.url }));
       buttons.push(
         el('a', { class: 'secondary button', href: app.url, target: '_blank', rel: 'noopener', text: 'Open' })
       );
     }
+    if (app.reach) parts.push(el('small', { text: app.reach }));
     const signin = signinPart(app.signin);
     if (signin) parts.push(signin);
     let shown = null;
@@ -2127,8 +2134,10 @@
           'div',
           { class: 'retry' },
           el('div', { class: 'row-title', text: 'The dashboard' }),
-          el('a', { href: page.dashboard.url, target: '_blank', rel: 'noopener', text: page.dashboard.url }),
-          el('small', { text: 'It opens on this PC. ' + page.dashboard.pin })
+          ...(page.dashboard.url
+            ? [el('a', { href: page.dashboard.url, target: '_blank', rel: 'noopener', text: page.dashboard.url })]
+            : []),
+          el('small', { text: page.dashboard.where + ' ' + page.dashboard.pin })
         )
       );
     }

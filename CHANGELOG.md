@@ -4,6 +4,22 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+## v2.0.0-rc.14
+
+Fixes for what the owner's outside review found in rc.13. No new features. What changes for an owner: a test you put off never hides an answer you gave before, **Restore tried** counts each restore test and each Family Nest by itself, and setup's finishing page gives addresses that work from the computer you are sitting at.
+
+- The finishing page says to type the Show login command in a terminal on your server (it said "on this PC", which is wrong when the page is seen from another computer).
+- The Backups page's USB copy card says that photos and files added since the last good backup are not on the USB drive yet.
+- Pressing Test later on setup's finishing page no longer hides a test that did not work: it stays failed until you try it again and it works, on that page and on the dashboard.
+- With two or more Family Nests, a restore that worked from one nest no longer hides a restore that failed from another: the dashboard's Restore tried counts each nest by its own last restore and names the nests that did not work or are not tested yet.
+- An answer you give to a test on setup's finishing page now shows there at once and stays shown when you reload or open the page again, instead of going back to "not tried yet".
+- Restore tried on setup's finishing page shows as done only when every restore test worked. Until then it says how many were tested and names the ones that did not work or are not tried yet, so a test put off with Test later no longer counts as done.
+- Setup's finishing page, seen on another computer through the SSH tunnel, no longer links to 127.0.0.1 addresses that would open that computer: it gives the Tailscale address where there is one, else the extra ssh -L command to run.
+- When an app's home or Tailscale address, or the app menu at home, does not answer in setup's last checks, the finishing page lists it as still to do and no longer says the installation is complete.
+- On the dashboard's Processes page, the refresh every five seconds no longer moves the keyboard focus from one program's ⋯ button to another program with the same name.
+- On the dashboard's Apps page with Favourites on, a search that matches none of your favourites now says so, instead of "No favourites yet".
+- An alert's Open button now always brings its card into view, also on a page you visited before, instead of opening that page at its top.
+
 ## v2.0.0-rc.13
 
 Fixes for what an outside review, two audits, review rounds and the soak test found after rc.12. No new features. What changes for an owner: the backups made before a drive change (a new apps drive, or Linux installed again) are kept until you restore from them or let them go; Family Nest always includes what the apps need to come back, and holds a rebuilt server's backups until the ones from before are restored; and several dashboard buttons say more clearly what they do.

@@ -372,6 +372,174 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(finish_states.login_states(self.config), {})
 
 
+class PutOffTests(unittest.TestCase):
+    """Pressing "Test later" on the finishing page puts a test off and never erases the last
+    real answer: a test that failed stays failed until a person says it worked, and one that
+    worked stays done (bug 925)."""
+
+    setUp = CollectTests.setUp
+    write = CollectTests.write
+
+    def checklist(self, test, status, at):
+        """The acceptance checklist with one witnessed answer."""
+        row = {'id': test, 'status': status, 'evidence': 'user_reported', 'confirmed_at': at}
+        self.write(('reports', 'acceptance', 'latest.json'), {'manual': [row]})
+
+    def shown(self):
+        """How the finishing page shows the app restore and the Jellyfin playback test."""
+        found = finish_states.collect(self.config, PLAN, self.read)
+        found.update(steps={**found['steps'], 'app_backup': 'success', 'media': 'success'}, off=[])
+        result = finish_states.summary(found)
+        restore = {r['id']: r for r in result['restores']}['app_restore']
+        return restore['state'], states_of(result, 'jellyfin')['tried']
+
+    def test_a_failed_restore_stays_failed_after_test_later(self):
+        self.checklist('app_restore', 'pass', 100.0)  # 1. the checklist says it worked
+        finish_states.record_test(self.config, 'app_restore', NOT_WORKING, now=200.0)  # 2. it did not, since
+        self.assertEqual(self.shown()[0], FAILED)  # 3. the page shows the failure
+        finish_states.record_test(self.config, 'app_restore', LATER, now=300.0)  # 4. Test later
+        self.assertEqual(self.shown()[0], FAILED)  # 5. still failed: no new test worked
+        finish_states.record_test(self.config, 'app_restore', SEEN, now=400.0)  # tried again, and it worked
+        self.assertEqual(self.shown()[0], DONE)
+
+    def test_a_failed_app_test_stays_failed_after_test_later(self):
+        self.checklist('media_workflow', 'pass', 100.0)
+        finish_states.record_test(self.config, 'play_video', NOT_WORKING, now=200.0)
+        finish_states.record_test(self.config, 'play_video', LATER, now=300.0)
+        self.assertEqual(self.shown()[1], FAILED)
+
+    def test_a_newer_pass_stays_done_after_test_later(self):
+        self.checklist('app_restore', 'fail', 100.0)
+        finish_states.record_test(self.config, 'app_restore', SEEN, now=200.0)
+        kept = finish_states.record_test(self.config, 'app_restore', LATER, now=300.0)
+        self.assertEqual(kept, {'said': SEEN, 'at': 200.0, 'later_at': 300.0})
+        self.assertEqual(self.shown()[0], DONE)
+
+    def test_later_with_no_answer_before_is_kept_as_rc13_kept_it(self):
+        kept = finish_states.record_test(self.config, 'app_restore', LATER, now=300.0)
+        self.assertEqual(kept, {'said': LATER, 'at': 300.0})
+        self.assertEqual(self.shown()[0], WAITING)
+
+    def test_a_file_from_rc13_holding_later_is_read_as_put_off(self):
+        tests = {'app_restore': {'said': LATER, 'at': 100.0}, 'play_video': {'said': LATER, 'at': 100.0}}
+        self.write(finish_states.TESTS_FILE, {'format': 'neko-person-tests-v1', 'tests': tests})
+        self.assertEqual(self.shown(), (WAITING, WAITING))
+        self.checklist('app_restore', 'fail', 50.0)  # a failure in the checklist still counts
+        self.assertEqual(self.shown()[0], FAILED)
+        finish_states.record_test(self.config, 'play_video', LATER, now=200.0)
+        self.assertEqual(self.shown()[1], WAITING)
+        finish_states.record_test(self.config, 'play_video', NOT_WORKING, now=300.0)
+        self.assertEqual(self.shown()[1], FAILED)
+
+    def test_a_damaged_entry_is_checked_before_it_is_kept(self):
+        tests = {'app_restore': {'said': SEEN, 'at': 'yesterday'}, 'play_video': {'said': PLANTED, 'at': 1.0}}
+        self.write(finish_states.TESTS_FILE, {'format': 'neko-person-tests-v1', 'tests': tests})
+        kept = finish_states.record_test(self.config, 'app_restore', LATER, now=300.0)
+        self.assertEqual(kept, {'said': SEEN, 'later_at': 300.0})
+        kept = finish_states.record_test(self.config, 'play_video', LATER, now=300.0)
+        self.assertEqual(kept, {'said': LATER, 'at': 300.0})
+
+
+class RestoreRowTests(unittest.TestCase):
+    """The server's one Restore tried row is done only when every restore a person can try
+    on this server worked; otherwise it says how far it is and what is left (bug 928)."""
+
+    def restore(self, person):
+        # The apps' and the host's backups only: two restores to try.
+        gone = dict.fromkeys(('music_backup', 'photo_preservation', 'photo_backup'), 'unavailable')
+        result = finish_states.summary(facts(person=person, steps=gone))
+        return result['server']['restore']
+
+    def test_one_worked_and_one_put_off_is_not_done(self):
+        import wizard
+
+        found = self.restore({'app_restore': SEEN, 'host_restore': LATER})
+        self.assertEqual(found['state'], WAITING)
+        self.assertEqual((found['tested'], found['needed'], found['left']), (1, 2, ['host_restore']))
+        self.assertEqual(wizard.restore_said(found), 'waiting. 1 of 2 tested. Not tried yet: Host restore')
+        # Left unanswered instead, it is not tried yet, as before.
+        self.assertEqual(self.restore({'app_restore': SEEN})['state'], NOT_TESTED)
+
+    def test_one_that_did_not_work_is_named(self):
+        import wizard
+
+        found = self.restore({'app_restore': SEEN, 'host_restore': NOT_WORKING})
+        self.assertEqual(found['state'], FAILED)
+        self.assertEqual(wizard.restore_said(found), 'needs fixing. 1 of 2 tested. Did not work: Host restore')
+
+    def test_every_one_worked_is_done_and_said_as_before(self):
+        import wizard
+
+        found = self.restore({'app_restore': SEEN, 'host_restore': SEEN})
+        self.assertEqual((found['state'], wizard.restore_said(found)), (DONE, 'done'))
+
+    def test_one_restore_alone_is_said_as_before(self):
+        import wizard
+
+        found = finish_states.restore_row([{'id': 'app_restore', **finish_states.row(WAITING, 'you_chose_later')}])
+        self.assertEqual(wizard.restore_said(found), 'waiting')
+
+    def test_a_backup_put_off_still_leaves_the_backups_done(self):
+        """The backups' own row keeps its rule: a USB copy put off holds nothing up."""
+        rows = [finish_states.row(DONE), finish_states.row(WAITING, 'step_waits_for_you')]
+        self.assertEqual(finish_states.together(rows), DONE)
+        self.assertEqual(finish_states.every_one(rows), WAITING)
+
+
+class FailedAddressTests(unittest.TestCase):
+    """A home or Tailscale address, or the app menu at home, that did not answer when setup's
+    last checks opened it keeps the page from saying the installation is complete; one not
+    set up, or not opened, holds nothing up (bug 930)."""
+
+    def summary(self, reach, portal=None):
+        apps = [
+            {**app, 'home_url': 'https://192.168.1.20:8096/', 'remote_url': 'https://neko.example.ts.net:8442/'}
+            if app['id'] == 'jellyfin'
+            else app
+            for app in facts()['apps']
+        ]
+        return finish_states.summary(facts(apps=apps, reach=reach, portal=portal))
+
+    def test_a_home_address_that_did_not_answer_is_left_to_do(self):
+        self.assertEqual(self.summary({'home': {'jellyfin': True}, 'remote': {'jellyfin': True}})['outcome'], READY)
+        for where in ('home', 'remote'):
+            with self.subTest(where=where):
+                result = self.summary({where: {'jellyfin': False}})
+                self.assertEqual((result['outcome'], result['attention']), (PENDING, []))
+                item = next(item for item in result['pending'] if item['id'] == where + ':jellyfin')
+                self.assertEqual((item['state'], item['reason']), (FAILED, 'no_answer_here'))
+                self.assertFalse(item.get('optional'))
+
+    def test_the_app_menu_that_did_not_answer_is_left_to_do(self):
+        result = self.summary({'home': {'portal': False}}, portal='https://192.168.1.20/')
+        self.assertEqual(result['outcome'], PENDING)
+        self.assertIn('portal:home', {item['id'] for item in result['pending']})
+        self.assertEqual(self.summary({'home': {'portal': True}}, portal='https://192.168.1.20/')['outcome'], READY)
+
+    def test_an_address_not_set_up_or_not_opened_holds_nothing_up(self):
+        self.assertEqual(finish_states.summary(facts(reach={'home': {'jellyfin': False}}))['outcome'], READY)
+        self.assertEqual(self.summary({})['outcome'], READY)
+
+    def test_the_page_and_the_terminal_name_it(self):
+        import finish_page
+        import wizard
+
+        result = self.summary({'home': {'jellyfin': False, 'portal': False}}, portal='https://192.168.1.20/')
+        names = {app['id']: app['name'] for app in result['apps']}
+        shown = [finish_page.item_shown(item, names) for item in result['pending']]
+        self.assertIn(
+            {
+                'text': "Jellyfin's home address: needs fixing (it did not answer when this server opened it)",
+                'todo': "Open the address again in a minute. If it still does not answer, look at the dashboard's Needs attention.",
+                'retry': None,
+            },
+            shown,
+        )
+        self.assertIn('The app menu at home: needs fixing', ' '.join(item['text'] for item in shown))
+        lines = ' '.join(wizard.states_lines(result))
+        self.assertIn('At home: needs fixing (it did not answer when this server opened it)', lines)
+
+
 class OptionalOutcomeTests(unittest.TestCase):
     """One outcome: an optional extra that did not finish is counted and listed, and a
     usable server stays ready; a needed step that waits is never ready."""

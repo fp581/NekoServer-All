@@ -291,13 +291,18 @@ def no_window_said(url, user=None):
     tunnel, which reaches it as this PC itself and as the account that ran sudo. Never
     tell the person to open a browser on this PC: it may have none."""
     port = url.split(':')[2].split('/')[0]
-    user = user or os.environ.get('SUDO_USER') or 'you'
     return (
         '\nNo window could be opened on this PC. Every question is asked here in the terminal; nothing is '
-        'missing. To answer in a browser on another computer instead, connect from it with  '
-        f'ssh -L {port}:127.0.0.1:{port} {user}@<this server\'s address>  and open  {url}  there '
-        '(or open it in a browser on this PC, if it has one).'
+        f'missing. To answer in a browser on another computer instead, connect from it with  {tunnel(port, user)}'
+        f'  and open  {url}  there (or open it in a browser on this PC, if it has one).'
     )
+
+
+def tunnel(port, user=None):
+    """The SSH command that brings a port of this server to another computer, as the
+    account that ran sudo (the setup window lets that account in)."""
+    user = user or os.environ.get('SUDO_USER') or 'you'
+    return f"ssh -L {port}:127.0.0.1:{port} {user}@<this server's address>"
 
 
 WINDOW_FETCHES_END = 5  # seconds an open setup window may take to fetch how setup ended
@@ -933,6 +938,8 @@ def sorted_steps(plan, states):
 # "all done" (finish_states.py judges; these are the words).
 STATE_WORDS = {'done': 'done', 'failed': 'needs fixing', 'not_tested': 'not tried yet', 'waiting': 'waiting'}
 APP_STATES = (('installed', 'Installed'), ('login', 'Login verified'), ('address', 'Opens'), ('tried', 'Tried by you'))
+# An app's home and Tailscale addresses, each with its label (the finishing page's too).
+ADDRESS_STATES = (('home', 'At home'), ('remote', 'Away, with Tailscale'))
 REASONS = {
     'step_did_not_finish': 'its part of setup did not finish',
     'step_waits_for_you': 'waiting for something only you can do',
@@ -1033,6 +1040,25 @@ def backup_said(found):
     return BACKUP_WORDS.get(found.get('state')) or state_said(found)
 
 
+def test_title(test):
+    """A test's name on the finishing page: its title, else its id in words ("App restore")."""
+    return TEST_TITLES.get(test, str(test).replace('_', ' ').capitalize())
+
+
+def restore_said(found):
+    """The server's Restore tried in words (finish_states.restore_row): as state_said, and
+    when some of several restores are not done yet, how many worked and which are left."""
+    said = state_said(found)
+    if found.get('state') == 'done' or found.get('needed', 0) < 2:
+        return said
+    failed, left = found.get('failed') or [], found.get('left') or []
+    return (
+        f"{said}. {found.get('tested', 0)} of {found['needed']} tested"
+        + (f". Did not work: {', '.join(map(test_title, failed))}" if failed else '')
+        + (f". Not tried yet: {', '.join(map(test_title, left))}" if left else '')
+    )
+
+
 def state_said(found):
     """One state in words, with its reason when it has one."""
     word = STATE_WORDS.get(found.get('state'), 'not known')
@@ -1047,18 +1073,24 @@ def states_lines(summary, judged=None):
     heading, more = finish_heading(summary, judged)
     lines = ['', 'How things stand: ' + heading] + ([more] if more else [])
     for app in summary.get('apps', []):
-        said = [f'{label}: {state_said(app["states"][key])}' for key, label in APP_STATES if key in app['states']]
+        states = app['states']
+        said = [f'{label}: {state_said(states[key])}' for key, label in APP_STATES if key in states]
+        # An address only when it did not answer: one not set up is no news here.
+        said += [
+            f'{label}: {state_said(states[key])}'
+            for key, label in ADDRESS_STATES
+            if states.get(key, {}).get('state') == 'failed'
+        ]
         lines.append(f"  {app['name']}. " + '. '.join(said) + '.')
     server = summary.get('server', {})
     if server:
         said = [f'{label}: {state_said(found)}' for label, found in backup_states(summary)]
-        lines.append('  Backups. ' + '. '.join(said) + f". Restore tried: {state_said(server.get('restore', {}))}.")
+        lines.append('  Backups. ' + '. '.join(said) + f". Restore tried: {restore_said(server.get('restore', {}))}.")
     open_tests = [test for test in summary.get('tests', []) if test.get('state') != 'done']
     if open_tests:
         lines.append('You can try these whenever you like; nothing waits for them:')
         for test in open_tests:
-            title = TEST_TITLES.get(test['id'], str(test['id']).replace('_', ' ').capitalize())
-            lines.append(f'  - {title}: {state_said(test)}')
+            lines.append(f"  - {test_title(test['id'])}: {state_said(test)}")
     return lines
 
 
@@ -1069,11 +1101,11 @@ UNCHECKED = (
 )
 
 
-def read_states(config, plan, since=None):
-    """(what finish_states finds on this server, why it could not look). (None, None) where
-    no app was ever installed: nothing to check. (None, the words) when the checks stopped:
-    the outcome is then never "ready", as nothing says the apps work. `since`: when this
-    run began."""
+def read_facts(config, plan, since=None):
+    """(the facts finish_states reads from this server, why it could not look). (None,
+    None) where no app was ever installed: nothing to check. (None, the words) when the
+    checks stopped: the outcome is then never "ready", as nothing says the apps work.
+    `since`: when this run began."""
     import finish_states
 
     # Nothing to ask where no app was ever installed (Docker's folder is not on the app
@@ -1081,9 +1113,22 @@ def read_states(config, plan, since=None):
     try:
         if not (data_folder(config) / 'docker-engine').is_dir():
             return None, None
-        return finish_states.summary(finish_states.collect(config, plan, since=since)), None
+        return finish_states.collect(config, plan, since=since), None
     except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
         return None, UNCHECKED.format(why=str(exc)[:200] or type(exc).__name__)
+
+
+def read_states(config, plan, since=None):
+    """(what finish_states finds on this server, why it could not look), as read_facts."""
+    facts, unchecked = read_facts(config, plan, since)
+    return summary_of(facts), unchecked
+
+
+def summary_of(facts):
+    """finish_states.summary of the facts, None without them."""
+    import finish_states
+
+    return finish_states.summary(facts) if facts else None
 
 
 def finishing_screen(config, states, page=None, output=print, checkup=None, ran=(), summary=None, unchecked=None):
@@ -1598,11 +1643,15 @@ def finish_once(code, path, default_state, output, window, ran, checked):
         lines.append(str(line))
         output(line)
 
-    summary, unchecked = read_states(config, planned(config, states, steps)[0], since)
+    facts, unchecked = read_facts(config, planned(config, states, steps)[0], since)
+    summary = summary_of(facts)
     complete = finishing_screen(config, states, page, shown, checkup, steps, summary, unchecked)
     if window is None:
         return (0 if complete and finished_all else 1), None
     judged = judge(step_groups(config, states, steps), checkup, summary, unchecked)
+    # The window makes its page again after a test is answered there, or when it is
+    # opened again, so a refreshed page never shows an answer as not given.
+    window.answered_page = (lambda: answered_page(config, facts, judged, (states, steps))) if facts else None
     # The window shows the same summary; give it a moment to fetch it.
     heading = next((text.strip() for text in lines[1:2]), '')  # under the first ruled line
     shown_page = window_finish_page(config, summary, judged, (states, steps))
@@ -1650,9 +1699,23 @@ def window_finish_page(config, summary, judged=None, run=None):
         import finish_page
 
         retryable = unfinished(run[0], planned(config, run[0], run[1])[0]) if run else ()
-        return finish_page.page(config, summary, PIN_FILE.exists(), judged, retryable)
+        # No window on this PC: the page is seen on another computer, through the tunnel.
+        elsewhere = not setup_progress.has_window()
+        return finish_page.page(config, summary, PIN_FILE.exists(), judged, retryable, elsewhere)
     except (ImportError, OSError, RuntimeError, KeyError, TypeError, ValueError):
         return None
+
+
+def answered_page(config, facts, judged, run):
+    """The finishing page made again with the tests' answers as they are now (one given on
+    the page since, say); everything else as setup found it. None when it cannot be made."""
+    import finish_states
+
+    try:
+        summary = summary_of(finish_states.answered_since(config, facts))
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+        return None
+    return window_finish_page(config, summary, judged, run)
 
 
 # Said under the finishing screen while the window is open for its buttons.

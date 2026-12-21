@@ -21,22 +21,26 @@ NODE = shutil.which('node')
 def restore_tried(backups, passed, said=None, nests=()):
     """Run the dashboard's own restoreTried on a status with these rows, each test in
     `passed` said "seen" by the collector (collect.rs restore_said) and the others as in
-    `said`. The acceptance checklist's own status says nothing: it is "unknown" here."""
+    `said`. `nests`: the paired nests, each an id or a row as collect.rs nest_backup writes
+    it. The acceptance checklist's own status says nothing: it is "unknown" here."""
     app = (ROOT / 'dashboard/app.js').read_text()
     helpers = '\n'.join(
-        re.search(rf'^const {name} = .*$', app, re.MULTILINE).group(0) for name in ('list', 'values', 'object')
+        re.search(rf'^const {name} = .*$', app, re.MULTILINE).group(0) for name in ('list', 'values', 'object', 'text')
     )
     names = re.search(r'^const RESTORE_NAMES = \{.*?\};', app, re.MULTILINE | re.DOTALL).group(0)
     how = '\n'.join(
         re.search(rf'^const {name} =\n.*?;$', app, re.MULTILINE | re.DOTALL).group(0)
         for name in ('RESTORE_HOW', 'NEST_RESTORE_HOW')
     )
-    func = re.search(r'^function restoreTried\(s\) \{.*?^\}', app, re.MULTILINE | re.DOTALL).group(0)
+    func = '\n'.join(
+        re.search(rf'^function {name}\(s\) \{{.*?^\}}', app, re.MULTILINE | re.DOTALL).group(0)
+        for name in ('nestRestoreWords', 'restoreTried')
+    )
     status = {
         'backups': backups,
         'acceptance': {'status': 'unknown', 'manual_checks': []},
         'restore_said': {**{i: 'seen' for i in passed}, **(said or {})},
-        'nest': {'backups': [{'id': n} for n in nests]},
+        'nest': {'backups': [n if isinstance(n, dict) else {'id': n} for n in nests]},
     }
     script = f'{helpers}\n{names}\n{how}\n{func}\nconsole.log(JSON.stringify(restoreTried({json.dumps(status)})));'
     return json.loads(subprocess.run([NODE, '-e', script], capture_output=True, text=True, check=True).stdout)
@@ -117,6 +121,47 @@ class RestoreTriedTests(unittest.TestCase):
         self.assertIn('did not work: Family Nest', failed['words'])
         # Only a nest paired, no other backup: still something to try.
         self.assertEqual(restore_tried([], [], nests=['first'])['result'][0], 'needs_setup')
+
+    def test_with_two_nests_the_words_name_each_nest_left(self):
+        """Each paired nest counts by its own last restore (collect.rs nest_backup), and the
+        words name the nests where it did not work or was not tested yet (bug 926)."""
+        backups = [row('archive', ['independent_restore'])]
+        parents = {'id': '', 'from': "Parents' server", 'restore': 'not_working'}
+        brother = {'id': 'n2', 'from': "Brother's server", 'restore': 'seen'}
+        untried = {'id': 'n3', 'from': "Gran's house", 'restore': None}
+        cases = (
+            # (the nests, the collector's answer for Family Nest, the badge, the nest words)
+            ([parents, brother], 'not_working', 'fail', 'from 1 of 2 nests. Did not work: Parents\' server.'),
+            ([brother, untried], None, 'warning', "from 1 of 2 nests. Not tested yet: Gran's house."),
+            (
+                [parents, untried],
+                'not_working',
+                'fail',
+                "from 0 of 2 nests. Did not work: Parents' server. Not tested yet: Gran's house.",
+            ),
+        )
+        for nests, said, badge, words in cases:
+            with self.subTest(nests=[n['from'] for n in nests]):
+                result = restore_tried(backups, ['independent_restore'], {'nest_restore': said}, nests=nests)
+                self.assertEqual(result['result'][0], badge)
+                self.assertIn('Family Nest: restoring worked ' + words, result['words'])
+        both = restore_tried(
+            backups, ['independent_restore', 'nest_restore'], nests=[brother, {**parents, 'restore': 'seen'}]
+        )
+        self.assertEqual(both['result'], ['pass', 'Yes'])
+        self.assertNotIn('nests', both['words'])
+
+    def test_with_one_nest_the_words_stay_short(self):
+        backups = [row('archive', ['independent_restore'])]
+        parents = {'id': '', 'from': "Parents' server", 'restore': 'not_working'}
+        result = restore_tried(backups, ['independent_restore'], {'nest_restore': 'not_working'}, nests=[parents])
+        self.assertIn('did not work: Family Nest.', result['words'])
+        self.assertNotIn("Parents' server", result['words'])
+
+    def test_a_nest_with_no_name_is_named_as_the_family_nest_page_names_it(self):
+        nests = [{'id': '', 'restore': 'seen'}, {'id': 'n2', 'from': '', 'restore': None}]
+        result = restore_tried([], [], nests=nests)
+        self.assertIn('Not tested yet: the family nest.', result['words'])
 
     def test_every_restore_test_is_on_the_checklist(self):
         import acceptance

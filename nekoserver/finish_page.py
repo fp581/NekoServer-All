@@ -13,9 +13,12 @@ The facts are finish_states.summary's; the words are the terminal's (wizard.py),
 two never say different things.
 """
 
+from urllib.parse import urlsplit
+
 import guided_setup
 import phone_guide
 import wizard
+from install_state import below, read_object
 
 
 def state_shown(label, found):
@@ -26,12 +29,12 @@ def state_shown(label, found):
 
 def test_shown(test):
     """A test a person can try, with the answers the page offers for it."""
-    title = wizard.TEST_TITLES.get(test['id'], str(test['id']).replace('_', ' ').capitalize())
+    title = wizard.test_title(test['id'])
     return {'id': test['id'], 'title': title, 'state': test.get('state', ''), 'words': wizard.state_said(test)}
 
 
 # Each address of an app, apart: (its key in the summary, its state, its label).
-ADDRESSES = (('home_url', 'home', 'At home'), ('remote_url', 'remote', 'Away, with Tailscale'))
+ADDRESSES = tuple((key + '_url', key, label) for key, label in wizard.ADDRESS_STATES)
 # What opening an address from this server can tell, and what it cannot.
 REACH_NOTE = (
     'NekoServer checked these addresses from this server only. '
@@ -68,17 +71,38 @@ def signin_shown(app):
     return {'states': shown, 'devices': DEVICES_SAID if has_login else ''}
 
 
-def app_shown(config, app, tests):
+# Said when the page is seen on another computer and something opens on the server only:
+# the SSH command that brings it to that computer, then its address there.
+ON_SERVER_ONLY = (
+    '{name} opens on the server only. To open it on this computer, connect to the server again with  {tunnel}'
+    '  and then open http://127.0.0.1:{port} here.'
+)
+
+
+def opened_here(app, elsewhere):
+    """(the address the app's card opens, the words said instead of it). Seen on another
+    computer (`elsewhere`, through the SSH tunnel), an address on the server itself
+    (127.0.0.1) would open that computer: it is said in words, with the tunnel for it."""
+    url = app.get('url') or app.get('local_url') or ''
+    port = urlsplit(url).port if url else None
+    if not (elsewhere and port and urlsplit(url).hostname == '127.0.0.1'):
+        return url, ''
+    return '', ON_SERVER_ONLY.format(name=app['name'], tunnel=wizard.tunnel(port), port=port)
+
+
+def app_shown(config, app, tests, elsewhere=False):
     """An app's card: where it opens (at home, away), how it stands, how signing in to it
     stands, the login its button shows and the test a person can try in it (None when it
-    has none)."""
+    has none). `elsewhere`: the page is seen on another computer (opened_here)."""
     states = [
         state_shown(label, app['states'][key]) for key, label in wizard.APP_STATES if key in ('installed', 'address')
     ]
+    url, reach = opened_here(app, elsewhere)
     return {
         'id': app['id'],
         'name': app['name'],
-        'url': app.get('url') or app.get('local_url') or '',
+        'url': url,
+        'reach': reach,
         'addresses': [address_shown(app, *address) for address in ADDRESSES],
         'states': states,
         'signin': signin_shown(app),
@@ -98,6 +122,9 @@ TODO_SAID = {
     'enter_login': "Run setup again: it asks you for this app's login and checks it.",
     'run_backup': 'It runs by itself at its usual time. To run it now, run setup again. Its first checkup makes a backup.',
     'open_backups': "The dashboard's Backups page says what went wrong.",
+    'open_again': (
+        "Open the address again in a minute. If it still does not answer, look at the dashboard's Needs attention."
+    ),
     'check_again': (
         'Setup could not check whether the app is running, because Docker (the program that runs the apps) '
         'did not answer. Wait a few minutes, then run setup again. It checks the apps again, and what is done stays done.'
@@ -109,13 +136,7 @@ def item_shown(item, names, retryable=()):
     """Something that still waits or needs fixing: its name, how it stands in the
     terminal's words, what is left to do, and the step "Try this step again" runs (None
     when setup cannot run it from here)."""
-    kind, _, what = str(item.get('id', '')).partition(':')
-    if kind == 'step':
-        name = wizard.title(what)
-    elif kind == 'backup':
-        name = 'Backup: ' + what.replace('_', ' ')
-    else:
-        name = names.get(what, what.capitalize())
+    name = item_name(str(item.get('id', '')), names)
     action = item.get('action') or {}
     step = action.get('step') if action.get('do') in ('retry_step', 'finish_step') else None
     return {
@@ -123,6 +144,25 @@ def item_shown(item, names, retryable=()):
         'todo': TODO_SAID.get(action.get('do'), ''),
         'retry': step if step in retryable else None,
     }
+
+
+# What is left, named by its kind (item_name): a step, a backup, the app menu, an app's
+# address; anything else is the app itself ('login:prowlarr').
+ITEM_NAMES = {
+    'step': wizard.title,
+    'backup': lambda what: 'Backup: ' + what.replace('_', ' '),
+    'portal': lambda _: 'The app menu at home',
+}
+ADDRESS_NAMES = {'home': "{}'s home address", 'remote': "{}'s Tailscale address"}
+
+
+def item_name(item_id, names):
+    """The name of something left to do, from its id ('step:media', 'home:jellyfin')."""
+    kind, _, what = item_id.partition(':')
+    if kind in ITEM_NAMES:
+        return ITEM_NAMES[kind](what)
+    app = names.get(what, what.capitalize())
+    return ADDRESS_NAMES.get(kind, '{}').format(app)
 
 
 def later_shown(config):
@@ -135,12 +175,14 @@ def later_shown(config):
         ),
         # Show login first: the command is for when this window is closed.
         'To see a password, press Show login on this page. After you close this window, type this in a '
-        'terminal on this PC, with the app\'s name in place of <app>: ' + guided_setup.login_command(data),
+        'terminal on your server, with the app\'s name in place of <app>: ' + guided_setup.login_command(data),
     ]
 
 
-def dashboard_shown(config, pin_set):
-    """The dashboard's address on this PC and what its PIN is for, in plain words."""
+def dashboard_shown(config, pin_set, elsewhere=False):
+    """The dashboard's address and where it opens, and what its PIN is for, in plain words.
+    Seen on another computer (`elsewhere`): its Tailscale address when it has one, else
+    how to bring it there (it listens on the server itself only)."""
     port = wizard.dashboard_port(config)
     if not port:
         return None
@@ -149,7 +191,21 @@ def dashboard_shown(config, pin_set):
         if pin_set
         else 'Your dashboard has no PIN yet, so phones can only look. To choose one, run setup again.'
     )
-    return {'url': f'http://127.0.0.1:{port}', 'pin': pin}
+    if not elsewhere:
+        return {'url': f'http://127.0.0.1:{port}', 'where': 'It opens on this PC.', 'pin': pin}
+    away = tailscale_dashboard(config)
+    if away:
+        return {'url': away, 'where': 'It opens on any computer or phone signed in to your Tailscale.', 'pin': pin}
+    words = ON_SERVER_ONLY.format(name='The dashboard', tunnel=wizard.tunnel(port), port=port)
+    return {'url': '', 'where': words, 'pin': pin}
+
+
+def tailscale_dashboard(config):
+    """The dashboard's Tailscale address, as the Tailscale step wrote it, or ''."""
+    report = read_object(below(wizard.data_folder(config), 'reports', 'gateway-tailnet.json'))
+    links = report.get('links') if report.get('status') == 'configured' else None
+    found = links.get('dashboard') if isinstance(links, dict) else None
+    return found if isinstance(found, str) and found.startswith('https://') else ''
 
 
 def backups_shown(summary):
@@ -161,17 +217,19 @@ def backups_shown(summary):
         item['words'] = wizard.backup_said(backup)
     if not found:
         shown = [state_shown('Backup made', summary.get('server', {}).get('backup', {}))]
-    return shown + [state_shown('Restore tried', summary.get('server', {}).get('restore', {}))]
+    restore = summary.get('server', {}).get('restore', {})
+    return shown + [{**state_shown('Restore tried', restore), 'words': wizard.restore_said(restore)}]
 
 
-def page(config, summary, pin_set=False, judged=None, retryable=()):
+def page(config, summary, pin_set=False, judged=None, retryable=(), elsewhere=False):
     """The finishing page from the judged facts (finish_states.summary); None without them.
     `judged`: the run's one outcome (wizard.judge), which the heading says; `retryable`:
-    the steps setup can try again from this page."""
+    the steps setup can try again from this page; `elsewhere`: it is seen on another
+    computer (through the SSH tunnel), where an address on the server itself does not open."""
     if not summary:
         return None
     tests = {test['id']: test_shown(test) for test in summary.get('tests', [])}
-    apps = [app_shown(config, app, tests) for app in summary.get('apps', [])]
+    apps = [app_shown(config, app, tests, elsewhere) for app in summary.get('apps', [])]
     in_apps = {app['test']['id'] for app in apps if app['test']}
     names = {app['id']: app['name'] for app in summary.get('apps', [])}
     heading, subheading = wizard.finish_heading(summary, judged)
@@ -193,7 +251,7 @@ def page(config, summary, pin_set=False, judged=None, retryable=()):
         + [{'text': line, 'todo': '', 'retry': None} for line in wizard.started_empty_lines()],
         # The optional extras left over: listed below, they hold nothing up.
         'optional': [item_shown(item, names, retryable) for item in pending if item.get('optional')],
-        'dashboard': dashboard_shown(config, pin_set),
+        'dashboard': dashboard_shown(config, pin_set, elsewhere),
         # The server's own secrets chosen on the accounts page, each with Show login.
         'secrets': secrets_shown(config),
         'later': later_shown(config),

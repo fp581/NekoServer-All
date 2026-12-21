@@ -309,6 +309,11 @@ class Window:
         # address again later, in a new browser window, and that one gets a new session;
         # the old window's cookie stops working then (it says so).
         self.claimant = None
+        # Set by the wizard when setup finishes (wizard.finish_once): makes the finishing
+        # page again with the tests' answers as they are now. The page it made last, with
+        # the "finished" event it belongs to: (its seq, the page).
+        self.answered_page = None
+        self.page_now = (None, None)
         self.owners = expected_owners(config) if owners is None else set(owners)
         self.tables = tables
         self.packages = None  # this Linux's package names (family_packages), once asked
@@ -555,7 +560,7 @@ class Window:
             'question': question,
             # A menu of its own: its name and the terminal's last lines.
             'session': {'title': session, 'lines': setup_progress.recent_lines(30)} if session else None,
-            **finished_fields(finished),
+            **finished_fields(finished, self._finish_page(finished)),
         }
 
     def show(self, stage, storage_lines=()):
@@ -643,6 +648,7 @@ class Window:
     def get(self, route):
         """(status, body, content type) for a GET inside the token's path."""
         if route in ('', INDEX):
+            self._make_page_again()  # opened again, or reloaded: answers given since show
             return 200, (FILES / INDEX).read_bytes(), HTML
         if route.startswith('static/') and route[7:] in STATIC:
             name, kind = STATIC[route[7:]]
@@ -750,7 +756,28 @@ class Window:
             finish_states.record_test(self._saved() or self.config, test, word)
         except (ValueError, RuntimeError, OSError) as problem:
             return 409, json.dumps({'ok': False, 'reason': str(problem)}).encode(), JSON
+        self._make_page_again()
         return 200, b'{"ok": true}', JSON
+
+    def _make_page_again(self):
+        """The finishing page made again with the answers given since (answered_page), for
+        the "finished" event it belongs to; kept as it was when it cannot be made."""
+        if not callable(self.answered_page):
+            return
+        finished = last_finished()
+        page = self.answered_page() if finished else None
+        if page:
+            with self.lock:
+                self.page_now = (finished['seq'], page)
+
+    def _finish_page(self, finished):
+        """The finishing page to show: the one made again since, while it belongs to this
+        "finished" event, else the one setup made when it finished."""
+        with self.lock:
+            seq, page = self.page_now
+        if not finished:
+            return None
+        return page if seq == finished['seq'] else finished.get('page')
 
     @staticmethod
     def _fixed_or_ok(taken):
@@ -895,13 +922,14 @@ def last_finished():
     return finished
 
 
-def finished_fields(finished):
-    """The window's state fields about the finished run (empty ones while it runs)."""
+def finished_fields(finished, page=None):
+    """The window's state fields about the finished run (empty ones while it runs).
+    `page`: the finishing page to show (Window._finish_page)."""
     finished = finished or {}
     return {
         'finish': finished.get('lines', []),
         # The finishing page (finish_page.py); without one the window shows the lines.
-        'finish_page': finished.get('page'),
+        'finish_page': page,
         'title': finished.get('title') or '',
         'stopped': finished.get('stopped') is True,
         'complete': finished.get('complete') is True,

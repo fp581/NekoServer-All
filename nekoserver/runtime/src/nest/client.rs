@@ -1703,8 +1703,9 @@ pub fn restore(place: &Place) -> Result<()> {
     })();
     state["finished_at"] = json!(super::now());
     // A restore that reached restic is a restore test of this nest: the dashboard's
-    // "Restore tried" reads it (collect.rs nest_restore_said). One refused before restic
-    // ran (no restore point chosen, a folder not empty) says nothing about the backups.
+    // "Restore tried" reads it for this nest alone (collect.rs nest_restore_word). One
+    // refused before restic ran (no restore point chosen, a folder not empty) says
+    // nothing about the backups.
     if ran.get() {
         restore_tested(place, outcome.is_ok());
     }

@@ -11,7 +11,7 @@ Check that your hardware works with NekoServer, and check the prices, before you
 
 Keep your own copies of important files. For tests of deleting and cutting things off, use photos and videos you don't need. A USB drive may be too small for a full snapshot of a bigger library, so check how much free space it really has. A recovery snapshot on the media drive does not protect you if that same media drive fails. Set up backup space on another drive before you delete the originals on your phone or test losing a drive.
 
-Use your real settings file, `my-config.json`, which setup made and you confirmed (the copy saved on the apps drive is `installer/releases/v2.0.0-rc.13/config.json`). The `config.json` in a download is only a template. Its drive UUIDs are blank, not your machine's. Never replace your own file with those defaults during an upgrade. The full profile also needs the media sources and accounts you chose, an Immich version set by NekoServer, the USB backup drive's identity, the desktop user for the TV and the shared folders' (Samba) login. remote_access, if you add it, also needs a Tailscale sign-in.
+Use your real settings file, `my-config.json`, which setup made and you confirmed (the copy saved on the apps drive is `installer/releases/v2.0.0-rc.14/config.json`). The `config.json` in a download is only a template. Its drive UUIDs are blank, not your machine's. Never replace your own file with those defaults during an upgrade. The full profile also needs the media sources and accounts you chose, an Immich version set by NekoServer, the USB backup drive's identity, the desktop user for the TV and the shared folders' (Samba) login. remote_access, if you add it, also needs a Tailscale sign-in.
 
 ## Deploy and preserve the tools
 
@@ -29,12 +29,12 @@ The recovery module saves the current scripts and settings on the apps drive. Th
 ## Collect a baseline, then check after reboot
 
 ```bash
-sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.13/acceptance.py --profile full
+sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.14/acceptance.py --profile full
 # Inspection only: no report write.
-sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.13/acceptance.py --profile full --save
+sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.14/acceptance.py --profile full --save
 # Now reboot normally through the desktop or your normal system administration flow.
 # After reboot, return to the same directory and run:
-sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.13/acceptance.py --profile full --save
+sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.14/acceptance.py --profile full --save
 ```
 
 --config picks another real settings file. --profile is full unless you name another, and it checks that profile with every profile it needs. The standard profiles are foundation, media, photos, network, networking, lan_access, remote_access, media_monitor, dashboard, tv and full. You can check a profile of your own in the terminal, but the dashboard's summary shows only the standard ones. The dashboard-only profile does not look at media apps that are not there, Docker or backup tasks.
@@ -71,7 +71,7 @@ A passing automatic check means what it says in that table, not that every part 
 The check prints the tests your profile needs. Do each one on the server, then run:
 
 ```bash
-sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.13/acceptance.py --profile full --save --manual
+sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.14/acceptance.py --profile full --save --manual
 ```
 
 The command runs the automatic checks again. By default it opens the pages or apps for each test you watch, and asks yes or no. Yes notes that test as done by you. No shows its steps again. A page or app it opened is not opened again unless you type `open` (in the setup window: Open again). Ctrl+D leaves that test "not done yet". The report keeps the time of each yes and marks it as yours (user_reported). Don't say yes to a test you have not done. Your answers never override an automatic check that failed. With guided_setup.enabled=false, the old prompt (PASS exact_test_id / FAIL exact_test_id / Enter) is still there.

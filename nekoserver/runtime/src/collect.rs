@@ -3465,18 +3465,61 @@ pub(crate) fn alerts(s: &Value) -> Value {
     nest_backup_alerts(&mut out, s);
     json!(out.0)
 }
-/// The Family Nest's answer for "Restore tried" (restore_said "nest_restore"), from each
-/// nest's last restore that reached restic (restore-tested.json, nest::client::restore):
-/// the newest says "seen" when it completed, "not_working" when it stopped; null with none.
-fn nest_restore_said(records: &[Value]) -> Value {
-    let newest = records
-        .iter()
-        .filter(|r| r["at"].is_u64())
-        .max_by_key(|r| r["at"].as_u64());
-    match newest.map(|r| r["state"].as_str()) {
-        Some(Some("completed")) => json!("seen"),
-        Some(Some("failed")) => json!("not_working"),
+/// This home's backups to each nest it is paired with, one row each (nest_backup); a nest
+/// that was removed, or the first one when it is not paired, has none.
+fn nest_backups(place: &crate::nest::Place) -> Value {
+    json!(place
+        .nests()
+        .into_iter()
+        .filter_map(|id| nest_backup(&place.for_nest(&id), id))
+        .collect::<Vec<_>>())
+}
+/// One nest's row: how its backups and its last restore went, as the Family Nest page,
+/// Needs attention and "Restore tried" read them. None when it is not paired.
+fn nest_backup(one: &crate::nest::Place, id: String) -> Option<Value> {
+    let invite = crate::nest::client::paired(one)?;
+    let status = crate::nest::read(&one.client_file("status.json"));
+    let settings = crate::nest::read(&one.client_file("settings.json"));
+    let points = crate::nest::read(&one.client_file("snapshots.json"));
+    let tested = crate::nest::read(&one.client_file("restore-tested.json"));
+    Some(
+        json!({"id": id, "from": invite.from, "state": status["state"],
+        "message": status["message"], "last_success": status["last_success"]["at"],
+        "paired_at": modified_at(&one.pairing_file()),
+        "no_folders": crate::nest::client::folders(&settings).is_empty(),
+        "missing_folders": status["missing_folders"],
+        "future": future_points(&points),
+        "old_points": crate::nest::client::pairing(one),
+        "kit": crate::nest::read(&one.client_file("kit.json")),
+        "schedule_off": settings["time"] == "off",
+        "restore": nest_restore_word(&tested)}),
+    )
+}
+/// One nest's answer for "Restore tried", from its own last restore that reached restic
+/// (restore-tested.json, nest::client::restore): "seen" when it completed, "not_working"
+/// when it stopped; null with none, or with a record that has no time.
+fn nest_restore_word(record: &Value) -> Value {
+    if !record["at"].is_u64() {
+        return Value::Null;
+    }
+    match record["state"].as_str() {
+        Some("completed") => json!("seen"),
+        Some("failed") => json!("not_working"),
         _ => Value::Null,
+    }
+}
+/// The Family Nest's answer for "Restore tried" (restore_said "nest_restore"), from each
+/// paired nest's own answer (`restore`, nest_restore_word): "not_working" when any nest's
+/// last restore stopped, "seen" only when every nest's last restore worked, else null.
+/// A restore that worked from one nest never hides one that failed from another.
+fn nest_restore_said(nests: &[Value]) -> Value {
+    let words: Vec<Option<&str>> = nests.iter().map(|n| n["restore"].as_str()).collect();
+    if words.contains(&Some("not_working")) {
+        json!("not_working")
+    } else if !words.is_empty() && words.iter().all(|w| *w == Some("seen")) {
+        json!("seen")
+    } else {
+        Value::Null
     }
 }
 /// The restore points of this home's last listing (snapshots.json) dated in the future
@@ -4828,36 +4871,15 @@ pub fn run(a: &Args) -> Result<()> {
             if place.client_enabled() {
                 // This home's backups to each nest, so Needs attention and the phone say when
                 // they failed or stopped, not only the Family Nest page.
-                result["nest"]["backups"] = json!(place
-                    .nests()
-                    .into_iter()
-                    .filter_map(|id| {
-                        let one = place.for_nest(&id);
-                        let invite = crate::nest::client::paired(&one)?;
-                        let status = crate::nest::read(&one.client_file("status.json"));
-                        let settings = crate::nest::read(&one.client_file("settings.json"));
-                        let points = crate::nest::read(&one.client_file("snapshots.json"));
-                        Some(json!({"id": id, "from": invite.from, "state": status["state"],
-                            "message": status["message"], "last_success": status["last_success"]["at"],
-                            "paired_at": modified_at(&one.pairing_file()),
-                            "no_folders": crate::nest::client::folders(&settings).is_empty(),
-                            "missing_folders": status["missing_folders"],
-                            "future": future_points(&points),
-                            "old_points": crate::nest::client::pairing(&one),
-                            "kit": crate::nest::read(&one.client_file("kit.json")),
-                            "schedule_off": settings["time"] == "off"}))
-                    })
-                    .collect::<Vec<_>>());
-                // "Restore tried" counts a restore from a nest as a test of its own, so it
-                // never says yes while Family Nest was never restored from.
-                let tested: Vec<Value> = place
-                    .nests()
-                    .iter()
-                    .map(|id| {
-                        crate::nest::read(&place.for_nest(id).client_file("restore-tested.json"))
-                    })
-                    .collect();
-                result["restore_said"]["nest_restore"] = nest_restore_said(&tested);
+                result["nest"]["backups"] = nest_backups(&place);
+                // "Restore tried" counts a restore from each paired nest as a test of its
+                // own, so it never says yes while a nest was never restored from.
+                let said = nest_restore_said(
+                    result["nest"]["backups"]
+                        .as_array()
+                        .map_or(&[][..], Vec::as_slice),
+                );
+                result["restore_said"]["nest_restore"] = said;
             }
         }
     }
@@ -9706,23 +9728,82 @@ mod split_tests {
         );
     }
 
-    /// "Restore tried" learns of Family Nest restores from what they did: the newest
-    /// restore from any nest that wrote files, or that stopped while restic was at work.
+    /// "Restore tried" learns of Family Nest restores from what they did: each nest's own
+    /// last restore that wrote files, or that stopped while restic was at work.
     #[test]
     fn a_family_nest_restore_is_a_restore_test_of_its_own() {
-        assert_eq!(nest_restore_said(&[]), Value::Null);
-        let seen = json!({"state": "completed", "at": 5});
-        let failed = json!({"state": "failed", "at": 9});
-        assert_eq!(nest_restore_said(std::slice::from_ref(&seen)), "seen");
         assert_eq!(
-            nest_restore_said(&[seen.clone(), failed.clone()]),
-            "not_working"
-        );
-        assert_eq!(
-            nest_restore_said(&[failed, json!({"state": "completed", "at": 12})]),
+            nest_restore_word(&json!({"state": "completed", "at": 5})),
             "seen"
         );
-        assert_eq!(nest_restore_said(&[json!({})]), Value::Null);
+        assert_eq!(
+            nest_restore_word(&json!({"state": "failed", "at": 9})),
+            "not_working"
+        );
+        assert_eq!(nest_restore_word(&json!({"state": "failed"})), Value::Null);
+        assert_eq!(
+            nest_restore_word(&json!({"state": "odd", "at": 9})),
+            Value::Null
+        );
+        assert_eq!(nest_restore_word(&Value::Null), Value::Null);
+    }
+
+    /// Only a paired nest's restore counts: the first nest's old record, once it is no
+    /// longer paired, and a removed nest's, say nothing (bug 926).
+    #[test]
+    fn a_nest_no_longer_paired_says_nothing_about_restores() {
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-nest-restores-{}", std::process::id()));
+        let place =
+            crate::nest::Place::from_settings(&json!({"data_mount": root.display().to_string()}))
+                .unwrap();
+        let invite = crate::nest::invite::Invite {
+            address: "100.101.102.103".into(),
+            host_name: String::new(),
+            port: 8765,
+            user: "nest-k3x9q2".into(),
+            password: "a".repeat(32),
+            key: "b".repeat(40),
+            quota_gb: 500,
+            from: "Brother's server".into(),
+        };
+        let first = place.for_nest("");
+        let second = place.for_nest("n2");
+        for (one, state) in [(&first, "failed"), (&second, "completed")] {
+            let record = json!({"state": state, "at": 9});
+            common::atomic_json(&one.client_file("restore-tested.json"), &record).unwrap();
+        }
+        // Only the second nest is paired: the first nest's failure is from before.
+        common::atomic_json(&second.pairing_file(), &invite.to_value()).unwrap();
+        let rows = nest_backups(&place);
+        assert_eq!(rows.as_array().map(Vec::len), Some(1), "{rows}");
+        assert_eq!(rows[0]["from"], "Brother's server");
+        assert_eq!(rows[0]["restore"], "seen");
+        assert_eq!(nest_restore_said(rows.as_array().unwrap()), "seen");
+        // The second nest removed: nothing is paired, so nothing is said.
+        std::fs::remove_file(second.pairing_file()).unwrap();
+        assert_eq!(nest_backups(&place), json!([]));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Each paired nest is judged by its own last restore: one nest that worked never hides
+    /// another that failed, or one never restored from (bug 926).
+    #[test]
+    fn each_nest_counts_by_its_own_last_restore() {
+        let nest = |word: Value| json!({"restore": word});
+        let (seen, failed, none) = (json!("seen"), json!("not_working"), Value::Null);
+        let said = |words: &[&Value]| {
+            nest_restore_said(&words.iter().map(|w| nest((*w).clone())).collect::<Vec<_>>())
+        };
+        assert_eq!(said(&[]), Value::Null);
+        assert_eq!(said(&[&seen]), "seen");
+        assert_eq!(said(&[&failed]), "not_working");
+        assert_eq!(said(&[&none]), Value::Null);
+        assert_eq!(said(&[&failed, &seen]), "not_working");
+        assert_eq!(said(&[&seen, &failed]), "not_working");
+        assert_eq!(said(&[&seen, &none]), Value::Null);
+        assert_eq!(said(&[&failed, &none]), "not_working");
+        assert_eq!(said(&[&seen, &seen]), "seen");
     }
 
     /// Backups to a nest set to "Off" (only when Back up now is pressed) are never late:
