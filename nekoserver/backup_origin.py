@@ -155,30 +155,30 @@ def main(argv=None, ask=input, out=print):
     from neko_common import read_settings
 
     parser = argparse.ArgumentParser(
-        description='Show the backups kept from before the apps drive was replaced (or Linux installed again), '
-        'and, with --release, say they may go: the usual retention then removes them, oldest first.'
+        description='Show the backups saved from before the apps drive was replaced (or Linux was installed again). '
+        'With --release, allow deleting them: the usual clean-up of old backups then deletes them, oldest first.'
     )
     parser.add_argument('--config', default='my-config.json', help='the settings setup was run with')
-    parser.add_argument('--release', action='store_true', help='let them go (asks first)')
+    parser.add_argument('--release', action='store_true', help='allow deleting them (asks first)')
     args = parser.parse_args(argv)
     config = read_settings(args.config)
     found, count, size = kept(config)
     if not count:
-        out('No backups from before a drive change are kept: there is nothing to let go.')
+        out('No backups from before a drive change are saved, so there is nothing to delete.')
         return 0
     out(
         f'{count} backup{"s" if count != 1 else ""} from before the drive change ({size / 1e9:.1f} GB) '
-        f'{"are" if count != 1 else "is"} kept until you restore from them or say they may go.'
+        f'{"are" if count != 1 else "is"} saved until you restore from them or allow deleting them.'
     )
     if not args.release:
-        out('To let them go: sudo python3 backup_origin.py --config my-config.json --release')
+        out('To allow deleting them: sudo python3 backup_origin.py --config my-config.json --release')
         return 0
-    out('Once they may go, each backup removes the oldest of them as it makes a new one. Restore first what you need.')
-    if ask('Type yes to let them go: ').strip().lower() != 'yes':
+    out('Once you allow it, each new backup deletes the oldest of them. Restore what you need first.')
+    if ask('Type yes to allow deleting them: ').strip().lower() != 'yes':
         out('Nothing was changed.')
         return 1
     let_go(config, found)
-    out('They may go now. Each backup keeps the number of backups your settings ask for, from now on.')
+    out('Done. From now on, each backup keeps only as many backups as your settings ask for.')
     return 0
 
 

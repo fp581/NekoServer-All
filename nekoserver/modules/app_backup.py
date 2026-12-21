@@ -35,9 +35,9 @@ ROOM_EXCEPTION = (
 def retention(keep):
     """What happens to older snapshots, as setup says it."""
     kept = (
-        'Every snapshot is kept (none is deleted to keep to a number)'
+        'Every snapshot stays (none is deleted to keep to a number)'
         if keep == 0
-        else f'The newest {keep} complete snapshots are kept; older ones are deleted after each successful run'
+        else f'NekoServer keeps the newest {keep} complete snapshots. Older ones are deleted after each successful run'
     )
     return f'{kept}. One exception: {ROOM_EXCEPTION}.'
 

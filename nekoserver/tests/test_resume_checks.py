@@ -129,7 +129,7 @@ class TheTable(unittest.TestCase):
         self.assertEqual(
             line,
             'Jellyfin was set up before, but it is not running now: setting it up again. '
-            'Your library and settings are kept.',
+            'Your library and settings stay as they are.',
         )
         self.assertNotIn('—', line)
 
@@ -396,7 +396,7 @@ class TheFoundPage(unittest.TestCase):
             [
                 'Setup stopped at Docker. Continue picks up there; 2 other parts are done, and 1 of them was '
                 'checked just now.',
-                words + ': Continue sets it up again. Your apps and their settings are kept.',
+                words + ': Continue sets it up again. Your apps and their settings stay as they are.',
             ],
         )
 

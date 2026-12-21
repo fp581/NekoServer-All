@@ -28,7 +28,7 @@ from modules import capacity, notifications, storage  # noqa: E402
 
 GIB = 1024**3
 
-PREREQUISITES = 'Prerequisite packages are installed. Your selected apps will be set up after you approve.'
+PREREQUISITES = 'The programs setup needs are installed. Setup installs the apps you chose after you approve.'
 WINDOW = (ROOT / 'setup-gui' / 'index.html').read_text(encoding='utf-8')
 
 
@@ -164,8 +164,8 @@ class CardAndAccessWordsTests(unittest.TestCase):
         self.assertEqual(cards['media_music'], 'Stream your music collection.')
 
     def test_tailscale_is_access_over_the_internet_through_the_private_network(self):
-        line = 'access your server over the internet through your private Tailscale network'
-        self.assertIn(f'Tailscale: {line}. The server is not opened to the public internet', explanations.ALWAYS)
+        line = 'reach your server over the internet through your private Tailscale network'
+        self.assertIn(f'Tailscale: {line}. Your server stays closed to the public internet', explanations.ALWAYS)
         self.assertIn('access through your private Tailscale network are always set up', explanations.PAGE_HINT)
         self.assertIn('access through your private Tailscale network are always set up', ' '.join(WINDOW.split()))
 
@@ -204,14 +204,14 @@ class StepInstructionsTests(unittest.TestCase):
             said.append, 'Phone', ['Open the app'], 'Enter: done', guided_setup.no_label('phone_ready')
         )
         self.assertIn(
-            'Return to the terminal afterward. Answer No (in the setup window: Not yet) to reopen the instructions '
-            'and try again; Enter: done',
+            'Then come back to the terminal. Answer No (in the setup window: Not yet) to see the steps again '
+            'and try once more. Enter: done',
             said,
         )
         said = []
         guided_setup.show_step(said.append, 'Phone', ['Open the app'], 'Enter: done', guided_setup.no_label(None))
         self.assertIn(
-            'Return to the terminal afterward. Answer No to reopen the instructions and try again; Enter: done', said
+            'Then come back to the terminal. Answer No to see the steps again and try once more. Enter: done', said
         )
 
 
@@ -288,8 +288,8 @@ class FinishHeadlineTests(unittest.TestCase):
         heading, more, lines = self.heading(
             a_summary('ready', backups, {'maintenance': 'success', 'app_backup': 'success'})
         )
-        self.assertEqual(heading, 'Installation complete. Scheduled backups and updates are enabled.')
-        self.assertEqual(more, 'Review the checks below to see what has been verified and what you can still try.')
+        self.assertEqual(heading, 'Installation complete. Your backups and updates now run on their own.')
+        self.assertEqual(more, 'The checks below show what NekoServer has tested and what you can still try.')
         self.assertEqual(lines[1:3], ['How things stand: ' + heading, more])
 
     def test_ready_without_them_keeps_the_plain_headline(self):
@@ -348,11 +348,11 @@ class LastLinesTests(unittest.TestCase):
     def test_scheduled_says_installation_complete(self):
         text = self.screen({'maintenance': {'status': 'success'}, 'app_backup': {'status': 'success'}})
         self.assertIn(said_as_one(wizard.NEXT_DONE), text)
-        self.assertIn('Installation complete. Scheduled backups and updates are enabled', text)
+        self.assertIn('Installation complete. The nightly backups', text)
 
     def test_done_without_the_schedules_does_not_claim_them(self):
         text = self.screen({'storage': {'status': 'success'}})
-        self.assertNotIn('Scheduled backups and updates are enabled', text)
+        self.assertNotIn('Installation complete', text)
         self.assertIn(said_as_one(wizard.NEXT_DONE_UNSCHEDULED), text)
 
 

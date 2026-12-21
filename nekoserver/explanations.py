@@ -8,13 +8,13 @@ module adds the one-line explanation under each."""
 STEP_EXPLANATIONS = {
     'system': 'Checks this PC: processor, memory, Python, Docker, firewall and the Linux it runs. Where SELinux is on, adds NekoServer\'s rules to it.',
     'network_storage': 'Connects the drives on your NAS, over iSCSI or NFS, when you switched that on.',
-    'storage': 'Asks which drives hold the apps, your media and the backups (one drive is enough), and mounts them.',
+    'storage': 'Asks which drives hold your apps, your media and the backups (one drive is enough), and opens them for use.',
     'capacity': 'Makes sure each drive has room for what will go on it.',
-    'recovery': 'Keeps a copy of NekoServer and your settings on the apps drive, so a reinstall can find them.',
+    'recovery': 'Saves a copy of NekoServer and your settings on the apps drive, so a reinstall can find them.',
     'account_credentials': 'Prepares a username and password for every app (random, or ones you choose).',
     'server_os': 'Stops the PC from going to sleep and keeps its logs from growing without end.',
     'docker': 'Installs Docker, which runs each app in its own container, with its data on the apps drive.',
-    'recovery_checkpoint': 'Records how Docker is set up, so the apps can be reattached after a reinstall.',
+    'recovery_checkpoint': 'Saves a note of how Docker is set up, so a reinstall can connect your apps again.',
     'media': 'Installs Jellyfin (movies and shows), Navidrome (music), Seerr, Sonarr, Radarr, Lidarr, Prowlarr and qBittorrent.',
     'photos': 'Installs Immich, your own photo backup and gallery, with an archive copy of every original.',
     'photo_preservation': 'Schedules a weekly copy of the photo originals and the photo database to the media and backups drive.',
@@ -38,10 +38,10 @@ STEP_EXPLANATIONS = {
     'notifications': 'Sends a message to your phone (through ntfy) when something fails.',
     'heartbeat': 'Lets an outside service notice when the server goes offline and tell you.',
     'host_backup': 'Schedules a nightly backup of the system settings NekoServer wrote.',
-    'maintenance': 'Schedules weekly app updates (each app snapshotted first, undone if a check fails) and a monthly '
-    'backup check (backups verified, and a test restore).',
+    'maintenance': 'Schedules weekly app updates, each with a snapshot first and undone if a check fails, and a '
+    'monthly backup check that tests bringing files back.',
     'backup_cards': 'Schedules a nightly copy of your photos and documents onto your backup cards, when one is plugged in.',
-    'family_nest': "Installs restic and the Family Nest's schedule; keeps room for a family member's backups, served on Tailscale addresses only.",
+    'family_nest': "Installs restic and the Family Nest's schedule. Saves room for a family member's backups, reachable on Tailscale addresses only.",
     'family_library': 'Gives your films, shows and music a Tailscale machine of their own, to share what you choose with family.',
 }
 
@@ -52,7 +52,7 @@ PACKAGES = {
     'tailscale': 'A private network between your own devices: your apps from anywhere, no open ports',
     'caddy': 'The home gateway: one address with HTTPS for all your apps',
     'samba': 'Shared folders on your home network',
-    'hdparm': 'Lets the HDD spin down when nothing uses it',
+    'hdparm': 'Lets the media drive spin down when nothing uses it',
     'smartmontools': "Reads the drives' own health reports (SMART)",
     'qrencode': 'Draws the QR codes you scan with your phone',
     'xdg-utils': 'Opens pages in your browser during setup',
@@ -90,7 +90,7 @@ PACKAGES = {
 PAGE_TITLE = 'What would you like this server to do?'
 PAGE_HINT = (
     'Backups, the dashboard and access through your private Tailscale network are always set up. '
-    'Switching something off later stops it and keeps its data.'
+    'If you switch something off later, it stops, and its data stays saved.'
 )
 PARTS = (
     ('apps', 'Apps'),
@@ -245,7 +245,7 @@ EXTRAS = (
         'step': 'assistant',
         'title': 'Add a local AI assistant',
         'explanation': 'Ask Neko, in the dashboard: it explains what the dashboard shows and what to do about a '
-        'problem, and can suggest a fix that runs only when you approve it. Its model runs on this PC; setup '
+        'problem. It can suggest a fix, and the fix runs only when you say so. Its model runs on this PC. Setup '
         'shows how much memory each model needs before you choose one.',
         'requires': 'Several GB of free memory for its model, and room for it on the apps drive.',
         'dashboard': 'terminal',
@@ -268,9 +268,9 @@ EXTRAS = (
         'step': 'media',
         'title': 'Downloads through a VPN',
         'explanation': "qBittorrent's downloads and Prowlarr's searches go through your VPN provider instead of your "
-        'home address; with the VPN down, qBittorrent downloads nothing. Your other apps are not changed. Setup asks '
+        'home address. When the VPN is down, qBittorrent downloads nothing. Your other apps do not change. Setup asks '
         "for your provider's WireGuard or OpenVPN file.",
-        'small': 'Needs a paid VPN plan that allows torrents: free plans usually forbid them. Streaming in Jellyfin '
+        'small': 'Needs a paid VPN plan that allows torrents. Free plans usually forbid them. Streaming in Jellyfin '
         'still uses your home address.',
         'requires': "A paid VPN plan that allows torrents, and your provider's WireGuard (.conf) or OpenVPN (.ovpn) file.",
         'dashboard': 'card',
@@ -289,8 +289,8 @@ EXTRAS = (
         'step': 'family_nest',
         'title': 'Family Nest - backups with family',
         'explanation': 'Back up the folders you choose to a family member\'s NekoServer in another house, and keep '
-        'room here for theirs. Backups are encrypted, travel over Tailscale only, and old ones are tidied up by '
-        'the server that keeps them. You set it up on the dashboard.',
+        'room here for theirs. Backups are encrypted and travel over Tailscale only. The server that stores them '
+        'cleans up old ones. You set it up on the dashboard.',
         'small': 'Both homes need NekoServer and Tailscale. No ports are opened on your router.',
         'requires': 'This server signed in to Tailscale, and a family member who runs NekoServer too.',
         'dashboard': 'add',
@@ -307,9 +307,9 @@ EXTRAS = (
         'title': 'My media and backup drives are in a NAS (a storage device on my home network)',
         'explanation': 'For a NAS that offers iSCSI disks (a WD My Cloud EX, Synology, QNAP...) or shares folders '
         'over NFS. The apps drive stays on this PC. Setup asks for the NAS\'s address, sees which of '
-        'the two it offers, and asks which disks or folders to use; it never formats one, and tries a shared '
-        'folder out before using it. '
-        'Experimental: tried in a test lab, not yet on many real NAS boxes (SUPPORT.md).',
+        'the two it offers, and asks which disks or folders to use. It never formats one, and it tests a shared '
+        'folder before using it. '
+        'This is new: it was tested in a lab, not yet on many real NAS boxes (SUPPORT.md).',
         'requires': 'A NAS on your home network that offers iSCSI disks or NFS shared folders.',
         'dashboard': 'terminal',
         'dashboard_why': "Setup asks for the NAS's address and which of its disks or folders to use, so a NAS is "
@@ -330,9 +330,9 @@ EXTRAS = (
         'step': 'backup_cards',
         'title': 'Backup cards',
         'explanation': 'Copy your photos and documents onto SD cards or USB sticks you keep somewhere else. '
-        'Each night a card is plugged in, NekoServer adds what is new; when a card is full it asks for the '
-        'next one. You choose the cards on the dashboard. The copies are not encrypted: keep the cards safe.',
-        'small': "Immich's original photos and videos, and Nextcloud's files. Cards formatted ext4 or exFAT; "
+        'Each night a card is plugged in, NekoServer adds what is new. When a card is full, it asks for the '
+        'next one. You choose the cards on the dashboard. The copies are not encrypted, so keep the cards somewhere safe.',
+        'small': "Immich's original photos and videos, and Nextcloud's files. The cards must be formatted ext4 or exFAT. "
         'NekoServer never formats one.',
         'requires': 'SD cards or USB sticks, formatted ext4 or exFAT.',
         'dashboard': 'add',
@@ -427,18 +427,20 @@ REVIEW_TITLE = 'Ready to install NekoServer'
 REVIEW_TITLE_AGAIN = 'Review your changes'
 # Under the review's title, and beside Continue on the page before it. On a server that is
 # set up already its apps are there: what holds is that nothing changes before the button.
-REVIEW_INTRO = 'Prerequisite packages are installed. Your selected apps will be set up after you approve. Review your choices before continuing.'
-REVIEW_INTRO_AGAIN = 'Review your choices. Setup applies them after you approve.'
-CHOOSE_NOTE = 'Prerequisite packages are installed. Your selected apps will be set up after you approve. Next, choose where to keep your apps and files.'
-CHOOSE_NOTE_AGAIN = 'Setup applies your changes after you approve. Continue to review your storage and other settings.'
-STORAGE_HEADING = 'Where your apps and files are kept'
+REVIEW_INTRO = 'The programs setup needs are installed. Setup installs the apps you chose after you approve. Check your choices first.'
+REVIEW_INTRO_AGAIN = 'Check your choices. Setup makes these changes after you approve.'
+CHOOSE_NOTE = 'The programs setup needs are installed. Setup installs the apps you chose after you approve. Next, you choose where to store your apps and files.'
+CHOOSE_NOTE_AGAIN = (
+    'Setup makes your changes after you approve. Press Continue to check your drives and other settings.'
+)
+STORAGE_HEADING = 'Where your apps and files are stored'
 INSTALL = 'Install selected apps'
 APPLY = 'Apply these changes'
 ALWAYS = (
     # The accounts page, before the review, has made or been given the PIN already.
     'The dashboard, with the PIN from the accounts page',
     'Backups of your apps and settings, weekly app updates and a monthly backup check',
-    'Tailscale: access your server over the internet through your private Tailscale network. The server is not opened to the public internet',
+    'Tailscale: reach your server over the internet through your private Tailscale network. Your server stays closed to the public internet',
     'Shared folders on your home network',
 )
 # Until each of these has its own page before the review, setup asks about it when it
@@ -448,7 +450,7 @@ ASKED_DURING = {
     'notifications': 'your ntfy notification address: the address your phone subscribes to for server alerts',
     'heartbeat': 'the check-in address of your outage service',
     'assistant': 'which AI model to use',
-    'download_vpn': "where the file from your VPN provider is, when none is kept yet (and its login, if it asks for one)",
+    'download_vpn': "where your VPN provider's file is, if none is saved yet (and its login, if it needs one)",
     'phone': 'signing in to Tailscale, and setting up your phone',
     # Asked right after Tailscale and the drives: a new home answers "No, this is a new home".
     'family_nest': 'whether to restore your folders from a Family Nest (with its Recovery Kit and passphrase)',
@@ -508,7 +510,7 @@ def review(config):
         sections.append(('Extras', extras))
     if left_out:
         sections.append(
-            ('Left out', [title + ' (stopped if this server has it; its data is kept)' for title in left_out])
+            ('Left out', [title + ' (if this server has it, it stops and its data stays saved)' for title in left_out])
         )
     sections += kept_or_made(again)
     sections.append(('Setup stops to ask you', [words[0].upper() + words[1:] for words in asked]))
@@ -524,9 +526,7 @@ def backup_chosen_ahead():
 
 # What the review says is always set up and what happens next: a first install's words,
 # or those of a server set up already (an update).
-UPDATE_HAPPENS = (
-    'This takes a few minutes, longer when new app versions are downloaded. Your accounts, settings and files are kept.'
-)
+UPDATE_HAPPENS = 'This takes a few minutes, longer when new app versions need downloading. Your accounts, settings and files stay as they are.'
 FIRST_HAPPENS = 'Setup takes about an hour. It installs the apps, makes an account in each one and connects them.'
 
 

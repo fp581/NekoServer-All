@@ -772,7 +772,7 @@ def not_restored(ctx, retry, reason):
         'The apps start now, without the restore. Run  sudo bash install.sh  again once the family nest answers: '
         'it offers the restore into the folders\' own places again. While the nest holds backups from before this '
         'server, no new backup goes to it until you restore them or choose Start new backups on the dashboard\'s '
-        'Family Nest page, so they are kept.'
+        'Family Nest page, so those backups stay safe.'
     )
 
 
@@ -827,8 +827,8 @@ def said_how_it_ended(ctx, ended):
         ctx.log(
             f'{TITLE}: the restore did not finish ({ended.get("message") or "no reason given"}). Setup stops here, '
             'so the apps do not start on half-restored folders. Run  sudo bash install.sh  again to restore into '
-            'the same places once more: the files restored so far are kept, and in a folder that was empty before, '
-            'a file cut off part-way is written again.'
+            'the same places once more. The files restored so far stay, and in a folder that was empty before, '
+            'a file cut off half way is written again.'
         )
         raise KeyboardInterrupt
 
@@ -877,7 +877,7 @@ def wait_for_restore(folder, log, sleep=time.sleep, clock=time.monotonic, every=
             found = json_object(result)  # it may have ended just now
             if found.get('state') in ('completed', 'failed'):
                 return found
-            return {'state': 'failed', 'message': 'the restore job stopped before it finished'}
+            return {'state': 'failed', 'message': 'the restore stopped before it finished'}
         if clock() - said >= every:
             said = clock()
             log(f'{TITLE}: still restoring ({int((said - started) // 60)} minutes so far)...')

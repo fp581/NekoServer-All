@@ -105,8 +105,8 @@ REFUSALS = {
     'of yours inside it, beside them.',
     'not_mounted': 'Nothing is mounted at {mount} now, so {path} is an empty folder on this PC, not your {what}. '
     'Switch the NAS or the drive on (or mount it), then try again. Nothing was changed.',
-    'bare_mount_folder': '{path} is a folder on the disk Linux runs from, in the place where drives and shares are '
-    'mounted, and nothing is mounted there now. Mount the drive or the share first, then try again.',
+    'bare_mount_folder': '{path} is a folder on the system drive (the drive Linux runs from), in the place where '
+    'drives and shares are opened, and nothing is open there now. Open the drive or the share first, then try again.',
     'not_permanent': '{mount} is connected only until the next restart (it is not in /etc/fstab), so the apps would '
     'lose {path} then. Make it permanent first (Disks: "Mount at system startup", or a line in /etc/fstab), then '
     'try again.',

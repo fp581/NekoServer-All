@@ -1570,7 +1570,7 @@ class SetupByHandDuringAnUpgrade(unittest.TestCase):
                 stopped = self.run_guard(journal, lock)
                 self.assertEqual(stopped.returncode, 1)
                 self.assertNotIn('went-on', stopped.stdout)
-                self.assertIn('upgrade is at work', stopped.stderr)
+                self.assertIn('upgrade is running', stopped.stderr)
                 # The upgrade's own setup (and its way back) goes on.
                 self.assertIn('went-on', self.run_guard(journal, lock, NEKOSERVER_KEEP_SYSTEM='1').stdout)
 

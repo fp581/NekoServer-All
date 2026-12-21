@@ -111,7 +111,7 @@ class RestorePointTests(unittest.TestCase):
         self.assertIn('DATED IN THE FUTURE', family_nest.restore_point_label(future))
         # The question says what the restore does (client.rs restores in place, never overwriting).
         hint = questions.Q['nest_restore_point']['hint']
-        self.assertIn('a file already there is kept, never overwritten', hint)
+        self.assertIn('A file already there stays as it is and is never overwritten', hint)
         self.assertNotIn('beside it', hint)
 
     def test_the_restore_is_asked_into_the_folders_own_places(self):

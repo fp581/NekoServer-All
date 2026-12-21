@@ -134,8 +134,8 @@ WELCOME = [
     '  6. Schedule backups, weekly app updates and a monthly backup check, then run a first checkup and backup.',
     '',
     'Have ready: the drives you want to use, plugged in and already formatted (one drive, or the',
-    'disk Linux runs from, with about 70 GB free is enough; a USB drive of 16 GB or more for an',
-    'offline copy is optional), your phone, and about an hour.',
+    'system drive (the drive Linux runs from), with about 70 GB free is enough; a USB drive of',
+    '16 GB or more for an offline copy is optional), your phone, and about an hour.',
     'It pauses whenever it needs you and explains what to do.',
     'Nothing is formatted or deleted. You can stop with Ctrl+C and run it again later;',
     'it continues where it stopped.',
@@ -482,9 +482,9 @@ def first_page_question(path, window):
     # On a server that is set up already (an update) its apps are installed:
     # what this page holds is that nothing changes before the approval.
     if neko_common.server_exists(read_json(path) or {}):
-        first = 'Nothing changes until you approve.'
+        first = 'Nothing changes until you say yes.'
     else:
-        first = 'Prerequisite packages are installed. Your selected apps will be set up after you approve.'
+        first = 'The programs setup needs are installed. Setup installs the apps you chose after you approve.'
     # Only where the window is really open: a PC without a desktop was told to use one.
     window_too = ' (or use the setup window)' if window is not None and setup_progress.has_window() else ''
     return (
@@ -835,8 +835,8 @@ def show_addresses(data, output):
 
 
 NEXT_DONE = [
-    '  Installation complete. Scheduled backups and updates are enabled: the nightly backups, the weekly',
-    '  app updates and the monthly backup check run on their own; the dashboard shows how they are doing.',
+    '  Installation complete. The nightly backups, the weekly app updates and the monthly backup check',
+    '  run on their own from now on. The dashboard shows how they are doing.',
 ]
 # Every step done, but the backups or the updates are not available on this system.
 NEXT_DONE_UNSCHEDULED = [
@@ -939,17 +939,17 @@ REASONS = {
     'step_waits_for_another': 'it runs by itself once the part before it is done',
     'container_missing': 'it was not installed',
     'container_not_running': 'it is installed but not running',
-    'still_starting': 'it is still starting; look again in a minute',
-    'docker_did_not_answer': 'NekoServer could not ask the program that runs the apps',
+    'still_starting': 'it is still starting, so look again in a minute',
+    'docker_did_not_answer': 'Docker, the program that runs the apps, did not answer',
     'saved_login_refused': "NekoServer couldn't sign in with the saved credentials",
     'saved_login_worked': 'NekoServer used the saved login successfully',
     'account_step_not_finished': 'its account is not made yet',
-    'no_login_kept': 'NekoServer keeps no login for this app',
+    'no_login_kept': 'NekoServer has no saved login for this app',
     'not_installed_yet': 'comes after it is installed',
     'no_answer': 'it did not answer when NekoServer opened it',
     'not_asked': 'NekoServer has not opened it yet',
     'nobody_tried_yet': 'nobody has tried this yet',
-    'empty_library': 'your library is empty: add a video or a song you own, or leave this test for later',
+    'empty_library': 'your library is empty. Add a video or a song you own, or leave this test for later',
     'you_chose_later': 'you chose to try this later',
     'you_said_it_did_not_work': 'you said this did not work',
     'has_not_run_yet': 'this backup has not run yet',
@@ -968,8 +968,8 @@ REASONS = {
     'account_not_confirmed': 'the app did not take the saved login, so its account is not confirmed',
     'browser_signed_in_now': "this PC's Firefox is signed in (seen during this setup)",
     'browser_signed_in_earlier': "this PC's Firefox was signed in by an earlier setup. It was not looked at this time, because Firefox was open",
-    'browser_waits_for_firefox_closed': 'Firefox was open; NekoServer signs it in once you close it for a minute',
-    'browser_not_signed_in': "this PC's Firefox is not signed in; the app asks for its login when opened",
+    'browser_waits_for_firefox_closed': 'Firefox was open. NekoServer signs it in once you close Firefox for a minute',
+    'browser_not_signed_in': "this PC's Firefox is not signed in, so the app asks for its login when you open it",
     'browser_not_tried_here': "this PC's Firefox was not signed in by setup",
 }
 TEST_TITLES = {
@@ -986,14 +986,14 @@ TEST_TITLES = {
 # and the backups and the updates are scheduled (finish_states.summary's "scheduled");
 # ready without them keeps `ready_unscheduled`.
 OUTCOMES = {
-    'ready': 'Installation complete. Scheduled backups and updates are enabled.',
+    'ready': 'Installation complete. Your backups and updates now run on their own.',
     'ready_unscheduled': 'NekoServer is ready.',
     # Neutral on purpose: the terminal's headline above it already says "almost ready" or
     # how many things stop setup, and a second verdict here could contradict it.
     'pending': 'Not finished yet. What is left is listed below.',
     'attention': 'Setup needs attention.',
 }
-READY_MORE = 'Review the checks below to see what has been verified and what you can still try.'
+READY_MORE = 'The checks below show what NekoServer has tested and what you can still try.'
 # The backups on the finishing page: one line when every first backup passed, else each one.
 BACKUPS_DONE = 'Initial backups completed'
 
@@ -1025,7 +1025,7 @@ def backup_states(summary):
 
 
 # A backup's state in the window's words: one that has not run is not verified.
-BACKUP_WORDS = {'done': 'its last run passed', 'not_tested': 'not run yet, so nothing is verified yet'}
+BACKUP_WORDS = {'done': 'its last run passed', 'not_tested': 'it has not run yet, so nothing is tested yet'}
 
 
 def backup_said(found):
@@ -1328,7 +1328,7 @@ def what_found(found):
             'has your settings. Nothing is installed from this copy yet.'
         ]
     return [
-        'Your answers from an earlier start of setup are saved here. Prerequisite packages are installed. Your selected apps will be set up after you approve.'
+        'Your answers from an earlier start of setup are saved here. The programs setup needs are installed. Setup installs the apps you chose after you approve.'
     ]
 
 
@@ -1483,7 +1483,7 @@ def retry_unfinished(execute, args, code, default_state, asked=None, output=prin
         names = still_to_retry(states, plan, tried, most)
         if not names:
             break
-        output('\nThese steps are not finished. Each can be tried now:')
+        output('\nThese steps did not finish. You can try each one again now:')
         rows = [retry_row(number, name, states, ran, plan) for number, name in enumerate(names, 1)]
         with setup_progress.waiting_at_most_an_hour(output):
             answer = (asked or guided_setup.retry_question)(rows)

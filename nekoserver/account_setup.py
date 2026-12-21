@@ -313,7 +313,7 @@ SIGN_IN_REQUIRED = ('enabled', 'disabledforlocaladdresses', 'disabledforlocalhos
 ARR_LET_IN = (
     'not tried: this app lets computers at home in without a password (in the app: Settings, General, '
     'Security, Authentication Required, "Disabled for Local Addresses"), so the saved password could not be '
-    'tried; the saved login is kept. Choose "Enabled" there for NekoServer to check this login'
+    'tried. The saved login stays saved. Choose "Enabled" there for NekoServer to check this login'
 )
 
 
@@ -406,8 +406,8 @@ def arr_password_proved(client, entry, method, key):
 
 QBITTORRENT_LET_IN = (
     'not tried: qBittorrent lets some computers in without a password (in qBittorrent: Tools, Options, '
-    'Web UI, "Bypass authentication for clients ..."), so the saved password could not be tried; the saved '
-    'login is kept. Untick those for NekoServer to check this login'
+    'Web UI, "Bypass authentication for clients ..."), so the saved password could not be tried. The saved '
+    'login stays saved. Untick those for NekoServer to check this login'
 )
 
 
@@ -502,7 +502,7 @@ def seerr_signed_in_as(client, result, entry):
 
 SEERR_PASSWORD_OFF = (
     'not tried: password sign-in is switched off in Seerr (Settings, Users, "Enable Local Sign-In"), '
-    'so Seerr takes no password and the saved one could not be tried; the saved login is kept. Switch it '
+    'so Seerr takes no password and the saved one could not be tried. The saved login stays saved. Switch it '
     'on again for NekoServer to check this login'
 )
 
@@ -1022,7 +1022,7 @@ def not_verified(config, app, entry, exc, output, pending, broken=False):
         advice = f'Do what the line of {admin} says first: once that login is right, this one is tried again with it.'
     if app == 'immich' and isinstance(exc, (NotAnswering, NotRunning)) and immich_waits_for_its_photos(config):
         reason, advice = PHOTOS_FIRST
-    output(f'{store.APPS[app][0]}: not verified ({reason}); the saved login is kept. {advice}')
+    output(f'{store.APPS[app][0]}: not verified ({reason}). The saved login stays saved. {advice}')
 
 
 # After a new HDD, Immich restarts over and over until its photos are back, so

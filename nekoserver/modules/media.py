@@ -232,11 +232,13 @@ def replacement(dest, rendered):
         raise RuntimeError(
             f'{dest} was changed by hand, so setup leaves it alone. To let setup write a fresh one '
             f'(with your current settings), rename it, for example to compose.mine.yaml, and run '
-            f'setup again; your copy stays next to it'
+            f'setup again. Your copy stays next to it'
         )
     backup = safe_path(dest.parent / f'compose.before-{int(time.time())}.yaml')
     if backup.exists() and backup.read_text() != current:
-        raise RuntimeError(f'Template backup {backup} differs; preserved for review')
+        raise RuntimeError(
+            f'An earlier saved copy, {backup}, differs from this file. Setup leaves both as they are: look at them, then run setup again'
+        )
     return backup, current
 
 
@@ -650,7 +652,7 @@ def not_started(failed):
     reasons = ' | '.join(failed)
     if 'run setup again' not in reasons:
         reasons += '. Fix that, then run setup again'
-    return f'Some apps did not start. {reasons} (the apps that started are kept)'
+    return f'Some apps did not start. {reasons} (the apps that started keep running)'
 
 
 # The place in the apps where the person's own folders are seen (existing_media.CONTAINER).

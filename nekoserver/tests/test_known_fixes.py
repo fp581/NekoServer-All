@@ -57,7 +57,7 @@ REASONS = {
     'drive_missing': (
         'The drive chosen as the HDD (movies, shows, Nextcloud files and backups) (UUID 5fa5-0000) is not connected, '
         'or is not formatted ext4, xfs or btrfs. Connect it and run setup again.',
-        'Drive UUID 1a2b-3c4d not found; connect the disk and use lsblk -f',
+        'The drive with ID 1a2b-3c4d is not connected. Plug it in (lsblk -f lists the drives this PC sees)',
         'Drive check failed: /mnt/nekoserver-media should be the HDD (UUID 5fa5-0000, ext4); nothing is mounted there',
         'Drive check failed: the media drive (UUID 5fa5-0000, ext4) is not connected. Linux shows no drive at /mnt/nekoserver-media',
         'External drive missing',
@@ -390,7 +390,7 @@ class RetryAtTheEndTests(unittest.TestCase):
         self.assertEqual([row['answer'] for row in rows], ['1', '2'])
         self.assertEqual(rows[0]['fix']['id'], 'docker_down')
         self.assertIsNone(rows[1]['fix'])
-        self.assertEqual(said[0], '\nThese steps are not finished. Each can be tried now:')
+        self.assertEqual(said[0], '\nThese steps did not finish. You can try each one again now:')
 
     def test_a_refused_retry_is_said_and_the_list_comes_again(self):
         busy = RuntimeError('An app update is running right now')

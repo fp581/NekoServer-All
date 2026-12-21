@@ -1154,7 +1154,7 @@ class FamilyNestTests(unittest.TestCase):
             self.system.write(path, 'x')
         self.plan = self.system.plan()
         preview = self.plan.describe({'backups'})
-        self.assertIn('nekoserver-nest holds the Family Nest slots', preview)
+        self.assertIn('nekoserver-nest holds the Family Nest spaces', preview)
         self.assertNotIn("Not NekoServer's, so these stay", preview)
         self.remove({'server', 'backups'})
         for path in ('/mnt/nekoserver-media/nekoserver-nest', '/mnt/nekoserver-media/recovery-tests'):
@@ -1470,7 +1470,7 @@ class FollowUpTests(unittest.TestCase):
             any('could not remove the folder /srv/nekoserver (Device or resource busy)' in line for line in self.shown),
             self.shown,
         )
-        self.assertIn('/srv/nekoserver (the mount folder: Device or resource busy)', left)
+        self.assertIn('/srv/nekoserver (the folder a drive opens at: Device or resource busy)', left)
         self.assertFalse(any('is not empty' in line for line in self.shown))
 
     def test_main_does_not_say_done_when_something_is_left(self):
@@ -1801,7 +1801,7 @@ class ExclusionTests(unittest.TestCase):
 
     def test_a_drives_change_left_unfinished_stops_it(self):
         self.system.write('/etc/nekoserver-backups/storage/journal.json', '{}')
-        with self.assertRaisesRegex(uninstaller.Stopped, 'A change of drives is not finished yet'):
+        with self.assertRaisesRegex(uninstaller.Stopped, 'A change of drives stopped half way'):
             self.remove()
         self.assert_nothing_deleted()
 
@@ -1841,7 +1841,7 @@ class ExclusionTests(unittest.TestCase):
         lock.write_text('')
         with lock.open() as job:
             fcntl.flock(job, fcntl.LOCK_EX)
-            with self.assertRaisesRegex(uninstaller.Stopped, 'job is still working'):
+            with self.assertRaisesRegex(uninstaller.Stopped, 'task is still working'):
                 self.remove()
         self.assert_nothing_deleted()
 
@@ -1859,7 +1859,7 @@ class ExclusionTests(unittest.TestCase):
         lock.write_text('')
         with lock.open() as job:
             fcntl.flock(job, fcntl.LOCK_EX)
-            with self.assertRaisesRegex(uninstaller.Stopped, 'job is still working'):
+            with self.assertRaisesRegex(uninstaller.Stopped, 'task is still working'):
                 self.remove()
         self.assert_docker_untouched()
         self.assert_nothing_deleted()

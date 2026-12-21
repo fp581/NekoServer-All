@@ -96,7 +96,7 @@ class ExtraDriveTests(unittest.TestCase):
             places,
         )
         for path, key in (('/backups', 'backups'), ('/photos', 'photos'), ('/library', 'media'), ('/cloud', 'cloud')):
-            self.assertRegex(places, self.at(D3 + path) + r' \(\S+\): kept unless you choose ' + str(NUMBER[key]))
+            self.assertRegex(places, self.at(D3 + path) + r' \(\S+\): stays unless you choose ' + str(NUMBER[key]))
         self.assertIn(
             D4 + " (a drive of its own: nothing of NekoServer's is placed there; what is on it stays)", places
         )
@@ -107,7 +107,7 @@ class ExtraDriveTests(unittest.TestCase):
 
     def test_old_copies_are_named_under_their_drive_and_kept_unless_chosen(self):
         places = self.plan.places()
-        old = ' from a move on the Drives page; kept unless you choose ' + str(NUMBER['old'])
+        old = ' from a move on the Drives page. It stays unless you choose ' + str(NUMBER['old'])
         d3_line = next(i for i, line in enumerate(places) if line.startswith('   - ' + D3 + ' '))
         media_line = next(i for i, line in enumerate(places) if line.startswith('   - ' + MEDIA + ' '))
         music = next(i for i, line in enumerate(places) if self.at(OLD_MUSIC) in line)
@@ -327,7 +327,7 @@ class MadeFolderTests(unittest.TestCase):
         self.assertGreater(made, drive)
         self.assertNotIn('   - ', lines[made])  # under the drive, not a place of its own
         self.assertIn('made by the Media folders page', lines[made])
-        self.assertIn('kept, never removed', lines[made])
+        self.assertIn('which stays and is never deleted', lines[made])
         self.assertEqual(sum((D4 + '/media/movies') in line for line in lines), 1)
 
     def test_its_parent_is_not_listed_as_not_nekoservers_and_nothing_of_it_goes(self):

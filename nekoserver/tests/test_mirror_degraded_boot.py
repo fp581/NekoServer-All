@@ -53,7 +53,7 @@ class BindLinesTests(unittest.TestCase):
             notes,
             [
                 '/srv/nekoserver: the earlier drive (UUID=dead) is not connected; its line in /etc/fstab is '
-                f'replaced by one for the folder {APPS} on the disk Linux runs from'
+                f'replaced by one for the folder {APPS} on the system drive'
             ],
         )
         theirs = '/home/me /srv/nekoserver none bind 0 0'
@@ -62,7 +62,7 @@ class BindLinesTests(unittest.TestCase):
         self.assertEqual(
             str(refused.exception),
             f'/etc/fstab already has a line for /srv/nekoserver, which NekoServer did not write for the folder '
-            f'{APPS}:\n    {theirs}\nTake that line out of /etc/fstab, unmount what is mounted there '
+            f'{APPS}:\n    {theirs}\nTake that line out of /etc/fstab, close what is open there '
             '(sudo umount <folder>), and run  sudo bash install.sh  again.',
         )
 

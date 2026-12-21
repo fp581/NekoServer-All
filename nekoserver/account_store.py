@@ -406,10 +406,12 @@ def ask_login(app, existing, value, prompt, password_prompt, output, on_page=Fal
 
 PAGE_TITLE = 'How would you like to set up your app accounts?'
 PAGE_HINT = (
-    'Each selected app has a separate account. NekoServer stores its required credentials privately so it can '
-    'connect and check the apps.'
+    'Each app you chose has its own account. NekoServer saves each login privately, so it can connect the apps '
+    'and check them.'
 )
-EXISTING = 'This app has data already: enter its current login. The account in the app is not changed or reset.'
+EXISTING = (
+    'This app already has data. Enter its current login. NekoServer does not change or reset the account in the app.'
+)
 
 
 def fresh(config, app):
@@ -601,7 +603,7 @@ def made_for_you(config, apps, output=print):
         }
         save(config, value)
         output(
-            f'{APPS[app][0]}: made a login with a strong password (username {username}). It is kept with your '
+            f'{APPS[app][0]}: made a login with a strong password (username {username}). It is saved with your '
             'other app logins (ACCOUNT-SETUP.md says where).'
         )
 

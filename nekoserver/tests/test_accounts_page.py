@@ -72,11 +72,14 @@ class AccountsPageTests(unittest.TestCase):
             ['Create strong passwords for me (recommended)', 'Choose my own logins'],
         )
         self.assertEqual(account_store.PAGE_TITLE, asked['title'])
-        self.assertIn('stores its required credentials privately', account_store.PAGE_HINT)
+        self.assertIn('saves each login privately', account_store.PAGE_HINT)
         # Nothing asks app by app who picks its login, and no promise about email is made.
         self.assertNotIn('login_who', questions.Q)
         self.assertNotIn('No email is sent', questions.Q['login_email']['hint'])
-        self.assertIn('Email delivery and password recovery depend on how', questions.Q['login_email']['hint'])
+        self.assertIn(
+            'can send you email, such as a password reset, depends on its own settings',
+            questions.Q['login_email']['hint'],
+        )
 
     def test_strong_passwords_for_me_is_one_answer_for_every_app(self):
         person = Person('1')
@@ -169,7 +172,7 @@ class AccountsPageTests(unittest.TestCase):
         self.assertEqual((entry['username'], entry['allow_create'], entry['source']), ('mary.smith', False, 'custom'))
         self.assertEqual(saved['apps']['immich']['source'], 'generate')
         self.assertIn('  Existing app data: enter the current login; it will not be reset.', said)
-        self.assertIn('not changed or reset', account_store.EXISTING)
+        self.assertIn('does not change or reset', account_store.EXISTING)
 
     def test_a_store_from_before_reads_and_an_app_added_later_follows_its_choice(self):
         # "per-app" (the older name) is your own logins; both names load.

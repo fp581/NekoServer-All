@@ -158,7 +158,8 @@ class PageTests(Base):
         )
         self.assertEqual(review['Extras'], ['Add a local AI assistant'])
         self.assertEqual(
-            review['Left out'], ['Photos and phone backup - Immich (stopped if this server has it; its data is kept)']
+            review['Left out'],
+            ['Photos and phone backup - Immich (if this server has it, it stops and its data stays saved)'],
         )
         self.assertIn('It never formats a drive and never deletes your files.', review['What happens next'])
         # What it still stops for is said, and only for the parts chosen.
@@ -262,7 +263,7 @@ class TerminalTests(Base):
         self.assertTrue(started)
         self.assertEqual(len(asked), 2)  # Enter to go on from the first page, then the one approval
         self.assertIn(
-            'Prerequisite packages are installed. Your selected apps will be set up after you approve.', asked[0]
+            'The programs setup needs are installed. Setup installs the apps you chose after you approve.', asked[0]
         )
         self.assertIn('Install selected apps? Type yes to go on, back to change your choices, or no to stop', asked[1])
         self.assertIn('=== What would you like this server to do? ===', said)
@@ -404,7 +405,7 @@ class TerminalTests(Base):
 
         started, said, saved = run('', 'no')
         self.assertEqual(order, ['page', 'drives', 'approval'])
-        self.assertIn('Where your apps and files are kept:', said)
+        self.assertIn('Where your apps and files are stored:', said)
         self.assertIn('  - Apps drive: drive 2 (sdb1: 466 GB SSD)', said)
         self.assertFalse(started)
         self.assertEqual(saved, settings())  # no: nothing of it was saved

@@ -245,14 +245,14 @@ OWN_REPORT = 'a schedule whose own report says whether it ran'  # a step whose t
 # step: (its look, what stays as it is while it is set up again)
 CHECKS = {
     'storage': (drives, 'Nothing on your drives is erased.'),
-    'docker': (engine, 'Your apps and their settings are kept.'),
-    'media': (containers_of('media'), 'Your library and settings are kept.'),
-    'photos': (containers_of('photos'), 'Your photos and settings are kept.'),
-    'nextcloud': (containers_of('nextcloud'), 'Your files and settings are kept.'),
+    'docker': (engine, 'Your apps and their settings stay as they are.'),
+    'media': (containers_of('media'), 'Your library and settings stay as they are.'),
+    'photos': (containers_of('photos'), 'Your photos and settings stay as they are.'),
+    'nextcloud': (containers_of('nextcloud'), 'Your files and settings stay as they are.'),
     'tailscale': (tailnet, NOTHING_LOST),
-    'gateway_tailnet': (private_addresses, 'What you set up on your phone is kept.'),
+    'gateway_tailnet': (private_addresses, 'What you set up on your phone stays as it is.'),
     'gateway_lan': (service('nekoserver-gateway-lan.service', 'Access at home'), NOTHING_LOST),
-    'dashboard': (service('nekoserver-dashboard.socket', 'The dashboard'), 'Its settings are kept.'),
+    'dashboard': (service('nekoserver-dashboard.socket', 'The dashboard'), 'Its settings stay as they are.'),
     'accounts': (logins, 'No account is made again and no password is changed.'),
 }
 

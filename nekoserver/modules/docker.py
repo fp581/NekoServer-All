@@ -38,7 +38,7 @@ def mounted_data_root(root):
         raise RuntimeError(f'Persistent data path does not exist: {root}')
     mountpoint = findmnt('TARGET', root, '--target')
     if mountpoint == '/':
-        raise RuntimeError(f'{root} is on the OS filesystem; mount the data SSD first')
+        raise RuntimeError(f'{root} is on the system drive. Open the apps drive there first (run setup again)')
     if mountpoint is None or Path(mountpoint) != root:
         raise RuntimeError(f'Data root must itself be a mountpoint, not a child of {mountpoint}')
     return mountpoint, findmnt('SOURCE', root, '--target')
@@ -67,7 +67,9 @@ def prepare_daemon_config(path, target):
         or features.get('containerd-snapshotter') is True
         or features.get('containerd-migration') is True
     ):
-        raise RuntimeError('containerd image store requires separate verified migration; refusing backend switch')
+        raise RuntimeError(
+            'Docker uses the containerd image store here. Setup does not switch it, because that needs a move of its own'
+        )
     features['containerd-snapshotter'] = False
     content['data-root'] = str(target)
     bound_logs(content)
@@ -142,7 +144,7 @@ def validate_daemon(content, run=subprocess.run):
         )
     said = (checked.stdout + checked.stderr).strip()
     if checked.returncode and 'unknown flag' not in said:
-        raise RuntimeError(f'Docker refuses the new /etc/docker/daemon.json ({said[-300:]}); nothing was changed')
+        raise RuntimeError(f'Docker refuses the new /etc/docker/daemon.json ({said[-300:]}). Nothing was changed')
 
 
 # Docker keeps container logs forever by default (json-file without rotation), which
@@ -203,14 +205,14 @@ def check_existing_docker(target):
         if (target.parent / 'installer/host-checkpoint.json').is_file():
             # The usual reason: Linux was reinstalled and the SSD put back. Name the way out.
             raise RuntimeError(
-                f'The SSD already holds the apps of an earlier NekoServer install ({target}); after '
+                f'The apps drive already holds the apps of an earlier NekoServer install ({target}). After '
                 f'reinstalling Linux they are taken over with a check of the Docker version first, not by '
                 f'setup itself. Follow "Replace the OS and reattach the existing store" in RECOVERY.md '
                 f'(sudo python3 {target.parent}/installer/releases/v{VERSION}/recover.py reattach), '
                 f'then run setup again'
             )
         raise RuntimeError(
-            f'{target} is not empty; refusing to adopt existing Docker data without migration verification'
+            f'{target} is not empty. Setup does not take over Docker data that is already there without a checked move'
         )
 
 
@@ -221,7 +223,9 @@ def write_atomic(path, payload):
 def verify_classic_store():
     status = call(['docker', 'info', '--format', '{{json .DriverStatus}}'])
     if 'io.containerd.snapshotter' in status:
-        raise RuntimeError('Docker containerd image store is outside this data-root plan; separate migration required')
+        raise RuntimeError(
+            'Docker uses the containerd image store, which setup does not handle. Moving it needs a move of its own'
+        )
     try:
         json.loads(status)
     except ValueError:
@@ -267,7 +271,9 @@ def install_storage_guard(config):
     override = DOCKER_STORAGE_DROPIN
     desired = guard_contents(config, runtime)
     if override.exists() and not safe_path(override).read_text().startswith('# Managed by NekoServer\n'):
-        raise RuntimeError('Unmanaged Docker storage override; refusing overwrite')
+        raise RuntimeError(
+            'Docker\'s storage setting file was not written by NekoServer, so setup does not overwrite it'
+        )
     write_atomic(override, desired)
     call(['systemctl', 'daemon-reload'])
 
@@ -278,7 +284,9 @@ def ensure_active_compose(settings):
     if result.returncode == 0:
         return
     if not settings.get('install_engine', False):
-        raise RuntimeError('Docker Compose missing; set docker.install_engine=true before --apply')
+        raise RuntimeError(
+            'Docker Compose is not installed. To let setup install it, set "install_engine" to true under "docker" in my-config.json'
+        )
     host.current().install(['docker-compose'])
     call(['docker', 'compose', 'version'])
 
@@ -344,10 +352,14 @@ def keep_running(context, settings, daemon_file, daemon, target, root):
     """Docker already runs from the SSD: its settings and guard are checked and written
     again, and the containers it runs are not restarted."""
     if not daemon_file.exists() or json.loads(daemon_file.read_text()).get('data-root') != str(target):
-        raise RuntimeError('Active Docker root is correct but daemon.json differs; inspect before changing')
+        raise RuntimeError(
+            'Docker runs from the right folder, but /etc/docker/daemon.json says something else. Look at it before setup changes it'
+        )
     override = DOCKER_STORAGE_DROPIN
     if not override.exists() or f'RequiresMountsFor={root}' not in override.read_text():
-        raise RuntimeError('Active Docker lacks verified storage mount guard; stop service before configuring')
+        raise RuntimeError(
+            'Docker is running without the guard that waits for the apps drive. Stop Docker (sudo systemctl stop docker), then run setup again'
+        )
     ensure_active_compose(settings)
     context.log('Docker already running with expected data-root and existing SSD guard')
     verify_classic_store()
@@ -370,7 +382,7 @@ def check_stopped_store(daemon_file, target):
         and json.loads(daemon_file.read_text()).get('features', {}).get('containerd-snapshotter') is not False
     ):
         raise RuntimeError(
-            'Stopped existing Docker backend is unverified; start and inspect it before changing storage settings'
+            'Docker is stopped, and setup cannot check how it is set up. Start Docker and look at it before setup changes where it stores its data'
         )
 
 
@@ -384,7 +396,9 @@ def install_engine(settings):
     )
     if not (has_docker and has_compose):
         if not settings.get('install_engine', False):
-            raise RuntimeError('Docker missing; set docker.install_engine=true before --apply')
+            raise RuntimeError(
+                'Docker is not installed. To let setup install it, set "install_engine" to true under "docker" in my-config.json'
+            )
         host.current().install(['docker', 'docker-compose'])
 
 

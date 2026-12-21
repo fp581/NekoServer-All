@@ -188,7 +188,7 @@ def choose_port(ctx, port, running=None):
     spare = next((p for p in SPARE_PORTS if p not in taken and (p == running or port_free(p))), None)
     if spare is None:
         raise RuntimeError(
-            f'Port {port} is used by another program on this PC, and none of the spare ports {SPARE_PORTS.start}-{SPARE_PORTS.stop - 1} is free either; set "port" under "dashboard" in my-config.json to a free port'
+            f'Port {port} is used by another program on this PC, and none of the spare ports {SPARE_PORTS.start}-{SPARE_PORTS.stop - 1} is free either. Set "port" under "dashboard" in my-config.json to a free port'
         )
     ctx.log(
         f'Dashboard: port {port} is used by another program on this PC, so the dashboard uses port {spare} instead (kept in the settings, so its address stays the same)'
@@ -1020,7 +1020,7 @@ def check_payloads(payloads):
             raise RuntimeError(
                 f'The installed dashboard file {path} differs from the one in this release (same version). '
                 'If this release is the newer download, move that release folder away '
-                f'(sudo mv {path.parent} {path.parent}.old) and run setup again; files you changed yourself are kept'
+                f'(sudo mv {path.parent} {path.parent}.old) and run setup again. Files you changed yourself stay as they are'
             )
         if path.name == native_runtime.NAME and path.stat().st_mode & 0o005 != 0o005:
             raise RuntimeError(
@@ -1050,7 +1050,9 @@ def install_smart(cfg):
         return
     family = host.current()
     if not family.available('smartmontools'):
-        raise RuntimeError('smartmontools unavailable; update the system normally and retry')
+        raise RuntimeError(
+            'Your Linux does not offer smartmontools right now. Update the system as usual, then try again'
+        )
     family.install(['smartmontools'])
 
 

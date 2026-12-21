@@ -172,7 +172,7 @@ class MountTests(unittest.TestCase):
         record = role(APPS, APPS)
         self.assertEqual(storage.subvolume_of(record), APPS)
         self.assertEqual(storage.mount_and_check('root-0001', '/srv/nekoserver', APPS, 'ext4', folder=APPS), APPS)
-        with self.assertRaisesRegex(RuntimeError, 'a restart would mount a different tree'):
+        with self.assertRaisesRegex(RuntimeError, 'After a restart, a different part of the drive would open'):
             storage.mount_and_check('root-0001', '/srv/nekoserver', '/@' + APPS, 'ext4', folder=APPS)
         with self.assertRaisesRegex(RuntimeError, 'storage subvolume must be the folder findmnt shows'):
             storage.subvolume_of({**record, 'subvolume': 'apps folder'})
@@ -311,9 +311,9 @@ class SnapshotTests(unittest.TestCase):
         with mock.patch.object(storage, 'system_snapshots', return_value=['snapper']):
             said = drive_table.system_caution()
         self.assertTrue(
-            said.startswith(drive_table.SYSTEM_DISK + ' This PC also keeps snapshots of that disk (snapper)')
+            said.startswith(drive_table.SYSTEM_DISK + ' This PC also takes snapshots of that drive (snapper)')
         )
-        self.assertIn('files deleted later go on taking room until the snapshots holding them are removed', said)
+        self.assertIn('Files you delete later go on taking room until the snapshots holding them are deleted', said)
         self.assertIn('going back to a snapshot takes the apps and their files back to that day as well', said)
         with mock.patch.object(storage, 'system_snapshots', return_value=['snapper', 'Timeshift']):
             self.assertIn('(snapper and Timeshift)', drive_table.system_caution())
@@ -336,9 +336,9 @@ class SnapshotTests(unittest.TestCase):
             drive_table.say_taken(system, 'data_ssd', dict(MOUNTS), lines.append)
             taken = len(lines)
             drive_table.say_taken(other, 'data_ssd', dict(MOUNTS), lines.append)
-        self.assertIn('keeps snapshots of that disk (snapper)', cards[0]['caution'])
+        self.assertIn('takes snapshots of that drive (snapper)', cards[0]['caution'])
         self.assertEqual((cards[1]['caution'], usb[0]['caution']), ('', ''))
-        self.assertEqual(sum('keeps snapshots of that disk (snapper)' in line for line in lines[:taken]), 1)
+        self.assertEqual(sum('takes snapshots of that drive (snapper)' in line for line in lines[:taken]), 1)
         self.assertFalse(any('snapshots' in line for line in lines[taken:]))
 
 

@@ -229,7 +229,7 @@ class PinTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.step(tmp, binary=False)
             ctx = context({})
-            with self.assertRaisesRegex(assistant.NotHere, 'set up the dashboard first'):
+            with self.assertRaisesRegex(assistant.NotHere, 'Set up the dashboard first'):
                 assistant.need_pin(ctx)
 
     def test_no_pin_means_no_download_and_setup_goes_on(self):

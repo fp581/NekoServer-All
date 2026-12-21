@@ -549,7 +549,7 @@ class SetupQuestionTests(unittest.TestCase):
         ctx = Ctx(self.config())
         printed = self.ask(ctx, 'x', 'y', 'z', '', '', '')
         self.assertEqual(ctx.config['backup_times']['daily'], '04:15')
-        self.assertIn('Kept as 04:15.', printed)
+        self.assertIn('Setup keeps 04:15.', printed)
 
     def test_ctrl_d_keeps_the_default(self):
         ctx = Ctx(self.config())
@@ -753,8 +753,8 @@ class SetupQuestionTests(unittest.TestCase):
         self.assertFalse(any('yes or no' in question for question in asked), 'not offered to keep')
         self.assertEqual(len(asked), 5)  # the three times, the day, and how many are kept
         self.assertIn(
-            f'The backup times in the settings ({template}) are not the ones chosen last time ({old}), '
-            'so they are asked again.',
+            f'The backup times in the settings ({template}) are not the ones you chose last time ({old}), '
+            'so setup asks for them again.',
             printed,
         )
         self.assertEqual(ctx.config['backup_times']['daily'], '22:00')
@@ -850,7 +850,7 @@ class SetupQuestionTests(unittest.TestCase):
         self.assertEqual(ctx.saved, 0)
         said = 'daily 22:00, weekly Sat 21:00, monthly on the 1st at 01:00'
         self.assertIn(
-            f'Backup times are changed only by a full setup run (sudo bash install.sh); this run keeps {said}.', printed
+            f'Only a full setup run (sudo bash install.sh) changes the backup times. This run keeps {said}.', printed
         )
         self.assertIn('Backup times kept, not a full run: ' + said, ctx.logs)
         self.assertFalse(guided_setup.revisits_every_job(ctx))

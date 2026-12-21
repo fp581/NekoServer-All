@@ -1,6 +1,6 @@
 ===== A first run: the list, then the apps drive, the media and backups drive and the offline backup drive =====
 Everything connected to this PC:
-  1) WD SN770, 477 GB NVMe SSD - the disk Linux runs from
+  1) WD SN770, 477 GB NVMe SSD - the system drive (the drive Linux runs from)
        Can be the apps drive or the media and backups drive.
        Details: nvme0n1
   2) Samsung SSD 870, 466 GB SSD, named "apps" - ready to use
@@ -55,7 +55,7 @@ Now choose the drive for your movies, shows, Nextcloud files and the backups (th
 Number of the drive for your movies, shows, Nextcloud files and the backups (the media and backups drive) (Enter for 3, the recommended one): [3]
 Drive 3 (WDC WD20EZRZ, 1.8 TB HDD, named "media") is the media and backups drive. Nothing on it is changed by choosing it.
 Now choose the drive for the weekly copy of your Nextcloud files (the offline backup drive).
-  1) WD SN770, 477 GB NVMe SSD  - not this one: it is the disk Linux runs from; the offline backup must be a drive of its own that you can take away
+  1) WD SN770, 477 GB NVMe SSD  - not this one: it is the system drive, and the offline backup must be a drive of its own that you can take away
   2) Samsung SSD 870, 466 GB SSD, named "apps", about 1 % full  - not this one: it is already the apps drive
   3) WDC WD20EZRZ, 1.8 TB HDD, named "media", about 40 % full, holds files  - not this one: it is already the media and backups drive
   4) SanDisk Ultra, 29 GB USB drive, named "BACKUP"  (recommended)
@@ -73,9 +73,9 @@ Drive 4 (SanDisk Ultra, 29 GB USB drive, named "BACKUP") is the offline backup d
 Last time you chose drive 2 (Samsung SSD 870, 466 GB SSD, named "apps") as the apps drive. It is used again.
 Last time you chose drive 3 (WDC WD20EZRZ, 1.8 TB HDD, named "media") as the media and backups drive. It is used again.
 
-===== A PC with one drive: the disk Linux runs from holds the apps, the media and the backups =====
+===== A PC with one drive: the system drive holds the apps, the media and the backups =====
 Everything connected to this PC:
-  1) WD SN770, 477 GB NVMe SSD - the disk Linux runs from
+  1) WD SN770, 477 GB NVMe SSD - the system drive (the drive Linux runs from)
        Can be the apps drive or the media and backups drive.
        Details: nvme0n1
 The short names in the details (sdb1, nvme0n1p2) are Linux's own and can change at the next start. You never have to type them: NekoServer remembers each drive by its ID.
@@ -84,12 +84,12 @@ Now choose the drive for your apps, photos and music (the apps drive). It needs 
   1) WD SN770, 477 GB NVMe SSD  (recommended)
 Number of the drive for your apps, photos and music (the apps drive) (Enter for 1, the recommended one): [1]
 Drive 1 (WD SN770, 477 GB NVMe SSD) is the apps drive. Nothing on it is changed by choosing it.
-It is the disk Linux runs from: NekoServer keeps this in a folder of it (/var/lib/nekoserver). If that disk fails, Linux and what is kept there are lost together, and a disk that fills up stops Linux too. A drive of its own is the safer choice.
+It is the system drive (the drive Linux runs from). NekoServer stores this in a folder on it (/var/lib/nekoserver). If that drive fails, you lose Linux and what is stored there together, and a full system drive stops Linux too. A drive of its own is the safer choice.
 Now choose the drive for your movies, shows, Nextcloud files and the backups (the media and backups drive). It needs at least 50 GB free (a drive of 54 GB or more). 500 GB or more is recommended.
   1) WD SN770, 477 GB NVMe SSD  (recommended)
 Number of the drive for your movies, shows, Nextcloud files and the backups (the media and backups drive) (Enter for 1, the recommended one): [1]
 Drive 1 (WD SN770, 477 GB NVMe SSD) is the media and backups drive. Nothing on it is changed by choosing it.
-It is the disk Linux runs from: NekoServer keeps this in a folder of it (/var/lib/nekoserver). If that disk fails, Linux and what is kept there are lost together, and a disk that fills up stops Linux too. A drive of its own is the safer choice.
+It is the system drive (the drive Linux runs from). NekoServer stores this in a folder on it (/var/lib/nekoserver). If that drive fails, you lose Linux and what is stored there together, and a full system drive stops Linux too. A drive of its own is the safer choice.
 The backups are then on the same disk as what they copy. They still help after a mistake or a broken app, but not when that disk fails: an offline backup on a removable drive is what covers that.
 
 ===== A PC with no drive that can be used =====

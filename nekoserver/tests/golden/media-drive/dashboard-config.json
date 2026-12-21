@@ -276,7 +276,7 @@
       {
         "id": "assistant",
         "title": "Add a local AI assistant",
-        "explanation": "Ask Neko, in the dashboard: it explains what the dashboard shows and what to do about a problem, and can suggest a fix that runs only when you approve it. Its model runs on this PC; setup shows how much memory each model needs before you choose one.",
+        "explanation": "Ask Neko, in the dashboard: it explains what the dashboard shows and what to do about a problem. It can suggest a fix, and the fix runs only when you say so. Its model runs on this PC. Setup shows how much memory each model needs before you choose one.",
         "small": null,
         "requires": "Several GB of free memory for its model, and room for it on the apps drive.",
         "part": "extras",
@@ -294,8 +294,8 @@
       {
         "id": "download_vpn",
         "title": "Downloads through a VPN",
-        "explanation": "qBittorrent's downloads and Prowlarr's searches go through your VPN provider instead of your home address; with the VPN down, qBittorrent downloads nothing. Your other apps are not changed. Setup asks for your provider's WireGuard or OpenVPN file.",
-        "small": "Needs a paid VPN plan that allows torrents: free plans usually forbid them. Streaming in Jellyfin still uses your home address.",
+        "explanation": "qBittorrent's downloads and Prowlarr's searches go through your VPN provider instead of your home address. When the VPN is down, qBittorrent downloads nothing. Your other apps do not change. Setup asks for your provider's WireGuard or OpenVPN file.",
+        "small": "Needs a paid VPN plan that allows torrents. Free plans usually forbid them. Streaming in Jellyfin still uses your home address.",
         "requires": "A paid VPN plan that allows torrents, and your provider's WireGuard (.conf) or OpenVPN (.ovpn) file.",
         "part": "extras",
         "under": null,
@@ -312,7 +312,7 @@
       {
         "id": "family_nest",
         "title": "Family Nest - backups with family",
-        "explanation": "Back up the folders you choose to a family member's NekoServer in another house, and keep room here for theirs. Backups are encrypted, travel over Tailscale only, and old ones are tidied up by the server that keeps them. You set it up on the dashboard.",
+        "explanation": "Back up the folders you choose to a family member's NekoServer in another house, and keep room here for theirs. Backups are encrypted and travel over Tailscale only. The server that stores them cleans up old ones. You set it up on the dashboard.",
         "small": "Both homes need NekoServer and Tailscale. No ports are opened on your router.",
         "requires": "This server signed in to Tailscale, and a family member who runs NekoServer too.",
         "part": "extras",
@@ -330,7 +330,7 @@
       {
         "id": "network_storage",
         "title": "My media and backup drives are in a NAS (a storage device on my home network)",
-        "explanation": "For a NAS that offers iSCSI disks (a WD My Cloud EX, Synology, QNAP...) or shares folders over NFS. The apps drive stays on this PC. Setup asks for the NAS's address, sees which of the two it offers, and asks which disks or folders to use; it never formats one, and tries a shared folder out before using it. Experimental: tried in a test lab, not yet on many real NAS boxes (SUPPORT.md).",
+        "explanation": "For a NAS that offers iSCSI disks (a WD My Cloud EX, Synology, QNAP...) or shares folders over NFS. The apps drive stays on this PC. Setup asks for the NAS's address, sees which of the two it offers, and asks which disks or folders to use. It never formats one, and it tests a shared folder before using it. This is new: it was tested in a lab, not yet on many real NAS boxes (SUPPORT.md).",
         "small": null,
         "requires": "A NAS on your home network that offers iSCSI disks or NFS shared folders.",
         "part": "extras",
@@ -348,8 +348,8 @@
       {
         "id": "backup_cards",
         "title": "Backup cards",
-        "explanation": "Copy your photos and documents onto SD cards or USB sticks you keep somewhere else. Each night a card is plugged in, NekoServer adds what is new; when a card is full it asks for the next one. You choose the cards on the dashboard. The copies are not encrypted: keep the cards safe.",
-        "small": "Immich's original photos and videos, and Nextcloud's files. Cards formatted ext4 or exFAT; NekoServer never formats one.",
+        "explanation": "Copy your photos and documents onto SD cards or USB sticks you keep somewhere else. Each night a card is plugged in, NekoServer adds what is new. When a card is full, it asks for the next one. You choose the cards on the dashboard. The copies are not encrypted, so keep the cards somewhere safe.",
+        "small": "Immich's original photos and videos, and Nextcloud's files. The cards must be formatted ext4 or exFAT. NekoServer never formats one.",
         "requires": "SD cards or USB sticks, formatted ext4 or exFAT.",
         "part": "extras",
         "under": null,
@@ -364,7 +364,7 @@
         "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/BACKUP-CARDS.md"
       }
     ],
-    "remove": "To remove an app or an extra, run setup again in a terminal on the server (sudo bash install.sh) and switch it off on its first page. Its data is kept."
+    "remove": "To remove an app or an extra, run setup again in a terminal on the server (sudo bash install.sh) and switch it off on its first page. Its data stays saved."
   },
   "timezone": {
     "zone": "UTC",

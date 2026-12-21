@@ -733,7 +733,7 @@ class RecoveryMenuTests(unittest.TestCase):
     def test_no_card_plugged_in_says_how_to_connect_one(self):
         said = []
         self.wizard.restore_from_cards(self.config, lambda q='': '', said.append, self.tmp / 'none')
-        self.assertTrue(said[0].startswith('No backup card is plugged in and mounted.'))
+        self.assertTrue(said[0].startswith('No backup card is plugged in and open.'))
         self.assertIn('sudo mount -o ro', said[1])
 
 

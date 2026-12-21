@@ -38,7 +38,7 @@ ANSWERED = 'existing_media_answered'
 # The folders to copy into the library, in the settings until they are copied:
 # [{"holds": "movies", "path": "/mnt/tank/films"}].
 COPIES = 'existing_media_copy'
-IN_PLACE = 'They are used where they are; nothing is copied or changed.'
+IN_PLACE = 'NekoServer uses them where they are. Nothing is copied or changed.'
 ALREADY = '{path} is already connected for your {words}.'  # the dashboard's page says the same
 # The music backup question's answer, said back (here and on the dashboard's page).
 BACKED_UP = {True: 'copied each night with the music backup.', False: 'not backed up by NekoServer.'}
@@ -57,7 +57,7 @@ def backup_question():
     }
 
 
-COPIED_LATER = 'They are copied into the NekoServer library once its drive is ready; your folder is kept as it is.'
+COPIED_LATER = 'NekoServer copies them into its library once that drive is ready. Your folder stays as it is.'
 
 
 def kinds(config):
@@ -114,8 +114,8 @@ def picked(key, asking, **values):
         output('Type 1 or 2.')
 
 
-NO_FOLDER = 'No folder of {words} is used for now. Run setup again to give one.'
-NO_OTHER = 'No other folder of {words} is added for now. The dashboard\'s Media folders page can add one later.'
+NO_FOLDER = 'NekoServer uses no folder of {words} for now. To add one, run setup again.'
+NO_OTHER = 'No other folder of {words} is added for now. You can add one later on the dashboard\'s Media folders page.'
 
 
 def folder_found(config, kind, words, asking, key='existing_folder', new_files=False, tries=3, gave_up=None, **values):

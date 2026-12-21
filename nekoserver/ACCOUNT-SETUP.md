@@ -9,7 +9,7 @@ Setup makes an account in every app for you. It asks once how, in the terminal a
 
 ```text
 How would you like to set up your app accounts?
-Each selected app has a separate account. NekoServer stores its required credentials privately so it can connect and check the apps.
+Each app you chose has its own account. NekoServer saves each login privately, so it can connect the apps and check them.
   1) Create strong passwords for me (recommended)
   2) Choose my own logins
 Type 1 or 2, then press Enter. Enter alone takes the first.

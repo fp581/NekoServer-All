@@ -323,7 +323,9 @@
   /* `fields`: the other answers of a page (the backup times, a password's second entry), sent with the one asked. */
   async function answer(seq, text, skip = false, fields = null, again = false) {
     askControls(false);
-    $('ask-note').textContent = skip ? 'Left for now. Setup goes on in a moment…' : 'Sent. Setup goes on in a moment…';
+    $('ask-note').textContent = skip
+      ? 'Skipped for now. Setup goes on in a moment…'
+      : 'Sent. Setup goes on in a moment…';
     if (again) $('ask-note').textContent = 'Looking at the drives again…';
     try {
       let body = { seq, text };
@@ -331,12 +333,12 @@
       else if (skip) body = { seq, text: '', skip: true };
       else if (fields) body = { seq, text, fields };
       const { ok } = await post('api/answer', body);
-      if (!ok) $('ask-note').textContent = 'That question was already answered in the terminal.';
+      if (!ok) $('ask-note').textContent = 'This question was already answered in the terminal.';
     } catch {
       // Not sent: the question is still waiting, so the ways to answer come back on
       // (they stayed off, and the same question on the next poll did not bring them back).
       askControls(true);
-      $('ask-note').textContent = 'Could not reach setup, so that was not sent. Try again, or answer in the terminal.';
+      $('ask-note').textContent = 'Your answer did not reach setup. Try again, or answer in the terminal.';
     }
   }
 
@@ -379,19 +381,20 @@
       send: () => 'Save these times',
       skip: true,
       // Most people keep the times shown, so the note says that first.
-      note: () => 'The times shown are good for most homes: Skip for now keeps them. Change a time, then Save.'
+      note: () =>
+        'These times suit most homes. To keep them, press Skip for now. To change one, edit it, then press Save these times.'
     },
     // A password or PIN chosen now: two hidden fields that must match.
     new_password: {
-      prompt: page => page.what + ': choose one, and fill it in in both boxes.',
+      prompt: page => page.what + '. Choose one and type it in both boxes.',
       build: buildNewPassword,
       values: inputValues,
       problem: newPasswordProblem,
-      send: () => 'Save',
+      send: page => (page.digits ? 'Save this PIN' : 'Save this password'),
       skip: false,
       note: page =>
         (page.optional ? 'Leave both empty to go on without one. ' : '') +
-        'Hidden here and in the terminal, and written to no log.'
+        'It stays hidden here and in the terminal, and setup never writes it to a log.'
     },
     // One or several of a long list (the download sources): a search box and a list that scrolls.
     pick: {
@@ -399,12 +402,12 @@
       build: buildPick,
       values: pickValues,
       problem: pickProblem,
-      send: page => (page.multiple ? 'Add the selected ones' : 'Choose this one'),
+      send: page => (page.multiple ? 'Add the ticked ones' : 'Choose this one'),
       skip: true,
       note: page =>
         page.multiple
           ? 'Tick as many as you like. Skip for now adds none.'
-          : 'Skip for now chooses none; you can add one later.'
+          : 'Skip for now chooses none. You can add one later.'
     }
   };
 
@@ -413,13 +416,14 @@
     prompt: page =>
       page.steps.length === 1
         ? page.steps[0].title + ' did not finish.'
-        : 'These steps are not finished. Each can be tried now.',
+        : 'These steps did not finish. You can try each one again now.',
     build: buildRetry,
     values: page => ({ answer: page.leave }),
     problem: () => '',
-    send: page => (page.leave === 'no' ? 'Not now' : 'Finish'),
+    send: page => (page.leave === 'no' ? 'Not now' : 'Finish setup'),
     skip: false,
-    note: () => 'A retry runs that step again, then the steps that waited for it. What is done stays done.'
+    note: () =>
+      'Retry this step runs that step again, then the steps that waited for it. Steps that already worked stay done.'
   };
 
   // A step that asks you to sign in to apps: each saved login, shown only when asked for.
@@ -431,7 +435,7 @@
     send: () => 'Go on',
     skip: false,
     note: () =>
-      'A login is fetched from this PC when you press Show login, and is in no log. Check that nobody else can see your screen.'
+      'Show login fetches a login from this PC. Setup never writes it to a log. Make sure nobody else can see your screen.'
   };
 
   // A few named values asked together (what one download source needs to sign in).
@@ -440,11 +444,11 @@
     build: buildFields,
     values: inputValues,
     problem: () => '',
-    send: () => 'Save',
+    send: () => 'Save these details',
     skip: true,
     note: page =>
       page.note ||
-      'Leave a field empty to keep its default. Skip for now leaves this one out; the others are not affected.'
+      'Leave a field empty to keep its default. Skip for now leaves this one out, and the others stay as they are.'
   };
 
   // A question in its own words (questions.py): a short question, a line under it, and
@@ -470,7 +474,8 @@
     problem: () => '',
     send: () => 'Continue',
     skip: false,
-    note: () => 'Slide each step to yes once it is done. Steps you leave off are kept for next time.'
+    note: () =>
+      'Slide each step to yes once you have done it. Steps you leave on “not yet” come back the next time you run setup.'
   };
 
   // The drives connected to this PC: one is chosen by clicking it (its number is what the
@@ -495,7 +500,7 @@
     send: () => 'Save these logins',
     skip: false,
     note: () =>
-      'Hidden here and in the terminal, and written to no log. Wherever setup asks you to sign in, Show login shows the saved login.'
+      'They stay hidden here and in the terminal, and setup never writes them to a log. Wherever setup asks you to sign in, Show login shows the saved login.'
   };
 
   // Where everything is stored: a line for each role with the drives to choose from, a
@@ -599,7 +604,7 @@
           el('span', { text: [line.when, line.kept, line.covers].filter(Boolean).join(' · ') }),
           line.same_drive
             ? el('small', {
-                text: 'This backup is on the same drive as what it protects. If that drive fails, both are gone.'
+                text: 'This backup is on the same drive as the files it protects. If that drive fails, you lose both.'
               })
             : null,
           line.note ? el('small', { text: line.note }) : null
@@ -611,7 +616,7 @@
       row(
         'Monthly check and updates',
         [pageInputs.monthly],
-        'On the 1st: every backup copy checked, a snapshot of every app and a restore test; the weekly app updates start at this time too. It must start at night, before ' +
+        'On the 1st of each month, NekoServer checks every backup, takes a snapshot of every app and tests bringing files back. The weekly app updates start at this time too. It must start at night, before ' +
           nightEnd(page) +
           '.'
       ),
@@ -622,7 +627,7 @@
 
   function backupTimesProblem(page, values) {
     for (const key of ['daily', 'weekly', 'monthly'])
-      if (!/^\d\d:\d\d$/.test(values[key])) return 'Every time needs hours and minutes, as HH:MM.';
+      if (!/^\d\d:\d\d$/.test(values[key])) return 'Give each time in hours and minutes, as HH:MM.';
     if (Number(values.monthly.slice(0, 2)) >= page.night_end)
       return 'The monthly check must start at night, before ' + nightEnd(page) + '.';
     for (const count of page.counts || []) {
@@ -644,7 +649,7 @@
     const again = hiddenInput('again', 'The same again');
     if (page.asking === 'again') {
       pageInputs = { again };
-      $('ask-page').replaceChildren(row('The same again', [again], 'The first one was given in the terminal.'));
+      $('ask-page').replaceChildren(row('The same again', [again], 'You typed the first one in the terminal.'));
       return;
     }
     pageInputs = { password: hiddenInput('password', page.what), again };
@@ -652,14 +657,14 @@
   }
 
   function newPasswordProblem(page, values) {
-    if (page.asking === 'again') return values.again ? '' : 'Fill it in once more.';
+    if (page.asking === 'again') return values.again ? '' : 'Type it once more.';
     if (page.optional && !values.password && !values.again) return '';
-    if (!values.password) return 'Fill it in in both boxes.';
+    if (!values.password) return 'Type it in both boxes.';
     if (page.digits && !/^\d+$/.test(values.password)) return 'Use digits only (0-9).';
     if (values.password.length < (page.least ?? 1))
       return 'Use at least ' + page.least + (page.digits ? ' digits.' : ' characters.');
     if (page.most && values.password.length > page.most) return 'Use at most ' + page.most + ' digits.';
-    if (values.password !== values.again) return 'The two do not match. Fill in both again.';
+    if (values.password !== values.again) return 'The two do not match. Type it in both boxes again.';
     return '';
   }
 
@@ -984,8 +989,8 @@
     // A secret of the server itself (the dashboard PIN, the shared folders' password): no user name.
     if (app.secret_only) user.hidden = true;
     const madeWords = app.pin
-      ? 'A PIN is made for you. It lets you restart apps from the dashboard; Show login shows it at the end.'
-      : 'A strong password is made and saved for you.';
+      ? 'Setup makes a PIN for you. It lets you restart apps from the dashboard. Show login shows it at the end.'
+      : 'Setup makes a strong password and saves it for you.';
     const made = el('small', { text: madeWords });
     const typed = el('span', { class: 'row-inputs account-inputs' }, user, password, again);
     const node = el(
@@ -1022,9 +1027,9 @@
     const made = $('ask-page-made');
     made.hidden = !madeFor.length;
     made.textContent = madeFor.length
-      ? 'Made and saved for you: ' +
+      ? 'Setup makes and saves these for you: ' +
         madeFor.join(', ') +
-        '. Nothing to type for these; Show login shows each one when you need it.'
+        '. You type nothing for them. Show login shows each one when you need it.'
       : '';
   }
 
@@ -1058,7 +1063,7 @@
     if (app.pin && !password && !again) return '';
     if (!password) return app.name + ': fill in a ' + (app.pin ? 'PIN' : 'password') + '.';
     if (app.least && password.length < app.least) return app.name + ': use at least ' + app.least + ' characters.';
-    if (password !== again) return app.name + ': the two passwords are not the same.';
+    if (password !== again) return app.name + ': the two passwords do not match.';
     return '';
   }
 
@@ -1157,7 +1162,7 @@
       rows.push(
         el('p', {
           class: 'drives-needs',
-          text: 'Where each app keeps its files. The recommended place is chosen already; change it only if you want to.'
+          text: 'Where each app stores its files. The recommended place is already chosen. Change it only if you want to.'
         })
       );
     for (const place of page.places) {
@@ -1314,7 +1319,7 @@
         /* said below */
       }
       if (!login?.ok) {
-        note.textContent = login?.reason || 'Could not fetch the login; the terminal can show it too.';
+        note.textContent = login?.reason || 'Setup could not fetch the login. The terminal can show it too.';
         return;
       }
       showLogin(shown, login);
@@ -1391,7 +1396,7 @@
     const box = el(
       'div',
       { class: 'step-address' },
-      loginValue('The page for this step: copy it into your browser', String(link.url || ''), 'step-url')
+      loginValue('The page for this step. Copy it into your browser.', String(link.url || ''), 'step-url')
     );
     if (qrPicture(link.qr)) {
       const code = el('img', { class: 'login-qr', alt: 'The address as a QR code', width: '140', height: '140' });
@@ -1462,7 +1467,7 @@
         'aria-label': field.label
       });
       pageInputs[field.key] = input;
-      return row(field.label, [input], field.secret ? 'Hidden, and written to no log.' : '');
+      return row(field.label, [input], field.secret ? 'Hidden, and setup never writes it to a log.' : '');
     });
     // What to do first (the steps of a form), above its boxes.
     const steps = (page.lines || []).length
@@ -1492,9 +1497,9 @@
   }
 
   function askNote(q, yesno) {
-    if (q.secret) return 'Not shown in the terminal either.';
+    if (q.secret) return 'The terminal does not show it either.';
     if (yesno) return '';
-    return "Sending it empty keeps setup's suggestion, where it has one.";
+    return 'If you send it empty, setup uses its suggestion, where it has one.';
   }
 
   /* What Enter alone keeps, when the question names it: "[admin]", "(Enter for 04:15)". */
@@ -1663,7 +1668,7 @@
     const input = $('ask-input');
     input.type = q.secret ? 'password' : 'text';
     input.value = '';
-    input.placeholder = q.secret || !defaultOf(q.text) ? '' : 'Left empty, it keeps: ' + defaultOf(q.text);
+    input.placeholder = q.secret || !defaultOf(q.text) ? '' : 'Leave it empty to use: ' + defaultOf(q.text);
     input.disabled = false;
     askControls(true);
     $('ask-note').textContent = page ? PAGES[page.form].note(page) : askNote(q, yesno);
@@ -1955,8 +1960,8 @@
           /* said below */
         }
         said.textContent = answer?.ok
-          ? { seen: 'You said it worked.', not_working: 'You said it did not work.', later: 'Left for later.' }[word]
-          : answer?.reason || 'That did not reach setup; the dashboard has the same tests.';
+          ? { seen: 'You said it worked.', not_working: 'You said it did not work.', later: 'Saved for later.' }[word]
+          : answer?.reason || 'That did not reach setup. The dashboard has the same tests.';
       });
       return button;
     });

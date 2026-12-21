@@ -212,7 +212,7 @@ class SetupQuestionTests(unittest.TestCase):
         self.assertEqual((extra['part'], extra['section'], extra['key']), ('extras', 'media', 'download_vpn'))
         self.assertFalse(extra['on_default'])
         self.assertEqual(extra['title'], 'Downloads through a VPN')
-        self.assertIn('free plans usually forbid', extra['small'])
+        self.assertIn('Free plans usually forbid', extra['small'])
         self.assertIn('Streaming in Jellyfin', extra['small'])
         on = {'media_apps': {'movies': True, 'movies_downloads': True}, 'media': {}}
         self.assertTrue(explanations.offered(on, extra))

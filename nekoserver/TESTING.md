@@ -158,7 +158,7 @@ it, the phone confirmed. Expected: the finishing screen says `NekoServer is read
 and `Done: 34 of 34 steps.` (the count is the installer's plan, `wizard.finishing_screen`:
 34 on the VM with the SSD, the HDD and the USB drive in 1.0.0, and 33 of 34 while the phone
 step waits),
-then `Installation complete. Scheduled backups and updates are enabled: the nightly backups, the weekly`, the line
+then `Installation complete. The nightly backups, the weekly app updates and the monthly backup check`, the line
 `Dashboard:          http://127.0.0.1:8787  (on this PC)` and `Dashboard PIN:      set`.
 The timers hold the template's times (`config.json` `backup_times`: 04:15, Sun 03:00,
 02:30, placed by `neko_common.job_times`): `nekoserver-music-backup.timer` 03:45 (only
@@ -305,7 +305,7 @@ once it answers again the folder is mounted and the apps start by themselves. Ev
 the setup log, `/etc/fstab`, `findmnt`, `external.json`, the journals of the NAS check
 and drive return. Cleanup: snapshot, the NFS server stopped.
 
-**J12 A PC with one drive.** The VM with no drive besides the disk Linux runs from,
+**J12 A PC with one drive.** The VM with no drive besides the system drive (the drive Linux runs from),
 Photos alone, the terminal only. Expected: the storage page recommends the system disk
 for the apps and for the media and backups, and says first what that means; the two
 parts are the folders `/var/lib/nekoserver/apps` and `/var/lib/nekoserver/media`, each

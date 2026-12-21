@@ -228,16 +228,17 @@ class AcceptedAndPresentTests(TempCase):
         self.assertEqual(
             checked.kept_off_note(),
             (
-                "4 files (for example p/a.jpg, p/b.jpg, p/c.jpg) are not on this USB drive: its filesystem (exFAT) "
-                "can't store their names. They are safe on the HDD: restore them from the HDD's weekly copy."
+                "4 files (for example p/a.jpg, p/b.jpg, p/c.jpg) are not on this USB drive, because its filesystem "
+                "(exFAT) can't store their names. They are safe on the media drive. Restore them from the media "
+                "drive's weekly copy."
             ),
         )
         checked.kept_off = ['p/a.jpg']
         self.assertEqual(
             checked.kept_off_note(),
             (
-                "1 file (for example p/a.jpg) is not on this USB drive: its filesystem (exFAT) can't store their "
-                "names. They are safe on the HDD: restore them from the HDD's weekly copy."
+                "1 file (for example p/a.jpg) is not on this USB drive, because its filesystem (exFAT) can't store "
+                "their names. They are safe on the media drive. Restore them from the media drive's weekly copy."
             ),
         )
 
@@ -265,9 +266,9 @@ class SummaryTests(TempCase):
                 'Checksums matched for 0 files. Not restored (1 file): you accepted them as lost when fixing '
                 'damaged backup copies. NOT restored (2 files), because this backup has them damaged (1) or no '
                 'longer has them (1). Get them from the HDD, if it has them. '
-                f'{wizard.FIX_COPIES} fixes damaged or missing ones from a copy that still matches. The damaged '
-                f'copies are kept as they are in {destination}/damaged-as-is (they may still open in part; '
-                f'nothing checked them). Their names are in {destination}/NOT-RESTORED.txt.'
+                f'{wizard.FIX_COPIES} fixes damaged or missing ones from a copy that still matches. NekoServer '
+                f'saved the damaged copies as they are in {destination}/damaged-as-is. They may still partly open, '
+                f'but nothing checked them. Their names are in {destination}/NOT-RESTORED.txt.'
             ),
         )
         self.assertEqual(
@@ -458,7 +459,7 @@ class NewestVersionTests(TempCase):
         self.assertEqual(
             said,
             [
-                '1 file had more than one version; you get its newest one:',
+                '1 file had more than one version. You get its newest one:',
                 '  p/b.jpg: version from Oct 20 (3 versions on the backup)',
             ],
         )

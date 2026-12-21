@@ -2,7 +2,7 @@
 
 ```
 ID: J12
-Purpose: A PC whose only drive is the disk Linux runs from becomes a working server, and
+Purpose: A PC whose only drive is the system drive (the drive Linux runs from) becomes a working server, and
   the uninstaller leaves that disk's own mounts alone
 Preconditions: NekoDebian VM at clean-debian13 (no desktop), no drive besides the system disk
 Actions: sudo bash install.sh in the terminal; Photos alone on the first page; yes; Enter at

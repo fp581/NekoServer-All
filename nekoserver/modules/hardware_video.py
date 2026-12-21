@@ -691,7 +691,7 @@ def outcome(ctx, report, choices, done, before=None):
     if waiting:
         return {
             'status': 'needs_setup',
-            'reason': 'Graphics chip works; turn on hardware transcoding in: '
+            'reason': 'The graphics chip works. Turn on hardware transcoding in '
             + ', '.join(waiting)
             + ' (see HARDWARE-VIDEO.md)',
         }

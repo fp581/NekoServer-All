@@ -249,7 +249,7 @@ def launch_quietly(config, argv):
         return False
 
 
-KEYS = 'Ctrl+D leaves it pending and setup goes on; Ctrl+C stops setup.'
+KEYS = 'Ctrl+D leaves it for later and setup goes on. Ctrl+C stops setup.'
 
 
 def show_step(output, title, instructions, keys=KEYS, no='No'):
@@ -259,7 +259,7 @@ def show_step(output, title, instructions, keys=KEYS, no='No'):
     for number, instruction in enumerate(instructions, 1):
         output(str(number) + '. ' + instruction)
     window = '' if no == 'No' else f' (in the setup window: {no})'
-    output(f'Return to the terminal afterward. Answer No{window} to reopen the instructions and try again; ' + keys)
+    output(f'Then come back to the terminal. Answer No{window} to see the steps again and try once more. ' + keys)
 
 
 def prepared_targets(targets, prepare, output):
@@ -272,7 +272,7 @@ def prepared_targets(targets, prepare, output):
         try:
             current.extend(prepare() or ())
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
-            output('The launch preparation did not complete. Follow the instructions manually or answer no to retry.')
+            output('Setup could not get this step ready. Follow the steps yourself, or answer no to try again.')
     return current
 
 
@@ -285,9 +285,9 @@ def open_targets(ctx, targets, output):
             launched.append((kind, target))
         if kind in ('url', 'page'):
             # Print only to the user's console, not the durable installer logger.
-            output(('Opened: ' if opened else 'Open this address manually: ') + target)
+            output(('Opened: ' if opened else 'Open this address yourself: ') + target)
         elif not opened:
-            output('Automatic launch unavailable. Open ' + kind + ' from your desktop menu.')
+            output('Setup could not open ' + kind + '. Open it from your desktop menu.')
     return launched
 
 
@@ -421,9 +421,9 @@ def open_once(ctx, targets, output):
         if not launched_before(ctx.config, kind, target, now):
             fresh.append((kind, target))
         elif kind in ('url', 'page'):
-            output(f'Setup opened this page earlier, so it is not opened again: {target}')
+            output(f'Setup opened this page earlier, so it does not open it again: {target}')
         else:
-            output(f'Setup started {kind} earlier, so it is not started again.')
+            output(f'Setup started {kind} earlier, so it does not start it again.')
     note_launched(ctx.config, open_targets(ctx, fresh, output) or (), now)
 
 
@@ -443,7 +443,9 @@ def check_passed(verify, output):
         passed, why = False, str(exc)
     if not passed:
         output(
-            'The automatic check has not passed' + (': ' + why if why else '') + '. Review the step, then try again.'
+            'Setup checked this step, and it is not done yet'
+            + (': ' + why if why else '')
+            + '. Look at the step again, then try once more.'
         )
     return passed
 
@@ -551,7 +553,7 @@ def show_logins(config, apps, prompt=None, output=None, screen=None, wait=None, 
         return
     prompt, output = prompt or input, output or print
     screen, wait = screen or setup_progress.screen_only, wait or setup_progress.ask_terminal
-    output('Your login for this step is saved on this server (never in a log):')
+    output('Your login for this step is saved on this server. Setup never writes it to a log.')
     for number, login in enumerate(logins, 1):
         output(f"  {number}) {login['title']}: {login['username']}")
     own_page = contextlib.nullcontext() if paged else setup_progress.page('logins', {'answer': ''}, apps=logins)
@@ -619,9 +621,11 @@ def checkpoint(
                 forget_launched(ctx.config, current)
                 return True
             if not answer:
-                output("Here are this step's instructions again.")
+                output("Here is what to do, once more.")
     except EOFError:
-        output('\nThis step is left for later. Run  sudo bash install.sh  again to finish it; your answers are kept.')
+        output(
+            '\nThis step is left for later. To finish it, run  sudo bash install.sh  again. Your answers stay saved.'
+        )
         return False
 
 
@@ -782,7 +786,7 @@ def left_for_later(steps, confirmed, output):
     """Says which steps of a part are kept for the next run of setup (none: nothing said)."""
     left = [step['title'] for step in steps if step['id'] not in confirmed]
     if left:
-        output('Kept for the next run of setup. Still to do: ' + '; '.join(left) + '.')
+        output('Saved for the next run of setup. Still to do: ' + '; '.join(left) + '.')
 
 
 def window_step(step, done):
@@ -1024,18 +1028,18 @@ def optional_kept(ctx, asked, prompt=None, output=None):
 # measured on a fresh install with all three (TESTING.md).
 MEDIA_QUESTION = 'Which media apps to install?'
 MEDIA_EXPLAINED = (
-    'The media apps come in groups, and each can be left out: answer yes or no for each one.',
+    'The media apps come in groups, and you can leave out any of them. Answer yes or no for each one.',
     'All three together take about 6 GB on the apps drive (downloaded once) and about 2 GB of memory when idle.',
     'Nextcloud, the dashboard, the backups, Tailscale, the shared folders, the alerts and the AI assistant',
-    'are set up either way. Answering no later never deletes anything: the apps of that group are stopped,',
-    'their settings, data and media are kept, and yes brings them back.',
+    'are set up either way. Answering no later never deletes anything. The apps of that group stop,',
+    'their settings, data and media stay saved, and yes brings them back.',
 )
 GROUP_EXPLAINED = {
     'photos': ('', 'Photos: Immich, your own photo backup and gallery, with its archive and its weekly USB copy.'),
     'movies': (
         '',
         'Movies and shows: Jellyfin to watch them, Seerr to ask for new ones, and Sonarr, Radarr and Prowlarr',
-        'with qBittorrent, which find and download them; with video on the graphics chip.',
+        'with qBittorrent, which find and download them. Video plays on the graphics chip.',
     ),
     'music': (
         '',
@@ -1134,7 +1138,7 @@ def groups_answered(to_ask, prompt, output):
         about = ' '.join(line for line in GROUP_EXPLAINED[group] if line)
         answer = questions.yes_no('install_group', prompt, output, group=GROUP_NAMES[group], about=about)
         if answer is None:
-            output('Left for now: it is set up (yes), and this is asked again next time.')
+            output('Left for now. Setup installs it (as with yes) and asks again next time.')
             continue
         answered[group] = answer
     return answered
@@ -1174,7 +1178,7 @@ def ask_choice(question, default, valid, hint, prompt=input, output=print, attem
         if valid(answer):
             return answer
         output(hint)
-    output(f'Kept as {default}.')
+    output(f'Setup keeps {default}.')
     return default
 
 
@@ -1241,7 +1245,7 @@ def choose_backup_times(ctx, prompt=None, output=None):
     output = output or print
     if not revisits_every_job(ctx):
         said = backup_times_said(ctx.config)
-        output(f'Backup times are changed only by a full setup run (sudo bash install.sh); this run keeps {said}.')
+        output(f'Only a full setup run (sudo bash install.sh) changes the backup times. This run keeps {said}.')
         ctx.log('Backup times kept, not a full run: ' + said)
         return
     remembered = optional_answers(ctx.config['data_mount']).get(BACKUP_TIMES)
@@ -1249,8 +1253,8 @@ def choose_backup_times(ctx, prompt=None, output=None):
         # The settings file was made again since (from the template, say): the times in
         # it are the ones the timers would get, so they are asked, not offered to keep.
         output(
-            f'The backup times in the settings ({backup_times_said(ctx.config)}) are not the ones chosen last '
-            f'time ({remembered}), so they are asked again.'
+            f'The backup times in the settings ({backup_times_said(ctx.config)}) are not the ones you chose last '
+            f'time ({remembered}), so setup asks for them again.'
         )
     elif remembered is not None and BACKUP_TIMES in optional_kept(ctx, [BACKUP_TIMES], prompt, output):
         ctx.log('Backup times kept: ' + backup_times_said(ctx.config))
@@ -1333,7 +1337,7 @@ def ask_backup_counts(counts, prompt, output):
     for field in counts:
         least, most = field['least'], field['most']
         output(
-            f"Every night: the newest {field['what']} are kept. {field['rule']} "
+            f"Every night, NekoServer keeps the newest {field['what']}. {field['rule']} "
             f'From {least} to {most}. This never deletes your photos, films or music.'
         )
         if field['review']:
@@ -1341,7 +1345,7 @@ def ask_backup_counts(counts, prompt, output):
         offered = count_offered(field)
         chosen[field['group']] = ask_on_page(
             KEEP_FIELD + field['group'],
-            f"How many {field['what']} should be kept? ({least} to {most}, Enter "
+            f"How many {field['what']} should NekoServer keep? ({least} to {most}, Enter "
             + (f'for {offered}' if offered else 'leaves them as they are')
             + '): ',
             offered,
@@ -1373,7 +1377,7 @@ def keep_counts(ctx, chosen, output):
             backup_plan.set_count(ctx.config, group, int(answer))
             changed = True
             what = backup_plan.COUNTED[group][0]
-            output(f'The newest {answer} {what} are kept from now on. {backup_plan.rule(group)}')
+            output(f'From now on, NekoServer keeps the newest {answer} {what}. {backup_plan.rule(group)}')
             ctx.log(f'Backups kept: {answer} {what}')
     if changed:
         save_settings(ctx)
@@ -1671,7 +1675,7 @@ def ask_backup_times(ctx, now, night_end, prompt, output):
     output('\n=== When the backups run ===')
     output(
         f'Times are on this PC\'s clock ({host_timezone(ctx.config)}). Press Enter to keep the time shown. '
-        'Choose hours when nobody uses the server: the apps pause for a moment while they are copied.'
+        'Choose hours when nobody uses the server. The apps pause for a moment while NekoServer copies them.'
     )
     output('Every night: ' + daily_words(ctx.config) + '.')
     daily_hint = 'Type a time of day as HH:MM, for example 04:15.'
@@ -1693,8 +1697,8 @@ def ask_backup_times(ctx, now, night_end, prompt, output):
         chosen['weekly'] = ask_past_clock_change(ctx, 'weekly', chosen, a_time, WEEKLY_HINT, prompt, output)
     # else no weekly copy on this server: its day and time stay as they are, unasked.
     output(
-        'Every month, on the 1st: the check of every backup copy, a snapshot of every app and a restore '
-        f'test; the weekly app updates start at this time too. It must start at night, before {night_end:02d}:00.'
+        'On the 1st of each month, NekoServer checks every backup, takes a snapshot of every app and tests bringing '
+        f'files back. The weekly app updates start at this time too. It must start at night, before {night_end:02d}:00.'
     )
     offered = monthly_offered(now['monthly'], night_end)
     why = '' if offered == now['monthly'] else f'; {now["monthly"]} is not before {night_end:02d}:00'

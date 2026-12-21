@@ -203,7 +203,7 @@ class FailureCardTests(unittest.TestCase):
         self.assertEqual(said['What is left'], 'Setting up your phone is left for when you want it.')
         self.assertIn('The one part already set up is not affected', said['What still works'])
         self.assertIn('This part is optional', said['What still works'])
-        self.assertIn('Do it now, here. Or leave it', said['What you can do'])
+        self.assertIn('Do it now, here. Or leave it for later', said['What you can do'])
         self.assertTrue(card['optional'])
 
     def test_a_known_fix_is_what_you_can_do(self):
@@ -211,7 +211,7 @@ class FailureCardTests(unittest.TestCase):
         lines = self.lines(card)
         self.assertEqual(
             [label for label, _ in card['lines']],
-            ['What failed', 'What still works', 'What you can do', 'Is it safe to retry'],
+            ['What failed', 'What still works', 'What you can do', 'Is it safe to try again'],
         )
         self.assertEqual(
             lines['What failed'],
@@ -219,17 +219,19 @@ class FailureCardTests(unittest.TestCase):
         )
         self.assertEqual(card['fix']['id'], 'docker_down')
         self.assertIn('Docker, which runs the apps, is not running', lines['What you can do'])
-        self.assertIn('Do what usually fixes it first', lines['Is it safe to retry'])
+        self.assertIn('Do what usually fixes it first', lines['Is it safe to try again'])
         # The whole reason and the log stay with it.
         self.assertIn('Is it running?', card['reason'])
         self.assertEqual(card['log'], '/x/install.log')
 
     def test_an_unknown_failure_says_what_to_do_in_general(self):
         lines = self.lines(self.card('the wobbler wobbled'))
-        self.assertIn('Setup asks whether to retry it. Or retry later', lines['What you can do'])
+        self.assertIn('Setup asks whether to try it again. Or try later', lines['What you can do'])
         self.assertIn('sudo bash install.sh', lines['What you can do'])
-        self.assertTrue(lines['Is it safe to retry'].startswith('Yes. A retry runs only this step and the 2 steps'))
-        self.assertIn('what is done stays done', lines['Is it safe to retry'])
+        self.assertTrue(
+            lines['Is it safe to try again'].startswith('Yes. Trying again runs only this step and the 2 steps')
+        )
+        self.assertIn('What is done stays done', lines['Is it safe to try again'])
 
     def test_what_still_works_is_worked_out_from_the_run(self):
         states = {
@@ -260,12 +262,13 @@ class FailureCardTests(unittest.TestCase):
             self.lines(alone)['What still works'], 'No other step has finished yet. No other step waits for this one.'
         )
         self.assertEqual(
-            self.lines(alone)['Is it safe to retry'], 'Yes. A retry runs only this step; what is done stays done.'
+            self.lines(alone)['Is it safe to try again'],
+            'Yes. Trying again runs only this step. What is done stays done.',
         )
 
     def test_a_step_tried_three_times_says_so(self):
         lines = self.lines(self.card('x', tried_out=3))
-        self.assertIn('It was tried 3 times and still does not finish', lines['What you can do'])
+        self.assertIn('Setup tried it 3 times and it still does not finish', lines['What you can do'])
         self.assertIn('Run  sudo bash install.sh  again later', lines['What you can do'])
 
     def test_a_retry_that_cannot_work_yet_is_not_promised(self):
@@ -274,8 +277,8 @@ class FailureCardTests(unittest.TestCase):
             'certificates a week; it allows the next one after 2026-12-01 10:00:00 UTC.'
         )
         lines = self.lines(self.card(reason))
-        self.assertNotIn('Yes.', lines['Is it safe to retry'])
-        self.assertIn('cannot work before the time named', lines['Is it safe to retry'])
+        self.assertNotIn('Yes.', lines['Is it safe to try again'])
+        self.assertIn('cannot work before the time named', lines['Is it safe to try again'])
 
     def test_an_optional_part_says_so(self):
         works = self.lines(self.card('x', optional=True))['What still works']
@@ -287,7 +290,7 @@ class FailureCardTests(unittest.TestCase):
         self.assertTrue(shown[1].startswith('    What still works: '))
         self.assertTrue(shown[2].startswith('    What you can do: '))
         self.assertTrue(shown[3].startswith('      1. '))  # the known fix's steps under it
-        self.assertTrue(any(line.startswith('    Is it safe to retry: Yes.') for line in shown))
+        self.assertTrue(any(line.startswith('    Is it safe to try again: Yes.') for line in shown))
         self.assertEqual(shown[-2:], ['    Details: Docker is not running', '    The full log: /x/install.log'])
 
     def test_no_em_dashes_for_people(self):
@@ -407,7 +410,7 @@ class WindowStateTests(unittest.TestCase):
         # Tried three times: the window says so on the card, as the terminal does.
         setup_progress.event('tried_out', name='docker', times=3)
         card = dict({s['id']: s for s in self.window.state()['steps']}['docker']['card']['lines'])
-        self.assertIn('It was tried 3 times', card['What you can do'])
+        self.assertIn('Setup tried it 3 times', card['What you can do'])
         # Offered again at the end of the run: the card offers the retry anew.
         setup_progress.step('docker', 'running')
         setup_progress.step('docker', 'failed', 'Docker is not running')
@@ -453,8 +456,8 @@ class WindowPageTests(unittest.TestCase):
         'lines': [
             ['What failed', 'Docker did not finish: Docker is not running.'],
             ['What still works', 'The one part already set up is not affected.'],
-            ['What you can do', 'What usually fixes it: Docker is not running. Do the steps below, then retry.'],
-            ['Is it safe to retry', 'Yes. A retry runs only this step; what is done stays done.'],
+            ['What you can do', 'What usually fixes it: Docker is not running. Do the steps below, then try again.'],
+            ['Is it safe to try again', 'Yes. Trying again runs only this step. What is done stays done.'],
         ],
         'fix': {'id': 'docker_down', 'title': 'Docker is not running', 'steps': ['Start it.', 'Then retry.']},
         'reason': 'Docker is not running',

@@ -597,6 +597,5 @@ def run(ctx, prompt=input, output=print):
         return
     return {
         'status': 'needs_setup',
-        'reason': 'Stopped at the drive space check; free up space or '
-        'choose bigger drives, then run the installer again',
+        'reason': 'Setup stopped at the drive space check. Free up space or choose bigger drives, then run setup again',
     }
