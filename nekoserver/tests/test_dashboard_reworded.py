@@ -5,6 +5,7 @@ something replaced by made-up ones, and expects the same behaviour both times.""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
+import re
 import shutil
 import subprocess
 import unittest
@@ -201,6 +202,30 @@ class ThemesRememberedTests(unittest.TestCase):
         # The runtime of 2.0.0-rc.14 and earlier answers with the name only.
         self.assertEqual(self.said(who='this server'), self.ON_SERVER)
         self.assertIn('for amy@example.com,', self.said(who='amy@example.com'))
+
+
+class FrozenMarkerTests(unittest.TestCase):
+    """Texts that are a format or a protocol, not words for people: each is one named
+    constant, pinned here byte for byte, and never reworded or translated."""
+
+    APP = (ROOT / 'dashboard' / 'app.js').read_text()
+
+    def constant(self, name):
+        found = re.search(rf"^const {name} = ('[^'\n]*');$", self.APP, re.MULTILINE)
+        self.assertIsNotNone(found, name)
+        return found.group(1)[1:-1]
+
+    def test_the_ask_neko_markers_are_the_ones_the_model_is_told_to_write(self):
+        # runtime/src/assist.rs tells the model to write them and reads ACTION: itself.
+        assist = (ROOT / 'runtime' / 'src' / 'assist.rs').read_text()
+        self.assertEqual(self.constant('ASK_BUG_REPORT'), 'BUG REPORT:')
+        self.assertEqual(self.constant('ASK_ACTION'), 'ACTION:')
+        self.assertIn('starts \\"BUG REPORT:\\"', assist)
+        self.assertIn('exactly one line \\"ACTION: <id>\\"', assist)
+        self.assertIn('.strip_prefix("ACTION:")', assist)
+        # Used through the constants only.
+        self.assertEqual(self.APP.count("'BUG REPORT:'"), 1)
+        self.assertEqual(self.APP.count("'ACTION:'"), 1)
 
 
 if __name__ == '__main__':

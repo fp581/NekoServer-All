@@ -2215,17 +2215,22 @@ function plainWords(words) {
 }
 /* The answer as shown: without its ACTION line (a repair card shows it) and without its
  * bug report (shown in a box of its own). */
+/* The markers Ask Neko's model is told to write (runtime/src/assist.rs, its instructions,
+ * which reads ACTION: itself too). A protocol between the model, the server and this page:
+ * never reworded or translated. */
+const ASK_BUG_REPORT = 'BUG REPORT:';
+const ASK_ACTION = 'ACTION:';
 function shownAnswer(answer) {
-  const at = answer.indexOf('BUG REPORT:');
+  const at = answer.indexOf(ASK_BUG_REPORT);
   return plainWords(
     (at < 0 ? answer : answer.slice(0, at))
       .split('\n')
-      .filter(line => !line.replace(/^[\s*_`]+/, '').startsWith('ACTION:'))
+      .filter(line => !line.replace(/^[\s*_`]+/, '').startsWith(ASK_ACTION))
       .join('\n')
   );
 }
 function bugReport(entry) {
-  const at = entry.answer.indexOf('BUG REPORT:');
+  const at = entry.answer.indexOf(ASK_BUG_REPORT);
   // An answer that was cut off has no whole report to copy.
   if (at < 0 || entry.error) {
     return null;
@@ -2234,7 +2239,7 @@ function bugReport(entry) {
     'NekoServer ' + text(state.status?.version, '?'),
     'Question (known passwords and keys removed): ' + entry.question,
     entry.excerpt ? 'What the server showed (known passwords and keys removed):\n' + entry.excerpt : '',
-    'Neko’s report:\n' + plainWords(entry.answer.slice(at + 'BUG REPORT:'.length).replace(/^[\s*_:]+/, ''))
+    'Neko’s report:\n' + plainWords(entry.answer.slice(at + ASK_BUG_REPORT.length).replace(/^[\s*_:]+/, ''))
   ]
     .filter(Boolean)
     .join('\n\n');
