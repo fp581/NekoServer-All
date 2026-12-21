@@ -2368,6 +2368,13 @@ PAGE_ROLES = {
     'media_hdd': 'Media and backups drive',
     'usb': 'Offline backup drive (optional)',
 }
+# Each role as a sentence names it, where the window says a drive is taken ("already the apps
+# drive"; setup.js takenDrives). The words the window made from the title before 2.0.0-rc.15.
+PAGE_ROLES_IN_SENTENCE = {
+    'data_ssd': 'the apps drive',
+    'media_hdd': 'the media and backups drive',
+    'usb': 'the offline backup drive (optional)',
+}
 PAGE_PLACES = {
     'ssd': 'Apps drive',
     'media': 'Media and backups drive',
@@ -2423,6 +2430,7 @@ def storage_page(context, inventory, again=False):
         {
             'key': key,
             'title': PAGE_ROLES[key],
+            'in_sentence': PAGE_ROLES_IN_SENTENCE[key],
             'holds': BACKUPS_HOLD if key == 'media_hdd' else drive_table.holds(config, key),
             'needs': drive_table.needs(key),
             'optional': key == 'usb',

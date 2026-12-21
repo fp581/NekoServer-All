@@ -612,6 +612,9 @@ class StoragePageTests(DriveListCase):
                     ('usb', 'Offline backup drive (optional)', True),
                 ],
             )
+            # The window says a taken drive by the role's sentence, as it said it from the title before.
+            for role in page['roles']:
+                self.assertEqual(role['in_sentence'], 'the ' + role['title'].lower())
             # Each role's drives with why one cannot be it: the capacity is said in numbers.
             ssd = page['roles'][0]
             self.assertTrue(ssd['needs'].startswith('It needs at least 20 GB free (a drive of 22 GB or more). 100 GB'))
