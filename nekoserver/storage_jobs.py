@@ -642,7 +642,7 @@ def kind_skips(kind):
 def own_entries(folder, skip=()):
     """What a kind's folder holds that is its own (another kind's folder in it left out)."""
     try:
-        return [entry for entry in Path(folder).iterdir() if entry.name not in skip]
+        return sorted(entry for entry in Path(folder).iterdir() if entry.name not in skip)
     except OSError:
         return []
 

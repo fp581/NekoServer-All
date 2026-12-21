@@ -130,7 +130,9 @@ class EveryStepAfterCommit(Jobs):
                 found.setdefault(path.name, set()).add(path.read_text())
         for name, text in self.family.items():
             self.assertIn(text, found.get(name, set()), f'{name} ("{text}") is on no drive any more')
-        links = {os.readlink(p) for p in self.root.rglob('family-link') if p.is_symlink()}
+        # Looked for by name among everything: before Python 3.12, rglob('family-link') skips a
+        # link whose target is not there.
+        links = {os.readlink(p) for p in self.root.rglob('*') if p.name == 'family-link' and p.is_symlink()}
         self.assertIn(str(self.root / 'outside/elsewhere.mkv'), links, "the family's link is on no drive any more")
 
     def every_step(self, run):

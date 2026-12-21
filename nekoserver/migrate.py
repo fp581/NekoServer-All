@@ -746,12 +746,7 @@ def start_again(stopped, out=print):
 def mounted_identity(folder):
     """(UUID, filesystem, Btrfs subvolume or "") of what is mounted at `folder` now (the
     last of mounts stacked there), or None when nothing is."""
-    # The folder may come from a journal: only a full path is asked about, by its real path, so
-    # findmnt can never read it as an option.
-    real = os.path.realpath(folder)
-    if not str(folder).startswith(os.sep) or not real.startswith(os.sep):
-        return None
-    shown = run(['findmnt', '-n', '-o', 'UUID,FSTYPE,SOURCE', '--mountpoint', real], 30, check=False)
+    shown = run(['findmnt', '-n', '-o', 'UUID,FSTYPE,SOURCE', '--mountpoint', str(folder)], 30, check=False)
     lines = [line.split() for line in shown.stdout.splitlines() if line.split()] if shown.returncode == 0 else []
     if not lines or len(lines[-1]) < 3:
         return None
@@ -1523,6 +1518,21 @@ def ran_again_on_old(saved, fstab):
     return started is None or bool(started)
 
 
+def switched_before(saved, settings):
+    """The move in the record `saved` stopped after its switch to the new drive.
+    "restart_failed" is a move stopped before its switch, whose apps did not all start
+    again; an older release also wrote it after a switch, so the drive mounted tells them
+    apart. It is looked for at the folder the settings name, never at one read from the record."""
+    phase, drive = saved.get('phase'), saved.get('drive')
+    if phase in ('started_partly', 'checking_server'):
+        return True
+    if phase != 'restart_failed' or not isinstance(drive, str) or drive not in DRIVES:
+        return False
+    _, config = load_settings(settings)
+    mounted = mounted_identity(mount_path(config[DRIVES[drive][0]]))
+    return (mounted or ('',))[0] == (saved.get('new') or {}).get('uuid')
+
+
 def resume_held(settings, out, journal, staging, fstab):
     saved = read(journal)
     if saved is None:
@@ -1560,13 +1570,7 @@ def resume_held(settings, out, journal, staging, fstab):
     if phase in ('switching', 'setup'):
         path, config = load_settings(settings)
         return switch(path, config, saved['drive'], journal, staging, fstab, out)
-    # "restart_failed": a move stopped before its switch, whose apps did not all start
-    # again. An older release also wrote it after a switch, so the drive mounted tells them apart.
-    switched = phase in ('started_partly', 'checking_server') or (
-        phase == 'restart_failed'
-        and (mounted_identity(saved.get('mount', '')) or ('',))[0] == (saved.get('new') or {}).get('uuid')
-    )
-    if switched:
+    if switched_before(saved, settings):
         path, config = load_settings(settings)
         checked_move(saved, config, saved['drive'])
         return started_and_checked(config, saved['drive'], journal, out)
