@@ -140,6 +140,7 @@ class DeletingNameTaken(Review4):
         [copy], _ = self.look_rows()
         code = self.job('delete_old', ID2, kind='movies', copy=copy['id'], confirm=FILMS_WORDS, saved_ok=True)
         self.assertEqual(code, 1)
+        self.assertIn('already has the name NekoServer gives a folder it deletes', last_result(self.root)['message'])
         self.assertIn('Nothing was deleted', last_result(self.root)['message'])
         self.assertIsNone(saved_journal(self.root))
         self.resume()
