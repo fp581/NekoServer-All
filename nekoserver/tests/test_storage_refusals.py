@@ -101,7 +101,7 @@ class RefusalTests(unittest.TestCase):
 
     def test_each_refusal_says_why_in_words(self):
         refused = storage_jobs.refusal(storage_jobs.describe(world(disk(size=10**9)))[0], TB4)
-        self.assertEqual(refused['words'], 'It is too small: at least 4 TB is needed.')
+        self.assertEqual(refused['words'], 'It is too small. It needs at least 4 TB.')
 
 
 class SettingsTests(unittest.TestCase):

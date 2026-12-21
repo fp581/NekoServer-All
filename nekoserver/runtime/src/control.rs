@@ -225,7 +225,7 @@ fn locked_out(wait: Duration) -> Value {
     refuse_waiting(
         "E45",
         &format!(
-            "Too many wrong PINs: this device can try again in {}",
+            "Too many wrong PINs. You can try again on this device in {}",
             wait_words(wait)
         ),
         wait,
@@ -237,7 +237,7 @@ fn wrong_pin(left: usize, wait: Option<Duration>) -> Value {
         Some(wait) => refuse_waiting(
             "E44",
             &format!(
-                "Wrong PIN. That was too many: this device can try again in {}",
+                "Wrong PIN. That was one too many, so you can try again on this device in {}",
                 wait_words(wait)
             ),
             wait,
@@ -246,7 +246,7 @@ fn wrong_pin(left: usize, wait: Option<Duration>) -> Value {
             let mut answer = refuse(
                 "E44",
                 &format!(
-                    "Wrong PIN. {left} {} left on this device",
+                    "Wrong PIN. You have {left} {} left on this device",
                     if left == 1 { "try" } else { "tries" }
                 ),
             );
@@ -323,9 +323,9 @@ fn is_local(source: &str) -> bool {
 const PROGRAM: &str = "remote:program:";
 /// The refusal when the devices together typed too many wrong PINs: not this device's
 /// own lockout, so it says so.
-const SHARED_USED_UP: &str = "Too many wrong PINs from other devices together, so phones and tablets must wait (one more try every 2 hours). On the server itself you can still unlock.";
+const SHARED_USED_UP: &str = "Other devices together typed too many wrong PINs. Phones and tablets now get one more try every 2 hours. You can still unlock on the server itself.";
 /// The same for the server itself: phones and tablets can still unlock.
-const SERVER_USED_UP: &str = "Too many wrong PINs on the server itself, so it must wait (one more try every 2 hours). Choosing a new PIN in setup starts it over.";
+const SERVER_USED_UP: &str = "Too many wrong PINs were typed on the server itself. It now gets one more try every 2 hours. Phones and tablets can still unlock. To start over, choose a new PIN in setup.";
 impl Gate {
     pub fn new(pin: Option<Value>) -> Self {
         Gate {
@@ -476,7 +476,7 @@ impl Gate {
         let Some(record) = &self.pin else {
             return Some(refuse(
                 "E43",
-                "No PIN is set: run setup on the server to choose one",
+                "Your server has no PIN yet. To choose one, run setup again in a terminal on the server.",
             ));
         };
         if !valid_pin(pin) || !pin_matches(record, pin) {
@@ -598,20 +598,20 @@ fn light_from(request: &Value, previous: &Value) -> std::result::Result<Value, V
         let c = c
             .as_str()
             .filter(|c| openrgb::parse_color(c).is_some())
-            .ok_or_else(|| refuse("E42", "Colours look like #ff8800"))?;
+            .ok_or_else(|| refuse("E42", "Give the colour as a code like #ff8800"))?;
         want["color"] = json!(c);
     }
     if let Some(b) = request.get("brightness") {
         want["brightness"] = json!(b
             .as_u64()
             .filter(|b| *b <= 100)
-            .ok_or_else(|| refuse("E42", "Brightness goes from 0 to 100"))?);
+            .ok_or_else(|| refuse("E42", "Choose a brightness from 0 to 100"))?);
     }
     if let Some(e) = request.get("effect") {
         want["effect"] = json!(e
             .as_str()
             .filter(|e| e.len() < 80)
-            .ok_or_else(|| refuse("E42", "Unknown effect"))?);
+            .ok_or_else(|| refuse("E42", "This light does not know that effect"))?);
     }
     if let Some(off) = request.get("off") {
         want["off"] = json!(off == true);
@@ -724,7 +724,10 @@ impl Lighting {
                 .devices()
                 .is_some_and(|d| d.iter().any(|(k, _)| k == &key));
         if !known {
-            return refuse("E42", "Unknown light");
+            return refuse(
+                "E42",
+                "That light was not found. Reload the page and try again.",
+            );
         }
         let previous = self.chosen.get(&key).cloned().unwrap_or(Value::Null);
         match light_from(request, &previous) {
@@ -745,7 +748,7 @@ impl Lighting {
                     json!({"ok": true})
                 } else {
                     self.pending = true;
-                    json!({"ok": true, "note": "Saved. It will show once OpenRGB is running."})
+                    json!({"ok": true, "note": "Saved. The light changes once OpenRGB is running."})
                 }
             }
             Err(e) => e,
@@ -910,7 +913,10 @@ impl Fans {
         if let fans::Mode::Curve { sensors, .. } = &setting.mode {
             let temps = &self.controller.inventory.temps;
             if !sensors.iter().all(|s| temps.iter().any(|t| &t.id == s)) {
-                return Err(refuse("E42", "Unknown temperature sensor"));
+                return Err(refuse(
+                    "E42",
+                    "That temperature sensor was not found. Reload the page and try again.",
+                ));
             }
         }
         Ok(setting)
@@ -938,7 +944,10 @@ impl Fans {
     fn change_group(&mut self, request: &Value) -> Value {
         let id = request["group"].as_str().unwrap_or("").to_string();
         if !id.is_empty() && !self.groups.contains_key(&id) {
-            return refuse("E42", "Unknown fan group");
+            return refuse(
+                "E42",
+                "That fan group was not found. Reload the page and try again.",
+            );
         }
         let before = (
             self.controller.settings.clone(),
@@ -947,7 +956,10 @@ impl Fans {
         );
         if request["delete"] == true {
             if id.is_empty() {
-                return refuse("E42", "Unknown fan group");
+                return refuse(
+                    "E42",
+                    "That fan group was not found. Reload the page and try again.",
+                );
             }
             self.groups.remove(&id);
             return self.save_or_undo(before.0, before.1, before.2);
@@ -959,13 +971,19 @@ impl Fans {
         let mut outputs: Vec<String> = Vec::new();
         for o in request["outputs"].as_array().into_iter().flatten() {
             let Some(o) = o.as_str() else {
-                return refuse("E42", "Unknown fan output");
+                return refuse(
+                    "E42",
+                    "That fan output was not found. Reload the page and try again.",
+                );
             };
             if !self.controller.inventory.outputs.iter().any(|x| x.id == o) {
-                return refuse("E42", "Unknown fan output");
+                return refuse(
+                    "E42",
+                    "That fan output was not found. Reload the page and try again.",
+                );
             }
             if self.group_of(o).is_some_and(|(other, _)| *other != id) {
-                return refuse("E42", "An output can be in one group only");
+                return refuse("E42", "A fan output can be in only one group");
             }
             if !outputs.iter().any(|x| x == o) {
                 outputs.push(o.to_string());
@@ -975,7 +993,7 @@ impl Fans {
             return refuse("E42", "A group needs at least 2 fan outputs");
         }
         if outputs.len() > MAX_GROUP_OUTPUTS {
-            return refuse("E42", "A group has at most 16 fan outputs");
+            return refuse("E42", "A group can have at most 16 fan outputs");
         }
         let mut setting = match self.checked_setting(&request["setting"]) {
             Ok(s) => s,
@@ -985,7 +1003,7 @@ impl Fans {
         setting.fans = vec![];
         let id = if id.is_empty() {
             if self.groups.len() >= MAX_GROUPS {
-                return refuse("E42", "There can be at most 8 fan groups");
+                return refuse("E42", "You can have at most 8 fan groups");
             }
             (1..)
                 .map(|n| format!("g{n}"))
@@ -1036,22 +1054,40 @@ impl Fans {
                     self.fan_names.insert(id, name);
                 }
             }
-            Some("output") => return refuse("E42", "Unknown fan output"),
-            Some("fan") => return refuse("E42", "Unknown fan"),
-            _ => return refuse("E42", "Request not supported"),
+            Some("output") => {
+                return refuse(
+                    "E42",
+                    "That fan output was not found. Reload the page and try again.",
+                )
+            }
+            Some("fan") => {
+                return refuse(
+                    "E42",
+                    "That fan was not found. Reload the page and try again.",
+                )
+            }
+            _ => {
+                return refuse(
+                    "E42",
+                    "This request is not supported. Reload the page and try again.",
+                )
+            }
         }
         self.save_or_undo(before.0, before.1, before.2)
     }
     fn change(&mut self, request: &Value) -> Value {
         let id = request["output"].as_str().unwrap_or("");
         if !self.controller.inventory.outputs.iter().any(|o| o.id == id) {
-            return refuse("E42", "Unknown fan output");
+            return refuse(
+                "E42",
+                "That fan output was not found. Reload the page and try again.",
+            );
         }
         if let Some((_, g)) = self.group_of(id) {
             return refuse(
                 "E42",
                 &format!(
-                    "This output is in the group \u{201c}{}\u{201d}: change the group, or take the output out of it first",
+                    "This output belongs to the group \u{201c}{}\u{201d}. Change the group instead, or take the output out of the group first.",
                     g.name
                 ),
             );
@@ -1255,7 +1291,8 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
         if let Some(refused) = pin_page_refused(&mut gate, request, "App controls need") {
             return refused;
         }
-        if storage::needs_pin(op, request) {
+        // Letting old backups go is consent to delete them: the PIN is typed again.
+        if storage::needs_pin(op, request) || op == OLD_BACKUPS_GO {
             if let Some(refused) = gate.check_pin(request["pin"].as_str().unwrap_or(""), request) {
                 return refused;
             }
@@ -1267,7 +1304,7 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
         return if gate.pin_set() {
             coded("E43")
         } else {
-            refuse("E43", "No PIN is set: run setup on the server to change fans and lights from other devices")
+            refuse("E43", "Changing fans and lights from another device needs a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server.")
         };
     }
     drop(gate);
@@ -1275,7 +1312,7 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
     {
         return refuse(
             "E42",
-            "Fan control is switched off in setup (\"fan_control\": false)",
+            "Fan control is switched off in setup. (The setting is \"fan_control\": false.)",
         );
     }
     match op {
@@ -1287,14 +1324,18 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
             service.fans().cancel.store(true, Ordering::SeqCst);
             json!({"ok": true})
         }
-        "light" if !service.lighting => {
-            refuse("E42", "Lighting is switched off in setup (\"rgb\": false)")
-        }
+        "light" if !service.lighting => refuse(
+            "E42",
+            "Lighting is switched off in setup. (The setting is \"rgb\": false.)",
+        ),
         "light" => service
             .lights
             .lock()
             .map_or_else(|_| unavailable(), |mut l| l.change(request)),
-        _ => refuse("E42", "Request not supported"),
+        _ => refuse(
+            "E42",
+            "This request is not supported. Reload the page and try again.",
+        ),
     }
 }
 
@@ -1399,13 +1440,13 @@ fn job_waits(change: apps::Change, journals: &[&Path; 7]) -> Option<Value> {
 /// another job, such as a drive move.
 fn held_words(units: &str) -> &'static str {
     if units.contains("nekoserver-add@") {
-        "An app is being added (the Add apps page shows how far it is); try again when it has finished. Nothing was changed."
+        "Nothing was changed. An app is being added right now. Try again when it is done. The Add apps page shows how far it is."
     } else if units.contains("nekoserver-media-") {
-        "A change on the Media folders page is at work (that page shows how far it is; a copy into the library can take hours); try again when it has finished. Nothing was changed."
+        "Nothing was changed. A change from the Media folders page is still running. Copying files into the library can take hours. Try again when it is done. The Media folders page shows how far it is."
     } else if units.contains("nekoserver-upgrade") {
-        "NekoServer is upgrading (the Updates page, NekoServer tab, shows how far it is); try again when it has finished. Nothing was changed."
+        "Nothing was changed. NekoServer is upgrading right now. Try again when it is done. The Updates page shows how far it is, on its NekoServer tab."
     } else {
-        "A drives job (or another NekoServer job) is at work; try again when it has finished. Nothing was changed."
+        "Nothing was changed. A change to your drives, or another NekoServer task, is running right now. Try again when it is done."
     }
 }
 
@@ -1425,7 +1466,9 @@ fn repair_held(kind: &str, operation_lock: &Path) -> Option<Value> {
 /// page, as in "App controls need"), or this browser not signed in.
 fn pin_page_refused(gate: &mut Gate, request: &Value, needs: &str) -> Option<Value> {
     if !gate.pin_set() {
-        let words = format!("{needs} a PIN. Run setup in a terminal on the server to choose one");
+        let words = format!(
+            "{needs} a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server."
+        );
         return Some(refuse("E43", &words));
     }
     (!gate.signed_in(request)).then(|| coded("E43"))
@@ -1452,7 +1495,7 @@ fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
                 actions: &service.actions,
             }
             .start(),
-            None => refuse("E42", "Which program?"),
+            None => refuse("E42", "Which program? Reload the page and try again."),
         };
     }
     // Every server app control needs the dashboard's settings.
@@ -1467,40 +1510,47 @@ fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
                 actions: &service.actions,
             }
             .start(),
-            None => refuse("E42", "Which app?"),
+            None => refuse("E42", "Which app? Reload the page and try again."),
         },
         "app_update_now" => match (request["app"].as_str(), request["sig"].as_str()) {
             (Some(app), Some(sig)) => update_now(config, app, sig),
-            _ => refuse("E42", "Which update?"),
+            _ => refuse("E42", "Which update? Reload the page and try again."),
         },
         // Both start a background service, so closing the page stops nothing; the
         // Updates page shows its progress (its job report).
         "app_upgrade_nekoserver" => match request["tag"].as_str() {
             Some(tag) => start_upgrade(config, tag),
-            None => refuse("E42", "Which release?"),
+            None => refuse("E42", "Which release? Reload the page and try again."),
         },
         // "Add them" or "No thanks" for the recommended download sources an update found
         // Prowlarr lacking (media-connect.py): a background service, as for the upgrade.
         "app_recommended_sources" => match request["answer"].as_str() {
             Some(answer @ ("yes" | "no")) => start_recommended_sources(config, answer),
-            _ => refuse("E42", "Add them, or not?"),
+            _ => refuse(
+                "E42",
+                "Add the new sources, or not? Reload the page and try again.",
+            ),
         },
         // The TMDB key streaming in Jellyfin needs, pasted on the dashboard: given to
         // P2P Stream by a background service (p2p_stream.py set-key).
         "app_streaming_key" => match request["key"].as_str() {
             Some(key) => start_streaming_key(config, key),
-            None => refuse("E42", "Which key?"),
+            None => refuse("E42", "Which key? Reload the page and try again."),
         },
         // The Downloads through a VPN card on the Apps page: switch it on or off, or give a
         // new VPN file; set up by a background service (download_vpn.py apply).
         "app_download_vpn" => download_vpn(config, request),
+        OLD_BACKUPS_GO => old_backups_go(config, request),
         // The Add apps page: setup run for one app or extra, by a background service
         // (add_apps.py), so closing the page stops nothing; the page shows its progress.
         "app_add" => start_add(config, request),
         // "Join the beta" or "Leave the beta" on the Updates page.
         "app_release_channel" => match request["channel"].as_str() {
             Some(channel @ ("beta" | "stable")) => choose_channel(config, channel),
-            _ => refuse("E42", "Join the beta, or leave it?"),
+            _ => refuse(
+                "E42",
+                "Join the beta, or leave it? Reload the page and try again.",
+            ),
         },
         "app_update_run" | "app_update_check" => start_update_job(
             config,
@@ -1529,7 +1579,10 @@ fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
         | "app_mirror_add"
         | "app_data_retry"
         | "app_data_give_up" => storage_request(service, config, op, request),
-        _ => refuse("E42", "Request not supported"),
+        _ => refuse(
+            "E42",
+            "This request is not supported. Reload the page and try again.",
+        ),
     }
 }
 
@@ -1547,14 +1600,18 @@ fn media_request(service: &Arc<Service>, config: &Path, op: &str, request: &Valu
     if op == "app_media_change" {
         let connected = guarded_ssd(config, &cfg);
         if connected.is_err() {
-            return refuse("E47", "The app SSD is not connected, so your media folders can't be changed now. Nothing was changed. Connect it (or restart the server), then try again.");
+            return refuse("E47", "Your apps drive is not connected, so your media folders cannot change now. Nothing was changed. Connect the drive, or restart your server, then try again.");
         }
         if let Some(refused) = media_change_waits(request, &apps::journals()) {
             return refused;
         }
     }
-    media_folders::answer(&service.media, op, request, &cfg)
-        .unwrap_or_else(|| refuse("E42", "Request not supported"))
+    media_folders::answer(&service.media, op, request, &cfg).unwrap_or_else(|| {
+        refuse(
+            "E42",
+            "This request is not supported. Reload the page and try again.",
+        )
+    })
 }
 /// A Media folders change restarts the media apps and writes into their settings, so it
 /// waits as the TMDB key does. A look changes nothing and never waits (as in
@@ -1572,11 +1629,15 @@ fn storage_request(service: &Arc<Service>, config: &Path, op: &str, request: &Va
     if op != "app_storage_state" {
         let connected = guarded_ssd(config, &cfg);
         if connected.is_err() {
-            return refuse("E47", "The app SSD is not connected, so your drives can't be changed now. Nothing was changed. Connect it (or restart the server), then try again.");
+            return refuse("E47", "Your apps drive is not connected, so your drives cannot change now. Nothing was changed. Connect the drive, or restart your server, then try again.");
         }
     }
-    storage::answer(&service.storage, op, request, &cfg)
-        .unwrap_or_else(|| refuse("E42", "Request not supported"))
+    storage::answer(&service.storage, op, request, &cfg).unwrap_or_else(|| {
+        refuse(
+            "E42",
+            "This request is not supported. Reload the page and try again.",
+        )
+    })
 }
 /// Ask Neko's three requests (the PIN is already checked). The app SSD must be the one
 /// setup chose, and the assistant set up on it.
@@ -1586,7 +1647,10 @@ fn assistant(service: &Arc<Service>, config: &Path, op: &str, request: &Value) -
     let until = Instant::now() + assist::PREPARE;
     let cfg = common::json(config, 64000);
     let Ok(data) = guarded_ssd(config, &cfg) else {
-        return refuse("E42", "The app SSD is not connected, so Neko can't look");
+        return refuse(
+            "E42",
+            "Your apps drive is not connected, so Neko cannot look right now",
+        );
     };
     let Some(model) = assist::model(&cfg, &data) else {
         return refuse("E42", "The AI assistant is not set up on this server");
@@ -1706,7 +1770,7 @@ fn run_repair(
             {
                 return refuse(
                     "E47",
-                    &format!("Not now: {why}. Try again once it has finished."),
+                    &format!("Not now: {why}. Try again when it is done."),
                 );
             }
             if let Some(refused) = job_drive_missing(&common::json(config, 64000)) {
@@ -1718,18 +1782,18 @@ fn run_repair(
                 }
                 _ => refuse(
                     "E47",
-                    "The backup could not be started; the Backups page shows why",
+                    "The backup could not start. The Backups page shows why.",
                 ),
             }
         }
-        _ => refuse("E42", "That is not one of Neko's repairs"),
+        _ => refuse("E42", "Neko cannot do that repair"),
     }
 }
 /// "Install at the next update night" for a version the daily check found: it skips its
 /// settling days (an urgent fix, say). The PIN is already checked.
 fn update_now(config: &Path, app: &str, sig: &str) -> Value {
     if !crate::updates::valid_signature(sig) {
-        return refuse("E42", "Which update?");
+        return refuse("E42", "Which update? Reload the page and try again.");
     }
     let cfg = common::json(config, 64000);
     let chosen =
@@ -1737,7 +1801,7 @@ fn update_now(config: &Path, app: &str, sig: &str) -> Value {
     match chosen {
         Ok(version) => {
             let next = crate::collect::timer_of("nekoserver-updates")["next_run_at"].as_f64();
-            json!({"ok": true, "message": format!("{app} {version} is installed at the next update night ({}), checked, and undone if it fails.", update_night(&cfg, next))})
+            json!({"ok": true, "message": format!("{app} {version} will be installed at the next update night ({}). Your server checks it afterwards and goes back to the old version if it fails.", update_night(&cfg, next))})
         }
         Err(e) => refuse("E42", &e.to_string()),
     }
@@ -1773,15 +1837,15 @@ fn start_recommended_sources(config: &Path, answer: &str) -> Value {
     }
     let unit = format!("nekoserver-recommended-sources@{answer}.service");
     let said = if answer == "yes" {
-        "Adding the new download sources to Prowlarr. It takes a minute; they are then in Prowlarr's list."
+        "Adding the new download sources to Prowlarr. This takes a minute. Then you find them in Prowlarr's list."
     } else {
-        "Prowlarr is left as it is. The new sources can still be added in Prowlarr itself."
+        "Prowlarr stays as it is. You can still add the new sources in Prowlarr itself."
     };
     match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
         (0, _) => json!({"ok": true, "message": said}),
         _ => refuse(
             "E47",
-            "That could not be started. Is setup or an update running? Try again when it has finished.",
+            "That could not start. Setup or an update may be running. Try again when it is done.",
         ),
     }
 }
@@ -1798,10 +1862,10 @@ fn streaming_key(fact: &str) -> &'static str {
 fn keep_streaming_key(data: &Path, key: &str) -> std::result::Result<(), &'static str> {
     let folder = data.join(streaming_key("folder"));
     if !fs::symlink_metadata(&folder).is_ok_and(|m| m.is_dir()) {
-        return Err("The apps drive has no place for the key yet: setup has not run since NekoServer was updated. Run the upgrade again, or setup (sudo bash install.sh), then paste the key again. Nothing was changed.");
+        return Err("Nothing was changed. Your apps drive has no place for the key yet, because setup has not run since NekoServer was updated. Run the upgrade again, or run setup again, then paste the key again. The setup command is: sudo bash install.sh");
     }
     common::atomic(&folder.join(streaming_key("file")), key.as_bytes(), 0o600)
-        .map_err(|_| "The key could not be written on the apps drive. Nothing was changed.")
+        .map_err(|_| "The key could not be saved on your apps drive. Nothing was changed.")
 }
 /// A TMDB key as themoviedb.org shows it (Settings, API): the API Key, 32 hexadecimal
 /// characters, or the longer API Read Access Token. Nothing else is written anywhere.
@@ -1821,14 +1885,14 @@ fn start_streaming_key(config: &Path, key: &str) -> Value {
     if !tmdb_key_shape(key) {
         return refuse(
             "E42",
-            "That does not look like a TMDB key. On themoviedb.org, open Settings, API, and copy the API Key (32 letters and digits).",
+            "That does not look like a TMDB key. On themoviedb.org, open Settings, then API, and copy the API Key. It has 32 letters and digits.",
         );
     }
     let cfg = common::json(config, 64000);
     let Ok(data) = guarded_ssd(config, &cfg) else {
         return refuse(
             "E47",
-            "The key could not be kept on the apps drive. Is it connected? Nothing was changed.",
+            "The key could not be saved on your apps drive. Check that the drive is connected. Nothing was changed.",
         );
     };
     if let Some(refused) = job_drive_missing(&cfg) {
@@ -1841,13 +1905,20 @@ fn start_streaming_key(config: &Path, key: &str) -> Value {
         return refuse("E47", said);
     }
     match common::probe(
-        &["systemctl", "start", "--no-block", "nekoserver-streaming-key.service"],
+        &[
+            "systemctl",
+            "start",
+            "--no-block",
+            "nekoserver-streaming-key.service",
+        ],
         30,
     ) {
-        (0, _) => json!({"ok": true, "message": "Giving the key to streaming in Jellyfin. It takes a minute; then search in Jellyfin for a film you don't have."}),
+        (0, _) => {
+            json!({"ok": true, "message": "Giving the key to streaming in Jellyfin. This takes a minute. Then search Jellyfin for a film you do not have."})
+        }
         _ => refuse(
             "E47",
-            "That could not be started. Is setup or an update running? Try again when it has finished.",
+            "That could not start. Setup or an update may be running. Try again when it is done.",
         ),
     }
 }
@@ -1861,17 +1932,22 @@ fn download_vpn(config: &Path, request: &Value) -> Value {
         Some("on") => Some(true),
         Some("off") => Some(false),
         None => None,
-        Some(_) => return refuse("E42", "Switch it on, or off?"),
+        Some(_) => {
+            return refuse(
+                "E42",
+                "Switch it on, or off? Reload the page and try again.",
+            )
+        }
     };
     let file = request["file"].as_str().filter(|f| !f.trim().is_empty());
     if switch.is_none() && file.is_none() {
-        return refuse("E42", "Which VPN file?");
+        return refuse("E42", "Which VPN file? Reload the page and try again.");
     }
     let cfg = common::json(config, 64000);
     let Ok(data) = guarded_ssd(config, &cfg) else {
         return refuse(
             "E47",
-            "The apps drive is not connected, so nothing can be changed now. Nothing was changed.",
+            "Your apps drive is not connected, so nothing can change now. Nothing was changed.",
         );
     };
     if let Some(refused) = job_drive_missing(&cfg) {
@@ -1892,14 +1968,14 @@ fn download_vpn(config: &Path, request: &Value) -> Value {
     if switch == Some(true) && vpn::kept(&data).is_none() {
         return refuse(
             "E42",
-            "Add the file from your VPN provider first: the VPN can't be switched on without it.",
+            "Add the file from your VPN provider first. The VPN cannot switch on without it.",
         );
     }
     if let Some(on) = switch {
         if vpn::choose(&data, on, common::now()).is_err() {
             return refuse(
                 "E47",
-                "The choice could not be kept on the apps drive. Is it connected? Nothing was changed.",
+                "Your choice could not be saved on your apps drive. Check that the drive is connected. Nothing was changed.",
             );
         }
     }
@@ -1909,15 +1985,67 @@ fn download_vpn(config: &Path, request: &Value) -> Value {
     if common::probe(&["systemctl", "start", "--no-block", unit], 30).0 != 0 {
         return refuse(
             "E47",
-            "That could not be started. Is setup or an update running? Try again when it has finished.",
+            "That could not start. Setup or an update may be running. Try again when it is done.",
         );
     }
     let message = match switch {
-        Some(true) => "Switching the download VPN on. qBittorrent restarts inside the VPN; this card shows when it is up.",
+        Some(true) => "Switching the download VPN on. qBittorrent restarts inside the VPN. This card shows when it is running.",
         Some(false) => "Switching the download VPN off. qBittorrent restarts without it, on your home connection.",
-        None => "The new VPN file is kept. If the VPN is on, it restarts with it; this card shows when it is up.",
+        None => "The new VPN file is saved. If the VPN is on, it restarts with the new file. This card shows when it is running.",
     };
     json!({"ok": true, "message": message})
+}
+/// The Backups page's "Old backups may go": the backups from before the drive change
+/// that the page showed (`origins`, each kind's from the reading collect.rs old_backups)
+/// may go by the usual retention from now on. Only those: another kind, or another
+/// origin, the page did not show stays held.
+const OLD_BACKUPS_GO: &str = "app_old_backups_go";
+fn old_backups_go(config: &Path, request: &Value) -> Value {
+    let kinds = common::SHARED["old_backups"]["kinds"].as_array();
+    let origin = |o: &Value| {
+        o.as_str().is_some_and(|o| {
+            o == crate::origin::EARLIER
+                || (o.len() == 32 && o.bytes().all(|c| c.is_ascii_hexdigit()))
+        })
+    };
+    let shown = request["origins"].as_object().filter(|shown| {
+        !shown.is_empty()
+            && shown.iter().all(|(kind, list)| {
+                kinds.is_some_and(|k| k.contains(&json!(kind)))
+                    && list
+                        .as_array()
+                        .is_some_and(|l| !l.is_empty() && l.iter().all(origin))
+            })
+    });
+    let Some(shown) = shown else {
+        return refuse(
+            "E42",
+            "Which old backups? Reload the page and try again. Nothing was changed.",
+        );
+    };
+    let cfg = common::json(config, 64000);
+    let Ok(data) = guarded_ssd(config, &cfg) else {
+        return refuse(
+            "E47",
+            "Your apps drive is not connected, so nothing can change now. Nothing was changed.",
+        );
+    };
+    for (kind, list) in shown {
+        let origins: Vec<String> = list
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
+        if crate::origin::release(&data, kind, &origins).is_err() {
+            return refuse(
+                "E47",
+                "That could not be saved on your apps drive. Check that the drive is connected, then try again.",
+            );
+        }
+    }
+    json!({"ok": true, "message": "The backups from before the drive change can now be deleted. They are not deleted all at once. Each new backup deletes the oldest of them, so you keep as many backups as your settings ask for. Until then they stay."})
 }
 /// The channel chosen on the Updates page, kept on the SSD (updates::choose_channel); then
 /// the release check runs at once, so a beta is offered without waiting for the daily one.
@@ -1929,7 +2057,7 @@ fn choose_channel(config: &Path, channel: &str) -> Value {
     let Ok(data) = kept else {
         return refuse(
             "E47",
-            "The choice could not be kept on the apps drive. Is it connected? Nothing was changed.",
+            "Your choice could not be saved on your apps drive. Check that the drive is connected. Nothing was changed.",
         );
     };
     // The release check needs every drive (drive_missing) and no unfinished job (its unit
@@ -1949,11 +2077,11 @@ fn choose_channel(config: &Path, channel: &str) -> Value {
         && !running
         && common::probe(&["systemctl", "start", "--no-block", unit], 30).0 == 0;
     let message = match (channel, checking, running) {
-        ("beta", true, _) if lock_held => "You joined the beta. The newest beta is looked for once the job at work has finished (the Backups page shows it), if that is within 3 hours, and offered here then; otherwise the next daily check offers it.",
-        ("beta", true, _) => "You joined the beta. Looking for the newest beta now: it is offered here in a minute or two.",
-        ("beta", _, true) => "You joined the beta. The update check at work began before that, so press Check for updates once it has finished to look for the newest beta.",
-        ("beta", ..) => "You joined the beta. The newest beta is offered here after the next daily check.",
-        _ => "You left the beta. Only stable releases are offered from now on; this server stays on the release it runs until a newer stable one comes out.",
+        ("beta", true, _) if lock_held => "You joined the beta. Your server looks for the newest beta when the task that is running now is done, if that is within 3 hours, and offers it here then. The Backups page shows that task. Otherwise the next daily check offers the beta.",
+        ("beta", true, _) => "You joined the beta. Your server is looking for the newest beta now. It shows up here in a minute or two.",
+        ("beta", _, true) => "You joined the beta. An update check was already running, and it started before you joined. When it is done, press Check for updates to look for the newest beta.",
+        ("beta", ..) => "You joined the beta. The newest beta shows up here after the next daily check.",
+        _ => "You left the beta. From now on you are offered only stable releases. Your server keeps the release it has now until a newer stable one comes out.",
     };
     json!({"ok": true, "message": message})
 }
@@ -1965,7 +2093,7 @@ fn start_upgrade(config: &Path, tag: &str) -> Value {
     if !offered || crate::updates::release_version(tag).is_none() {
         return refuse(
             "E42",
-            "That release is not the one offered any more; Check for updates looks again",
+            "That release is no longer the one on offer. Press Check for updates to look again.",
         );
     }
     // An interrupted monthly update is left out: upgrade.py has the newer release finish it
@@ -1977,12 +2105,12 @@ fn start_upgrade(config: &Path, tag: &str) -> Value {
         return refused;
     }
     if let Some(drive) = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
-        return refuse("E47", &format!("The {drive} is not connected or not mounted, so NekoServer can't be upgraded now: the upgrade needs every drive. Nothing was changed. Connect it, then press Upgrade again."));
+        return refuse("E47", &format!("Your {drive} is not plugged in, or your server cannot open it. NekoServer cannot upgrade now, because the upgrade needs every drive. Nothing was changed. Connect the drive, then press Upgrade NekoServer again."));
     }
     let unit = format!("nekoserver-upgrade@{tag}.service");
     match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
-        (0, _) => json!({"ok": true, "message": format!("Upgrading NekoServer to {tag}. It goes on if you close this page; the Updates page shows how far it is.")}),
-        _ => refuse("E47", "The upgrade could not be started. Is an update or a backup running? Backups shows which one."),
+        (0, _) => json!({"ok": true, "message": format!("Upgrading NekoServer to {tag}. You can close this page: the upgrade keeps going. The Updates page shows how far it is.")}),
+        _ => refuse("E47", "The upgrade could not start. An update or a backup may be running. The Backups page shows which one."),
     }
 }
 /// The service that adds `item` (nekoserver-add@<instance>.service), its instance built
@@ -2012,25 +2140,28 @@ fn add_unit(item: &str, option: bool) -> Option<String> {
 fn start_add(config: &Path, request: &Value) -> Value {
     let item = request["item"].as_str().unwrap_or("");
     let Some(unit) = add_unit(item, request["option"] == true) else {
-        return refuse("E42", "That can't be added from the dashboard");
+        return refuse("E42", "That cannot be added from the dashboard");
     };
     let cfg = common::json(config, 2_000_000);
     let listed = cfg["add_apps"]["items"]
         .as_array()
         .and_then(|items| items.iter().find(|i| i["id"] == item));
     if let Some(why) = listed.and_then(|i| i["not_here"].as_str()) {
-        return refuse("E42", &format!("It can't be added on this server: {why}"));
+        return refuse(
+            "E42",
+            &format!("This cannot be added on this server: {why}"),
+        );
     }
     if let Some(refused) = job_waits(apps::Change::Apps(None), &apps::journals()) {
         return refused;
     }
     if let Some(drive) = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
-        return refuse("E47", &format!("The {drive} is not connected or not mounted, and setup needs every drive. Nothing was changed. Connect it, then press Add again."));
+        return refuse("E47", &format!("Your {drive} is not plugged in, or your server cannot open it. Setup needs every drive. Nothing was changed. Connect the drive, then press Add again."));
     }
     let title = listed.and_then(|i| i["title"].as_str()).unwrap_or("it");
     match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
-        (0, _) => json!({"ok": true, "message": format!("Adding {title}. It goes on if you close this page; the Add apps page shows how far it is.")}),
-        _ => refuse("E47", "That could not be started. Is setup, an upgrade or a backup running? Try again when it has finished."),
+        (0, _) => json!({"ok": true, "message": format!("Adding {title}. You can close this page: adding keeps going. The Add apps page shows how far it is.")}),
+        _ => refuse("E47", "That could not start. Setup, an upgrade or a backup may be running. Try again when it is done."),
     }
 }
 /// The drive a background job needs that is not connected, as the page names it, if any.
@@ -2046,8 +2177,8 @@ fn start_add(config: &Path, request: &Value) -> Value {
 /// check) stops the services the same way.
 fn drive_missing(cfg: &Value, by_uuid: &Path) -> Option<&'static str> {
     [
-        ("data_ssd", "data_mount", "application SSD"),
-        ("media_hdd", "media_mount", "media HDD"),
+        ("data_ssd", "data_mount", "apps drive"),
+        ("media_hdd", "media_mount", "media drive"),
     ]
     .into_iter()
     .find(|(key, mount, _)| {
@@ -2070,7 +2201,7 @@ fn drive_missing(cfg: &Value, by_uuid: &Path) -> Option<&'static str> {
 /// The refusal of a button whose background job needs a drive that is not connected.
 fn job_drive_missing(cfg: &Value) -> Option<Value> {
     drive_missing(cfg, Path::new("/dev/disk/by-uuid")).map(|drive| {
-        refuse("E47", &format!("The {drive} is not connected or not mounted, and this needs every drive. Nothing was changed. Connect it, then try again."))
+        refuse("E47", &format!("Your {drive} is not plugged in, or your server cannot open it. This needs every drive. Nothing was changed. Connect the drive, then try again."))
     })
 }
 /// "Update now" for one app, to the version `sig` shown on the page
@@ -2090,8 +2221,8 @@ fn start_update_job(config: &Path, op: &str, app: &str, sig: &str) -> Value {
                 .iter()
                 .any(|p| p.name == app);
             return refuse("E42", match part {
-                true => "This part is updated only on an update night: choose Install at the next update night on the Updates page",
-                false => "That app isn't installed on this server",
+                true => "This part updates only on an update night. On the Updates page, choose Install at the next update night.",
+                false => "That app is not installed on this server",
             });
         };
         let waiting = crate::updates::valid_signature(sig)
@@ -2102,7 +2233,7 @@ fn start_update_job(config: &Path, op: &str, app: &str, sig: &str) -> Value {
         if !waiting {
             return refuse(
                 "E42",
-                "That version is not waiting any more; Check for updates looks again",
+                "That version is no longer waiting to be installed. Press Check for updates to look again.",
             );
         }
         format!("nekoserver-update-now@{app}:{sig}.service")
@@ -2119,9 +2250,9 @@ fn update_job_answer(op: &str, app: &str, started: bool) -> Value {
     let check = op == "app_update_check";
     match (check, started) {
         (true, true) => json!({"ok": true, "message": "Looking for new versions now. The Updates page shows what it finds."}),
-        (false, true) => json!({"ok": true, "message": format!("{}: updating now, with a snapshot first. It goes on if you close this page; the Updates page shows how far it is.", apps::app_name(app))}),
-        (true, false) => refuse("E47", "The check for updates could not be started. Is an update or a backup running? Backups shows which one."),
-        (false, false) => refuse("E47", &format!("The update of {} could not be started. Is another update or backup running? Backups shows which one.", apps::app_name(app))),
+        (false, true) => json!({"ok": true, "message": format!("Updating {} now. A snapshot is taken first, so the old version can come back. You can close this page: the update keeps going. The Updates page shows how far it is.", apps::app_name(app))}),
+        (true, false) => refuse("E47", "The check for updates could not start. An update or a backup may be running. The Backups page shows which one."),
+        (false, false) => refuse("E47", &format!("The update of {} could not start. Another update or a backup may be running. The Backups page shows which one.", apps::app_name(app))),
     }
 }
 /// The temperatures detection watches: every sensor that can be read when it starts.
@@ -2141,18 +2272,20 @@ fn detect_unsafe(c: &Controller, watched: &[String]) -> Option<&'static str> {
         .map(|id| c.temperature(id))
         .collect::<Vec<_>>();
     if readings.iter().any(Option::is_none) {
-        return Some("Detection stopped: a temperature could no longer be read");
+        return Some("Fan detection stopped because a temperature could no longer be read");
     }
     // The same limits as normal fan control (near a sensor's own critical limit, or
     // 95 °C), with detection's lower 85 °C ceiling on top.
     if c.emergency().is_some() {
-        return Some("Detection stopped: a sensor reached its critical temperature");
+        return Some(
+            "Fan detection stopped because a sensor got close to its highest safe temperature",
+        );
     }
     readings
         .iter()
         .flatten()
         .any(|v| *v >= 85.0)
-        .then_some("Detection stopped: the computer got too warm (85 °C)")
+        .then_some("Fan detection stopped because your server got too warm (85 °C)")
 }
 /// Wait `seconds`, watching for a stop, a cancel and the temperatures.
 fn detect_wait(
@@ -2167,7 +2300,7 @@ fn detect_wait(
             return Some(why);
         }
         if cancel.load(Ordering::SeqCst) || STOP.load(Ordering::SeqCst) {
-            return Some("Detection stopped; the motherboard is in charge again");
+            return Some("Fan detection stopped. The motherboard controls the fans again.");
         }
     }
     None
@@ -2194,7 +2327,7 @@ fn detect_finished(
             f.detect = match f.save() {
                 Ok(()) => json!({"running": false, "result": found}),
                 Err(_) => {
-                    json!({"running": false, "result": found, "error": "Found the fans, but couldn't save it (E46)"})
+                    json!({"running": false, "result": found, "error": "The fans were found, but the result could not be saved (E46)"})
                 }
             };
         }
@@ -2212,7 +2345,7 @@ fn start_detect(service: &Arc<Service>) -> Value {
         f.detecting.store(false, Ordering::SeqCst);
         return refuse(
             "E42",
-            "No temperature can be read, so fans can't be tested safely",
+            "No temperature can be read, so the fans cannot be tested safely",
         );
     }
     f.cancel.store(false, Ordering::SeqCst);
@@ -2222,7 +2355,7 @@ fn start_detect(service: &Arc<Service>) -> Value {
         f.detecting.store(false, Ordering::SeqCst);
         return refuse(
             "E42",
-            "A fan didn't go back to the motherboard, so detection can't start",
+            "A fan did not go back to motherboard control, so fan detection cannot start",
         );
     }
     let inventory = f.controller.inventory.clone();
@@ -2238,7 +2371,7 @@ fn start_detect(service: &Arc<Service>) -> Value {
         let mut why = None;
         let result = fans::detect(&mut probe, |c, seconds| {
             if seconds == 7 {
-                let step = format!("Testing output {} of {total}", done + 1);
+                let step = format!("Testing fan output {} of {total}", done + 1);
                 service.fans().detect =
                     json!({"running": true, "done": done, "total": total, "step": step});
                 done += 1;
@@ -2353,7 +2486,7 @@ fn report_unreadable(run_dir: &Path) -> Option<String> {
     let bad = unreadable_journals(run_dir);
     (!bad.is_empty()).then(|| {
         format!(
-            "A fan recovery record can't be read and was kept for checking: {}. Check that every fan is back with the motherboard (Help, Fans don't change)",
+            "Some fans may not be back under motherboard control. NekoServer could not read the file that says which fans it changed. Check that every fan behaves normally again. Help, Fans don't change, says how. The file was saved for checking: {}",
             bad.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")
         )
     })
@@ -2405,7 +2538,10 @@ pub(crate) fn answer_on(listener: UnixListener, service: Arc<Service>) {
                 }
                 let reply = match serde_json::from_str::<Value>(&line) {
                     Ok(request) if request.is_object() => answer(&service, &request),
-                    _ => refuse("E42", "Request not supported"),
+                    _ => refuse(
+                        "E42",
+                        "This request is not supported. Reload the page and try again.",
+                    ),
                 };
                 let mut stream = stream;
                 let _ = writeln!(stream, "{reply}");
@@ -2606,6 +2742,26 @@ pub fn run(a: &Args) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// "Old backups may go" lets go only origins as the page shows them: anything else
+    /// is refused before anything is written.
+    #[test]
+    fn old_backups_may_go_only_for_origins_shown() {
+        let config = Path::new("/nonexistent/settings.json");
+        let good = "a".repeat(32);
+        for origins in [
+            json!({}),
+            json!([good.clone()]),
+            json!({"apps": []}),
+            json!({"apps": ["../x"]}),
+            json!({"apps": [good.clone(), 5]}),
+            json!({"photos": [good.clone()]}),
+            Value::Null,
+        ] {
+            let said = old_backups_go(config, &json!({"origins": origins}));
+            assert_eq!(said["ok"], json!(false), "{said}");
+            assert!(said.to_string().contains("Which old backups?"), "{said}");
+        }
+    }
     #[test]
     fn update_answers_name_the_app_and_say_what_did_not_start() {
         // The app is named as people know it ("Jellyfin", not "jellyfin"), and a check
@@ -2616,11 +2772,11 @@ mod tests {
                 .unwrap()
                 .to_string()
         };
-        assert!(said("app_update_run", true).starts_with("Jellyfin: updating now"));
-        assert!(said("app_update_run", false)
-            .starts_with("The update of Jellyfin could not be started"));
-        assert!(said("app_update_check", false)
-            .starts_with("The check for updates could not be started"));
+        assert!(said("app_update_run", true).starts_with("Updating Jellyfin now"));
+        assert!(said("app_update_run", false).starts_with("The update of Jellyfin could not start"));
+        assert!(
+            said("app_update_check", false).starts_with("The check for updates could not start")
+        );
         assert!(said("app_update_check", true).starts_with("Looking for new versions now"));
     }
 
@@ -2650,7 +2806,7 @@ mod tests {
         fs::write(by_uuid.join("ssd-1"), "").unwrap();
         let cfg =
             json!({"storage": {"data_ssd": {"uuid": "ssd-1"}, "media_hdd": {"uuid": "hdd-1"}}});
-        assert_eq!(drive_missing(&cfg, &by_uuid), Some("media HDD"));
+        assert_eq!(drive_missing(&cfg, &by_uuid), Some("media drive"));
         fs::write(by_uuid.join("hdd-1"), "").unwrap();
         assert_eq!(drive_missing(&cfg, &by_uuid), None);
         // A folder a NAS shares, or one of the system disk, has no disk to look for.
@@ -2663,11 +2819,11 @@ mod tests {
         // One drive of its own for both roles: away, it is missing.
         let one = json!({"storage": {"data_ssd": {"uuid": "gone", "folder": "/mnt/nekoserver-drives/one/nekoserver/apps"},
             "media_hdd": {"uuid": "hdd-1"}}});
-        assert_eq!(drive_missing(&one, &by_uuid), Some("application SSD"));
+        assert_eq!(drive_missing(&one, &by_uuid), Some("apps drive"));
         // Plugged in but not mounted (a Btrfs mirror that lost a disk): refused too.
         let unmounted = json!({"storage": {"data_ssd": {"uuid": "ssd-1"}, "media_hdd": {"uuid": "hdd-1"}},
             "data_mount": "/", "media_mount": by_uuid});
-        assert_eq!(drive_missing(&unmounted, &by_uuid), Some("media HDD"));
+        assert_eq!(drive_missing(&unmounted, &by_uuid), Some("media drive"));
         fs::remove_dir_all(&by_uuid).unwrap();
         // Asked before the service is started, by every button that starts one of these
         // services, and before anything is written.
@@ -2759,9 +2915,18 @@ mod tests {
                 answer["message"].as_str().unwrap_or("").to_string(),
             )
         };
-        assert_eq!(said(json!({"switch": "maybe"})).1, "Switch it on, or off?");
-        assert_eq!(said(json!({})).1, "Which VPN file?");
-        assert_eq!(said(json!({"file": "  "})).1, "Which VPN file?");
+        assert_eq!(
+            said(json!({"switch": "maybe"})).1,
+            "Switch it on, or off? Reload the page and try again."
+        );
+        assert_eq!(
+            said(json!({})).1,
+            "Which VPN file? Reload the page and try again."
+        );
+        assert_eq!(
+            said(json!({"file": "  "})).1,
+            "Which VPN file? Reload the page and try again."
+        );
         let (code, message) = said(json!({"switch": "on"}));
         assert_eq!(code, "E47");
         assert!(message.contains("apps drive is not connected"), "{message}");
@@ -2777,7 +2942,10 @@ mod tests {
         fs::create_dir_all(data.join("secrets")).unwrap();
         let key = "0123456789abcdef0123456789abcdef";
         let said = keep_streaming_key(&data, key).unwrap_err();
-        assert!(said.contains("Run the upgrade again, or setup"), "{said}");
+        assert!(
+            said.contains("Run the upgrade again, or run setup again"),
+            "{said}"
+        );
         assert!(!said.contains("connected"), "{said}");
         assert_eq!(fs::read_dir(data.join("secrets")).unwrap().count(), 0);
         fs::create_dir(data.join("secrets/streaming-key")).unwrap();
@@ -2984,7 +3152,7 @@ mod tests {
         let went_on = run_repair(&s, &config, &waiting(&shown), &shown);
         assert_eq!(went_on["changed"], Value::Null, "{went_on}");
         assert_eq!(
-            went_on["message"], "That app isn't installed on this server",
+            went_on["message"], "That app is not installed on this server",
             "{went_on}"
         );
     }
@@ -3002,7 +3170,7 @@ mod tests {
             "{part}"
         );
         let app = start_update_job(config, "app_update_run", "jellyfin", &sig);
-        assert_eq!(app["message"], "That app isn't installed on this server");
+        assert_eq!(app["message"], "That app is not installed on this server");
     }
 
     #[test]
@@ -3149,7 +3317,10 @@ mod tests {
                 &s,
                 &json!({"op": "desktop_close", "pid": pid, "start": 1, "token": token}),
             );
-            assert_eq!(r["message"], "Which program?", "{pid}");
+            assert_eq!(
+                r["message"], "Which program? Reload the page and try again.",
+                "{pid}"
+            );
         }
         // An unknown app control is refused too: with app controls off, as switched off.
         let unknown = answer(&s, &json!({"op": "app_format", "token": token}));
@@ -3173,7 +3344,10 @@ mod tests {
         for op in CHANGES_APPS.iter().chain(&NEST_JOBS).chain(&NEST_LIBRARY) {
             let refused = apps_held(op, &Value::Null, &lock).expect(op);
             assert_eq!(refused["error"], "E47", "{op}");
-            assert!(refused["message"].as_str().unwrap().contains("drives job"));
+            assert!(refused["message"]
+                .as_str()
+                .unwrap()
+                .contains("change to your drives"));
         }
         // Looking goes on: the Drives page follows its own job, checks only look.
         for op in [
@@ -3232,7 +3406,10 @@ mod tests {
         for op in NEST_JOBS {
             let refused = nest_waits(op, &journals).expect(op);
             assert_eq!(refused["error"], "E47", "{op}");
-            assert!(refused["message"].as_str().unwrap().contains("Give it up"));
+            assert!(refused["message"]
+                .as_str()
+                .unwrap()
+                .contains("Finish without that drive"));
         }
         assert!(
             nest_waits("nest_state", &journals).is_none(),
@@ -3357,13 +3534,13 @@ mod tests {
         assert!(past["message"]
             .as_str()
             .unwrap()
-            .contains("app SSD is not connected"));
+            .contains("apps drive is not connected"));
         let mut delete = json!({"op": "app_data_delete_old", "token": token, "kind": "music",
             "copy": "0123456789abcdef", "confirm": "delete music"});
         assert_eq!(answer(&s, &delete)["error"], "E44");
         delete["pin"] = json!("2468");
         assert_eq!(answer(&s, &delete)["error"], "E47");
-        // Try again and Give it up: the PIN again too.
+        // Try again and Finish without that drive: the PIN again too.
         for op in ["app_data_retry", "app_data_give_up"] {
             let mut finish = json!({"op": op, "token": token});
             assert_eq!(answer(&s, &finish)["error"], "E44", "{op}");
@@ -3430,7 +3607,7 @@ mod tests {
         assert!(refused["message"]
             .as_str()
             .unwrap()
-            .contains("app SSD is not connected"));
+            .contains("apps drive is not connected"));
         assert!(started.lock().unwrap().iter().all(|a| !a.contains("start")));
         // Looking needs no SSD: the last answer (none yet) and whether one is at work.
         let state = answer(&s, &json!({"op": "app_media_state", "token": token}));
@@ -3957,7 +4134,7 @@ mod tests {
         block(&board.hwmon().join("hwmon1/pwm1_enable"));
         let r = answer(&s, &json!({"op": "detect", "local": true}));
         assert_eq!(r["error"], "E42");
-        assert!(r["message"].as_str().unwrap().contains("didn't go back"));
+        assert!(r["message"].as_str().unwrap().contains("did not go back"));
         assert!(!s.fans.lock().unwrap().detecting.load(Ordering::SeqCst));
         // NekoServer's own setting was never recorded as the original.
         let journal = common::json(&board.0.join("run").join(JOURNALS[0]), 100000);
@@ -4432,7 +4609,7 @@ mod tests {
         assert_eq!(refused["error"], "E45");
         assert_eq!(
             refused["message"],
-            "Too many wrong PINs: this device can try again in 5 minutes"
+            "Too many wrong PINs. You can try again on this device in 5 minutes"
         );
         // The devices' allowance used up: the message names that cause.
         gate.shared.left = 0.0;
@@ -4456,14 +4633,14 @@ mod tests {
             let plural = if left == 1 { "try" } else { "tries" };
             assert_eq!(
                 refused["message"],
-                format!("Wrong PIN. {left} {plural} left on this device")
+                format!("Wrong PIN. You have {left} {plural} left on this device")
             );
         }
         let last = gate.unlock("0000", &phone);
         assert_eq!(last["error"], "E44");
         assert_eq!(
             last["message"],
-            "Wrong PIN. That was too many: this device can try again in 5 minutes"
+            "Wrong PIN. That was one too many, so you can try again on this device in 5 minutes"
         );
         let wait = last["wait_seconds"].as_u64().unwrap();
         assert!((295..=300).contains(&wait), "{last}");
@@ -4472,7 +4649,7 @@ mod tests {
             let refused = gate.unlock(pin, &phone);
             assert_eq!(refused["error"], "E45");
             assert!(refused["wait_seconds"].as_u64().is_some_and(|w| w <= 300));
-            assert!(text_of(&refused).contains("try again in 5 minutes"));
+            assert!(text_of(&refused).contains("try again on this device in 5 minutes"));
         }
         // Nothing in any answer says anything about the PIN itself.
         assert!(!last.to_string().contains("4321"));
@@ -4580,7 +4757,10 @@ mod tests {
         };
         let refused = curve("hwmon9/temp7_input");
         assert_eq!(refused["error"], "E42");
-        assert_eq!(refused["message"], "Unknown temperature sensor");
+        assert_eq!(
+            refused["message"],
+            "That temperature sensor was not found. Reload the page and try again."
+        );
         assert_eq!(board.get("pwm1_enable"), "5", "nothing changed");
         assert_eq!(curve(&sensor)["ok"], true);
     }
@@ -4708,7 +4888,7 @@ mod tests {
         ));
         let report = report_unreadable(&root).unwrap();
         assert!(
-            report.contains(JOURNALS[1]) && report.contains("can't be read"),
+            report.contains(JOURNALS[1]) && report.contains("could not read"),
             "{report}"
         );
         let _ = fs::remove_dir_all(root);
@@ -4841,11 +5021,11 @@ mod held_words_tests {
             ("nekoserver-add@immich.service", "An app is being added"),
             (
                 "nekoserver-media-folders.service",
-                "A change on the Media folders page",
+                "A change from the Media folders page",
             ),
             (
                 "nekoserver-media-overflow.service",
-                "A change on the Media folders page",
+                "A change from the Media folders page",
             ),
             (
                 "nekoserver-upgrade@v2.0.0.service",
@@ -4855,10 +5035,10 @@ mod held_words_tests {
                 "nekoserver-upgrade-resume.service",
                 "NekoServer is upgrading",
             ),
-            ("", "A drives job"),
+            ("", "A change to your drives"),
         ] {
             let listed = format!("  {unit} loaded active running NekoServer\n");
-            assert!(held_words(&listed).starts_with(words), "{unit}");
+            assert!(held_words(&listed).contains(words), "{unit}");
         }
     }
 }

@@ -51,8 +51,8 @@ TITLE = 'AI assistant'
 # The dashboard PIN (wizard.PIN_FILE): asking Neko is an app action, so it needs one.
 PIN_FILE = Path('/etc/nekoserver-control/pin.json')
 NO_PIN = (
-    'Ask Neko needs a dashboard PIN, and none was chosen; run  sudo bash install.sh  in a terminal '
-    'on the server to choose one'
+    'Ask Neko needs a PIN, and this server has none yet. To choose one, run setup again in a '
+    'terminal on the server: sudo bash install.sh'
 )
 # The dashboard collector's settings (dashboard.COLLECTOR_SETTINGS): the dashboard step
 # runs first, so the assistant tells it itself that Ask Neko is there.
@@ -108,7 +108,7 @@ START_WAIT = 120
 EXPLAIN = (
     'A private assistant inside the dashboard ("Ask Neko"): it explains what the dashboard shows,',
     'reads the logs of a problem with passwords and keys taken out, and can suggest a fix from a short',
-    'list that runs only when you press Approve. Its model runs on this server, not at an outside service.',
+    'list that runs only when you press Run this fix. Its model runs on this server, not at an outside service.',
     'Your other apps come first: it has a memory limit and the lowest priority, and everything works without it.',
     'The model is downloaded from the Ollama library during setup (so it needs the internet) and kept on the',
     'app SSD (appdata/assistant/models). NekoServer itself and its backups never contain it.',
@@ -189,7 +189,7 @@ def need_pin(ctx, ask=None):
     dashboard = dashboard_step()
     binary = dashboard.runtime_binary()
     if not binary.exists():
-        raise NotHere('Ask Neko lives on the dashboard, which is not set up; set up the dashboard first')
+        raise NotHere('Ask Neko is part of the dashboard, which is not set up yet. Set up the dashboard first')
     if not guided_setup.interactive(ctx):
         raise NotHere(NO_PIN)
     print('\nAsk Neko needs a dashboard PIN; choose one now (the same PIN restarts apps from the dashboard).')
@@ -406,8 +406,8 @@ def check_space(config, model, size, usage=shutil.disk_usage):
     needed = math.ceil(sum(amount for amount, _ in parts) + SPARE_GB)
     if free < needed:
         counted = ', '.join(f'{amount:g} GB for {what}' for amount, what in parts)
-        counted += (', ' if counted else '') + f'{SPARE_GB} GB kept free for everything else'
-        raise NotHere(f'it needs {needed} GB free on the app SSD ({counted}) and there are {free:.0f} GB')
+        counted += (', ' if counted else '') + f'{SPARE_GB} GB left free for everything else'
+        raise NotHere(f'it needs {needed} GB free on the apps drive ({counted}), and there are {free:.0f} GB')
 
 
 # ---- the choice -------------------------------------------------------------------------

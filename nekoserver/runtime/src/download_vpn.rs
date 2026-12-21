@@ -69,13 +69,13 @@ pub(crate) struct Checked {
     pub needs_login: bool,
 }
 
-const NOT_A_VPN_FILE: &str = "This is not a VPN file NekoServer can use. On your VPN provider's site, download a WireGuard file (.conf) or an OpenVPN file (.ovpn) for one server, and give that file.";
+const NOT_A_VPN_FILE: &str = "NekoServer cannot use this file as a VPN file. On your VPN provider's site, download a WireGuard file (.conf) or an OpenVPN file (.ovpn) for one server. Then add that file here.";
 
 /// Whether `text` is a VPN file gluetun can use as it is, and its kind; why not, in words
 /// a person can act on, otherwise.
 pub(crate) fn check(text: &str) -> std::result::Result<Checked, String> {
     if text.len() as u64 > number("max_file_bytes") {
-        return Err("This file is too big for a VPN file (more than 32 KB). Give the WireGuard or OpenVPN file of one server.".into());
+        return Err("This file is too big to be a VPN file. A VPN file is under 32 KB. On your VPN provider's site, download a WireGuard file (.conf) or an OpenVPN file (.ovpn) for one server. Then add that file here.".into());
     }
     if text.contains('\0') || text.trim().is_empty() {
         return Err(NOT_A_VPN_FILE.into());
@@ -94,7 +94,7 @@ pub(crate) fn check(text: &str) -> std::result::Result<Checked, String> {
 /// before the VPN is up, so nothing leaks out of the tunnel (its own documentation).
 fn named_server(name: &str, setting: &str) -> String {
     format!(
-        "The file names its server by a name ({}), not by its address, and the VPN needs the address. On your VPN provider's site, choose the file with IP addresses if it offers one, or replace that name after \"{setting}\" with the server's IP address, which the provider lists.",
+        "This file names its server by name ({}), but the VPN needs the server's IP address. On your VPN provider's site, choose the file with IP addresses if there is one. Or replace that name after \"{setting}\" with the server's IP address, which your provider lists.",
         name.chars().take(80).collect::<String>()
     )
 }
@@ -128,7 +128,7 @@ fn wireguard(text: &str) -> std::result::Result<Checked, String> {
         ));
     }
     if interfaces != 1 || peers != 1 {
-        return Err("This WireGuard file has more than one server in it (or none). Download the file of one server from your VPN provider.".into());
+        return Err("This WireGuard file has more than one server in it, or none. Download the file of one server from your VPN provider.".into());
     }
     let setting = |section: &str, key: &str| {
         settings
@@ -143,7 +143,7 @@ fn wireguard(text: &str) -> std::result::Result<Checked, String> {
         ("peer", "endpoint", "Endpoint"),
     ] {
         if setting(section, key).is_none() {
-            return Err(format!("This WireGuard file has no {said}, so it is not complete. Download it again from your VPN provider."));
+            return Err(format!("This WireGuard file is not complete: it has no {said}. Download it again from your VPN provider."));
         }
     }
     let endpoint = setting("peer", "endpoint").unwrap_or("");
@@ -221,10 +221,10 @@ fn openvpn(text: &str) -> std::result::Result<Checked, String> {
         let directive = words.next().unwrap_or("").to_ascii_lowercase();
         let first = words.next();
         if RUNS.contains(&directive.as_str()) {
-            return Err(format!("This OpenVPN file asks to run a program or write a file ({directive}), which NekoServer does not allow. Download the plain file for one server from your VPN provider."));
+            return Err(format!("This OpenVPN file asks to run a program or write a file ({directive}). NekoServer does not allow that. Download the plain file for one server from your VPN provider."));
         }
         if READS_A_FILE.contains(&directive.as_str()) && first.is_some_and(|f| f != "[inline]") {
-            return Err(format!("This OpenVPN file needs another file beside it ({}). Download the file that has everything inside it (one .ovpn file) from your VPN provider.", first.unwrap_or("").chars().take(80).collect::<String>()));
+            return Err(format!("This OpenVPN file needs another file next to it ({}). From your VPN provider, download the single .ovpn file that has everything inside it.", first.unwrap_or("").chars().take(80).collect::<String>()));
         }
         match directive.as_str() {
             "remote" if remote.is_none() => remote = first.map(str::to_string),
@@ -234,7 +234,7 @@ fn openvpn(text: &str) -> std::result::Result<Checked, String> {
         }
     }
     if block.is_some() {
-        return Err("This OpenVPN file is cut off (a block in it never ends). Download it again from your VPN provider.".into());
+        return Err("This OpenVPN file is cut off: a block in it never ends. Download it again from your VPN provider.".into());
     }
     let Some(remote) = remote else {
         return Err(NOT_A_VPN_FILE.into());
@@ -278,14 +278,14 @@ pub(crate) fn keep(
     if let Some((u, p)) = login {
         if !login_part(u) || !login_part(p) {
             return Err(
-                "The username and the password must each be one line, at most 256 characters."
+                "The username and the password must each be one line of at most 256 characters."
                     .into(),
             );
         }
     }
     let kept_login = user.is_file() && password.is_file();
     if checked.kind == Kind::OpenVpn && checked.needs_login && login.is_none() && !kept_login {
-        return Err("This OpenVPN file needs the username and password your VPN provider gives for it. Give them too.".into());
+        return Err("This OpenVPN file needs the username and password your VPN provider gives you for it. Enter them too.".into());
     }
     let written = (|| -> Result<()> {
         common::directory(&dir, 0o700)?;
@@ -298,7 +298,9 @@ pub(crate) fn keep(
         common::atomic(&dir.join(fact("control")), CONTROL.as_bytes(), 0o600)
     })();
     written.map_err(|e| {
-        format!("The VPN file could not be kept on the apps drive ({e}). Nothing else was changed.")
+        format!(
+            "NekoServer could not save the VPN file on the apps drive ({e}). Nothing else changed."
+        )
     })?;
     Ok(checked.kind)
 }
@@ -344,7 +346,7 @@ pub fn keep_command(a: &Args) -> Result<()> {
     let login = match a.0.get("login") {
         Some(path) => {
             let both = String::from_utf8(common::bytes(Path::new(path), 1024)?)
-                .map_err(|_| Error::new("The login could not be read"))?;
+                .map_err(|_| Error::new("NekoServer could not read the username and password"))?;
             let mut lines = both.lines();
             Some((
                 lines.next().unwrap_or("").to_string(),

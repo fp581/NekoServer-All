@@ -188,7 +188,7 @@ def choose_port(ctx, port, running=None):
     spare = next((p for p in SPARE_PORTS if p not in taken and (p == running or port_free(p))), None)
     if spare is None:
         raise RuntimeError(
-            f'Port {port} is used by another program on this PC, and none of the spare ports {SPARE_PORTS.start}-{SPARE_PORTS.stop - 1} is free either; set "port" under "dashboard" in my-config.json to a free port'
+            f'Port {port} is used by another program on this PC, and none of the spare ports {SPARE_PORTS.start}-{SPARE_PORTS.stop - 1} is free either. Set "port" under "dashboard" in my-config.json to a free port'
         )
     ctx.log(
         f'Dashboard: port {port} is used by another program on this PC, so the dashboard uses port {spare} instead (kept in the settings, so its address stays the same)'
@@ -473,6 +473,9 @@ def media_overflow_units(data, settings=None):
 # or finished by the second as the computer starts, before Docker.
 
 
+RESUME_BEFORE_SHARES = ('smb.service', 'smbd.service', 'nmb.service', 'nmbd.service')
+
+
 def storage_units(data, settings=None):
     """The Drives page's two units: this release's storage_jobs.py, given the settings kept
     with it and the file setup was run from (both written when a job changes them)."""
@@ -489,7 +492,10 @@ def storage_units(data, settings=None):
         + f'{run} run {configs} --request {request}\n',
         facts['resume']: '[Unit]\nDescription=NekoServer finish or undo a drives change a power cut stopped\n'
         + f'RequiresMountsFor={data}\nAfter=local-fs.target nekoserver-mirror-start.service\n'
-        + 'Before=docker.service\nConditionPathExists='
+        # Before every writer NekoServer starts: the apps (Docker) and the shared folders
+        # (Samba, named smb on Arch and Fedora, smbd on Debian and Ubuntu). A save over a share
+        # at the new place before an undo there has run is then never possible.
+        + f'Before=docker.service {" ".join(RESUME_BEFORE_SHARES)}\nConditionPathExists='
         + str(Path(facts['state']) / facts['journal'])
         + '\n[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=30min\n'
         + f'{run} resume {configs}\n'
@@ -722,7 +728,7 @@ def choose_pin(binary, log, ask=getpass.getpass):
         return False
     print(
         '\nChoose a PIN (6 to 8 digits, not an easy one like 123456) for the dashboard: it lets you change fans and lights from your phone or tablet,\n'
-        'and change apps: restart or close them, updates, Ask Neko, media folders, drives and backup cards (on every device, the server too).\n'
+        'and change apps: restart or close them, updates, Ask Neko, media folders, drives, backup cards and letting old backups go (on every device, the server too).\n'
         'Press Enter to skip: fans and lights then change on the server itself only, and none of those app changes can be made from the dashboard.'
     )
     # In the setup window the PIN and its second entry are one page (hidden, checked to
@@ -782,17 +788,22 @@ def runtime_binary():
 
 
 def launcher(port):
-    """A command that opens the dashboard in its own window, without browser tabs or
-    bars: an installed Chromium-family browser in app mode, otherwise the default
-    browser."""
+    """A command that opens the dashboard: in Firefox when it is installed, because setup
+    signs Firefox in to the apps (browser_signin), so an app opened from the dashboard is
+    signed in; otherwise in its own window, without tabs or bars, in a Chromium-family
+    browser's app mode; otherwise in the default browser."""
+    import browser_signin
+
     url = f'http://127.0.0.1:{port}/'
     return (
-        '#!/bin/sh\n# Managed by NekoServer: opens the dashboard in its own window.\n'
+        '#!/bin/sh\n# Managed by NekoServer: opens the dashboard.\n'
         f'url={url}\n'
+        f'for browser in {" ".join(browser_signin.FIREFOXES)}; do\n'
+        '  if command -v "$browser" >/dev/null 2>&1; then exec "$browser" --new-window "$url"; fi\n'
+        'done\n'
         'for browser in chromium google-chrome-stable google-chrome brave microsoft-edge-stable vivaldi-stable; do\n'
         '  if command -v "$browser" >/dev/null 2>&1; then exec "$browser" --app="$url" --class=NekoServer; fi\n'
         'done\n'
-        'if command -v firefox >/dev/null 2>&1; then exec firefox --new-window "$url"; fi\n'
         'exec xdg-open "$url"\n'
     )
 
@@ -838,6 +849,23 @@ def placed_on_other_drives(cfg):
     }
 
 
+# What the dashboard's collector and control service read of the settings' "maintenance",
+# with setup's defaults (modules/maintenance.py): the weekly update night's day, which
+# "Install at the next update night" names (control.rs update_night); which system updates
+# the nights install by themselves, said on the Updates page's System tab (system_update.rs
+# wanted); how many days an update waits before the night installs it, which the Updates
+# page counts its "installs from" dates with, and whether the night upgrades NekoServer by
+# itself (updates.rs settle_days, auto_upgrade). A key left out here is read as its
+# default, whatever the owner chose.
+COLLECTOR_MAINTENANCE = {
+    'update_day': 'Wed',
+    'security_updates': True,
+    'system_updates_monthly': True,
+    'settle_days': 7,
+    'nekoserver_auto_upgrade': True,
+}
+
+
 def collector_settings(cfg, smart, interval=60, not_here=None):
     """What the dashboard collector reads, including the fingerprint of the settings an
     acceptance report must match. `not_here`: the parts of setup's first page this PC
@@ -881,15 +909,8 @@ def collector_settings(cfg, smart, interval=60, not_here=None):
         'interval_minutes': cfg.get('monitoring', {}).get('interval_minutes', 60),
     }
     clean['dashboard'] = {'smart_interval_seconds': smart, 'interval_seconds': interval}
-    # The weekly update night's day: "Install at the next update night" names it
-    # (control.rs update_night). Which system updates the nights install by themselves:
-    # the Updates page's System tab says so (system_update.rs wanted).
     maintenance = cfg.get('maintenance') if isinstance(cfg.get('maintenance'), dict) else {}
-    clean['maintenance'] = {
-        'update_day': maintenance.get('update_day', 'Wed'),
-        'security_updates': maintenance.get('security_updates', True),
-        'system_updates_monthly': maintenance.get('system_updates_monthly', True),
-    }
+    clean['maintenance'] = {key: maintenance.get(key, default) for key, default in COLLECTOR_MAINTENANCE.items()}
     clean['heartbeat'] = {'interval_seconds': cfg.get('heartbeat', {}).get('interval_seconds', 300)}
     clean['runtime'] = {'backend': cfg.get('runtime', {}).get('backend')}
     clean['gateway'] = {k: cfg.get('gateway', {}).get(k) for k in ('services', 'lan_ip', 'lan_cidr')}
@@ -1004,7 +1025,7 @@ def check_payloads(payloads):
             raise RuntimeError(
                 f'The installed dashboard file {path} differs from the one in this release (same version). '
                 'If this release is the newer download, move that release folder away '
-                f'(sudo mv {path.parent} {path.parent}.old) and run setup again; files you changed yourself are kept'
+                f'(sudo mv {path.parent} {path.parent}.old) and run setup again. Files you changed yourself stay as they are'
             )
         if path.name == native_runtime.NAME and path.stat().st_mode & 0o005 != 0o005:
             raise RuntimeError(
@@ -1034,7 +1055,9 @@ def install_smart(cfg):
         return
     family = host.current()
     if not family.available('smartmontools'):
-        raise RuntimeError('smartmontools unavailable; update the system normally and retry')
+        raise RuntimeError(
+            'Your Linux does not offer smartmontools right now. Update the system as usual, then try again'
+        )
     family.install(['smartmontools'])
 
 

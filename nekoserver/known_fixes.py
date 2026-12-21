@@ -80,8 +80,8 @@ FIXES = (
         'steps': (
             'In a second terminal (Ctrl+Alt+T), start it:  sudo systemctl start docker',
             'If that fails, see why:  sudo journalctl -u docker -n 30 --no-pager  . Most often one of NekoServer\'s '
-            'drives is not connected: Docker waits for the SSD and the media drive, so nothing is ever written '
-            'to the wrong place. Connect the drive and start Docker again.',
+            'drives is not connected: Docker waits for the apps drive and the media drive, so nothing is ever '
+            'written to the wrong place. Connect the drive and start Docker again.',
             RETRY,
         ),
     },
@@ -91,9 +91,9 @@ FIXES = (
         'title': 'A drive is full',
         'steps': (
             'See which one, in a second terminal (Ctrl+Alt+T):  df -h  (the line at or near 100%).',
-            'Make room on it. On the disk Linux runs from:  sudo journalctl --vacuum-size=200M  frees old logs, '
-            'and the Downloads folder is the usual place for big files. On the SSD or the media drive: move or '
-            'delete what you no longer need.',
+            'Make room on it. On the system drive (the drive Linux runs from),  sudo journalctl --vacuum-size=200M  frees old logs, '
+            'and the Downloads folder is the usual place for big files. On the apps drive or the media drive, move '
+            'or delete what you no longer need.',
             RETRY,
         ),
     },
@@ -101,6 +101,9 @@ FIXES = (
         'id': 'drive_missing',
         'matches': (
             r'\(UUID [^)]+\) is not connected',
+            r'The drive with ID \S+ is not connected',
+            # The next two are the words of earlier releases. A step that failed before an
+            # upgrade keeps its reason in setup's saved state, so they are still matched.
             r'Drive UUID \S+ not found',
             r'Drive check failed: .* nothing is mounted there',
             r'External drive missing',
@@ -125,8 +128,8 @@ FIXES = (
         ),
         'title': 'A download took too long or was cut off',
         'steps': (
-            'This is nearly always a slow or busy connection, or a download site having a bad moment. What was '
-            'already downloaded is kept.',
+            'This is nearly always a slow or busy connection, or a download site having a bad moment. Anything '
+            'already downloaded stays saved.',
             'Wait a minute, pause other big downloads on your network if there are any, and try again. If it '
             'keeps happening, try at another time of day.',
             RETRY,

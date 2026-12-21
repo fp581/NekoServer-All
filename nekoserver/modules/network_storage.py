@@ -247,12 +247,12 @@ def set_chap(iqn, portal, user, password, roots=NODE_ROOTS, run=None):
     iscsiadm (which shows the password as stars): never taken on trust."""
     record = node_record(iqn, portal, roots)
     if record is None:
-        raise RuntimeError(f'The settings of {iqn} were not found after it was discovered; run setup again')
+        raise RuntimeError(f'The settings of {iqn} were not found after it was discovered. Run setup again')
     atomic_write(record, with_chap(record.read_text(), user, password), 0o600)
     if run is not None:
         shown = run_tool(['iscsiadm', '-m', 'node', '-T', iqn, '-p', portal], 30, run).stdout or ''
         if 'node.session.auth.authmethod = CHAP' not in shown or f'node.session.auth.username = {user}' not in shown:
-            raise RuntimeError(f'The CHAP login of {iqn} did not stay in its iSCSI settings; run setup again')
+            raise RuntimeError(f'The CHAP login of {iqn} did not stay in its iSCSI settings. Run setup again')
 
 
 def known_at(iqn, portal, run=subprocess.run):
@@ -281,7 +281,7 @@ def log_in(iqn, portal, run=subprocess.run):
         if updated.returncode:
             raise RuntimeError(
                 f'The setting {name} of {iqn} could not be saved ({last_said(updated)}), so the drive would not '
-                'come back by itself after a restart. Nothing was mounted; run setup again.'
+                'come back by itself after a restart. Nothing was opened. Run setup again.'
             )
     saved_settings(iqn, portal, run)
     done = run_tool([*node, '--login'], 90, run)
@@ -329,7 +329,7 @@ def saved_settings(iqn, portal, run=subprocess.run):
     if shown.returncode or wrong:
         raise RuntimeError(
             f'The saved settings of {iqn} do not say what setup wrote ({", ".join(wrong) or "unreadable"}), so the '
-            'drive would not come back as it should after a restart. Nothing was mounted; run setup again.'
+            'drive would not come back as it should after a restart. Nothing was opened. Run setup again.'
         )
 
 
@@ -510,7 +510,7 @@ def chosen_targets(found, saved, input_fn, out_fn):
         if picks and all(p.isdecimal() and 1 <= int(p) <= len(names) for p in picks):
             return list(dict.fromkeys(names[int(p) - 1] for p in picks))
         out_fn(f'Type numbers from 1 to {len(names)}, such as 1,2.')
-    raise RuntimeError('No iSCSI target was chosen; run setup again to choose them. Nothing was changed.')
+    raise RuntimeError('No iSCSI target was chosen. Run setup again to choose them. Nothing was changed.')
 
 
 def asked_portal(saved, input_fn, out_fn):
@@ -521,7 +521,7 @@ def asked_portal(saved, input_fn, out_fn):
         if portal:
             return portal
         out_fn('Type its address as numbers (192.168.1.20) or its name on your network (nas.home).')
-    raise RuntimeError("No NAS address was given; run setup again to give it. Nothing was changed.")
+    raise RuntimeError("No NAS address was given. Run setup again to give it. Nothing was changed.")
 
 
 def chap_kept(iqn, portal, roots=NODE_ROOTS):
@@ -567,7 +567,7 @@ def asked_chap(iqn, portal, input_fn, out_fn, secret_fn, again=False):
             out_fn(f'CHAP login saved for {iqn} (in its iSCSI settings, readable by root only)')
             return True
         out_fn('The user name and password must be one line each, without = or #; the password 12 characters or more.')
-    raise RuntimeError('No usable CHAP login was given; run setup again. Nothing was changed.')
+    raise RuntimeError('No usable CHAP login was given. Run setup again. Nothing was changed.')
 
 
 # SUPPORT.md: drives on a NAS are experimental until they have run on many real NAS boxes.
@@ -640,7 +640,7 @@ def connected(context, options, interactive):
 def reached_portal(options, interactive, log):
     """The NAS's address (saved, or asked), checked to answer."""
     if not options.get('portal') and not interactive:
-        raise RuntimeError("The NAS's address is not saved yet; run  sudo bash install.sh  in a terminal")
+        raise RuntimeError("The NAS's address is not saved yet. Run  sudo bash install.sh  in a terminal")
     portal = asked_portal(options.get('portal'), input, log)
     if not answers(portal):
         raise RuntimeError(
@@ -697,7 +697,7 @@ def listed_disks(context, portal, targets):
                 row = lsblk_row(disk['device'])
             except RuntimeError as exc:
                 raise RuntimeError(
-                    f'LUN {disk["lun"]} could not be inspected ({exc}); nothing was changed. Run setup again.'
+                    f'LUN {disk["lun"]} could not be inspected ({exc}). Nothing was changed. Run setup again.'
                 ) from None
             context.log('  ' + described(disk, row))
             if not row.get('fstype') and not row.get('children'):
@@ -715,13 +715,13 @@ def wait_for_network(log):
             'Neither NetworkManager nor systemd-networkd runs on this PC, so its start-up cannot wait for the '
             'network before it connects to the NAS. NekoServer supports drives on a NAS only with one of them '
             '(every desktop has NetworkManager; Ubuntu Server has systemd-networkd). Switch one on, or connect '
-            'the drives to this PC, then run setup again. Nothing was mounted.'
+            'the drives to this PC, then run setup again. Nothing was opened.'
         )
     enabled = run_tool(['systemctl', 'enable', waiter], 60)
     if enabled.returncode or run_tool(['systemctl', 'is-enabled', '--quiet', waiter], 30).returncode:
         raise RuntimeError(
             f'{waiter} could not be switched on ({(enabled.stderr or "").strip()[:200] or "it is not enabled"}), so '
-            'this PC would not wait for the network before connecting to the NAS. Nothing was mounted; check it '
+            'this PC would not wait for the network before connecting to the NAS. Nothing was opened. Check it '
             f'(sudo systemctl enable {waiter}), then run setup again.'
         )
     log(f'At every start, the drives on the NAS are mounted once the network is up ({waiter})')
@@ -800,7 +800,7 @@ def asked_kind(host, input_fn, out_fn):
         if answer in ('', '1', '2'):
             return NFS if answer == '2' else ISCSI
         out_fn('Type 1 or 2.')
-    raise RuntimeError('Neither iSCSI nor NFS was chosen; run setup again to choose. Nothing was changed.')
+    raise RuntimeError('Neither iSCSI nor NFS was chosen. Run setup again to choose. Nothing was changed.')
 
 
 # --- NFS: folders the NAS shares (nfs_exports.py) ---------------------------------------
@@ -854,7 +854,7 @@ def shared_folders(context, options, interactive, input_fn=None):
     host = saved.get('server')
     if not host:
         if not interactive:
-            raise RuntimeError("The NAS's address is not saved yet; run  sudo bash install.sh  in a terminal")
+            raise RuntimeError("The NAS's address is not saved yet. Run  sudo bash install.sh  in a terminal")
         host = asked_portal(None, input_fn, log).rpartition(':')[0]
     if not nfs_answers(host):
         raise RuntimeError(
@@ -865,7 +865,7 @@ def shared_folders(context, options, interactive, input_fn=None):
     log(nfs_exports.WHAT_FOR)
     if not any(saved.get(role) for role in FOLDER_ROLES):
         if not interactive:
-            raise RuntimeError('No shared folder is chosen yet; run  sudo bash install.sh  in a terminal')
+            raise RuntimeError('No shared folder is chosen yet. Run  sudo bash install.sh  in a terminal')
         left_out = []
         found = nfs_exports.shared_folders(host, left_out=left_out)
         asked_folders(config, saved, found, input_fn, log, left_out)
@@ -922,7 +922,7 @@ def asked_folders(config, saved, found, input_fn, out_fn, left_out=()):
         if folder:
             saved[role] = folder
     if not any(saved.get(role) for role in FOLDER_ROLES):
-        raise RuntimeError('No shared folder was chosen; run setup again to choose one. Nothing was changed.')
+        raise RuntimeError('No shared folder was chosen. Run setup again to choose one. Nothing was changed.')
 
 
 def asked_folder(words, names, input_fn, out_fn):
@@ -938,7 +938,7 @@ def asked_folder(words, names, input_fn, out_fn):
         if nfs_exports.FOLDER.fullmatch(answer.rstrip('/')):
             return answer.rstrip('/')
         out_fn(folder_refused(answer))
-    raise RuntimeError('No usable shared folder was typed; run setup again. Nothing was changed.')
+    raise RuntimeError('No usable shared folder was typed. Run setup again. Nothing was changed.')
 
 
 def folder_refused(answer):
@@ -968,7 +968,7 @@ def apart(exports):
     if media == backup or media.startswith(backup + '/') or backup.startswith(media + '/'):
         raise RuntimeError(
             f'The media drive ({media}) and the backup drive ({backup}) must be two separate shared folders, '
-            'neither inside the other: a backup kept with what it protects is lost with it. Share a second folder '
+            'neither inside the other: a backup stored with what it protects is lost with it. Share a second folder '
             'on the NAS (on other disks of it, when it has them), then run setup again. Nothing was changed.'
         )
 

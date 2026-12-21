@@ -31,8 +31,8 @@ class TailscaleHelpTests(unittest.TestCase):
             )
         )
         words = help_['words']
-        self.assertIn("Let Amy reach this server (Tailscale)", words)
-        self.assertIn('Share this server with Amy', words)
+        self.assertIn("Let Amy reach your server (Tailscale)", words)
+        self.assertIn('Share your server with Amy', words)
         # The name the Machines list shows, not the full address.
         self.assertIn('find nest-box,', words)
         self.assertNotIn('ts.net', words)
@@ -103,7 +103,7 @@ class LastBackupTests(unittest.TestCase):
             ('nestLast', {'host': {'late_after': 259200}, 'slot': {'name': 'Amy', 'last_backup': now - 4 * 86400}})
         )
         self.assertIn('No backup from Amy since', lines[1])
-        self.assertIn('The backups kept here are safe', lines[1])
+        self.assertIn('The backups stored here are safe', lines[1])
 
     def test_a_slot_never_used_is_late_after_the_limit_since_it_was_made(self):
         now = time.time()
@@ -123,9 +123,9 @@ class LastBackupTests(unittest.TestCase):
         [card] = page(
             ('nestSlot', {'host': {}, 'slot': {'id': 's1', 'name': 'Amy', 'usage': {'mounted': False}, 'created': 1}})
         )
-        self.assertIn('Not mounted', card)
+        self.assertIn('Its drive is not connected', card)
         self.assertNotIn('In use', card)
-        self.assertIn('no backup from Amy can arrive', card)
+        self.assertIn('no backup from them can arrive', card)
 
     def test_a_slot_left_copy_on_write_says_to_make_a_new_one(self):
         slot = {'id': 's1', 'name': 'Amy', 'usage': {'mounted': True}, 'created': 1}
@@ -135,7 +135,7 @@ class LastBackupTests(unittest.TestCase):
         )
         self.assertNotIn('copy-on-write', plain)
         self.assertIn('copy-on-write on this Btrfs drive', old)
-        self.assertIn('Make a new slot for Amy', old)
+        self.assertIn('Make a new space for Amy', old)
 
     def test_a_copy_on_write_slot_never_asks_for_a_new_slot_the_drive_would_refuse(self):
         # host.rs create refuses a slot bigger than the room: the advice says what can be done.
@@ -144,12 +144,12 @@ class LastBackupTests(unittest.TestCase):
             ('nestSlot', {'host': {'room_gb': 1000}, 'slot': slot}),
             ('nestSlot', {'host': {'room_gb': 1500}, 'slot': slot}),
         )
-        self.assertNotIn('Make a new slot for Amy', full)
+        self.assertNotIn('Make a new space for Amy', full)
         self.assertIn('does not fit beside it now (1000 GB free)', full)
-        self.assertIn('its backups are lost', full)
+        self.assertIn('its backups are then lost', full)
         # A remade slot has a new login, so the old invite is refused until the new one is pasted.
-        self.assertIn("send Amy the new slot's invite", full)
-        self.assertIn('Make a new slot for Amy', roomy)
+        self.assertIn('send Amy the new space’s invite', full)
+        self.assertIn('Make a new space for Amy', roomy)
 
 
 class GuideNamesTests(unittest.TestCase):
@@ -170,18 +170,18 @@ class WhatTheNestSeesTests(unittest.TestCase):
     def test_it_names_them_and_says_the_key_plainly(self):
         [words] = page(('nestVisible', {'from': 'The Levi house', 'quota_gb': 50}))
         self.assertIn('What The Levi house can see', words)
-        self.assertIn('how big your slot is (50 GB)', words)
-        self.assertIn('the time of each restore point', words)
-        self.assertIn('Not your files', words)
+        self.assertIn('how big your space is (50 GB)', words)
+        self.assertIn('the time of each backup', words)
+        self.assertIn('They can’t see your files', words)
         # The invite holds the key, and the person keeping the nest sees it when they send it.
         self.assertNotIn('can’t browse or open them', words)
-        self.assertIn('is in the invite, which The Levi house sees once', words)
+        self.assertIn('is in the invite. The Levi house sees it once', words)
         self.assertIn('choose a nest you trust', words)
 
     def test_the_page_and_the_guide_say_the_same_about_the_key(self):
         guide = (Path(__file__).resolve().parents[1] / 'FAMILY-NEST.md').read_text()
         flat = ' '.join(guide.split())
-        said = 'their server keeps a key of its own to remove your old backups. Either key opens your backups'
+        said = 'Their server also stores a key of its own, to delete your old backups. Either key opens your backups'
         self.assertIn(said, flat)
         [words] = page(('nestVisible', {}))
         self.assertIn(said, words)
@@ -215,7 +215,7 @@ class NestMachineTests(unittest.TestCase):
         words = help_['words']
         self.assertIn('Share nekotest-nest-1 with Amy', words)
         self.assertIn('Amy must accept it', words)
-        self.assertIn('nothing else of this server is shared', words)
+        self.assertIn('nothing else on your server is shared', words)
         self.assertNotIn('2. ', words)  # no second step
         self.assertIn('Only if your Tailscale policy is strict', words)
 
@@ -230,12 +230,12 @@ class NestMachineTests(unittest.TestCase):
         slot = {'name': 'Amy', 'policy': RULE, 'usage': {}}
         [help_] = page(('nestReach', {'host': {'machine': self.ON, 'host_name': 'nekotest'}, 'slot': slot}))
         words = help_['words']
-        self.assertIn('1. Share this server with Amy', words)
+        self.assertIn('1. Share your server with Amy', words)
         self.assertIn('2. In Access controls, add this rule', words)
         # Under Tailscale's default policy the rule limits nothing: the card says so.
         self.assertNotIn('Let only Amy', words)
         self.assertIn('only if your Tailscale policy is strict', words)
-        self.assertIn('make a new slot for Amy', words)
+        self.assertIn('make a new space for Amy', words)
 
 
 @unittest.skipUnless(shutil.which('node'), 'needs node')
@@ -264,7 +264,10 @@ class BringBackOneFileTests(unittest.TestCase):
 
     def test_a_file_comes_back_into_a_new_folder_of_its_own(self):
         [answer] = page(
-            ('nestBrowse', {'browse': self.LISTED, 'point': self.POINT, 'target': '/srv/r/', 'click': 'Bring back'})
+            (
+                'nestBrowse',
+                {'browse': self.LISTED, 'point': self.POINT, 'target': '/srv/r/', 'click': 'Bring back a copy'},
+            )
         )
         self.assertIn('trip/', answer['words'])
         self.assertIn('a b.jpg · 2.0\xa0KB', answer['words'])  # sizes never wrap
@@ -305,11 +308,11 @@ class BringBackOneFileTests(unittest.TestCase):
             'path': '/srv/photos',
             'running': False,
             'state': 'failed',
-            'message': 'This stopped before it finished (the server may have restarted). Try again.',
+            'message': 'This stopped half way, perhaps because your server restarted. Try again.',
         }
         [answer] = page(('nestBrowse', {'browse': cut, 'point': self.POINT, 'target': '/srv/r', 'click': 'Look again'}))
         self.assertNotIn('Nothing in this folder', answer['words'])
-        self.assertIn('This stopped before it finished', answer['words'])
+        self.assertIn('This stopped half way', answer['words'])
         self.assertEqual(self.sent(answer)[0][1]['path'], '/srv/photos')
 
     def test_up_goes_to_the_folder_above_but_never_above_the_backed_up_one(self):
@@ -319,6 +322,39 @@ class BringBackOneFileTests(unittest.TestCase):
         [at_top] = page(('nestBrowse', {'browse': top, 'point': self.POINT, 'target': '/srv/r'}))
         self.assertNotIn('\nUp\n', '\n' + at_top['words'] + '\n')
 
+    def nest_with_ab12_listed(self):
+        points = [
+            {'id': 'ab12', 'time': 0, 'paths': ['/srv/photos']},
+            {'id': 'cd34', 'time': 0, 'paths': ['/srv/photos']},
+        ]
+        return {'id': '', 'snapshots': {'snapshots': points}, 'browse': self.LISTED}
+
+    def test_another_restore_point_chosen_hides_what_was_listed_for_the_first(self):
+        # A file is brought back only from the restore point shown: the folder listed for
+        # ab12 is not shown (nor offered) once cd34 is chosen.
+        [answer] = page(('nestRestoreAfterPick', {'c': self.nest_with_ab12_listed(), 'choose': 'cd34'}))
+        self.assertFalse(answer['offered'])
+        self.assertNotIn('a b.jpg', answer['words'])
+        self.assertIn('Look inside', answer['words'])
+        self.assertEqual(answer['sent'], [])
+
+    def test_a_bring_back_pressed_after_another_point_was_chosen_sends_nothing(self):
+        [answer] = page(('nestRestoreAfterPick', {'c': self.nest_with_ab12_listed(), 'choose': 'cd34', 'early': True}))
+        self.assertEqual(answer['sent'], [])
+        # The point listed still chosen: the file comes back from it.
+        [same] = page(('nestRestoreAfterPick', {'c': self.nest_with_ab12_listed(), 'choose': 'ab12'}))
+        self.assertEqual([body['snapshot'] for _, body in same['sent']], ['ab12'])
+
+    def test_the_bring_back_request_names_the_point_the_listing_is_of(self):
+        entry = self.LISTED['entries'][1]
+        asked, other, none = page(
+            ('bringBackRequest', ['ab12', self.LISTED, '/srv/r', entry]),
+            ('bringBackRequest', ['cd34', self.LISTED, '/srv/r', entry]),
+            ('bringBackRequest', ['ab12', {}, '/srv/r', entry]),
+        )
+        self.assertEqual(asked, {'snapshot': 'ab12', 'target': '/srv/r-a-b.jpg', 'paths': ['/srv/photos/2025/a b.jpg']})
+        self.assertEqual((other, none), (None, None))
+
 
 @unittest.skipUnless(shutil.which('node'), 'needs node')
 class EachNestTests(unittest.TestCase):
@@ -326,7 +362,7 @@ class EachNestTests(unittest.TestCase):
         # Its owner made the slot again: every message says to paste the new invite, and
         # it must go to the first nest, not become a second one.
         [answer] = page(('nestPair', {'c': {'paired': True, 'id': '', 'nest': {'from': 'Gran'}}, 'invite': 'NEST1-x'}))
-        self.assertIn('When Gran made your slot again', answer['words'])
+        self.assertIn('If Gran made your space again', answer['words'])
         self.assertEqual(answer['sent'], [['/api/control/nest-pair', {'invite': 'NEST1-x', 'nest': ''}]])
         app = (Path(__file__).resolve().parents[1] / 'dashboard' / 'app.js').read_text()
         self.assertIn('nestKitCard(c), nestPairCard(c)', app)
@@ -376,3 +412,160 @@ class EachNestTests(unittest.TestCase):
 
         [shown] = page(('nestRestorePick', {'first': nest('', 'a1', 'a2'), 'second': nest('n2', 'b1'), 'choose': 'a2'}))
         self.assertEqual(shown, ['a2', 'b1'])
+
+
+def restore_nest(*point_ids, restore=None, id_=''):
+    """A nest as nest-state gives it, with these restore points listed (each holds two folders)."""
+    points = [
+        {'id': p, 'time': f'2026-12-1{i}T08:00:00Z', 'paths': ['/srv/Photos', '/srv/Documents']}
+        for i, p in enumerate(point_ids)
+    ]
+    return {'id': id_, 'restore': restore or {}, 'snapshots': {'snapshots': points}}
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class RestoreChoiceTests(unittest.TestCase):
+    """The Restore card keeps what the person chose while the page is drawn again (every 3
+    seconds during an upload), never turns "all ticked" into the whole restore point, and
+    never swaps a restore point that went for another one (the audit's C1 and C2)."""
+
+    def flow(self, cards, steps, **more):
+        [answer] = page(('nestRestoreFlow', {'cards': cards, 'steps': steps, **more}))
+        return answer
+
+    def test_a_folder_unticked_stays_unticked_after_the_page_is_drawn_again(self):
+        nest = restore_nest('a1', 'a2')
+        answer = self.flow([nest, nest], [['untick', '/srv/Documents'], ['redraw', 1], ['restore']])
+        self.assertEqual([body['paths'] for body in answer['sent']], [['/srv/Photos']])
+        self.assertNotIn('everything', answer['sent'][0])
+
+    def test_every_folder_ticked_names_them_and_is_never_the_whole_restore_point(self):
+        nest = restore_nest('a1')
+        answer = self.flow([nest], [['restore']])
+        self.assertEqual(
+            answer['sent'],
+            [
+                {
+                    'snapshot': 'a1',
+                    'target': answer['sent'][0]['target'],
+                    'paths': ['/srv/Photos', '/srv/Documents'],
+                    'nest': '',
+                }
+            ],
+        )
+
+    def test_the_whole_restore_point_is_sent_only_when_chosen(self):
+        nest = restore_nest('a1')
+        answer = self.flow([nest, nest], [['everything'], ['redraw', 1], ['restore']])
+        [body] = answer['sent']
+        self.assertEqual((body['paths'], body['everything']), ([], True))
+        # Chosen, then changed back: the folders again.
+        answer = self.flow([nest], [['everything'], ['folders'], ['untick', '/srv/Photos'], ['restore']])
+        self.assertEqual([b['paths'] for b in answer['sent']], [['/srv/Documents']])
+
+    def test_the_folder_typed_stays_after_the_page_is_drawn_again(self):
+        nest = restore_nest('a1')
+        answer = self.flow([nest, nest], [['type', '/srv/Back from Gran'], ['redraw', 1], ['restore']])
+        self.assertEqual(answer['sent'][0]['target'], '/srv/Back from Gran')
+
+    def test_the_choice_of_one_point_is_not_taken_to_another(self):
+        # Change your mind: a folder unticked on a2, then a1 chosen: a1 starts with every folder.
+        nest = restore_nest('a1', 'a2')
+        answer = self.flow([nest], [['choose', 'a2'], ['untick', '/srv/Photos'], ['choose', 'a1'], ['restore']])
+        self.assertEqual(
+            [(b['snapshot'], b['paths']) for b in answer['sent']], [('a1', ['/srv/Photos', '/srv/Documents'])]
+        )
+
+    def test_a_restore_point_the_nest_removed_is_said_and_restore_waits_for_another(self):
+        before, after = restore_nest('a1', 'a2'), restore_nest('a2')
+        answer = self.flow([before, after], [['choose', 'a1'], ['redraw', 1], ['restore']])
+        self.assertEqual(answer['sent'], [])
+        self.assertTrue(answer['off'])
+        self.assertIn('is no longer at the nest', answer['words'])
+        # Another one chosen: Restore works again, with that one.
+        answer = self.flow([before, after], [['choose', 'a1'], ['redraw', 1], ['choose', 'a2'], ['restore']])
+        self.assertEqual([b['snapshot'] for b in answer['sent']], ['a2'])
+
+    def test_a_restore_point_gone_at_the_nest_is_said_in_the_nest_s_words(self):
+        gone = (
+            'That backup is no longer at the nest: the nest’s clean-up deleted it. Look again and choose another backup'
+        )
+        nest = restore_nest('a1')
+        answer = self.flow([nest], [['restore']], answer={'ok': False, 'error': 'E21', 'message': gone})
+        self.assertIn(gone, answer['said'])
+        self.assertIn(gone, answer['words'])
+
+    def test_nothing_ticked_sends_nothing(self):
+        nest = restore_nest('a1')
+        answer = self.flow([nest], [['untick', '/srv/Photos'], ['untick', '/srv/Documents'], ['restore']])
+        self.assertEqual(answer['sent'], [])
+        self.assertIn('Tick at least one folder', answer['said'])
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class NestWhileRestoringTests(unittest.TestCase):
+    def test_stop_backing_up_and_pairing_again_wait_for_a_restore_from_that_nest(self):
+        running = {'state': 'running', 'message': 'Restoring 40%'}
+        pair, idle = page(
+            (
+                'nestPair',
+                {'c': {'paired': True, 'id': '', 'nest': {'from': 'Gran'}, 'restore': running}, 'invite': 'NEST1-x'},
+            ),
+            ('nestPair', {'c': {'paired': True, 'id': '', 'nest': {'from': 'Gran'}}, 'invite': 'NEST1-x'}),
+        )
+        self.assertEqual(pair['sent'], [])
+        self.assertIn('Files are being brought back from this nest', pair['words'])
+        self.assertEqual(len(idle['sent']), 1)
+        app = (Path(__file__).resolve().parents[1] / 'dashboard' / 'app.js').read_text()
+        forget = app[app.index('function nestForgetCard(') :]
+        self.assertIn("object(m.restore).state === 'running'", forget[: forget.index('\n}\n')])
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class DryRunTests(unittest.TestCase):
+    """ "The next tidy-up removes exactly these" only for the keep numbers saved now and a dry
+    run less than 6 hours old (host.rs current_preview acts on it only then)."""
+
+    def card(self, retention, preview):
+        host = {'late_after': 3 * 86400}
+        slot = {
+            'id': 's1',
+            'name': 'Amy',
+            'usage': {'used': 1e9, 'total': 2e9},
+            'retention': retention,
+            'preview': preview,
+        }
+        return page(('nestSlot', {'host': host, 'slot': slot}))[0]
+
+    def preview(self, policy, age):
+        removed = [{'time': '2026-11-01T02:00:00Z', 'short_id': 'old1'}]
+        return {'at': time.time() - age, 'policy': policy, 'keep': [], 'remove': removed, 'future': []}
+
+    def test_a_dry_run_for_the_numbers_saved_now_says_exactly_these(self):
+        shown = self.card(
+            {'daily': 7, 'weekly': 4, 'monthly': 6}, self.preview({'daily': 7, 'weekly': 4, 'monthly': 6}, 60)
+        )
+        self.assertIn('deletes exactly these', shown)
+        # The server's own defaults for a slot with no numbers saved (host.rs DEFAULT_RETENTION).
+        shown = self.card(None, self.preview({'daily': 7, 'weekly': 4, 'monthly': 6}, 60))
+        self.assertIn('deletes exactly these', shown)
+
+    def test_a_dry_run_for_other_numbers_or_hours_old_is_said_to_be_out_of_date(self):
+        for retention, age in (
+            ({'daily': 3, 'weekly': 4, 'monthly': 6}, 60),
+            ({'daily': 7, 'weekly': 4, 'monthly': 6}, 7 * 3600),
+        ):
+            with self.subTest(retention=retention, age=age):
+                shown = self.card(retention, self.preview({'daily': 7, 'weekly': 4, 'monthly': 6}, age))
+                self.assertNotIn("exactly these", shown)
+                self.assertIn('out of date', shown)
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class SlotSaveTests(unittest.TestCase):
+    def test_a_save_on_one_slot_is_not_dropped_while_another_slot_saves(self):
+        [sent] = page(('nestSlotSaves', {}))
+        # Slot b goes at once; slot a's new numbers go once its first save has answered; the
+        # same numbers pressed again are one request.
+        self.assertEqual(sorted(map(tuple, sent)), [('a', 7), ('a', 9), ('b', 7)])
+        self.assertLess(sent.index(['b', 7]), sent.index(['a', 9]))

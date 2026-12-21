@@ -2,12 +2,12 @@
 Description=NekoServer finish or undo a drives change a power cut stopped
 RequiresMountsFor=/srv/nekoserver
 After=local-fs.target nekoserver-mirror-start.service
-Before=docker.service
+Before=docker.service smb.service smbd.service nmb.service nmbd.service
 ConditionPathExists=/etc/nekoserver-backups/storage/journal.json
 [Service]
 Type=oneshot
 UMask=0077
 TimeoutStartSec=30min
-ExecStart=/usr/bin/python3 -Es /srv/nekoserver/installer/releases/v2.0.0-rc.12/storage_jobs.py resume --config /srv/nekoserver/installer/releases/v2.0.0-rc.12/config.json --config "/home/amy/NekoServer All/nekoserver/my-config.json"
+ExecStart=/usr/bin/python3 -Es /srv/nekoserver/installer/releases/v2.0.0-rc.13/storage_jobs.py resume --config /srv/nekoserver/installer/releases/v2.0.0-rc.13/config.json --config "/home/amy/NekoServer All/nekoserver/my-config.json"
 [Install]
 WantedBy=multi-user.target

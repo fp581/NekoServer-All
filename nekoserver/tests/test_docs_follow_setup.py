@@ -178,7 +178,7 @@ class RootOnlyFolderTests(unittest.TestCase):
 
 def new_hdd_text(recovery):
     """RECOVERY.md's words for a new HDD, in the row "The SSD or the HDD broke"."""
-    return recovery.split('After a new HDD, Nextcloud starts again')[1].split(chr(10))[0]
+    return recovery.split('After a new media drive, Nextcloud starts again')[1].split(chr(10))[0]
 
 
 class AfterALostDriveTests(unittest.TestCase):
@@ -200,7 +200,7 @@ class AfterALostDriveTests(unittest.TestCase):
 
     def test_a_failed_mirror_drive_is_replaced_from_the_drives_page_first(self):
         page = (ROOT / 'dashboard/app.js').read_text()
-        for button in ('Add the replacement drive', 'Use this one'):
+        for button in ('Add the replacement drive', 'Erase and use as the replacement'):
             self.assertIn(f"'{button}'", page)
         # The card is on the Drives page (renderDrives), not in Server health's drives.
         drives_page = page.split('function renderDrives()')[1].split('\nfunction ')[0]
@@ -215,12 +215,12 @@ class AfterALostDriveTests(unittest.TestCase):
         """Removing a slot takes a family's off-site copy (they hear of it only at their next
         backup), and a new pairing leaves the old backups at the old nest and needs a new kit."""
         nest = doc('FAMILY-NEST.md')
-        removing = nest.split('- **Remove the slot**')[1].split('\n- ')[0]
+        removing = nest.split('- **Delete the space**')[1].split('\n- ')[0]
         self.assertIn('off-site copy', removing)
-        self.assertIn('**Tell them before you remove it**', removing)
+        self.assertIn('**Tell them before you delete it**', removing)
         pairing_again = ' '.join(nest.split('The first nest has no such button')[1].split('\n\n')[0].split())
         self.assertIn('changed by pairing with another invite', pairing_again)
-        self.assertIn('they stay there until its owner removes your slot', pairing_again)
+        self.assertIn('they stay there until its owner deletes your space', pairing_again)
         self.assertIn('Save the **Recovery Kit** again', pairing_again)
 
 
@@ -400,7 +400,10 @@ class StorageGuideTests(unittest.TestCase):
         """STORAGE.md does not say it "is never offered as the SSD, HDD or USB drive": it is,
         for a PC with one drive (only the USB backup drive must be a drive of its own)."""
         printed = (ROOT / 'tests/golden/drive-questions.txt').read_text()
-        self.assertIn('the disk Linux runs from\n       Can be the apps drive or the media and backups drive.', printed)
+        self.assertIn(
+            'the system drive (the drive Linux runs from)\n       Can be the apps drive or the media and backups drive.',
+            printed,
+        )
         text = doc('STORAGE.md')
         self.assertNotIn('never offered as the SSD', text)
         self.assertIn('is never offered as the USB drive', text)

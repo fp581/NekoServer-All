@@ -115,9 +115,9 @@ class ModelSpaceTests(unittest.TestCase):
             with self.assertRaises(assistant.NotHere) as caught:
                 assistant.check_space(config, 'qwen3.5:8b', 6.6, eleven)
             said = str(caught.exception)
-            self.assertIn('needs 17 GB free on the app SSD', said)
+            self.assertIn('needs 17 GB free on the apps drive', said)
             self.assertIn('6.6 GB for the model qwen3.5:8b', said)
-            self.assertIn('10 GB kept free for everything else', said)
+            self.assertIn('10 GB left free for everything else', said)
             self.assertIn('there are 11 GB', said)
             self.assertNotIn("Ollama's image", said)  # there already
             assistant.check_space(config, 'qwen3.5:8b', 6.6, free(17))

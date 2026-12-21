@@ -206,6 +206,8 @@ pub enum Event {
         files_new: u64,
         files_changed: u64,
         total_bytes: u64,
+        /// The files restic read and saved.
+        total_files: u64,
     },
     /// restic gave up (restic 0.17 and newer say why as JSON too).
     Failed {
@@ -242,6 +244,7 @@ pub fn event(line: &str) -> Event {
             files_new: number(&v, "files_new"),
             files_changed: number(&v, "files_changed"),
             total_bytes: number(&v, "total_bytes_processed"),
+            total_files: number(&v, "total_files_processed"),
         },
         "exit_error" => Event::Failed {
             message: v["message"].as_str().unwrap_or("").to_string(),
@@ -422,7 +425,7 @@ pub fn new_enough(program: &Path) -> Result<()> {
     match found {
         Some(v) if v >= wanted => Ok(()),
         Some((a, b, c)) => Err(Error::new(&format!(
-            "restic {a}.{b}.{c} is too old for Family Nest; it needs {} or newer",
+            "Your server's restic {a}.{b}.{c} is too old for Family Nest. It needs version {} or newer",
             super::fact("minimum_restic")
         ))),
         None => Err(Error::new("restic did not say its version")),

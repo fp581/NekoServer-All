@@ -39,7 +39,7 @@ services:
       - "${NEKO_NEST_TAILSCALE:-/srv/nekoserver/nest/tailscale}:/var/lib/tailscale"
     restart: unless-stopped
     security_opt:
-      - no-new-privileges:true
+      - no-new-privileges=true
     cap_drop:
       - ALL
   rest-server:
@@ -59,6 +59,6 @@ services:
       - tailscale
     restart: unless-stopped
     security_opt:
-      - no-new-privileges:true
+      - no-new-privileges=true
     cap_drop:
       - ALL

@@ -34,7 +34,7 @@ from pathlib import Path, PurePosixPath
 import media_readiness
 import seerr_providers
 from media_libraries import Client, SetupRequired, open_seerr
-from neko_common import atomic_json, media_services, read_settings, safe_path
+from neko_common import atomic_json, held_lock_reason, media_services, read_settings, safe_path
 
 # Where the last run's account is kept, for the dashboard and for a person to read.
 REPORT = Path('reports') / 'media' / 'favourite-shows.json'
@@ -42,6 +42,9 @@ REPORT = Path('reports') / 'media' / 'favourite-shows.json'
 # one run to the next: {tvdb: {title, show (Jellyfin's ID), user (one who likes it)}}.
 TO_FILL = Path('installer') / 'state' / 'favourite-shows-to-fill.json'
 FORMAT = 'neko-favourite-shows-v1'
+# The jobs' lock: a backup, the monthly check or an app's restart holds it, and may have
+# Jellyfin or Sonarr stopped meanwhile.
+JOBS_LOCK = Path('installer') / 'recovery.lock'
 
 # Sonarr: watch only episodes that have not aired yet, and every new season; search for
 # nothing now (what the person has stays as it is, nothing old is fetched).
@@ -374,7 +377,13 @@ def main(argv=None):
     try:
         account = run_once(config, factory=Client)
     except (RuntimeError, OSError, ValueError) as exc:
-        # The apps not answering (stopped for a backup, say): the next hour tries again.
+        # A job at work may have the apps stopped: skipped quietly, as the streaming sync
+        # does, so the hourly job is not left a failed unit; the last account stays.
+        lock = safe_path(config['data_mount']) / JOBS_LOCK
+        if lock.exists() and held_lock_reason([(lock, True)]):
+            print(f'Favourite shows: skipped while a NekoServer job is at work ({exc}); the next hour looks again')
+            return 0
+        # The apps not answering otherwise: the next hour tries again.
         # Kept in the account too, so a look that keeps failing (an app's API changed in
         # an update, say) is seen there, not only in the journal.
         atomic_json(report, {'format': FORMAT, 'at': time.time(), 'failed': str(exc)})

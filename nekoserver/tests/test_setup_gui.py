@@ -613,11 +613,11 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(self.state()['revision'], shown + 1)
         # Start from the older review: not started, and said.
         said = self.refused('api/start', {'choices': {}, 'reviewed': shown})
-        self.assertIn('The choices changed after this review was shown', said['reason'])
+        self.assertIn('Your choices changed after this review appeared', said['reason'])
         self.assertFalse(self.window.started.is_set())
         # A switch that comes with Start is saved, and shown in the next review first.
         said = self.refused('api/start', {'choices': {'tv': False}, 'reviewed': shown + 1})
-        self.assertIn('Look at the review again', said['reason'])
+        self.assertIn('Check the review again', said['reason'])
         self.assertFalse(self.window.started.is_set())
         self.assertFalse(json.loads(self.settings.read_text())['tv']['wanted'])
         # The review as it is now: setup starts.
@@ -636,7 +636,7 @@ class WindowTests(unittest.TestCase):
         self.window.show('apps')
         self.window.show('storage')
         said = self.refused('api/start', {'choices': {}, 'reviewed': shown})
-        self.assertIn('Look at the review again', said['reason'])
+        self.assertIn('Check the review again', said['reason'])
         self.assertFalse(self.window.started.is_set())
         self.assertFalse(self.window.frozen)
         # The new review names another drive: the old one's button still does not start it.
@@ -668,7 +668,7 @@ class WindowTests(unittest.TestCase):
         edited = self.settings.read_text().rstrip().rstrip('}') + ', "mine": 1,}'
         self.settings.write_text(edited)
         answer = self.refused('api/choose', {'tv': False})
-        self.assertIn("my-config.json can't be read right now", answer['reason'])
+        self.assertIn("Setup can't read your settings file right now", answer['reason'])
         self.assertEqual(self.settings.read_text(), edited)  # left exactly as typed
         self.assertIn('id="choose-note"', (ROOT / 'setup-gui/index.html').read_text())
 

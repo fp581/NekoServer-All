@@ -194,7 +194,7 @@ class RestoreAsOfTests(Restoring):
         got, out = self.restore('1', '1', '1', '1', 'yes')
         self.assertIn('is damaged and cannot be read', out)
         self.assertNotIn('lists no files', out)
-        self.assertIn('1. Everything ever kept, also files you deleted or renamed (recommended', out)
+        self.assertIn('1. Everything ever saved, also files you deleted or renamed (recommended', out)
         self.assertEqual(got['later.txt'], b'later')
         # The older list is still offered, by its date.
         _, out = self.restore('1', '2', '1', 'yes')
@@ -208,7 +208,7 @@ class RestoreAsOfTests(Restoring):
         self.assertNotIn('As of the last backup', out)
         self.assertIn('The newest backup (2026-11-08 03:00 UTC) did not finish', out)
         self.assertIn('The newest complete list is from 2026-11-01 03:00 UTC and leaves out', out)
-        self.assertIn('1. Everything ever kept, also files you deleted or renamed (recommended', out)
+        self.assertIn('1. Everything ever saved, also files you deleted or renamed (recommended', out)
         self.assertIn('As of 2026-11-01 03:00 UTC (an older list', out)
         self.assertEqual(got['later.txt'], b'later')
         # The older list is still there, by its date.
@@ -246,7 +246,7 @@ class RestoreAsOfTests(Restoring):
         self.assertEqual([p.name for p in (folder / 'files').iterdir()], ['keep.txt'])
         self.assertTrue(recovery_wizard.incomplete_mark(folder).is_file())  # the next menu run names it
         said = '\n'.join(out)
-        self.assertIn(f'The restore was stopped part-way: {folder} holds only some of it (incomplete)', said)
+        self.assertIn(f'The restore stopped half way, so {folder} holds only part of it', said)
         self.assertIn(f'sudo rm -r "{folder}"', said)
         # A nightly restore's tool stopped the same way (its folder made, not finished).
         target = self.media / 'restored/apps-stopped'
@@ -297,7 +297,7 @@ class RestoreAsOfTests(Restoring):
             path.write_bytes(b'not gzip')
         got, out = self.restore('1', '1', '1', '1', 'yes')
         self.assertIn('is damaged and cannot be read', out)
-        self.assertIn('1. Everything ever kept, also files you deleted or renamed (recommended', out)
+        self.assertIn('1. Everything ever saved, also files you deleted or renamed (recommended', out)
         self.assertEqual(len(got), 4)
 
     def test_a_backup_without_lists_behaves_as_before_and_says_so(self):
@@ -406,7 +406,7 @@ class FileFolderFileTests(Restoring):
         self.lists(1)
         first, out = self.restore('1', '2', '2', '1', 'yes')
         self.assertEqual(first, {})
-        self.assertIn('can\'t be told', out)
+        self.assertIn('can\'t tell which saved copy', out)
         self.assertIn('Left out (1 file): they became a folder', out)
         # A file that was never replaced still restores from such a list.
         self.write(self.tree / 'alice/files/plain.txt', b'plain')

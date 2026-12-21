@@ -75,13 +75,43 @@ class ReadyLineTests(unittest.TestCase):
 
 
 class RestorePointTests(unittest.TestCase):
+    def test_the_newest_restore_point_from_before_the_pairing_is_always_offered(self):
+        # After twelve nights of this server's own backups, the ten newest are all its own.
+        new = [{'id': f'n{n}', 'since_pairing': True} for n in range(12)]
+        old = [{'id': 'old1', 'since_pairing': False}, {'id': 'old2', 'since_pairing': False}]
+        offered = family_nest.offered_points(new + old)
+        self.assertEqual(len(offered), 10)
+        self.assertEqual(offered[-1]['id'], 'old1')
+        # Among the ten newest already: the list is the ten newest.
+        self.assertEqual(family_nest.offered_points(old + new), (old + new)[:10])
+
+    def test_setup_says_the_backups_wait_while_the_nest_holds_older_restore_points(self):
+        ctx = SimpleNamespace(log=mock.Mock())
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            family_nest.say_backups_wait(ctx, folder)
+            ctx.log.assert_not_called()
+            (folder / 'client').mkdir()
+            (folder / 'client' / 'pairing.json').write_text('{"old_points": "held"}')
+            family_nest.say_backups_wait(ctx, folder)
+        self.assertIn('Start new backups', ctx.log.call_args[0][0])
+
     def test_a_restore_point_is_named_by_its_time_and_every_folder(self):
         point = {'time': '2026-11-30T02:00:41.1Z', 'paths': ['/a', '/b', '/c', '/d', '/e']}
         self.assertEqual(family_nest.restore_point_label(point), '2026-11-30 02:00: /a, /b, /c, /d, /e')
         self.assertEqual(family_nest.restore_point_label({'time': '', 'paths': None}), ': ')
+        # Its size, when restic noted it, and whether this server made it since it was paired.
+        sized = dict(point, files=41203, bytes=812_400_000_000, since_pairing=True)
+        self.assertEqual(
+            family_nest.restore_point_label(sized),
+            '2026-11-30 02:00: /a, /b, /c, /d, /e (41,203 files, 812.4 GB) (made by this server since it was paired)',
+        )
+        # One dated in the future (the runtime lists it last) is never shown as an ordinary one.
+        future = dict(point, time='2027-09-01T02:00:00Z', future=True)
+        self.assertIn('DATED IN THE FUTURE', family_nest.restore_point_label(future))
         # The question says what the restore does (client.rs restores in place, never overwriting).
         hint = questions.Q['nest_restore_point']['hint']
-        self.assertIn('a file already there is kept, never overwritten', hint)
+        self.assertIn('A file already there stays as it is and is never overwritten', hint)
         self.assertNotIn('beside it', hint)
 
     def test_the_restore_is_asked_into_the_folders_own_places(self):
@@ -566,6 +596,59 @@ class RestorePointTests(unittest.TestCase):
 
 
 class HostSwitchedOffTests(unittest.TestCase):
+    """Switching Family Nest off (or only its keeping of family backups) on a nest that keeps
+    other homes' backups: the slots are named, and a typed answer is needed."""
+
+    def nest_with_slots(self, folder):
+        data = Path(folder)
+        (data / 'nest' / 'host').mkdir(parents=True)
+        slots = '{"slots": [{"id": "nest-a", "name": "Amy", "quota_gb": 500}, {"id": "nest-b", "quota_gb": 20}]}'
+        (data / 'nest' / 'host' / 'slots.json').write_text(slots)
+        units = data / 'units'
+        units.mkdir()
+        (units / family_nest.TICK_TIMER).write_text('')
+        return SimpleNamespace(log=mock.Mock(), apply=True, config={'data_mount': str(data)}), units
+
+    def test_switching_off_names_the_slots_and_needs_switch_off_typed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            ctx, units = self.nest_with_slots(folder)
+            with (
+                mock.patch.object(family_nest, 'SYSTEMD_UNITS', units),
+                mock.patch.object(family_nest.guided_setup, 'interactive', return_value=True),
+                mock.patch.object(family_nest, 'retire_all') as retire,
+            ):
+                asked = []
+
+                def prompt(question):
+                    asked.append(question)
+                    return 'no'
+
+                with self.assertRaises(RuntimeError) as kept:
+                    family_nest.switched_off(ctx, prompt)
+                retire.assert_not_called()
+                self.assertIn('Amy (500 GB)', asked[0])
+                self.assertIn('a family member (20 GB)', asked[0])
+                self.assertIn('switch it back on', str(kept.exception))
+                family_nest.switched_off(ctx, lambda _q: ' Switch off ')
+                retire.assert_called_once()
+
+    def test_an_unattended_run_never_switches_off_a_nest_that_keeps_backups(self):
+        with tempfile.TemporaryDirectory() as folder:
+            ctx, units = self.nest_with_slots(folder)
+            with (
+                mock.patch.object(family_nest, 'SYSTEMD_UNITS', units),
+                mock.patch.object(family_nest.guided_setup, 'interactive', return_value=False),
+                mock.patch.object(family_nest, 'retire_all') as retire,
+            ):
+                with self.assertRaises(RuntimeError) as kept:
+                    family_nest.switched_off(ctx)
+                retire.assert_not_called()
+                self.assertIn('Amy', str(kept.exception))
+            # Switched off before (its timer retired): nothing is asked again.
+            (units / family_nest.TICK_TIMER).unlink()
+            with mock.patch.object(family_nest, 'SYSTEMD_UNITS', units), mock.patch.object(family_nest, 'retire_all'):
+                family_nest.switched_off(ctx)
+
     def test_the_backup_service_stops_and_the_slots_stay(self):
         ctx = SimpleNamespace(log=mock.Mock())
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(family_nest.subprocess, 'run') as run:

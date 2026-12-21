@@ -130,15 +130,15 @@ const CHECKS = {
     const pageWide = await fits();
     await page.click('[aria-label="Move music to another drive"]');
     await page.click('[aria-label="Move to Media and backups drive"]');
-    await page.waitForSelector('#drive-beside-ack');
+    await page.waitForSelector('#drive-ack');
     const go = '#dialog button:text-is("Move here")';
     const before = await page.evaluate(() => ({
       words: document.querySelector('#dialog p').textContent,
-      tick: document.querySelector('#drive-beside-ack').closest('label').textContent.trim(),
+      tick: document.querySelector('#drive-ack').closest('label').textContent.trim(),
       off: [...document.querySelectorAll('#dialog button')].find(b => b.textContent === 'Move here').disabled
     }));
     const dialogWide = await fits();
-    await page.check('#drive-beside-ack');
+    await page.check('#drive-ack');
     const on = await page.evaluate(
       () => ![...document.querySelectorAll('#dialog button')].find(b => b.textContent === 'Move here').disabled
     );
@@ -147,7 +147,7 @@ const CHECKS = {
     return { cards, before, on, wide: [...pageWide, ...dialogWide], errors: page.errorsSeen };
   },
   /* The Drives page with a job a journal waits with: what it says, which buttons are
-     offered and on, then "Give it up" with the PIN; whether the page fits. */
+     offered and on, then "Finish without that drive" with the PIN; whether the page fits. */
   async drivesStuck(browser, { width, look, runOut = false }) {
     const page = await open(browser, 'drives', width, [], look);
     if (runOut) {
@@ -172,7 +172,9 @@ const CHECKS = {
     // Pressed and read in one go: the PIN field must hold the focus as the dialog opens, not
     // a frame later, when the close button may have taken it.
     const dialog = await page.evaluate(() => {
-      [...document.querySelectorAll('.media-outcome button')].find(b => b.textContent === 'Give it up').click();
+      [...document.querySelectorAll('.media-outcome button')]
+        .find(b => b.textContent === 'Finish without that drive')
+        .click();
       return {
         typed: document.getElementById('drive-confirm') !== null,
         focused: document.activeElement.id,
@@ -238,10 +240,10 @@ const CHECKS = {
     await page.waitForTimeout(400);
     await press('Stop using this drive');
     seen.release = await said();
-    await confirm('Stop using it');
-    await press('Move back');
+    await confirm('Stop using this drive');
+    await press('Move music back to Media and backups drive');
     seen.back = await said();
-    await confirm('Move back');
+    await confirm('Move music back to Media and backups drive');
     await press('Delete the old copy');
     seen.remove = await said();
     await page.fill('#drive-confirm', 'delete music');
@@ -404,10 +406,10 @@ const CHECKS = {
     const drives = await page.evaluate(() =>
       [...document.querySelectorAll('#cards-drives article')].map(a => a.innerText.replace(/\s+/g, ' ').trim())
     );
-    await page.getByRole('button', { name: 'Use this as card 2 of the set' }).click();
+    await page.locator('#cards-drives').getByRole('button', { name: 'Use as backup card 2' }).click();
     const dialog = await page.evaluate(() => document.getElementById('dialog-title').textContent);
     await page.locator('#cards-ack').check();
-    await page.getByRole('button', { name: 'Use this as card 2', exact: true }).click();
+    await page.locator('#dialog').getByRole('button', { name: 'Use as backup card 2', exact: true }).click();
     await until(page, () => !document.getElementById('toast').hidden);
     const toast = await page.evaluate(() => document.getElementById('toast').textContent);
     const widths = await page.evaluate(() => [
@@ -454,7 +456,7 @@ const CHECKS = {
     let toast = '',
       asked = [];
     if (dialog.length) {
-      await page.getByRole('button', { name: go, exact: true }).click();
+      await page.locator('#dialog').getByRole('button', { name: go, exact: true }).click();
       // A message, or the PIN asked for (the dialog open again).
       await until(
         page,

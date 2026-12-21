@@ -85,7 +85,7 @@ class OpenOnceTests(unittest.TestCase):
         done, _ = self.step(['no', 'no', 'no', 'yes'])
         self.assertTrue(done)
         self.assertEqual(self.launched, [SIGN_IN])
-        self.assertIn('Setup opened this page earlier, so it is not opened again: ' + SIGN_IN, self.said)
+        self.assertIn('Setup opened this page earlier, so it does not open it again: ' + SIGN_IN, self.said)
         # The terminal says the address and the word that opens it again, with every ask.
         self.assertEqual(self.said.count('Besides yes and no: type open to open it again.'), 4)
         self.assertEqual(self.said.count('The page for this step: ' + SIGN_IN), 4)
@@ -128,7 +128,7 @@ class OpenOnceTests(unittest.TestCase):
         self.assertTrue(done)
         self.assertEqual(self.launched, [SIGN_IN, SIGN_IN])
         self.assertEqual(prepared, [1])  # open neither runs the preparation again nor repeats the step
-        self.assertEqual(self.said.count("Here are this step's instructions again."), 0)
+        self.assertEqual(self.said.count("Here is what to do, once more."), 0)
 
     def test_check_again_runs_the_check_and_opens_nothing(self):
         checks = iter([False, True])
@@ -141,7 +141,9 @@ class OpenOnceTests(unittest.TestCase):
         )
         self.assertTrue(done)
         self.assertEqual((self.launched, prepared), ([SIGN_IN], [1]))
-        self.assertIn('The automatic check has not passed. Review the step, then try again.', self.said)
+        self.assertIn(
+            'Setup checked this step, and it is not done yet. Look at the step again, then try once more.', self.said
+        )
         self.assertIn(
             'Besides yes and no: type open to open it again, or type check to check again without opening anything.',
             self.said,

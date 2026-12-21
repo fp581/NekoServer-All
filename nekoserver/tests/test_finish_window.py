@@ -103,7 +103,7 @@ class PageTests(unittest.TestCase):
         self.assertEqual([test['id'] for test in self.page['tests']], ['tv_picture'])  # no app's card has it
         self.assertEqual([state['label'] for state in self.page['backups']], ['Backup made', 'Restore tried'])
         self.assertEqual(self.page['dashboard']['url'], 'http://127.0.0.1:8787')
-        self.assertIn('A dashboard PIN is set', self.page['dashboard']['pin'])
+        self.assertIn('Your dashboard has a PIN', self.page['dashboard']['pin'])
 
     def test_no_command_is_on_the_page_but_the_two_for_coming_back_later(self):
         with mock.patch.object(wizard, 'dashboard_port', return_value=8787):
@@ -113,10 +113,10 @@ class PageTests(unittest.TestCase):
         text = json.dumps([{key: value for key, value in page.items() if key != 'later'} for page in both])
         for command in ('sudo ', 'account-setup', 'install.sh', '/tmp/', '--recover'):
             self.assertNotIn(command, text, command)
-        self.assertIn('Run setup again to choose one', text)
+        self.assertIn('To choose one, run setup again', text)
         later = ' '.join(self.page['later'])
         self.assertIn('sudo bash install.sh', later)
-        self.assertIn('keeps everything that is done', later)
+        self.assertIn('What is done stays done', later)
         self.assertIn('Show login on this page', later)
         self.assertIn('account-setup.py show <app>', later)
         self.assertIn('/srv/nekoserver/installer/releases/', later)
@@ -327,7 +327,7 @@ class FinishItemsTests(unittest.TestCase):
             ],
         )
         self.assertEqual([a['words'] for a in sonarr['addresses']], ['not set up', 'not set up'])
-        self.assertIn('not checked from here', self.page['reach_note'])
+        self.assertIn('from this server only', self.page['reach_note'])
         self.assertEqual(
             self.page['portal'],
             {'url': 'https://192.168.1.20:8442/', 'state': 'done', 'words': 'it answered when this server opened it'},
@@ -352,7 +352,7 @@ class FinishItemsTests(unittest.TestCase):
             [(b['label'], b['words']) for b in self.page['backups']],
             [
                 (wizard.title('app_backup'), 'its last run passed'),
-                (wizard.title('music_backup'), 'not run yet, so nothing is verified yet'),
+                (wizard.title('music_backup'), 'it has not run yet, so nothing is tested yet'),
                 ('Restore tried', 'not tried yet (nobody has tried this yet)'),
             ],
         )
@@ -398,7 +398,7 @@ class TryAgainTests(unittest.TestCase):
             read_json=mock.Mock(return_value={'data_mount': '/x'}),
             state_file=mock.Mock(),
             first_checkup_now=mock.Mock(return_value={'verdict': 'ok'}),
-            read_states=mock.Mock(),
+            read_states=mock.Mock(return_value=(None, None)),
             planned=mock.Mock(return_value=([],)),
             finishing_screen=mock.Mock(return_value=True),
         ):
@@ -491,7 +491,7 @@ class TunnelWindowTests(unittest.TestCase):
                 read_json=mock.Mock(return_value={}),
                 state_file=mock.Mock(),
                 first_checkup_now=mock.Mock(return_value=None),
-                read_states=mock.Mock(),
+                read_states=mock.Mock(return_value=(None, None)),
                 planned=mock.Mock(return_value=([],)),
                 finishing_screen=mock.Mock(return_value=True),
                 judge=mock.Mock(return_value={'outcome': 'ready'}),

@@ -1242,7 +1242,7 @@ class NextcloudOffTests(unittest.TestCase):
                 journal.write_text('{}')
                 events.clear()
                 context = Ctx(data)
-                with self.assertRaisesRegex(RuntimeError, 'monthly update did not finish'):
+                with self.assertRaisesRegex(RuntimeError, 'monthly update stopped half way'):
                     nextcloud.stop_installed(context, lambda args: events.append(args[-1]), hold, journal)
                 self.assertEqual(events, ['locked', 'released'])
 
@@ -1410,7 +1410,7 @@ class InterruptedSetupTests(unittest.TestCase):
             # With a database already there the missing password matters: stop and keep files.
             (folder / '.env').unlink()
             (data / 'ssd/appdata/immich/postgres/PG_VERSION').write_text('16')
-            with self.assertRaisesRegex(RuntimeError, 'database but its .env'):
+            with self.assertRaisesRegex(RuntimeError, 'database, but its settings file .\.env. is missing'):
                 self.immich(data)
             self.assertTrue((folder / 'compose.yaml').exists())
 
@@ -1497,7 +1497,7 @@ class InterruptedSetupTests(unittest.TestCase):
             # Once the database holds data, an incomplete setup is kept for a person to inspect.
             (folder / 'managed.json').unlink()
             (data / 'ssd/appdata/nextcloud/postgres/PG_VERSION').write_text('16')
-            with self.assertRaisesRegex(RuntimeError, 'existing data'):
+            with self.assertRaisesRegex(RuntimeError, 'it already has data'):
                 self.nextcloud(data)
             self.assertTrue((folder / 'compose.yaml').exists())
 

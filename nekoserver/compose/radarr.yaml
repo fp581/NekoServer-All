@@ -31,7 +31,7 @@ services:
           create_host_path: false
     restart: unless-stopped
     security_opt:
-      - no-new-privileges:true
+      - no-new-privileges=true
     networks:
       - neko-media
     cap_drop:

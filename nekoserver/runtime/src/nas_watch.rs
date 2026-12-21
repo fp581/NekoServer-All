@@ -141,7 +141,7 @@ fn decide(states: &[Health], held: bool) -> Act {
 pub(crate) fn nas_drives(cfg: &Value) -> Result<Vec<(PathBuf, String, &'static str)>> {
     let mut found = vec![];
     for (key, folder, name) in [
-        ("data_ssd", "data_mount", "the application SSD"),
+        ("data_ssd", "data_mount", "the apps drive"),
         ("media_hdd", "media_mount", "the media drive"),
     ] {
         if !cfg["storage"][key]["network"].is_object() {

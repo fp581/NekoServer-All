@@ -7,6 +7,7 @@ or given up, never holding up every other job."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -18,8 +19,10 @@ import migrate  # noqa: E402
 import neko_common  # noqa: E402
 import storage_jobs  # noqa: E402
 from tests.test_storage_jobs import ID, Jobs, copy, last_result, saved_journal  # noqa: E402
+from tests.test_storage_refusals import world  # noqa: E402
 
 OLD = 'f' * 16
+LOOK = storage_jobs.look  # the real one: the jobs' tests stand another in for it
 
 
 def listing(folder):
@@ -122,7 +125,7 @@ class BeforeTheStartTests(Jobs):
         self.assertEqual(result['state'], 'failed')
         self.assertIn('Extra drive d3 is not connected', result['message'])
         self.assertIn('Nothing was changed', result['message'])
-        self.assertIn('Plug Extra drive d3 in', result['advice'])
+        self.assertIn('Plug Extra drive d3 back in', result['advice'])
         self.assertEqual(listing(self.root / 'drives/d3'), [])
         self.assertIsNone(saved_journal(self.root))
         self.assertEqual(self.started, [])
@@ -132,7 +135,7 @@ class BeforeTheStartTests(Jobs):
         self.files(self.root / 'drives/d3/photos/immich-library', **{'x.jpg': 'one'})
         self.unplug('d3', 'other')
         self.assertEqual(self.run_job('move', kind='photos', to='media'), 1)
-        self.assertIn('another disk is mounted', last_result(self.root)['message'])
+        self.assertIn('another disk is in its place', last_result(self.root)['message'])
         self.assertEqual(listing(self.root / 'media'), [])
 
     def test_a_drive_that_is_away_is_not_offered_as_a_place(self):
@@ -151,8 +154,66 @@ class BeforeTheStartTests(Jobs):
         self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})
         self.run_job('move', kind='photos', to='media')
         self.unplug('ssd')
-        self.assertEqual(self.run_job('delete_old', kind='photos', copy=ID, confirm='Delete Photos'), 1)
+        self.assertEqual(
+            self.run_job(
+                'delete_old', kind='photos', copy=self.copy_id('photos'), saved_ok=True, confirm='Delete Photos'
+            ),
+            1,
+        )
         self.assertIn('not connected', last_result(self.root)['message'])
+        self.assertTrue((self.root / f'ssd/nekoserver-old-photos-{ID}').exists())
+
+    def look_at_old_copies(self):
+        return LOOK(self.config, world=world(), measure=lambda _: 0, arrays=[])['old_copies']
+
+    def test_an_old_copy_is_not_deleted_while_the_drive_with_the_files_now_is_away(self):
+        # The old copy may then be the only copy within reach: the drive may never come back.
+        self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})
+        self.run_job('move', kind='photos', to='media')
+        self.config = self.saved()
+        self.unplug('media')
+        self.assertEqual(
+            self.run_job(
+                'delete_old', kind='photos', copy=self.copy_id('photos'), saved_ok=True, confirm='Delete Photos'
+            ),
+            1,
+        )
+        result = last_result(self.root)
+        self.assertEqual(result['state'], 'failed')
+        self.assertIn('Media and backups drive is not connected', result['message'])
+        self.assertIn('only copy of them you can reach', result['message'])
+        self.assertIn('Nothing was deleted.', result['message'])
+        self.assertIn('Plug Media and backups drive back in', result['advice'])
+        self.assertTrue((self.root / f'ssd/nekoserver-old-photos-{ID}/photos/immich-library/x.jpg').exists())
+        # The page is told before anyone presses the button, and a Move back says what it can
+        # not bring (storage_jobs.back: the old copy as it is).
+        shown = self.look_at_old_copies()[0]
+        self.assertIn('only copy of them you can reach', shown['delete_why_not'])
+        self.assertIn('Media and backups drive is not connected', shown['here_away'])
+        self.plug_in('media')
+        shown = self.look_at_old_copies()[0]
+        self.assertEqual((shown['delete_why_not'], shown['here_away']), (None, None))
+
+    def test_an_old_copy_is_not_deleted_while_the_files_now_cannot_be_read(self):
+        self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})
+        self.run_job('move', kind='photos', to='media')
+        self.config = self.saved()
+        real = os.listdir
+
+        def unreadable(path='.'):
+            if Path(path) == self.root / 'media/photos/immich-library':
+                raise OSError(5, 'Input/output error')
+            return real(path)
+
+        with mock.patch.object(storage_jobs.os, 'listdir', unreadable):
+            self.assertEqual(
+                self.run_job(
+                    'delete_old', kind='photos', copy=self.copy_id('photos'), saved_ok=True, confirm='Delete Photos'
+                ),
+                1,
+            )
+        self.assertIn('cannot read your photos', last_result(self.root)['message'])
+        self.assertIn('Check that drive', last_result(self.root)['advice'])
         self.assertTrue((self.root / f'ssd/nekoserver-old-photos-{ID}').exists())
 
 
@@ -169,7 +230,7 @@ class MidJobTests(Jobs):
         result = last_result(self.root)
         self.assertEqual(result['state'], 'failed')
         self.assertIn('Extra drive d3 is not connected', result['message'])
-        self.assertIn('Nothing was changed', result['message'])
+        self.assertIn('stays on Extra drive d3', result['message'])
         self.assertFalse(self.settings[0].exists())
         self.assertEqual((self.root / 'ssd/photos/immich-library/x.jpg').read_text(), 'one')
         self.assertIsNone(saved_journal(self.root))
@@ -213,14 +274,14 @@ class LostDriveBackTests(Jobs):
         result = last_result(self.root)
         self.assertEqual(result['state'], 'done')
         self.assertIn('as the old copy had them', result['message'])
-        self.assertIn('is not in it', result['message'])
+        self.assertIn('is not in the old copy', result['message'])
         self.assertEqual((films / 'old.mkv').read_text(), 'from before')
         self.assertFalse((films / 'new.mkv').exists())
         self.assertEqual(self.saved()['locations']['movies'], 'media')
         self.assertEqual(listing(self.root / 'drives/d3'), before)
         self.assertIsNone(saved_journal(self.root))
         waiting = storage_jobs.waiting(self.root / 'state')
-        self.assertEqual(waiting, [{'job': 'retire', 'kind': 'movies', 'here': 'd3', 'id': ID}])
+        self.assertEqual(waiting, [{'job': 'retire', 'kind': 'movies', 'here': 'd3', 'id': ID, 'returned': True}])
 
     def test_its_old_folders_are_retired_once_the_drive_is_back(self):
         self.moved_to_d3()
@@ -351,7 +412,7 @@ class AtTheStartTests(Jobs):
         self.unplug('d3')
         storage_jobs.resume(self.config, self.settings, self.root / 'state', self.root / 'run', out=print)
         self.assertIsNone(saved_journal(self.root))
-        self.assertIn('deleted when it is back', last_result(self.root)['message'])
+        self.assertIn('deletes the old copy once that drive is connected again', last_result(self.root)['message'])
         self.assertTrue(gone.exists())
         self.plug_in('d3')
         storage_jobs.resume(self.config, self.settings, self.root / 'state', self.root / 'run', out=print)
@@ -377,16 +438,16 @@ class AtTheStartTests(Jobs):
             storage_jobs.resume(self.config, self.settings, self.root / 'state', self.root / 'run', out=print), 1
         )
         self.assertIsNotNone(saved_journal(self.root))
-        self.assertIn('Give it up', last_result(self.root)['advice'])
+        self.assertIn('Finish without that drive', last_result(self.root)['advice'])
         self.assertEqual(self.run_job('move', kind='music', to='ssd'), 1)
         self.assertIn('Try again', last_result(self.root)['advice'])
         self.started.clear()
         self.run_job('give_up')
         self.assertIsNone(saved_journal(self.root))
-        self.assertIn('given up', last_result(self.root)['message'])
+        self.assertIn('stopped trying to finish the change', last_result(self.root)['message'])
         # The apps the stuck finish kept stopped are started again.
         self.assertIn(['docker.service'], self.started)
-        self.assertIn('the apps it stopped are started again', last_result(self.root)['message'])
+        self.assertIn('The apps it had stopped are running again', last_result(self.root)['message'])
 
     def test_a_job_given_up_says_the_apps_that_did_not_start_again(self):
         self.config['locations'] = {'photos': 'd3'}
@@ -408,12 +469,12 @@ class AtTheStartTests(Jobs):
         with mock.patch.object(migrate, 'start_again', return_value=['docker.service']):
             self.run_job('give_up')
         said = last_result(self.root)['message']
-        self.assertIn('docker.service did not start again, so the apps stay stopped', said)
+        self.assertIn('docker.service did not start again, so your apps stay stopped', said)
         self.assertNotIn('started again.', said)
-        self.assertEqual(
-            storage_jobs.waiting(self.root / 'state'),
-            [{'job': 'retire', 'kind': 'photos', 'here': 'media', 'id': ID}],
-        )
+        # Setup never ran for the new place, so the apps still use the old folders: nothing waits to
+        # move them aside (the fifth review, 912).
+        self.assertEqual(storage_jobs.waiting(self.root / 'state'), [])
+        self.assertIn('still use the old folders on Media and backups drive', said)
 
     def test_a_job_the_start_could_not_finish_is_tried_again_once_its_drive_is_back(self):
         self.files(self.root / 'media/photos/immich-library', **{'x.jpg': 'one'})
@@ -454,7 +515,7 @@ class AtTheStartTests(Jobs):
             change=[['locations', 'photos', 'media']],
             was=None,
         )
-        seen, real = [], storage_jobs.resume
+        seen, real = [], storage_jobs.resumed
 
         def resume(*args, **kwargs):
             held = neko_common.hold_operation(self.root / 'operation.lock')
@@ -471,7 +532,7 @@ class AtTheStartTests(Jobs):
             return writers(**kwargs)
 
         with (
-            mock.patch.object(storage_jobs, 'resume', resume),
+            mock.patch.object(storage_jobs, 'resumed', resume),
             mock.patch.object(migrate, 'stop_writers', stop_writers),
         ):
             self.assertEqual(self.run_job('retry'), 0)
@@ -494,7 +555,7 @@ class AtTheStartTests(Jobs):
             was='media',
         )
         self.assertEqual(self.run_job('give_up'), 1)
-        self.assertIn('use "Try again"', last_result(self.root)['message'])
+        self.assertIn('press Try again first', last_result(self.root)['message'])
         self.assertIsNotNone(saved_journal(self.root))
         self.assertEqual(self.saved()['locations']['photos'], 'd3')
 

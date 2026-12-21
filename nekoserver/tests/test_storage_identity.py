@@ -328,7 +328,7 @@ class RestoreReasonTests(unittest.TestCase):
             with mock.patch.object(snapshot_restore, 'ensure_room', side_effect=full):
                 code, said = self.run_main(['restore', '--snapshot', str(snap), '--destination', str(Path(d) / 'new')])
         self.assertEqual(code, 1)
-        self.assertIn('Live app data was not changed. Reason: not enough free space', said)
+        self.assertIn("Your apps' files were not changed. Reason: not enough free space", said)
         self.assertNotIn('kept in', said)
 
     def test_a_cut_off_restore_names_the_folder_it_leaves(self):
@@ -348,7 +348,9 @@ class RestoreReasonTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             snap = self.snapshot(Path(d))
             _code, said = self.run_main(['restore', '--snapshot', str(snap), '--destination', d])
-        self.assertIn('Reason: Restore needs a new absolute directory', said)
+        self.assertIn(
+            'Reason: The folder to restore into must be new, and given as a full path (starting with /)', said
+        )
         self.assertNotIn('kept in', said)
 
 
@@ -376,9 +378,9 @@ class PoolMountTests(unittest.TestCase):
             mock.patch.object(storage.Path, 'resolve', lambda self, strict=False: by_uuid.get(self.name, self)),
         ):
             self.assertIsNone(storage.mount_and_check('pool-uuid', '/srv/nekoserver', None, 'btrfs'))
-            with self.assertRaisesRegex(RuntimeError, 'Post-mount validation failed'):
+            with self.assertRaisesRegex(RuntimeError, 'is not the one your settings name'):
                 storage.mount_and_check('other-uuid', '/srv/nekoserver', None, 'btrfs')
-            with self.assertRaisesRegex(RuntimeError, 'Post-mount validation failed'):
+            with self.assertRaisesRegex(RuntimeError, 'is not the one your settings name'):
                 storage.mount_and_check('pool-uuid', '/srv/nekoserver', None, 'ext4')
 
     def test_an_empty_uuid_column_is_read_from_the_mounted_device(self):
@@ -418,7 +420,7 @@ class PoolMountTests(unittest.TestCase):
             storage.run(context)
             mount_all.assert_called_once()
             mounts['/srv/nekoserver'] = {'SOURCE': '/dev/sde', 'UUID,FSTYPE,SOURCE': 'else-uuid btrfs /dev/sde'}
-            with self.assertRaisesRegex(RuntimeError, 'Wrong filesystem already mounted at /srv/nekoserver: /dev/sde'):
+            with self.assertRaisesRegex(RuntimeError, r'Another drive \(/dev/sde\) is already open at /srv/nekoserver'):
                 storage.run(context)
 
     def test_the_second_device_of_a_btrfs_system_pool_is_the_system_disk(self):

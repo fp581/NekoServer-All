@@ -424,7 +424,7 @@ class SetupWindowTests(unittest.TestCase):
                 [
                     'Photos and Nextcloud files',
                     '',
-                    'This backup is on the same drive as what it protects. If that drive fails, both are gone.',
+                    'This backup is on the same drive as the files it protects. If that drive fails, you lose both.',
                     'Not set up.',
                 ],
             ],
@@ -484,15 +484,15 @@ class SetupWindowTests(unittest.TestCase):
         seen = self.page([self.asked(question, page, secret=True, kind='secret')])
         self.assertEqual([row[0] for row in seen['rows']], [page['what'], 'The same again'])
         self.assertEqual(seen['fieldTypes'], [['password'], ['password']])
-        self.assertEqual(seen['prompt'], page['what'] + ': choose one, and fill it in in both boxes.')
-        self.assertEqual((seen['send'], seen['skipHidden'], seen['answerHidden']), ('Save', True, True))
-        self.assertIn('written to no log', seen['note'])
+        self.assertEqual(seen['prompt'], page['what'] + '. Choose one and type it in both boxes.')
+        self.assertEqual((seen['send'], seen['skipHidden'], seen['answerHidden']), ('Save this password', True, True))
+        self.assertIn('never writes it to a log', seen['note'])
         # Two that differ are not sent.
         differ = {'ask-page-password': typed, 'ask-page-again': typed + 'y'}
         seen = self.page([self.asked(question, page, secret=True, kind='secret', fill=differ)])
-        self.assertEqual((seen['posts'], seen['note']), ([], 'The two do not match. Fill in both again.'))
+        self.assertEqual((seen['posts'], seen['note']), ([], 'The two do not match. Type it in both boxes again.'))
         seen = self.page([self.asked(question, page, secret=True, kind='secret', fill={})])
-        self.assertEqual((seen['posts'], seen['note']), ([], 'Fill it in in both boxes.'))
+        self.assertEqual((seen['posts'], seen['note']), ([], 'Type it in both boxes.'))
         # Two that match go together: the first as the answer, the second with it.
         same = {'ask-page-password': typed, 'ask-page-again': typed}
         seen = self.page([self.asked(question, page, secret=True, kind='secret', fill=same)])
@@ -511,7 +511,7 @@ class SetupWindowTests(unittest.TestCase):
         self.assertEqual(tried('12ab56', '12ab56')[0], 'Use digits only (0-9).')
         self.assertEqual(tried('12345', '12345')[0], 'Use at least 6 digits.')
         self.assertEqual(tried('123456789', '123456789')[0], 'Use at most 8 digits.')
-        self.assertEqual(tried('123456', '123457')[0], 'The two do not match. Fill in both again.')
+        self.assertEqual(tried('123456', '123457')[0], 'The two do not match. Type it in both boxes again.')
         self.assertEqual(tried('123456', '123456')[1][0][1]['text'], '123456')
         # Optional: both left empty goes on without one, as Enter does in the terminal.
         self.assertEqual(
@@ -519,7 +519,7 @@ class SetupWindowTests(unittest.TestCase):
         )
         backup = {**self.PASSWORD, 'what': 'Backup password', 'least': 8}
         self.assertEqual(tried('short', 'short', backup)[0], 'Use at least 8 characters.')
-        self.assertEqual(tried('', '', backup)[0], 'Fill it in in both boxes.')
+        self.assertEqual(tried('', '', backup)[0], 'Type it in both boxes.')
         # The first typed in the terminal: the page asks only for the second.
         again = {**backup, 'asking': 'again'}
         seen = self.page(
@@ -556,7 +556,7 @@ class SetupWindowTests(unittest.TestCase):
         many = {**page, 'multiple': True}
         seen = self.page([self.asked(question, many, tick=[1, 3, 5])])
         self.assertEqual({row[0] for row in seen['pick']}, {'checkbox'})
-        self.assertEqual((seen['send'], seen['pickCount']), ('Add the selected ones', '3 selected'))
+        self.assertEqual((seen['send'], seen['pickCount']), ('Add the ticked ones', '3 selected'))
         self.assertEqual(seen['posts'][0][1], {'seq': 9, 'text': '1 3 5', 'fields': {'choice': '1 3 5'}})
 
     def test_the_terminals_numbered_lines_can_be_clicked(self):
@@ -593,7 +593,7 @@ class SetupWindowTests(unittest.TestCase):
         ):
             seen = self.page([self.asked(text)])
             # In the window's words: there is no Enter key to press alone there.
-            self.assertEqual(seen['placeholder'], 'Left empty, it keeps: ' + kept, text)
+            self.assertEqual(seen['placeholder'], 'Leave it empty to use: ' + kept, text)
         for text in ('Listener username: ', 'Does the NAS ask for a CHAP user name and password? [y/N]: '):
             self.assertEqual(self.page([self.asked(text)])['placeholder'], '', text)
 
@@ -644,10 +644,10 @@ class SetupWindowTests(unittest.TestCase):
         page = self.retry_page(steps, '')
         question = 'Retry one now? Type its number (Enter alone: finish): '
         seen = self.page([self.asked(question, page)])
-        self.assertEqual(seen['prompt'], 'These steps are not finished. Each can be tried now.')
+        self.assertEqual(seen['prompt'], 'These steps did not finish. You can try each one again now.')
         self.assertEqual([card[0] for card in seen['retry']], ['Docker', 'Tailscale'])
         self.assertEqual(seen['retry'][1], ['Tailscale', 'Sign in to Tailscale', 'Retry this step'])  # no fix known
-        self.assertEqual(seen['send'], 'Finish')
+        self.assertEqual(seen['send'], 'Finish setup')
         seen = self.page([self.asked(question, page, retry=2)])
         self.assertEqual(seen['posts'], [['api/answer', {'seq': 9, 'text': '2'}]])
         seen = self.page([self.asked(question, page, leave=True)])
@@ -718,7 +718,7 @@ class SetupWindowTests(unittest.TestCase):
         )
         self.assertEqual(seen['recommended'], ['Tick the 2 recommended', False])
         self.assertEqual(
-            (seen['advice'], seen['send'], seen['pickCount']), (advice, 'Add the selected ones', '0 selected')
+            (seen['advice'], seen['send'], seen['pickCount']), (advice, 'Add the ticked ones', '0 selected')
         )
         # The recommended ones in one press, another ticked by hand, all sent together.
         seen = self.page([self.asked(question, page, tickRecommended=True, tick=[4])])
@@ -747,8 +747,8 @@ class SetupWindowTests(unittest.TestCase):
         self.assertEqual(seen['prompt'], 'Beta needs these')
         self.assertEqual([row[0] for row in seen['rows']], ['Site address', 'API Key'])
         self.assertEqual(seen['fieldTypes'], [['text'], ['password']])
-        self.assertEqual(seen['rows'][1][2], 'Hidden, and written to no log.')
-        self.assertEqual((seen['send'], seen['skipHidden']), ('Save', False))
+        self.assertEqual(seen['rows'][1][2], 'Hidden, and setup never writes it to a log.')
+        self.assertEqual((seen['send'], seen['skipHidden']), ('Save these details', False))
         # Saved together: the field the terminal asks for as the answer, the rest with it.
         seen = self.page([self.asked(question, page, fill={'ask-page-apiKey': typed})])
         self.assertEqual(
@@ -760,9 +760,9 @@ class SetupWindowTests(unittest.TestCase):
 
     DRIVES = [
         {
-            'number': 1, 'name': 'nvme0n1', 'what': 'WD SN770, 477 GB NVMe SSD', 'state': 'the disk Linux runs from',
+            'number': 1, 'name': 'nvme0n1', 'what': 'WD SN770, 477 GB NVMe SSD', 'state': 'the system drive (the drive Linux runs from)',
             'details': 'Details: nvme0n1', 'role': '',
-            'why': 'it is the disk Linux runs from, which NekoServer never uses for your files',
+            'why': 'it is the system drive, which NekoServer never uses for your files',
         },
         {
             'number': 2, 'name': 'sda1', 'what': 'Samsung SSD 870, 466 GB SSD, named "apps"', 'state': 'ready to use',
@@ -800,7 +800,7 @@ class SetupWindowTests(unittest.TestCase):
                 # In plain words; the filesystem and the ID are in each card's Details only.
                 {
                     'name': '1 · WD SN770, 477 GB NVMe SSD',
-                    'facts': ['Not this one: it is the disk Linux runs from, which NekoServer never uses for your files'],
+                    'facts': ['Not this one: it is the system drive, which NekoServer never uses for your files'],
                     'details': 'nvme0n1', 'off': True, 'radioHidden': False,
                 },
                 {
@@ -861,9 +861,7 @@ class SetupWindowTests(unittest.TestCase):
             'ask-page-user:immich': 'dana@example.org', 'ask-page-pass:immich': typed, 'ask-page-again:immich': typed,
         }  # fmt: skip
         seen = self.page([self.asked(question, page, check=['ask-page-mode-2'], fill=entries)])
-        self.assertEqual(
-            (seen['posts'], seen['note']), ([], 'Jellyfin administrator: the two passwords are not the same.')
-        )
+        self.assertEqual((seen['posts'], seen['note']), ([], 'Jellyfin administrator: the two passwords do not match.'))
         # All in order: one answer carries the choice and every row.
         entries['ask-page-again:jellyfin'] = typed
         seen = self.page([self.asked(question, page, check=['ask-page-mode-2'], fill=entries)])
@@ -904,7 +902,7 @@ class SetupWindowTests(unittest.TestCase):
             lists[0]['options'],
             [
                 ['', 'Choose a drive…', False],
-                ['1', '1 · WD SN770, 477 GB NVMe SSD (not this one: it is the disk Linux runs from, which '
+                ['1', '1 · WD SN770, 477 GB NVMe SSD (not this one: it is the system drive, which '
                  'NekoServer never uses for your files)', True],
                 ['2', '2 · Samsung SSD 870, 466 GB SSD, named "apps"', False],
                 ['3', '3 · WDC WD20EZRZ, 1.8 TB HDD, named "media" (not this one: it is already the media and backups drive)', True],
@@ -1062,7 +1060,7 @@ class SetupWindowTests(unittest.TestCase):
         seen = self.page([self.asked(question, self.PART, kind='yesno')])
         self.assertEqual((seen['prompt'], seen['send'], seen['skipHidden']), ('Set up your phone', 'Continue', True))
         self.assertEqual((seen['yesnoHidden'], seen['contextHidden']), (True, True))  # no second yes/no beside it
-        self.assertTrue(seen['note'].startswith('Slide each step to yes once it is done.'))
+        self.assertTrue(seen['note'].startswith('Slide each step to yes once you have done it.'))
         self.assertEqual(
             seen['part'],
             [
@@ -1149,7 +1147,7 @@ class SetupWindowTests(unittest.TestCase):
         self.assertEqual(seen['prompt'], 'Does your alerts topic have an access token? Paste it here')
         self.assertEqual(
             (seen['send'], seen['sendHidden'], seen['skipHidden'], seen['skipLabel']),
-            ('Save', False, False, 'It has none'),
+            ('Save token', False, False, 'It has none'),
         )
         seen = self.page([asked('alerts_token', fill={'ask-page-answer': 'pasted-here'})])
         self.assertEqual(seen['posts'][0][1]['text'], 'pasted-here')
@@ -1171,9 +1169,7 @@ class SetupWindowTests(unittest.TestCase):
         lost = {**question, 'failAnswer': 1, 'fill': {'ask-input': 'me'}}
         seen = self.page([lost, question])
         self.assertEqual(seen['askOff'], [])
-        self.assertEqual(
-            seen['note'], 'Could not reach setup, so that was not sent. Try again, or answer in the terminal.'
-        )
+        self.assertEqual(seen['note'], 'Your answer did not reach setup. Try again, or answer in the terminal.')
         seen = self.page([lost, {**question, 'fill': {'ask-input': 'me'}}, question])
         self.assertEqual(len(seen['posts']), 2)
         self.assertEqual(seen['note'], 'Sent. Setup goes on in a moment…')

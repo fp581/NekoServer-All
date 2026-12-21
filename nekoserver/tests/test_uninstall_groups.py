@@ -73,9 +73,11 @@ class GroupDriveTests(unittest.TestCase):
         self.assertIn(
             D3 + ' (a drive of its own: the settings and databases of the apps installed there, Music\'s files)', said
         )
-        self.assertIn(OWN_ON_D3 + ' (your music): your own folder: kept, never removed', said)
-        self.assertIn(SHARED_FILMS + ' (your movies, on the shared folder nas:/tank): your own folder: kept', said)
-        self.assertIn('nas:/tank at /mnt/tank (your own shared folder: kept, with its /etc/fstab line)', said)
+        self.assertIn(OWN_ON_D3 + ' (your music): your own folder, which stays and is never deleted', said)
+        self.assertIn(
+            SHARED_FILMS + ' (your movies, on the shared folder nas:/tank): your own folder, which stays', said
+        )
+        self.assertIn('nas:/tank at /mnt/tank (your own shared folder, which stays, with its /etc/fstab line)', said)
         # What goes from it is listed under its choice, as for the SSD and the HDD.
         root = str(self.system.root)
         self.assertIn('remove ' + root + D3 + '/nekoserver', said)

@@ -919,7 +919,7 @@ def checked_modules(config, profile, run):
 def drive_rows(check):
     """The app SSD and the media drive: each the drive setup chose, and two drives."""
     config = check.config
-    for role, name in (('data_ssd', 'Application SSD'), ('media_hdd', 'Media HDD')):
+    for role, name in (('data_ssd', 'Apps drive'), ('media_hdd', 'Media drive')):
         configured = bool(config['storage'][role].get('uuid'))
         problem = (
             drive_problem(config, (role,)) if configured else 'No drive is chosen for it yet: run  sudo bash install.sh'

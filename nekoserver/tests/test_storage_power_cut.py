@@ -23,6 +23,8 @@ import migrate  # noqa: E402
 import storage_jobs  # noqa: E402
 from tests.test_storage_jobs import ID, Jobs, last_result, saved_journal  # noqa: E402
 
+REAL_LOOK = storage_jobs.look
+
 
 class Ledger:
     """The drives' writes not on the disk yet: a write on a drive's folder marks it, the
@@ -110,6 +112,7 @@ class DurabilityTests(Jobs):
         self.config['locations'] = {'music': 'd3'}
         self.files(self.root / 'drives/d3/library/music', **{'song.flac': 'now'})
         self.files(self.root / f'media/nekoserver-old-music-{"f" * 16}/library/music', **{'song.flac': 'before'})
+        self.prove_old_copy('media', 'music', 'f' * 16)
         ledger = self.ledger()
         self.assertEqual(self.run_job('back', kind='music', copy='f' * 16), 0)
         self.assertEqual((self.root / 'media/library/music/song.flac').read_text(), 'now')
@@ -122,7 +125,10 @@ class DurabilityTests(Jobs):
         copy = 'nekoserver-old-photos-' + ID
         found = storage_jobs.old_copies(self.config, measure=lambda _paths: 0)
         words = next(c['delete_words'] for c in found if c['path'].endswith(copy))
-        request = dict(self.request('delete_old', kind='photos', copy=ID, confirm=words), id='1' * 16)
+        request = dict(
+            self.request('delete_old', kind='photos', copy=self.copy_id('photos'), confirm=words, saved_ok=True),
+            id='1' * 16,
+        )
         storage_jobs.run_request(request, self.config, self.settings, self.root / 'state', self.root / 'run', out=print)
         self.assertEqual(last_result(self.root)['state'], 'done')
         self.assertFalse((self.root / f'ssd/{copy}').exists())
@@ -203,6 +209,27 @@ class LostSwitchTests(Jobs):
         self.assertIn('It stays on Extra drive d3', result['message'])
         self.assertIsNone(saved_journal(self.root))
         self.assertEqual(self.setups[-1]['locations'], {'music': 'd3'})
+
+    def test_an_old_copy_given_back_with_what_the_apps_wrote_since_says_so(self):
+        # Music d3 -> media ("Move back"); the switch's rename reached the media drive, part of
+        # the copy did not, and Navidrome had already written a file there.
+        self.config['locations'] = {'music': 'd3'}
+        self.files(self.root / 'drives/d3/library/music', **{'a.flac': 'one', 'b.flac': 'two'})
+        self.files(self.root / 'media/library/music', **{'a.flac': 'one', 'new.flac': 'written since'})
+        self.cut('music', 'd3', 'media', copied=[3, 0], action='back', copy='f' * 16)
+        self.resume_and_finish()
+        old = self.root / f'media/nekoserver-old-music-{"f" * 16}'
+        self.assertEqual((old / 'library/music/new.flac').read_text(), 'written since')
+        self.assertEqual(storage_jobs.newer_copies(self.root / 'state'), {str(old)})
+        with mock.patch.object(storage_jobs, 'look', REAL_LOOK):
+            shown = storage_jobs.look(
+                self.config,
+                world={'lsblk': [], 'by_id': {}, 'holders': {}, 'mounted': set(), 'swaps': set()},
+                measure=lambda _: 0,
+                arrays=[],
+                state=self.root / 'state',
+            )
+        self.assertEqual([c['newer_words'] for c in shown['old_copies']], [storage_jobs.NEWER_WORDS['undone']])
 
     def test_a_move_whose_new_folder_has_fewer_files_than_were_copied_is_undone(self):
         self.files(self.root / 'ssd/photos/immich-library', **{'a.jpg': '1', 'b.jpg': '2', 'c.jpg': '3'})

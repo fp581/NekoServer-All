@@ -2,7 +2,7 @@
 dropped from the settings with its mount left must not lend its name (d4) to a new disk,
 or setup fails "Wrong filesystem already mounted at /mnt/nekoserver-drives/d4" at every
 start and every job is refused for good. A finish that cannot succeed is shown with "Try
-again" and "Give it up", and giving up an added drive takes it out of the settings."""
+again" and "Finish without that drive", and giving up an added drive takes it out of the settings."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
@@ -100,7 +100,7 @@ class StuckAddTests(Jobs):
         self.assertEqual(code, 1)
         result = last_result(self.root)
         self.assertIn('Try again', result['advice'])
-        self.assertIn('Give it up', result['advice'])
+        self.assertIn('Cancel this change', result['advice'])
 
     def test_giving_up_an_added_drive_takes_it_out_of_the_settings(self):
         self.assertEqual(self.run_job('give_up'), 1)
@@ -182,7 +182,7 @@ def mirror_journal(root, array):
 
 
 class MirrorGiveUpTests(Jobs):
-    """A cut-off rebuild whose pool never comes back has only "Give it up"; it is taken
+    """A cut-off rebuild whose pool never comes back has only "Finish without that drive"; it is taken
     (cut_places has no drive for it) and says where to go on."""
 
     def test_a_btrfs_rebuild_given_up_points_to_the_recovery_page(self):
@@ -192,7 +192,7 @@ class MirrorGiveUpTests(Jobs):
         said = last_result(self.root)['message']
         self.assertIn('RECOVERY.md', said)
         self.assertIn('A drive of a Btrfs pool failed', said)
-        self.assertNotIn('Run setup again', said)
+        self.assertNotIn('run setup again', said)
         # Coordinator: what it leaves and what to do next. The replace was started (the
         # journal is committed only then), so it goes on in the kernel by itself.
         self.assertNotIn('not made part', said)
@@ -214,3 +214,47 @@ class MirrorGiveUpTests(Jobs):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class MirrorLockTests(Jobs):
+    """A Btrfs rebuild followed after a restart lets go of the operation lock while Btrfs
+    copies: the nightly backups give way to that lock, and would be put off for hours exactly
+    while the pool has no second copy. A second run never follows the same rebuild."""
+
+    def test_a_btrfs_rebuild_lets_go_of_the_operation_lock_while_it_waits_for_btrfs(self):
+        import mirror_add
+
+        mirror_journal(self.root, 'btrfs-0123abcd-4567')
+        cut = saved_journal(self.root)
+        cut['undo']['runs'] = 0  # its first start after the cut
+        storage_jobs.write_state('journal.json', cut, self.root / 'state')
+        seen = {}
+        array = {'kind': 'btrfs', 'id': 'btrfs-0123abcd-4567', 'mount': str(self.root / 'media'), 'devid': 2}
+
+        def waited(array, member, ctx):
+            free = neko_common.hold_operation(self.root / 'operation.lock')
+            seen['the operation lock is free'] = free is not None
+            if free is not None:
+                free.close()
+            second = storage_jobs.finish(
+                self.config, self.settings, self.root / 'state', self.root / 'run', sleep=lambda _s: None
+            )
+            seen['a second run leaves it'] = second == 1 and saved_journal(self.root) is not None
+            # Another Drives job meanwhile is told what is at work, not that a job was cut off.
+            self.run_job('move', kind='photos', to='media')
+            seen['others wait'] = last_result(self.root)['message'] == storage_jobs.MIRROR_BUSY
+            return {'state': 'done', 'message': 'The new drive is in the pool.', 'advice': None}
+
+        with (
+            mock.patch.object(mirror_add, 'find', return_value=array),
+            mock.patch.object(mirror_add, 'finish_btrfs', waited),
+        ):
+            self.assertEqual(
+                storage_jobs.finish(self.config, self.settings, self.root / 'state', self.root / 'run'),
+                0,
+                last_result(self.root),
+            )
+        self.assertEqual(
+            seen, {'the operation lock is free': True, 'a second run leaves it': True, 'others wait': True}
+        )
+        self.assertEqual(last_result(self.root)['state'], 'resumed')

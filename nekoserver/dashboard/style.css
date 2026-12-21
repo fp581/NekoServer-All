@@ -988,6 +988,7 @@ h1 {
   font-size: 14px;
   line-height: 1.7;
   margin: 6px 0 0;
+  overflow-wrap: anywhere; /* a kept file's long name in a drive change's result */
 }
 .callout .button {
   margin-top: 14px;

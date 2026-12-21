@@ -373,10 +373,10 @@ def run(ctx):
         + opts.get('update_day', 'Wed')
         + ' nights each app whose new version has waited '
         + str(opts.get('settle_days', 7))
-        + ' days is updated on its own, after a snapshot of it; on the 1st, a check of every backup copy, a snapshot '
-        'of every app and a restore test. The newest '
+        + ' days is updated on its own, after a snapshot of it. On the 1st, NekoServer checks every backup, takes a '
+        'snapshot of every app and tests bringing files back. It keeps the newest '
         + str(opts.get('keep_snapshots', 3) or 'all')
-        + ' complete monthly snapshots are kept.'
+        + ' complete monthly snapshots.'
     )
 
 

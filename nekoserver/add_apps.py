@@ -175,7 +175,7 @@ def catalogue(config, not_here=None):
 
 REMOVE = (
     'To remove an app or an extra, run setup again in a terminal on the server (sudo bash install.sh) and switch '
-    'it off on its first page. Its data is kept.'
+    'it off on its first page. Its data stays saved.'
 )
 
 
@@ -494,13 +494,16 @@ def outcome(item, plan, states, config, ran, before=None):
         import guided_setup
 
         command = guided_setup.login_command(config, '').rstrip()
-        lines.append(f'Its login is kept with your other app logins. To see it, run on the server:  {command}')
+        lines.append(f'Its login is saved with your other app logins. To see it, run this on the server:  {command}')
     if item in ('media_movies', 'movies_downloads') and streaming_key_needed(config):
         lines.append("To stream films you don't have, paste your TMDB key on the card on Your apps that asks for it.")
     missing = not_set_up(item, config)
     if missing and not failed:
         # Every step ended well, but the item's own apps are not there: it was not added.
-        lines.insert(0, f'{name} was not set up: {", ".join(missing)} did not get a Compose file. Run setup again.')
+        lines.insert(
+            0,
+            f'{name} was not set up, because {", ".join(missing)} got no settings file (compose.yaml). Run setup again.',
+        )
         failed = True
     if failed:
         return 'fail', lines, links
@@ -589,7 +592,7 @@ def add(item, choice, settings, also=None, out=print, setup=run_setup, now=time.
             added(item, choice, (settings, also), config, row, out, setup)
         except Exception as exc:
             # Said on the page rather than left "running": the report is the add's only word.
-            row.update(status='fail', finished_at=now(), said=[f'The add stopped on a problem: {exc}'])
+            row.update(status='fail', finished_at=now(), said=[f'Adding it stopped because of a problem: {exc}'])
             write_report(config, row)
             raise
         row['finished_at'] = now()
@@ -614,6 +617,9 @@ def added(item, choice, files, config, row, out, setup):
     # that add, the steps are as that run left them, and the snapshot is taken anew.
     earlier = last_report(config)
     row['failed_by'] = failed_by(config, earlier)
+    # A step this item's own add left failing is never "as it was before": another app's
+    # add in between (which failed_by does not blame) must not make a Try again forgive it.
+    own_failures = {s for s, who in row['failed_by'].items() if isinstance(who, list) and item in who}
     earlier = earlier.get('earlier') or {} if earlier.get('status') == 'refused' else earlier
     records = upgrade.step_records(config)
     if (
@@ -622,12 +628,13 @@ def added(item, choice, files, config, row, out, setup):
         and 'before' in earlier
         and stands(config, earlier)
     ):
-        row['before'] = earlier['before']
+        before = earlier['before']
     else:
         # Only the steps outcome() forgives when they are as they were: the connecting
         # ones and the logins. The collector's last_add forgives the same ones by this.
         kept = [s for s in row['steps'] if s in records and (s in connecting(item) or s == 'accounts')]
-        row['before'] = {s: {k: records[s].get(k) for k in ('status', 'reason')} for s in kept}
+        before = {s: {k: records[s].get(k) for k in ('status', 'reason')} for s in kept}
+    row['before'] = {s: was for s, was in before.items() if s not in own_failures}
     write_report(config, row)
     save_switch([settings, also], item, choice, out)
     log_file = fresh_log(config)
@@ -640,7 +647,9 @@ def added(item, choice, files, config, row, out, setup):
     except subprocess.TimeoutExpired:
         # Stopped in the middle of its steps: their records say how far it got.
         ran = True
-        stopped = ['Setup ran for more than six hours and was stopped. Try again carries on where it stopped.']
+        stopped = [
+            'Setup ran for more than six hours, so NekoServer stopped it. Try again goes on from where it stopped.'
+        ]
     except (OSError, subprocess.SubprocessError) as exc:
         ran = f'it could not start ({exc})'
     after = upgrade.step_records(config)

@@ -195,7 +195,7 @@ class MenuTests(Server, unittest.TestCase):
 
         with mock.patch.dict(recovery_wizard.DRIVE_ACTIONS, {'check': approved_then_stopped}):
             self.assertEqual(self.menu('2', '1', 'yes'), 1)
-        self.assertIn('the apps may still be stopped: run  sudo bash install.sh', self.out[-1])
+        self.assertIn('the apps may still be stopped. Run  sudo bash install.sh', self.out[-1])
         self.out.clear()
         self.assertEqual(recovery_wizard.menu_loop(self.config, stopped, self.out.append), 1)
         self.assertEqual(self.out[-1], '\nStopped. Nothing was changed.')
@@ -246,8 +246,8 @@ class HddAwayTests(Server, unittest.TestCase):
             with self.subTest(choice=number):
                 self.out.clear()
                 self.assertFalse(self.restore(number))
-                self.assertIn(f'The HDD is not mounted at {self.media}', self.said())
-                self.assertIn('so the backups NekoServer keeps on it cannot be seen', self.said())
+                self.assertIn(f'Your server cannot open the media drive at {self.media}', self.said())
+                self.assertIn('NekoServer cannot see the backups it stores on it', self.said())
 
     def test_a_backup_the_usb_drive_may_hold_is_still_looked_for_there(self):
         # Photos, the password list, and the nightly app settings' weekly copy.
@@ -255,11 +255,11 @@ class HddAwayTests(Server, unittest.TestCase):
             with self.subTest(choice=number):
                 self.out.clear()
                 self.assertTrue(self.restore(number))
-                self.assertIn(f'The HDD is not mounted at {self.media}', self.said())
+                self.assertIn(f'Your server cannot open the media drive at {self.media}', self.said())
 
     def test_nextcloud_is_on_the_usb_drive_alone_and_says_nothing_of_the_hdd(self):
         self.assertTrue(self.restore('2'))
-        self.assertNotIn('The HDD is not mounted', self.said())
+        self.assertNotIn('Your server cannot open the media drive', self.said())
 
 
 class RestoreChoiceTests(Server, unittest.TestCase):
@@ -291,7 +291,7 @@ class RestoreChoiceTests(Server, unittest.TestCase):
         places = [said.index(words) for words in order]
         self.assertEqual(places, sorted(places))
         # The backup is named by where it is, not only by "the HDD".
-        self.assertIn(f'  1. The HDD: the weekly copy in {self.media}/photos/archive', said)
+        self.assertIn(f'  1. The media drive: the weekly copy in {self.media}/photos/archive', said)
 
     def test_only_the_newest_version_and_a_new_folder_are_what_is_offered_first(self):
         said = self.photos('1', '1', '1', 'yes')
@@ -376,8 +376,8 @@ class ReviewTests(Server, unittest.TestCase):
         restored = next((self.media / 'restored').iterdir())
         for line in (
             '  Restore:      Photos and videos (Immich)',
-            f'  From:         The HDD: the weekly copy in {self.media}/photos/archive',
-            '  Which files:  everything this backup ever kept, also files you deleted or renamed: the newest '
+            f'  From:         The media drive: the weekly copy in {self.media}/photos/archive',
+            '  Which files:  everything this backup ever saved, also files you deleted or renamed, in the newest '
             'version of each (1 file)',
             '  Size:         less than 1 MB (free space where it goes: ',
             f'  Into:         {restored} (a new folder)',
@@ -593,14 +593,14 @@ class MissingDriveCheckTests(unittest.TestCase):
     def test_a_drive_that_is_not_mounted_is_named_not_called_fine(self):
         said = self.check_with_mounted({'/srv/nekoserver'})
         self.assertNotIn('Both drives', said)
-        self.assertIn('The media drive (/mnt/nekoserver-media) is not mounted', said)
-        self.assertIn('The application SSD takes new files', said)
+        self.assertIn('The media drive (/mnt/nekoserver-media) is not plugged in, or your server cannot open it', said)
+        self.assertIn('The apps drive takes new files', said)
 
     def test_neither_drive_mounted(self):
         said = self.check_with_mounted(set())
         self.assertNotIn('takes new files', said)
-        self.assertIn('The application SSD (/srv/nekoserver) is not mounted', said)
-        self.assertIn('The media drive (/mnt/nekoserver-media) is not mounted', said)
+        self.assertIn('The apps drive (/srv/nekoserver) is not plugged in, or your server cannot open it', said)
+        self.assertIn('The media drive (/mnt/nekoserver-media) is not plugged in, or your server cannot open it', said)
 
     def test_both_mounted_and_well_is_said_as_before(self):
         said = self.check_with_mounted({'/srv/nekoserver', '/mnt/nekoserver-media'})

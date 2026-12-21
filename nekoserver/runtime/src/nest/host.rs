@@ -97,9 +97,9 @@ pub fn invite_file(place: &Place, slot: &str) -> PathBuf {
 }
 
 /// restic, opening a slot's repository on this disk with the maintenance key.
-fn maintenance_restic(place: &Place, slot: &str) -> Result<Restic> {
+pub fn maintenance_restic(place: &Place, slot: &str) -> Result<Restic> {
     let key = String::from_utf8(common::bytes(&key_of(place, slot), 4096)?)
-        .map_err(|_| Error::new("The slot's maintenance key is damaged"))?;
+        .map_err(|_| Error::new("The key your server uses to look after this space is damaged"))?;
     Ok(Restic {
         program: place.restic.clone(),
         repository: mount_of(place, slot).display().to_string(),
@@ -175,7 +175,7 @@ fn reserve(path: &Path, bytes: u64) -> Result<()> {
             60,
         )?;
     }
-    let length = libc::off_t::try_from(bytes).map_err(|_| Error::new("Slot too large"))?;
+    let length = libc::off_t::try_from(bytes).map_err(|_| Error::new("This space is too large"))?;
     // SAFETY: an open file of ours, and a length that fits off_t.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     match unsafe { libc::posix_fallocate(file.as_raw_fd(), 0, length) } {
@@ -254,7 +254,7 @@ impl SlotRequest {
             household: text("household", 60),
         };
         if request.name.is_empty() {
-            return Err(Error::new("Give the slot a name: who it is for"));
+            return Err(Error::new("Give the space a name: who it is for"));
         }
         if !(SMALLEST_GB..=LARGEST_GB).contains(&request.quota_gb) {
             return Err(Error::new("Choose a size between 1 and 100000 GB"));
@@ -264,7 +264,7 @@ impl SlotRequest {
                 || request.login.contains(char::is_whitespace)
                 || request.login.contains('"'))
         {
-            return Err(Error::new("The family member's Tailscale login is the email address they sign in to Tailscale with"));
+            return Err(Error::new("Enter the family member's Tailscale login: the email address they sign in to Tailscale with"));
         }
         Ok(request)
     }
@@ -286,7 +286,7 @@ pub fn slot_requested(place: &Place) -> Result<()> {
             .and_then(|r| create(place, &r, &super::machine::NEST.status())),
         Some("grow") => grow(place, wanted, request["quota_gb"].as_u64().unwrap_or(0)),
         Some("remove") => remove(place, wanted),
-        Some(_) => Err(Error::new("Unknown change to a slot")),
+        Some(_) => Err(Error::new("This change to a space is not known")),
     };
     let result = match &done {
         Ok(slot) => {
@@ -307,7 +307,7 @@ fn find_slot(place: &Place, id: &str) -> Result<Value> {
     slots(place)
         .into_iter()
         .find(|s| s["id"] == id && !id.is_empty())
-        .ok_or_else(|| Error::new("No such slot"))
+        .ok_or_else(|| Error::new("This space is not on your server any more"))
 }
 
 /// Make the slot `id` bigger, to `quota_gb`, while it stays in use: its image grows on
@@ -318,13 +318,13 @@ pub fn grow(place: &Place, id: &str, quota_gb: u64) -> Result<String> {
     let now_gb = slot["quota_gb"].as_u64().unwrap_or(0);
     if quota_gb <= now_gb || quota_gb > LARGEST_GB {
         return Err(Error::new(&format!(
-            "Choose a size above the slot's {now_gb} GB, up to {LARGEST_GB} GB. A slot is never made smaller"
+            "Choose a size above this space's {now_gb} GB, up to {LARGEST_GB} GB. A space can only grow, never shrink"
         )));
     }
     let mount = mount_of(place, id);
     if !common::mounted(&mount) {
         return Err(Error::new(
-            "The slot is not mounted. Restart the server, or check the media drive",
+            "This space's drive is not connected. Restart your server, or check the media drive",
         ));
     }
     let image = image_of(place, id);
@@ -332,18 +332,18 @@ pub fn grow(place: &Place, id: &str, quota_gb: u64) -> Result<String> {
     let (_, free) = common::room(&place.images)?;
     if free < extra + 2_000_000_000 {
         return Err(Error::new(&format!(
-            "The drive has {} free, not enough for {} more and some room to spare",
+            "The drive has only {} free. It needs {} more, plus some room to spare",
             super::size_words(free),
             super::size_words(extra)
         )));
     }
-    common::stage("setting the slot's new room aside");
+    common::stage("setting the new room aside for the space");
     let file = OpenOptions::new()
         .write(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(&image)?;
     let length = libc::off_t::try_from(quota_gb * 1_000_000_000)
-        .map_err(|_| Error::new("Slot too large"))?;
+        .map_err(|_| Error::new("This space is too large"))?;
     // SAFETY: an open file of ours, and a length that fits off_t.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     match unsafe { libc::posix_fallocate(file.as_raw_fd(), 0, length) } {
@@ -351,7 +351,7 @@ pub fn grow(place: &Place, id: &str, quota_gb: u64) -> Result<String> {
         code => return Err(std::io::Error::from_raw_os_error(code).into()),
     }
     drop(file);
-    common::stage("growing the slot's filesystem");
+    common::stage("making the space bigger");
     let (code, said) = common::probe(
         &[
             "losetup",
@@ -366,7 +366,7 @@ pub fn grow(place: &Place, id: &str, quota_gb: u64) -> Result<String> {
     let device = said.lines().next().unwrap_or("").trim().to_string();
     if code != 0 || !device.starts_with("/dev/loop") {
         return Err(Error::new(
-            "The slot's disk image could not be found among the loop devices",
+            "This space's storage file could not be found among the open loop devices",
         ));
     }
     tool(&restic::args(&["losetup", "-c", &device]), "", 120)?;
@@ -397,7 +397,7 @@ pub fn remove(place: &Place, id: &str) -> Result<String> {
     find_slot(place, id)?;
     let Ok(_tidying) = common::lock(&place.host_file("maintenance.lock")) else {
         return Err(Error::new(
-            "The daily tidy-up of old backups is running. Try again when it is done",
+            "The daily clean-up of old backups or the weekly check of the backups is running. Try again when it is done",
         ));
     };
     let mount = mount_of(place, id);
@@ -406,13 +406,13 @@ pub fn remove(place: &Place, id: &str) -> Result<String> {
     // drive for good.
     if images_drive_away(place) && !image_of(place, id).exists() {
         return Err(Error::new(
-            "The media drive that holds this slot is not connected. Connect it, then remove the slot",
+            "The media drive that holds this space is not connected. Connect it, then remove the space",
         ));
     }
     remove_login(&place.settings["host"], id)?;
     if backup_at_work(&mount) {
         return Err(Error::new(
-            "A backup is at work in this slot right now. Its login is removed already, so it stops soon: try again in a few minutes",
+            "A backup is running in this space right now. Its login is already removed, so it stops soon. Try again in a few minutes",
         ));
     }
     common::stage("removing the slot");
@@ -442,6 +442,7 @@ pub fn remove(place: &Place, id: &str) -> Result<String> {
         found.remove(id);
         write(&place.host_file("maintenance.json"), &state)?;
     }
+    super::check::forget(place, id)?;
     Ok(id.to_string())
 }
 
@@ -451,17 +452,33 @@ pub fn add_login(host: &Value, id: &str, password: &str) -> Result<()> {
     let mut htpasswd = words(&host["htpasswd"]);
     if htpasswd.is_empty() {
         return Err(Error::new(
-            "The backup service's login tool is not set up. Run setup again",
+            "The backup service's login tool is not set up. Run setup again: sudo bash install.sh",
         ));
     }
     htpasswd.push(id.to_string());
+    let _held = logins_lock(host)?;
     tool(&htpasswd, &format!("{password}\n"), 120)
+}
+
+/// Held around every change to the logins file. The slot job (a slot made or removed) and
+/// the update night's check of the backup service (maintenance/parts.rs, its own login
+/// added and removed) each read the whole file and write it back, so two at once could
+/// lose a family's new login or bring back one just removed.
+fn logins_lock(host: &Value) -> Result<Option<fs::File>> {
+    match host["auth_file"].as_str() {
+        Some(auth) => {
+            common::lock_wait(Path::new(&format!("{auth}.lock")), Duration::from_secs(300))
+                .map(Some)
+        }
+        None => Ok(None),
+    }
 }
 
 /// The login `id` taken out of the backup service's logins file (`host`: the settings'
 /// "host").
 pub fn remove_login(host: &Value, id: &str) -> Result<()> {
     if let Some(auth) = host["auth_file"].as_str() {
+        let _held = logins_lock(host)?;
         let auth = Path::new(auth);
         let text = String::from_utf8(common::bytes(auth, 1 << 20)?).unwrap_or_default();
         let kept = without_login(&text, id);
@@ -491,18 +508,18 @@ pub fn images_drive_away(place: &Place) -> bool {
 pub fn create(place: &Place, request: &SlotRequest, machine: &Value) -> Result<String> {
     if !place.host_enabled() {
         return Err(Error::new(
-            "This server does not keep family backups: switch Family Nest on in setup",
+            "Your server does not store family backups. Switch Family Nest on in setup",
         ));
     }
     // Every invite names the nest's own Tailscale machine, which runs only the backup
     // service: sharing it gives the family member that and nothing else of this server.
     let address = machine["address"].as_str().unwrap_or("");
     if machine["state"] != "on" || !invite::tailscale_ipv4(address) {
-        return Err(Error::new("The nest is not signed in to Tailscale and running yet. Sign it in under The nest on Tailscale on this page (or wait a minute while it restarts), then make the slot. Nothing was made"));
+        return Err(Error::new("The nest is not signed in to Tailscale and running yet, so nothing was made. Sign it in under The nest on Tailscale on this page, or wait a minute while it restarts. Then make the space again"));
     }
     if images_drive_away(place) {
         return Err(Error::new(
-            "The media drive is not connected. Connect it (or restart the server), then make the slot",
+            "The media drive is not connected. Connect it or restart your server, then make the space",
         ));
     }
     restic::new_enough(&place.restic)?;
@@ -511,7 +528,7 @@ pub fn create(place: &Place, request: &SlotRequest, machine: &Value) -> Result<S
     let (_, free) = common::room(&place.images)?;
     if free < bytes + 2_000_000_000 {
         return Err(Error::new(&format!(
-            "The drive has {} free, not enough for a {} GB slot and some room to spare. Choose a smaller size",
+            "The drive has only {} free, not enough for a {} GB space plus some room to spare. Choose a smaller size",
             super::size_words(free),
             request.quota_gb
         )));
@@ -537,7 +554,7 @@ fn make(
     machine: &Value,
 ) -> Result<()> {
     let image = image_of(place, slot);
-    common::stage("setting the slot's room aside");
+    common::stage("setting room aside for the space");
     reserve(&image, bytes)?;
     tool(
         &restic::args(&[
@@ -559,7 +576,7 @@ fn make(
         3600,
     )?;
     mount_one(place, slot)?;
-    common::stage("making the slot's repository");
+    common::stage("making the place where the space keeps its backups");
     let maintenance = invite::secret(40)?;
     let family_key = invite::secret(40)?;
     let password = invite::secret(32)?;
@@ -569,7 +586,7 @@ fn make(
     let init = restic.run(&restic::args(&["init"]), Duration::from_secs(300))?;
     if init.code != 0 {
         return Err(Error::new(&format!(
-            "restic could not make the repository: {}",
+            "The backup store for this space could not be made. What restic said: {}",
             restic::reason(&init.stderr, &[&maintenance])
         )));
     }
@@ -582,11 +599,11 @@ fn make(
     let added = added?;
     if added.code != 0 {
         return Err(Error::new(&format!(
-            "restic could not add the family key: {}",
+            "The family member's key could not be added. What restic said: {}",
             restic::reason(&added.stderr, &[&maintenance, &family_key])
         )));
     }
-    common::stage("adding the slot's login");
+    common::stage("adding the space's login");
     let host = &place.settings["host"];
     if let Some(auth) = host["auth_file"].as_str() {
         let auth = Path::new(auth);
@@ -728,7 +745,7 @@ pub fn mount_all(place: &Place, start: bool) -> Result<()> {
     match failed.is_empty() {
         true => Ok(()),
         false => Err(Error::new(&format!(
-            "Some family slots could not be mounted: {}",
+            "Some family members' spaces could not be opened: {}",
             failed.join("; ")
         ))),
     }
@@ -778,6 +795,7 @@ pub fn last_backup(mount: &Path) -> Option<u64> {
 /// the media drive away, the drive's own alert says it.
 pub fn late_slots(place: &Place, now: u64) -> Vec<Value> {
     let drive_away = images_drive_away(place);
+    let awake = read(&place.host_file("awake.json"));
     slots(place)
         .into_iter()
         .filter_map(|slot| {
@@ -789,11 +807,61 @@ pub fn late_slots(place: &Place, now: u64) -> Vec<Value> {
             }
             let last = last_backup(&mount);
             let since = last.or_else(|| slot["created"].as_u64())?;
-            late(since, now).then(
-                || json!({"id": id, "name": slot["name"], "since": since, "never": last.is_none()}),
-            )
+            if !late(since, now) {
+                return None;
+            }
+            let mut found =
+                json!({"id": id, "name": slot["name"], "since": since, "never": last.is_none()});
+            // The causes the nest knows itself, so its owner is not sent to ask the family
+            // about a full slot, or about days this server was off.
+            let used = usage(place, &id);
+            if used["nearly_full"] == true {
+                found["full"] = used["percent"].clone();
+            }
+            if awake["off_until"]
+                .as_u64()
+                .is_some_and(|until| until > since)
+            {
+                found["nest_off"] = json!({"from": awake["off_from"], "until": awake["off_until"]});
+            }
+            Some(found)
         })
         .collect()
+}
+
+/// Each slot kept here as Needs attention reads it, besides a late backup: its tidy-up
+/// held by restore points dated in the future (maintenance.json), and the weekly check of
+/// its backups (check.rs).
+pub fn slot_readings(place: &Place) -> Vec<Value> {
+    let maintenance = read(&place.host_file("maintenance.json"));
+    let checks = super::check::records(place);
+    slots(place)
+        .into_iter()
+        .map(|slot| {
+            let id = slot["id"].as_str().unwrap_or("").to_string();
+            json!({"id": id, "name": slot["name"], "future": maintenance["slots"][&id]["future"],
+                "check": checks["slots"][&id]})
+        })
+        .collect()
+}
+
+/// The nest's note of when it was last awake (host/awake.json), written by its tick at most
+/// once an hour. A gap of more than six hours means this server was off, or its ticks
+/// stopped, from then until now: kept as the last such span, so a late backup can be said
+/// as this server's absence, not the family's.
+fn note_awake(place: &Place, now: u64) -> Result<()> {
+    let file = place.host_file("awake.json");
+    let mut awake = read(&file);
+    match awake["at"].as_u64() {
+        Some(at) if now.saturating_sub(at) < 3600 => return Ok(()),
+        Some(at) if now.saturating_sub(at) > 6 * 3600 => {
+            awake["off_from"] = json!(at);
+            awake["off_until"] = json!(now);
+        }
+        _ => {}
+    }
+    awake["at"] = json!(now);
+    write(&file, &awake)
 }
 
 /// Whether a slot last heard of at `since` is late at `now`.
@@ -848,15 +916,37 @@ pub fn preview_from(listed: &Value, policy: (u64, u64, u64)) -> Value {
             gone.push(s);
         }
     }
+    // restic's rules count the newest days, weeks and months by each restore point's own
+    // date, not by today: restore points dated in the future (added with the family's key,
+    // or by a server whose clock is far ahead) would take every place the rules keep, and
+    // every real backup would be removed. So with one of them, nothing is removed until a
+    // person has looked (the page and Needs attention say so, on both servers).
+    let mut future: Vec<Value> = keep
+        .iter()
+        .chain(gone.iter())
+        .filter(|s| at(s).is_some_and(|t| t.timestamp() > common::now() as i64 + FUTURE_SLACK))
+        .cloned()
+        .collect();
+    if !future.is_empty() {
+        keep.append(&mut gone);
+    }
     // The folders served only the rule above: the page, which the person keeping the nest
     // sees, gets each backup's time and ID, not the names of the family's folders.
-    for s in keep.iter_mut().chain(gone.iter_mut()) {
+    for s in keep
+        .iter_mut()
+        .chain(gone.iter_mut())
+        .chain(future.iter_mut())
+    {
         if let Some(fields) = s.as_object_mut() {
             fields.remove("paths");
         }
     }
-    json!({"at": super::now(), "policy": {"daily": policy.0, "weekly": policy.1, "monthly": policy.2}, "keep": keep, "remove": gone})
+    json!({"at": super::now(), "policy": {"daily": policy.0, "weekly": policy.1, "monthly": policy.2}, "keep": keep, "remove": gone, "future": future})
 }
+
+/// How far ahead of this server's clock a restore point may be dated before it counts as
+/// dated in the future: a day, so two servers' clocks or time zones never trip it.
+pub const FUTURE_SLACK: i64 = 86_400;
 
 /// restic's dry run for one slot, written to preview-<slot>.json.
 pub fn preview(place: &Place, slot: &Value) -> Result<Value> {
@@ -891,7 +981,7 @@ pub fn preview(place: &Place, slot: &Value) -> Result<Value> {
     )?;
     if done.code != 0 {
         return Err(Error::new(&format!(
-            "The dry run failed: {}",
+            "The list of old backups to delete could not be made. What restic said: {}",
             restic::reason(&done.stderr, &[&restic.password])
         )));
     }
@@ -913,7 +1003,7 @@ pub fn preview_requested(place: &Place) -> Result<()> {
     let slot = slots(place)
         .into_iter()
         .find(|s| s["id"] == wanted)
-        .ok_or_else(|| Error::new("No such slot"))?;
+        .ok_or_else(|| Error::new("This space is not on your server any more"))?;
     if let Err(e) = preview(place, &slot) {
         write(
             &place.host_file(&format!("preview-{wanted}.json")),
@@ -933,7 +1023,9 @@ fn current_preview(place: &Place, slot: &Value) -> Result<Value> {
     let same =
         shown["policy"] == json!({"daily": policy.0, "weekly": policy.1, "monthly": policy.2});
     let recent = super::now().saturating_sub(shown["at"].as_u64().unwrap_or(0)) < PREVIEW_KEPT;
-    if same && recent && shown["remove"].is_array() {
+    // A dry run made before restore points dated in the future were looked for (an older
+    // release's) is made again, so it never removes real backups in their place.
+    if same && recent && shown["remove"].is_array() && shown["future"].is_array() {
         Ok(shown)
     } else {
         preview(place, slot)
@@ -966,12 +1058,12 @@ pub fn maintain(place: &Place, slot: &Value) -> Result<Value> {
     let mount = mount_of(place, id);
     if !common::mounted(&mount) {
         return Err(Error::new(
-            "The slot is not mounted. Restart the server, or check the media drive",
+            "This space's drive is not connected. Restart your server, or check the media drive",
         ));
     }
     if backup_at_work(&mount) {
         return Ok(
-            json!({"result": "postponed", "at": super::now(), "message": "A backup was at work in this slot, so the tidy-up waits for it to finish."}),
+            json!({"result": "postponed", "at": super::now(), "message": "A backup was running in this space, so the clean-up waits for it to finish."}),
         );
     }
     let shown = current_preview(place, slot)?;
@@ -992,7 +1084,7 @@ pub fn maintain(place: &Place, slot: &Value) -> Result<Value> {
         let done = restic.run(&forget, Duration::from_secs(1800))?;
         if done.code != 0 {
             return Err(Error::new(&format!(
-                "Old backups could not be removed: {}",
+                "Old backups could not be deleted. What restic said: {}",
                 restic::reason(&done.stderr, &[&restic.password])
             )));
         }
@@ -1004,17 +1096,35 @@ pub fn maintain(place: &Place, slot: &Value) -> Result<Value> {
             prune.extend(extra.iter().map(ToString::to_string));
             let done = restic.run(&prune, Duration::from_secs(12 * 3600))?;
             if done.code != 0 {
-                return Err(Error::new(&format!("The room of old backups could not be freed: {}", restic::reason(&done.stderr, &[&restic.password]))));
+                return Err(Error::new(&format!("Old backups were deleted, but their room could not be freed. What restic said: {}", restic::reason(&done.stderr, &[&restic.password]))));
             }
             let low = !extra.is_empty();
-            (true, low, if low { "Tidied up. The slot was nearly full, so only room nothing used was freed (such as what a backup that did not fit left behind)." } else { "Tidied up." })
+            (true, low, if low { "Done. The space was nearly full, so only unused room was freed, such as what a backup that did not fit left behind." } else { "Done." })
         }
-        None => (false, true, "Old backups were removed, but the slot is too full to free their room safely. Make the slot bigger (Change size)."),
+        None => (false, true, "Old backups were deleted, but the space is too full to free their room safely. Make the space bigger with Change size or delete on the Family Nest page."),
     };
     let _ = fs::remove_file(place.host_file(&format!("preview-{id}.json")));
-    Ok(
-        json!({"result": "done", "at": super::now(), "removed": ids, "pruned": pruned, "low_space": low_space, "message": message}),
-    )
+    let mut done = json!({"result": "done", "at": super::now(), "removed": ids, "pruned": pruned, "low_space": low_space, "message": message});
+    if let Some(newest) = newest_future(&shown) {
+        let count = shown["future"].as_array().map_or(0, Vec::len);
+        done["future"] = json!({"count": count, "newest": newest});
+        done["message"] = json!(format!(
+            "Nothing was deleted: {} in this space dated in the future (the newest says {newest}). Old backups stay until those are gone, so no real backup is deleted in their place.",
+            common::plural(count as u64, "backup is", "backups are")
+        ));
+    }
+    Ok(done)
+}
+
+/// The date of the newest restore point a dry run found dated in the future, as
+/// "2027-06-01", or None when it found none.
+pub fn newest_future(preview: &Value) -> Option<String> {
+    preview["future"]
+        .as_array()?
+        .iter()
+        .filter_map(|s| s["time"].as_str())
+        .max()
+        .map(|t| t.chars().take(10).collect())
 }
 
 /// The maintenance of every slot; `asked`: from the page, not the schedule.
@@ -1052,11 +1162,11 @@ fn done_on(entry: &Value, day: &str) -> bool {
     entry["result"] == "done" && entry["day"] == day
 }
 
-/// "Tidy up now" on the page: under the tidy-up's lock, as the daily one, so it never
+/// "Remove old backups now" on the page: under the tidy-up's lock, as the daily one, so it never
 /// runs beside it, nor beside a slot being removed (which unmounts the slot under it).
 pub fn maintain_now(place: &Place) -> Result<()> {
     let Ok(_lock) = common::lock(&place.host_file("maintenance.lock")) else {
-        return Err(Error::new("A tidy-up is running already"));
+        return Err(Error::new("A clean-up of old backups is running already"));
     };
     maintain_all(place, true)
 }
@@ -1081,6 +1191,16 @@ fn note_address(place: &Place) {
     );
 }
 
+/// While a part's update is at work or was cut off (also one rc.12 recorded in its single
+/// record, not yet moved to the part's own), the backup service is started only by the
+/// job that checks it or puts its previous image back.
+fn part_changing(place: &Place) -> bool {
+    place
+        .folder
+        .parent()
+        .is_some_and(crate::maintenance::parts::any_changing)
+}
+
 /// Every 10 minutes: the daily maintenance, once its time has come.
 pub fn tick(place: &Place) -> Result<()> {
     // The family library's machine lives beside the nest's: it keeps passing through its
@@ -1089,25 +1209,18 @@ pub fn tick(place: &Place) -> Result<()> {
     if slots(place).is_empty() {
         return Ok(());
     }
-    // While a part's update is at work or was cut off, the backup service is started only
-    // by the job that checks it or puts its previous image back.
-    let updating = place
-        .folder
-        .parent()
-        .is_some_and(|data| crate::maintenance::parts::changing(data).exists());
-    let _ = mount_all(place, !updating);
+    let _ = mount_all(place, !part_changing(place));
     note_address(place);
+    let _ = note_awake(place, super::now());
     let settings = host_settings(place);
     let state = read(&place.host_file("maintenance.json"));
     let time = settings["maintenance_time"]
         .as_str()
         .unwrap_or(DEFAULT_MAINTENANCE);
-    if !super::daily_due(
-        time,
-        state["last_day"].as_str().unwrap_or(""),
-        &super::local_now(),
-    ) {
-        return Ok(());
+    let today = super::local_now();
+    if !super::daily_due(time, state["last_day"].as_str().unwrap_or(""), &today) {
+        // The weekly check of each slot's backups, after the day's tidy-up (check.rs).
+        return super::check::start_if_due(place, state["last_day"] == today.0);
     }
     let Ok(_lock) = common::lock(&place.host_file("maintenance.lock")) else {
         return Ok(());
@@ -1142,6 +1255,26 @@ mod tests {
         }
     }
 
+    /// The tick starts no backup service while a part changes: by the part's own record,
+    /// and by rc.12's single record that no job has moved yet.
+    #[test]
+    fn the_tick_starts_nothing_while_a_part_changes() {
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-part-changing-{}", std::process::id()));
+        let place = Place::from_settings(&json!({"data_mount": root.display().to_string(),
+            "mounts": root.join("mounts").display().to_string(), "host": {"enabled": true}}))
+        .unwrap();
+        let updates = root.join(crate::updates::FOLDER);
+        fs::create_dir_all(&updates).unwrap();
+        assert!(!part_changing(&place));
+        fs::write(updates.join("part-update.json"), b"{}").unwrap();
+        assert!(part_changing(&place));
+        fs::remove_file(updates.join("part-update.json")).unwrap();
+        fs::create_dir_all(crate::maintenance::parts::changing(&root)).unwrap();
+        assert!(part_changing(&place));
+        let _ = fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn a_refused_slot_change_is_recorded_for_the_page_and_the_job_ends_well() {
         let root =
@@ -1158,7 +1291,7 @@ mod tests {
         assert!(slot_requested(&place).is_ok());
         let result = read(&place.host_file("slot-result.json"));
         assert_eq!(result["state"], "failed");
-        assert_eq!(result["message"], "Unknown change to a slot");
+        assert_eq!(result["message"], "This change to a space is not known");
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1203,6 +1336,32 @@ mod tests {
         );
         assert_eq!(without_login(text, "nest-zz"), text);
         assert_eq!(without_login("", "nest-aa"), "");
+    }
+
+    /// The slot job and the update night's check of the backup service each rewrite the
+    /// logins file; one waits for the other, so neither loses the other's change.
+    #[test]
+    fn a_change_to_the_logins_file_waits_for_one_at_work() {
+        let dir = crate::testkit::temp_dir().join(format!("neko-logins-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let auth = dir.join(".htpasswd");
+        fs::write(&auth, "nest-aa:$2y$hash1\nnest-bb:$2y$hash2\n").unwrap();
+        let host = json!({"auth_file": auth.display().to_string()});
+        let held = common::lock(&dir.join(".htpasswd.lock")).unwrap();
+        let changing = {
+            let host = host.clone();
+            std::thread::spawn(move || remove_login(&host, "nest-aa"))
+        };
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(
+            fs::read_to_string(&auth).unwrap(),
+            "nest-aa:$2y$hash1\nnest-bb:$2y$hash2\n"
+        );
+        drop(held);
+        changing.join().unwrap().unwrap();
+        assert_eq!(fs::read_to_string(&auth).unwrap(), "nest-bb:$2y$hash2\n");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1337,6 +1496,50 @@ mod tests {
             .contains("\"--group-by\",\n            \"host\",\n"));
     }
 
+    /// restic's keep rules count the newest days, weeks and months by each restore point's
+    /// own date, so restore points dated in the future would take every place the rules
+    /// keep, and the real ones would all be removed. One such point is enough to stop it.
+    #[test]
+    fn a_restore_point_dated_in_the_future_stops_the_tidy_up() {
+        let now = chrono::Utc::now();
+        let at = |days: i64| (now + chrono::Duration::days(days)).to_rfc3339();
+        let snap = |id: &str, days: i64| json!({"id": id, "short_id": id, "time": at(days), "paths": ["/srv/photos"]});
+        let listed = json!([{"keep": [snap("future", 40), snap("real1", -1)],
+            "remove": [snap("real2", -2), snap("real3", -3)]}]);
+        let p = preview_from(&listed, (7, 4, 6));
+        assert_eq!(p["remove"], json!([]));
+        assert_eq!(p["future"].as_array().unwrap().len(), 1);
+        assert_eq!(p["future"][0]["id"], "future");
+        assert!(p["future"][0].get("paths").is_none());
+        // A clock a few hours ahead is not taken for that.
+        let listed = json!([{"keep": [snap("real1", 0)], "remove": [snap("real2", -2)]}]);
+        let p = preview_from(&listed, (7, 4, 6));
+        assert_eq!(p["remove"].as_array().unwrap().len(), 1);
+        assert!(p["future"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_long_gap_between_ticks_is_noted_as_the_nest_being_off() {
+        let root = crate::testkit::temp_dir().join(format!("neko-awake-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let place =
+            Place::from_settings(&json!({"data_mount": root.display().to_string()})).unwrap();
+        fs::create_dir_all(place.host()).unwrap();
+        let hour = 3600;
+        note_awake(&place, 100 * hour).unwrap();
+        note_awake(&place, 100 * hour + 600).unwrap(); // within the hour: not written
+        assert_eq!(read(&place.host_file("awake.json"))["at"], 100 * hour);
+        note_awake(&place, 102 * hour).unwrap();
+        assert!(read(&place.host_file("awake.json"))["off_until"].is_null());
+        note_awake(&place, 150 * hour).unwrap();
+        let awake = read(&place.host_file("awake.json"));
+        assert_eq!(
+            (awake["off_from"].as_u64(), awake["off_until"].as_u64()),
+            (Some(102 * hour), Some(150 * hour))
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn retention_has_defaults_and_limits() {
         assert_eq!(retention(&json!({})), DEFAULT_RETENTION);
@@ -1394,7 +1597,10 @@ mod tests {
         fs::create_dir_all(mount_of(&place, "nest-ab12").join("locks")).unwrap();
         fs::write(mount_of(&place, "nest-ab12").join("locks/new"), "lock").unwrap();
         let refused = remove(&place, "nest-ab12").unwrap_err().to_string();
-        assert!(refused.starts_with("A backup is at work"), "{refused}");
+        assert!(
+            refused.starts_with("A backup is running in this space"),
+            "{refused}"
+        );
         assert_eq!(fs::read_to_string(&auth).unwrap(), "nest-cd34:$2y$hash2\n");
         assert_eq!(slots(&place).len(), 1);
         let _ = fs::remove_dir_all(&root);

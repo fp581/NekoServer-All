@@ -1,10 +1,10 @@
 //! The Backup cards page's two longer tasks, run by the card job's own service so
 //! that they hold the backups' lock and go on when the page is closed:
 //!
-//! - "Take these cards back": the server's own set has no card (the app SSD was replaced,
+//! - "Use these cards again": the server's own set has no card (the app SSD was replaced,
 //!   or NekoServer set up again) and cards of an older set are plugged in. The catalogue
 //!   is rebuilt from them (cardset::rebuild) and takes their set; the run then writes on.
-//!   A card is never taken back without the person's click.
+//!   A card is never used again without the person's click.
 //! - "Check this card": every copy on a card of the set read again (cardset::recheck). A
 //!   damaged copy is marked, and the next run copies that file again.
 //!
@@ -63,6 +63,26 @@ pub struct Older {
     pub expect: Expect,
 }
 
+/// Why the older cards plugged in now are not the ones the page showed when "Use these
+/// cards again" was pressed: the set (`set`) and the card numbers (`numbers`) it sends. A
+/// card of the same set put in meanwhile, or another set, is never taken in unseen. None
+/// when they are the same.
+pub fn not_as_shown(olders: &[Older], request: &Value) -> Option<&'static str> {
+    let mut numbers: Vec<u64> = olders.iter().map(|o| o.identity.sequence_number).collect();
+    numbers.sort_unstable();
+    let mut shown: Vec<u64> = request["numbers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_u64)
+        .collect();
+    shown.sort_unstable();
+    let set = olders.first().map(|o| o.identity.backup_set_id.as_str());
+    (set.is_none() || request["set"].as_str() != set || shown != numbers).then_some(
+        "The cards plugged in now are not the ones this page showed. Look at the list again, then press Use these cards again.",
+    )
+}
+
 /// The server's own set has a card (or its catalogue can't be read: then nothing is taken).
 fn own_set_has_cards(place: &Place) -> bool {
     match place.existing() {
@@ -116,9 +136,9 @@ pub fn made_at(identity: &Identity) -> Option<i64> {
 /// What a take-back says of the copies it found damaged.
 fn damaged_words(n: u64) -> String {
     if n == 1 {
-        " 1 copy on the cards no longer matches its checksum: that file is copied again from the server.".to_string()
+        " 1 file on the cards is damaged. Your server copies it onto a card again.".to_string()
     } else {
-        format!(" {n} copies on the cards no longer match their checksum: those files are copied again from the server.")
+        format!(" {n} files on the cards are damaged. Your server copies them onto a card again.")
     }
 }
 
@@ -174,7 +194,7 @@ pub fn shown(place: &Place) -> Value {
     if v["running"] == true && !service_running() {
         v["running"] = json!(false);
         v["ok"] = json!(false);
-        v["message"] = json!("The task stopped before it ended (the server restarted, or the task failed). Nothing was lost: press the button again.");
+        v["message"] = json!("This stopped half way, because your server restarted or something went wrong. Nothing was lost. Press the button again.");
     }
     v
 }
@@ -183,7 +203,7 @@ pub fn shown(place: &Place) -> Value {
 pub fn start(place: &Place, request: Value, started: &str) -> Result<Value> {
     if service_running() {
         return Ok(refuse(
-            "The backup cards are being written or checked now: wait until that is done (the Backups page shows it), then press the button again.",
+            "Your server is writing to or checking the backup cards right now. Wait until it is done, then press the button again. The Backups page shows when it ends.",
         ));
     }
     common::directory(&place.folder, 0o700)?;
@@ -206,8 +226,8 @@ pub fn start(place: &Place, request: Value, started: &str) -> Result<Value> {
         (0, _) => Ok(json!({"ok": true, "message": started})),
         _ => {
             let _ = std::fs::remove_file(request_path(place));
-            task.save(false, 0, 0, false, "It could not be started.");
-            Ok(refuse("It could not be started. Is a backup or an update running? Backups shows which one."))
+            task.save(false, 0, 0, false, "This could not start.");
+            Ok(refuse("This could not start. A backup or an update may be running. The Backups page shows which one."))
         }
     }
 }
@@ -218,7 +238,7 @@ fn refuse(message: &str) -> Value {
 
 /// The job's part: the page's request, done before the nightly run. Ok(true) when the job
 /// has nothing more to do (a check, or a task that failed); Ok(false) when the run goes
-/// on (no request, or cards taken back).
+/// on (no request, or cards in use again).
 pub fn from_page(
     place: &Place,
     cfg: &Value,
@@ -242,7 +262,7 @@ pub fn from_page(
             };
             let words = lock
                 .map_err(|e| e.to_string())
-                .and_then(|_lock| take_back(place, cfg, &task));
+                .and_then(|_lock| take_back(place, cfg, &request, &task));
             let ok = words.is_ok();
             task.end(words)?;
             Ok(!ok)
@@ -269,28 +289,37 @@ fn read_failed(n: u64, e: &CardError, what: &str) -> String {
     let gone = matches!(e.kind, Kind::NotMounted | Kind::MountChanged)
         || matches!(e.errno, Some(libc::EIO | libc::ENODEV | libc::ENXIO));
     if gone {
-        return format!("Card {n} was taken out (or stopped answering) during the {what}: nothing was changed. Plug it in again and press the button again.");
+        return format!("Card {n} was unplugged or stopped answering during the {what}. Nothing was changed. Plug it in again and press the button again.");
     }
     format!(
-        "Card {n} could not be read to the end ({}): nothing was changed. Check it on another computer (fsck for ext4, chkdsk for exFAT), then try again.",
+        "Your server could not read all of card {n}, so nothing was changed. Check the card on another computer, then try again. (Use fsck for ext4, chkdsk for exFAT. The error: {}.)",
         e.what
     )
 }
 
 /// Take the older set's cards plugged in back: the catalogue rebuilt from them, in place
 /// of the empty one, and given their set.
-fn take_back(place: &Place, cfg: &Value, task: &Task) -> std::result::Result<String, String> {
+fn take_back(
+    place: &Place,
+    cfg: &Value,
+    request: &Value,
+    task: &Task,
+) -> std::result::Result<String, String> {
     let plugged = drives::plugged_in().map_err(|e| e.to_string())?;
     if own_set_has_cards(place) {
-        return Err("This server already has cards of its own set: other cards are never taken in with them.".into());
+        return Err("Your server already has backup cards of its own. It never takes other cards in with them.".into());
     }
     let olders = older_cards(place, &plugged, cfg);
     let Some(first) = olders.first() else {
-        return Err("No card of an earlier set is plugged in (and mounted): put the cards in, then press Take these cards back again.".into());
+        return Err("No earlier backup card is plugged in, or your server cannot open it. Plug the cards in, then press Use these cards again.".into());
     };
     let set_id = first.identity.backup_set_id.clone();
     if olders.iter().any(|o| o.identity.backup_set_id != set_id) {
-        return Err("Cards of two different sets are plugged in: leave in only the cards of one set, then press Take these cards back again.".into());
+        return Err("Two different groups of backup cards are plugged in. Leave in only the cards of one group, then press Use these cards again.".into());
+    }
+    // Checked again here: cards may have been put in or taken out since the page asked.
+    if let Some(why) = not_as_shown(&olders, request) {
+        return Err(why.into());
     }
     let numbers: Vec<u64> = olders.iter().map(|o| o.identity.sequence_number).collect();
     let _set = SetLock::take(&place.folder, &set_id).map_err(|e| e.what)?;
@@ -299,7 +328,11 @@ fn take_back(place: &Place, cfg: &Value, task: &Task) -> std::result::Result<Str
         let n = o.identity.sequence_number;
         vols.push(Volume::attach(&o.mount, &o.expect).map_err(|e| read_failed(n, &e, "reading"))?);
     }
-    task.progress(0, olders.len() as u64, "Reading the cards…");
+    task.progress(
+        0,
+        olders.len() as u64,
+        "Reading the cards so you can use them again…",
+    );
     // Rebuilt apart, and put in place only once every card was read: a card taken out
     // half-way leaves the server as it was.
     let mut store = Store::in_memory().map_err(|e| e.what)?;
@@ -325,8 +358,9 @@ fn take_back(place: &Place, cfg: &Value, task: &Task) -> std::result::Result<Str
     );
     let files: usize = report.imported.values().sum();
     let mut words = format!(
-        "{} taken back: {} on {} {} known again. The next run writes on (tonight, or now with Write to the card now).",
+        "{} {} in use again. Your server knows the {} on {} {} again. It goes on writing tonight, or now with Write to the card now.",
         cards_words(&numbers),
+        if numbers.len() == 1 { "is" } else { "are" },
         common::plural(files as u64, "file", "files"),
         if numbers.len() == 1 { "it" } else { "them" },
         if files == 1 { "is" } else { "are" }
@@ -335,13 +369,27 @@ fn take_back(place: &Place, cfg: &Value, task: &Task) -> std::result::Result<Str
         words.push_str(&damaged_words(report.damaged.len() as u64));
     }
     if !report.unobserved_volumes.is_empty() {
-        words.push_str(" Other cards of the set are not plugged in: plug each in once, and its files count again.");
+        words.push_str(" Some of your other backup cards are not plugged in. Plug each one in once, so its files count again.");
     }
     Ok(words)
 }
 
-/// The rebuilt catalogue in place of the empty one (and its journal files).
+/// The rebuilt catalogue in place of the empty one (and its journal files). Under the lock
+/// of the catalogue's own set, which a card set up on the page holds while it is enrolled
+/// (made now when the catalogue has none, so the page waits for the same lock), the
+/// catalogue is looked at again just before it is replaced: the cards took long to read,
+/// and one enrolled meanwhile must never be forgotten.
 fn put_in_place(place: &Place, store: &Store) -> Result<()> {
+    let (own, _) = place
+        .open()?
+        .start_set(super::fact("set_name"))
+        .map_err(super::card_error)?;
+    let _own = SetLock::take(&place.folder, &own).map_err(super::card_error)?;
+    if own_set_has_cards(place) {
+        return Err(common::Error::new(
+            "Someone set up a new backup card on the page while these cards were read, so your server did not use these cards again. They are as they were",
+        ));
+    }
     let target = place.catalogue();
     let fresh = place.folder.join("catalogue-taken-back.tmp");
     let _ = std::fs::remove_file(&fresh);
@@ -364,7 +412,7 @@ fn check(
     task: &Task,
 ) -> std::result::Result<String, String> {
     let not_in = || {
-        format!("Card {number} of the set is not plugged in (and mounted): put it in, then press Check this card again.")
+        format!("Card {number} is not plugged in, or your server cannot open it. Plug it in, then press Check this card again.")
     };
     let Some(mut store) = place.existing().map_err(|e| e.to_string())? else {
         return Err(not_in());
@@ -406,10 +454,10 @@ fn check(
     );
     let fine = common::plural(checked.fine, "copy", "copies");
     if checked.damaged.is_empty() {
-        return Ok(format!("Card {number} checked: all {fine} are fine."));
+        return Ok(format!("Card {number} is checked. All {fine} are fine."));
     }
     let mut words = format!(
-        "Card {number} checked: {fine} fine, {} damaged ({}).",
+        "Card {number} is checked. {fine} fine, {} damaged ({}).",
         checked.damaged.len(),
         common::first_few(&checked.damaged, 3)
     );
@@ -450,11 +498,11 @@ mod tests {
         // One copy takes the singular ("1 copy ... matches its checksum"), not the plural.
         assert_eq!(
             damaged_words(1),
-            " 1 copy on the cards no longer matches its checksum: that file is copied again from the server."
+            " 1 file on the cards is damaged. Your server copies it onto a card again."
         );
         assert_eq!(
             damaged_words(3),
-            " 3 copies on the cards no longer match their checksum: those files are copied again from the server."
+            " 3 files on the cards are damaged. Your server copies them onto a card again."
         );
     }
 
@@ -462,13 +510,69 @@ mod tests {
     fn a_card_taken_out_is_said_so_and_nothing_is_changed() {
         let e = CardError::new(Kind::MountChanged, "the card's folder is gone");
         let w = read_failed(2, &e, "check");
-        assert!(w.starts_with("Card 2 was taken out"), "{w}");
-        assert!(w.contains("nothing was changed"), "{w}");
+        assert!(w.starts_with("Card 2 was unplugged"), "{w}");
+        assert!(w.contains("Nothing was changed"), "{w}");
         let io = CardError {
             errno: Some(libc::EIO),
             ..CardError::new(Kind::Io, "read")
         };
-        assert!(read_failed(1, &io, "reading").contains("taken out"));
+        assert!(read_failed(1, &io, "reading").contains("unplugged"));
+    }
+
+    /// A card set up on the page while the older cards were read: the catalogue that
+    /// knows it is never replaced by the rebuilt one.
+    #[test]
+    fn a_card_enrolled_meanwhile_keeps_the_catalogue() {
+        let s = crate::cardset::testkit::Scratch::new("tasks-enrolled-meanwhile");
+        let place = Place {
+            folder: s.dir("cards"),
+        };
+        let rebuilt = Store::in_memory().unwrap();
+        let (card, _) = crate::cardset::testkit::card(&s, 1);
+        let identity = drives::identity_at(&card).unwrap().unwrap();
+        let mut own = place.open().unwrap();
+        own.start_set("Our set").unwrap();
+        own.saw_volume(&identity, 1 << 30, "2026-12-20T10:00:00Z")
+            .unwrap();
+        drop(own);
+        let refused = put_in_place(&place, &rebuilt).unwrap_err().to_string();
+        assert!(refused.contains("while these cards were read"), "{refused}");
+        assert_eq!(place.open().unwrap().volumes().unwrap().len(), 1);
+        // With no card of its own, the rebuilt catalogue takes its place.
+        let empty = Place {
+            folder: s.dir("empty"),
+        };
+        empty.open().unwrap();
+        put_in_place(&empty, &rebuilt).unwrap();
+    }
+
+    /// Only the set and the cards the page showed are used again.
+    #[test]
+    fn only_the_cards_the_page_showed_are_taken_back() {
+        let s = crate::cardset::testkit::Scratch::new("tasks-as-shown");
+        let older = |seq| {
+            let (card, _) = crate::cardset::testkit::card(&s, seq);
+            Older {
+                identity: drives::identity_at(&card).unwrap().unwrap(),
+                expect: crate::cardset::testkit::expect(&card, seq),
+                mount: card,
+            }
+        };
+        let olders = [older(1), older(2)];
+        let set = crate::cardset::testkit::SET;
+        assert_eq!(
+            not_as_shown(&olders, &json!({"set": set, "numbers": [2, 1]})),
+            None
+        );
+        for request in [
+            json!({}),
+            json!({"set": set, "numbers": [1]}),
+            json!({"set": set, "numbers": [1, 2, 3]}),
+            json!({"set": crate::cardset::testkit::OTHER_SET, "numbers": [1, 2]}),
+        ] {
+            assert!(not_as_shown(&olders, &request).is_some(), "{request}");
+        }
+        assert!(not_as_shown(&[], &json!({"set": set, "numbers": []})).is_some());
     }
 
     #[test]

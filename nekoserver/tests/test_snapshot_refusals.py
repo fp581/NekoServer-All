@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -49,30 +50,44 @@ class PathTests(unittest.TestCase):
     def test_a_path_that_is_no_name_is_invalid(self):
         for value in (None, '', 'appdata/a\x00b', 5):
             with self.subTest(value=value):
-                self.assertEqual(self.refused(sr.APPS, value), 'Invalid snapshot path')
+                self.assertEqual(
+                    self.refused(sr.APPS, value),
+                    'the snapshot lists a file with a name that is not valid, so it may be damaged',
+                )
 
     def test_a_path_that_leads_elsewhere_is_unsafe(self):
         for value in ('.', '/appdata/x', 'appdata/../x', 'appdata/./x', 'appdata//x', 'appdata/x/'):
             with self.subTest(value=value):
-                self.assertEqual(self.refused(sr.APPS, value), 'Unsafe snapshot path')
+                self.assertEqual(
+                    self.refused(sr.APPS, value),
+                    'the snapshot lists a file outside its own folders, so it is not restored',
+                )
 
     def test_only_the_snapshots_own_top_folders_are_taken(self):
         for root in ('appdata', 'compose', 'installer'):
             self.assertEqual(sr.relative(sr.APPS, root + '/x'), Path(root, 'x'))
         for value in ('etc/passwd', 'source1/x'):
-            self.assertEqual(self.refused(sr.APPS, value), 'Unmanaged snapshot path')
+            self.assertEqual(
+                self.refused(sr.APPS, value),
+                'the snapshot lists a file NekoServer does not back up, so it is not restored',
+            )
         # A host snapshot's folders are source1, source2, ...
         self.assertEqual(sr.relative(sr.HOST, 'source12/home'), Path('source12', 'home'))
         for value in ('source/x', 'sourcex/x', 'appdata/x', 'source1x/y'):
             with self.subTest(value=value):
-                self.assertEqual(self.refused(sr.HOST, value), 'Unmanaged snapshot path')
+                self.assertEqual(
+                    self.refused(sr.HOST, value),
+                    'the snapshot lists a file NekoServer does not back up, so it is not restored',
+                )
 
 
 class MetadataTests(unittest.TestCase):
     LIMITS = {'uid': 2**32 - 2, 'gid': 2**32 - 2, 'mode': 0o7777, 'size': 2**63 - 1}
 
     def bad(self, row):
-        with self.assertRaisesRegex(RuntimeError, '^Invalid file metadata$'):
+        with self.assertRaisesRegex(
+            RuntimeError, "^the snapshot's details of a file are not valid, so it may be damaged$"
+        ):
             sr.check_metadata(row)
 
     def test_owner_mode_and_size_within_what_linux_has(self):
@@ -109,25 +124,25 @@ class VerifyTests(unittest.TestCase):
 
     def test_a_snapshot_without_its_list_of_files_is_refused(self):
         self.snap.mkdir()
-        self.assertEqual(self.refused(), 'Missing or oversized snapshot manifest')
+        self.assertEqual(self.refused(), "the snapshot's list of files is missing or too large, so it may be damaged")
 
     def test_a_list_of_files_too_big_to_be_real_is_not_read(self):
         self.snap.mkdir()
         with open(self.snap / 'manifest.json', 'wb') as handle:
             handle.truncate(128_000_001)  # sparse: takes no room
-        self.assertEqual(self.refused(), 'Missing or oversized snapshot manifest')
+        self.assertEqual(self.refused(), "the snapshot's list of files is missing or too large, so it may be damaged")
 
     def test_the_other_kinds_snapshot_is_refused(self):
         make(self.snap, sr.APPS, {'appdata/a': b'1'})
-        self.assertEqual(self.refused(sr.HOST), 'Unsupported snapshot format')
+        self.assertEqual(self.refused(sr.HOST), 'this snapshot was made in a format this version cannot read')
 
     def test_a_list_with_no_files_or_too_many_is_refused(self):
         for files in (None, {}, [], [0] * 200_001):
             with self.subTest(files=type(files).__name__ + str(len(files or ()))):
                 self.manifest(files=files)
-                self.assertEqual(self.refused(), 'Invalid file inventory')
+                self.assertEqual(self.refused(), "the snapshot's list of files is not valid, so it may be damaged")
         self.manifest(files=[0] * 200_000)  # as many as allowed: each entry is then checked
-        self.assertEqual(self.refused(), 'Invalid inventory entry')
+        self.assertEqual(self.refused(), "a line of the snapshot's list of files is not valid, so it may be damaged")
 
     def test_a_file_listed_twice_or_of_a_kind_this_snapshot_cannot_have_is_refused(self):
         make(self.snap, sr.APPS, {'appdata/a': b'1'})
@@ -135,24 +150,64 @@ class VerifyTests(unittest.TestCase):
         for rows in ([row, row], [{**row, 'kind': 'symlink', 'link_target': 'x'}], [{**row, 'kind': 'fifo'}]):
             with self.subTest(rows=[r['kind'] for r in rows]):
                 self.manifest(files=rows)
-                self.assertEqual(self.refused(), 'Duplicate or invalid inventory entry')
+                self.assertEqual(
+                    self.refused(),
+                    "the snapshot's list of files names a file twice or is not valid, so it may be damaged",
+                )
 
     def test_a_folder_listed_but_missing_is_refused(self):
         make(self.snap, sr.APPS, {'appdata/a': b'1'}, [{**GOOD, 'path': 'appdata/gone', 'kind': 'directory'}])
         with self.assertRaises((RuntimeError, OSError)):
             sr.verify(sr.APPS, self.snap)
         (self.snap / 'payload/appdata/gone').write_text('a file, not a folder')
-        self.assertEqual(self.refused(), 'Snapshot directory missing')
+        self.assertEqual(self.refused(), 'a folder of the snapshot is missing, so it is incomplete')
 
     def test_a_file_with_a_second_name_is_refused(self):
         make(self.snap, sr.APPS, {'appdata/a': b'1'})
         os.link(self.snap / 'payload/appdata/a', self.snap / 'second-name')
-        self.assertEqual(self.refused(), 'Snapshot file checksum or size mismatch')
+        self.assertEqual(
+            self.refused(), 'a file of the snapshot does not match its fingerprint (checksum) or size, so it is damaged'
+        )
+
+    def test_the_weekly_usb_copys_set_aside_is_no_second_name(self):
+        """While the weekly USB copy seals the newest nightly app backup, it holds that
+        snapshot set aside in `.usb-copy` beside it, as hard links (usb_app_settings.rs,
+        set_aside, `cp --archive --link`): the backup is sound and must verify."""
+        make(self.snap, sr.APPS, {'appdata/jellyfin/jellyfin.db': b'jellyfin database bytes'})
+        aside = self.snap.parent / '.usb-copy'
+        db = 'payload/appdata/jellyfin/jellyfin.db'
+        subprocess.run(['cp', '--archive', '--link', '--', str(self.snap), str(aside)], check=True)
+        self.assertEqual(sr.verify(sr.APPS, self.snap)['format'], sr.APPS.format)
+        # A third name beside the set-aside one is still refused.
+        os.link(self.snap / db, self.snap.parent / 'third-name')
+        self.assertEqual(
+            self.refused(), 'a file of the snapshot does not match its fingerprint (checksum) or size, so it is damaged'
+        )
+        # So is a second name when the set-aside file there is another file.
+        (aside / db).unlink()
+        (aside / db).write_bytes(b'jellyfin database bytes')
+        self.assertEqual(
+            self.refused(), 'a file of the snapshot does not match its fingerprint (checksum) or size, so it is damaged'
+        )
+
+    def test_a_host_snapshot_is_never_set_aside(self):
+        """Only the nightly app backups are set aside for the USB copy: a second name of a
+        host snapshot's file under `.usb-copy` is a second name like any other."""
+        make(self.snap, sr.HOST, {'source0/smbpasswd': b'samba'})
+        subprocess.run(
+            ['cp', '--archive', '--link', '--', str(self.snap), str(self.snap.parent / '.usb-copy')], check=True
+        )
+        self.assertEqual(
+            self.refused(sr.HOST),
+            'a file of the snapshot does not match its fingerprint (checksum) or size, so it is damaged',
+        )
 
     def test_a_file_on_the_drive_not_in_the_list_is_refused(self):
         make(self.snap, sr.APPS, {'appdata/a': b'1'})
         (self.snap / 'payload/appdata/extra').write_text('x')
-        self.assertEqual(self.refused(), 'Snapshot contains missing or unlisted entries')
+        self.assertEqual(
+            self.refused(), 'the snapshot has files missing, or files its list does not name, so it may be damaged'
+        )
 
     def test_a_link_kept_as_text_must_say_where_it_led(self):
         self.snap.mkdir()
@@ -160,7 +215,10 @@ class VerifyTests(unittest.TestCase):
         (self.snap / 'payload/source1/link').write_text('/home/alice/music')
         row = {**file_row('source1/link', b'/home/alice/music'), 'kind': 'symlink'}
         folder = {**GOOD, 'path': 'source1', 'kind': 'directory'}
-        for target, said in (('/home/alice/films', 'Link inventory mismatch'), (None, 'Link inventory mismatch')):
+        for target, said in (
+            ('/home/alice/films', 'a shortcut link in the snapshot does not match its list, so it may be damaged'),
+            (None, 'a shortcut link in the snapshot does not match its list, so it may be damaged'),
+        ):
             with self.subTest(target=target):
                 (self.snap / 'manifest.json').write_text(
                     json.dumps({'format': sr.HOST.format, 'files': [folder, {**row, 'link_target': target}]})
@@ -187,10 +245,17 @@ class RestoreTests(unittest.TestCase):
         return str(caught.exception)
 
     def test_the_new_folder_must_be_new_and_apart_from_the_snapshot(self):
-        self.assertEqual(self.refused(self.snap), 'Restore needs a new absolute directory')
-        self.assertEqual(self.refused(Path('new')), 'Restore needs a new absolute directory')
         self.assertEqual(
-            self.refused(self.snap / 'payload' / 'new'), 'Restore directory must be separate from snapshot'
+            self.refused(self.snap),
+            'The folder to restore into must be new, and given as a full path (starting with /)',
+        )
+        self.assertEqual(
+            self.refused(Path('new')),
+            'The folder to restore into must be new, and given as a full path (starting with /)',
+        )
+        self.assertEqual(
+            self.refused(self.snap / 'payload' / 'new'),
+            'the restore folder must be outside the snapshot, and the snapshot outside it',
         )
         self.assertFalse((self.snap / 'payload' / 'new').exists())
 
@@ -236,7 +301,8 @@ class RestoreTests(unittest.TestCase):
     @unittest.skipIf(os.geteuid() == 0, 'as root the owners can be given back')
     def test_owners_cannot_be_given_back_without_root_and_nothing_is_made(self):
         self.assertEqual(
-            self.refused(self.root / 'new', preserve_owners=True), 'Root required to restore original ownership'
+            self.refused(self.root / 'new', preserve_owners=True),
+            'giving the files back their owners needs sudo: run the command again with sudo',
         )
         self.assertFalse((self.root / 'new').exists())
 
@@ -323,7 +389,8 @@ class RestoreTests(unittest.TestCase):
 
         with mock.patch.object(sr.hashlib, 'sha256', Wrong):
             self.assertEqual(
-                self.refused(self.root / 'new'), 'Restored file verification failed; partial directory retained'
+                self.refused(self.root / 'new'),
+                'a restored file does not match its fingerprint (checksum), so the restore stopped. What was restored so far stays in the folder',
             )
 
 
@@ -355,7 +422,7 @@ class CommandLineTests(unittest.TestCase):
     def test_verify_says_the_checksums_were_checked(self):
         self.assertEqual(
             self.run_tool('verify', '--snapshot', str(self.snap)),
-            (0, 'Snapshot inventory and file checksums verified.\n', ''),
+            (0, 'NekoServer checked the snapshot: its list of files and every file match.\n', ''),
         )
 
     def test_restore_needs_a_new_folder_named(self):
@@ -388,12 +455,12 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual((code, out), (1, ''))
         self.assertEqual(
             err,
-            'Snapshot verification or restoration failed. Live app data was not changed. '
-            'Reason: Snapshot file checksum or size mismatch\n',
+            "The snapshot could not be checked or restored. Your apps' files were not changed. "
+            'Reason: a file of the snapshot does not match its fingerprint (checksum) or size, so it is damaged\n',
         )
         self.assertEqual(
             sr.HOST.failed_message,
-            'Snapshot verification or restoration failed. Live OS/user/Samba data was not changed.',
+            'The snapshot could not be checked or restored. The settings your server uses now were not changed.',
         )
 
     def test_the_reason_is_said_in_words_a_person_can_act_on(self):

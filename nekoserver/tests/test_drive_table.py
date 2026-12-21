@@ -317,7 +317,7 @@ class QuestionTests(DriveListCase):
         self.assertEqual(config['photos']['external_backup_uuid'], 'USB0-0001')
         talk.heading('Setup run again: the drives chosen last time')
         storage.resolve_storage_identity(config, INVENTORY, True, True, talk.ask, talk.out)
-        talk.heading('A PC with one drive: the disk Linux runs from holds the apps, the media and the backups')
+        talk.heading('A PC with one drive: the system drive holds the apps, the media and the backups')
         alone = {'blockdevices': [INVENTORY['blockdevices'][2]]}
         one = dict(FOLDERS)
         with mock.patch('builtins.input', talk.ask):

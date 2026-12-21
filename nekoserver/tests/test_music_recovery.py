@@ -52,7 +52,7 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(oct((out / 'Album').stat().st_mode & 0o777), '0o700')
         # Without a destination, the inventory is only checked.
         self.assertEqual(music.restore(self.backup, self.snapshot), 3)
-        with self.assertRaisesRegex(RuntimeError, 'new, separate restore directory'):
+        with self.assertRaisesRegex(RuntimeError, 'choose a new folder for the restore'):
             music.restore(self.backup, self.snapshot, out)
 
     def test_each_file_gets_back_the_date_its_list_recorded(self):
@@ -66,7 +66,7 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(int((out / value['files'][0]['path']).stat().st_mtime), 1_600_000_000)
         value['files'][0]['mtime'] = '2020-09-13'
         self.snapshot.write_text(json.dumps(value))
-        with self.assertRaisesRegex(RuntimeError, 'Invalid music date'):
+        with self.assertRaisesRegex(RuntimeError, 'file date that is not valid'):
             music.restore(self.backup, self.snapshot)
 
     def test_a_folder_swapped_in_between_two_files_is_a_failure_not_a_count(self):
@@ -95,7 +95,7 @@ class RestoreTests(unittest.TestCase):
     def test_a_damaged_object_stops_the_restore(self):
         checksum = hashlib.sha256(b'x').hexdigest()
         (self.backup / 'objects' / checksum[:2] / checksum).write_bytes(b'y')
-        with self.assertRaisesRegex(RuntimeError, 'Music backup checksum mismatch'):
+        with self.assertRaisesRegex(RuntimeError, 'does not match its fingerprint'):
             music.restore(self.backup, self.snapshot, self.dir / 'restored')
         self.assertFalse((self.dir / 'restored').exists())
 

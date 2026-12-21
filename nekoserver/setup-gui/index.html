@@ -70,17 +70,18 @@
           <div class="intro">
             <h1>What would you like this server to do?</h1>
             <p>
-              Backups, the dashboard and access through your private Tailscale network are always set up. Switching
-              something off later stops it and keeps its data.
+              Backups, the dashboard and access through your private Tailscale network are always set up. If you switch
+              something off later, it stops, and its data stays saved.
             </p>
+            <p class="muted" id="linux"></p>
           </div>
           <div class="extras" id="extras"></div>
           <p class="muted note"><output id="choose-note"></output></p>
           <div class="actions">
             <button class="primary" id="continue" type="button">Continue</button>
             <span class="muted" id="choose-hint"
-              >Prerequisite packages are installed. Your selected apps will be set up after you approve. Next, choose
-              where to keep your apps and files.</span
+              >The programs setup needs are installed. Setup installs the apps you chose after you approve. Next, you
+              choose where to store your apps and files.</span
             >
           </div>
         </div>
@@ -88,8 +89,8 @@
           <div class="intro">
             <h1 id="review-title">Ready to install NekoServer</h1>
             <p id="review-intro">
-              Prerequisite packages are installed. Your selected apps will be set up after you approve. Review your
-              choices before continuing.
+              The programs setup needs are installed. Setup installs the apps you chose after you approve. Check your
+              choices first.
             </p>
           </div>
           <div class="review" id="review-sections"></div>
@@ -156,7 +157,7 @@
           <div class="finish-page" id="finish-page" hidden></div>
           <pre class="finish" id="finish-lines"></pre>
           <p class="muted">This stays here until you close the window.</p>
-          <p class="muted" id="finish-closed" hidden>Setup has closed; the terminal shows the same summary.</p>
+          <p class="muted" id="finish-closed" hidden>Setup has closed. The terminal shows the same summary.</p>
         </div>
         <ol class="steps" id="steps-final" aria-label="Setup steps"></ol>
       </section>
@@ -167,10 +168,10 @@
       </section>
 
       <section id="moved" hidden>
-        <h1>This window was opened again somewhere else</h1>
+        <h1>This setup page is open in another window</h1>
         <p class="muted">
-          The setup window works in one place at a time, and the address was just opened in another browser window: use
-          that one. To use this one instead, load the address here again.
+          The setup window works in one place at a time. You just opened its address in another browser window, so use
+          that one. To use this window instead, reload the page here.
         </p>
       </section>
     </main>

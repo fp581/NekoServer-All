@@ -26,8 +26,8 @@ class RealStatesTests(unittest.TestCase):
     def test_a_failing_drive_opens_the_drive_health_guide(self):
         # A failing drive opens the drive health guide, not "Check a drive or free up space".
         smart = {'status': 'fail', 'reason': 'Pending or uncorrectable sectors'}
-        drive = {'id': 'media_hdd', 'name': 'Media HDD', 'status': 'mounted', 'smart': smart}
-        alert = {'id': 'smart:media_hdd', 'level': 'critical', 'title': 'Media HDD is failing', 'detail': 'x'}
+        drive = {'id': 'media_hdd', 'name': 'Media drive', 'status': 'mounted', 'smart': smart}
+        alert = {'id': 'smart:media_hdd', 'level': 'critical', 'title': 'Media drive is failing', 'detail': 'x'}
         for alerts in ([alert], []):  # the collector's alert, and the page's own
             with self.subTest(alerts=bool(alerts)):
                 issues = page(('issueDetails', status(storage=[drive], alerts=alerts)))[0]

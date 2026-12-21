@@ -57,6 +57,7 @@ from neko_common import (
     findmnt,
     held_lock_reason,
     hold_operation,
+    json_object,
     media_group,
     media_services,
     music_library,
@@ -109,43 +110,46 @@ CHANGED = (
     'Your folders were changed since this page showed them (on another device, say): {path} is not the folder '
     'there any more. Nothing was changed. Press Look again to see them as they are now, then try again.'
 )
-KEPT = 'The files in {path} were not touched: nothing was deleted, moved or changed there.'
+KEPT = 'NekoServer did not touch the files in {path}. Nothing there was deleted, moved or changed.'
 # A folder inside a connected one, one that has a connected one in it, or one connected
 # for another kind: the apps would list the same files twice (or as the wrong kind).
 INSIDE = (
     '{path} is inside {other}, which is connected already for your {other_words}, so the apps would show what is '
-    'in it twice. Nothing was changed. {other} is used as it is; to use only parts of it, take it away first and '
-    'then add those folders one by one.'
+    'in it twice. Nothing was changed. NekoServer uses {other} as it is. To use only parts of it, press Disconnect '
+    'folder on {other} first, then add those folders one by one.'
 )
 HAS_INSIDE = (
     '{path} has {other} in it, which is connected already for your {other_words}, so the apps would show what is '
-    'in that twice. Nothing was changed. Take {other} away first, then add {path}.'
+    'in that twice. Nothing was changed. Press Disconnect folder on {other} first, then add {path}.'
 )
 OTHER_KIND = (
-    '{path} is connected already for your {other_words}, so it is not connected for your {words} too: the apps '
-    'would show the same files in both. Nothing was changed. Keep your {words} in a folder of their own, and add '
-    'that one.'
+    '{path} is connected already for your {other_words}, so NekoServer does not connect it for your {words} too. '
+    'The apps would show the same files in both. Nothing was changed. Keep your {words} in a folder of their own, '
+    'and add that one.'
 )
 NOT_SAVED = 'The settings could not be saved ({why}), so nothing was changed.'
 HALF_SAVED = (
-    'The settings could not be saved ({why}), and {paths} could not be put back as it was: it has the new '
-    'choice. Run setup again to make the folders match it.'
+    'The settings could not be saved ({why}), and NekoServer could not put {paths} back as it was, so it has '
+    'the new choice. Run setup again to make the folders match it.'
 )
 # "A folder on this Extra drive": <drive>/media/<kind>, made by NekoServer.
 MADE_IN = 'media'
 NOT_EXTRA = '{drive} is not an Extra drive of this server. Reload the page and try again.'
 DRIVE_AWAY = (
-    'Extra drive {drive} is not connected now, so no folder was made on it. Connect it (the Drives page shows it), '
-    'then try again.'
+    'Extra drive {drive} is not connected, so NekoServer made no folder on it. Plug it in (the Drives page shows '
+    'it), then try again.'
 )
-NOT_MADE = '{path} is not a folder NekoServer can make (a file or a link is in its place). Nothing was changed.'
+NOT_MADE = 'NekoServer cannot make the folder {path}, because a file or a link is in its place. Nothing was changed.'
 MADE = 'A folder for your {words} on Extra drive {drive} is ready: {path}.'
 # One there already with files in it is the person's, connected as theirs.
 THEIRS = (
-    '{path} was on the drive already, with files in it, so it is connected as a folder of yours: NekoServer never '
-    'counts it as its own.'
+    '{path} was already on the drive, with files in it, so NekoServer connects it as your folder. NekoServer '
+    'never treats it as its own.'
 )
-ONLY_SSD = 'The settings copy on the SSD was saved; {path} was not there to save in, so setup there has the old choice.'
+ONLY_SSD = (
+    'NekoServer saved the copy of the settings on the apps drive. {path} was not there, so setup run from that '
+    'folder still has the old choice.'
+)
 
 
 # ---- the request ---------------------------------------------------------------------------
@@ -395,7 +399,9 @@ def answered(config, kind):
 
 WHEN_FULL = 'when_full'
 FULL_BELOW = int(FACTS.get('full_below_gb', 10)) * 1024**3
-EXTRA_ROOM = ' It takes new {words} by itself once the drive they are saved on now is full; until then they go on being saved in {now}.'
+EXTRA_ROOM = (
+    ' It takes new {words} by itself once the drive they go to now is full. Until then, they keep going to {now}.'
+)
 NOW_FULL = 'The drive your new {words} were saved on is full (less than {gb} GB free), so they go to the next one. '
 DOWNLOADS_ON_FULL = (
     'qBittorrent still downloads into {downloads}, on the drive that is full, before each file is copied over. '
@@ -450,7 +456,8 @@ APP_KEEPS = {
     'music': ('Lidarr', 'artists', 'a new album of an artist you follow'),
 }
 KEPT_BY_APP = (
-    '{app} keeps the {things} it has already in their folders in {old}: {example} still goes there{closed}. '
+    '{app} keeps saving the {things} it already has in their folders in {old}. For example, {example} still goes '
+    'there{closed}. '
     'To move them to {new} too, open {app}, press Select, tick them, press Edit, choose {new} as the Root Folder '
     'and answer yes to moving the files.'
 )
@@ -599,7 +606,7 @@ def remove(config, asked, out):
         raise Refusal(NOT_CONNECTED.format(words=words))
     shown_there(asked, entry)
     config.update(existing_media.without_choice(config, kind, asked['slot']))
-    out['message'] = f'{entry["path"]} is taken away from your {words}. ' + KEPT.format(path=entry['path'])
+    out['message'] = f'{entry["path"]} is disconnected from your {words}. ' + KEPT.format(path=entry['path'])
     if entry['new_files']:
         out['notes'].append(
             f'New {words} {are(kind)} saved in the NekoServer library ({library_folder(config, kind)}) now.'
@@ -617,7 +624,7 @@ def target(config, asked, out):
     now = next((name for name, entry in entries.items() if entry['new_files']), LIBRARY)
     wanted = asked['target']
     if wanted == now:
-        out['message'] = f'New {words} already go there; nothing was changed.'
+        out['message'] = f'New {words} already go there. Nothing was changed.'
         return []
     if wanted != LIBRARY and wanted not in entries:
         raise Refusal(NOT_CONNECTED.format(words=words))
@@ -775,12 +782,40 @@ def overflow(settings_path, also=None, folder=FOLDER, due=overflow_due, run_chan
     except (RuntimeError, OSError, ValueError, KeyError) as exc:
         print(f'Media folders: extra room not looked at ({exc})')
         return
+    answers = []
     for kind, slot in waiting:
         request = Path(folder) / FACTS.get('overflow_request', 'overflow-request.json')
         asked = {'change': 'target', 'id': os.urandom(8).hex(), 'kind': kind, 'target': slot, 'full': True}
         Path(folder).mkdir(mode=0o700, parents=True, exist_ok=True)
         atomic_json(request, asked)
         (run_change or run)(settings_path, str(request), also, quiet=True)
+        answer = json_object(Path(folder) / FACTS['result'])
+        if answer.get('id') == asked['id']:  # a quiet refusal writes none
+            answers.append((kind, answer))
+    if len(answers) > 1:
+        write_result(folder, one_answer(answers))
+
+
+# How bad a change's end is, worst first: the timer's one answer for several kinds takes the worst.
+STATES = ('failed', 'refused', 'partial', 'done')
+
+
+def one_answer(answers):
+    """One answer for a timer run that switched several kinds ([(kind, its answer)]): each
+    run wrote the one answer the page reads over the one before, so a kind that ended badly
+    would never be said. The worst state, and each kind's own words."""
+    words = {kind: said.capitalize() for kind, _group, said in existing_page.KINDS}
+    worst = min((a for _, a in answers), key=lambda a: STATES.index(a['state']) if a.get('state') in STATES else 0)
+    return {
+        **answers[-1][1],  # the page's view of the folders, as the last run left it
+        'id': worst.get('id'),
+        'asked': worst.get('asked'),
+        'state': worst.get('state'),
+        'message': ' '.join(f'{words.get(kind, kind)}: {a.get("message", "")}' for kind, a in answers),
+        'notes': [note for _, a in answers for note in a.get('notes') or []],
+        'failed': sorted({step for _, a in answers for step in a.get('failed') or []}),
+        'log': [line for _, a in answers for line in a.get('log') or []][-40:],
+    }
 
 
 DO = {'add': add, 'remove': remove, 'target': target, 'make': make}
@@ -809,8 +844,8 @@ class Context:
 
 
 COPYING = (
-    'Copying {source} into the library. Backups and monthly updates wait for the copy, or run at their next time '
-    'when it takes longer than three hours; this page shows how far it is.'
+    'Copying {source} into the library. Backups and monthly updates wait for the copy. If it takes longer than '
+    'three hours, they run at their next time instead. This page shows how far it has got.'
 )
 
 
@@ -888,7 +923,7 @@ STEP_FAILED = {
         'Check that Seerr runs (Your apps), then run setup again.',
     ),
 }
-PARTLY = 'Not every step was finished (see What to do next); nothing was undone, and your settings keep the change.'
+PARTLY = 'Not every step finished (see What to do next). Nothing was undone, and your settings keep the change.'
 
 
 def failed(out, step, reason):
@@ -1337,7 +1372,7 @@ def change(settings, asked, folder, out, steps=None, lock=apps_lock):
             settings.save()
             out['state'] = 'partial'
             out['message'] = (
-                'Not every app could be told about the extra room, so the switch is made again in ten minutes.'
+                'NekoServer could not tell every app about the extra room, so it tries the switch again in ten minutes.'
             )
         elif out['failed']:
             out['state'] = 'partial'

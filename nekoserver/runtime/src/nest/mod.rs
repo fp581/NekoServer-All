@@ -17,7 +17,7 @@
 //! The work is done by the runtime's `nest` command, as root, in the templated service
 //! `nekoserver-nest@<job>.service` (modules/family_nest.py): `tick` (every 10 minutes:
 //! starts `client-tick` and `host-tick`, a backup or maintenance that is due), `backup`, `check`, `snapshots`, `restore`,
-//! `slot`, `preview`, `maintain`, `pair` (setup's restore on a new server), and at every start `mount` (in
+//! `slot`, `preview`, `maintain`, `slot-check` (check.rs), `pair` (setup's restore on a new server), and at every start `mount` (in
 //! nekoserver-nest-mount.service, before Docker). The dashboard's page asks the control service,
 //! which only reads and writes the files below and starts those services (`page.rs`):
 //! the control service cannot reach the network.
@@ -32,6 +32,7 @@ use crate::Args;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
+pub mod check;
 pub mod client;
 pub mod connect;
 pub mod host;
@@ -227,6 +228,7 @@ pub fn run(args: &Args) -> Result<()> {
         "slot" => host::slot_requested(&place),
         "preview" => host::preview_requested(&place),
         "maintain" => host::maintain_now(&place),
+        "slot-check" => check::run(&place),
         "mount" => {
             host::forget_unfinished(&place);
             host::mount_all(&place, false)

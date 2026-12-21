@@ -31,6 +31,7 @@ import subprocess
 import tarfile
 import time
 
+import backup_origin
 import guided_setup
 from neko_common import checked_run, cloud_files, compose_up, json_object, safe_path
 
@@ -741,7 +742,16 @@ def restore(ctx, backup, ids, app, run, ask_password=None):
     data = Path(ctx.config['data_mount'])
     stage = safe_path(data / STAGING)
     if stage.exists():
-        shutil.rmtree(stage)  # an earlier try cut off: only ever setup's own copy
+        # An earlier try cut off: its restored copies and the empty folders its switch set
+        # aside go. A file set aside (never expected: the restore is offered only while
+        # Nextcloud's folders hold none) is never deleted.
+        aside = [p for p in (stage / 'before').rglob('*') if not p.is_dir()]
+        if aside:
+            raise RuntimeError(
+                f'an earlier restore was cut off and left files it had set aside in {stage / "before"}; nothing was '
+                'changed. Put them back where they were (or remove them if you do not need them), then try again'
+            )
+        shutil.rmtree(stage)
     stage.mkdir(mode=0o700)
     base = None
     made = [folder for folder in (data / 'appdata', data / 'compose') if not folder.exists()]
@@ -768,6 +778,8 @@ def restore(ctx, backup, ids, app, run, ask_password=None):
         raise
     shutil.rmtree(stage, ignore_errors=True)
     app.adopt(admin)
+    # Brought back from it: the Nextcloud backups of its drive (if another) may go now.
+    backup_origin.restored_from(ctx.config, 'nextcloud', backup.snapshot, backup.manifest.get('created_at') or 0)
     ctx.log(
         f'Nextcloud: brought back from this server\'s backup of {backup.date}. Sign in with the Nextcloud login '
         'you had before (the list of app passwords has it: sudo bash install.sh --recover, then "The list of app '

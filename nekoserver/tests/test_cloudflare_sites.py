@@ -278,7 +278,7 @@ class ComposeTests(unittest.TestCase):
         byparr = text[text.index('  byparr:') : text.index('\nnetworks:')]
         self.assertIn('image: ghcr.io/thephaseless/byparr:latest', byparr)
         self.assertNotIn('ports:', byparr)
-        self.assertIn('no-new-privileges:true', byparr)
+        self.assertIn('no-new-privileges=true', byparr)
         # Not on the apps' shared network: only Prowlarr, on a network of their own, reaches it.
         self.assertNotIn('- neko-media', byparr)
 

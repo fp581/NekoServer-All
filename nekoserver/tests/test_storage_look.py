@@ -98,7 +98,7 @@ class LookTests(unittest.TestCase):
         to = {t['to']: t for t in shown['targets']['photos']}
         self.assertEqual(sorted(to), ['d3', 'media'])
         self.assertTrue(to['media']['ok'])
-        self.assertEqual(to['d3']['why_not'], 'Not enough room: needs 433 GB, 400 GB free.')
+        self.assertEqual(to['d3']['why_not'], 'There is not enough room. It needs 433 GB, and 400 GB is free.')
         self.assertEqual(to['d3']['words'], 'Extra drive d3')
 
     def test_backups_never_go_to_the_apps_drive_and_an_unplugged_drive_is_said(self):
@@ -106,10 +106,12 @@ class LookTests(unittest.TestCase):
         shown = self.look()
         to = {t['to']: t for t in shown['targets']['backups']}
         self.assertEqual(
-            to['ssd']['why_not'], 'Your backups are copies of the Apps drive: they must be on another drive.'
+            to['ssd']['why_not'],
+            'Your backups are copies of what is on the Apps drive, so they must be on another drive.',
         )
         self.assertEqual(
-            to['d3']['why_not'], f"Extra drive d3 is not connected (nothing is mounted at {self.root / 'drives/d3'})."
+            to['d3']['why_not'],
+            f"Extra drive d3 is not connected: your server finds nothing at {self.root / 'drives/d3'}.",
         )
 
     def test_the_backups_place_is_media_unless_the_settings_say(self):
@@ -134,18 +136,28 @@ class LookTests(unittest.TestCase):
         self.assertEqual(self.look(d3)['away'], [])  # connected: a disk's own card
         self.assertEqual(
             self.look()['away'],
-            [{'drive': 'd3', 'drive_words': 'Extra drive d3', 'can_release': True, 'why_not': None}],
+            [
+                {
+                    'drive': 'd3',
+                    'drive_words': 'Extra drive d3',
+                    'can_release': True,
+                    'why_not': None,
+                    'old_copy_words': None,
+                }
+            ],
         )
         self.config['locations']['photos'] = 'd3'
         away = self.look()['away'][0]
-        self.assertEqual((away['can_release'], away['why_not']), (False, 'Your photos are on it. Move them first.'))
+        self.assertEqual(
+            (away['can_release'], away['why_not']), (False, 'Your photos are on it. Move them to another drive first.')
+        )
         page = (ROOT / 'dashboard/app.js').read_text()
         # The page looks again by itself when a disk's contents are no longer what the look
         # found (blank now, a filesystem then, or the other way round).
         self.assertIn("return (blankNow && !!row.fs) || (!blankNow && blankThen);", page)
         self.assertTrue(storage_jobs.on_it({'filesystems': [], 'partitions': 0}).startswith('Nothing'))
         self.assertIn("nodes.push(drivesGrid(away, row => awayDriveCard(row, busy), 'Not connected', ''));", page)
-        self.assertIn("releaseDisk({ drive: row.drive, drive_words: name })", page)
+        self.assertIn("releaseDisk({ drive: row.drive, drive_words: name, old_copy_words: row.old_copy_words })", page)
 
     def test_an_extra_drive_may_be_given_up_only_when_nothing_is_on_it(self):
         d3 = disk(children=[part('sdc1', fstype='ext4', uuid='d3-uuid', size=TB4)])
@@ -153,17 +165,25 @@ class LookTests(unittest.TestCase):
         self.assertEqual((shown['drive'], shown['can_release'], shown['refused']['code']), ('d3', True, 'settings'))
         self.config['locations']['photos'] = 'd3'
         shown = self.look(d3)['disks'][0]
-        self.assertEqual((shown['can_release'], shown['why_not']), (False, 'Your photos are on it. Move them first.'))
+        self.assertEqual(
+            (shown['can_release'], shown['why_not']),
+            (False, 'Your photos are on it. Move them to another drive first.'),
+        )
         self.config['locations'] = {}
         (self.root / 'drives/d3' / f'nekoserver-old-music-{COPY}').mkdir()
-        self.assertEqual(self.look(d3)['disks'][0]['why_not'], 'An old copy is on it. Delete it or move it back first.')
+        self.assertEqual(
+            self.look(d3)['disks'][0]['why_not'],
+            'An old copy is on it. Delete the old copy, or move your files back to it, first.',
+        )
 
     def test_an_array_that_lost_a_drive_is_offered_the_disks_big_enough(self):
         small = disk('sdc', serial='S-AAAA', size=GB * 100)
         big = disk('sdd', serial='S-BBBB', size=TB4)
-        offers = self.look(small, big, arrays=[{'id': 'md-md0', 'min_bytes': 2 * 10**12}])['mirror_offers']['md-md0']
+        offers = self.look(
+            small, big, arrays=[{'id': 'md-md0', 'min_bytes': 2 * 10**12, 'degraded': True, 'rebuilding': False}]
+        )['mirror_offers']['md-md0']
         self.assertEqual([o['ok'] for o in offers], [False, True])
-        self.assertEqual(offers[0]['words'], 'It is too small: at least 2 TB is needed.')
+        self.assertEqual(offers[0]['words'], 'It is too small. It needs at least 2 TB.')
 
     def test_a_btrfs_pool_that_lost_a_drive_is_offered_the_disks_big_enough(self):
         from tests.test_mirror_add import SHOW, UUID

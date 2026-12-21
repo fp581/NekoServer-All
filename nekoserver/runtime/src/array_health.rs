@@ -111,33 +111,36 @@ fn md_array(block: &Path, name: &str) -> Value {
     let named = if failed.is_empty() {
         "a drive is missing".to_string()
     } else {
-        format!("the array marked {} as failed", failed.join(", "))
+        format!("the mirror marked {} as failed", failed.join(", "))
     };
     let (status, reason) = if NOT_RUNNING.contains(&state.as_str()) {
         (
             "degraded",
-            format!("The array does not run ({state}), so its data can't be reached: a drive of it is missing or failed. Reconnect the drive, then restart the computer"),
+            format!("The mirror is not running ({state}), so you cannot reach the files on it. One of its drives is missing or failed. Plug that drive back in, then restart your server"),
         )
     } else if missing > 0 || !failed.is_empty() {
         if rebuilding {
-            ("rebuilding", format!("A drive is being brought back in ({named}); until it finishes, your data there has one copy fewer"))
+            ("rebuilding", format!("A drive is being added back ({named}). Until that finishes, your files there have one copy fewer"))
         } else {
-            ("degraded", format!("Your data there has no second copy: {named}. Replace or reconnect the drive and add it back; the array then rebuilds itself"))
+            ("degraded", format!("Your files there have no second copy, because {named}. Plug the drive back in or replace it, then add it back. The mirror then rebuilds itself"))
         }
     } else if rebuilding {
         (
             "rebuilding",
-            "The copies are being brought back in line".to_string(),
+            "The mirror is making its copies match again".to_string(),
         )
     } else if !FINE.contains(&state.as_str()) {
-        ("warning", format!("The array reports the state {state}"))
+        (
+            "warning",
+            format!("The mirror reports an unusual state: {state}"),
+        )
     } else if mismatches > 0 {
-        ("warning", format!("{} between the drives' copies (found by a consistency check): have md repair them, and check the drives' health", crate::common::plural(mismatches, "block differs", "blocks differ")))
+        ("warning", format!("A check found that {} between the drives' copies. Run a repair of the mirror (md repair), and check the drives' health", crate::common::plural(mismatches, "block differs", "blocks differ")))
     } else if !worn.is_empty() {
         (
             "warning",
             format!(
-                "A drive needed retries to be read, an early sign it may be failing: {}",
+                "A drive needed several tries to be read. That is an early sign it may be failing: {}",
                 worn.join(", ")
             ),
         )
@@ -230,21 +233,21 @@ pub(crate) fn btrfs_pool(uuid: &str, stats: Option<&str>, missing: &[String]) ->
         })
         .collect();
     let (status, reason) = if !missing.is_empty() {
-        ("degraded", format!("Your data there has one copy fewer: {} missing. Reconnect or replace the drive, then have btrfs bring the copies back in line", missing.join(", ")))
+        ("degraded", format!("Your files there have one copy fewer, because {} is missing. Plug the drive back in or replace it, then have Btrfs make the copies match again", missing.join(", ")))
     } else if !corrupted.is_empty() {
-        ("failing", format!("Btrfs found data that reads back wrong on {}: check the drive's health and its cable. Damaged backup copies can be repaired from the recovery menu", corrupted.join(", ")))
+        ("failing", format!("Btrfs found data that reads back wrong on {}. Check the drive's health and its cable. You can repair damaged backup copies from the recovery menu", corrupted.join(", ")))
     } else if !erring.is_empty() {
         (
             "warning",
             format!(
-                "Btrfs counts failed reads or writes, an early sign a drive may be failing: {}",
+                "Btrfs counted failed reads or writes. That is an early sign a drive may be failing: {}",
                 erring.join(", ")
             ),
         )
     } else if stats.is_none() {
         (
             "unknown",
-            "The drives' error counters can't be read right now (btrfs device stats did not answer; is btrfs-progs installed?)"
+            "Your server cannot read the drives' error counters right now. (btrfs device stats did not answer. Is btrfs-progs installed?)"
                 .to_string(),
         )
     } else {
@@ -368,7 +371,10 @@ pub(crate) mod tests {
             let a = &md_arrays(&root)[0];
             assert_eq!(a["status"], "degraded", "{state}");
             assert!(
-                a["reason"].as_str().unwrap().contains("can't be reached"),
+                a["reason"]
+                    .as_str()
+                    .unwrap()
+                    .contains("cannot reach the files"),
                 "{state}"
             );
         }

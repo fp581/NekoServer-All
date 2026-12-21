@@ -45,7 +45,7 @@ class RebuiltServerPasswordWordsTests(unittest.TestCase):
         said = ' '.join(' '.join(out).split())
         self.assertIn('the backup password of the server that made this list', said)
         self.assertIn(THE_OLD_ONE, said)
-        self.assertIn('before 0.28.5: the sudo password you had then', said)
+        self.assertIn('before 0.28.5, it is the sudo password you had then', said)
         self.assertNotIn('chosen during setup', said)
         self.assertFalse((root / 'restored').exists())
 

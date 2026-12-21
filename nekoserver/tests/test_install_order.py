@@ -1854,7 +1854,10 @@ class UsbCopyWithoutImmichTests(unittest.TestCase):
     def test_the_runtime_accepts_a_copy_without_photos(self):
         source = (ROOT / 'runtime/src/backup.rs').read_text()
         # --source (the photos) is optional: an empty one is "no photos" (UsbRun::from_args).
-        self.assertIn('let source = inside_media("source", "Archive outside media mount")?;', source)
+        self.assertIn(
+            'let source = inside_media(\n            "source",\n            "The photo archive folder is not on the media drive",\n        )?;',
+            source,
+        )
         self.assertIn('"" => Ok(None),', source)
 
 
@@ -1886,7 +1889,7 @@ class ImmichSwitchedOffTests(unittest.TestCase):
         self.assertNotIn('-v', calls[0])  # volumes (the model cache) kept
         self.assertNotIn('--volumes', calls[0])
         self.assertTrue((self.folder / '.env').exists())
-        self.assertIn('kept on the SSD', self.logs[-1])
+        self.assertIn('stay on the apps drive', self.logs[-1])
 
     def test_photos_switched_off_says_what_every_other_app_says(self):
         """With Photos switched off, Immich says what every other app says (run setup again
@@ -1932,7 +1935,7 @@ class ImmichSwitchedOffTests(unittest.TestCase):
         (self.folder / 'compose.yaml').write_text('services: {}\n')
         (self.folder / 'journal.json').write_text('{}')
         run = mock.Mock()
-        with self.assertRaisesRegex(RuntimeError, 'monthly update did not finish'):
+        with self.assertRaisesRegex(RuntimeError, 'monthly update stopped half way'):
             photos.switch_off(self.ctx, self.folder, run, journal=self.folder / 'journal.json')
         run.assert_not_called()
 
@@ -2050,6 +2053,7 @@ class KeptCopyTests(unittest.TestCase):
             'runtime/src/main.rs',
             'runtime/src/shared.json',
             'recommended-indexers.json',
+            'linux-support.json',
         ):
             (self.project / name).write_text(name + ' v1\n')
         self.data.mkdir()
@@ -2078,6 +2082,26 @@ class KeptCopyTests(unittest.TestCase):
         )
         self.assertTrue(any('set aside at ' + str(aside[0]) in line for line in self.logged), self.logged)
         self.assertTrue(self.recovery.own_untouched(dest))
+
+    def test_a_task_never_finds_the_kept_copy_half_filled_while_another_build_replaces_it(self):
+        """A timer's task runs this copy's programs (media_locations.py, which reads
+        runtime/src/shared.json): while setup puts another build of the same version in its
+        place, every file stays there at each step (ledger 814: shared.json not found)."""
+        dest = self.preserve()
+        files = sorted(p.relative_to(dest) for p in dest.rglob('*') if p.is_file())
+        self.rebuild('built again')
+        missing, write = [], self.recovery.atomic_write
+
+        def watched(*args, **kwargs):
+            missing.extend(str(rel) for rel in files if not (dest / rel).is_file())
+            return write(*args, **kwargs)
+
+        with mock.patch.object(self.recovery, 'atomic_write', watched):
+            self.preserve()
+        self.assertEqual(missing, [])
+        self.assertEqual((dest / 'runtime/bin/nekoserver-runtime').read_text(), 'built again\n')
+        self.assertFalse(dest.with_name(dest.name + self.recovery.INCOMING).exists())
+        self.assertEqual(len(self.set_aside(dest)), 1)
 
     def test_a_kept_copy_someone_changed_is_never_overwritten(self):
         dest = self.preserve()
@@ -2127,6 +2151,30 @@ class KeptCopyTests(unittest.TestCase):
         self.assertIn(empty, removed)
         self.assertNotIn(lonely, removed)
         self.assertTrue((lonely / 'config.json').exists())
+
+    def test_an_old_release_retired_leaves_its_settings_with_the_release_kept(self):
+        import native_runtime
+
+        dest = self.preserve()
+        releases = self.data / 'installer/releases'
+        for version in ('v0.0.1', 'v0.0.2'):
+            (releases / version).mkdir()
+            (releases / version / 'config.json').write_text('{"storage": "the same"}\n')
+        # The oldest settings, from before Linux was reinstalled: only that release has them.
+        (releases / 'v0.0.1/config.previous-20250101-000000.json').write_text('{"storage": "from before"}\n')
+        lib, units = Path(self.tmp.name) / 'lib', Path(self.tmp.name) / 'units'
+        units.mkdir()
+        # A runtime copy's own config.json is no settings file: it is not carried.
+        runtime = lib / native_runtime.SYSTEM_HOMES[0] / 'v0.0.1'
+        runtime.mkdir(parents=True)
+        (runtime / 'config.json').write_text('{"the dashboard": "its own"}\n')
+        removed = native_runtime.retire_old(self.data, self.logged.append, lib=lib, units=units)
+        self.assertIn(releases / 'v0.0.1', removed)
+        self.assertIn(runtime, removed)
+        kept = [p.read_text() for p in dest.glob('config*.json')]
+        self.assertIn('{"storage": "from before"}\n', kept)
+        self.assertIn('{"storage": "the same"}\n', kept)
+        self.assertNotIn('{"the dashboard": "its own"}\n', kept)
 
     def test_a_release_bundle_a_service_still_runs_from_is_not_retired(self):
         import native_runtime

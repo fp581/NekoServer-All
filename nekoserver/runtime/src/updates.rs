@@ -92,7 +92,7 @@ pub(crate) fn approve(data: &Path, app: &str, sig: &str) -> Result<String> {
         .find(|c| c["sig"] == sig)
         .map(|c| c["version"].as_str().unwrap_or("").to_string())
     else {
-        return Err(Error::new("That version is not waiting any more"));
+        return Err(Error::new("That version is no longer waiting to be installed. Press Check for updates to look again."));
     };
     let mut chosen = approved(data);
     chosen["apps"][app] = json!(sig);
@@ -104,9 +104,12 @@ pub(crate) fn approve(data: &Path, app: &str, sig: &str) -> Result<String> {
 /// when it was first seen; a version already noted keeps its first time. Most images
 /// publish a new build every day or two, so keeping only the newest few would never let
 /// one wait `settle_days` (each would go before it had). Kept instead (`keeps`): the
-/// newest, the oldest one still settling (it is the next to be installed), the newest
-/// one that has settled, and the one you chose to install; the others go, with their
-/// downloaded settings. At most four sets of images per app stay on the SSD.
+/// newest, the oldest one still settling that the update night may install (it is the
+/// next to be installed), the newest one that has settled and that the night may install,
+/// the newest new major version (it waits for you to choose it, `major_jump`, so it never
+/// stands in for one the night installs) and the one you chose to install; the others go,
+/// with their downloaded settings. At most five sets of images per app stay on the SSD,
+/// and only while a new major waits behind a newer version of the one the app runs.
 pub(crate) fn record(
     data: &Path,
     pending: &mut Value,
@@ -122,7 +125,8 @@ pub(crate) fn record(
         found.push(json!({"sig": sig, "version": version, "first_seen": now}));
     }
     let chosen = approved(data)["apps"][app].as_str().map(str::to_string);
-    let (kept, dropped) = keeps(found, now, settle_days, chosen.as_deref());
+    let installable = |c: &Value| !major_jump(pending, app, c["version"].as_str().unwrap_or(""));
+    let (kept, dropped) = keeps(found, now, settle_days, chosen.as_deref(), &installable);
     for c in dropped {
         remove_candidate(data, app, c["sig"].as_str().unwrap_or(""))?;
     }
@@ -135,16 +139,20 @@ fn keeps(
     now: f64,
     settle_days: u64,
     chosen: Option<&str>,
+    installable: &dyn Fn(&Value) -> bool,
 ) -> (Vec<Value>, Vec<Value>) {
     let seen = |c: &Value| c["first_seen"].as_f64().unwrap_or(0.0);
     found.sort_by(|a, b| seen(b).total_cmp(&seen(a)));
     let settled = |c: &Value| now - seen(c) >= settle_days as f64 * DAY;
     let mut wanted: Vec<usize> = vec![0];
-    if let Some(i) = found.iter().rposition(|c| !settled(c)) {
+    if let Some(i) = found.iter().rposition(|c| !settled(c) && installable(c)) {
         wanted.push(i); // the oldest still settling
     }
-    if let Some(i) = found.iter().position(settled) {
+    if let Some(i) = found.iter().position(|c| settled(c) && installable(c)) {
         wanted.push(i); // the newest that has settled
+    }
+    if let Some(i) = found.iter().position(|c| !installable(c)) {
+        wanted.push(i); // the newest new major, for you to choose
     }
     if let Some(i) = found
         .iter()
@@ -449,7 +457,7 @@ fn pre_release(tag: &str) -> bool {
 /// draft, never a tag outside the channels, and on the stable channel never a beta (nor
 /// a release GitHub marks as a pre-release). Only a newer rank is offered (release_rank):
 /// from 2.0.0 each beta and release candidate is numbered and keeps its own folder
-/// (`installer/releases/v2.0.0-rc.12`, the way back), so a server on 2.0.0-beta.1 is
+/// (`installer/releases/v2.0.0-rc.13`, the way back), so a server on 2.0.0-beta.1 is
 /// offered 2.0.0-beta.2, then 2.0.0-rc.1, then 2.0.0. The betas before 2.0.0 were not
 /// numbered and shared their release's folder: of an old beta and the release of the
 /// same numbers, the release is chosen, and neither is offered to a server on them.
@@ -812,6 +820,68 @@ mod tests {
             "32 (a new major version you approved)"
         ));
         assert!(!major_jump(&found, "sonarr", "new build of 2026-12-01"));
+        let _ = fs::remove_dir_all(data);
+    }
+    /// Every order in which builds of the major Radarr runs (5) and of a new major (6, which
+    /// waits for you) arrive two days apart: whenever the night would install a version
+    /// found, one is still kept, and at each check the one it would install is kept itself.
+    /// The newest settled version used to be kept whatever its major, so once a new major
+    /// had settled, the older version of 5 the night would install was dropped.
+    #[test]
+    fn the_version_the_night_would_install_is_always_kept() {
+        let data = scratch("installable");
+        let none = json!({"apps": {}});
+        let ready = |_: &str| true;
+        for builds in 1..=6u32 {
+            for majors in 0..1u32 << builds {
+                let mut kept = pending(&data);
+                note_installed(&mut kept, "radarr", "5.0.0.1-ls1", NOW);
+                let mut all = kept.clone();
+                all["apps"]["radarr"] = json!([]);
+                for build in 0..builds {
+                    let major = if majors >> build & 1 == 1 { 6 } else { 5 };
+                    let (sig, version) =
+                        (format!("{build:04}"), format!("{major}.{build}.0.1-ls1"));
+                    let seen = NOW + f64::from(build) * 2.0 * DAY;
+                    record(&data, &mut kept, "radarr", (&sig, &version), seen, 7).unwrap();
+                    all["apps"]["radarr"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(json!({"sig": sig, "version": version, "first_seen": seen}));
+                    let at = |now: f64| {
+                        (
+                            due(&kept, &none, "radarr", now, 7, &ready).map(|c| c["sig"].clone()),
+                            due(&all, &none, "radarr", now, 7, &ready).map(|c| c["sig"].clone()),
+                        )
+                    };
+                    // The newest new major stays for you to choose.
+                    let sigs = |p: &Value| -> Vec<Value> {
+                        p["apps"]["radarr"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|c| c["sig"].clone())
+                            .collect()
+                    };
+                    if let Some(major) = (0..=build).rev().find(|b| majors >> b & 1 == 1) {
+                        assert!(sigs(&kept).contains(&json!(format!("{major:04}"))));
+                    }
+                    let (kept_now, all_now) = at(seen);
+                    assert_eq!(
+                        kept_now, all_now,
+                        "builds {builds}, majors {majors:b}, at build {build}"
+                    );
+                    for later in 1..=20 {
+                        let (kept_then, all_then) = at(seen + f64::from(later) * DAY);
+                        assert_eq!(
+                            kept_then.is_some(),
+                            all_then.is_some(),
+                            "builds {builds}, majors {majors:b}, {later} days after build {build}"
+                        );
+                    }
+                }
+            }
+        }
         let _ = fs::remove_dir_all(data);
     }
     #[test]

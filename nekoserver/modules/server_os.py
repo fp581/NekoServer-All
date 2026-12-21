@@ -530,7 +530,7 @@ def hdd_policy_on(context, policy):
     if not shutil.which('hdparm'):
         return {
             'status': 'needs_setup',
-            'reason': 'No-sleep/log limits installed; install hdparm then reapply server_os for the SATA HDD policy',
+            'reason': 'Sleep is off and the logs have a size limit. To let the media drive spin down too, install hdparm, then run setup again',
         }
     binary = native_runtime.deploy(
         Path(__file__).resolve().parents[1], context.config, Path('/usr/local/lib/nekoserver-os') / ('v' + VERSION)
@@ -544,15 +544,15 @@ def hdd_policy_on(context, policy):
     if result.returncode:
         return {
             'status': 'needs_setup',
-            'reason': 'No-sleep/log limits installed; HDD command failed or hardware is unsupported. Inspect the policy service; no blanket drive setting was used',
+            'reason': 'Sleep is off and the logs have a size limit. The media drive\'s power setting did not work, or the drive does not support it. No setting was forced on any drive. Look at the service to see why',
         }
     repeated = subprocess.run(['systemctl', 'restart', HDD_UNIT], capture_output=True, timeout=190, check=False)
     if repeated.returncode:
         return {
             'status': 'needs_setup',
-            'reason': 'The HDD power-saving service did not start: '
+            'reason': 'The media drive\'s power-saving service did not start: '
             + (hdd_service_said('runtime failed') or 'no reason recorded')
-            + '. Setup goes on without it (the drive keeps its own power settings); the log is  sudo journalctl -u '
+            + '. Setup goes on without it, and the drive keeps its own power settings. The log:  sudo journalctl -u '
             + HDD_UNIT,
         }
     # What the service did: the timer it set, or why the drive keeps its own settings

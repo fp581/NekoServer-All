@@ -42,7 +42,7 @@ def run(ctx):
         # Inside setup's own process: its two questions are asked in the setup window too.
         code = setup_progress.run_program(release / 'music-setup.py', ['--config', ctx.config_path, '--configure'])
         if code == 2:
-            raise RuntimeError('Music listener setup failed; credentials/configuration preserved')
+            raise RuntimeError('Setting up the music listener did not work. Its login and settings stay saved')
         result = music_client.check(ctx.config)
     atomic_json(Path(ctx.config['data_mount']) / 'reports/music-setup.json', result)
     # Lidarr is named only while it is set up.

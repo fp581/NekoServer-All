@@ -23,7 +23,7 @@ NekoServer has **one role**: the person who knows the dashboard PIN. **The PIN i
 | A device on your Tailscale, without the PIN | See the dashboard's readings (temperatures, drives, which apps run, the names of Family Nest households), open the apps, each behind its own login | Change anything, or read any saved login |
 | The same device with the PIN | Everything | |
 | A program running on the server under another account | See the dashboard's readings; try the PIN, within a limit | Read the saved logins or the PIN's record |
-| The household that keeps your Family Nest backups | Hold your backups; see how big they are and when they were made | Browse or open them from their dashboard or folders. Their server does hold a key for removing old backups, so choose a household you trust |
+| The household that keeps your Family Nest backups | Hold your backups; see how big they are and when they were made | Browse or open them from their dashboard or folders. Their server does hold a key for removing old backups, which also opens them (your chosen folders, and what Family Nest always adds: the apps' settings and Immich's and Nextcloud's database copies, but not the list of app passwords, which stays sealed with your backup password), so choose a household you trust |
 | Someone holding a drive or a card | Read whatever on it is not encrypted: see "Backups" below | |
 
 ## How the server is reached
@@ -69,7 +69,7 @@ So an app that was taken over (by a poisoned update, say) could not be reached f
 
 | Copy | Encrypted? |
 | --- | --- |
-| Family Nest (another household's server) | **Yes.** Encrypted on your server before it leaves |
+| Family Nest (another household's server) | **Yes.** Encrypted on your server before it leaves. Besides the folders you choose, it always holds what the apps need to come back: the list of app passwords (still sealed with your backup password inside), the nightly app settings backup, and Immich's and Nextcloud's database copies. The key the nest keeps opens all of it but the password list |
 | The list of app passwords and the apps' password files, in the monthly snapshots, Nextcloud's nightly backup and the copies on the USB drive | **Yes**, with a key only your backup password opens. A server set up without a backup password keeps them unencrypted, and says so |
 | The app settings on the USB drive | **Yes**, with the same key |
 | Everything else on the media drive: the nightly app and settings backups and the database copies | **No.** Anyone holding the drive can read them. They hold the apps' keys, sign-in tokens and password hashes |
@@ -93,7 +93,7 @@ These are things NekoServer does not protect against today. None can be used by 
 
 - **Most backups on the media drive and the USB drive are not encrypted** (see the table above).
 - **Someone with the administrator's rights on the server can read every saved login.**
-- **The household that keeps your Family Nest backups could open them** with the key their server holds, or with the invite they were shown once when they sent it to you; and a restore onto a rebuilt server trusts the restore points the nest presents. Choose a household you trust.
+- **The household that keeps your Family Nest backups could open them** with the key their server holds, or with the invite they were shown once when they sent it to you: your chosen folders, and also the apps' settings and Immich's and Nextcloud's database copies (people, albums, places, the apps' keys and password hashes), which Family Nest always backs up so a rebuilt server gets its apps back. The list of app passwords stays sealed with your backup password. A restore onto a rebuilt server trusts the restore points the nest presents. Choose a household you trust.
 - **The home-network certificate**, which you install on a device so that it trusts your server at home, is not limited to your server's names: whoever held its private key could pretend to be any website to those devices. That key stays on the server and is in no backup.
 - **A media or backup drive on a NAS** trusts the server by its address, and the data between them is not encrypted on your home network.
 - **A device on your Tailscale could slow the dashboard down** by flooding it, or keep other phones from unlocking by typing wrong PINs, for as long as it keeps going.

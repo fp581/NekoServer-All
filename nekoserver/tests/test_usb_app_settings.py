@@ -234,7 +234,7 @@ class UsbAppSettingsTests(unittest.TestCase):
         self.restore(usb=True)
         self.assertEqual(
             self.out[-1],
-            'No nightly backup of app settings found on the HDD yet, nor on the USB drive (or it is not plugged in).',
+            'No nightly backup of app settings was found on the media drive yet, nor on the USB drive (or it is not plugged in).',
         )
 
 

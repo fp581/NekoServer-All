@@ -25,6 +25,7 @@ from pathlib import Path
 
 import explanations
 import guided_setup
+import linux_support
 import setup_progress
 import setup_stages
 import neko_common
@@ -256,12 +257,12 @@ UNREADABLE = object()
 # choose() with start: the choices are not the ones the review on the screen was made from.
 CHANGED = object()
 CHANGED_SAID = (
-    'The choices changed after this review was shown, so setup did not start. Look at the review again, '
+    'Your choices changed after this review appeared, so setup did not start. Check the review again, '
     'then press the button.'
 )
 UNREADABLE_SAID = (
-    'my-config.json can\'t be read right now (a mistake in it, perhaps a comma), so this switch was not '
-    'saved and your file was left as it is. Fix the file, then press the switch again.'
+    'Setup can\'t read your settings file right now. There may be a mistake in it, such as a comma. Your switch '
+    'was not saved, and the file is unchanged. Fix the file (my-config.json), then press the switch again.'
 )
 
 
@@ -292,6 +293,8 @@ class Window:
         self.titles = dict(titles)
         self.plan = [name for name in plan if name in self.titles]
         self.version = version
+        # How well this Linux is supported, on the first page as in the terminal's welcome.
+        self.linux = linux_support.said()
         self.token = secrets.token_urlsafe(24)
         # The address (with the token) is in the browser's command line, which any account
         # on this PC can read. So it works once: the first page load gets this session's
@@ -536,6 +539,7 @@ class Window:
         session = self.menu or (STORAGE_AHEAD if ahead else None)
         return {
             'version': self.version,
+            'linux': self.linux,
             'phase': phase,
             'stage': self.stage,
             'extras': self._extras(),

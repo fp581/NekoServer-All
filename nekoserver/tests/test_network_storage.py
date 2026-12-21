@@ -309,7 +309,7 @@ class ConnectionTests(unittest.TestCase):
                 nas.listed_disks(ctx, PORTAL, [IQN])
         self.assertEqual(
             str(caught.exception),
-            'LUN 1 could not be inspected (lsblk failed on /dev/sdc: exit status 32); nothing was changed. '
+            'LUN 1 could not be inspected (lsblk failed on /dev/sdc: exit status 32). Nothing was changed. '
             'Run setup again.',
         )
         self.assertFalse(any('empty' in line for line in logs))
@@ -505,7 +505,7 @@ class StepTests(unittest.TestCase):
             mock.patch.object(nas, 'wait_online_unit', return_value=None),
             mock.patch.object(nas, 'connected') as connected,
         ):
-            with self.assertRaisesRegex(RuntimeError, 'cannot wait for the network.*Nothing was mounted'):
+            with self.assertRaisesRegex(RuntimeError, 'cannot wait for the network.*Nothing was opened'):
                 nas.run(ctx)
         connected.assert_not_called()
 
@@ -933,9 +933,7 @@ class ReadOnlyCheckTests(unittest.TestCase):
             with self.subTest(action=action):
                 self.calls.clear()
                 self.still_at = '/srv/other-folder\n'
-                with self.assertRaisesRegex(
-                    RuntimeError, 'still connected at /srv/other-folder, so it was NOT checked'
-                ):
+                with self.assertRaisesRegex(RuntimeError, 'still open at /srv/other-folder, so it was NOT checked'):
                     self.check([typed], action=action)
                 self.assertNotIn('e2fsck', self.order())
                 self.assertNotIn('apps', self.order())
@@ -1156,7 +1154,7 @@ class ReadOnlyCheckTests(unittest.TestCase):
 
     def test_a_drive_in_use_is_never_forced_and_bad_damage_is_left_to_you(self):
         self.codes['umount'] = 32
-        with self.assertRaisesRegex(RuntimeError, '(?s)could not be unmounted.*apps stay stopped'):
+        with self.assertRaisesRegex(RuntimeError, '(?s)could not be closed.*apps stay stopped'):
             self.check(['y'])
         self.assertNotIn('e2fsck', [c[0] for c in self.calls])
         self.codes = {'e2fsck': 4}

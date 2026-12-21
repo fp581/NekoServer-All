@@ -60,13 +60,13 @@ class FinishPageTests(unittest.TestCase):
         self.assertIn('How things stand: Not finished yet. What is left is listed below.', lines)
         self.assertIn(
             '  Jellyfin. Installed: done. Login verified: done. Opens: done. Tried by you: not tried yet (your library is '
-            'empty: add a video or a song you own, or leave this test for later).',
+            'empty. Add a video or a song you own, or leave this test for later).',
             lines,
         )
         # An app without a test has no "tried" at all; a failed and a waiting state say why.
         self.assertIn(
             "  Sonarr. Installed: done. Login verified: needs fixing (NekoServer couldn't sign in with the saved credentials). Opens: "
-            'waiting (it is still starting; look again in a minute).',
+            'waiting (it is still starting, so look again in a minute).',
             lines,
         )
         self.assertIn(
@@ -79,7 +79,7 @@ class FinishPageTests(unittest.TestCase):
         lines = wizard.states_lines(SUMMARY)
         self.assertIn('You can try these whenever you like; nothing waits for them:', lines)
         self.assertIn(
-            '  - Play a video in Jellyfin: not tried yet (your library is empty: add a video or a song you own, or '
+            '  - Play a video in Jellyfin: not tried yet (your library is empty. Add a video or a song you own, or '
             'leave this test for later)',
             lines,
         )
@@ -97,7 +97,7 @@ class FinishPageTests(unittest.TestCase):
         self.assertEqual(
             (wizard.OUTCOMES['ready'], wizard.OUTCOMES['ready_unscheduled'], wizard.OUTCOMES['attention']),
             (
-                'Installation complete. Scheduled backups and updates are enabled.',
+                'Installation complete. Your backups and updates now run on their own.',
                 'NekoServer is ready.',
                 'Setup needs attention.',
             ),
@@ -125,14 +125,34 @@ class FinishPageTests(unittest.TestCase):
             said.clear()
             wizard.finishing_screen({'data_mount': '/srv/nekoserver'}, {}, output=said.append)
             self.assertFalse([line for line in said if 'How things stand' in str(line)])
-        # A PC where no app was installed is not probed at all; a read that fails says nothing.
+        # A PC where no app was installed is not probed at all: nothing to check, nothing said.
         with mock.patch.object(finish_states, 'collect', side_effect=AssertionError('probed')):
-            self.assertIsNone(wizard.read_states({'data_mount': '/nonexistent/neko-test'}, ['system']))
+            self.assertEqual(wizard.read_states({'data_mount': '/nonexistent/neko-test'}, ['system']), (None, None))
+
+    def test_final_checks_that_could_not_run_are_never_called_ready(self):
+        # The apps are there, but their final checks stopped: "not finished yet", said in
+        # the terminal (and so in the window, which shows its lines) with what to do.
         with (
             mock.patch.object(wizard.Path, 'is_dir', return_value=True),
             mock.patch.object(finish_states, 'collect', side_effect=OSError('no app drive')),
         ):
-            self.assertIsNone(wizard.read_states({'data_mount': '/nonexistent/neko-test'}, ['system']))
+            summary, unchecked = wizard.read_states({'data_mount': '/nonexistent/neko-test'}, ['system'])
+        self.assertIsNone(summary)
+        self.assertIn('could not finish its last checks of the apps', unchecked)
+        self.assertIn('sudo bash install.sh', unchecked)
+        self.assertEqual(wizard.judge(left(), True, None, unchecked)['outcome'], 'pending')
+        said = []
+        with (
+            mock.patch.object(wizard, 'show_end'),
+            mock.patch.object(wizard, 'planned', return_value=(['system'], {'system': {'status': 'success'}})),
+        ):
+            wizard.finishing_screen(
+                {'data_mount': '/srv/nekoserver'}, {}, output=said.append, checkup=True, unchecked=unchecked
+            )
+        text = '\n'.join(map(str, said))
+        self.assertNotIn('NekoServer is ready', text)
+        self.assertIn('NekoServer is almost ready', text)
+        self.assertIn(unchecked, text)
 
 
 def left(**groups):

@@ -35,9 +35,9 @@ ROOM_EXCEPTION = (
 def retention(keep):
     """What happens to older snapshots, as setup says it."""
     kept = (
-        'Every snapshot is kept (none is deleted to keep to a number)'
+        'Every snapshot stays (none is deleted to keep to a number)'
         if keep == 0
-        else f'The newest {keep} complete snapshots are kept; older ones are deleted after each successful run'
+        else f'NekoServer keeps the newest {keep} complete snapshots. Older ones are deleted after each successful run'
     )
     return f'{kept}. One exception: {ROOM_EXCEPTION}.'
 
@@ -178,3 +178,16 @@ def run(context):
         'Nightly private app snapshots enabled on media HDD (the media apps and Nextcloud); apps stop briefly during '
         'each run. ' + retention(keep_snapshots(context.config))
     )
+    # After a new apps drive the nightly backups start again with fresh, empty apps; the
+    # ones from before stay (the runtime never removes them for the new ones): said here,
+    # with the way to bring the settings back, so nobody waits for them to come by themselves.
+    import backup_origin
+
+    before = backup_origin.nights_from_before(config, Path(config['media_mount']) / 'backups/media-applications')
+    if before:
+        context.log(
+            f'Nightly app backup: {before} backup{"s" if before != 1 else ""} of the app settings from before the apps '
+            'drive was replaced are kept on the backup drive, beside the new ones, until you restore from them or say '
+            'they may go. To bring your settings back: sudo bash install.sh --recover, then "App settings, from a '
+            'nightly backup".'
+        )

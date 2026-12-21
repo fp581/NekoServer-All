@@ -161,7 +161,7 @@ class DataLayoutTests(Erase):
 
     def test_the_smallest_size_is_the_releases_unless_one_is_given(self):
         self.disk = self.loop('loop7', size=8 * GB)
-        self.assertEqual(self.refused(size=8 * GB), ('small', 'It is too small: at least 16 GB is needed.'))
+        self.assertEqual(self.refused(size=8 * GB), ('small', 'It is too small. It needs at least 16 GB.'))
         self.erase(size=8 * GB, minimum_bytes=0)
         self.assertTrue(self.writes())
 
@@ -187,10 +187,10 @@ class CheckAgainTests(Erase):
 
     def test_a_disk_that_is_not_there_when_looked_at_again(self):
         self.disk = self.loop('loop8')
-        self.assertEqual(self.refused(), ('unknown', 'The disk could not be found again.'))
+        self.assertEqual(self.refused(), ('unknown', 'NekoServer could not find the disk again.'))
 
     def test_another_disk_where_this_one_was(self):
-        words = 'Another disk is plugged in where this one was: nothing was erased.'
+        words = 'Another disk is plugged in where this one was. Nothing was erased.'
         self.assertEqual(self.refused(serial='S-BBBB'), ('unknown', words))
         self.assertEqual(self.refused(size=SIZE + 1), ('unknown', words))
         # A second name of the same device: the disk is told by the name it is shown by.
@@ -199,7 +199,7 @@ class CheckAgainTests(Erase):
 
     def test_the_refusals_are_asked_again(self):
         self.disk = self.loop('loop7', children=[part('loop7p1', mountpoints=['/media/x'])])
-        self.assertEqual(self.refused(), ('mounted', 'It is in use: something on it is mounted.'))
+        self.assertEqual(self.refused(), ('mounted', 'It is in use: your server has something on it open.'))
 
     def test_a_disk_linux_holds_is_never_written(self):
         flags = []
@@ -209,7 +209,7 @@ class CheckAgainTests(Erase):
             raise OSError(16, 'Device or resource busy')
 
         with mock.patch.object(storage_jobs.os, 'open', held):
-            self.assertEqual(self.refused(), ('busy', 'Linux is using the disk right now: nothing was erased.'))
+            self.assertEqual(self.refused(), ('busy', 'Linux is using the disk right now. Nothing was erased.'))
         self.assertEqual(flags, [(self.device, os.O_RDONLY | os.O_EXCL)])
 
     def test_the_disk_found_again_is_returned(self):
@@ -278,7 +278,7 @@ class MirrorLayoutTests(Erase):
         self.shown = [{'path': '/dev/md127', 'type': 'raid1', 'pkname': 'sdb2', 'partn': None}]
         with self.assertRaises(storage_jobs.Refused) as refused:
             self.erase(layout='mirror_member', like='/dev/sdb2', journal=self.tell)
-        self.assertIn('nothing was erased', str(refused.exception))
+        self.assertIn('Nothing was erased', str(refused.exception))
         tools = [event[0][0] for event in self.events if isinstance(event[0], tuple)]
         self.assertEqual(tools, ['lsblk'])  # read only: no wipefs, no sfdisk
 

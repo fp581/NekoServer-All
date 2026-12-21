@@ -27,6 +27,14 @@
     "notifications": "/etc/nekoserver-notifications/config.json",
     "heartbeat": "/etc/nekoserver-heartbeat/config.json"
   },
+  "secrets": {
+    "_about": "Where NekoServer keeps the secrets it saves on the app SSD (THREAT-MODEL.md, \"Where passwords and keys live\"): the folders in `folders`, root's only. Ask Neko reads everything in them to take each secret out of what the model sees (assist.rs known_secrets), so a secret kept there later is taken out without being named anywhere else; a test (assist.rs secrets_are_kept_where_neko_reads) fails when shared.json puts one somewhere else. In `accounts`, setup's store of the logins (account_store.py), that is each app's username and password and every value under \"others\", the server's own secrets chosen with them (the dashboard PIN, the shared folders' password). In any other JSON file, the text values whose name says secret; in a file of one line (a key, the download VPN's login), the line; in any other file, each line name=value whose name says secret (a WireGuard file's keys). Family Nest's private folder is `folder` under \"nest\", then private. The alert addresses' files are under \"private_settings\".",
+    "folders": [
+      "secrets",
+      "nest/private"
+    ],
+    "accounts": "secrets/accounts/credentials.json"
+  },
   "nas_watch": {
     "state": "/run/nekoserver-nas-watch.json",
     "lock": "/run/nekoserver-nas-watch.lock",
@@ -36,7 +44,7 @@
   },
   "compose": {
     "_about": "What a Compose file may hold, as `docker compose config --format json` shows it. Anything else (use_api_socket, post_start/pre_stop hooks, secrets, configs, a new key Docker adds later) is refused until NekoServer knows what it gives the app. `cap_add` may name only capabilities of `cap_add` (the ones Docker gives every container anyway, which the linuxserver images need back after `cap_drop: [ALL]`: their start-up, run as root, sets up the app's user and files, then runs the app as that user, and KILL lets it stop the app again); `cap_drop` and `read_only` only take rights away. Checked by maintenance.rs valid_model, for setup (check-compose) and the monthly update.",
-    "security_opt": ["no-new-privileges:true", "no-new-privileges"],
+    "security_opt": ["no-new-privileges=true", "no-new-privileges:true", "no-new-privileges"],
     "cap_add": ["CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER", "KILL"],
     "file_keys": ["name", "services", "volumes", "networks"],
     "service_keys": [
@@ -99,6 +107,11 @@
     "_about": "How many of each the weekly copy keeps on the USB drive, the newest ones (backup.rs); the photos and files themselves are never counted or removed. Setup's backups page says these numbers (backup_plan.py offline_row).",
     "password_lists": 3,
     "database_copies": 4
+  },
+  "old_backups": {
+    "_about": "Backups made before the apps drive was replaced or Linux installed again are kept until the owner restores that kind from them or says they may go (origin.rs). The record of each kind, in this folder on the apps drive, lists the origins whose backups may go; the runtime, the control service and the recovery menu's restores (backup_origin.py) write it.",
+    "folder": "installer/old-backups",
+    "kinds": ["apps", "nextcloud", "immich", "passwords", "host", "monthly"]
   },
   "left_out": {
     "_about": "The list the weekly copy keeps on an exFAT USB drive of the photos it left out because exFAT can't store their names (backup.rs mirror_on). They are safe on the HDD: a restore from the USB drive (recovery_wizard.py) says so, and never calls them missing copies to repair.",

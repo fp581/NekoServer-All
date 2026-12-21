@@ -71,7 +71,7 @@ def resolve_immich_version(value, opener=urllib.request.urlopen, log=print):
     stable = isinstance(data, dict) and data.get('draft') is not True and data.get('prerelease') is not True
     tag = data.get('tag_name') if stable else None
     if not isinstance(tag, str) or not version_ok(tag):
-        raise RuntimeError('GitHub did not answer with a stable Immich release; run setup again later')
+        raise RuntimeError('GitHub did not answer with a stable Immich release. Run setup again later')
     if major(tag) <= IMMICH_MAJOR:
         return tag
     # A newer major is out: the newest release of the supported one, from its tags.
@@ -83,7 +83,7 @@ def resolve_immich_version(value, opener=urllib.request.urlopen, log=print):
     )
     found = [t for t in tags if version_ok(t) and major(t) == IMMICH_MAJOR]
     if not found:
-        raise RuntimeError(f'GitHub did not answer with a stable Immich {IMMICH_MAJOR} release; run setup again later')
+        raise RuntimeError(f'GitHub did not answer with a stable Immich {IMMICH_MAJOR} release. Run setup again later')
     newest = max(found, key=lambda t: tuple(map(int, t[1:].split('.'))))
     log(
         f'Immich {tag} is out, but NekoServer supports Immich {IMMICH_MAJOR} so far: this installs {newest}, '
@@ -233,7 +233,7 @@ def hardening():
     """The text of Immich's security.yaml."""
     lines = ['services:']
     for service in IMMICH_SERVICES:
-        lines += [f'  {service}:', '    security_opt:', '      - no-new-privileges:true']
+        lines += [f'  {service}:', '    security_opt:', '      - no-new-privileges=true']
     return '\n'.join(lines) + '\n'
 
 
@@ -311,7 +311,7 @@ def switch_off(ctx, folder, run=subprocess.run, journal=None):
     if (journal or neko_common.MAINTENANCE_JOURNAL).exists():
         # Finishing (or rolling back) that update starts Immich again.
         raise RuntimeError(
-            'A monthly update did not finish; it is completed (or rolled back) the next time maintenance runs, '
+            'A monthly update stopped half way. The next monthly maintenance finishes it (or undoes it), '
             'and that starts Immich again. Run  sudo bash install.sh  again after it has finished to switch Immich off.'
         )
     project = [
@@ -337,15 +337,15 @@ def switch_off(ctx, folder, run=subprocess.run, journal=None):
         raise RuntimeError(
             'Immich is switched off in the settings, but '
             + str(len(left))
-            + ' of its containers are still running; check  docker ps'
+            + ' of its containers are still running. To see them:  docker ps'
         )
     if not neko_common.media_group(ctx.config, 'photos') and ctx.config.get('photos', {}).get('deploy_immich') is True:
         # As every other app says it (media.LEFT_OUT): the Photos switch alone brings it back.
         ctx.log(IMMICH_LEFT_OUT)
     else:
         ctx.log(
-            'Immich switched off: its containers were removed. Its photos, database and settings are kept on the SSD; '
-            'set "deploy_immich": true under "photos" and run setup again to bring it back.'
+            'Immich switched off: its containers were removed. Its photos, database and settings stay on the apps drive. '
+            'To bring it back, set "deploy_immich": true under "photos" and run setup again.'
         )
 
 
@@ -362,7 +362,9 @@ def start_cut_off_setup_again(ctx, compose, db):
     Without a database there is nothing the missing .env could unlock, so this step
     starts again; with one, its password is unknown and a person must look."""
     if has_files(db):
-        raise RuntimeError('Immich has a database but its .env file is missing; files preserved for inspection')
+        raise RuntimeError(
+            'Immich has a database, but its settings file (.env) is missing. Setup leaves its files as they are, so you can look at them first'
+        )
     ctx.log('Finishing an Immich setup that was interrupted')
     compose.unlink()
 
@@ -378,7 +380,9 @@ def immich_release(ctx, env, wanted, places):
     upload, db = places
     ver = env_value(checked_env(env, upload, db), 'IMMICH_VERSION')
     if not version_ok(ver):
-        raise RuntimeError('Existing Immich .env has no valid IMMICH_VERSION; file preserved for inspection')
+        raise RuntimeError(
+            'Immich\'s settings file (.env) has no valid IMMICH_VERSION. Setup leaves the file as it is, so you can look at it first'
+        )
     ctx.log(f'Finishing an interrupted Immich setup (release {ver})')
     return ver
 

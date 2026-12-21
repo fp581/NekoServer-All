@@ -32,21 +32,21 @@ const CSP:&str="default-src 'none'; script-src 'self'; style-src 'self'; img-src
 /// Every error the dashboard server answers with. Short, stable codes: the page and
 /// DASHBOARD.md explain each one (E01/E02/E12 are detected by the page itself).
 pub const ERRORS: &[(&str, u16, &str)] = &[
-    ("E10", 503, "Readings not ready yet"),
-    ("E11", 503, "Readings could not be read"),
-    ("E20", 503, "Live readings unavailable"),
+    ("E10", 503, "No readings yet"),
+    ("E11", 503, "Can’t read the latest readings"),
+    ("E20", 503, "No live readings right now"),
     // Not "fan and light control" (its first job): the control service also unlocks the
     // PIN for app restarts, updates and Ask Neko, where that title made no sense.
     ("E21", 503, "The control service is not running"),
     ("E40", 404, "Page not found"),
     ("E41", 403, "Open the dashboard from its own address"),
-    ("E42", 400, "Request not supported"),
+    ("E42", 400, "This request is not supported"),
     ("E43", 403, "Enter your PIN to change this"),
     ("E44", 403, "Wrong PIN"),
-    ("E45", 429, "Too many tries; wait a while"),
-    ("E46", 503, "The change could not be saved"),
-    ("E47", 409, "Not now: something else is using it"),
-    ("E48", 403, "Protected: can't be stopped from here"),
+    ("E45", 429, "Too many wrong PINs"),
+    ("E46", 503, "Your change could not be saved"),
+    ("E47", 409, "Not now, your server is busy"),
+    ("E48", 403, "This can’t be stopped from here"),
 ];
 /// The HTTP status for a coded answer from the control service.
 fn status_of(code: &str) -> u16 {
@@ -351,7 +351,7 @@ fn ask_control(socket: &Path, request: &Value) -> std::result::Result<Value, &'s
 }
 
 /// The Drives page's fields (storage.rs checks each one).
-const STORAGE_FIELDS: [&str; 11] = [
+const STORAGE_FIELDS: [&str; 13] = [
     "disk",
     "serial",
     "size_bytes",
@@ -364,6 +364,11 @@ const STORAGE_FIELDS: [&str; 11] = [
     "array",
     // The move window's tick for a move that backs a kind up on its own drive.
     "beside_ok",
+    // "Stop using this drive" for a drive that is away and holds an old copy: the tick
+    // that NekoServer then forgets that copy.
+    "old_copy_ok",
+    // "Erase and prepare" for a disk a mirror could take: the tick for an Extra drive.
+    "extra_ok",
 ];
 // The Media folders page's fields. "slot": the folder a remove names. "backup": the music
 // backup's answer. "drive": the Extra drive a folder is made on. "when_full": a folder made
@@ -394,7 +399,7 @@ const ADD_FIELDS: [&str; 2] = ["item", "option"];
 /// Kit's USB key and passphrase, and the nest's tidy-up. A field left out here never
 /// reaches the page from a real browser, even though the page's own tests (which call it
 /// directly) pass; the test every_field_the_nest_page_reads_is_passed_on guards this.
-const NEST_FIELDS: [&str; 37] = [
+const NEST_FIELDS: [&str; 39] = [
     "name",
     "quota_gb",
     "login",
@@ -413,12 +418,16 @@ const NEST_FIELDS: [&str; 37] = [
     "snapshot",
     "target",
     "paths",
+    // A restore of the whole restore point, which naming no folder never means.
+    "everything",
     "drive",
     "passphrase",
     // "Bring back one file": the folder to look in (nest/page.rs browse).
     "path",
     // Which nest this home's request is for, or "new".
     "nest",
+    // Where the owner keeps the Recovery Kit when not on a USB key (nest/page.rs kit_kept).
+    "how",
     // The family library (nest/library.rs): a family member, their Tailscale login,
     // what they may see and how much they may stream and ask for; the owner's filter of
     // the titles, and the titles marked.
@@ -498,8 +507,17 @@ pub fn control_request(op: &str, body: &Value, who: &Who, token: Option<&str>) -
     if op == "app_download_vpn" {
         copy_fields(&mut request, body, &VPN_FIELDS);
     }
+    // "Old backups may go": the old backups' origins the Backups page showed.
+    if op == "app_old_backups_go" {
+        copy_fields(&mut request, body, &["origins"]);
+    }
     if op == "app_add" {
         copy_fields(&mut request, body, &ADD_FIELDS);
+    }
+    // "Take these cards back": the set and the card numbers the page showed, which the
+    // control service and the card job check against the cards plugged in (cards/tasks.rs).
+    if op == "cards_take_back" {
+        copy_fields(&mut request, body, &["set", "numbers"]);
     }
     // The fan cards: a group's id, name, outputs and removal, and the name given to an
     // output or a fan, each for its own request only (control.rs checks each one).
@@ -747,7 +765,8 @@ fn merge_nvidia(value: &mut Value, status: &Value, now: f64) {
                 gpu["sampled_at"] = json!(at);
                 gpu["source"] = json!("NVIDIA driver (every minute)");
             } else {
-                gpu["source"] = json!("NVIDIA readings are out of date (the collector stopped)");
+                gpu["source"] =
+                    json!("NVIDIA readings are out of date: the program that reads them stopped");
             }
         }
     }
@@ -1036,6 +1055,7 @@ const CONTROL_OPS: &[(&str, &str)] = &[
     ("release-channel", "app_release_channel"),
     ("app-streaming-key", "app_streaming_key"),
     ("download-vpn", "app_download_vpn"),
+    ("old-backups-go", "app_old_backups_go"),
     ("app-add", "app_add"),
     ("desktop-close", "desktop_close"),
     ("desktop-force", "desktop_force"),
@@ -1081,6 +1101,8 @@ const CONTROL_OPS: &[(&str, &str)] = &[
     ("nest-machine-sign-in", "nest_machine_sign_in"),
     ("nest-browse", "nest_browse"),
     ("nest-forget", "nest_forget"),
+    ("nest-start-new-backups", "nest_start_new_backups"),
+    ("nest-kit-kept", "nest_kit_kept"),
     // The family library (nest/library.rs).
     ("nest-library", "nest_library"),
     ("nest-library-sign-in", "nest_library_sign_in"),
@@ -1644,6 +1666,13 @@ pub(crate) mod tests {
         let tick = json!({"kind": "photos", "to": "d3", "beside_ok": true});
         let request = control_request("app_data_move", &tick, &Who::default(), None);
         assert_eq!(request["beside_ok"], true, "{request}");
+        // So do the ticks for an away drive's old copy and for a disk a mirror could take.
+        let tick = json!({"drive": "d3", "old_copy_ok": true});
+        let request = control_request("app_drive_release", &tick, &Who::default(), None);
+        assert_eq!(request["old_copy_ok"], true, "{request}");
+        let tick = json!({"disk": "ata-X_1", "how": "erase", "extra_ok": true});
+        let request = control_request("app_drive_use", &tick, &Who::default(), None);
+        assert_eq!(request["extra_ok"], true, "{request}");
         let request = control_request("app_media_change", &drive, &Who::default(), None);
         assert!(request.get("disk").is_none() && request.get("confirm").is_none());
         let request = control_request("app_restart", &body, &Who::default(), None);
@@ -2955,6 +2984,18 @@ mod split_tests {
             accept_new(&listener, &mut pending);
         }
         assert_eq!(pending.len(), 3);
+    }
+
+    #[test]
+    fn take_back_is_given_the_cards_the_page_showed() {
+        let body = json!({"set": "s", "numbers": [1, 2], "pin": "1"});
+        let request = control_request("cards_take_back", &body, &Who::default(), None);
+        assert_eq!(
+            (&request["set"], &request["numbers"]),
+            (&json!("s"), &json!([1, 2]))
+        );
+        let other = control_request("cards_list", &body, &Who::default(), None);
+        assert!(other.get("numbers").is_none());
     }
 
     #[test]

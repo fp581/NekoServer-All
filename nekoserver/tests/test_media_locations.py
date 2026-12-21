@@ -956,15 +956,15 @@ class MediaFoldersTests(unittest.TestCase):
         self.assertEqual(
             moved,
             [
-                'Sonarr keeps the shows it has already in their folders in /data/tv: a new episode of a show you '
-                'follow still goes there. To move them to /data/existing/tv too, open Sonarr, press Select, tick '
+                'Sonarr keeps saving the shows it already has in their folders in /data/tv. For example, a new '
+                'episode of a show you follow still goes there. To move them to /data/existing/tv too, open Sonarr, press Select, tick '
                 'them, press Edit, choose /data/existing/tv as the Root Folder and answer yes to moving the files.'
             ],
         )
         # Back to the library: the folder they went to is read-only now, and that is said.
         back = self.pc.ask(change='target', kind='tv', target='library')
         (said,) = [n for n in back['notes'] if n.startswith('Sonarr keeps')]
-        self.assertIn('in /data/existing/tv: a new episode', said)
+        self.assertIn('in /data/existing/tv. For example, a new episode', said)
         self.assertIn('but that folder is read-only now, so Sonarr cannot save it there until they are moved', said)
         self.assertIn('choose /data/tv as the Root Folder', said)
         # A folder connected without new downloads changes nothing in Radarr: nothing said.
@@ -998,8 +998,8 @@ class MediaFoldersTests(unittest.TestCase):
         before = tree(self.pc.nas)
         answer = self.pc.ask(change='remove', kind='movies', slot='movies')
         self.assertEqual(answer['state'], 'done', answer)
-        self.assertIn('is taken away from your films', answer['message'])
-        self.assertIn('were not touched: nothing was deleted', answer['message'])
+        self.assertIn('is disconnected from your films', answer['message'])
+        self.assertIn('did not touch the files in', answer['message'])
         self.assertIn('New films are saved in the NekoServer library', ' '.join(answer['notes']))
         self.assertEqual(self.pc.settings()['placement']['movies']['extra'], [])
         self.assertEqual(self.pc.settings(self.pc.own)['placement']['movies']['extra'], [])
@@ -1233,7 +1233,7 @@ class DriveFolderTests(unittest.TestCase):
         import storage_jobs
 
         said = storage_jobs.release_problem(self.pc.settings(), 'd4', [])
-        self.assertIn('Take it out on the Media folders page first', said)
+        self.assertIn('Press Disconnect folder for it on the Media folders page first', said)
         # Asked again: said, nothing changed.
         before = self.pc.settings()
         again = self.make()
@@ -1247,7 +1247,7 @@ class DriveFolderTests(unittest.TestCase):
         answer = self.make(downloads=False, when_full=True)
         self.assertEqual(answer['state'], 'done', answer)
         made = self.d4 / 'media' / 'movies'
-        self.assertIn('It takes new films by itself once the drive they are saved on now is full', answer['message'])
+        self.assertIn('It takes new films by itself once the drive they go to now is full', answer['message'])
         self.assertIn(str(self.pc.media / 'library' / 'movies'), answer['message'])
         films = self.kind(answer)
         self.assertEqual((films['target'], films['folders'][0]['when_full']), ('library', True))
@@ -1295,7 +1295,7 @@ class DriveFolderTests(unittest.TestCase):
         self.pc.steps = lambda: {**steps, 'root_folders': restarting}
         switched = self.pc.ask(change='target', kind='movies', target='movies', full=True)
         self.assertEqual(switched['state'], 'partial', switched)
-        self.assertIn('made again in ten minutes', switched['message'])
+        self.assertIn('tries the switch again in ten minutes', switched['message'])
         self.assertEqual(self.pc.settings(), before)
         # Only the backups' own list not brought up to date: the apps were told, so the
         # switch stays (put back, it would be made again for good).
@@ -1342,6 +1342,30 @@ class DriveFolderTests(unittest.TestCase):
                          {'change': 'target', 'kind': 'tv', 'target': 'tv', 'full': True})  # fmt: skip
         self.assertRegex(request['id'], r'^[0-9a-f]{16}$')
 
+    def test_two_kinds_switched_in_one_timer_run_end_in_one_answer_with_the_worst_state(self):
+        """Films end "partial" (Radarr not told), then shows "done": each run writes the one
+        answer the page reads, so the films' trouble must not be written over."""
+        said = {
+            'movies': ('partial', 'Not every app could be told about the extra room.', ['root_folders']),
+            'tv': ('done', 'New shows are saved in the extra room now.', []),
+        }
+        with tempfile.TemporaryDirectory() as folder:
+
+            def ran(settings, request, also, quiet=False):
+                asked = json.loads(Path(request).read_text())
+                state, message, failed = said[asked['kind']]
+                answer = {'id': asked['id'], 'asked': asked, 'state': state, 'message': message, 'failed': failed}
+                media_locations.write_result(folder, {**answer, 'notes': [], 'log': []})
+                return 0
+
+            due = lambda config: [('movies', 'movies'), ('tv', 'tv')]  # noqa: E731
+            media_locations.overflow(self.pc.kept, None, folder, due=due, run_change=ran)
+            answer = json.loads((Path(folder) / media_locations.FACTS['result']).read_text())
+        self.assertEqual(answer['state'], 'partial')
+        self.assertIn('Films: Not every app could be told about the extra room.', answer['message'])
+        self.assertIn('Shows: New shows are saved in the extra room now.', answer['message'])
+        self.assertEqual(answer['failed'], ['root_folders'])
+
     def test_a_change_waits_for_an_unfinished_update_or_drives_job_and_so_does_the_timer(self):
         """A change restarts the media apps and writes into their settings: never while an
         app update waits to be undone, or a Drives change stopped part-way. The timer's
@@ -1349,7 +1373,7 @@ class DriveFolderTests(unittest.TestCase):
         self.assertEqual(self.make(downloads=False, when_full=True)['state'], 'done')
         before = self.pc.settings()
         restarts = [c for c in self.pc.calls() if c.startswith('docker compose')]
-        words = 'A change on the Drives page is not finished yet (restart the computer)'
+        words = 'A change on the Drives page is not finished yet (if it stopped half way, restart your server)'
         with mock.patch.object(migrate, 'unfinished_job', return_value=words):
             answer = self.pc.ask(change='add', kind='movies', path=str(self.pc.films), how='in_place', downloads=True)
             self.assertEqual(answer['state'], 'refused')
@@ -1479,7 +1503,7 @@ class DriveFolderTests(unittest.TestCase):
         answer = self.make(downloads=False, when_full=True)
         self.assertEqual(answer['state'], 'done', answer)
         self.assertIn(media_locations.THEIRS.format(path=made), answer['notes'])
-        self.assertIn('It takes new films by itself once the drive they are saved on now is full', answer['message'])
+        self.assertIn('It takes new films by itself once the drive they go to now is full', answer['message'])
         entry = self.pc.settings()['placement']['movies']['extra'][0]
         self.assertEqual((entry.get('when_full'), 'made' in entry), (True, False))
         self.assertTrue(self.kind(answer)['folders'][0]['when_full'])
@@ -1591,7 +1615,7 @@ class DriveFolderTests(unittest.TestCase):
         self.pc.save_state()
         away = self.make()
         self.assertEqual(away['state'], 'refused')
-        self.assertIn('Extra drive d4 is not connected now', away['message'])
+        self.assertIn('Extra drive d4 is not connected', away['message'])
         self.assertEqual(self.kind(away)['drives'], [], 'not offered while it is away')
         self.assertFalse((self.d4 / 'media').exists())
         self.assertEqual(self.pc.settings(), before)
@@ -1601,7 +1625,7 @@ class DriveFolderTests(unittest.TestCase):
         (self.d4 / 'media').symlink_to(self.pc.nas)
         linked = self.make()
         self.assertEqual(linked['state'], 'refused')
-        self.assertIn('is not a folder NekoServer can make', linked['message'])
+        self.assertIn('NekoServer cannot make the folder', linked['message'])
         self.assertFalse((self.pc.nas / 'movies').exists())
         self.assertEqual(self.pc.settings(), before)
 

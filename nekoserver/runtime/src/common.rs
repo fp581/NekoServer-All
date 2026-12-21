@@ -41,14 +41,14 @@ impl From<std::io::Error> for Error {
         // drive), instead of only "No space left on device (os error 28)".
         if matches!(e.raw_os_error(), Some(libc::ENOSPC) | Some(libc::EDQUOT)) {
             return Self(format!(
-                "{DRIVE_FULL} ({e}): make room on it, or move to a bigger drive"
+                "{DRIVE_FULL} ({e}). Free up space on it, or move to a bigger drive"
             ));
         }
         Self(format!("Filesystem or process operation failed: {e}"))
     }
 }
 /// How the error of a full drive begins (see From<std::io::Error>).
-const DRIVE_FULL: &str = "The drive it was writing to is full";
+const DRIVE_FULL: &str = "The drive NekoServer was saving to is full";
 /// Whether `e` says that the drive written to is full.
 pub fn drive_full(e: &Error) -> bool {
     e.0.starts_with(DRIVE_FULL)
@@ -73,13 +73,13 @@ pub fn at(e: std::io::Error, path: &Path) -> Error {
 pub fn not_started(e: std::io::Error, program: &str) -> Error {
     if e.kind() == std::io::ErrorKind::NotFound {
         return Error(format!(
-            "The program {program} is not installed, so it could not be started ({e}). Run  sudo bash install.sh  again: it installs what NekoServer needs"
+            "The program {program} is not installed, so it could not start ({e}). Run setup again: it installs what NekoServer needs. The command is: sudo bash install.sh"
         ));
     }
-    Error(format!("The program {program} could not be started: {e}"))
+    Error(format!("The program {program} could not start: {e}"))
 }
 /// What to do about a settings file of NekoServer's own that is missing or damaged.
-const WRITE_ANEW: &str = "Run  sudo bash install.sh  again: it writes the file anew";
+const WRITE_ANEW: &str = "Run setup again to write a new one. The command is: sudo bash install.sh";
 /// A settings file setup wrote is there (`whose`: "The heartbeat's"): its details, or
 /// that it is missing, by name, with what to do.
 pub fn settings_there(path: &Path, whose: &str) -> Result<fs::Metadata> {
@@ -96,7 +96,7 @@ pub fn settings_json(path: &Path, whose: &str, limit: usize) -> Result<Value> {
     settings_there(path, whose)?;
     serde_json::from_slice(&bytes(path, limit)?).map_err(|e| {
         Error(format!(
-            "{whose} settings file {} is not valid JSON ({e}): it was changed by hand or is damaged. {WRITE_ANEW}",
+            "{whose} settings file {} cannot be read ({e}). Someone changed it by hand, or it is damaged. {WRITE_ANEW}",
             path.display()
         ))
     })
@@ -294,7 +294,7 @@ pub fn on_drive(path: &Path) -> Result<()> {
     for (root, dev) in drives {
         if path.starts_with(&root) && !fs::metadata(&root).is_ok_and(|m| m.dev() == dev) {
             return Err(Error(format!(
-                "The drive mounted at {} is gone (disconnected, or it failed) partway through the backup, so the backup stopped; nothing was written onto the system disk instead. Reconnect the drive and run the backup again",
+                "The drive at {} went away during the backup: it was unplugged, or it failed. The backup stopped, and nothing was saved on the system drive instead. Connect the drive again, then run the backup again",
                 root.display()
             )));
         }
@@ -799,20 +799,21 @@ pub fn complete_snapshots(root: &Path) -> Result<Vec<(AgeKey, String)>> {
 /// Delete the oldest complete snapshots in `root`, keeping the newest `keep` (0 keeps
 /// all). Hidden `.partial` stages and anything else are left alone. `newest` (the one
 /// just published, even if a clock jump made its name sort first) and `protected` (one
-/// that still holds files later runs left out) are never deleted; `protected` is kept on
-/// top of `keep`. Returns the removed names.
+/// that still holds files later runs left out; those from before the drive was replaced,
+/// origin.rs) are never deleted; `protected` ones are kept on top of `keep`. Returns the
+/// removed names.
 pub fn prune_snapshots(
     root: &Path,
     keep: u64,
     newest: Option<&str>,
-    protected: Option<&str>,
+    protected: &[String],
 ) -> Result<Vec<String>> {
     if keep == 0 || !root.is_dir() {
         return Ok(vec![]);
     }
     let found: Vec<(AgeKey, String)> = complete_snapshots(root)?
         .into_iter()
-        .filter(|(_, name)| Some(name.as_str()) != newest && Some(name.as_str()) != protected)
+        .filter(|(_, name)| Some(name.as_str()) != newest && !protected.contains(name))
         .collect();
     let ahead: Vec<&str> = found
         .iter()
@@ -1208,13 +1209,13 @@ pub fn lock(path: &Path) -> Result<File> {
     if !f.metadata()?.is_file() {
         // Not another job, and never waited for: something else is where the lock goes.
         return Err(Error::new(&format!(
-            "{} is not an ordinary file, so it cannot be used as a job's lock: something else was put in its place",
+            "{} is not an ordinary file, so it cannot be used as a task's lock. Something else was put in its place",
             path.display()
         )));
     }
     if f.try_lock().is_err() {
         return Err(Error::new(&format!(
-            "{LOCK_BUSY}: {} is at work, and only one of these jobs runs at a time. This one did not start; it runs at its next time, or start it again once the other has finished",
+            "{LOCK_BUSY}: {} is running, and only one of these tasks runs at a time. This one did not start. It runs at its next time, or you can start it again when the other is done",
             holder(path)
         )));
     }
@@ -1223,7 +1224,7 @@ pub fn lock(path: &Path) -> Result<File> {
 /// How `lock` begins what it says when another job holds the lock. Any other failure
 /// (the drive turned read-only, say) is not another job, and waiting hours for it would
 /// help nothing.
-const LOCK_BUSY: &str = "Another job is running";
+const LOCK_BUSY: &str = "Another task is running";
 fn busy(e: &Error) -> bool {
     e.to_string().starts_with(LOCK_BUSY)
 }
@@ -1249,7 +1250,7 @@ fn holder(path: &Path) -> String {
         })
         .unwrap_or_else(|| ANOTHER_JOB.to_string())
 }
-const ANOTHER_JOB: &str = "another NekoServer job";
+const ANOTHER_JOB: &str = "another NekoServer task";
 /// A NekoServer job named in words from its command line (`nekoserver-runtime
 /// music-backup --config ...`, or one of setup's Python programs); None for any other
 /// program.
@@ -1260,13 +1261,13 @@ fn job_in_words(command: &[&str]) -> Option<String> {
         return Some(match job {
             "maintenance" | "maintenance-resume" => "the monthly update".to_string(),
             "update-apps" => "an app update".to_string(),
-            "update-check" => "the daily look for new app versions".to_string(),
+            "update-check" => "the daily check for new app versions".to_string(),
             "preservation" => "the nightly photo backup".to_string(),
             "weekly" => "the weekly USB copy".to_string(),
             "music-backup" => "the music backup".to_string(),
             "app-snapshot" | "app-resume" => "the app backup".to_string(),
             "host-snapshot" | "host-resume" => "the system backup".to_string(),
-            "drive-return" => "the start of the apps after a drive came back".to_string(),
+            "drive-return" => "starting the apps after a drive came back".to_string(),
             "" => ANOTHER_JOB.to_string(),
             other => format!("{ANOTHER_JOB} ({other})"),
         });
@@ -1281,7 +1282,7 @@ fn job_in_words(command: &[&str]) -> Option<String> {
 /// What a job says once when it starts to wait for the lock at `path`.
 fn waiting_line(who: &str, max: Duration) -> String {
     format!(
-        "Waiting for {who} to finish: only one of these jobs runs at a time. This one starts by itself as soon as the other is done (it waits up to {})",
+        "Waiting for {who} to finish. Only one of these tasks runs at a time. This one starts by itself as soon as the other is done. It waits up to {}",
         plural(max.as_secs().div_ceil(60), "minute", "minutes")
     )
 }
@@ -1299,7 +1300,7 @@ fn still_held(path: &Path, max: Duration) -> Error {
         .map(|first| first.to_uppercase().chain(who).collect::<String>())
         .unwrap_or_default();
     Error::new(&format!(
-        "{who} {WAITED_OUT} {}, so this job did not start (the other one holds {}). It runs at its next time; if the other job never ends, restart the PC",
+        "{who} {WAITED_OUT} {}, so this task did not start. The other one holds {}. This task runs at its next time. If the other one never ends, restart your server",
         plural(max.as_secs() / 60, "minute", "minutes"),
         path.display()
     ))
@@ -1422,10 +1423,10 @@ fn lock_wait_giving_way(
         if start.elapsed() >= limit {
             return Err(match holder {
                 Holder::Setup => Error::new(&format!(
-                    "{POSTPONED} (sudo bash install.sh holds the backups' lock, perhaps waiting at a question); this run did not fail and runs again at its next time"
+                    "{POSTPONED}, perhaps waiting for an answer to a question. This run did not fail: it runs again at its next time. Setup is the command sudo bash install.sh"
                 )),
                 Holder::Work => Error::new(&format!(
-                    "{POSTPONED_FOR_WORK} (the Drives, Media folders or Updates page shows it); this run did not fail and runs again at its next time"
+                    "{POSTPONED_FOR_WORK}. The Drives, Media folders or Updates page shows it. This run did not fail: it runs again at its next time"
                 )),
                 Holder::Other => still_held(path, max),
             });
@@ -1680,6 +1681,50 @@ pub fn failed(args: &[&str], code: i32, what: &str) -> Error {
         }
     ))
 }
+/// Said of a program `command` stopped at its time limit (`took_too_long` looks for it).
+const TIME_LIMIT_FOR_IT: &str = "NekoServer's time limit for it";
+/// Whether `e` is a program `command` stopped at its time limit.
+pub fn took_too_long(e: &Error) -> bool {
+    e.to_string().contains(TIME_LIMIT_FOR_IT)
+}
+fn too_much_output(args: &[&str]) -> String {
+    format!(
+        "{} printed more than NekoServer reads (2 MB), so it was stopped",
+        command_name(args)
+    )
+}
+/// A program as people know it: its name and what it was asked to do (the plain words
+/// before its first file or option value, at most two), "docker image save", not its
+/// options and paths.
+pub fn command_name(args: &[&str]) -> String {
+    let program = Path::new(args.first().copied().unwrap_or(""))
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let words = args
+        .iter()
+        .skip(1)
+        .filter(|a| !a.is_empty() && a.bytes().all(|b| b.is_ascii_lowercase()))
+        .take(2);
+    std::iter::once(program.as_str())
+        .chain(words.copied())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+/// `seconds` in words: "1 second", "30 minutes", "2 hours and 16 minutes".
+pub fn duration_words(seconds: u64) -> String {
+    let (hours, minutes) = (seconds / 3600, seconds % 3600 / 60);
+    match (seconds, hours, minutes) {
+        (0..120, _, _) => plural(seconds, "second", "seconds"),
+        (_, 0..2, _) => plural(seconds / 60, "minute", "minutes"),
+        (_, _, 0) => plural(hours, "hour", "hours"),
+        _ => format!(
+            "{} and {}",
+            plural(hours, "hour", "hours"),
+            plural(minutes, "minute", "minutes")
+        ),
+    }
+}
 /// The package managers: never killed (see `command`), as setup's host.run_command.
 const PACKAGE_TOOLS: [&str; 5] = ["pacman", "apt-get", "dpkg", "dnf", "zypper"];
 /// How long a package manager asked to stop as Ctrl+C asks gets before SIGTERM.
@@ -1758,7 +1803,7 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
         if patient && late {
             stop_patiently(&mut child, pid);
             return Err(Error::new(&format!(
-                "{program} was still at work after {} minutes, NekoServer's time limit for it, so it was asked to stop and let finish the step it was on",
+                "{program} was still running after {} minutes, NekoServer's time limit for it. It was asked to stop after finishing the step it was on",
                 timeout / 60
             )));
         }
@@ -1776,7 +1821,15 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
             thread::spawn(move || {
                 let _ = child.wait();
             });
-            return Err(Error::new("Command timeout or oversized output"));
+            // Which of the two, and which program: the reason reaches the dashboard.
+            return Err(Error::new(&match late {
+                true => format!(
+                    "{} took longer than {}, {TIME_LIMIT_FOR_IT}, so it was stopped",
+                    command_name(args),
+                    duration_words(timeout)
+                ),
+                false => too_much_output(args),
+            }));
         }
         if let Some(s) = child.try_wait()? {
             break s;
@@ -1796,7 +1849,7 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
     let tail = joined(errors, Duration::from_secs(5)).unwrap_or_default();
     LAST_STDERR.with(|last| *last.borrow_mut() = String::from_utf8_lossy(&tail).into_owned());
     if output.len() > 2_000_000 && !patient {
-        return Err(Error::new("Oversized command output"));
+        return Err(Error::new(&too_much_output(args)));
     }
     Ok((
         status.code().unwrap_or(-1),
@@ -2575,7 +2628,7 @@ mod lock_tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.starts_with("dnf was still at work after 0 minutes"),
+            error.starts_with("dnf was still running after 0 minutes"),
             "{error}"
         );
         let _ = (fs::remove_file(&note), fs::remove_file(&listening));
@@ -2760,7 +2813,7 @@ mod lock_tests {
             // folder on the system disk): nothing is made or published below it.
             let _held = expect_device(&mount, dev + 1).unwrap();
             let error = directory(&mount.join("backups/more"), 0o755).unwrap_err();
-            assert!(error.to_string().contains("is gone"), "{error}");
+            assert!(error.to_string().contains("went away"), "{error}");
             assert!(atomic(&mount.join("backups/note2.txt"), b"x", 0o600).is_err());
             fs::write(mount.join("backups/temp"), b"x").unwrap();
             assert!(publish(&mount.join("backups/temp"), &mount.join("backups/done")).is_err());
@@ -2804,7 +2857,7 @@ mod lock_tests {
             let held = expect_device(&root, dev + 1).unwrap();
             let said = held.unless_gone(raw()).unwrap_err().to_string();
             assert!(
-                said.contains("is gone (disconnected, or it failed)"),
+                said.contains("went away during the backup: it was unplugged, or it failed"),
                 "{said}"
             );
         }
@@ -2839,11 +2892,11 @@ mod lock_tests {
         for full in [libc::ENOSPC, libc::EDQUOT] {
             let error = Error::from(std::io::Error::from_raw_os_error(full)).to_string();
             assert!(
-                error.starts_with("The drive it was writing to is full ("),
+                error.starts_with("The drive NekoServer was saving to is full ("),
                 "{error}"
             );
             assert!(
-                error.contains("make room on it, or move to a bigger drive"),
+                error.contains("Free up space on it, or move to a bigger drive"),
                 "{error}"
             );
         }
@@ -2883,7 +2936,7 @@ mod lock_tests {
             ["snapshot-100-1", "snapshot-200-1", "snapshot-300-1"]
         );
         assert_eq!(
-            prune_snapshots(&root, 2, Some("snapshot-300-1"), None).unwrap(),
+            prune_snapshots(&root, 2, Some("snapshot-300-1"), &[]).unwrap(),
             ["snapshot-100-1"]
         );
         let mut left: Vec<String> = fs::read_dir(&root)
@@ -2921,6 +2974,55 @@ mod lock_tests {
         let start = Instant::now();
         assert!(command(&["sleep", "30"], 1).is_err());
         assert!(start.elapsed() < Duration::from_secs(5));
+    }
+    /// A program stopped by NekoServer says which it was, and why: its time limit, or more
+    /// output than is read. Both used to say only "Command timeout or oversized output".
+    #[test]
+    fn a_stopped_program_says_whether_it_took_too_long_or_said_too_much() {
+        let slow = command(&["sleep", "30"], 1).unwrap_err();
+        assert_eq!(
+            slow.to_string(),
+            "sleep took longer than 1 second, NekoServer's time limit for it, so it was stopped"
+        );
+        assert!(took_too_long(&slow));
+        let chatty = command(&["sh", "-c", "head -c 3000000 /dev/zero"], 30).unwrap_err();
+        assert_eq!(
+            chatty.to_string(),
+            "sh printed more than NekoServer reads (2 MB), so it was stopped"
+        );
+        assert!(!took_too_long(&chatty));
+        // Docker is named with what it was asked to do, not with its options.
+        let save = [
+            "docker",
+            "--host",
+            "unix:///var/run/docker.sock",
+            "image",
+            "save",
+            "--output",
+            "/x/images.tar",
+            "sha256:a",
+        ];
+        assert_eq!(command_name(&save), "docker image save");
+        let up = [
+            "docker",
+            "--host",
+            "unix:///var/run/docker.sock",
+            "compose",
+            "-p",
+            "neko-jellyfin",
+            "-f",
+            "/x.json",
+            "up",
+            "-d",
+        ];
+        assert_eq!(command_name(&up), "docker compose up");
+        assert_eq!(
+            command_name(&["tar", "--create", "--file", "/x/data.tar"]),
+            "tar"
+        );
+        assert_eq!(duration_words(1800), "30 minutes");
+        assert_eq!(duration_words(8200), "2 hours and 16 minutes");
+        assert_eq!(duration_words(21600), "6 hours");
     }
     #[test]
     fn stacked_mounts_give_the_one_in_effect() {
@@ -2972,7 +3074,8 @@ mod lock_tests {
             json_from(&gone, 100).unwrap_err().to_string(),
         ] {
             assert!(
-                said.contains(&shown) && said.contains("is not valid JSON ("),
+                said.contains(&shown)
+                    && (said.contains("is not valid JSON (") || said.contains("cannot be read (")),
                 "{said}"
             );
             assert!(said.contains("line 1"), "{said}");
@@ -3013,7 +3116,7 @@ mod lock_tests {
         assert!(busy(&Error::new(&said)), "{said}");
         assert!(!said.contains("unsafe lock"), "{said}");
         assert!(
-            said.contains("only one of these jobs runs at a time"),
+            said.contains("only one of these tasks runs at a time"),
             "{said}"
         );
         assert!(said.contains("did not start"), "{said}");
@@ -3044,10 +3147,10 @@ mod lock_tests {
             .unwrap()
             .contains("recover.py"));
         assert_eq!(job(&["sleep", "30"]), None);
-        assert_eq!(job(&[runtime]).unwrap(), "another NekoServer job");
+        assert_eq!(job(&[runtime]).unwrap(), "another NekoServer task");
         assert_eq!(
             job(&[runtime, "notify"]).unwrap(),
-            "another NekoServer job (notify)"
+            "another NekoServer task (notify)"
         );
         // A real holder: another process with a job's command line holds the lock.
         // (python3 holds it itself: a lock taken by the flock command is listed under

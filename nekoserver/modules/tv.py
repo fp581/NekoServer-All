@@ -69,7 +69,7 @@ def previous_user(config):
 
 
 CHOOSE_TV_USER = (
-    'put the name you log in to this PC\'s desktop with under "user" in "tv" in the settings, then run setup again'
+    'Put the name you log in to this PC\'s desktop with under "user" in "tv" in the settings, then run setup again'
 )
 
 
@@ -80,7 +80,7 @@ def account(name=None, uid=None):
         return pwd.getpwnam(name) if name is not None else pwd.getpwuid(uid)
     except KeyError:
         shown = f'"{name}"' if name is not None else f'number {uid}'
-        raise RuntimeError(f'There is no account {shown} on this PC for the TV; {CHOOSE_TV_USER}') from None
+        raise RuntimeError(f'There is no account {shown} on this PC for the TV. {CHOOSE_TV_USER}') from None
 
 
 def desktop_user(config):
@@ -95,11 +95,11 @@ def desktop_user(config):
         else:
             uid = config.get('media', {}).get('uid', 1000)
             if type(uid) is not int:
-                raise RuntimeError(f'The media user number in the settings is not a number; {CHOOSE_TV_USER}')
+                raise RuntimeError(f'The media user number in the settings is not a number. {CHOOSE_TV_USER}')
             user = account(uid=uid)
     else:
         if not isinstance(selected, str) or not re.fullmatch(r'[a-z_][a-z0-9_-]*[$]?', selected):
-            raise RuntimeError(f'The TV user in the settings is not an account name; {CHOOSE_TV_USER}')
+            raise RuntimeError(f'The TV user in the settings is not an account name. {CHOOSE_TV_USER}')
         user = account(selected)
     home = safe_path(user.pw_dir)
     if (
@@ -112,7 +112,7 @@ def desktop_user(config):
         or home.stat().st_uid != user.pw_uid
     ):
         raise RuntimeError(
-            'Steam on your TV needs an existing non-root desktop user with an owned home directory; set tv.user'
+            'Steam on your TV needs a desktop account that is not root and owns its home folder. Set "user" under "tv" in my-config.json'
         )
     return user, home
 
@@ -285,9 +285,13 @@ def check_launchers(destinations, user, home, recorded):
         path = safe_path(given)
         current = path.exists() and path.is_file() and path.read_text(errors='replace') == text
         if path.exists() and not current and not own_launcher(path, home, user, recorded):
-            raise RuntimeError('Existing TV launcher differs; custom shortcut preserved')
+            raise RuntimeError(
+                'The TV shortcut there is not the one NekoServer made. Setup leaves your shortcut as it is'
+            )
         if path.exists() and (path.stat().st_uid != user.pw_uid or not path.stat().st_mode & 0o100):
-            raise RuntimeError('Existing TV launcher ownership/executable mode needs review; file preserved')
+            raise RuntimeError(
+                'The TV shortcut there has the wrong owner, or cannot be started. Setup leaves the file as it is: look at it, then run setup again'
+            )
         check_folders_on_the_way(path, user, home)
 
 
@@ -342,7 +346,7 @@ def power_setup(user, home, run=command, blocked=None):
         return {
             'check': IDLE_CHECK,
             'status': 'needs_setup',
-            'reason': 'GNOME AC suspend setting unavailable/locked; review desktop power settings',
+            'reason': 'Setup cannot change the desktop\'s sleep setting on power (it is missing or locked). Check the desktop\'s power settings',
         }
     result = call(['set', SCHEMA, POWER_KEY, 'nothing'])
     saved = call(['get', SCHEMA, POWER_KEY])
@@ -558,7 +562,7 @@ def run(ctx):
         }
     return {
         'status': 'configured',
-        'reason': 'Steam on your TV is set up and its tests were confirmed by you; see tv-setup.json',
+        'reason': 'Steam on your TV is set up, and you confirmed its tests (tv-setup.json)',
     }
 
 
@@ -673,7 +677,7 @@ def packages_installed(ctx, family, packages, flatpak):
             family.install(missing, timeout=1800)
         except RuntimeError as exc:
             raise RuntimeError(
-                'TV package installation failed; update the system normally and retry (' + str(exc) + ')'
+                'Installing the TV packages did not work. Update the system as usual, then try again (' + str(exc) + ')'
             ) from None
     if not all(family.installed(p) for p in packages):
         raise RuntimeError('TV package installation was not retained')
@@ -745,7 +749,7 @@ def confirmed_rows(ctx, root, steps):
         {
             'check': 'tv:' + key,
             'status': 'user_confirmed' if key in confirmed else 'needs_setup',
-            'reason': 'Confirmed by you in the terminal; not an independent hardware probe',
+            'reason': 'You confirmed it in the terminal. NekoServer did not test the hardware itself',
         }
         for key, _title, _instructions, _targets in steps
     ]

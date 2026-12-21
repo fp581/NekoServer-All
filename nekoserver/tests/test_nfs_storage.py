@@ -146,6 +146,16 @@ class TryingOutTests(unittest.TestCase):
         self.assertLessEqual(found['free'], found['size'])
         self.assertEqual(list(self.folder.iterdir()), [])
 
+    def test_a_folder_of_someone_elses_with_the_checks_name_is_never_removed(self):
+        from tests import foreign_files
+
+        (self.folder / 'outside').mkdir()
+        sentinel = foreign_files.Sentinel(self, self.folder / 'outside')
+        sentinel.plant([self.folder], colliding=[f'.nekoserver-check-{os.getpid()}'])
+        with self.assertRaisesRegex(nfs.Refused, f'is in {MEDIA} already, and NekoServer left it'):
+            self.try_out()
+        sentinel.assert_untouched()
+
     def test_the_apps_own_part_runs_as_written(self):
         # The program the apps' account runs (run_as starts it as that account).
         spot = self.folder / 'apps'
@@ -507,7 +517,7 @@ class StepTests(unittest.TestCase):
     def test_nobody_at_the_terminal_and_nothing_chosen_yet(self):
         saved = {'wanted': True, 'kind': 'nfs', 'nfs': {'server': NAS}}
         with self.assertRaisesRegex(
-            RuntimeError, 'No shared folder is chosen yet; run  sudo bash install.sh  in a terminal'
+            RuntimeError, 'No shared folder is chosen yet. Run  sudo bash install.sh  in a terminal'
         ):
             self.step({'network_storage': saved}, interactive=False)
 
@@ -672,7 +682,7 @@ class DrivesStepTests(unittest.TestCase):
 
     def test_a_nas_that_is_off_is_said_when_the_folder_is_opened(self):
         with mock.patch.object(storage.os, 'listdir', side_effect=OSError(112, 'Host is down')):
-            with self.assertRaisesRegex(RuntimeError, 'could not be mounted .Host is down.: check that the NAS is on'):
+            with self.assertRaisesRegex(RuntimeError, 'could not be opened .Host is down.. Check that the NAS is on'):
                 storage.open_shared_folder('/mnt/nekoserver-media')
 
 

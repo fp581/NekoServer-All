@@ -1,20 +1,20 @@
 # Getting files back from a backup card, without NekoServer
 
-A removable-media backup set is a numbered set of cards (SD cards, USB sticks or external
-drives) that NekoServer fills with copies of your photos, videos and documents. Every card
-can be read on its own, on any Linux computer, with nothing installed and no network. This
-page says how. You do not need the server, its catalogue or the other cards.
+Your backup cards are numbered SD cards, USB sticks or external drives that NekoServer fills
+with copies of your photos, videos and documents. You can read every card on its own, on any
+Linux computer, with nothing installed and no network. This page says how. You do not need
+the server, its list of the cards, or the other cards.
 
 What is on a card, and what is not:
 
 - **The original files**, exactly as they were: Immich's photos and videos, and Nextcloud's
   documents. Each one can be opened directly.
 - **Not Immich itself.** Albums, people, faces, sharing and accounts are in Immich's
-  database, which the cards do not hold. This is original-media recovery, not full Immich
-  recovery.
+  database, which the cards do not hold. So a card brings back your original photos and
+  videos, not Immich as it was.
 - **Not encrypted.** Anyone holding a card can read it. Keep the cards somewhere safe.
-- **Only its own files.** Each card holds part of the set; the other cards hold the rest.
-  No tool can get a file back from a card that is not there.
+- **Only its own files.** Each card holds part of your backup, and the other cards hold the
+  rest. No tool can get a file back from a card that is not there.
 
 ## What you need
 
@@ -26,7 +26,7 @@ What is on a card, and what is not:
 ## 1. Connect the card, read only
 
 On a desktop, insert the card: it opens as a folder, for example `/media/you/CARD`.
-In a terminal you can mount it yourself (connect it to a folder), read only, so nothing
+In a terminal you can open it at a folder yourself (mount it), read only, so nothing
 on it can change:
 
 ```bash
@@ -40,9 +40,9 @@ The card's top folder holds `NekoBackup/`, with `README.txt`, `identity.json` an
 tool, `NekoBackup/tools/neko-restore.py`.
 
 **Where the card must be:** the tool reads the card it is on, or, with `--card`, a card
-mounted where Linux mounts one: under `/media`, `/run/media` or `/mnt`. A folder anywhere
-else (or a link that leads elsewhere) is refused, so that a mistyped path never makes it
-read some other folder. A desktop mounts a card under `/media` or `/run/media` by itself.
+opened where Linux opens one: under `/media`, `/run/media` or `/mnt`. The tool refuses a
+folder anywhere else (or a link that leads elsewhere), so that a mistyped path never makes
+it read some other folder. A desktop opens a card under `/media` or `/run/media` by itself.
 
 ## 2. Look at the card
 
@@ -55,14 +55,13 @@ python3 NekoBackup/tools/neko-restore.py list --search 2021/beach
 python3 NekoBackup/tools/neko-restore.py verify          # every file checked against its checksum
 ```
 
-`verify` reads every file and compares it with the SHA-256 checksum recorded when it was
-copied (a checksum is a fingerprint of a file's content: it no longer matches when even
-one byte changed). It names each file that is `damaged` or `missing`, ends with the
+`verify` reads every file and compares it with its fingerprint, the SHA-256 checksum saved
+when it was copied (it no longer matches when even one byte changed). It names each file that is `damaged` or `missing`, ends with the
 counts (`ok 4, damaged 0, missing 0, unusable records 0`) and changes nothing. Files whose
 names hold unusual characters are shown with those characters escaped (a line break as
 `\n`), so nothing is hidden. On the server, **Check this card** on the Backup cards page
-does the same check, and the next run copies a damaged file again; after the server's SSD
-is replaced, **Take these cards back** makes your cards its own again
+does the same check, and the next copy writes a damaged file again. After the server's apps
+drive is replaced, **Use these cards again** makes the server use your cards again
 ([BACKUP-CARDS.md](BACKUP-CARDS.md)).
 
 To look at, check or restore single files, add `--record` with the file's ID from `list`
@@ -83,7 +82,7 @@ python3 NekoBackup/tools/neko-restore.py restore ~/restored --search 2021/beach
 Restore onto another drive or folder, never onto the card: the tool refuses a folder
 on the card itself, since the card is your backup.
 
-Each file goes back into its own folders below `~/restored`, with its modification time.
+Each file goes back into its own folders below `~/restored`, with the date it was last changed.
 Before a file gets its name it is checked twice: the card's bytes while they are copied,
 and the restored file read back afterwards. A file that does not match is **not** restored
 (and no half-written copy is left); the tool says `failed` for it.
@@ -102,22 +101,22 @@ such files are one file on many systems), or by a name the destination cannot ho
 **A file with several versions.** A file that changed between two backups has a copy of
 each version, on one card or on several. The newest version gets the file's name; each
 older one is listed as `older` and stays on the card (with `--rename` it is restored too,
-under `_renamed/`). Restoring from several cards with one progress file, a newer version
-found on a later card replaces the older one the tool put there itself, unless you changed
+under `_renamed/`). When you restore from several cards with one progress file, a newer
+version on a later card replaces the older one the tool put there itself, unless you changed
 that file since.
 
-Add `--report report.json` to keep the list of every file, what happened to it and where it
+Add `--report report.json` to save a list of every file, what happened to it and where it
 went. The restore does not bring back owners, permissions or extended attributes.
 
 ## 4. Several cards
 
-A file is on one card of the set. To find which, ask the card you have:
+Each file is on one of your backup cards. To find which one, ask the card you have:
 
 ```bash
 python3 NekoBackup/tools/neko-restore.py where beach
 ```
 
-`where` reads the card's inventory: what the whole set held when this card was last
+`where` reads the card's own list: what all your backup cards held when this card was last
 written. A card written later may know about more cards and files, so the newest card you
 have gives the best answer.
 

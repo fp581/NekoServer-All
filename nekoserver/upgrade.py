@@ -144,11 +144,12 @@ def nothing_at_work(lock=SETUP_LOCK, journal=JOURNAL, maintenance=None, recovery
     if monthly and Path(maintenance or MAINTENANCE_JOURNAL).exists():
         return UNFINISHED_MONTHLY
     if Path(MIGRATE_JOURNAL).exists():
-        return 'A move to another drive is not finished yet (sudo python3 migrate.py resume)'
-    if (storage_jobs.STATE / storage_jobs.JOURNAL).exists():
         return (
-            'A change on the Drives page is not finished yet (Try again or Give it up there, or restart the computer)'
+            'A move to a new drive is not finished yet (if it stopped half way, finish it with: '
+            'sudo python3 migrate.py resume)'
         )
+    if (storage_jobs.STATE / storage_jobs.JOURNAL).exists():
+        return 'A change on the Drives page is not finished yet (Try again there, or Finish without that drive for a drive lost for good, or restart the computer)'
     return held_lock_reason(
         [
             (lock, 'Setup (sudo bash install.sh) is running'),
@@ -578,13 +579,17 @@ def stopped_for_good(name, run):
 def added_units(before, units=None, run=None):
     """The units the newer release added (not there before the upgrade), switched off and
     removed when its release is put back: the older setup writes only its own, so the new
-    ones would keep running the newer release's program. Returns (removed, stuck): a unit
-    that did not stop keeps its file, so the check after it still sees the newer service
-    running and the way back does not pass."""
+    ones would keep running the newer release's program. Returns (removed, stuck, kept): a
+    unit that did not stop keeps its file, so the check after it still sees the newer
+    service running and the way back does not pass; one that is not recognisably
+    NekoServer's (someone else wrote it meanwhile) is kept, and not touched."""
     run = run or subprocess.run
-    removed, stuck = [], []
+    removed, stuck, kept = [], [], []
     for unit in installed_units(units):
         if unit.name in before:
+            continue
+        if not nekoservers(unit):
+            kept.append(unit.name)
             continue
         if not stopped_for_good(unit.name, run):
             stuck.append(unit.name)
@@ -593,7 +598,22 @@ def added_units(before, units=None, run=None):
         removed.append(unit.name)
     if removed:
         run(['systemctl', 'daemon-reload'], capture_output=True, text=True, timeout=120, check=False)
-    return removed, stuck
+    return removed, stuck, kept
+
+
+def nekoservers(unit):
+    """Whether a unit file is recognisably one NekoServer's setup writes: it runs a release's
+    program (names its folder), or its description is NekoServer's or the unit's own name
+    (as modules/_schedules.retire recognises them)."""
+    try:
+        text = unit.read_text(errors='replace')
+    except OSError:
+        return False
+    stem = unit.name.rsplit('.', 1)[0]
+    described = {f'Description={stem}', f'Description={stem} timer'}
+    return bool(RELEASE_IN_PATH.search(text)) or any(
+        line.startswith('Description=') and ('NekoServer' in line or line in described) for line in text.splitlines()
+    )
 
 
 KEEP_LOGS = 10
@@ -847,10 +867,12 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
     finished it."""
     saved = record('going_back', journal)
     config = json.loads(settings_path(settings).read_text())
-    removed, stuck = added_units(units_before(saved))
+    removed, stuck, kept = added_units(units_before(saved))
     record('going_back', journal, removed=sorted({*saved.get('removed', ()), *removed}))
     for name in removed:
         out(f'Removed {name}: the newer release added it')
+    for name in kept:
+        out(f'Kept {name}: it was added during the upgrade, but not by NekoServer, so it was not touched')
     if stuck:
         # The older setup never runs beside a newer release's service still at work, so a
         # failure here stops before it. It waits for you ("back_waits"): some services may

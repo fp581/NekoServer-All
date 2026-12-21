@@ -338,6 +338,21 @@ class YesRestoresTests(unittest.TestCase):
             self.assertEqual(server.adopted, ['alice'])
             self.assertIn('Sign in with the Nextcloud login you had before', '\n'.join(server.said))
 
+    def test_an_earlier_try_cut_off_is_cleared_only_when_it_holds_nothing_moved_aside(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            server = Server(tmp)
+            aside = server.data / nextcloud_restore.STAGING / 'before/appdata/nextcloud/kept.txt'
+            aside.parent.mkdir(parents=True)
+            aside.write_text('moved aside and never put back')
+            restored, said = server.offer()
+            self.assertFalse(restored)
+            self.assertEqual(aside.read_text(), 'moved aside and never put back')
+            self.assertIn(str(aside.parents[2]), said)
+            # Only restored copies and empty folders: an earlier try's own, cleared.
+            aside.unlink()
+            (server.data / nextcloud_restore.STAGING / 'appdata/nextcloud/html').mkdir(parents=True)
+            self.assertEqual(server.offer(), (True, None))
+
     def test_a_snapshot_with_a_backup_key_asks_the_backup_password_and_takes_only_nextclouds_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             server = Server(tmp, sealed=True, dump=False)

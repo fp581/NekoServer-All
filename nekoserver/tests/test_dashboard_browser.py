@@ -50,10 +50,10 @@ def snapshot():
         'acceptance': {'status': 'complete'},
         'applications': apps,
         'storage': [
-            {'id': 'data_ssd', 'name': 'Application SSD', 'status': 'mounted', 'total': 1e12, 'used': 4e11},
+            {'id': 'data_ssd', 'name': 'Apps drive', 'status': 'mounted', 'total': 1e12, 'used': 4e11},
             {
                 'id': 'media_hdd',
-                'name': 'Media HDD',
+                'name': 'Media drive',
                 'status': 'mounted',
                 'total': 8e12,
                 'used': 7.7e12,
@@ -127,7 +127,7 @@ def drives_snapshot():
             'place_words': 'Media and backups drive',
             'bytes': 4e11,
             'measured_at': time.time() - 600,
-            'old_copy': None,
+            'old_copies': [],
             'same_drive': True,
             'targets': [{'to': 'ssd', 'words': 'Apps drive', 'ok': True, 'beside': [], 'beside_words': None}],
         },
@@ -138,7 +138,7 @@ def drives_snapshot():
             'place_words': 'Apps drive',
             'bytes': 3e10,
             'measured_at': time.time() - 600,
-            'old_copy': None,
+            'old_copies': [],
             'same_drive': False,
             'targets': [
                 {
@@ -178,9 +178,9 @@ def drives_to_press():
     music = {
         'kind': 'music', 'words': 'Music', 'place': 'ssd', 'place_words': 'Apps drive', 'bytes': 3e10,
         'measured_at': time.time() - 600, 'same_drive': False, 'targets': [],
-        'old_copy': {'copy': 'nekoserver-old-music-70d5306d30f68726', 'place': 'media',
-                     'place_words': 'Media and backups drive', 'bytes': 3e10, 'at': time.time() - 3600,
-                     'delete_words': 'delete music'},
+        'old_copies': [{'copy': '70d5306d30f68726', 'id': '1a2b3c4d5e6f7081', 'place': 'media',
+                        'place_words': 'Media and backups drive', 'bytes': 3e10, 'at': time.time() - 3600,
+                        'delete_words': 'delete music'}],
     }  # fmt: skip
     status = {
         **snapshot(),
@@ -410,7 +410,7 @@ class MediaFoldersInBrowserTests(unittest.TestCase):
                 'drive': 'd4',
                 'path': True,
                 'note': 'NekoServer makes /mnt/nekoserver-drives/d4/media/movies for the apps. '
-                'Nothing else on the drive is changed.',
+                'Nothing else on the drive changes.',
                 'button': 'Make the folder',
             },
         )
@@ -505,15 +505,17 @@ class DrivesInBrowserTests(unittest.TestCase):
                     photos, music = answer['cards']
                     self.assertEqual(photos['badge'], 'Media and backups drive')
                     self.assertIn(
-                        'Same drive as its backup: that backup protects against a mistake, not against losing '
-                        'that drive. Only the weekly copy on the USB drive is on another drive.',
+                        'Its backup is on this same drive. That backup protects you from a mistake, but not from '
+                        'losing the drive. Only the weekly copy on the USB drive is on a different drive.',
                         photos['hints'],
                     )
                     self.assertEqual(music['badge'], 'Apps drive')
                     self.assertIn(
                         'Your music would then be backed up on the drive it is on.', answer['before']['words']
                     )
-                    self.assertEqual(answer['before']['tick'], 'I understand: the backup would be on the same drive.')
+                    self.assertEqual(
+                        answer['before']['tick'], 'I understand that the backup will be on the same drive.'
+                    )
                     self.assertIs(answer['before']['off'], True, '"Move here" waits for the tick')
                     self.assertIs(answer['on'], True)
                     sent = [r for r in self.control.asked if r.get('op') == 'app_data_move']
@@ -534,7 +536,7 @@ STUCK_JOB = {
         'message': 'The job is finished when its drives are back. Extra drive d3 is not connected '
         '(nothing is mounted at /mnt/nekoserver-drives/d3).',
         'advice': 'It is finished at the next start, or now with "Try again" (once its drives are back), or '
-        '"Give it up": what is done stays, and the rest is said.',
+        '"Finish without that drive" (only for a drive you have lost for good): what is done stays, and the rest is said.',
     },
     'stuck': {
         'job': 'move',
@@ -573,7 +575,7 @@ class DrivesButtonsInBrowserTests(DrivesInBrowserTests):
                 (answer,) = self.browse(('drivesButtons', {'width': width, 'look': look}))
                 self.assertEqual(answer['errors'], [])
                 for name in ('Use this drive', 'Erase and prepare', 'Use for films, shows or music',
-                             'Stop using this drive', 'Move back', 'Delete the old copy'):  # fmt: skip
+                             'Stop using this drive', 'Move music back to Media and backups drive', 'Delete the old copy'):  # fmt: skip
                     self.assertIn(name, answer['buttons'])
                 self.assertEqual(answer['use'], {'title': 'Use WDC WD5000?', 'typed': False, 'wide': False})
                 self.assertEqual(answer['erase'], {'title': 'Erase Windows disk?', 'typed': True, 'wide': False})
@@ -594,7 +596,9 @@ class DrivesButtonsInBrowserTests(DrivesInBrowserTests):
                 self.assertEqual((asked[0].get('disk'), asked[1].get('disk')), ('ata-KEEP_0001', 'ata-ERASE_0002'))
                 self.assertEqual((asked[1].get('pin'), sent['app_data_delete_old'].get('pin')), ('2468', '2468'))
                 self.assertEqual(sent['app_drive_release'].get('drive'), 'd4')
-                self.assertEqual(sent['app_data_move_back'].get('copy'), 'nekoserver-old-music-70d5306d30f68726')
+                self.assertEqual(sent['app_data_move_back'].get('copy'), '70d5306d30f68726')
+                # The delete names the old copy by the id that changes with what it holds.
+                self.assertEqual(sent['app_data_delete_old'].get('copy'), '1a2b3c4d5e6f7081')
                 # The Extra drive's own button lands on the form for that drive.
                 self.assertEqual(answer['media']['route'], '#media')
                 self.assertEqual((answer['media']['how'], answer['media']['drive']), (True, 'd4'))
@@ -619,11 +623,11 @@ class DrivesStuckInBrowserTests(DrivesInBrowserTests):
                     (answer,) = self.browse(('drivesStuck', {'width': width, 'look': look}))
                     self.assertEqual(answer['errors'], [])
                     shown = answer['shown']
-                    self.assertEqual(shown['title'], 'Not finished')
+                    self.assertEqual(shown['title'], 'Stopped half way')
                     self.assertEqual(
                         shown['needs'], ['Media and backups drive: connected', 'Extra drive d3: not connected']
                     )
-                    self.assertEqual(shown['buttons'], [['Try again', True], ['Give it up', False]])
+                    self.assertEqual(shown['buttons'], [['Try again', True], ['Finish without that drive', False]])
                     self.assertFalse(shown['wide'], shown['out'])
                     self.assertEqual(answer['dialog'], {'typed': False, 'focused': 'drive-pin', 'wide': False})
                     sent = [r for r in self.control.asked if r.get('op') == 'app_data_give_up']

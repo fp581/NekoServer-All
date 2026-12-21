@@ -99,10 +99,10 @@ const LSBLK: &str = "PATH,UUID,FSTYPE,LABEL,SIZE,MOUNTPOINT,RM,HOTPLUG,MAJ:MIN";
 pub fn plugged_in() -> Result<Vec<Drive>> {
     let (code, said) = common::command(&["lsblk", "-J", "-b", "-o", LSBLK], 20)?;
     if code != 0 {
-        return Err(Error::new("The list of drives (lsblk) could not be read"));
+        return Err(Error::new("Your server could not read its list of drives. Try again in a minute. (The command is lsblk.)"));
     }
     let listed: Value = serde_json::from_str(&said)
-        .map_err(|_| Error::new("The list of drives (lsblk) could not be read"))?;
+        .map_err(|_| Error::new("Your server could not read its list of drives. Try again in a minute. (The command is lsblk.)"))?;
     Ok(parse(&listed))
 }
 
@@ -125,29 +125,29 @@ pub fn own_uuids(cfg: &Value) -> Vec<String> {
 /// Why `drive` is never a backup card, in words for the person; None when it may be one.
 pub fn refused(drive: &Drive, cfg: &Value) -> Option<String> {
     if drive.system {
-        return Some("This is the disk Linux runs from: it is never used as a backup card.".into());
+        return Some("This is your server's system drive. It can never be a backup card.".into());
     }
     if own_uuids(cfg).contains(&drive.uuid) {
         return Some(
-            "This is one of NekoServer's own drives (it holds the apps, your files or their backups): it is never used as a backup card."
+            "This is one of NekoServer's own drives. It holds your apps, your files or their backups, so it can never be a backup card."
                 .into(),
         );
     }
     if !drive.removable {
         return Some(
-            "This drive is built into the PC, not removable: backup cards are SD cards or USB sticks you can take somewhere else."
+            "This drive is built into your server and cannot be removed. Backup cards are SD cards or USB sticks that you can take somewhere else."
                 .into(),
         );
     }
     let kinds = common::shared_list(&["cards", "filesystems"]);
     if !kinds.contains(&drive.fstype.as_str()) {
         return Some(format!(
-            "This card is formatted {}, which backup cards are not: they are ext4 or exFAT. NekoServer never formats a card; format it on a computer first (that erases it).",
+            "This card is formatted as {}. Backup cards must be ext4 or exFAT. NekoServer never formats a card. Format it on a computer first. That erases everything on it.",
             drive.fstype
         ));
     }
     if drive.uuid.is_empty() {
-        return Some("This card's filesystem has no ID (UUID), so it could not be told apart from another one.".into());
+        return Some("This card has no ID, so NekoServer cannot tell it apart from other cards. (The ID is the filesystem UUID.)".into());
     }
     None
 }
@@ -286,21 +286,19 @@ mod tests {
                          "photos": {"external_backup_uuid": "1234-ABCD"}});
         let found = parse(&listing());
         let why = |p: &str| refused(found.iter().find(|d| d.path == p).unwrap(), &cfg);
-        assert!(why("/dev/nvme0n1p2")
-            .unwrap()
-            .contains("the disk Linux runs from"));
+        assert!(why("/dev/nvme0n1p2").unwrap().contains("system drive"));
         assert!(why("/dev/sda").unwrap().contains("NekoServer's own drives"));
         // The USB backup drive of the weekly copy is NekoServer's too, removable or not.
         assert!(why("/dev/sdb1")
             .unwrap()
             .contains("NekoServer's own drives"));
-        assert!(why("/dev/sdc").unwrap().contains("formatted ntfs"));
+        assert!(why("/dev/sdc").unwrap().contains("formatted as ntfs"));
         assert_eq!(why("/dev/sdd"), None);
         let fixed = Drive {
             removable: false,
             ..found.iter().find(|d| d.path == "/dev/sdd").unwrap().clone()
         };
-        assert!(refused(&fixed, &cfg).unwrap().contains("not removable"));
+        assert!(refused(&fixed, &cfg).unwrap().contains("cannot be removed"));
         assert_eq!(
             refused(&found[3], &json!({})),
             None,

@@ -1132,7 +1132,7 @@ class UpgradeTests(unittest.TestCase):
         older.mkdir()
         (older / 'install.sh').write_text('#!/bin/bash\n')
         self.cut_off(to='v' + VERSION, previous=str(older), units=[], before=['storage'])
-        (self.units / 'nekoserver-foo.timer').write_text('new\n')
+        (self.units / 'nekoserver-foo.timer').write_text('[Unit]\nDescription=nekoserver-foo timer\n')
         self.back_problem = 'its setup stopped before any step ran'
         stopped = lambda argv, **k: subprocess.CompletedProcess(argv, 3 if 'is-active' in argv else 0, '', '')
         with mock.patch.object(upgrade.subprocess, 'run', side_effect=stopped):
@@ -1273,7 +1273,7 @@ class UpgradeTests(unittest.TestCase):
         older = self.data / 'installer/releases/v0.1.0'
         older.mkdir()
         for name in ('nekoserver-dashboard.service', 'nekoserver-dashboard.socket'):
-            (self.units / name).write_text('x\n')
+            (self.units / name).write_text(f'[Unit]\nDescription=NekoServer {name}\n')
         self.assertEqual(upgrade.units_before({'units': ['a.timer']}), {'a.timer'})
         self.assertEqual(len(upgrade.units_before({'to': NEWER}, self.units)), 2)
         upgrade.record('failed', self.journal, to=NEWER, previous=str(older), units=['nekoserver-dashboard.service'])
@@ -1287,6 +1287,22 @@ class UpgradeTests(unittest.TestCase):
             upgrade.resume(self.settings, self.said.append, self.setup(0), self.journal)
         self.assertEqual([p.name for p in self.units.iterdir()], ['nekoserver-dashboard.service'])
         self.assertIn(['systemctl', 'disable', '--now', 'nekoserver-dashboard.socket'], ran)
+
+    def test_going_back_keeps_a_unit_added_meanwhile_that_is_not_nekoservers(self):
+        """Only units recognisably NekoServer's are the newer release's: one someone else
+        wrote under a nekoserver- name while the upgrade ran stays, and is named."""
+        units = {
+            'nekoserver-new.service': '[Unit]\nDescription=nekoserver-new\n[Service]\nExecStart=/bin/true\n',
+            'nekoserver-runs.service': '[Service]\nExecStart=/srv/nekoserver/installer/releases/v9.0.0/x\n',
+            'nekoserver-mine.service': '[Unit]\nDescription=My own helper\n[Service]\nExecStart=/usr/local/bin/x\n',
+        }
+        for name, text in units.items():
+            (self.units / name).write_text(text)
+        run = lambda argv, **k: subprocess.CompletedProcess(argv, 3 if 'is-active' in argv else 0, '', '')  # noqa: E731
+        removed, stuck, kept = upgrade.added_units(set(), self.units, run)
+        self.assertEqual(sorted(removed), ['nekoserver-new.service', 'nekoserver-runs.service'])
+        self.assertEqual((stuck, kept), ([], ['nekoserver-mine.service']))
+        self.assertEqual([p.name for p in self.units.iterdir()], ['nekoserver-mine.service'])
 
     def test_setup_launch_without_an_account_and_its_failures_reach_the_caller(self):
         """The launch shared with Add apps: no SUDO_USER without an account, and a run past
@@ -1554,7 +1570,7 @@ class SetupByHandDuringAnUpgrade(unittest.TestCase):
                 stopped = self.run_guard(journal, lock)
                 self.assertEqual(stopped.returncode, 1)
                 self.assertNotIn('went-on', stopped.stdout)
-                self.assertIn('upgrade is at work', stopped.stderr)
+                self.assertIn('upgrade is running', stopped.stderr)
                 # The upgrade's own setup (and its way back) goes on.
                 self.assertIn('went-on', self.run_guard(journal, lock, NEKOSERVER_KEEP_SYSTEM='1').stdout)
 

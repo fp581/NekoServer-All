@@ -96,7 +96,7 @@ Q = {
     'drive_space': {
         'screen': 'Your drives',
         'title': 'Continue with {which}?',
-        'hint': 'It meets the minimum, so setup can go on; it will fill up sooner than a drive of the recommended size.',
+        'hint': 'It meets the minimum, so setup can go on. It fills up sooner than a drive of the recommended size.',
         'kind': 'yesno',
         'above': True,
         'yes': 'Go on',
@@ -108,7 +108,7 @@ Q = {
         'title': 'Is this drive permanently unavailable?',
         'hint': (
             'The drive that {apps} are installed on is not connected. If it is temporarily disconnected, reconnect it '
-            'instead, then run setup again. If it is permanently unavailable, these apps are set up again on the '
+            'instead, then run setup again. If it is permanently unavailable, setup installs these apps again on the '
             'apps drive with empty settings, and the recovery menu '
             '(sudo bash install.sh --recover) can bring their settings back from a backup.'
         ),
@@ -181,8 +181,8 @@ Q = {
     'logins_who': {
         'screen': LOGINS,
         'title': 'How would you like to set up your app accounts?',
-        'hint': 'Each selected app has a separate account. NekoServer stores its required credentials privately so '
-        'it can connect and check the apps.',
+        'hint': 'Each app you chose has its own account. NekoServer saves each login privately, so it can connect '
+        'the apps and check them.',
         'kind': 'choice',
         'choices': [('1', 'Create strong passwords for me (recommended)'), ('2', 'Choose my own logins')],
         'how': FIRST_OF_TWO,
@@ -197,7 +197,7 @@ Q = {
     'login_email': {
         'screen': LOGINS,
         'title': 'What email address do you want to sign in to {app} with?',
-        'hint': 'This identifies your account. Email delivery and password recovery depend on how {app} is configured.',
+        'hint': 'This is the name of your account. Whether {app} can send you email, such as a password reset, depends on its own settings.',
         'kind': 'text',
         'send': 'Next',
         'example': {'app': 'Immich'},
@@ -289,7 +289,7 @@ Q = {
         'title': 'What is the password of your download app (qBittorrent)?',
         # Not "is not kept": the apps that download keep it, as their way to the download app.
         'hint': 'Sonarr, Radarr and Lidarr save it in their own settings, to reach the download app. '
-        'NekoServer keeps no copy of it.',
+        'NekoServer saves no copy of it.',
         'kind': 'secret',
         'send': 'Connect',
     },
@@ -308,9 +308,9 @@ Q = {
         'title': 'Paste your TMDB API key, to stream what the server does not have',
         'hint': 'Jellyfin looks up films and shows you do not have at TMDB, a free film database. '
         'Make an account at themoviedb.org, then open Settings, API, and copy the API key. '
-        'Jellyfin keeps it in its own settings.',
+        'Jellyfin saves it in its own settings.',
         'kind': 'secret',
-        'send': 'Save',
+        'send': 'Save this key',
         'skip': '',
         'skip_label': 'Later',
     },
@@ -319,9 +319,9 @@ Q = {
         'screen': VPN,
         'title': 'Where is the file from your VPN provider?',
         'hint': 'On your VPN provider\'s website, download a WireGuard file (.conf) or an OpenVPN file (.ovpn) '
-        'for one server, save it on this PC, and give where it is, for example /home/you/Downloads/vpn.conf. '
-        'Setup keeps a copy that only the system can read. Skipped, the VPN stays off; you can add the file '
-        'on the dashboard later.',
+        'for one server, save it on this PC, and type where it is, for example /home/you/Downloads/vpn.conf. '
+        'Setup saves a copy that only the system can read. If you skip this, the VPN stays off. You can add '
+        'the file on the dashboard later.',
         'kind': 'text',
         'send': 'Use this file',
         'skip': '',
@@ -338,9 +338,9 @@ Q = {
     'vpn_password': {
         'screen': VPN,
         'title': 'And its password?',
-        'hint': 'Kept with the VPN file, readable only by the system.',
+        'hint': 'Setup saves it with the VPN file, where only the system can read it.',
         'kind': 'secret',
-        'send': 'Save',
+        'send': 'Save password',
     },
     # ---- alerts
     'alert_arrived': {
@@ -357,7 +357,7 @@ Q = {
         'title': 'Does your alerts topic have an access token? Paste it here',
         'hint': 'Only private topics have one. If yours has none, skip this.',
         'kind': 'secret',
-        'send': 'Save',
+        'send': 'Save token',
         'skip': '',
         'skip_label': 'It has none',
     },
@@ -406,7 +406,7 @@ Q = {
     'existing_use': {
         'screen': YOUR_MEDIA,
         'title': 'How should this server use your {what}?',
-        'hint': 'Your folder is kept as it is either way.',
+        'hint': 'Your folder stays as it is either way.',
         'kind': 'choice',
         'choices': [
             ('1', 'Use the files where they are (nothing is copied)'),
@@ -428,7 +428,7 @@ Q = {
     'existing_new_files': {
         'screen': YOUR_MEDIA,
         'title': 'Save new {what} here too?',
-        'hint': 'New downloads will be saved in this folder. Your existing files are not moved.',
+        'hint': 'New downloads go into this folder. The files already there stay where they are.',
         'kind': 'yesno',
         'yes': 'Yes, save new ones here',
         'no': 'No, in the NekoServer library',
@@ -502,6 +502,15 @@ Q = {
         'yes': 'Restore from a Family Nest',
         'no': 'No, this is a new home',
     },
+    'nest_switch_off': {
+        'screen': NEST,
+        'title': 'This server keeps Family Nest backups for other homes',
+        'hint': 'If you switch it off, its backup service stops. {slots} can then no longer back up here or restore '
+        'from here until you switch it on again, so they cannot reach their copy away from home. Their backups stay '
+        'on the media drive. Tell them first. Type switch off to go on. Anything else keeps Family Nest on.',
+        'kind': 'text',
+        'example': {'slots': 'Amy (500 GB)'},
+    },
     'nest_kit_where': {
         'screen': NEST,
         'title': 'Where is your Recovery Kit?',
@@ -512,7 +521,7 @@ Q = {
     'nest_kit_passphrase': {
         'screen': NEST,
         'title': 'What is the passphrase of the Recovery Kit?',
-        'hint': 'The passphrase chosen when the kit was saved (12 characters or more), not the dashboard\'s PIN.',
+        'hint': 'The passphrase you chose when you saved the kit (12 characters or more), not the dashboard PIN.',
         'kind': 'secret',
         'send': 'Open the kit',
     },
@@ -526,8 +535,8 @@ Q = {
     'nest_restore_point': {
         'screen': NEST,
         'title': 'Which backup should come back?',
-        'hint': 'The newest is first, each with every folder it puts back: choose one whose folders you know. '
-        'Each folder is restored in its place; a file already there is kept, never overwritten.',
+        'hint': 'The newest is first, each with the folders it brings back. Choose one whose folders you know. '
+        'Each folder comes back to its own place. A file already there stays as it is and is never overwritten.',
         'kind': 'choice',
     },
     # ---- recovery
@@ -583,7 +592,7 @@ Q = {
     'fix_copies': {
         'screen': 'Recovery',
         'title': 'Fix these backup copies now?',
-        'hint': 'Only the backup drives are changed. A damaged copy is moved aside on its drive, never deleted.',
+        'hint': 'Only the backup drives change. NekoServer moves a damaged copy aside on its drive and never deletes it.',
         'kind': 'yesno',
         'yes': 'Fix them',
         'no': 'Not now',

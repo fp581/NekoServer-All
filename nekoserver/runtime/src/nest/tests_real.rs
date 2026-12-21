@@ -608,8 +608,13 @@ fn the_kit_is_saved_on_fat_and_exfat_usb_keys() {
             continue;
         }
         let saved = super::kit::save(&invite, "", "a long passphrase", &mount);
+        // Saved again with another passphrase: the first kit is kept aside, on this
+        // filesystem too.
+        let again = super::kit::save(&invite, "", "another long passphrase", &mount);
         let _ = Command::new("umount").arg(&mount).status();
-        let path = saved.unwrap_or_else(|e| panic!("{kind}: {e}"));
-        assert!(path.ends_with(super::kit::file_name("")), "{kind}");
+        let saved = saved.unwrap_or_else(|e| panic!("{kind}: {e}"));
+        assert!(saved.path.ends_with(super::kit::file_name("")), "{kind}");
+        let again = again.unwrap_or_else(|e| panic!("{kind}: {e}"));
+        assert!(again.kept.is_some(), "{kind}");
     }
 }

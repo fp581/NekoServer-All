@@ -417,7 +417,7 @@ def state(row, config):
     if not any(not verdict(row, key, config) for key in ROLES):
         return "can't be used: " + first_sentence(verdict(row, 'media_hdd', config))
     if row['system']:
-        return 'the disk Linux runs from'
+        return 'the system drive (the drive Linux runs from)'
     return 'has files: kept as they are' if row['files'] else 'ready to use'
 
 
@@ -513,23 +513,21 @@ def role_of(row, config):
 # Said with the disk Linux runs from wherever it can be chosen (a PC with one drive, or
 # with one drive beside it, is a server too).
 SYSTEM_DISK = (
-    'It is the disk Linux runs from: NekoServer keeps this in a folder of it (/var/lib/nekoserver). If that disk '
-    'fails, Linux and what is kept there are lost together, and a disk that fills up stops Linux too. A drive of '
-    'its own is the safer choice.'
+    'It is the system drive (the drive Linux runs from). NekoServer stores this in a folder on it '
+    '(/var/lib/nekoserver). If that drive fails, you lose Linux and what is stored there together, and a full '
+    'system drive stops Linux too. A drive of its own is the safer choice.'
 )
 # Said when the backups go to the disk the apps are on.
 SAME_DISK_BACKUPS = (
     'The backups are then on the same disk as what they copy. They still help after a mistake or a broken app, '
     'but not when that disk fails: an offline backup on a removable drive is what covers that.'
 )
-SYSTEM_NOT_OFFLINE = (
-    'it is the disk Linux runs from; the offline backup must be a drive of its own that you can take away'
-)
+SYSTEM_NOT_OFFLINE = 'it is the system drive, and the offline backup must be a drive of its own that you can take away'
 # Said after SYSTEM_DISK on a PC that keeps snapshots of that disk (1.0.1, seen on CachyOS:
 # Btrfs with snapper). The snapshots hold NekoServer's folder as well.
 SYSTEM_SNAPSHOTS = (
-    'This PC also keeps snapshots of that disk ({tools}), and they would hold what NekoServer keeps there too: '
-    'files deleted later go on taking room until the snapshots holding them are removed, and going back to a '
+    'This PC also takes snapshots of that drive ({tools}), and they would hold what NekoServer stores there too. '
+    'Files you delete later go on taking room until the snapshots holding them are deleted, and going back to a '
     'snapshot takes the apps and their files back to that day as well.'
 )
 SYSTEM_FILESYSTEMS = ('ext4', 'xfs', 'btrfs')

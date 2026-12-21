@@ -6,6 +6,7 @@ import inspect
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -102,6 +103,8 @@ class DashboardFilesTests(unittest.TestCase):
             'mirror': 'drives',
             # The Downloads through a VPN card on Your apps.
             'download': 'apps',
+            # The Backups page's "Old backups may go".
+            'old': 'old backups',
         }
         self.assertEqual({page.split('-')[0] for page in ops}, set(words))
         guide = (ROOT / 'DASHBOARD.md').read_text()
@@ -203,6 +206,44 @@ class CollectorPlacesTests(unittest.TestCase):
         off = dict(self.settings(), maintenance={'security_updates': False, 'system_updates_monthly': False})
         written = dashboard.collector_settings(off, 1800)['maintenance']
         self.assertEqual((written['security_updates'], written['system_updates_monthly']), (False, False))
+
+    def test_the_collector_is_told_the_settle_days_and_whether_nekoserver_upgrades_itself(self):
+        # The Updates page counts its "installs from" dates with the settle days, and says
+        # whether the update night upgrades NekoServer by itself (collect.rs).
+        written = dashboard.collector_settings(self.settings(), 1800)['maintenance']
+        self.assertEqual((written['settle_days'], written['nekoserver_auto_upgrade']), (7, True))
+        chosen = dict(self.settings(), maintenance={'settle_days': 3, 'nekoserver_auto_upgrade': False})
+        written = dashboard.collector_settings(chosen, 1800)['maintenance']
+        self.assertEqual((written['settle_days'], written['nekoserver_auto_upgrade']), (3, False))
+
+    def test_the_collector_is_given_every_maintenance_setting_it_reads(self):
+        """Each "maintenance" key the collector and the control service read (straight, or
+        through the functions of updates.rs and system_update.rs they call) is written into
+        their settings, with the default the runtime takes when it is missing."""
+        source = {name: (ROOT / f'runtime/src/{name}.rs').read_text() for name in ('collect', 'control', 'updates')}
+        source['system_update'] = (ROOT / 'runtime/src/system_update.rs').read_text()
+
+        def body(file, name):
+            text = source[file]
+            start = text.index(f'fn {name}(')
+            return text[start : text.index('\n}\n', start)]
+
+        read = '\n'.join(
+            [
+                source['collect'],
+                body('control', 'update_night'),
+                body('updates', 'settle_days'),
+                body('updates', 'auto_upgrade'),
+                body('system_update', 'wanted'),
+            ]
+        )
+        keys = set(re.findall(r'cfg\["maintenance"\]\["([a-z_]+)"\]', read))
+        keys |= set(re.findall(r'Kind::\w+ => "([a-z_]+)"', body('system_update', 'wanted')))
+        self.assertEqual(keys, set(dashboard.COLLECTOR_MAINTENANCE))
+        settle = re.search(r'const SETTLE_DAYS: u64 = (\d+);', source['updates'])
+        self.assertEqual(dashboard.COLLECTOR_MAINTENANCE['settle_days'], int(settle[1]))
+        self.assertIn('unwrap_or("Wed")', body('control', 'update_night'))
+        self.assertIn('["nekoserver_auto_upgrade"] != false', body('updates', 'auto_upgrade'))
 
     def test_an_upgrade_writes_the_places_into_a_file_from_before(self):
         cfg = self.settings()
@@ -330,11 +371,28 @@ class DashboardInstallTests(unittest.TestCase):
         self.assertIn('OnBootSec=', units['nekoserver-dashboard-collect.timer'])
         self.assertIn('WantedBy=timers.target', units['nekoserver-dashboard-collect.timer'])
 
-    def test_the_launcher_opens_an_app_window_and_falls_back(self):
-        text = dashboard.launcher(8787)
-        self.assertIn('--app="$url"', text)
-        self.assertIn('url=http://127.0.0.1:8787/', text)
-        self.assertTrue(text.rstrip().endswith('exec xdg-open "$url"'))
+    def opened_by_launcher(self, installed):
+        """What the launcher runs on a desktop where only the browsers `installed` are."""
+        with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as d:
+            folder, said = Path(d), Path(d) / 'said'
+            for name in (*installed, 'xdg-open'):
+                (folder / name).write_text(f'#!/bin/sh\necho {name} "$@" > {said}\n')
+                (folder / name).chmod(0o755)
+            (folder / 'launch').write_text(dashboard.launcher(8787))
+            subprocess.run(['/bin/sh', str(folder / 'launch')], env={'PATH': str(folder)}, check=True)
+            return said.read_text().split()
+
+    def test_the_launcher_opens_the_browser_setup_signed_in(self):
+        """Setup signs Firefox in to the apps (browser_signin): with Firefox there, the dashboard
+        opens in it, so an app opened from it does not ask for its login (ledger 822)."""
+        url = 'http://127.0.0.1:8787/'
+        self.assertEqual(self.opened_by_launcher(['chromium', 'firefox']), ['firefox', '--new-window', url])
+        self.assertEqual(
+            self.opened_by_launcher(['google-chrome', 'firefox-esr']), ['firefox-esr', '--new-window', url]
+        )
+        # Without Firefox nothing was signed in: a Chromium-family app window, else the default browser.
+        self.assertEqual(self.opened_by_launcher(['chromium']), ['chromium', f'--app={url}', '--class=NekoServer'])
+        self.assertEqual(self.opened_by_launcher([]), ['xdg-open', url])
         entry = dashboard.desktop_entry(Path('/usr/local/lib/nekoserver-dashboard/v1'))
         self.assertIn('Exec=' + str(dashboard.LAUNCHER), entry)
         self.assertIn('icon-512.png', entry)

@@ -271,7 +271,7 @@ fn not_refreshed(family: &str, call: Call) -> Option<String> {
         (_, None) => ended,
     };
     Some(format!(
-        "The package lists could not be refreshed, so the updates waiting are not known ({failed})"
+        "NekoServer could not refresh the package lists ({failed})"
     ))
 }
 
@@ -407,7 +407,7 @@ fn mark_security(family: &str, found: &mut [Value], call: Call) -> Option<String
     }
     fixes
         .err()
-        .map(|why| format!("Which updates fix a security issue is not known: {why}"))
+        .map(|why| format!("NekoServer cannot tell which updates fix a security issue: {why}"))
 }
 
 /// A system's own restart check: the command, its exit codes for "a restart is needed"
@@ -474,7 +474,7 @@ fn asked_restart(check: &RestartCheck, call: Call) -> std::result::Result<bool, 
         Ok(false)
     } else if code == MISSING {
         Err(format!(
-            "{} is not installed, so the system's own check could not be asked",
+            "{} is not installed, so NekoServer could not ask the system's own check",
             check.argv[0]
         ))
     } else {
@@ -648,7 +648,7 @@ pub(crate) fn unsupported(os_release: &str, now: f64) -> Option<String> {
         chrono::NaiveDate::parse_from_str(&release_field(os_release, "SUPPORT_END"), "%Y-%m-%d")
             .ok()?;
     let today = chrono::DateTime::from_timestamp(now as i64, 0)?.date_naive();
-    (end < today).then(|| format!("This Linux version is no longer supported since {end}, so it gets no more security fixes: upgrade it to a newer version"))
+    (end < today).then(|| format!("This Linux version lost its support on {end}, so it gets no more security fixes. Upgrade it to a newer version"))
 }
 
 /// Everything the System tab shows.
@@ -664,8 +664,7 @@ fn status(os_release: &str, call: Call, kernels: &Kernels, now: f64) -> Value {
     let mut result = json!({"format": FORMAT, "checked_at": now, "system": system, "family": family,
         "unsupported": unsupported(os_release, now)});
     let Some(query) = family.and_then(update_query) else {
-        result["note"] =
-            json!("This system has no NekoServer package support, so its updates are not listed");
+        result["note"] = json!("NekoServer cannot list the updates of this kind of Linux");
         return result;
     };
     let family = family.unwrap_or_default();
@@ -838,7 +837,7 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
         let may_14 = 1_778_716_800.0;
         assert!(unsupported(fedora, may_14)
             .unwrap()
-            .contains("since 2026-05-13"));
+            .contains("on 2026-05-13"));
         assert_eq!(unsupported(fedora, may_14 - 2.0 * 86400.0), None);
         assert_eq!(unsupported(&os("debian"), may_14), None);
         let found = status(
@@ -1049,7 +1048,7 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
         assert!(found["note"]
             .as_str()
             .unwrap()
-            .contains("could not be refreshed"));
+            .contains("could not refresh the package lists"));
         // openSUSE: a refresh that failed.
         let zypper = |argv: &[&str], _: u64| match argv {
             ["zypper", "--non-interactive", "refresh"] => (4, String::new()),
@@ -1529,7 +1528,7 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
         assert!(other["note"]
             .as_str()
             .unwrap()
-            .contains("no NekoServer package support"));
+            .contains("cannot list the updates of this kind of Linux"));
         assert!(other.get("updates").is_none() && other["family"].is_null());
     }
 

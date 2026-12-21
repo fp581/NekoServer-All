@@ -138,7 +138,7 @@ impl Apps {
     fn open(place: &Place, library: &Value, set_up: bool) -> Result<Apps> {
         let passes = Pass::list(&library["passes"]);
         if set_up && (!place.host_enabled() || passes.is_empty()) {
-            return Err(Error::new("The family library is not set up: it needs Family Nest keeping family backups, and Jellyfin or Navidrome. Run setup again (sudo bash install.sh) once they are"));
+            return Err(Error::new("The family library is not set up. It needs Family Nest to store family backups, and Jellyfin or Navidrome. Once you have those, run setup again: sudo bash install.sh"));
         }
         let data = place
             .folder
@@ -158,10 +158,11 @@ impl Apps {
         self.passes.iter().any(|p| p.app == app)
     }
 
-    /// The logins setup keeps (secrets/accounts), for the administrators' sign-ins.
+    /// The logins setup keeps (shared.json "secrets"/"accounts", account_store.py), for
+    /// the administrators' sign-ins.
     fn saved_login(&self, app: &str) -> Value {
         let saved = common::json(
-            &self.data.join("secrets/accounts/credentials.json"),
+            &self.data.join(common::shared("secrets", "accounts")),
             128_000,
         );
         json!({"username": saved["apps"][app]["username"], "password": saved["apps"][app]["password"]})
@@ -190,7 +191,7 @@ impl Apps {
     fn jellyfin(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
         let key = crate::media::jellyfin_key(&self.data, &Value::Null, "").ok_or_else(|| {
             Error::new(
-                "NekoServer has no key for Jellyfin yet: run setup again (sudo bash install.sh)",
+                "NekoServer has no key for Jellyfin yet. Run setup again: sudo bash install.sh",
             )
         })?;
         self.ask("jellyfin", method, path, Some(("X-Emby-Token", &key)), body)
@@ -447,9 +448,9 @@ fn plain(app: &str, e: Error) -> Error {
     match e.to_string() {
         said if said == NOT_THERE => e,
         said if said.contains("Connection refused") => Error::new(&format!(
-            "{app} is not running right now. If a backup or an update is at work, it starts again by itself when that ends; otherwise choose Restart app on it on the Your apps page"
+            "{app} is not running right now. If a backup or an update is running, {app} starts again by itself when it ends. Otherwise, choose Restart app for it on the Your apps page"
         )),
-        said => Error::new(&format!("{app} did not do it ({said})")),
+        said => Error::new(&format!("{app} did not make the change. What it said: {said}")),
     }
 }
 
@@ -512,7 +513,7 @@ impl Chosen {
         }
         if new && !email.is_empty() && (!email.contains('@') || email.len() > 100) {
             return Err(Error::new(
-                "Their Tailscale login is the email they sign in to Tailscale with",
+                "Enter their Tailscale login: the e-mail address they sign in to Tailscale with",
             ));
         }
         let mut libraries = vec![];
@@ -529,9 +530,9 @@ impl Chosen {
                 .find(|l| l["id"].as_str() == Some(id))
                 .ok_or_else(|| match choices["unanswered"][app].as_str() {
                     Some(e) => Error::new(e),
-                    None => {
-                        Error::new("One of the libraries chosen is not there any more. Look again")
-                    }
+                    None => Error::new(
+                        "One of the libraries you chose is not there any more. Look again",
+                    ),
                 })?;
             libraries.push((
                 app.to_string(),
@@ -688,7 +689,7 @@ pub fn state(place: &Place, library: &Value) -> Result<Value> {
         if members.is_empty() {
             return Ok(json!({"ok": true, "library": null}));
         }
-        problems.push("The family library is switched off on this server: it needs Family Nest keeping family backups, and Jellyfin or Navidrome. The family members below still have their logins in the apps until you remove them.".to_string());
+        problems.push("The family library is switched off on your server. It needs Family Nest to store family backups, and Jellyfin or Navidrome. The family members below keep their logins in the apps until you remove them.".to_string());
     } else {
         machine = LIBRARY.status();
         if machine["state"] == "on" {
@@ -698,7 +699,7 @@ pub fn state(place: &Place, library: &Value) -> Result<Value> {
             if apps.has("jellyfin") {
                 match apps.jellyfin_network(place) {
                     Ok(()) => capped = true,
-                    Err(e) => problems.push(format!("The quality caps are not in force: {e}")),
+                    Err(e) => problems.push(format!("The quality limits are not working: {e}")),
                 }
             }
         }
@@ -744,14 +745,14 @@ pub fn add(place: &Place, library: &Value, request: &Value) -> Result<Value> {
     let (mut all, mut members) = members_of(place);
     if members.len() >= MOST_MEMBERS {
         return Err(Error::new(&format!(
-            "The library has {MOST_MEMBERS} family members already, the most it can"
+            "The library already has {MOST_MEMBERS} family members, the most it can"
         )));
     }
     let login = login_name(&chosen.name)
         .ok_or_else(|| Error::new("Use letters or digits in the name: it becomes their login"))?;
     if members.iter().any(|m| m["login"] == login) {
         return Err(Error::new(&format!(
-            "A family member with the login {login} is here already: choose another name"
+            "A family member with the login {login} is already here. Choose another name"
         )));
     }
     let id = format!("m-{}", crate::control::random_hex(4)?);
@@ -822,7 +823,7 @@ fn make_logins(
         });
         if taken {
             return Err(Error::new(&format!(
-                "Jellyfin has a login named {login} already: choose another name"
+                "Jellyfin already has a login named {login}. Choose another name"
             )));
         }
         // Jellyfin makes a new login able to see every library; its policy follows at
@@ -849,7 +850,7 @@ fn make_logins(
             .any(|u| u["userName"] == login.as_str())
         {
             return Err(Error::new(&format!(
-                "Navidrome has a login named {login} already: choose another name"
+                "Navidrome already has a login named {login}. Choose another name"
             )));
         }
         let asked =
@@ -887,7 +888,7 @@ fn undo(apps: &Apps, made: &Made) -> Vec<String> {
     let login = &made.login;
     if let Some(id) = &made.navidrome {
         if let Err(e) = gone(apps.navidrome("DELETE", &format!("/api/user/{id}"), None)) {
-            left.push(format!("The Navidrome login {login} that was being made could not be removed ({e}): remove it in Navidrome, under Settings, Users"));
+            left.push(format!("The Navidrome login {login} that was being made could not be removed. Remove it in Navidrome, under Settings, Users. The reason: {e}"));
         }
     }
     if let Some(id) = &made.jellyfin {
@@ -900,8 +901,8 @@ fn undo(apps: &Apps, made: &Made) -> Vec<String> {
                     apps.jellyfin("POST", &format!("/Users/{id}/Policy"), Some(&policy))
                 });
             left.push(format!(
-                "The Jellyfin login {login} that was being made could not be removed ({e}){}: remove it in Jellyfin, under Dashboard, Users",
-                if off.is_ok() { "; it is switched off" } else { ", and it may see all your libraries" }
+                "The Jellyfin login {login} that was being made could not be removed{}. Remove it in Jellyfin, under Dashboard, Users. The reason: {e}",
+                if off.is_ok() { ". It is switched off for now" } else { ", and it may see all your libraries" }
             ));
         }
     }
@@ -961,7 +962,7 @@ fn seerr_member(apps: &Apps, key: &str, jellyfin: &str, chosen: &Chosen) -> Resu
         // With Seerr's default rights it is not what the owner chose: taken out again.
         return Err(match gone(apps.seerr(key, "DELETE", &format!("/user/{id}"), None)) {
             Ok(()) => e,
-            Err(left) => Error::new(&format!("{e}; and their Seerr user could not be removed ({left}): remove it in Seerr, under Users")),
+            Err(left) => Error::new(&format!("{e}. Their Seerr user could not be removed either. Remove it in Seerr, under Users. The reason: {left}")),
         });
     }
     Ok(id)
@@ -1128,7 +1129,7 @@ fn change_member(
         // Their libraries there are missing from the request, not taken away.
         if let Some(e) = unanswered[app].as_str().filter(|_| member[app].is_string()) {
             return Err(Error::new(&format!(
-                "{e}, so {name}'s {word} libraries could not be listed. Nothing is changed: try again in a moment"
+                "{e}, so {name}'s {word} libraries could not be listed. Nothing was changed. Try again in a moment"
             )));
         }
     }
@@ -1178,7 +1179,7 @@ fn change_member(
     }
     match clean_stale(apps, member) {
         Some(e) => Err(Error::new(&format!(
-            "Saved, but some titles still carry {name}'s earlier mark ({e}); it is taken off at the next change"
+            "Saved, but some titles still carry {name}'s earlier mark. It is taken off at the next change. The reason: {e}"
         ))),
         None => Ok(()),
     }
@@ -1353,7 +1354,7 @@ pub fn remove(place: &Place, library: &Value, cfg: &Value, request: &Value) -> R
     let done = match left.is_empty() {
         true => Ok(()),
         false => Err(Error::new(&format!(
-            "Not everything of {name} could be removed yet: {}. Press Remove again once that app answers",
+            "{name} is not fully removed yet: {}. Press Remove again once that app answers",
             left.join("; ")
         ))),
     };
@@ -1511,7 +1512,28 @@ mod tests {
         );
         assert!(!said.contains("os error"), "{said}");
         let other = plain("Navidrome", Error::new("HTTP 500")).to_string();
-        assert_eq!(other, "Navidrome did not do it (HTTP 500)");
+        assert_eq!(
+            other,
+            "Navidrome did not make the change. What it said: HTTP 500"
+        );
+    }
+
+    #[test]
+    fn the_administrators_login_is_read_where_setup_keeps_it() {
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-library-login-{}", std::process::id()));
+        let store = data.join(common::shared("secrets", "accounts"));
+        std::fs::create_dir_all(store.parent().unwrap()).unwrap();
+        let login = json!({"username": "neko-admin", "password": "p"});
+        std::fs::write(&store, json!({"apps": {"jellyfin": login}}).to_string()).unwrap();
+        let apps = Apps {
+            data: data.clone(),
+            passes: vec![],
+            navidrome: OnceCell::new(),
+            admin: OnceCell::new(),
+        };
+        assert_eq!(apps.saved_login("jellyfin"), login);
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]

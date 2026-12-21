@@ -9,6 +9,7 @@ setup are migrate.py's, faked here; the folders are real (a temporary folder per
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -26,6 +27,8 @@ from tests.test_storage_refusals import TB4, disk, part, world  # noqa: E402
 
 ID = '0123456789abcdef'
 GB = 10**9
+# What a result may say only of drives left exactly as they were (Jobs.promise_checked).
+PROMISES = re.compile(r'Nothing was changed|Everything is as it was before', re.IGNORECASE)
 
 
 def last_result(root):
@@ -38,14 +41,72 @@ def saved_journal(root):
     return storage_jobs.read_state('journal.json', Path(root) / 'state')
 
 
-def copy(source, target, final=False, out=print, again=False, skip=()):
-    top = Path(source)
-    shutil.copytree(
-        source,
-        target,
-        dirs_exist_ok=True,
-        ignore=lambda folder, names: [n for n in names if Path(folder) == top and n in skip],
+def copy(source, target, final=False, out=print, again=False, skip=(), only=None, keep_in=None, newest=False):
+    """migrate.copy as rsync -a does it, without the last pass's delete (copy_deleting): files,
+    folders and links (copied as links, never followed). Its command line is built and checked
+    first exactly as the real copy's (migrate.copy_argv, migrate.check_copy), so an option set
+    or a name the real copy refuses is refused here too (test_rsync_real runs every one of them
+    with the real rsync). `only`: the names at the top copied; `keep_in`: a replaced file moved
+    there under its path; `newest`: a newer file at the target left as it is. A folder at the
+    target where the source has a file stops a pass that does not delete, as rsync does (23)."""
+    listed = None if only is None else '/var/tmp/nekoserver-names-test'
+    migrate.check_copy(
+        final, skip, only, keep_in, migrate.copy_argv(source, target, final, again, skip, listed, keep_in, newest)
     )
+    source, target = Path(source), Path(target)
+    target.mkdir(parents=True, exist_ok=True)
+    for path in sorted(source.rglob('*')):
+        rel = path.relative_to(source)
+        if rel.parts[0] in skip or (only is not None and rel.parts[0] not in only):
+            continue
+        there = target / rel
+        folder = path.is_dir() and not path.is_symlink()
+        if os.path.lexists(there):
+            if folder and there.is_dir() and not there.is_symlink():
+                continue
+            if not folder and same_entry(path, there):
+                continue
+            if newest and not there.is_dir() and os.lstat(there).st_mtime > os.lstat(path).st_mtime:
+                continue
+            if there.is_dir() and not there.is_symlink() and any(there.iterdir()) and not final:
+                raise migrate.CopyStopped(23, f'cannot delete non-empty directory: {rel}', target)
+            if keep_in and not (there.is_dir() and not there.is_symlink()):
+                (Path(keep_in) / rel).parent.mkdir(parents=True, exist_ok=True)
+                os.rename(there, Path(keep_in) / rel)
+            elif there.is_dir() and not there.is_symlink():
+                shutil.rmtree(there)
+            else:
+                there.unlink()
+        if folder:
+            there.mkdir(parents=True)
+        else:
+            shutil.copy2(path, there, follow_symlinks=False)
+
+
+def same_entry(path, there):
+    """Whether `there` is already what `path` is (a link to the same place, or the same bytes)."""
+    if path.is_symlink() or there.is_symlink():
+        return path.is_symlink() and there.is_symlink() and os.readlink(path) == os.readlink(there)
+    return there.is_file() and there.read_bytes() == path.read_bytes()
+
+
+def copy_deleting(source, target, final=False, out=print, again=False, skip=(), only=None, keep_in=None, newest=False):
+    """migrate.copy as it really is (rsync -a, with --delete on the last pass): the last pass
+    also removes from `target` what `source` does not have (into `keep_in` when given), `skip` at
+    its top left alone."""
+    source, target = Path(source), Path(target)
+    copy(source, target, final=final, skip=skip, only=only, keep_in=keep_in, newest=newest)
+    if not final:
+        return
+    for path in sorted(target.rglob('*'), key=lambda p: -len(p.parts)):
+        rel = path.relative_to(target)
+        if rel.parts[0] not in skip and not os.path.lexists(source / rel):
+            if keep_in and not (path.is_dir() and not path.is_symlink()):
+                # As rsync's --backup with --delete: a deleted file is moved into the kept folder.
+                (Path(keep_in) / rel).parent.mkdir(parents=True, exist_ok=True)
+                os.rename(path, Path(keep_in) / rel)
+            else:
+                path.rmdir() if path.is_dir() and not path.is_symlink() else path.unlink()
 
 
 class Jobs(unittest.TestCase):
@@ -64,6 +125,7 @@ class Jobs(unittest.TestCase):
         self.settings = [self.root / 'config.json', self.root / 'my-config.json']
         self.started, self.setups = [], []
         self.differ = []
+        self.arrays = []
         # Each drive is there while its folder is; a test unplugs one, or puts
         # another disk in its place, here.
         self.unplugged = {}
@@ -83,18 +145,112 @@ class Jobs(unittest.TestCase):
             mock.patch.object(
                 storage_jobs, 'setup_again', lambda job: self.setups.append(json.loads(json.dumps(job.config)))
             ),
-            mock.patch.object(migrate, 'copy', copy),
-            mock.patch.object(migrate, 'differences', return_value=self.differ),
+            # As rsync: the last pass deletes at its target what the source does not have.
+            mock.patch.object(migrate, 'copy', copy_deleting),
+            mock.patch.object(migrate, 'differences', self.compared),
             mock.patch.object(migrate, 'stop_writers', self.stop_writers),
             mock.patch.object(migrate, 'start_again', lambda stopped, out=print: self.started.append(stopped)),
             mock.patch.object(migrate, 'server_check', return_value=None),
             mock.patch.object(migrate, 'nothing_at_work', return_value=None),
             mock.patch.object(storage_jobs, 'DRIVE_WAIT_SECONDS', 0),
             # The look written after a job reads the computer's disks: never in these tests.
-            mock.patch.object(storage_jobs, 'look', lambda config: {'disks': []}),
+            mock.patch.object(storage_jobs, 'look', lambda config, state=None: {'disks': []}),
+            # The mirrors of this server: none unless a test puts one here (never the computer's).
+            mock.patch.object(storage_jobs, 'mirror_arrays', return_value=self.arrays),
         ):
             patch.start()
             self.addCleanup(patch.stop)
+        self.promise_checked()
+
+    def promise_checked(self):
+        """Every job of every test that uses this harness: a result that says nothing was changed
+        (PROMISES) comes only with drives whose whole tree is as it was when the job's request was
+        sent (also when it is finished or undone after a cut; a journal a test wrote by hand has no
+        such moment and is not checked). A drive whose folder is gone (unplugged) is not compared.
+        Checked when the test ends, so an error handler in the job can not swallow it."""
+        from tests.foreign_files import tree_listing
+
+        drives = [self.root / name for name in ('ssd', 'media', 'drives')]
+        # A test that writes as the owner or an app would in the middle of a job, other than with
+        # files(), notes it here (self.began[job id] = tree_listing(*self.drives)).
+        began, broken = {}, []
+        self.began, self.drives, self.not_the_jobs = began, drives, set()
+        real_result = storage_jobs.Job.result
+        real_run = storage_jobs.run_request
+
+        def unplugged(path):
+            """Whether `path` is on a drive whose folder is gone now (taken away to unplug it)."""
+            rel = Path(path).relative_to(self.root).parts
+            drive = self.root.joinpath(*rel[: 2 if rel[0] == 'drives' else 1])
+            return len(rel) > (rel[0] == 'drives') and not drive.exists()
+
+        def run_request(request, *given, **named):
+            # A new request begins here, even one a test sends again with an id used before; Try
+            # again and Cancel this change go on with the change that stopped (often its id here).
+            if request.get('job') not in ('retry', 'give_up') or request['id'] not in began:
+                began[request['id']] = tree_listing(*drives)
+            return real_run(request, *given, **named)
+
+        def result(job, state, message, *given, **named):
+            real_result(job, state, message, *given, **named)
+            if state != 'working' and PROMISES.search(message or '') and job.id in began:
+                before, now = began[job.id], tree_listing(*drives)
+                before = {item for item in before if not unplugged(item[0])}
+                # What the test wrote as the owner or an app (files, Sentinel.plant) is not the job's.
+                now = {item for item in now if item not in self.not_the_jobs or item in before}
+                if before != now:
+                    broken.append((message, sorted(before - now)[:5], sorted(now - before)[:5]))
+
+        real_waiting = storage_jobs.waiting_work
+
+        def waiting_work(*given, **named):
+            # Tidying that waited for a drive (storage_jobs.waiting_work) is not the job's change.
+            ahead = tree_listing(*drives)
+            done = real_waiting(*given, **named)
+            after = tree_listing(*drives)
+            self.not_the_jobs.update(after - ahead)
+            for key in began:
+                began[key] = (began[key] - (ahead - after)) | (after - ahead)
+            return done
+
+        for owner, name, replacement in (
+            (storage_jobs, 'waiting_work', waiting_work),
+            (storage_jobs.Job, 'result', result),
+            (storage_jobs, 'run_request', run_request),
+        ):
+            patch = mock.patch.object(owner, name, replacement)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+        def none_broken():
+            for message, went, came in broken:
+                self.fail(f'said {message!r}, but the drives changed: gone {went}, new {came}')
+
+        self.addCleanup(none_broken)
+
+    def compared(self, source, target, skip=()):
+        """migrate.differences as it really is (every file compared), or what a test says differs
+        (self.differ, a bad cable)."""
+        if self.differ:
+            return list(self.differ)
+        migrate.excluded(skip)  # a name the real comparison would refuse
+        found = []
+        for side, other, extra in ((Path(source), Path(target), False), (Path(target), Path(source), True)):
+            for path in sorted(side.rglob('*')):
+                rel = path.relative_to(side)
+                if rel.parts[0] in skip or (path.is_dir() and not path.is_symlink()):
+                    continue
+                twin = other / rel
+                if extra:
+                    if not os.path.lexists(twin):
+                        found.append(f'*deleting {rel}')
+                elif not os.path.lexists(twin) or (
+                    os.readlink(twin) != os.readlink(path)
+                    if path.is_symlink()
+                    else twin.is_symlink() or twin.read_bytes() != path.read_bytes()
+                ):
+                    found.append(f'>f {rel}')
+        return found
 
     def mounted(self, folder):
         state = self.unplugged.get(Path(folder))
@@ -113,9 +269,35 @@ class Jobs(unittest.TestCase):
         return ['nekoserver-immich.service']
 
     def files(self, folder, **named):
+        from tests.foreign_files import owner_wrote
+
         for rel, text in named.items():
             (Path(folder) / rel).parent.mkdir(parents=True, exist_ok=True)
             (Path(folder) / rel).write_text(text)
+            owner_wrote(self, Path(folder) / rel)
+
+    def copy_id(self, kind, copy=ID):
+        """The id the Drives page names the old copy of `kind` left by the move `copy` by now (it
+        changes with what the old copy holds: storage_jobs.copy_id)."""
+        found = [
+            c
+            for c in storage_jobs.old_copies(self.config, measure=lambda _p: 0)
+            if (c['kind'], c['copy']) == (kind, copy)
+        ]
+        return found[0]['id'] if found else 'f' * 16
+
+    def prove_old_copy(self, place, kind, copy):
+        """The record a move writes of the old copy it leaves (storage_jobs.record_old_copy): every
+        entry in it exactly as the move copied it, which Move back needs to go into it. A test that
+        makes an old copy by hand writes it, as the move that made it would have."""
+        old = storage_jobs.root_of(self.config, place) / storage_jobs.OLD_NAME.format(kind=kind, id=copy)
+        folders = zip(storage_jobs.paths(self.config, kind, place, old), storage_jobs.kind_skips(kind))
+        names = [
+            {e.name: storage_jobs.entry_print(e) for e in storage_jobs.own_entries(f, skip)} if f.is_dir() else None
+            for f, skip in folders
+        ]
+        record = storage_jobs.COPY_RECORD.format(kind=kind, id=copy)
+        storage_jobs.write_state(record, {'path': str(old), 'names': names}, self.root / 'state')
 
     def request(self, job, **fields):
         return {'format': storage_jobs.FORMAT, 'id': ID, 'job': job, **fields}
@@ -216,16 +398,24 @@ class BackAndDeleteTests(Jobs):
         held = {'old': 60 * GB, 'now': 200 * GB}
         with mock.patch.object(storage_jobs, 'du', lambda found: held['old' if 'old' in str(found[0]) else 'now']):
             self.assertEqual(self.run_job('back', kind='photos', copy=ID), 1)
-        self.assertIn('Not enough room on', last_result(self.root)['message'])
+        self.assertIn('There is not enough room on', last_result(self.root)['message'])
         self.assertTrue((self.root / f'ssd/nekoserver-old-photos-{ID}/photos/immich-library/x.jpg').exists())
         self.assertEqual(self.saved()['locations'], {'photos': 'media'})
 
     def test_an_old_copy_is_deleted_only_with_its_words(self):
         self.moved()
         old = self.root / f'ssd/nekoserver-old-photos-{ID}'
-        self.assertEqual(self.run_job('delete_old', kind='photos', copy=ID, confirm='delete it'), 1)
+        self.assertEqual(
+            self.run_job('delete_old', kind='photos', copy=self.copy_id('photos'), saved_ok=True, confirm='delete it'),
+            1,
+        )
         self.assertTrue(old.exists())
-        self.assertEqual(self.run_job('delete_old', kind='photos', copy=ID, confirm='Delete  Photos'), 0)
+        self.assertEqual(
+            self.run_job(
+                'delete_old', kind='photos', copy=self.copy_id('photos'), saved_ok=True, confirm='Delete  Photos'
+            ),
+            0,
+        )
         self.assertFalse(old.exists())
         self.assertEqual([p.name for p in (self.root / 'ssd').iterdir() if p.name.startswith('nekoserver-')], [])
 
@@ -259,8 +449,10 @@ class PowerCutTests(Jobs):
 
     def test_a_cut_during_the_switch_puts_the_new_copy_out_of_the_way_again(self):
         self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})
-        self.cut('switch', False)
+        self.cut('switch', False, placed=True)
         self.files(self.root / 'media/photos/immich-library', **{'x.jpg': 'one'})
+        print_ = storage_jobs.entry_print(self.root / 'media/photos/immich-library/x.jpg')
+        storage_jobs.write_state(f'placed-{ID}.json', {'id': ID, 'placed': [{'x.jpg': print_}]}, self.root / 'state')
         self.assertEqual(self.resume(), 0)
         self.assertFalse((self.root / 'media/photos/immich-library').exists())
         self.assertEqual(last_result(self.root)['state'], 'undone')
@@ -328,7 +520,7 @@ class DriveTests(Jobs):
         self.assertEqual(len(self.setups), 1)
         # Nothing is mounted in this test: as with a disk unplugged while setup ran, the
         # job says so, not "ready to use".
-        self.assertIn('Plug it in again and run  sudo bash install.sh', last_result(self.root)['message'])
+        self.assertIn('Plug it in again, then run setup again on your server', last_result(self.root)['message'])
 
     def test_an_added_drive_whose_setup_fails_on_another_step_is_added(self):
         log = self.root / 'state' / f'setup-{ID}.log'
@@ -345,7 +537,7 @@ class DriveTests(Jobs):
         with mounted, mock.patch.object(storage_jobs, 'setup_again', failed(True)):
             self.assertEqual(self.run_job('use', how='take_over', disk=self.asked()), 1)
         self.assertEqual(last_result(self.root)['state'], 'problem')
-        self.assertIn('is added and mounted', last_result(self.root)['message'])
+        self.assertIn('is added and ready to use', last_result(self.root)['message'])
         self.assertIsNone(saved_journal(self.root))
         self.assertIn('d4', self.saved()['storage'])
         # A drive step that failed keeps the job for the next start.
@@ -427,7 +619,7 @@ class DriveTests(Jobs):
         job.journal('mount', True, drive='d4', change=[['storage', 'd4', {'uuid': 'u4', 'added': True}]])
         with mock.patch.object(storage_jobs.os.path, 'ismount', return_value=False):
             self.assertEqual(storage_jobs.finish(self.config, self.settings, self.root / 'state', self.root / 'run'), 0)
-        self.assertIn('Extra drive d4 was set up, but it is not connected now', last_result(self.root)['message'])
+        self.assertIn('Extra drive d4 is set up, but it is not connected now', last_result(self.root)['message'])
 
     def test_an_extra_drive_with_nothing_on_it_is_given_up(self):
         fstab = self.root / 'fstab'
@@ -464,7 +656,7 @@ class DriveTests(Jobs):
             self.assertEqual(last_result(self.root)['state'], 'problem')
             said = last_result(self.root)['message']
             self.assertIn(
-                'is no longer used. NekoServer has forgotten it; nothing on the drive was changed. Setup could not be run again',
+                'is no longer used. NekoServer has forgotten it. Nothing on the drive was changed. NekoServer could not run setup again',
                 said,
             )  # not connected here
             self.assertIn('sudo bash install.sh', last_result(self.root)['advice'])
@@ -491,7 +683,7 @@ class DriveTests(Jobs):
             mock.patch.object(storage_jobs.os.path, 'ismount', lambda folder: True),
         ):
             self.assertEqual(self.run_job('release', drive='d3'), 1)
-        self.assertIn('Nothing was changed', last_result(self.root)['message'])
+        self.assertIn('It stopped before it changed anything', last_result(self.root)['message'])
         self.assertIsNone(saved_journal(self.root))
         self.assertIn('d3', self.config['storage'])
 
@@ -505,7 +697,7 @@ class DriveTests(Jobs):
     def test_a_drive_with_data_on_it_is_never_given_up(self):
         self.config['locations']['music'] = 'd3'
         self.assertEqual(self.run_job('release', drive='d3'), 1)
-        self.assertIn('Your music is on it. Move it first', last_result(self.root)['message'])
+        self.assertIn('Your music is on it. Move it to another drive first', last_result(self.root)['message'])
 
     def test_a_drive_with_a_media_folder_of_the_person_on_it_is_never_given_up(self):
         self.config['placement'] = {'movies': {'extra': [{'path': str(self.root / 'drives/d3/My films')}]}}
@@ -625,7 +817,9 @@ class OutOfTheWayTests(unittest.TestCase):
                 mock.patch.object(migrate, 'MAINTENANCE_JOURNAL', Path(tmp) / 'no-maintenance.json'),
             ):
                 why = migrate.nothing_at_work(lock=Path(tmp) / 'setup.lock')
-        self.assertEqual(why, 'A change on the Drives page is not finished yet (restart the computer)')
+        self.assertEqual(
+            why, 'A change on the Drives page is not finished yet (if it stopped half way, restart your server)'
+        )
 
     def test_a_whole_drive_move_from_another_release_than_the_server_runs_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -637,7 +831,7 @@ class OutOfTheWayTests(unittest.TestCase):
                 mock.patch('upgrade.installed_units', return_value=[unit]),
             ):
                 why = migrate.nothing_at_work(lock=Path(tmp) / 'setup.lock')
-        self.assertIn('the server runs another release (nekoserver-dashboard.service names it)', why)
+        self.assertIn('your server runs another version (nekoserver-dashboard.service shows it)', why)
 
 
 class WhatTheToolReadsTests(unittest.TestCase):
@@ -752,7 +946,8 @@ class UnitTests(unittest.TestCase):
         self.assertIn('TimeoutStartSec=infinity', job)
         self.assertNotIn('[Install]', job)
         resume = units['nekoserver-storage-resume.service']
-        self.assertIn('Before=docker.service\n', resume)
+        # Before the apps and the shared folders: nothing writes at a new place before an undo there.
+        self.assertIn('Before=docker.service smb.service smbd.service nmb.service nmbd.service\n', resume)
         self.assertIn('ConditionPathExists=/etc/nekoserver-backups/storage/journal.json\n', resume)
         self.assertIn('storage_jobs.py resume --config', resume)
         self.assertIn('WantedBy=multi-user.target', resume)

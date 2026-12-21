@@ -28,6 +28,7 @@ class Kind:
     restore_format: str
     roots: tuple = ()  # allowed first path parts; empty = sourceN
     links: bool = False  # symlinks are stored as inert text files
+    aside: str = ''  # the folder beside the snapshots where one may be set aside as hard links
     report: dict = field(default_factory=dict)
     restored_message: str = ''
     failed_message: str = ''
@@ -45,9 +46,11 @@ APPS = Kind(
     format='neko-media-snapshot-v1',
     restore_format='neko-media-restore-v1',
     roots=('appdata', 'compose', 'installer'),
+    # The weekly USB copy reads the newest nightly app backup from here (usb_app_settings.rs).
+    aside='.usb-copy',
     report={'containers_started': False, 'application_startup_verified': False},
     restored_message='Files restored into a new folder. Your apps were not changed or restarted.',
-    failed_message='Snapshot verification or restoration failed. Live app data was not changed.',
+    failed_message="The snapshot could not be checked or restored. Your apps' files were not changed.",
 )
 
 HOST = Kind(
@@ -62,7 +65,7 @@ HOST = Kind(
     },
     restored_message='Files restored into a new private folder (shortcut links are saved as plain text there, so they '
     'point nowhere until copied back). Nothing on the server was changed or restarted.',
-    failed_message='Snapshot verification or restoration failed. Live OS/user/Samba data was not changed.',
+    failed_message='The snapshot could not be checked or restored. The settings your server uses now were not changed.',
 )
 
 
@@ -71,7 +74,7 @@ def relative(kind, value):
     "/" and NUL, so a backslash (notes\\2026.txt) is part of a name like any other, as
     the nightly snapshots record it; only "..", ".", absolute paths and NUL are refused."""
     if not isinstance(value, str) or not value or '\x00' in value:
-        raise RuntimeError('Invalid snapshot path')
+        raise RuntimeError('the snapshot lists a file with a name that is not valid, so it may be damaged')
     path = PurePosixPath(value)
     if (
         not path.parts
@@ -81,16 +84,16 @@ def relative(kind, value):
         or '.' in path.parts
         or str(path) != value
     ):
-        raise RuntimeError('Unsafe snapshot path')
+        raise RuntimeError('the snapshot lists a file outside its own folders, so it is not restored')
     if not kind.root_ok(path.parts[0]):
-        raise RuntimeError('Unmanaged snapshot path')
+        raise RuntimeError('the snapshot lists a file NekoServer does not back up, so it is not restored')
     return Path(*path.parts)
 
 
 def check_metadata(row):
     for key, maximum in (('uid', 2**32 - 2), ('gid', 2**32 - 2), ('mode', 0o7777), ('size', 2**63 - 1)):
         if type(row.get(key)) is not int or not 0 <= row[key] <= maximum:
-            raise RuntimeError('Invalid file metadata')
+            raise RuntimeError('the snapshot\'s details of a file are not valid, so it may be damaged')
     # When the file was last changed. Optional: older snapshots do not record it.
     if 'mtime' in row and (
         type(row['mtime']) is not int
@@ -98,35 +101,49 @@ def check_metadata(row):
         or type(row.get('mtime_nsec')) is not int
         or not 0 <= row['mtime_nsec'] < 10**9
     ):
-        raise RuntimeError('Invalid file metadata')
+        raise RuntimeError('the snapshot\'s details of a file are not valid, so it may be damaged')
     # Setuid/setgid file execution is never needed for restored settings: those bits are
     # never given back (restored_mode). A snapshot that recorded them is still restored,
     # since nightly app snapshots can hold them and refusing would make it unrestorable.
 
 
+def only_set_aside(kind, snapshot, rel, metadata):
+    """The number of names a snapshot file may have: 1, its own. A file with another name
+    could be changed through that name after it was checked, so it is refused; the one
+    other name allowed is the same file set aside for the weekly USB copy (`kind.aside`
+    beside the snapshot, the same path in it), which the server made and only reads."""
+    if not kind.aside:
+        return 1
+    try:
+        aside = safe_path(snapshot.parent / kind.aside / 'payload' / rel).lstat()
+    except (OSError, RuntimeError):
+        return 1
+    return 2 if (aside.st_dev, aside.st_ino) == (metadata.st_dev, metadata.st_ino) else 1
+
+
 def check_row(kind, snapshot, row, inventory):
     if not isinstance(row, dict):
-        raise RuntimeError('Invalid inventory entry')
+        raise RuntimeError('a line of the snapshot\'s list of files is not valid, so it may be damaged')
     rel = relative(kind, row.get('path'))
     if str(rel) in inventory or row.get('kind') not in kind.kinds():
-        raise RuntimeError('Duplicate or invalid inventory entry')
+        raise RuntimeError('the snapshot\'s list of files names a file twice or is not valid, so it may be damaged')
     check_metadata(row)
     path = safe_path(snapshot / 'payload' / rel)
     metadata = path.lstat()
     if row['kind'] == 'directory':
         if not path.is_dir():
-            raise RuntimeError('Snapshot directory missing')
+            raise RuntimeError('a folder of the snapshot is missing, so it is incomplete')
     elif (
         not path.is_file()
-        or metadata.st_nlink != 1
+        or metadata.st_nlink != only_set_aside(kind, snapshot, rel, metadata)
         or metadata.st_size != row['size']
         or sha256_file(path) != row.get('sha256')
     ):
-        raise RuntimeError('Snapshot file checksum or size mismatch')
+        raise RuntimeError('a file of the snapshot does not match its fingerprint (checksum) or size, so it is damaged')
     if row['kind'] == 'symlink' and (
         not isinstance(row.get('link_target'), str) or path.read_text() != row['link_target']
     ):
-        raise RuntimeError('Link inventory mismatch')
+        raise RuntimeError('a shortcut link in the snapshot does not match its list, so it may be damaged')
     return rel
 
 
@@ -134,13 +151,13 @@ def verify(kind, snapshot):
     snapshot = safe_path(Path(snapshot))
     manifest_path = safe_path(snapshot / 'manifest.json')
     if not manifest_path.is_file() or manifest_path.stat().st_size > 128_000_000:
-        raise RuntimeError('Missing or oversized snapshot manifest')
+        raise RuntimeError('the snapshot\'s list of files is missing or too large, so it may be damaged')
     manifest = json.loads(manifest_path.read_text())
     if manifest.get('format') != kind.format:
-        raise RuntimeError('Unsupported snapshot format')
+        raise RuntimeError('this snapshot was made in a format this version cannot read')
     rows = manifest.get('files')
     if not isinstance(rows, list) or not rows or len(rows) > 200_000:
-        raise RuntimeError('Invalid file inventory')
+        raise RuntimeError('the snapshot\'s list of files is not valid, so it may be damaged')
     inventory = {}
     for row in rows:
         inventory[str(check_row(kind, snapshot, row, inventory))] = row
@@ -152,7 +169,7 @@ def verify(kind, snapshot):
     # Top-level parents (app snapshots) are created privately by the worker, unlisted.
     synthetic = set(kind.roots)
     if actual - synthetic != set(inventory) - synthetic:
-        raise RuntimeError('Snapshot contains missing or unlisted entries')
+        raise RuntimeError('the snapshot has files missing, or files its list does not name, so it may be damaged')
     return manifest
 
 
@@ -160,9 +177,9 @@ def restore(kind, snapshot, destination, preserve_owners=False):
     snapshot = safe_path(Path(snapshot))
     destination = safe_path(Path(destination))
     if not destination.is_absolute() or destination.exists():
-        raise RuntimeError('Restore needs a new absolute directory')
+        raise RuntimeError('The folder to restore into must be new, and given as a full path (starting with /)')
     if destination == snapshot or snapshot in destination.parents or destination in snapshot.parents:
-        raise RuntimeError('Restore directory must be separate from snapshot')
+        raise RuntimeError('the restore folder must be outside the snapshot, and the snapshot outside it')
     if not destination.parent.is_dir():
         # Said with what to do: a missing parent is never made here (see below).
         raise RuntimeError(
@@ -172,7 +189,7 @@ def restore(kind, snapshot, destination, preserve_owners=False):
     manifest = verify(kind, snapshot)
     ensure_room(destination.parent, sum(r['size'] for r in manifest['files'] if r['kind'] != 'directory'))
     if preserve_owners and os.geteuid() != 0:
-        raise RuntimeError('Root required to restore original ownership')
+        raise RuntimeError('giving the files back their owners needs sudo: run the command again with sudo')
     destination.mkdir(mode=0o700)  # Never create missing parents or reuse an existing directory.
     rows = manifest['files']
     # Opened once: every folder and file is made from that open folder, and before each
@@ -250,7 +267,9 @@ def copy_row(kind, snapshot, target, row):
         for block in iter(lambda: output.read(1 << 20), b''):
             found.update(block)
     if found.hexdigest() != row['sha256']:
-        raise RuntimeError('Restored file verification failed; partial directory retained')
+        raise RuntimeError(
+            'a restored file does not match its fingerprint (checksum), so the restore stopped. What was restored so far stays in the folder'
+        )
 
 
 def restored_mode(row):
@@ -301,18 +320,18 @@ def main(kind, description, argv=None):
     parser.add_argument(
         'command',
         choices=('verify', 'restore'),
-        help='verify: check every file of the snapshot against its checksum (changes nothing); '
+        help='verify: check every file of the snapshot against its fingerprint (changes nothing). '
         'restore: check it, then copy it into a new folder',
     )
     parser.add_argument(
-        '--snapshot', required=True, help='The snapshot folder, as the backups folder on the HDD names it'
+        '--snapshot', required=True, help='The snapshot folder, as the backups folder on the media drive names it'
     )
     parser.add_argument('--destination', help='With restore: a new folder for the files (its parent must exist)')
     parser.add_argument(
         '--preserve-owners',
         action='store_true',
-        help='With restore: give the files the owners and permissions they had (needs sudo); '
-        'left out, they are private to the account that runs this',
+        help='With restore: give the files the owners and permissions they had (needs sudo). '
+        'Without it, they are private to the account that runs this',
     )
     args = parser.parse_args(argv)
     if args.command == 'restore' and not args.destination:
@@ -321,7 +340,7 @@ def main(kind, description, argv=None):
     try:
         if args.command == 'verify':
             verify(kind, args.snapshot)
-            print('Snapshot inventory and file checksums verified.')
+            print('NekoServer checked the snapshot: its list of files and every file match.')
         else:
             restore(kind, args.snapshot, args.destination, args.preserve_owners)
             print(kind.restored_message)
@@ -332,7 +351,7 @@ def main(kind, description, argv=None):
             print(
                 'What was restored before it stopped is kept in '
                 + args.destination
-                + ' (incomplete): look at it or delete it, then restore again into a new folder.',
+                + ' (incomplete). Look at it or delete it, then restore again into a new folder.',
                 file=sys.stderr,
             )
         return 1

@@ -19,8 +19,8 @@ JOBS = (
     ('nekoserver-app-backup', 'App settings and databases (the apps pause for a few minutes)', 'applications'),
     ('nekoserver-host-backup', 'System and user settings', 'host'),
     ('nekoserver-music-backup', 'Music library', 'music'),
-    ('nekoserver-immich-db-backup', 'Photos and the Immich database, to the HDD', 'database'),
-    ('nekoserver-photo-backup', 'Photos and files, to the USB drive', 'external'),
+    ('nekoserver-immich-db-backup', 'Photos and the Immich database, to the media and backups drive', 'database'),
+    ('nekoserver-photo-backup', 'Photos and files, to the offline backup drive', 'external'),
 )
 
 
@@ -121,15 +121,15 @@ def run(config, output=print, run=subprocess.run, checks=inspect):
     counted as one, every new server would end "Setup needs attention" though nothing is
     wrong."""
     output('\nFirst checkup and backup')
-    output('Everything is set up, so the first backups run now instead of tonight, and the')
-    output('whole server is checked once. This takes a few minutes to an hour, depending on')
-    output('how much is on the drives. You can stop it with Ctrl+C; the backups then run at')
+    output('Everything is set up, so the first backups run now instead of tonight, and NekoServer')
+    output('checks your whole server once. This takes a few minutes to an hour, depending on')
+    output('how much is on the drives. You can stop it with Ctrl+C. The backups then run at')
     output('their usual times.\n')
     failed = run_jobs(config, output, run)
     try:
         passed, problems = checks(config)
     except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
-        output(f'  Checkup could not finish ({exc}). Run  sudo python3 acceptance.py --save  later.')
+        output(f'  The checkup could not finish ({exc}). Run it again later:  sudo python3 acceptance.py --save')
         return False
     output(f'  Checkup: {passed} checks passed.')
     waiting = [name[: -len(STILL)] for name in problems if name.endswith(STILL)]
@@ -137,7 +137,7 @@ def run(config, output=print, run=subprocess.run, checks=inspect):
     for name in wrong:
         output(f'    Needs a look: {name}')
     if waiting:
-        output('    Nothing is wrong with these; they are checked once they are set up or have happened:')
+        output('    Nothing is wrong with these. NekoServer checks them once they are set up or have happened:')
         for name in waiting:
             output(f'      {name}')
     if problems:

@@ -325,7 +325,7 @@ class ImmichReleaseTests(unittest.TestCase):
             with self.subTest(body=body[:30]), self.assertRaises(RuntimeError) as said:
                 self.answer(body)
             self.assertEqual(
-                str(said.exception), 'GitHub did not answer with a stable Immich release; run setup again later'
+                str(said.exception), 'GitHub did not answer with a stable Immich release. Run setup again later'
             )
 
     def test_a_newer_major_than_nekoserver_supports_installs_the_newest_supported_one(self):

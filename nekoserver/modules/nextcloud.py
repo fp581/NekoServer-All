@@ -85,7 +85,7 @@ def image_for_release(release):
     Docker image can lag the GitHub release by days, which would fail the install."""
     match = re.fullmatch(r'v(\d+)\.(\d+)\.(\d+)', release.get('tag_name', ''))
     if not match or release.get('prerelease') or release.get('draft'):
-        raise RuntimeError('GitHub did not answer with a stable Nextcloud release; run setup again later')
+        raise RuntimeError('GitHub did not answer with a stable Nextcloud release. Run setup again later')
     major, minor, patch = (int(x) for x in match.groups())
     if minor == 0 and patch < 2:
         major -= 1
@@ -363,7 +363,7 @@ def folders_made(base, files, names, run=subprocess.run):
             left.append(f'{name} ({why})')
     if left:
         raise RuntimeError(
-            'Nextcloud: these accounts\' folders on the new HDD are not ready, so their uploads may still be refused: '
+            'Nextcloud: these accounts\' folders on the new media drive are not ready, so their uploads may still be refused: '
             + '; '.join(left)
             + '. Run  sudo bash install.sh  again: it tries them again'
         )
@@ -511,7 +511,7 @@ def model(config, image):
     }
     # As the other apps: no program in them can gain rights (a setuid one) after it starts.
     for service in services.values():
-        service['security_opt'] = ['no-new-privileges:true']
+        service['security_opt'] = ['no-new-privileges=true']
     return {'services': services}
 
 
@@ -593,7 +593,7 @@ def finish_install(base, log, run=subprocess.run, wait=900, sleep=time.sleep, no
             break
         if now() > deadline:
             raise RuntimeError(
-                'Nextcloud did not finish installing within ' + str(wait // 60) + ' minutes; its log is  '
+                'Nextcloud did not finish installing within ' + str(wait // 60) + ' minutes. Its log:  '
                 'sudo docker logs neko-nextcloud-nextcloud-1'
             )
         sleep(10)
@@ -606,7 +606,7 @@ def finish_install(base, log, run=subprocess.run, wait=900, sleep=time.sleep, no
     found = status(base, run)
     if not (found and found.get('installed')):
         raise RuntimeError(
-            'Nextcloud still reports "not installed" after finishing its install; its log is  '
+            'Nextcloud still reports "not installed" after finishing its install. Its log:  '
             'sudo docker logs neko-nextcloud-nextcloud-1'
         )
     return True
@@ -635,9 +635,9 @@ def stop_installed(ctx, run_command=None, hold=None, journal=None):
     with (hold or lock)(ctx.config):
         if journal.exists():
             raise RuntimeError(
-                'A monthly update did not finish; it is completed (or rolled back) the next '
-                'time maintenance runs, and that starts Nextcloud again. Run  sudo bash '
-                'install.sh  again after it has finished to turn Nextcloud off.'
+                'A monthly update stopped half way. The next monthly maintenance finishes it (or undoes '
+                'it), and that starts Nextcloud again. Run  sudo bash install.sh  again after it has '
+                'finished to turn Nextcloud off.'
             )
         base = [
             'docker',
@@ -686,7 +686,9 @@ def start_cut_off_setup_again(ctx, data, partial):
     nothing depends on these files: they are written again from the start."""
     for existing in (data / HTML, data / POSTGRES):
         if existing.exists() and any(safe_path(existing).iterdir()):
-            raise RuntimeError('Incomplete Nextcloud installation with existing data; preserved for inspection')
+            raise RuntimeError(
+                'Nextcloud\'s install stopped half way, and it already has data. Setup leaves it as it is, so you can look at it first'
+            )
     for leftover in partial:
         safe_path(leftover).unlink()
     ctx.log('Nextcloud: finishing a setup that was interrupted')

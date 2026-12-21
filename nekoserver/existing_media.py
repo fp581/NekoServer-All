@@ -98,32 +98,32 @@ class Away(RuntimeError):
 
 REFUSALS = {
     'not_a_folder': '{path} is not a folder on this PC. Type the folder as this PC sees it (for a NAS: where its '
-    'shared folder is mounted here, not its network address).',
+    'shared folder is opened here, not its network address).',
     'unsafe': '{path} cannot be used: {why}.',
     'own': '{path} is inside NekoServer\'s own folders ({inside}). Those are used already; choose a folder of yours.',
     'holds_own': '{path} holds NekoServer\'s own folders ({inside}: {what}), which are used already. Choose a folder '
     'of yours inside it, beside them.',
-    'not_mounted': 'Nothing is mounted at {mount} now, so {path} is an empty folder on this PC, not your {what}. '
-    'Switch the NAS or the drive on (or mount it), then try again. Nothing was changed.',
-    'bare_mount_folder': '{path} is a folder on the disk Linux runs from, in the place where drives and shares are '
-    'mounted, and nothing is mounted there now. Mount the drive or the share first, then try again.',
+    'not_mounted': 'No drive or share is open at {mount} now, so {path} is an empty folder on this PC, not your '
+    '{what}. Switch the NAS or the drive on (or open it: mount it), then try again. Nothing was changed.',
+    'bare_mount_folder': '{path} is a folder on the system drive (the drive Linux runs from), in the place where '
+    'drives and shares are opened, and nothing is open there now. Open the drive or the share first, then try again.',
     'not_permanent': '{mount} is connected only until the next restart (it is not in /etc/fstab), so the apps would '
     'lose {path} then. Make it permanent first (Disks: "Mount at system startup", or a line in /etc/fstab), then '
     'try again.',
     'unreadable': 'The apps\' account ({uid}:{gid}) cannot read {path} ({said}). NekoServer never changes the '
     'permissions of your folder. {fix}',
-    'whitespace_share': 'The shared folder {share} is mounted at a folder with a space in its name ({mount}); '
-    'NekoServer cannot write that into /etc/fstab. Mount it at a folder without spaces, then try again.',
-    'nekoserver_drive': '{path} is on the drive you chose as {role}. Setup mounts that drive itself, at {base}, so '
+    'whitespace_share': 'The shared folder {share} is opened at a folder with a space in its name ({mount}). '
+    'NekoServer cannot write that into /etc/fstab. Open it at a folder without spaces, then try again.',
+    'nekoserver_drive': '{path} is on the drive you chose as {role}. Setup opens that drive itself, at {base}, so '
     'a folder on it is not added as a folder of yours (and it needs no line of its own in /etc/fstab). Press Enter '
     'here for now. Once setup has finished, move your {what} into NekoServer\'s library, where the apps find '
     'them:  sudo mv "{later}"/* "{library}"/{note}',
 }
 # Why "save new ones here too" is not offered for a folder that can be read.
 NO_NEW_FILES = {
-    'read_only': '{path} is read-only here ({share} is mounted or shared read-only), so new {what} cannot be saved '
+    'read_only': '{path} is read-only here ({share} is opened or shared read-only), so new {what} cannot be saved '
     'there. Your existing files are still used. Choose another folder for new {what}, or share it for writing '
-    'on the NAS and mount it again.',
+    'on the NAS and open it again.',
     'no_write': 'The apps\' account ({uid}:{gid}) may read {path} but not write there ({said}). NekoServer never '
     'changes the permissions of your folder. {fix} Or choose another folder for new {what}.',
     'owner': 'A file the apps\' account ({uid}:{gid}) wrote to {path} belongs to {said} there: the NAS maps every '

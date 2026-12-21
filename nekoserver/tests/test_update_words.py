@@ -36,7 +36,7 @@ class UpdateWordsTests(unittest.TestCase):
         self.assertIn('Apps on this server', update)
         self.assertNotIn('Apps to install', update)
         self.assertIn('The dashboard, with the PIN it has', update['Always set up'])
-        self.assertIn('Your accounts, settings and files are kept.', update['What happens next'][0])
+        self.assertIn('Your accounts, settings and files stay as they are.', update['What happens next'][0])
 
     def test_the_update_welcome_is_short_and_says_nothing_changes_before_the_approval(self):
         import wizard
@@ -49,11 +49,13 @@ class UpdateWordsTests(unittest.TestCase):
         # A fresh install has no settings yet (None): the welcome must not stop on that.
         import wizard
 
+        # (Each ends with the line on this Linux's support: tests/test_linux_support.py.)
         with mock.patch.object(neko_common, 'server_exists', return_value=False) as exists:
-            self.assertIs(wizard.welcome(None), wizard.WELCOME)
+            self.assertEqual(wizard.welcome(None)[: len(wizard.WELCOME)], wizard.WELCOME)
         exists.assert_called_once_with({})
         with mock.patch.object(neko_common, 'server_exists', return_value=True):
-            self.assertIs(wizard.welcome({'data_mount': '/srv/nekoserver'}), wizard.UPDATE_WELCOME)
+            said = wizard.welcome({'data_mount': '/srv/nekoserver'})
+            self.assertEqual(said[: len(wizard.UPDATE_WELCOME)], wizard.UPDATE_WELCOME)
 
 
 class SourcesSaidTests(unittest.TestCase):
@@ -104,9 +106,9 @@ class SecondRunWindowWordsTests(unittest.TestCase):
         first = self.review(False)
         self.assertEqual(
             first['intro'],
-            'Prerequisite packages are installed. Your selected apps will be set up after you approve. Review your choices before continuing.',
+            'The programs setup needs are installed. Setup installs the apps you chose after you approve. Check your choices first.',
         )
         self.assertEqual(
             first['note'],
-            'Prerequisite packages are installed. Your selected apps will be set up after you approve. Next, choose where to keep your apps and files.',
+            'The programs setup needs are installed. Setup installs the apps you chose after you approve. Next, you choose where to store your apps and files.',
         )

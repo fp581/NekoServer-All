@@ -64,7 +64,7 @@ class UpFrontTests(Jobs):
         self.assertEqual(code, 1)
         said = last_result(self.root)['message']
         self.assertIn('is running right now', said)
-        self.assertIn('Try again when it has finished', said)
+        self.assertIn('Try again when it is done', said)
         self.assertIsNone(saved_journal(self.root))
         self.assertEqual(self.setups, [])
         self.assertTrue((self.root / 'ssd/photos/immich-library/a.jpg').exists())
@@ -80,7 +80,7 @@ class UpFrontTests(Jobs):
         use_journal(self.root, 'd3')
         with held(migrate.recovery_lock(self.config)):
             self.assertEqual(self.run_job('retry'), 1)
-        self.assertIn('Try again when it has finished', last_result(self.root)['message'])
+        self.assertIn('Try again when it is done', last_result(self.root)['message'])
         self.assertIsNotNone(saved_journal(self.root), 'still waiting to be finished')
 
     def test_with_nothing_at_work_the_job_runs(self):
@@ -160,7 +160,7 @@ class StoppedWordsTests(Jobs):
 
         with mock.patch.dict(storage_jobs.WORK, {'use': stops}):
             self.assertEqual(self.run_job('use', how='erase'), 1)
-        self.assertIn('The job stopped after the switch', last_result(self.root)['message'])
+        self.assertIn('The change stopped after the switch', last_result(self.root)['message'])
         self.assertIn('accounts was refused', saved_journal(self.root)['stopped'])
         self.assertEqual(self.finish(), 0)
         done = last_result(self.root)

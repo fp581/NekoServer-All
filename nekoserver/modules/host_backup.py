@@ -149,7 +149,7 @@ def steam_paths(home):
     for steam in found:
         if steam.stat().st_uid != home.stat().st_uid:
             raise RuntimeError(
-                f'Steam folder {steam} does not belong to the desktop user; '
+                f'The Steam folder {steam} does not belong to the desktop user. To leave it out, '
                 'set "steam" to false in "host_backup" in my-config.json'
             )
     return [steam / name for steam in found or [roots[0]] for name in ('config', 'userdata', 'steamapps/compatdata')]

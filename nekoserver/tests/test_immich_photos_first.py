@@ -75,7 +75,7 @@ class PhotosFirstTests(unittest.TestCase):
             self.assertIn('"Photos and videos (Immich)"', said)
             self.assertIn('Immich starts once you run  sudo bash install.sh  again after that', said)
             self.assertNotIn('may still be starting', said)
-            self.assertIn('the saved login is kept', said)
+            self.assertIn('The saved login stays saved', said)
         self.assertIn(['logs', '--tail', '200', 'c0ffee12'], self.asked)
 
     def test_a_fresh_install_that_is_slow_or_stopped_is_never_told_to_restore_photos(self):

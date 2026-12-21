@@ -163,27 +163,37 @@ PACKAGES_LEFT = (
 # The choices. 'server' is always on; the rest is yours. (key, default on, title, personal data)
 CHOICES = (
     ('server', True, 'NekoServer itself: its services, programs and settings', False),
-    ('apps', True, "The apps' containers and networks in Docker (the apps stop; their data is the next choice)", False),
+    (
+        'apps',
+        True,
+        "The apps' containers and networks in Docker (the apps stop, and their data is the next choice)",
+        False,
+    ),
     (
         'data',
         False,
-        "The apps' data on the SSD: databases, settings, passwords, downloads, NekoServer's own files",
+        "The apps' data on the apps drive: databases, settings, passwords, downloads, NekoServer's own files",
         False,
     ),
-    ('photos', False, 'Your photos and videos (Immich: the library on the SSD and the archive on the HDD)', True),
-    ('media', False, 'Your movies, shows and music (the library on the HDD)', True),
-    ('cloud', False, 'Your Nextcloud files (on the HDD)', True),
-    ('backups', False, 'The backups: on the HDD and on the USB drive', True),
+    (
+        'photos',
+        False,
+        'Your photos and videos (Immich: the library on the apps drive and the archive on the media drive)',
+        True,
+    ),
+    ('media', False, 'Your movies, shows and music (the library on the media drive)', True),
+    ('cloud', False, 'Your Nextcloud files (on the media drive)', True),
+    ('backups', False, 'The backups: on the media drive and on the USB drive', True),
     (
         'mounts',
         False,
-        'The drive mounts: the lines NekoServer wrote in /etc/fstab and the mount folders (the drives themselves stay as they are)',
+        'How the drives open at start: the lines NekoServer wrote in /etc/fstab and the folders the drives open at (the drives themselves stay as they are)',
         False,
     ),
     (
         'old',
         False,
-        "The old copies the dashboard's Drives page kept after a move (nekoserver-old-...: your files as they were "
+        "The old copies the dashboard's Drives page left after a move (nekoserver-old-...: your files as they were "
         'before they moved, on the drive they moved from)',
         True,
     ),
@@ -216,7 +226,7 @@ DATA_NUMBER = next(number for number, (key, *_) in enumerate(CHOICES, 1) if key 
 FILES_WITH_A_DATABASE = (('photos', 'photos and videos', 'Immich'), ('cloud', 'Nextcloud files', 'Nextcloud'))
 KEPT_WITHOUT_DATABASE = (
     'Your {what} stay ({places}), but {app}\'s database goes with the apps\' data. Installed again, {app} '
-    'starts empty and does not show them; the files stay where they are. To have them in {app} again, '
+    'starts empty and does not show them. The files stay where they are. To have them in {app} again, '
     'keep the apps\' data too (switch {number} off).'
 )
 # What NekoServer itself keeps at the top of each drive, by choice. Only these are ever
@@ -1172,11 +1182,11 @@ class Plan:
             notes.append('The ' + CONTROL_GROUP + ' group goes')
         if self.docker_root():
             notes.append(
-                'Docker keeps its data-root on the SSD ('
+                'Docker goes on storing its data on the apps drive ('
                 + self.docker_root()
-                + ') unless the SSD data or the mounts go; '
-                'while it does, its start guard stays too (' + str(self.docker_guard()) + '), so Docker never starts '
-                'on the system disk while the SSD is missing'
+                + ') unless the apps\' data or the drive lines go. '
+                'While it does, its start guard stays too (' + str(self.docker_guard()) + '), so Docker never starts '
+                'on the system drive while the apps drive is missing'
             )
         return {'paths': paths, 'notes': notes}
 
@@ -1291,15 +1301,15 @@ class Plan:
         notes = []
         if key == 'backups' and not self.mounted(self.external):
             notes.append(
-                'The USB drive is not mounted at '
+                'The USB drive is not open at '
                 + self.external
-                + ' right now (NekoServer mounts it for each weekly copy): '
-                'plug it in and mount it there first, or delete its folders yourself'
+                + ' right now (NekoServer opens it for each weekly copy). '
+                'Plug it in and open it there first, or delete its folders yourself'
             )
         if key == 'backups' and any(self.owned(drive, (NEST['images'],)) for drive in ('media', 'data')):
             notes.append(
-                NEST['images'] + ' holds the Family Nest slots: the backups your family members keep on '
-                'this server. They go too; tell them first, so they can pair with another server'
+                NEST['images'] + ' holds the Family Nest spaces: the backups your family members store on '
+                'this server. They go too, so tell them first. They can then pair with another server'
             )
         if key == 'backups':
             notes.extend(
@@ -1343,7 +1353,10 @@ class Plan:
         what is on it. Only the drives can lose anything, and
         only what the choices below list; the person's own folders and shares never do."""
         lines = ['== The drives and folders NekoServer uses:']
-        for drive, words in (('data', 'the SSD: the apps'), ('media', 'the HDD: media files and backups')):
+        for drive, words in (
+            ('data', 'the apps drive: the apps'),
+            ('media', 'the media drive: media files and backups'),
+        ):
             lines.append('   - ' + self.mount_of(drive) + ' (' + words + ')')
             lines.extend(self.old_lines(drive))
         if self.records['external'].get('uuid'):
@@ -1367,10 +1380,12 @@ class Plan:
                 + ' ('
                 + WHAT_WORDS.get(folder['what'], folder['what'])
                 + (', on the shared folder ' + folder['share'] if shared else '')
-                + '): your own folder: kept, never removed'
+                + '): your own folder, which stays and is never deleted'
             )
         for share, mount in sorted({(f['share'], f['mount']) for f in self.own_folders if ':' in f['share']}):
-            lines.append('   - ' + share + ' at ' + mount + ' (your own shared folder: kept, with its /etc/fstab line)')
+            lines.append(
+                '   - ' + share + ' at ' + mount + ' (your own shared folder, which stays, with its /etc/fstab line)'
+            )
         return lines
 
     def old_lines(self, drive):
@@ -1382,7 +1397,7 @@ class Plan:
             + self.size(p)
             + '): the old copy of '
             + OLD_WORDS[OLD_COPY.fullmatch(p.name).group(2)]
-            + ' from a move on the Drives page; kept unless you choose '
+            + ' from a move on the Drives page. It stays unless you choose '
             + str(OLD_NUMBER)
             for p in self.old_copies(drive)
         ]
@@ -1404,7 +1419,7 @@ class Plan:
             + folder['path']
             + ': made by the Media folders page for '
             + WHAT_WORDS.get(folder['what'], folder['what'])
-            + ': your own folder: kept, never removed'
+            + ', your own folder, which stays and is never deleted'
             for folder in self.own_folders
             if self.made_on(folder) == name
         ]
@@ -1416,7 +1431,7 @@ class Plan:
         lines = []
         for number, (key, *_) in enumerate(CHOICES, 1):
             for p in self.owned(drive, self.group_drive_names(name, key)):
-                lines.append('       ' + str(p) + ' (' + self.size(p) + '): kept unless you choose ' + str(number))
+                lines.append('       ' + str(p) + ' (' + self.size(p) + '): stays unless you choose ' + str(number))
         return lines
 
     def unnamed_extra(self):
@@ -1707,8 +1722,8 @@ def unchecked_folders(plan, out):
         why = not_checked(plan, folder['path'])
         if why:
             out(
-                '  your own folder ' + folder['path'] + ' ' + why + ', so it is kept and nothing around it (or '
-                'around the folders it is shown in) is removed'
+                '  your own folder ' + folder['path'] + ' ' + why + ', so it stays and nothing around it (or '
+                'around the folders it is shown in) is deleted'
             )
             held.append(folder['path'])
     return held + own_bind_targets(plan) if held else []
@@ -1903,15 +1918,15 @@ def _admitted(plan, call):
 # failed (a way back that did not pass, an app that will not start). "Start it, or restart"
 # would then only fail again, and NekoServer could not be removed at all.
 DOCKER_DOWN = (
-    ' That service needs Docker, and Docker cannot start now (docker.service: {state}; often a drive it keeps its '
-    'data on is missing), so it cannot finish yet. Connect the missing drive and restart the computer.'
+    ' That service needs Docker, and Docker cannot start now (docker.service: {state}). Often a drive Docker stores '
+    'its data on is missing. So it cannot finish yet. Connect the missing drive and restart the computer.'
 )
 JOB_FAILED = (
-    ' Its service already tried and failed (see  sudo journalctl -u {unit} ); starting it again only helps once '
+    ' Its service already tried and failed (see  sudo journalctl -u {unit} ). Starting it again only helps once '
     'what it says is fixed.'
 )
 SET_ASIDE = (
-    ' If it can never finish, set its record aside with  sudo mv {record} /root/  and run  sudo bash uninstall.sh  '
+    ' If it can never finish, move its note aside with  sudo mv {record} /root/  and run  sudo bash uninstall.sh  '
     'again (the apps may then be left stopped or half restored).'
 )
 
@@ -1936,7 +1951,7 @@ def _no_cut_off_job(plan, call):
     ):
         if plan.at(str(record)).exists():
             raise Stopped(
-                f'A change of drives is not finished yet: its record {record} is still there, and removing '
+                f'A change of drives stopped half way. Its note {record} is still there, and removing '
                 f'NekoServer now would delete what finishes it. To finish it, {finish}.' + NOTHING_DELETED
             )
 
@@ -1952,7 +1967,7 @@ def _job_not_finished(record, unit, call):
     down = docker in STOPPED
     failed = not down and _unit_state(unit, call) == 'failed'
     return (
-        'A NekoServer job is not finished: its record ' + record + ' is still there, and '
+        'A NekoServer task stopped half way. Its note ' + record + ' is still there, and '
         'removing NekoServer now would delete what finishes it. Run  sudo systemctl start '
         + unit
         + '  (or restart the computer) and let it finish.'
@@ -2266,7 +2281,7 @@ def _removed(path, rmtree, out=print):
 # ---- deleting on a drive: only through its folder as opened and checked, never by path
 DRIVES = ('data', 'media', 'external')
 FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-OTHER_DRIVE = 'another drive is mounted there, so it was not touched'
+OTHER_DRIVE = 'another drive is open there, so it was not touched'
 
 
 class Drive:
@@ -2305,7 +2320,7 @@ def open_drive(plan, drive):
 
 def _now_there(problem):
     """What is at a drive's folder now, from identity_problem's words."""
-    return 'no drive is mounted there now' if problem == NOT_MOUNTED else 'the drive there now is ' + problem
+    return 'no drive is open there now' if problem == NOT_MOUNTED else 'the drive there now is ' + problem
 
 
 def open_drives(plan, out):
@@ -2478,7 +2493,7 @@ class JobsLock:
                     self.sleep(self.PAUSE)
         self.release()
         raise Stopped(
-            'A NekoServer job is still working (it holds '
+            'A NekoServer task is still working (it holds '
             + str(self.drive.folder / '/'.join(self.PATH))
             + '). Let it finish, then run  sudo bash uninstall.sh  again.'
             + NOTHING_DELETED
@@ -2682,10 +2697,10 @@ def _remove_mount_folder(plan, folder, out, left):
     except OSError as exc:
         if exc.errno == errno.ENOTEMPTY:
             out('  (' + folder + ' is not empty, so the folder stays: look inside before you delete it)')
-            left.append(folder + ' (the mount folder: there are files in it)')
+            left.append(folder + ' (the folder a drive opens at: there are files in it)')
         else:
             out('  could not remove the folder ' + folder + ' (' + (exc.strerror or str(exc)) + ')')
-            left.append(folder + ' (the mount folder: ' + (exc.strerror or str(exc)) + ')')
+            left.append(folder + ' (the folder a drive opens at: ' + (exc.strerror or str(exc)) + ')')
 
 
 def not_removed(left):
@@ -2704,8 +2719,8 @@ def not_removed(left):
 
 SKIPPED_HEADING = (
     "These were skipped, because their drive's folder no longer holds the drive the settings name (another "
-    'drive, or none, is mounted there now). Do not delete them by hand: what is there now is not '
-    "NekoServer's drive. Mount the right drive there, then run  sudo bash uninstall.sh  again:"
+    'drive, or none, is open there now). Do not delete them by hand. What is there now is not '
+    "NekoServer's drive. Open the right drive there, then run  sudo bash uninstall.sh  again:"
 )
 
 
@@ -2883,7 +2898,9 @@ def removal(plan):
     for line in plan.kept():
         print(line + '.')
     if 'mounts' not in chosen:
-        print('The drives stay mounted as before; take their lines out of /etc/fstab when you no longer want that.')
+        print(
+            'The drives still open at start as before. Take their lines out of /etc/fstab when you no longer want that.'
+        )
     print('This folder (' + str(ROOT) + ') is yours to delete.')
     return 0
 

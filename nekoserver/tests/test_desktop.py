@@ -261,7 +261,7 @@ class TvLauncherUpdateTests(unittest.TestCase):
         self.path.write_text('[Desktop Entry]\nName=My own YouTube\nExec=/usr/bin/chromium\n')
         self.path.chmod(0o755)
         browser = self.place('/usr/bin/firefox')
-        with self.assertRaisesRegex(RuntimeError, 'custom shortcut preserved'):
+        with self.assertRaisesRegex(RuntimeError, 'Setup leaves your shortcut as it is'):
             tv.check_launchers(browser, self.user, self.home, {})
 
     def test_the_recorded_checksum_also_makes_it_ours(self):

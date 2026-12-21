@@ -2,118 +2,118 @@
 
 ## Guided setup
 
-With guided_setup.enabled=true (default), --manual --save now uses guided yes/no handoffs instead of the legacy typed PASS/FAIL prompt. No repeats the instructions and opens the relevant pages/apps again. Ctrl+D leaves that check pending (Ctrl+C stops the run, and nothing is saved). Manual confirmation never overrides automatic failures. Disabling the guide retains the legacy explicit PASS/FAIL mode. See GUIDED-SETUP.md.
+With guided_setup.enabled=true (the default), --manual --save asks you yes or no for each test, instead of the old prompt where you typed PASS or FAIL. No shows the steps again and opens the pages or apps that go with them again. Ctrl+D leaves that check "not done yet" (Ctrl+C stops the run, and nothing is saved). Your yes never overrides an automatic check that failed. With the guide switched off, the old PASS/FAIL prompt comes back. See GUIDED-SETUP.md.
 
 
 ## Prepare before installation
 
-Verify actual hardware compatibility and prices before ordering. The installer targets x86_64 Arch Linux / Nyarch, Debian / Ubuntu, Fedora, RHEL / Rocky Linux / AlmaLinux and openSUSE (see README.md for the versions), Docker classic overlay2, two distinct persistent filesystems and an optional external backup drive. The application SSD and media HDD must already have suitable filesystems: the installer discovers/confirms existing UUIDs and mounts them; it never formats them.
+Check that your hardware works with NekoServer, and check the prices, before you order. Setup is made for x86_64 Arch Linux / Nyarch, Debian / Ubuntu, Fedora, RHEL / Rocky Linux / AlmaLinux and openSUSE (see README.md for the versions), Docker's classic overlay2 storage, two separate filesystems that stay connected, and a USB backup drive if you like. The apps drive and the media drive must already have a filesystem you can use. Setup finds their UUIDs, asks you to confirm them, and opens the drives. It never formats them.
 
-Keep independent copies of important files. Use disposable photos/videos for deletion and interruption tests. A USB drive may be too small for a complete snapshot of a larger library; check its actual free space. A matched recovery snapshot on the source HDD is not protection against that HDD failing. Establish independent backup space before deleting phone originals or testing storage loss.
+Keep your own copies of important files. For tests of deleting and cutting things off, use photos and videos you don't need. A USB drive may be too small for a full snapshot of a bigger library, so check how much free space it really has. A recovery snapshot on the media drive does not protect you if that same media drive fails. Set up backup space on another drive before you delete the originals on your phone or test losing a drive.
 
-Use your actual settings file, `my-config.json`, which setup made and confirmed (the copy kept on the SSD is `installer/releases/v2.0.0-rc.12/config.json`). The `config.json` in a download is only the template: it contains blank UUIDs rather than machine-specific identities. Never replace your configured file with those defaults during an upgrade. The full profile also needs selected media sources/accounts, a pinned Immich deployment, external-backup identity, the intended desktop user and Samba credentials. Optional remote_access additionally requires Tailscale authentication.
+Use your real settings file, `my-config.json`, which setup made and you confirmed (the copy saved on the apps drive is `installer/releases/v2.0.0-rc.13/config.json`). The `config.json` in a download is only a template. Its drive UUIDs are blank, not your machine's. Never replace your own file with those defaults during an upgrade. The full profile also needs the media sources and accounts you chose, an Immich version set by NekoServer, the USB backup drive's identity, the desktop user for the TV and the shared folders' (Samba) login. remote_access, if you add it, also needs a Tailscale sign-in.
 
 ## Deploy and preserve the tools
 
-Inspect the plan and then apply the required profile:
+Look at the plan first, then apply the profile:
 
 ```bash
 sudo bash install.sh --profile full --dry-run
 sudo bash install.sh --profile full --apply
 ```
 
-Profiles may report needs_setup for accounts/authentication or provider configuration. Complete those steps and rerun affected modules using --module NAME --apply or the appropriate profile; inspect their logs locally. Do not interpret installer completion as a verified restore or completed download.
+A profile may report needs_setup for accounts, sign-ins or a source's settings. Finish those steps, then run the steps again with --module NAME --apply or the right profile, and read their logs on the server. When setup finishes, that does not mean a restore or a download has been tested.
 
-The recovery module preserves the current scripts/configuration under the configured application SSD. The following examples use the default SSD path; substitute your actual one. On an existing server, apply this release's needed profiles so the preserved installer bundle, dashboard collector and current backup reporting helpers are installed. A current foundation/recovery bundle is required by the acceptance report.
+The recovery module saves the current scripts and settings on the apps drive. The examples below use the default folder of the apps drive; use your own if it differs. On a server that is already set up, apply the profiles of this release that you need. That installs the copy of setup on the apps drive, the dashboard's collector and the current backup report helpers. The acceptance report needs a current copy of the foundation and recovery files.
 
 ## Collect a baseline, then check after reboot
 
 ```bash
-sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.12/acceptance.py --profile full
+sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.13/acceptance.py --profile full
 # Inspection only: no report write.
-sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.12/acceptance.py --profile full --save
+sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.13/acceptance.py --profile full --save
 # Now reboot normally through the desktop or your normal system administration flow.
 # After reboot, return to the same directory and run:
-sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.12/acceptance.py --profile full --save
+sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.13/acceptance.py --profile full --save
 ```
 
---config can select another actual configuration file. --profile defaults to full and uses that profile's dependency closure. Standard scopes are foundation, media, photos, network, networking, lan_access, remote_access, media_monitor, dashboard, tv and full. Custom configured profiles can be inspected in the CLI, but the dashboard summary only displays the standard scopes. The dashboard-only profile does not inspect absent media applications, Docker or backup jobs.
+--config picks another real settings file. --profile is full unless you name another, and it checks that profile with every profile it needs. The standard profiles are foundation, media, photos, network, networking, lan_access, remote_access, media_monitor, dashboard, tv and full. You can check a profile of your own in the terminal, but the dashboard's summary shows only the standard ones. The dashboard-only profile does not look at media apps that are not there, Docker or backup tasks.
 
-The first saved report records a verified storage baseline and boot identity. The same boot never counts as reboot proof. A later boot must match the selected profile/configuration and correct drives. Once recorded, that observed reboot evidence can be retained on repeated checks during the same later boot; changing the configuration/profile resets it. Current service and container checks always rerun. A missing/unverified baseline cannot prove reboot success. No command in acceptance.py reboots the server.
+The first saved report notes the drives as checked and which start of Linux this is (its boot). The same boot never counts as proof of a restart. A later boot counts only with the same profile, the same settings and the right drives. Once it is noted, later checks during that same boot keep that proof. Changing the settings or the profile starts it over. The services and containers are always checked again. Without a checked first report, nothing proves the restart went well. Nothing in acceptance.py restarts the server.
 
-Default inspection only prints fixed results. --save replaces **reports/acceptance/latest.json** on the verified application SSD with a private 0600 report. The storage guard rechecks both UUIDs immediately before saving. A mismatch blocks report writing. The report contains status, fixed descriptions, scoped configuration digest, boot/run identifiers and timestamps; it contains no raw Docker environment, application API response, keys, passwords, SQL or arbitrary error text.
+By default the check only prints its results. --save replaces **reports/acceptance/latest.json** on the checked apps drive with a private report (mode 0600). Just before it saves, it checks both drive UUIDs again. If they don't match, it saves nothing. The report holds each result, fixed descriptions, a fingerprint of the settings it checked, the boot and run numbers, and the times. It never holds Docker's environment, an app's answers, keys, passwords, SQL or free error text.
 
 ## Automatic checks and what they establish
 
 | Check | Evidence |
 | --- | --- |
-| Configuration | Selected profile and dependency plan validate. |
-| Host | Supported x86_64 recovery host: Arch Linux / Nyarch, Debian / Ubuntu, Fedora, RHEL / Rocky Linux / AlmaLinux or openSUSE. |
-| Data drives | Actual mount UUID/filesystem identity and distinct filesystems. Wrong drives block private/dependent inspection. |
-| Reboot | Current matching-drive inspection occurs after a saved verified baseline on an earlier boot. |
-| Preserved installer | Current release bundle files match its manifest and storage configuration. |
-| Docker store | Running local daemon uses the intended SSD/docker-engine and classic overlay2, plus active/enabled boot service. |
-| Startup guard | Managed unit definition, guard code/config and currently loaded non-ignored ExecStartPre/mount dependencies agree. |
-| Checkpoint | Engine version, architecture, storage and configured UID/GID match the recovery checkpoint. |
+| Configuration | The chosen profile and the profiles it needs are valid. |
+| Host | A supported x86_64 Linux that recovery works on: Arch Linux / Nyarch, Debian / Ubuntu, Fedora, RHEL / Rocky Linux / AlmaLinux or openSUSE. |
+| Data drives | Each drive's real UUID and filesystem, and that they are two separate filesystems. With the wrong drives, nothing private or depending on them is looked at. |
+| Reboot | The right drives are checked now, after a saved, checked first report from an earlier boot. |
+| Preserved installer | The copy of this release on the apps drive matches its list of files and the drive settings. |
+| Docker store | The running Docker keeps its data on the apps drive (docker-engine) with classic overlay2, and its service is on and starts at boot. |
+| Startup guard | The service file NekoServer manages, the guard's program and settings, and what systemd has loaded now (its ExecStartPre lines and the drives it waits for) agree. |
+| Checkpoint | Docker's version, the processor type, the storage and the user and group IDs match the recovery checkpoint. |
 | Container logs | Every container's log has a size limit. When Docker cannot be asked (not installed or not running), this is not checked and does not pass. |
-| Containers | Exactly one expected project/service, running/non-unhealthy state, correct persistent source and destination, media network and localhost-only published ports. Jellyfin/music libraries retain required read-only mounts. |
-| Media configuration | Current GET-only API/library/provider checks, distinct from actual transfer/playback tests. |
-| Backups | Recent successful updated archive/database/external-copy report with active timer. No stored success is still pending. |
-| External identity | Intended external UUID/filesystem is connected for this check. Being disconnected between ordinary runs is expected; wrong UUID fails. |
-| Dashboard | Local sanitized endpoint responds with a snapshot no older than 150 seconds, plus active/enabled web service and collection timer. |
-| Networking | Selected Samba/Tailscale boot services and authentication; gateway configuration/ownership and HTTPS transport where selected. Real login, certificate trust, uploads, streaming and denied-client/share permissions need witnessed tests. |
-| TV | Managed launcher hashes still match the intended desktop user's installation report. Actual display, sound, controller and power behavior are witnessed. |
+| Containers | Exactly one of each expected project and service, running and not unwell, with the right folders on both sides, the media network, and ports open on this PC only. The Jellyfin and music libraries are still read-only for the apps. |
+| Media configuration | The current read-only (GET) checks of each app, its library and its sources. This is not a test of a real download or of playing. |
+| Backups | A recent report of a backup that worked (archive, database, USB copy), with its timer on. A success that is only noted, not checked, stays "not done yet". |
+| External identity | The USB backup drive with the expected UUID and filesystem is plugged in for this check. Unplugged between backups is normal; the wrong UUID fails. |
+| Dashboard | The dashboard's local cleaned-up readings answer, no older than 150 seconds, and its web service and collection timer are on and start at boot. |
+| Networking | The Samba and Tailscale services you chose start at boot and are signed in; the gateway's settings, who owns them, and HTTPS where you chose them. Real sign-ins, trusting the certificate, uploads, streaming, and refusals for guests and protected folders need tests you watch. |
+| TV | The fingerprints of the TV shortcuts still match the desktop user's install report. The picture, sound, controller and power behavior are tests you watch. |
 
-A passing automatic check describes that evidence, not every possible behavior of the component. Non-running/unhealthy containers, public Docker bindings, wrong destinations or writable protected playback libraries fail. A successful backup job does not establish independently restored data. Root inspection is required for private reports, Docker and storage guards; --help needs no privileges. External drives must be connected when accepting their identity and copy results.
+A passing automatic check means what it says in that table, not that every part of the app works. Containers that are not running or are unwell, Docker ports open to the network, wrong folders, or media libraries the apps could write to make a check fail. A backup task that worked does not prove that its files can be brought back. The private reports, Docker and the drive guards need root; --help does not. Plug in the USB drive when you check its identity and its copies.
 
 ## Perform and record witnessed tests
 
-The runner prints the tests required by the chosen profile. Perform each applicable test on the server, then use:
+The check prints the tests your profile needs. Do each one on the server, then run:
 
 ```bash
-sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.12/acceptance.py --profile full --save --manual
+sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.13/acceptance.py --profile full --save --manual
 ```
 
-The command reruns automatic checks and, by default, opens relevant pages/apps and asks yes/no for each witnessed test. Yes records that specific test as user-reported; no repeats its instructions; a page or app it opened is not opened again unless you type `open` (in the setup window: Open again). Ctrl+D leaves that test pending. Confirmation timestamps and user_reported labels are retained. Do not confirm a planned/unperformed test. These answers never override an automatic failure. With guided_setup.enabled=false, the legacy explicit PASS exact_test_id / FAIL exact_test_id / Enter prompt remains available.
+The command runs the automatic checks again. By default it opens the pages or apps for each test you watch, and asks yes or no. Yes notes that test as done by you. No shows its steps again. A page or app it opened is not opened again unless you type `open` (in the setup window: Open again). Ctrl+D leaves that test "not done yet". The report keeps the time of each yes and marks it as yours (user_reported). Don't say yes to a test you have not done. Your answers never override an automatic check that failed. With guided_setup.enabled=false, the old prompt (PASS exact_test_id / FAIL exact_test_id / Enter) is still there.
 
 | Witnessed test | Required exercise |
 | --- | --- |
-| missing_drive | With verified independent backups and the server shut down, test a deliberately unavailable persistent drive; verify dependent startup is blocked. Shut down before reconnecting. Never unplug a live irreplaceable drive. |
-| media_workflow | Use authorized material to verify the configured request/acquisition/import/playback chain; inspect requested hardware acceleration. |
-| music_playback | Verify the configured music import and actual client streaming. |
-| photo_preservation | Upload disposable originals, verify their preservation/checksums, and test phone/Immich deletion behavior without risking real originals. |
-| independent_restore | Independently copy a matched snapshot, restore it to a fresh isolated workspace and open originals/videos/albums. Verify database and deletion behavior; see RECOVERY.md. |
-| cloud_restore | (Nextcloud with the USB copy) Restore one user's Nextcloud files with `sudo bash install.sh --recover` into a new folder and open a few of them. |
-| music_restore | (The music backup) Restore the newest music backup with `music-recovery.py` into a new folder and play a few songs. |
-| external_backup | Verify additive copies/checksums, safe disconnect/reconnect and interrupted-copy recovery; confirm deleted source files remain in backups. |
-| remote_permissions | Use actual intended clients, including an away-from-home test as applicable. Verify guest denial and protected-share write denial. Localhost application gateway remains deferred. |
-| tv_session | Test HDMI/audio, Xbox controller, Steam login/Remote Play, app shortcuts and AC idle behavior while jobs remain running. |
-| os_recovery | With independently verified backups, rehearse supported OS recovery, retained apps/data and subsequent reboot. See RECOVERY.md. |
+| missing_drive | With backups you checked, and the server shut down, make one data drive unavailable on purpose. See that what depends on it does not start. Shut down before you connect it again. Never unplug a running drive that holds files you cannot replace. |
+| media_workflow | With material you may use, test the whole chain: request, find, bring in and play. Look at hardware video if you asked for it. |
+| music_playback | Test bringing in music and really playing it on a phone or computer. |
+| photo_preservation | Upload photos you don't need, check that they are saved with their fingerprints (checksums), and test what deleting on the phone and in Immich does, without risking your real originals. |
+| independent_restore | Copy a snapshot somewhere else, bring it back into a new, separate folder, and open the originals, videos and albums. Check the database and what deleting does; see RECOVERY.md. |
+| cloud_restore | (Nextcloud with the USB copy) Bring back one user's Nextcloud files with `sudo bash install.sh --recover` into a new folder, and open a few of them. |
+| music_restore | (The music backup) Bring back the newest music backup with `music-recovery.py` into a new folder, and play a few songs. |
+| external_backup | Check that the copies only add files and match their fingerprints, that unplugging and plugging in again is safe, and that a copy cut off half way recovers. See that files you deleted are still in the backups. |
+| remote_permissions | Use the real phones and computers you plan to use, away from home too if you use that. Check that guests are refused and that protected folders refuse writing. The gateway for apps on this PC only is left for later. |
+| tv_session | Test HDMI and sound, the Xbox controller, Steam sign-in and Remote Play, the app shortcuts, and leaving it idle while plugged in with tasks still running. |
+| os_recovery | With backups you checked, practise replacing Linux the supported way, see that the apps and files are still there, and restart once more. See RECOVERY.md. |
 
-The runner uses only the tests relevant to your configured profile. Manual answers are not inherited from an older run. Recheck and reconfirm when you create a new report; prior confirmation is historical evidence, not proof of unchanged behavior. Test failures remain failures. Same-boot observed reboot evidence may be retained if scope/configuration still match.
+The check uses only the tests that fit your profile. Answers from an older run do not carry over. Check and confirm again when you make a new report. An earlier yes shows only that it worked then, not that it still works. A failed test stays failed. Proof of a restart seen during this same boot stays, as long as the profile and settings still match.
 
 ## Read the result
 
-Exit 0 means **all checks in that selected profile** passed, including user-reported witnessed tests. Exit 1 means setup/tests remain pending; exit 2 means a check failed or inspection/save could not finish. The command does not assert hardware safety, silently start downloads, change access controls or perform restores for you.
+Exit 0 means **all checks in that selected profile** passed, including the tests you noted as done. Exit 1 means setup or tests are still to do. Exit 2 means a check failed, or the check or the save could not finish. The command does not promise the hardware is safe. It never quietly starts downloads, changes who has access, or brings back files for you.
 
-Backups & recovery on the dashboard shows profile, age, automatic/manual counts and acceptance state. It exposes only fixed labels and aggregate outcomes, not boot identifiers or private detailed records. Old-release or changed storage/service-selection reports are outdated. A complete report over 24 hours old still counts as complete, only older (the dashboard suggests a recheck after 30 days); a failed or unfinished one stays failed or pending however old it is. Each saved check keeps the witnessed results you recorded before for the same profile and settings (setup's own checkup at the end of every run included), so a test restore is recorded once; changing the settings or the profile starts them over. Unsupported/malformed/empty reports cannot show complete, and manual passes need witness metadata. The page remains read-only.
+The **Backups** page of the dashboard shows the result in its **Server check** box: the profile, how old it is, how many automatic and manual checks there are, and the result. It shows only fixed words and totals, never boot numbers or the private details. A report from an older release, or after a change of drives or of the apps you chose, is out of date. A complete report older than 24 hours still counts as complete, only older. After 30 days, **Needs attention** shows "Time to recheck your server". A failed or unfinished report stays failed or "not done yet", however old it is. Each saved check keeps the tests you noted before for the same profile and settings (setup's own checkup at the end of every run included), so you note a test restore only once. Changing the settings or the profile starts them over. A report of an unknown kind, damaged or empty, can never show as complete, and a manual pass needs the note of who saw it. The page only shows the result; it changes nothing.
 
-The existing restoration warning remains visible even when a checklist is complete: original-photo recovery acceptance is an ongoing responsibility, not a permanent guarantee. The dashboard report is shown on its next collection; reload once the collector has run. No new external notification or remote gateway is introduced by this release.
+The warning about bringing back your photos stays on the page even when the checklist is complete. Making sure you can get your original photos back is something you keep doing, not a promise made once. The dashboard shows a new report after its next reading. Reload the page once the collector has run. This release adds no new outside alert and no new way in from outside.
 
 ## Application gateways
 
-See GATEWAY.md for LAN certificate trust, selected app ports and optional private Tailscale access. gateway_clients records real-client evidence separately from automatic transport checks. The full profile uses LAN access; remote_access is optional and should be accepted separately when deployed.
+See GATEWAY.md for trusting the home certificate, the app ports and private Tailscale access. gateway_clients notes tests with real phones and computers, apart from the automatic checks of the connection. The full profile uses home network access. remote_access is optional, and you should check it on its own once it is set up.
 
 ## Native worker selection
 
-See RUST-RUNTIME.md before upgrading workers. The current recovery bundle includes native source, executable and build checksums. Native selection is explicit; reapply affected modules after an OS replacement to restore services and private backup identities. Acceptance checks the selected native binary and loaded commands; changing backend requires new report/reboot evidence. Real file/database restoration remains required.
+See RUST-RUNTIME.md before you update the Rust programs. The current recovery copy includes the Rust source, the program and the fingerprints of the build. Which program runs is set on purpose, never guessed. After you replace Linux, apply the affected modules again, to bring back the services and the private backup identities. The acceptance check looks at the chosen program and the commands it has loaded. Changing to another program needs a new report and a new restart. You still have to test bringing back real files and databases.
 
-Media application snapshots have a separate `app_restore` witnessed check. Confirm checksum restoration, actual isolated database/app startup and interrupted-run/boot restart recovery; see [APP-BACKUPS.md](APP-BACKUPS.md).
+The media app snapshots have their own `app_restore` test that you watch. Check that the files come back matching their fingerprints, that the database and the app really start on their own, and that a run cut off half way, or by a restart, recovers; see [APP-BACKUPS.md](APP-BACKUPS.md).
 
-Background notifications add a separately witnessed `notification_delivery` check for actual phone receipt with the browser closed and problem/recovery/network-failure behavior. A passing HTTP response alone does not complete it.
+The phone alerts add their own `notification_delivery` test that you watch: a real message on the phone with the browser closed, a problem and its fix, and what happens when the network fails. An HTTP answer that worked does not complete it.
 
-The `server_idle` witnessed check covers idle/reboot service availability and the intended HDD behavior. Live sleep masks and managed journal/standby configuration are inspected automatically.
+The `server_idle` test you watch covers the apps still answering when the server sits idle and after a restart, and the media drive behaving as you set it. The check looks at the blocked sleep settings and the log and standby settings by itself.
 
-Host backup acceptance requires a current host job/timer, native command/guard and witnessed `host_restore`. Review source mapping and missing optional paths, copy independently and test actual game loads/Samba authentication before declaring recovery proven.
+The host backup check needs a current host backup task and timer, its program and guard, and the `host_restore` test you watch. Look at which folders it takes and which optional ones are missing, copy it somewhere else, and test that games load and the shared folders' login works, before you call recovery proven.
 
-Heartbeat acceptance adds a current native timer/check-in check and the witnessed `outage_delivery` check. HTTP acceptance does not substitute for outside missed-ping alert/recovery receipt.
+The heartbeat check adds a check of its timer and the latest check-in, and the `outage_delivery` test you watch. An HTTP answer does not replace seeing the outside warning arrive, and seeing it clear again.

@@ -123,6 +123,28 @@ programs that change a system are few and known. The test stops with
 carry on. Add a program to the guard's list when NekoServer starts using a new one that
 changes the system.
 
+## Leaving alone what is not NekoServer's
+
+A job that copies, moves or deletes may reverse or replace only what it made itself; anything
+whose ownership it cannot prove stays as it was. `tests/foreign_files.py` checks that from the
+outside, the same way for every job:
+
+- `Sentinel.plant` puts the owner's files, a folder with a file in it and a link at the top of
+  each place a job works and one level down, and under names that collide with the job's own
+  (its new copy's folder, say). `assert_untouched` checks each one is still there with the same
+  bytes, mode and inode, and that no link was followed.
+- `assert_unchanged_when_said` lets a result say "Nothing was changed" or "unchanged" only when
+  the whole tree is as it was before.
+- `every_step` runs a job once per step with a failure at that step, and again with a power
+  cut there followed by the start's repair, lets the owner add files, then tries the job again.
+
+It is used today for `migrate.py`'s drive move (`tests/test_migrate_own_copy.py`), the Drives
+page's move (`tests/test_storage_jobs_owned.py`), the undo of a move and a move back
+(`tests/test_storage_undo_owned.py`) and setup's NAS check. Steps over `os.rename`, `os.unlink`
+and `os.rmdir` stop a job in the middle of a rename loop or of a folder's delete, not only
+between its own functions. A new job that deletes,
+or a change to one, gets such a test.
+
 ## The fourteen user journeys
 
 The same fourteen journeys are run for every release (J10 to J14 since 0.50.0). Each has a record in
@@ -136,7 +158,7 @@ it, the phone confirmed. Expected: the finishing screen says `NekoServer is read
 and `Done: 34 of 34 steps.` (the count is the installer's plan, `wizard.finishing_screen`:
 34 on the VM with the SSD, the HDD and the USB drive in 1.0.0, and 33 of 34 while the phone
 step waits),
-then `Installation complete. Scheduled backups and updates are enabled: the nightly backups, the weekly`, the line
+then `Installation complete. The nightly backups, the weekly app updates and the monthly backup check`, the line
 `Dashboard:          http://127.0.0.1:8787  (on this PC)` and `Dashboard PIN:      set`.
 The timers hold the template's times (`config.json` `backup_times`: 04:15, Sun 03:00,
 02:30, placed by `neko_common.job_times`): `nekoserver-music-backup.timer` 03:45 (only
@@ -203,8 +225,8 @@ and config files that run saved; the app answers at its old version; the report 
 next week (a weekly update night, or **Update now**); after the stop,
 `nekoserver-maintenance-resume.service` reads `/etc/nekoserver-backups/maintenance-resume.json`
 and finishes or rolls back; the journal is gone when it ends. A weekly update that was
-undone is shown on the dashboard as a warning, `Weekly app updates: an update was undone;
-everything runs as before`, with the reason in one sentence, never as `Urgent`; an app left broken
+undone is shown on the dashboard as a warning, `Weekly app updates: an update was undone,
+and everything runs as before`, with the reason in one sentence, never as `Urgent`; an app left broken
 after another app's update was undone that night makes the night a failure. The update
 stays pending, and **Update now** with nothing made to fail installs it. The 1.0 round's
 drill: pin one app (Prowlarr) to its previous build, start its **Update now**, and kill the
@@ -231,8 +253,8 @@ photos and an album in Immich, a file in Nextcloud, a short film, a changed app 
 then the nightly backup, the monthly snapshot and the weekly USB copy. Three drills, each
 from that installed checkpoint:
 
-- **Both the SSD and the HDD lost** (a new system disk, new blank SSD and HDD, a copy of
-  the old USB drive): a fresh install, then RECOVERY.md "Both the SSD and the HDD are lost"
+- **Both the SSD and the HDD lost** (a new system drive, new blank SSD and HDD, a copy of
+  the old USB drive): a fresh install, then RECOVERY.md "Both the apps drive and the media drive are lost"
   and the recovery menu (`sudo bash install.sh --recover`): the photos, the Immich
   database copy, the password list, the app settings from the USB copy (the weekly USB
   copy carries the newest app settings since 1.0.0, sealed for the backup key and opened
@@ -283,8 +305,8 @@ once it answers again the folder is mounted and the apps start by themselves. Ev
 the setup log, `/etc/fstab`, `findmnt`, `external.json`, the journals of the NAS check
 and drive return. Cleanup: snapshot, the NFS server stopped.
 
-**J12 A PC with one drive.** The VM with no drive besides the disk Linux runs from,
-Photos alone, the terminal only. Expected: the storage page recommends the system disk
+**J12 A PC with one drive.** The VM with no drive besides the system drive (the drive Linux runs from),
+Photos alone, the terminal only. Expected: the storage page recommends the system drive
 for the apps and for the media and backups, and says first what that means; the two
 parts are the folders `/var/lib/nekoserver/apps` and `/var/lib/nekoserver/media`, each
 with its own `/etc/fstab` bind line, and the system's own lines are as they were; the
@@ -299,7 +321,7 @@ settings' drive records, `systemctl list-timers`. Cleanup: snapshot.
 box on the test network sharing folders of films and of music over NFS, mounted on the
 PC, and given at "Do you already have films, shows or music that this server should
 use?". Three ways, each with its own folder: (a) used where it is; (b) used where it is
-with **Save new ones here too?** yes, on a writable and on a read-only export; (c) copied
+with **Save new films here too?** (or music) yes, on a writable and on a read-only export; (c) copied
 into the NekoServer library. Expected: each folder is read as the apps' account before
 it is accepted, and one that account cannot read is refused with who and where to fix
 it; nothing of the person's is changed in any of the three; (a) the folder is bound
@@ -334,12 +356,12 @@ Each rule holds across many tests. The invariant is stated for NekoServer, with 
 code that enforces it and the tests that already assert it. A new test that touches a
 rule names its ID in a comment. Rust tests are in `#[cfg(test)]` blocks of the file named.
 
-**S01 Missing storage never redirects writes onto the OS disk.** Every backup job runs
+**S01 Missing storage never redirects writes onto the system drive.** Every backup job runs
 with the guard file setup writes, `/etc/nekoserver-backups/storage.json`
 (`backup_guard`, `native_runtime.py:311`). The runtime's `guard_data`
 (`runtime/src/backup.rs:2842`) refuses a job whose `data_mount` is not the mounted drive
 with the identity the guard names, and `execute_keeping` (`runtime/src/backup.rs:2726`)
-stops with `Application SSD missing` when nothing is mounted there. Tests:
+stops with `The apps drive is not connected` when nothing is mounted there. Tests:
 `the_ssd_check_refuses_the_right_drive_with_the_wrong_subvolume` (runtime/src/backup.rs:8216),
 `nothing_is_locked_or_resumed_on_the_wrong_drives` (runtime/src/backup.rs:5241),
 `guard_config_does_not_allow_root_mount` (runtime/src/startup.rs:437),
@@ -357,7 +379,7 @@ disk is known by its WWN and refused without one (`modules/network_storage.py:65
 folder a NAS shares over NFS has no UUID and is known by its address, from which setup
 and the runtime make the same identity (`identity`, `nfs_exports.py`; `nfs_identity`,
 `runtime/src/common.rs`), so another folder mounted in its place is refused like another
-drive, and it is never the application SSD.
+drive, and it is never the apps drive.
 Tests: `a_btrfs_subvolume_is_part_of_the_drive_identity` (runtime/src/backup.rs:4905),
 `the_subvolume_is_checked_the_same_with_or_without_findmnt` (runtime/src/backup.rs:4574),
 `test_a_cloned_btrfs_drive_is_not_taken_for_a_pool` (tests/test_setup_flow.py:547),

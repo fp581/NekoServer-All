@@ -107,15 +107,15 @@ def healthy_status(now):
 
     storage = [
         {
-            'id': 'os', 'name': 'OS SSD', 'mount': '/', 'status': 'mounted',
+            'id': 'os', 'name': 'System drive', 'mount': '/', 'status': 'mounted',
             'total': 0.5 * tb, 'used': 0.06 * tb, 'used_percent': 12, 'smart': smart(36, 3),
         },
         {
-            'id': 'data_ssd', 'name': 'Application SSD', 'mount': '/srv/nekoserver', 'status': 'mounted',
+            'id': 'data_ssd', 'name': 'Apps drive', 'mount': '/srv/nekoserver', 'status': 'mounted',
             'photos': True, 'total': 1 * tb, 'used': 0.38 * tb, 'used_percent': 38, 'smart': smart(39, 6),
         },
         {
-            'id': 'media_hdd', 'name': 'Media HDD', 'mount': '/mnt/nekoserver-media', 'status': 'mounted',
+            'id': 'media_hdd', 'name': 'Media drive', 'mount': '/mnt/nekoserver-media', 'status': 'mounted',
             'total': 8 * tb, 'used': 4.2 * tb, 'used_percent': 52, 'smart': smart(34),
         },
     ]  # fmt: skip
@@ -358,7 +358,7 @@ def live_readings(now):
 
 
 def media_answer():
-    """The Media folders page's answer: the library on the Media HDD, and an older drive's
+    """The Media folders page's answer: the library on the Media drive, and an older drive's
     films and music used where they are, all connected."""
     kinds = []
     older = {'movies': '/mnt/old-drive/Films', 'music': '/mnt/old-drive/Music'}
