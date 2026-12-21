@@ -410,7 +410,7 @@ class MediaFoldersInBrowserTests(unittest.TestCase):
                 'drive': 'd4',
                 'path': True,
                 'note': 'NekoServer makes /mnt/nekoserver-drives/d4/media/movies for the apps. '
-                'Nothing else on the drive is changed.',
+                'Nothing else on the drive changes.',
                 'button': 'Make the folder',
             },
         )
@@ -596,7 +596,9 @@ class DrivesButtonsInBrowserTests(DrivesInBrowserTests):
                 self.assertEqual((asked[0].get('disk'), asked[1].get('disk')), ('ata-KEEP_0001', 'ata-ERASE_0002'))
                 self.assertEqual((asked[1].get('pin'), sent['app_data_delete_old'].get('pin')), ('2468', '2468'))
                 self.assertEqual(sent['app_drive_release'].get('drive'), 'd4')
-                self.assertEqual(sent['app_data_move_back'].get('copy'), 'nekoserver-old-music-70d5306d30f68726')
+                self.assertEqual(sent['app_data_move_back'].get('copy'), '70d5306d30f68726')
+                # The delete names the old copy by the id that changes with what it holds.
+                self.assertEqual(sent['app_data_delete_old'].get('copy'), '1a2b3c4d5e6f7081')
                 # The Extra drive's own button lands on the form for that drive.
                 self.assertEqual(answer['media']['route'], '#media')
                 self.assertEqual((answer['media']['how'], answer['media']['drive']), (True, 'd4'))

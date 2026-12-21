@@ -514,7 +514,7 @@ class PageInBrowserTests(unittest.TestCase):
                 self.assertIn('Card 2 is plugged in.', seen['set'])
                 self.assertIn('Write to the card now', seen['set'])
                 self.assertIn('Empty. It can become backup card 2.', seen['drives'][0])
-                self.assertIn('formatted ntfs', seen['drives'][1])
+                self.assertIn('formatted as ntfs', seen['drives'][1])
                 self.assertEqual(seen['dialog'], 'Use this as backup card 2?')
                 self.assertEqual(seen['toast'], 'Card 2 is ready. Write “2” on it.')
                 enrol = [r for r in StandInControl.asked if r['op'] == 'cards_enrol']
