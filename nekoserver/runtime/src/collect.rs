@@ -7945,7 +7945,7 @@ mod user_panel_tests {
             assert_eq!(said.contains("this backup"), backup, "{key}: {said}");
         }
         assert_eq!(
-            blocked_words("upgrade", "Apps drive"),
+            blocked_words("upgrade", "apps drive"),
             "The apps drive is not connected, so NekoServer can't be upgraded until it is connected again."
         );
         // The list itself says it (the rows the page shows).
@@ -9204,7 +9204,7 @@ mod behaviour_pins {
         "critical", "critical", "critical", "warning", "warning", "warning", "critical", "warning",
         "warning", "warning",
     ];
-    const PINNED_WORDS: &str = "58c773fec9bd89723d053ccb04f75744d0c01bc559604a50a053e6b7f17ce44e";
+    const PINNED_WORDS: &str = "0da5a0996d2a929c3e283537160d945070bb4c5b7e9eaefb9e42bca1e5f5e05d";
 }
 /// Tests of the short functions split out of `applications` and `backups`.
 #[cfg(test)]
