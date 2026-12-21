@@ -85,7 +85,7 @@ def inspect(config, sleep=time.sleep, clock=time.monotonic):
     acceptance.save(config, report)
     # Anything not passed needs a look, a check still waiting for setup included.
     problems = [
-        c.get('name', c.get('id', '?')) + (STILL if c.get('status') == 'needs_setup' else '')
+        Problem(c.get('name', c.get('id', '?')), waits=c.get('status') == 'needs_setup')
         for c in checks
         if c.get('status') != 'pass'
     ]
@@ -93,6 +93,21 @@ def inspect(config, sleep=time.sleep, clock=time.monotonic):
 
 
 STILL = ' (still to set up)'  # after the name of a check that waits for something to be set up
+
+
+class Problem(str):
+    """A check that did not pass, in words (its name, and STILL when it only waits for something
+    to be set up), with its `name` and whether it `waits` kept apart."""
+
+    def __new__(cls, name, waits=False):
+        problem = super().__new__(cls, name + (STILL if waits else ''))
+        problem.name, problem.waits = name, waits
+        return problem
+
+
+def waits(problem):
+    """Whether a problem (a Problem) only waits for something to be set up."""
+    return getattr(problem, 'waits', False) is True
 
 
 def run_jobs(config, output, run):
@@ -132,8 +147,8 @@ def run(config, output=print, run=subprocess.run, checks=inspect):
         output(f'  The checkup could not finish ({exc}). Run it again later:  sudo python3 acceptance.py --save')
         return False
     output(f'  Checkup: {passed} checks passed.')
-    waiting = [name[: -len(STILL)] for name in problems if name.endswith(STILL)]
-    wrong = [name for name in problems if not name.endswith(STILL)]
+    waiting = [problem.name for problem in problems if waits(problem)]
+    wrong = [problem for problem in problems if not waits(problem)]
     for name in wrong:
         output(f'    Needs a look: {name}')
     if waiting:
