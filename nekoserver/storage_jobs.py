@@ -2986,7 +2986,7 @@ def unswitch(job, kind, here, stopped, why):
             # new folder since (one its record still named) is added, nothing deleted or lost.
             # What is not copied back stays where it is, which the Drives page lists.
             plan = written_since(job, kind, here, to)
-            doing = f'copying back what the apps wrote on {place_words(to)}'
+            doing = f'copying back what the apps saved on {place_words(to)}'
             copied_back(job, kind, here, lambda: add_without_deleting(job, kind, here, 'undo', plan, doing=doing))
         try:
             setup_again(job)
@@ -3148,7 +3148,7 @@ def bring_back(config, entry, place, state):
             plan.append((source, target, rel, skip, wrote))
     problem = None
     if plan:
-        doing = f'copying back what the apps wrote on {place_words(place)}'
+        doing = f'copying back what the apps saved on {place_words(place)}'
         needed = du([source / name for source, _, _, _, wrote in plan for name in wrote])
         job = types.SimpleNamespace(state=state, config=config, id=id_, out=lambda *_: None)
         problem = room_problem(config, into, needed, doing) or add_without_deleting(
@@ -3210,7 +3210,7 @@ def unswitch_files(job, kind, here):
             )
             if new.is_dir() and not os.path.ismount(new)
         ]
-        doing = f'copying back what the apps wrote on {place_words(to)}'
+        doing = f'copying back what the apps saved on {place_words(to)}'
         if plan:
             copied_back(job, kind, here, lambda: add_without_deleting(job, kind, here, 'undo', plan, doing=doing))
         sync_drives(root_of(job.config, here))
@@ -4749,7 +4749,7 @@ def carry_over(job, kind, here, to):
     named = [str(old / name) for old, _, _, later in plan for name in later]
     job.journal('start', True, carried=named[:SHOWN], carried_count=len(named))
     needed = du([Path(path) for path in named])
-    doing = 'adding what was written at the old place after the last copy'
+    doing = 'copying what was saved at the old place after the last copy'
     problem = room_problem(job.config, to, needed, doing)
     if problem:
         return problem
