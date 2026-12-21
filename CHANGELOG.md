@@ -11,6 +11,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - Restore tried on setup's finishing page shows as done only when every restore test worked. Until then it says how many were tested and names the ones that did not work or are not tried yet, so a test put off with Test later no longer counts as done.
 - Setup's finishing page, seen on another computer through the SSH tunnel, no longer links to 127.0.0.1 addresses that would open that computer: it gives the Tailscale address where there is one, else the extra ssh -L command to run.
 - When an app's home or Tailscale address, or the app menu at home, does not answer in setup's last checks, the finishing page lists it as still to do and no longer says the installation is complete.
+- On the dashboard's Processes page, the refresh every five seconds no longer moves the keyboard focus from one program's ⋯ button to another program with the same name.
 
 ## v2.0.0-rc.13
 

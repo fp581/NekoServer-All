@@ -7503,6 +7503,11 @@ const PROCESS_SORTS = {
 function appName(row) {
   return row.app && CATALOG[row.app] ? appSpec(row.app).name : '';
 }
+/* A process's own name for withFocus: its number and start time, as a number is used again
+ * by a new process once the old one has ended. */
+function processKey(r) {
+  return 'process-' + r.pid + '-' + r.start;
+}
 function processRow(r) {
   const tr = el('tr');
   const closing = r.kind === 'desktop' && desktopAction(r)?.state === 'running' ? desktopAction(r) : null;
@@ -7522,7 +7527,14 @@ function processRow(r) {
       td.append(el('small', closing && label === 'Process' ? 'busy' : '', sub));
     }
     if (label === 'Process') {
-      td.append(menuButton(text(r.name, 'this program'), () => processMenu(r)));
+      // Its own focus name: a refresh that reorders the rows gives the keyboard focus back
+      // to this process, never to another one of the same name (withFocus).
+      td.append(
+        keyed(
+          menuButton(text(r.name, 'this program'), () => processMenu(r)),
+          processKey(r)
+        )
+      );
     }
     tr.append(td);
   }
