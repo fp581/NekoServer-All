@@ -178,7 +178,7 @@ class RootOnlyFolderTests(unittest.TestCase):
 
 def new_hdd_text(recovery):
     """RECOVERY.md's words for a new HDD, in the row "The SSD or the HDD broke"."""
-    return recovery.split('After a new HDD, Nextcloud starts again')[1].split(chr(10))[0]
+    return recovery.split('After a new media drive, Nextcloud starts again')[1].split(chr(10))[0]
 
 
 class AfterALostDriveTests(unittest.TestCase):

@@ -25,14 +25,14 @@
 | 📊 **Dashboard** | Apps, drives, backups, updates and hardware on one page, on the server and your phone |
 | 📱 **Remote access** | A private address for each app through [Tailscale](https://tailscale.com), on your own devices only |
 
-Optional extras: Steam on your TV, alerts on your phone, a warning when the server stops, a local AI assistant (Ask Neko), backup cards (SD cards or USB sticks kept elsewhere), and network storage (NAS). Switch on any combination, including none of the apps.
+Optional extras: Steam on your TV, alerts on your phone, a warning when your server stops, a local AI assistant (Ask Neko), backup cards (SD cards or USB sticks you store somewhere else), and network storage (NAS). Switch on any combination. You can also choose none of the apps.
 
 ## Requirements
 
 - **A 64-bit Intel or AMD PC** (x86_64). ARM boards such as the Raspberry Pi are not supported.
 - **Linux**, one of: Debian 12+, Ubuntu 24.04+ (and Linux Mint and others built on them), Arch Linux, Fedora 42+, RHEL 10+ (and Rocky Linux, AlmaLinux, CentOS Stream 10), openSUSE Leap 16+ or Tumbleweed; SELinux can stay switched on. 2.0 has been installed and run for real on Ubuntu, Debian, Fedora and CachyOS; on openSUSE and RHEL it is written and unit-tested but not yet run end to end. [SUPPORT.md](nekoserver/SUPPORT.md) says what is tested on each.
 - **Memory**: 8 GB or more.
-- **Storage**: one drive is enough, already formatted (or about 70 GB free on the system disk). More drives let you keep the apps, the media and the backups apart. NekoServer never formats a drive.
+- **Storage**: one drive is enough, already formatted. The system drive (the drive Linux runs from) also works if it has about 70 GB free. More drives let you keep the apps, the media and the backups apart. NekoServer never formats a drive.
 
 Try it on a spare PC or a virtual machine first.
 
@@ -44,7 +44,7 @@ cd NekoServer-All/nekoserver
 sudo bash install.sh
 ```
 
-Setup prepares the system packages it needs, then asks what you want and shows a review. It sets up your selected apps after you approve. On a PC with a desktop, you can answer in the browser window or terminal. On a headless server, use the terminal. Allow about an hour.
+Setup first installs the programs it needs. Then it asks what you want and shows you a review. It sets up the apps you chose once you say yes. On a PC with a desktop, you can answer in the setup window in your browser or in the terminal. On a server without a screen, use the terminal. Allow about an hour.
 
 New to the terminal, or `sudo` or `git` not working? **[The install manual](nekoserver/README.md#install)** walks through every step, and **[the setup guide](nekoserver/GUIDED-SETUP.md)** explains every page of setup.
 
@@ -65,17 +65,17 @@ New to the terminal, or `sudo` or `git` not working? **[The install manual](neko
 
 ## Updating
 
-On the dashboard, open **Updates** → **NekoServer** and select **Upgrade NekoServer** when a release is available. The upgrader checks the new release and attempts to restore the previous release if setup or verification fails. The **System** tab lists Linux package updates for you to apply separately.
+On the dashboard, open **Updates** → **NekoServer** and press **Upgrade NekoServer** when a new release is there. NekoServer checks the new release first. If setup or its checks fail, it tries to go back to the release you had. The **System** tab lists the updates waiting for Linux itself. NekoServer installs those on its update nights: security fixes weekly, the rest monthly.
 
-**Release channels:** stable releases are tagged `vX.Y.Z`. Betas (`vX.Y.Z-beta.N`) and release candidates (`vX.Y.Z-rc.N`) are marked as pre-releases; a server gets them only after you press **Join the beta** on the Updates page.
+**Release channels:** stable releases are named `vX.Y.Z`. Betas (`vX.Y.Z-beta.N`) and release candidates (`vX.Y.Z-rc.N`) are test releases. Your server gets them only after you press **Join the beta** on the Updates page.
 
-To remove NekoServer, first preview the choices with `bash uninstall.sh --dry-run` from the installer directory. Then run `sudo bash uninstall.sh` if you want to proceed. The uninstaller asks twice before removing the selected items. Personal files and backups are kept by default. [Uninstall instructions](nekoserver/README.md#uninstalling)
+To remove NekoServer, first look at the choices with `bash uninstall.sh --dry-run` in the installer folder. If you want to go on, run `sudo bash uninstall.sh`. It asks you twice before it removes what you chose. Your own files and backups stay unless you choose them. [Uninstall instructions](nekoserver/README.md#uninstalling)
 
 ## Promises
 
 - **Never formats a drive**, and never deletes your files. It uses the drives you prepare and leaves what is on them in place.
 - **Never opens your server to the internet.** No port forwarding, no public address.
-- **Never writes onto the wrong drive.** If a drive is missing, the apps that need it stay stopped.
+- **Never writes onto the wrong drive.** If a drive is not connected, the apps that need it stay stopped.
 - **Never says something passed that was not checked.**
 
 ## How it is made and checked
