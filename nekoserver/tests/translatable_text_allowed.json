@@ -1,0 +1,1553 @@
+{
+ "acceptance.py": {
+  "checked_modules": {
+   "English list": 1
+  },
+  "host_finding": {
+   "English list": 1
+  },
+  "log_rotation_finding": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "main": {
+   "spliced value": 1
+  },
+  "media_checks": {
+   "spliced value": 1
+  },
+  "record_manual": {
+   "spliced value": 2
+  }
+ },
+ "account-setup.py": {
+  "pass_on_qbittorrent": {
+   "English list": 1
+  },
+  "show": {
+   "English list": 1,
+   "spliced value": 2
+  },
+  "show_refused": {
+   "spliced value": 1
+  }
+ },
+ "account_store.py": {
+  "save": {
+   "case change": 1
+  }
+ },
+ "add_apps.py": {
+  "needs_said": {
+   "English list": 1
+  },
+  "outcome": {
+   "English list": 1
+  },
+  "tv_not_here": {
+   "English list": 2
+  }
+ },
+ "backup_origin.py": {
+  "main": {
+   "grammar in code": 2
+  }
+ },
+ "backup_plan.py": {
+  "covers": {
+   "grammar in code": 1
+  },
+  "music_row": {
+   "English list": 1
+  },
+  "offline_row": {
+   "English list": 1
+  },
+  "review": {
+   "grammar in code": 2
+  }
+ },
+ "backup_secrets.py": {
+  "openssl": {
+   "spliced value": 1
+  }
+ },
+ "capabilities.py": {
+  "detect": {
+   "spliced value": 1
+  },
+  "firewall_hint": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "require": {
+   "English list": 1
+  }
+ },
+ "dashboard/app.js": {
+  "GUIDES": {
+   "spliced value": 1
+  },
+  "NEST_MACHINE": {
+   "spliced value": 1
+  },
+  "acceptanceIssue": {
+   "spliced value": 1
+  },
+  "addOffer": {
+   "spliced value": 1
+  },
+  "addProgress": {
+   "spliced value": 3
+  },
+  "appsSummary": {
+   "spliced value": 1
+  },
+  "appsTab": {
+   "spliced value": 1
+  },
+  "askIntro": {
+   "spliced value": 2
+  },
+  "askItem": {
+   "spliced value": 1
+  },
+  "askTooLong": {
+   "spliced value": 1
+  },
+  "besideDialog": {
+   "case change": 2
+  },
+  "cardsInside": {
+   "English list": 1,
+   "grammar in code": 2
+  },
+  "cardsSummary": {
+   "spliced value": 1
+  },
+  "checkDialog": {
+   "spliced value": 1
+  },
+  "companionWords": {
+   "case change": 1,
+   "spliced value": 1
+  },
+  "confirmClose": {
+   "spliced value": 1
+  },
+  "confirmForce": {
+   "spliced value": 1
+  },
+  "confirmRestart": {
+   "spliced value": 1
+  },
+  "confirmTakeAway": {
+   "spliced value": 1
+  },
+  "confirmUpdateNow": {
+   "spliced value": 2
+  },
+  "confirmUpgrade": {
+   "spliced value": 1
+  },
+  "deleteKept": {
+   "spliced value": 1
+  },
+  "deleteOld": {
+   "case change": 1,
+   "grammar in code": 1,
+   "spliced value": 1
+  },
+  "desktopMenu": {
+   "spliced value": 2
+  },
+  "diskCard": {
+   "spliced value": 1
+  },
+  "driveOffer": {
+   "spliced value": 1
+  },
+  "extraDriveActions": {
+   "spliced value": 1
+  },
+  "favoriteButton": {
+   "spliced value": 2
+  },
+  "gettingStarted": {
+   "grammar in code": 1
+  },
+  "guideCommands": {
+   "spliced value": 2
+  },
+  "infoTip": {
+   "spliced value": 1
+  },
+  "insteadLabel": {
+   "case change": 1,
+   "spliced value": 1
+  },
+  "integrityRow": {
+   "spliced value": 1
+  },
+  "isOrAre": {
+   "grammar in code": 1
+  },
+  "kindCard": {
+   "case change": 1,
+   "spliced value": 1
+  },
+  "libraryAddedCard": {
+   "spliced value": 2
+  },
+  "libraryHelp": {
+   "case change": 1,
+   "spliced value": 6
+  },
+  "libraryMachineCard": {
+   "spliced value": 2
+  },
+  "libraryMemberCard": {
+   "spliced value": 2
+  },
+  "libraryShares": {
+   "English list": 2
+  },
+  "machineCard": {
+   "spliced value": 3
+  },
+  "mediaFolderRow": {
+   "spliced value": 1
+  },
+  "mediaForm": {
+   "spliced value": 3
+  },
+  "mediaKindCard": {
+   "spliced value": 3
+  },
+  "mediaReplace": {
+   "spliced value": 2
+  },
+  "mediaWays": {
+   "grammar in code": 2,
+   "spliced value": 5
+  },
+  "mirrorCard": {
+   "spliced value": 2
+  },
+  "moveBack": {
+   "case change": 2,
+   "spliced value": 2
+  },
+  "moveBackLabel": {
+   "case change": 1,
+   "spliced value": 1
+  },
+  "moveBackWords": {
+   "spliced value": 1
+  },
+  "moveDialog": {
+   "case change": 2,
+   "spliced value": 1
+  },
+  "moveInstead": {
+   "case change": 1,
+   "spliced value": 1
+  },
+  "moveWords": {
+   "spliced value": 1
+  },
+  "nasLine": {
+   "English list": 1
+  },
+  "nekoserverTab": {
+   "spliced value": 1
+  },
+  "nestBackupCard": {
+   "spliced value": 2
+  },
+  "nestForgetCard": {
+   "spliced value": 1
+  },
+  "nestHeldBox": {
+   "case change": 1,
+   "spliced value": 1
+  },
+  "nestHostCard": {
+   "spliced value": 2
+  },
+  "nestKitState": {
+   "spliced value": 1
+  },
+  "nestLastBackup": {
+   "spliced value": 3
+  },
+  "nestMachineShareHelp": {
+   "case change": 1,
+   "spliced value": 4
+  },
+  "nestNewSlotCard": {
+   "spliced value": 1
+  },
+  "nestPairCard": {
+   "spliced value": 1
+  },
+  "nestPreview": {
+   "spliced value": 3
+  },
+  "nestReachHelp": {
+   "case change": 1,
+   "spliced value": 5
+  },
+  "nestRestoreWords": {
+   "spliced value": 1
+  },
+  "nestShareHelp": {
+   "case change": 1,
+   "spliced value": 3
+  },
+  "nestSlotCard": {
+   "spliced value": 6
+  },
+  "nestSlotChange": {
+   "spliced value": 4
+  },
+  "nestSlotCheck": {
+   "spliced value": 3
+  },
+  "nestStartNewDialog": {
+   "spliced value": 1
+  },
+  "nestStatusLines": {
+   "spliced value": 3
+  },
+  "nestUsage": {
+   "spliced value": 1
+  },
+  "nestVisibleHelp": {
+   "case change": 1,
+   "spliced value": 3
+  },
+  "oldCopyWhere": {
+   "grammar in code": 2,
+   "spliced value": 1
+  },
+  "pointFields": {
+   "spliced value": 1
+  },
+  "recommendedSourcesCard": {
+   "spliced value": 1
+  },
+  "renderAttention": {
+   "spliced value": 1
+  },
+  "renderProcesses": {
+   "spliced value": 2
+  },
+  "restartItem": {
+   "spliced value": 1
+  },
+  "restoreTried": {
+   "spliced value": 2
+  },
+  "sentenceStart": {
+   "case change": 2
+  },
+  "stuckBox": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "systemTab": {
+   "English list": 1
+  },
+  "takeBackDialog": {
+   "spliced value": 1
+  },
+  "themesRemembered": {
+   "spliced value": 1
+  },
+  "typedDialog": {
+   "spliced value": 1
+  },
+  "upgradeProgress": {
+   "spliced value": 1
+  },
+  "upgradeStage": {
+   "spliced value": 1
+  },
+  "vpnState": {
+   "spliced value": 1
+  },
+  "waitingWorkCard": {
+   "spliced value": 1
+  }
+ },
+ "drive_table.py": {
+  "fullness": {
+   "English list": 1
+  },
+  "inside": {
+   "English list": 1
+  },
+  "linux_words": {
+   "English list": 1
+  },
+  "listed": {
+   "English list": 1
+  },
+  "plain_words": {
+   "English list": 1
+  },
+  "said": {
+   "case change": 1
+  },
+  "system_caution": {
+   "English list": 1
+  }
+ },
+ "existing_media.py": {
+  "FSTAB_UNENDED": {
+   "spliced value": 1
+  },
+  "new_files_note": {
+   "grammar in code": 1
+  }
+ },
+ "existing_page.py": {
+  "copy_said": {
+   "English list": 1
+  }
+ },
+ "explanations.py": {
+  "FINDING_SWITCH": {
+   "spliced value": 1
+  },
+  "review": {
+   "case change": 1
+  }
+ },
+ "favourite_shows.py": {
+  "said": {
+   "English list": 1
+  }
+ },
+ "finish_page.py": {
+  "backups_shown": {
+   "case change": 1
+  },
+  "item_name": {
+   "case change": 1
+  }
+ },
+ "gateway_tools.py": {
+  "_apply_tailnet": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "configure": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "https_answers": {
+   "spliced value": 1
+  },
+  "portal": {
+   "spliced value": 2
+  },
+  "readiness": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "unit": {
+   "spliced value": 1
+  },
+  "unverified_said": {
+   "English list": 2
+  }
+ },
+ "guided_setup.py": {
+  "ask_past_clock_change": {
+   "English list": 1
+  },
+  "ask_weekly": {
+   "English list": 1,
+   "case change": 1
+  },
+  "asked_media_apps": {
+   "English list": 1
+  },
+  "backups_as_shown": {
+   "English list": 1
+  },
+  "check_passed": {
+   "spliced value": 1
+  },
+  "choose_backup_times": {
+   "English list": 1
+  },
+  "left_for_later": {
+   "English list": 1
+  },
+  "open_targets": {
+   "spliced value": 1
+  },
+  "remember_media_apps": {
+   "English list": 1
+  },
+  "say_handoff": {
+   "English list": 1
+  },
+  "settle_no_with_apps": {
+   "English list": 1
+  },
+  "wanted": {
+   "spliced value": 1
+  }
+ },
+ "host.py": {
+  "_done_but": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "_install": {
+   "English list": 1
+  },
+  "_install_missing": {
+   "spliced value": 1
+  },
+  "_installing": {
+   "English list": 1
+  },
+  "_renew_rejected_keys": {
+   "spliced value": 1
+  },
+  "_stop_patiently": {
+   "spliced value": 1
+  },
+  "_up_to": {
+   "spliced value": 1
+  },
+  "_wait_for_other": {
+   "spliced value": 1
+  },
+  "add_repository": {
+   "spliced value": 2
+  },
+  "answer_questions": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "bootstrap": {
+   "English list": 1
+  },
+  "check_policy": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "current": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "debian_newer_rust": {
+   "English list": 1,
+   "spliced value": 4
+  },
+  "download": {
+   "spliced value": 1
+  },
+  "fetch_key": {
+   "case change": 1
+  },
+  "finish_configuring": {
+   "English list": 2,
+   "grammar in code": 1,
+   "spliced value": 2
+  },
+  "install": {
+   "spliced value": 1
+  },
+  "main": {
+   "spliced value": 1
+  },
+  "mask_new": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "prepare": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "refresh": {
+   "spliced value": 2
+  },
+  "refuse_conflicts": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "removed_by": {
+   "English list": 1
+  },
+  "repair": {
+   "spliced value": 2
+  },
+  "retrying": {
+   "spliced value": 1
+  },
+  "switch_off": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "toolchain": {
+   "spliced value": 2
+  },
+  "unit_states": {
+   "English list": 1
+  },
+  "unmask": {
+   "English list": 2
+  },
+  "wait_until_idle": {
+   "spliced value": 1
+  }
+ },
+ "install_state.py": {
+  "missing_group_drives": {
+   "English list": 1
+  }
+ },
+ "installer.py": {
+  "blocked": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "record_profile": {
+   "English list": 1
+  },
+  "services_problem": {
+   "English list": 2
+  },
+  "validate_config": {
+   "English list": 1
+  }
+ },
+ "media-connect.py": {
+  "clear_ban": {
+   "English list": 1
+  },
+  "configure_applications": {
+   "English list": 1
+  },
+  "configure_download_clients": {
+   "English list": 1
+  },
+  "configure_indexers": {
+   "English list": 4,
+   "spliced value": 1
+  },
+  "configure_root_folders": {
+   "English list": 1
+  },
+  "indexer_note": {
+   "English list": 1
+  },
+  "pass_on_login": {
+   "English list": 1
+  },
+  "recommended_added": {
+   "spliced value": 1
+  },
+  "remove_stale": {
+   "English list": 1
+  },
+  "show_indexers": {
+   "English list": 2
+  },
+  "sources_kept": {
+   "English list": 1
+  },
+  "stale_download_clients": {
+   "English list": 1
+  }
+ },
+ "media_locations.py": {
+  "are": {
+   "grammar in code": 1
+  },
+  "look": {
+   "case change": 1
+  },
+  "one_answer": {
+   "case change": 1
+  },
+  "root_folders": {
+   "English list": 1
+  },
+  "save": {
+   "English list": 1
+  }
+ },
+ "migrate.py": {
+  "copy_to_new": {
+   "grammar in code": 1
+  },
+  "jobs_at_work": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "move_target": {
+   "English list": 1
+  },
+  "started_and_checked": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "stop_writers": {
+   "English list": 3
+  },
+  "stopped_safely": {
+   "English list": 1
+  },
+  "unmounted_and_switched": {
+   "English list": 1
+  },
+  "why_not": {
+   "English list": 1
+  }
+ },
+ "modules/_schedules.py": {
+  "remove": {
+   "English list": 1
+  }
+ },
+ "modules/account_credentials.py": {
+  "without_you": {
+   "English list": 1,
+   "grammar in code": 1,
+   "spliced value": 1
+  }
+ },
+ "modules/accounts.py": {
+  "run": {
+   "English list": 1,
+   "spliced value": 1
+  }
+ },
+ "modules/app_backup.py": {
+  "run": {
+   "grammar in code": 1
+  }
+ },
+ "modules/assistant.py": {
+  "check_space": {
+   "English list": 1
+  }
+ },
+ "modules/backup_cards.py": {
+  "run": {
+   "spliced value": 2
+  }
+ },
+ "modules/capacity.py": {
+  "installed_elsewhere": {
+   "English list": 1
+  }
+ },
+ "modules/dashboard.py": {
+  "control_units": {
+   "spliced value": 1
+  },
+  "run": {
+   "spliced value": 1
+  },
+  "stop_control": {
+   "spliced value": 1
+  },
+  "units": {
+   "spliced value": 2
+  }
+ },
+ "modules/desktop.py": {
+  "run": {
+   "English list": 1
+  },
+  "sign_browser_in": {
+   "English list": 1
+  }
+ },
+ "modules/docker.py": {
+  "validate_daemon": {
+   "English list": 1,
+   "spliced value": 1
+  }
+ },
+ "modules/family_library.py": {
+  "run": {
+   "English list": 1
+  }
+ },
+ "modules/family_nest.py": {
+  "confirmed_stop": {
+   "English list": 1
+  },
+  "offer_restore": {
+   "English list": 1
+  },
+  "planned": {
+   "English list": 1
+  },
+  "restore_point_label": {
+   "English list": 1
+  }
+ },
+ "modules/gateway_lan.py": {
+  "run": {
+   "spliced value": 1
+  }
+ },
+ "modules/hardware_video.py": {
+  "back_to_software": {
+   "case change": 1
+  },
+  "install_drivers": {
+   "English list": 2,
+   "spliced value": 1
+  },
+  "outcome": {
+   "English list": 2,
+   "case change": 1,
+   "spliced value": 2
+  },
+  "run": {
+   "spliced value": 1
+  },
+  "video_line": {
+   "case change": 1
+  },
+  "words": {
+   "case change": 1
+  }
+ },
+ "modules/maintenance.py": {
+  "definitions": {
+   "spliced value": 1
+  },
+  "options": {
+   "spliced value": 1
+  },
+  "run": {
+   "spliced value": 2
+  }
+ },
+ "modules/media.py": {
+  "restart_for_own_folders": {
+   "English list": 1
+  }
+ },
+ "modules/music_backup.py": {
+  "run": {
+   "spliced value": 1
+  }
+ },
+ "modules/network_storage.py": {
+  "asked_folders": {
+   "English list": 1
+  },
+  "chosen_targets": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "described": {
+   "English list": 1
+  },
+  "install_tools": {
+   "English list": 1
+  },
+  "saved_settings": {
+   "English list": 1
+  }
+ },
+ "modules/nextcloud.py": {
+  "finish_install": {
+   "spliced value": 1
+  },
+  "folders_made": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "listed_accounts": {
+   "English list": 1
+  },
+  "settings_changed": {
+   "English list": 1
+  }
+ },
+ "modules/onboarding.py": {
+  "extras_said": {
+   "spliced value": 1
+  },
+  "not_connected": {
+   "English list": 1
+  },
+  "remove_stale": {
+   "English list": 1
+  },
+  "run": {
+   "spliced value": 1
+  }
+ },
+ "modules/photo_backup.py": {
+  "chosen_drive": {
+   "spliced value": 1
+  },
+  "no_backup_drive": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "run": {
+   "spliced value": 1
+  }
+ },
+ "modules/photo_preservation.py": {
+  "run": {
+   "spliced value": 1
+  }
+ },
+ "modules/photos.py": {
+  "immich_folders_back": {
+   "English list": 1
+  },
+  "switch_off": {
+   "spliced value": 1
+  }
+ },
+ "modules/samba.py": {
+  "account_made": {
+   "spliced value": 1
+  },
+  "how_to_open": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "run": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "share_config": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "stop_sharing": {
+   "English list": 1,
+   "grammar in code": 3
+  }
+ },
+ "modules/server_os.py": {
+  "hdd_policy_on": {
+   "spliced value": 1
+  },
+  "journal_limits": {
+   "spliced value": 4
+  },
+  "run": {
+   "spliced value": 1
+  }
+ },
+ "modules/storage.py": {
+  "asked_location": {
+   "case change": 1
+  },
+  "disk_line": {
+   "English list": 1
+  },
+  "installation_drives_connected": {
+   "English list": 1
+  },
+  "place_line": {
+   "case change": 1,
+   "spliced value": 1
+  },
+  "pool_size": {
+   "English list": 1
+  },
+  "raid_lost": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "same_place": {
+   "case change": 2
+  },
+  "size_bytes": {
+   "case change": 1
+  },
+  "storage_page": {
+   "case change": 1
+  },
+  "taken_place": {
+   "case change": 2
+  },
+  "where_kept": {
+   "case change": 2
+  }
+ },
+ "modules/system.py": {
+  "run": {
+   "spliced value": 1
+  }
+ },
+ "modules/tv.py": {
+  "packages_installed": {
+   "English list": 2,
+   "spliced value": 2
+  },
+  "remove_autostart": {
+   "spliced value": 1
+  },
+  "run": {
+   "spliced value": 2
+  },
+  "say_no_vulkan": {
+   "spliced value": 1
+  }
+ },
+ "music-recovery.py": {
+  "names_refused": {
+   "English list": 1
+  }
+ },
+ "native_runtime.py": {
+  "retire_old": {
+   "English list": 1
+  }
+ },
+ "neko_common.py": {
+  "__init__": {
+   "English list": 1
+  },
+  "backup_times": {
+   "English list": 1
+  },
+  "compose_image_override": {
+   "spliced value": 1
+  },
+  "compose_up": {
+   "English list": 4
+  },
+  "current_places": {
+   "English list": 1
+  },
+  "job_times": {
+   "English list": 1
+  },
+  "port_holder": {
+   "English list": 1
+  },
+  "take_places": {
+   "English list": 1,
+   "case change": 1
+  }
+ },
+ "neko_restore.py": {
+  "cmd_list": {
+   "grammar in code": 1
+  },
+  "cmd_restore": {
+   "English list": 1
+  },
+  "version_said": {
+   "English list": 1
+  }
+ },
+ "network_access.py": {
+  "keep_saved": {
+   "spliced value": 1
+  }
+ },
+ "nextcloud_restore.py": {
+  "found_backup": {
+   "English list": 1
+  }
+ },
+ "onboard.py": {
+  "wait_for_apps": {
+   "English list": 1
+  }
+ },
+ "p2p_stream.py": {
+  "given_once": {
+   "English list": 1
+  }
+ },
+ "phone_guide.py": {
+  "card": {
+   "spliced value": 1
+  },
+  "install_line": {
+   "spliced value": 2
+  },
+  "instructions": {
+   "spliced value": 1
+  },
+  "login_lines": {
+   "spliced value": 1
+  },
+  "page_html": {
+   "spliced value": 2
+  },
+  "show_command": {
+   "spliced value": 1
+  }
+ },
+ "phone_status.py": {
+  "phone_in_tailnet": {
+   "English list": 1
+  },
+  "private_https": {
+   "English list": 2,
+   "spliced value": 1
+  }
+ },
+ "placement.py": {
+  "said": {
+   "English list": 1
+  }
+ },
+ "recovery_tools.py": {
+  "differing": {
+   "English list": 1
+  },
+  "docker_installed": {
+   "spliced value": 1
+  },
+  "install_docker": {
+   "English list": 1,
+   "spliced value": 2
+  },
+  "new_folder": {
+   "spliced value": 1
+  },
+  "reattach": {
+   "English list": 1,
+   "spliced value": 3
+  },
+  "restart_owed": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "runtime_problem": {
+   "spliced value": 1
+  }
+ },
+ "recovery_wizard.py": {
+  "accept_lost": {
+   "English list": 1
+  },
+  "also_connected": {
+   "English list": 1
+  },
+  "as_of": {
+   "English list": 1
+  },
+  "drive_facts": {
+   "grammar in code": 1
+  },
+  "first_up": {
+   "case change": 1
+  },
+  "kept_off_note": {
+   "English list": 1,
+   "grammar in code": 1
+  },
+  "missing": {
+   "English list": 1,
+   "case change": 1,
+   "grammar in code": 2
+  },
+  "not_mounted": {
+   "English list": 1
+  },
+  "open": {
+   "spliced value": 2
+  },
+  "repair_blocked": {
+   "English list": 1
+  },
+  "repair_job": {
+   "English list": 1
+  },
+  "repair_said": {
+   "English list": 2,
+   "spliced value": 1
+  },
+  "restore_monthly": {
+   "English list": 1
+  },
+  "settings": {
+   "English list": 1
+  },
+  "settle_conflict": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "start_apps": {
+   "English list": 1
+  }
+ },
+ "seerr_providers.py": {
+  "check_standard": {
+   "case change": 1
+  },
+  "existing_verified": {
+   "case change": 2
+  },
+  "followed": {
+   "case change": 1
+  },
+  "made_here": {
+   "case change": 1
+  },
+  "new_provider": {
+   "case change": 1
+  },
+  "provider": {
+   "case change": 1
+  },
+  "stale_provider": {
+   "case change": 1
+  }
+ },
+ "selinux_policy.py": {
+  "docker_labels": {
+   "spliced value": 1
+  },
+  "file_labels": {
+   "spliced value": 1
+  },
+  "setup": {
+   "English list": 1,
+   "spliced value": 1
+  }
+ },
+ "setup-gui/setup.js": {
+  "backupTimesProblem": {
+   "spliced value": 1
+  },
+  "buildBackupTimes": {
+   "case change": 1,
+   "spliced value": 2
+  },
+  "buildPick": {
+   "spliced value": 2
+  },
+  "capital": {
+   "case change": 2
+  },
+  "needsSaid": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "newPasswordProblem": {
+   "spliced value": 1
+  },
+  "passwordHint": {
+   "spliced value": 1
+  },
+  "showAccountRows": {
+   "spliced value": 1
+  },
+  "showCurrent": {
+   "spliced value": 1
+  },
+  "stepExtras": {
+   "spliced value": 1
+  },
+  "storageProblem": {
+   "spliced value": 3
+  },
+  "takenDrives": {
+   "case change": 1
+  },
+  "weeklyRow": {
+   "case change": 1
+  }
+ },
+ "setup-gui/theme.js": {
+  "apply": {
+   "spliced value": 3
+  }
+ },
+ "setup_gui.py": {
+  "_steps": {
+   "case change": 1
+  },
+  "step_title": {
+   "case change": 1
+  }
+ },
+ "snapshot_restore.py": {
+  "main": {
+   "spliced value": 1
+  }
+ },
+ "source-wizard.py": {
+  "level_warning": {
+   "English list": 2,
+   "spliced value": 2
+  },
+  "one_source": {
+   "spliced value": 1
+  }
+ },
+ "source_import.py": {
+  "__init__": {
+   "English list": 1
+  },
+  "first_ten": {
+   "English list": 1
+  },
+  "import_one": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "legacy_left": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "main": {
+   "spliced value": 2
+  },
+  "with_skipped": {
+   "spliced value": 1
+  }
+ },
+ "storage_jobs.py": {
+  "away_copy_words": {
+   "English list": 1
+  },
+  "beside_words": {
+   "English list": 1
+  },
+  "finish_cut_move": {
+   "case change": 1
+  },
+  "finish_stopped": {
+   "English list": 1
+  },
+  "journal_incomplete": {
+   "English list": 1
+  },
+  "listed": {
+   "English list": 1
+  },
+  "lost_words": {
+   "case change": 1
+  },
+  "member_table": {
+   "English list": 1
+  },
+  "move_given_up": {
+   "English list": 1
+  },
+  "on_it": {
+   "English list": 1,
+   "case change": 1,
+   "grammar in code": 1
+  },
+  "only_here_check": {
+   "English list": 1
+  },
+  "trouble": {
+   "case change": 1
+  }
+ },
+ "uninstaller.py": {
+  "__init__": {
+   "spliced value": 1
+  },
+  "_apps_group": {
+   "English list": 2
+  },
+  "_destroy": {
+   "English list": 2
+  },
+  "_drive_group": {
+   "spliced value": 3
+  },
+  "_finish_packages": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "_found_settings": {
+   "English list": 1,
+   "spliced value": 2
+  },
+  "_identify": {
+   "spliced value": 2
+  },
+  "_job_not_finished": {
+   "spliced value": 1
+  },
+  "_maintenance_idle": {
+   "spliced value": 1
+  },
+  "_mounts_group": {
+   "spliced value": 1
+  },
+  "_remove_containers": {
+   "spliced value": 1
+  },
+  "_remove_files": {
+   "spliced value": 1
+  },
+  "_remove_mounts": {
+   "spliced value": 1
+  },
+  "_remove_samba_accounts": {
+   "spliced value": 3
+  },
+  "_removed_on": {
+   "spliced value": 1
+  },
+  "_reset_docker_root": {
+   "spliced value": 1
+  },
+  "_restore_units": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "_samba_part": {
+   "English list": 2,
+   "spliced value": 3
+  },
+  "_say_failed": {
+   "spliced value": 1
+  },
+  "_server_group": {
+   "English list": 2,
+   "spliced value": 3
+  },
+  "_sleep_part": {
+   "English list": 1,
+   "spliced value": 1
+  },
+  "_stop_samba": {
+   "spliced value": 2
+  },
+  "_stop_units": {
+   "English list": 1
+  },
+  "_tried": {
+   "spliced value": 1
+  },
+  "_unbind_own_folders": {
+   "spliced value": 1
+  },
+  "call": {
+   "spliced value": 1
+  },
+  "confirm": {
+   "spliced value": 1
+  },
+  "could_not_look": {
+   "spliced value": 1
+  },
+  "held_words": {
+   "English list": 1
+  },
+  "kept": {
+   "spliced value": 1
+  },
+  "kept_without_database": {
+   "English list": 1
+  },
+  "made_lines": {
+   "spliced value": 1
+  },
+  "old_lines": {
+   "spliced value": 1
+  },
+  "open_drives": {
+   "spliced value": 1
+  },
+  "phrase": {
+   "English list": 1
+  },
+  "places": {
+   "spliced value": 1
+  },
+  "removal": {
+   "spliced value": 1
+  },
+  "take": {
+   "spliced value": 1
+  },
+  "unchecked_folders": {
+   "spliced value": 1
+  },
+  "unmount_note": {
+   "spliced value": 1
+  },
+  "unmounted": {
+   "spliced value": 1
+  }
+ },
+ "upgrade.py": {
+  "go_back": {
+   "English list": 1
+  },
+  "resume_held": {
+   "spliced value": 1
+  },
+  "setup_problem": {
+   "English list": 1
+  },
+  "works_on": {
+   "English list": 2
+  }
+ },
+ "wizard.py": {
+  "choice_said": {
+   "spliced value": 1
+  },
+  "done_said": {
+   "grammar in code": 2
+  },
+  "earlier_settings": {
+   "spliced value": 1
+  },
+  "installed_found": {
+   "English list": 1
+  },
+  "prepare_settings": {
+   "spliced value": 1
+  },
+  "ready_said": {
+   "grammar in code": 1
+  },
+  "restore_said": {
+   "English list": 2
+  },
+  "run": {
+   "English list": 1
+  },
+  "setup_window": {
+   "spliced value": 1
+  },
+  "show_addresses": {
+   "case change": 1
+  },
+  "show_end": {
+   "spliced value": 2
+  },
+  "show_first_page": {
+   "English list": 1
+  },
+  "show_waiting": {
+   "English list": 2
+  },
+  "switched": {
+   "English list": 1
+  },
+  "test_title": {
+   "case change": 1
+  }
+ }
+}
