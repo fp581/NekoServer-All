@@ -173,7 +173,9 @@ const DETAILED = new Set([
   // A fan curve's preset buttons.
   'fanPresets',
   // The Media folders page's backup question: what it says for a share, then a new folder.
-  'mediaBackupSaid'
+  'mediaBackupSaid',
+  // Another call's keys and parts, in place of its words.
+  'marksOf'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -575,8 +577,14 @@ function keptPage() {
   return byIdOf;
 }
 /* Every word under an element, in the order the page shows it. */
+const wordsUnder = node =>
+  [node.textContent, node.value, ...node.children.map(wordsUnder)].filter(Boolean).join('\n');
+/* The keys and parts of each element a call has shown so far, as they were when shown
+   (marksOf below). */
+let seen = [];
 function shown(node) {
-  return [node.textContent, node.value, ...node.children.map(shown)].filter(Boolean).join('\n');
+  seen.push({ keys: keysIn(node), parts: partsIn(node) });
+  return wordsUnder(node);
 }
 function find(node, wanted) {
   if (wanted(node)) return node;
@@ -595,6 +603,15 @@ const keyedFrom = (node, start) => find(node, n => String(n.dataset?.focus ?? ''
 const control = (node, name) => keyedIn(node, name) ?? buttonNamed(node, name);
 /* The keys of the controls in a node, in order. */
 const keysIn = node => [node.dataset?.focus, ...node.children.flatMap(keysIn)].filter(Boolean);
+/* The fixed names of the parts in a node (marked() on the page), in order. */
+const partsIn = node => [node.dataset?.part, ...node.children.flatMap(partsIn)].filter(Boolean);
+/* A call as it is, then the keys and parts of each element it showed, in order: what a
+   test checks instead of the words, so a change of words keeps the check. */
+SPECIAL.marksOf = async call => {
+  seen = [];
+  await called(call);
+  return seen;
+};
 /* A press as a browser makes it: a button that is off does nothing. */
 const press = (node, ...given) => (node.disabled === true ? undefined : node.clicked(...given));
 /* The server: `answer(op or path, body)` gives each reply; every request is noted. */
@@ -1104,6 +1121,7 @@ SPECIAL.vpnCard = async ({ status, press, file, user, password }) => {
   if (!card) return null;
   const words = shown(card);
   const keys = keysIn(card);
+  const parts = partsIn(card);
   if (press) await control(card, press).clicked();
   if (file) {
     const form = find(card, n => n.tag === 'form');
@@ -1117,13 +1135,14 @@ SPECIAL.vpnCard = async ({ status, press, file, user, password }) => {
     return {
       words,
       keys,
+      parts,
       sent,
       password: input('password').value,
       said: globalThis.document.getElementById('toast').textContent
     };
   }
   await settle();
-  return { words, sent, keys };
+  return { words, sent, keys, parts };
 };
 
 /* An Add apps card on a page just loaded (no tick chosen yet), for a reading: whether its

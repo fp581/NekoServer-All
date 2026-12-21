@@ -27,6 +27,19 @@ def page(*calls, zone=None):
     return json.loads(result.stdout)
 
 
+def marks(name, argument):
+    """The keys of the controls and the fixed names of the parts that one page call shows,
+    all together: what a test checks in place of the words, so a rewording keeps the check."""
+    (each,) = page(('marksOf', [name, argument]))
+    return {mark for node in each for mark in node['keys'] + node['parts']}
+
+
+def marks_each(name, argument):
+    """As marks, one set for each element the call showed, in the order it showed them."""
+    (each,) = page(('marksOf', [name, argument]))
+    return [set(node['keys'] + node['parts']) for node in each]
+
+
 def status(**parts):
     return {
         'format': 'neko-dashboard-v1',
@@ -130,6 +143,11 @@ class DashboardPageTests(unittest.TestCase):
         self.assertNotIn('snapshot', part)
         self.assertIn('Update now', app)
         self.assertIn('Last snapshot', app)
+        # The same by the button's key and the line's part, whatever their words.
+        tailscale = {'app': 'tailscale', 'installed': '1.104.7', 'waiting': [waiting], 'history': {}}
+        jellyfin = {'app': 'jellyfin', 'installed': '10.11.2', 'waiting': [waiting], 'history': {}}
+        self.assertFalse({'update-now:tailscale', 'last-snapshot'} & marks('updateCard', tailscale))
+        self.assertLessEqual({'update-now:jellyfin', 'last-snapshot'}, marks('updateCard', jellyfin))
 
     def test_the_temperatures_badge_counts_the_temperatures_shown(self):
         # The count above the temperatures counts temperatures only (not fans or voltages),
@@ -715,6 +733,7 @@ class UserPanelFindingsTests(unittest.TestCase):
         self.assertEqual(recent, ['warning', 'Can’t run, drive not connected'])
         self.assertEqual(intact, ['warning', 'Can’t check, drive not connected'])
         self.assertEqual((archive['state'], archive['label']), ('warning', 'Drive not connected'))
+        self.assertEqual(archive['words'], scene['integrity'][0]['blocked'], 'the warning is the missing drive')
         self.assertEqual(usb['label'], 'Matches', 'the USB copy is on its own drive')
         self.assertEqual([i['id'] for i in issues], ['mount:media_hdd'], issues)
         # With the drive back, a stopped app is an item again.
@@ -1368,6 +1387,9 @@ class CatCompanionTests(unittest.TestCase):
         )
         self.assertIn('Channel: beta', beta)
         self.assertIn('Channel: stable', unread)
+        # The same by the button each channel offers: leave the beta, or join it.
+        self.assertIn('beta-leave', marks('nekoserverWords', reading({'channel': 'beta', 'checked_at': None})))
+        self.assertIn('beta-join', marks('nekoserverWords', reading({})))
 
     def test_a_release_whose_upgrade_was_put_back_is_not_said_to_install_by_itself(self):
         def reading(put_back):
@@ -1378,6 +1400,8 @@ class CatCompanionTests(unittest.TestCase):
         due, skipped = page(('nekoserverWords', reading(False)), ('nekoserverWords', reading(True)))
         self.assertIn('Installs by itself', due)
         self.assertNotIn('Installs by itself', skipped)
+        self.assertIn('installs-by-itself', marks('nekoserverWords', reading(False)))
+        self.assertNotIn('installs-by-itself', marks('nekoserverWords', reading(True)))
         self.assertIn('failed, so it does not install by itself', skipped)
         self.assertIn('shown["put_back"]', (ROOT / 'runtime/src/collect.rs').read_text())
 
@@ -1398,6 +1422,11 @@ class CatCompanionTests(unittest.TestCase):
         self.assertIn('sudo bash install.sh  in /srv/nekoserver/v8.0.0.', back_failed)
         # Waiting for a restart (or for stuck services to be stopped): what to do, not "at work".
         self.assertNotIn('An upgrade is running', back_waits)
+        at_work = [
+            'upgrade-at-work' in marks('nekoserverWords', reading(phase))
+            for phase in ('going_back', 'back_failed', 'back_waits')
+        ]
+        self.assertEqual(at_work, [True, False, False])
         self.assertIn('back is waiting for you: restart the computer, and the way back finishes', back_waits)
 
     def test_the_nekoserver_tab_distinguishes_first_check_from_no_release_listed(self):
@@ -1808,6 +1837,10 @@ class MediaFoldersPageTests(unittest.TestCase):
         self.assertTrue(flow['looksAgain'])
         self.assertIn('Your films are connected.', flow['after'])
         self.assertNotIn('Working on it', flow['after'])
+        during, after = marks_each('mediaHiccup', {})
+        self.assertIn('media-outcome:working', during)
+        self.assertIn('media-outcome:done', after)
+        self.assertNotIn('media-outcome:working', after)
 
     def test_the_page_looks_then_shows_each_kind_with_its_folders_and_where_downloads_go(self):
         (flow,) = page(('mediaFlow', {'result': media_result(message='Your films are connected.')}))
@@ -1838,6 +1871,9 @@ class MediaFoldersPageTests(unittest.TestCase):
         self.assertEqual(shown.count('New downloads go here'), 1)
         self.assertIn('Add a folder', flow['form'])
         self.assertIn('Pick a folder', flow['form'])
+        page_marks, form_marks = marks_each('mediaFlow', {'result': media_result(message='Your films are connected.')})
+        self.assertLessEqual({'media-add-form', 'media-pick'}, form_marks)
+        self.assertIn('media-outcome:done', page_marks)
         self.assertIn('Nothing in the folder is copied, moved or changed', flow['form'])
         # A kind with all its folders: the form says so, in the server's (and setup's) words.
         full = media_result()
@@ -1870,6 +1906,7 @@ class MediaFoldersPageTests(unittest.TestCase):
         refused = media_result(state='refused', message='No drive or share is open at /mnt/nas now.')
         (flow,) = page(('mediaFlow', {'result': refused}))
         self.assertIn('Nothing changed', flow['page'])
+        self.assertIn('media-outcome:refused', marks('mediaFlow', {'result': refused}))
         self.assertIn('No drive or share is open at /mnt/nas now.', flow['page'])
         steps = media_result(next=['Seerr: Open Seerr, Settings, Services, Radarr, and choose /data/existing/movies'])
         (flow,) = page(('mediaFlow', {'result': steps}))
@@ -1898,6 +1935,7 @@ class MediaFoldersPageTests(unittest.TestCase):
         (flow,) = page(('mediaFlow', {'result': media_result(state='partial', next=[jellyfin])}))
         self.assertIn('Partly done', flow['page'])
         self.assertIn(jellyfin, flow['page'])
+        self.assertIn('media-outcome:partial', marks('mediaFlow', {'result': media_result(state='partial')}))
 
     def test_opening_the_page_looks_afresh_and_still_says_a_change_that_failed(self):
         # A copy into the library failed overnight: opening the page looks again (a drive
@@ -1908,9 +1946,12 @@ class MediaFoldersPageTests(unittest.TestCase):
         self.assertIn(['/api/control/media-change', {'change': 'look'}], flow['looked'])
         self.assertIn('Something went wrong', flow['page'])
         self.assertIn('Free some room', flow['page'])
+        self.assertIn('media-outcome:failed', marks('mediaFlow', {'result': looked}))
         # A change that ended well is not said again after a look.
         (flow,) = page(('mediaFlow', {'result': media_result(asked={'change': 'look'}, last_change=media_result())}))
         self.assertNotIn('Last change', flow['page'])
+        well = media_result(asked={'change': 'look'}, last_change=media_result())
+        self.assertFalse({m for m in marks('mediaFlow', {'result': well}) if m.startswith('media-outcome:')})
         # The last answer being a change's (the Drives page's "Use for films, shows or
         # music" waits for a look after it) still sends a look.
         (flow,) = page(('mediaFlow', {'result': media_result(asked={'change': 'add'})}))
@@ -1937,6 +1978,10 @@ class MediaFoldersPageTests(unittest.TestCase):
         self.assertIn('from the last look', later['page'])
         self.assertNotIn('Not looked at', busy['page'])
         self.assertIn('Working', busy['page'])
+        self.assertIn('media-not-looked', marks('mediaFlow', {'result': None, 'look': ssd}))
+        working = marks('mediaFlow', {'result': media_result(state='working'), 'look': ssd, 'working': True})
+        self.assertNotIn('media-not-looked', working)
+        self.assertIn('media-outcome:working', working)
 
     def test_the_folders_stay_shown_while_a_change_is_at_work(self):
         # While a change is at work (a copy into the library takes hours) the page still
@@ -1998,6 +2043,7 @@ class MediaFoldersPageTests(unittest.TestCase):
         self.assertEqual(out['sent'], [])
         self.assertEqual(out['form'], 0)
         self.assertIn('Unlock media folders', out['page'])
+        self.assertIn('media-unlock', marks('mediaSignedOut', None))
 
 
 @unittest.skipUnless(NODE, 'node is not installed')
@@ -2029,6 +2075,7 @@ class DownloadVpnCardTests(unittest.TestCase):
         said = self.card({'state': 'up', 'on': True, 'wanted': True, 'file': 'wireguard', 'address': '185.159.157.9'})
         words = said['words']
         self.assertIn('Connected', words)
+        self.assertEqual(said['parts'], ['vpn:connected'])
         self.assertIn('your downloads come from 185.159.157.9, not your home address.', words)
         self.assertIn('VPN file: WireGuard.', words)
         self.assertIn('Free VPN plans usually forbid', words)
@@ -2036,8 +2083,10 @@ class DownloadVpnCardTests(unittest.TestCase):
         self.assertIn('Use this file', words)
 
     def test_down_it_says_downloads_are_stopped_and_nothing_leaves_from_home(self):
-        words = self.card({'state': 'down', 'on': True, 'wanted': True, 'file': 'openvpn'})['words']
+        said = self.card({'state': 'down', 'on': True, 'wanted': True, 'file': 'openvpn'})
+        words = said['words']
         self.assertIn('Not connected', words)
+        self.assertEqual(said['parts'], ['vpn:down'])
         self.assertIn('Downloads are stopped until it connects', words)
         self.assertIn('nothing goes out from your home address', words)
 
@@ -2051,6 +2100,7 @@ class DownloadVpnCardTests(unittest.TestCase):
     def test_off_without_a_file_it_offers_only_the_file(self):
         said = self.card({'state': 'off', 'on': False, 'wanted': False, 'file': None})
         self.assertIn('Off', said['words'])
+        self.assertEqual(said['parts'], ['vpn:off'])
         self.assertIn('qBittorrent downloads from your home address.', said['words'])
         self.assertIn('VPN file: none yet.', said['words'])
         self.assertNotIn('Switch VPN on', said['words'])
@@ -2110,6 +2160,7 @@ class DownloadVpnCardTests(unittest.TestCase):
         vpn = {'state': 'off', 'on': False, 'wanted': True, 'file': 'wireguard', 'not_applied': True}
         said = self.card({**vpn, 'message': 'Nothing was changed yet: a backup was still running.'})
         self.assertIn('Not switched on yet', said['words'])
+        self.assertEqual(said['parts'], ['vpn:not_on_yet'])
         self.assertIn('qBittorrent is stopped, still downloads from your home address', said['words'])
         self.assertIn('a backup was still running', said['words'])
         said = self.card(vpn, press='vpn-again')
@@ -2117,6 +2168,7 @@ class DownloadVpnCardTests(unittest.TestCase):
         off = self.card({'state': 'up', 'on': True, 'wanted': False, 'file': 'wireguard', 'not_applied': True})
         self.assertIn('Not switched off yet', off['words'])
         self.assertNotIn('Connected', off['words'])
+        self.assertEqual(off['parts'], ['vpn:not_off_yet'])
         applied = self.card({'state': 'up', 'on': True, 'wanted': True, 'file': 'wireguard', 'not_applied': False})
         self.assertNotIn('Try again', applied['words'])
         self.assertNotIn('vpn-again', applied['keys'])
@@ -2201,6 +2253,8 @@ class UpdatesSettingsTests(unittest.TestCase):
         self.assertNotIn('Installs by itself', off)
         self.assertIn('upgrades by itself after 14 days', on)
         self.assertIn('Installs by itself', on)
+        self.assertNotIn('installs-by-itself', marks('nekoserverWords', reading(False)))
+        self.assertIn('installs-by-itself', marks('nekoserverWords', reading(True)))
 
     def test_the_apps_tab_says_the_settle_days_chosen(self):
         [words] = page(('appsTabWords', status(waiting_updates={'settle_days': 14, 'apps': []}, backups=[])))

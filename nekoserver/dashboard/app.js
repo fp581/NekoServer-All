@@ -658,6 +658,12 @@ function keyed(node, key) {
   node.dataset.focus = key;
   return node;
 }
+/* A fixed name for a part of the page that is not a control (data-part), so tests find
+ * the part by it, never by its words, which may change. */
+function marked(node, part) {
+  node.dataset.part = part;
+  return node;
+}
 /* What a control is called for withFocus: its stable name (keyed), else its kind and what
  * a screen reader says for it. */
 function focusName(n) {
@@ -1907,19 +1913,20 @@ const VPN_STREAMING =
   ', so setup leaves it off.';
 const VPN_FREE_PLANS =
   'Free VPN plans usually forbid torrent downloads like these, and they are slow. Use a paid plan that allows them.';
-/* The VPN's state: [badge class, badge word, sentence]. */
+/* The VPN's state: [badge class, badge word, sentence, the state's fixed name]. */
 function vpnState(v) {
   const address = text(v.address);
   return firstOf(
     [
-      [v.state === 'unknown', ['unknown', 'Not known', 'Unknown while the apps drive is not connected.']],
-      [v.changing, ['running', 'Changing', 'Setting up qBittorrent again. This takes a minute.']],
+      [v.state === 'unknown', ['unknown', 'Not known', 'Unknown while the apps drive is not connected.', 'unknown']],
+      [v.changing, ['running', 'Changing', 'Setting up qBittorrent again. This takes a minute.', 'changing']],
       [
         v.not_applied && v.wanted,
         [
           'warning',
           'Not switched on yet',
-          "You switched the VPN on, but it is not in use yet. qBittorrent is stopped, still downloads from your home address or still uses your previous VPN file. Or Prowlarr's searches do not use the VPN yet. The message below says why. Fix that, then press Try again."
+          "You switched the VPN on, but it is not in use yet. qBittorrent is stopped, still downloads from your home address or still uses your previous VPN file. Or Prowlarr's searches do not use the VPN yet. The message below says why. Fix that, then press Try again.",
+          'not_on_yet'
         ]
       ],
       [
@@ -1927,7 +1934,8 @@ function vpnState(v) {
         [
           'warning',
           'Not switched off yet',
-          'You switched the VPN off, but qBittorrent still runs through it, or Prowlarr still sends its searches through it. The message below says why. Fix that, then press Try again.'
+          'You switched the VPN off, but qBittorrent still runs through it, or Prowlarr still sends its searches through it. The message below says why. Fix that, then press Try again.',
+          'not_off_yet'
         ]
       ],
       [
@@ -1937,36 +1945,43 @@ function vpnState(v) {
           'Connected',
           address
             ? 'To the outside world, your downloads come from ' + address + ', not your home address.'
-            : 'Downloads come from the VPN, not your home address.'
+            : 'Downloads come from the VPN, not your home address.',
+          'connected'
         ]
       ],
-      [v.state === 'starting', ['running', 'Connecting', 'The VPN is connecting.']],
+      [v.state === 'starting', ['running', 'Connecting', 'The VPN is connecting.', 'connecting']],
       [
         v.state === 'no_answer',
-        ['unknown', 'Not known', 'Docker did not answer just now. NekoServer checks the VPN again shortly.']
+        [
+          'unknown',
+          'Not known',
+          'Docker did not answer just now. NekoServer checks the VPN again shortly.',
+          'no_answer'
+        ]
       ],
       [
         v.state === 'down',
         [
           'critical',
           'Not connected',
-          'The VPN is on but not connected. Downloads are stopped until it connects, so nothing goes out from your home address.'
+          'The VPN is on but not connected. Downloads are stopped until it connects, so nothing goes out from your home address.',
+          'down'
         ]
       ],
       [
         v.wanted && !v.file,
-        ['warning', 'No VPN file', 'The VPN is switched on, but no VPN file is saved yet. Add one below.']
+        ['warning', 'No VPN file', 'The VPN is switched on, but no VPN file is saved yet. Add one below.', 'no_file']
       ]
     ],
-    ['neutral', 'Off', 'qBittorrent downloads from your home address.']
+    ['neutral', 'Off', 'qBittorrent downloads from your home address.', 'off']
   );
 }
 function vpnCard(s) {
   const v = object(s?.download_vpn);
   if (!s?.download_vpn) return null;
   const card = el('div', 'card download-vpn'),
-    [level, word, said] = vpnState(v);
-  card.append(el('strong', '', 'Downloads through a VPN'), badge(level, word), el('p', '', said));
+    [level, word, said, id] = vpnState(v);
+  card.append(el('strong', '', 'Downloads through a VPN'), marked(badge(level, word), 'vpn:' + id), el('p', '', said));
   if (text(v.message)) card.append(longText('', text(v.message)));
   card.append(
     el(
@@ -8440,7 +8455,10 @@ function waitingRow(app, name, w, waiting = [w]) {
   const actions = el('div', 'update-actions');
   if (!(app in PART_NAMES)) {
     actions.append(
-      button('Update now', () => confirmUpdateNow(app, name, text(w.version, 'the new version'), text(w.sig)))
+      keyed(
+        button('Update now', () => confirmUpdateNow(app, name, text(w.version, 'the new version'), text(w.sig))),
+        'update-now:' + app
+      )
     );
   }
   if (!w.approved) {
@@ -8494,13 +8512,16 @@ function updateCard(u) {
     last = object(history.last_update);
   if (!(app in PART_NAMES)) {
     card.append(
-      el(
-        'p',
-        'section-note',
-        joined([
-          'Last snapshot: ' + (numeric(history.last_snapshot) ? ago(history.last_snapshot) : 'none yet'),
-          lastUpdate(last)
-        ])
+      marked(
+        el(
+          'p',
+          'section-note',
+          joined([
+            'Last snapshot: ' + (numeric(history.last_snapshot) ? ago(history.last_snapshot) : 'none yet'),
+            lastUpdate(last)
+          ])
+        ),
+        'last-snapshot'
       )
     );
   }
@@ -8676,8 +8697,8 @@ function betaChoice(r) {
   const row = el('div', 'update-actions');
   row.append(
     onBeta
-      ? button('Leave the beta', leave, 'button small secondary')
-      : button('Join the beta', join, 'button small secondary')
+      ? keyed(button('Leave the beta', leave, 'button small secondary'), 'beta-leave')
+      : keyed(button('Join the beta', join, 'button small secondary'), 'beta-join')
   );
   return row;
 }
@@ -8747,10 +8768,13 @@ function nekoserverTab(s) {
     );
   } else if (upgradeAtWork(r, s, state.upgradeAsked)) {
     nodes.push(
-      el(
-        'p',
-        'callout',
-        'An upgrade is running, or NekoServer is fixing one that stopped half way. App updates and the monthly check wait for it.'
+      marked(
+        el(
+          'p',
+          'callout',
+          'An upgrade is running, or NekoServer is fixing one that stopped half way. App updates and the monthly check wait for it.'
+        ),
+        'upgrade-at-work'
       )
     );
     const progress = upgradeProgress(r.upgrade_progress);
@@ -8779,12 +8803,15 @@ function nekoserverTab(s) {
       // The update night upgrades by itself once the release has waited.
       const from = new Date((next.first_seen + r.settle_days * 86400) * 1000);
       card.append(
-        el(
-          'p',
-          'section-note',
-          'Installs by itself on the first update night from ' +
-            from.toLocaleDateString() +
-            '. Press Upgrade NekoServer to install it now.'
+        marked(
+          el(
+            'p',
+            'section-note',
+            'Installs by itself on the first update night from ' +
+              from.toLocaleDateString() +
+              '. Press Upgrade NekoServer to install it now.'
+          ),
+          'installs-by-itself'
         )
       );
     }
@@ -10262,7 +10289,10 @@ function mediaOutcomeNodes(answer) {
   }
   const [level, title, message] = said,
     r = object(object(answer).result),
-    box = el('div', 'callout media-outcome');
+    box = marked(
+      el('div', 'callout media-outcome'),
+      'media-outcome:' + (level === 'starting' ? 'working' : text(r.state))
+    );
   box.setAttribute('role', 'status');
   box.append(
     cardHeading(level === 'starting' ? title : 'Last change', badge(level, level === 'starting' ? 'Working' : title))
@@ -10328,7 +10358,7 @@ function renderMediaLocked() {
         ? 'Your media folders need a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server.'
         : 'Unlock with your PIN to see and change your media folders. NekoServer asks for it on every device, the server too.'
     ),
-    pin === false ? el('span') : button('Unlock media folders', mediaUnlock, 'button small')
+    pin === false ? el('span') : keyed(button('Unlock media folders', mediaUnlock, 'button small'), 'media-unlock')
   ]);
 }
 function renderMedia() {
@@ -10343,7 +10373,7 @@ function renderMedia() {
   const nodes = mediaOutcomeNodes(MEDIA.answer);
   const refused = MEDIA.answer?.working ? null : MEDIA.refused;
   if (refused) {
-    const box = el('div', 'callout media-outcome');
+    const box = marked(el('div', 'callout media-outcome'), 'media-not-looked');
     box.setAttribute('role', 'status');
     box.append(
       cardHeading('NekoServer cannot look at your folders right now', badge('warning', 'Not looked at')),
@@ -10584,7 +10614,7 @@ function mediaForm(kinds) {
     f.kind = kinds[0].kind;
   }
   const askedSaid = mediaAskedDrive(kinds, f, mediaLookedSince());
-  const form = el('form', 'card media-form');
+  const form = marked(el('form', 'card media-form'), 'media-add-form');
   form.append(el('h3', '', 'Add a folder'));
   const kindField = el('label', 'field', 'What is in it'),
     kindSelect = el('select');
@@ -10604,7 +10634,10 @@ function mediaForm(kinds) {
     f.path = path.value;
   });
   pathField.append(path);
-  const pick = button('Pick a folder', () => void mediaBrowse(''));
+  const pick = keyed(
+    button('Pick a folder', () => void mediaBrowse('')),
+    'media-pick'
+  );
   pick.id = 'media-pick';
   // A new folder on an Extra drive (part C): the drives the server offers for the kind.
   const driveField = el('label', 'field', 'The Extra drive'),
