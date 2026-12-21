@@ -167,9 +167,9 @@ class DashboardPageTests(unittest.TestCase):
         answers = page(
             ('words', ['Docker (every app restarts)', 3, '', {'x': 1}, None]),
             ('words', None),
-            ('arrayShown', {'name': 'md0', 'holds_names': ['Application SSD', 'Media HDD']}),
+            ('arrayShown', {'name': 'md0', 'holds_names': ['Apps drive', 'Media drive']}),
         )
-        self.assertEqual(answers, [['Docker (every app restarts)'], [], 'md0 (Application SSD, Media HDD)'])
+        self.assertEqual(answers, [['Docker (every app restarts)'], [], 'md0 (Apps drive, Media drive)'])
         source = (ROOT / 'dashboard/app.js').read_text()
         for field in ('sys.restart_reasons', 'u.restarts', 'a.holds', 'a.holds_names'):
             self.assertIn(f'words({field})', source)
@@ -642,7 +642,7 @@ class DashboardPageTests(unittest.TestCase):
         self.assertEqual((rows[1]['own'], rows[1]['board']), ('Rear exhaust', 'Fan 2'))
 
 
-HDD_AWAY = 'The Media HDD is not connected, so this backup can’t run until it is back.'
+HDD_AWAY = 'The media drive is not connected, so this backup can’t run until it is connected again.'
 
 
 def hdd_missing():
@@ -651,15 +651,15 @@ def hdd_missing():
     names = {'jellyfin': 'Jellyfin', 'immich': 'Immich', 'nextcloud': 'Nextcloud'}
     return status(
         storage=[
-            {'id': 'data_ssd', 'name': 'Application SSD', 'status': 'mounted'},
-            {'id': 'media_hdd', 'name': 'Media HDD', 'status': 'missing'},
+            {'id': 'data_ssd', 'name': 'Apps drive', 'status': 'mounted'},
+            {'id': 'media_hdd', 'name': 'Media drive', 'status': 'missing'},
         ],
         alerts=[
             {
                 'id': 'mount:media_hdd',
                 'level': 'critical',
-                'title': 'Media HDD is not connected',
-                'detail': 'Connect it again. Stopped until it is back: Jellyfin, Immich, Nextcloud.',
+                'title': 'Media drive is not connected',
+                'detail': 'Connect it again. Stopped until it is connected again: Jellyfin, Immich, Nextcloud.',
             }
         ],
         applications=[{'id': app, 'name': name, 'state': 'exited', 'held': True} for app, name in names.items()],
@@ -675,7 +675,7 @@ def hdd_missing():
             for job in ('archive', 'applications', 'maintenance')
         ],
         integrity=[
-            {'id': 'archive', 'name': 'HDD photo archive', 'full_at': now - 86400, 'blocked': 'away'},
+            {'id': 'archive', 'name': 'Photo copy on the media drive', 'full_at': now - 86400, 'blocked': 'away'},
             {'id': 'usb_photos', 'name': 'USB photo copy', 'full_at': now - 86400},
         ],
     )
@@ -688,7 +688,7 @@ class UserPanelFindingsTests(unittest.TestCase):
     def test_a_job_you_start_yourself_is_not_said_to_run_again_by_itself(self):
         # With a drive missing, the upgrade's card does not use the backups' words ("so this
         # backup can't run", "Runs again once the drive is back"): an upgrade is started by you.
-        away = 'The Media HDD is not connected, so NekoServer can’t be upgraded until it is back.'
+        away = 'The media drive is not connected, so NekoServer can’t be upgraded until it is connected again.'
         upgrade, nightly = page(
             ('blockedNext', {'id': 'upgrade', 'scheduled': False, 'blocked': away}),
             ('blockedNext', {'id': 'archive', 'blocked': HDD_AWAY}),
@@ -955,7 +955,7 @@ class CatCompanionTests(unittest.TestCase):
         }
         return status(
             backups=[{**backup, **job}],
-            storage=[{'id': 'media_hdd', 'name': 'Media HDD', 'status': 'mounted', 'used_percent': 40}],
+            storage=[{'id': 'media_hdd', 'name': 'Media drive', 'status': 'mounted', 'used_percent': 40}],
         )
 
     def test_a_real_problem_comes_first_then_old_readings_then_a_job_then_a_success(self):
@@ -1160,7 +1160,7 @@ class CatCompanionTests(unittest.TestCase):
             }
 
         choice = {'label': 'Also find and download new ones', 'default': True}
-        short = {'alerts': [{'id': 'memory-pressure', 'title': 'Available RAM is low'}]}
+        short = {'alerts': [{'id': 'memory-pressure', 'title': 'Your server is low on memory'}]}
         installed, addable, busy, not_here, terminal, card, vpn_on, needs_you, unfinished, nest, starved, done = page(
             ('addCard', [item('installed', choice=choice), {}, False]),
             ('addCard', [item('addable', choice=choice), {}, False]),
@@ -1205,9 +1205,12 @@ class CatCompanionTests(unittest.TestCase):
         self.assertTrue(any('sudo tailscale up' in line for line in nest['lines']))
         self.assertEqual(nest['links'][0]['url'], 'https://login.tailscale.com/admin/machines')
         # A server already short of memory is told so before an add, not after it stalled.
-        short_said = [line for line in starved['lines'] if 'short of memory' in line]
+        short_said = [line for line in starved['lines'] if 'low on memory right now' in line]
         self.assertEqual(len(short_said), 1, starved['lines'])
-        self.assertFalse(any('short of memory' in line for line in addable['lines'] + done['lines']))
+        self.assertFalse(any('low on memory right now' in line for line in addable['lines'] + done['lines']))
+        # The alert it names is the one the runtime raises, word for word.
+        quoted = re.search(r'the alert “?"?([^"”]+)"?”?\)', short_said[0]).group(1)
+        self.assertIn('"' + quoted + '"', (ROOT / 'runtime' / 'src' / 'collect.rs').read_text())
 
     def test_back_up_now_on_a_second_nest_is_sent_while_the_first_is_on_its_way(self):
         # A second press on the same nest is still dropped (one request at a time); so is
@@ -2084,6 +2087,8 @@ class DownloadVpnCardTests(unittest.TestCase):
         said = self.card({'state': 'off', 'file': None}, file={'text': 'x', 'size': 40000})
         self.assertEqual(said['sent'], [])
         self.assertIn('too big to be a VPN file', said['said'])
+        # The page says it in the very words the server would.
+        self.assertIn(said['said'], (ROOT / 'runtime' / 'src' / 'download_vpn.rs').read_text())
 
     def test_a_change_that_did_not_take_effect_is_said_with_a_way_to_try_again(self):
         vpn = {'state': 'off', 'on': False, 'wanted': True, 'file': 'wireguard', 'not_applied': True}

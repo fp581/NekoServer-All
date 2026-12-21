@@ -925,7 +925,7 @@ function driveIssues(s, add) {
     } else if (count(disk.used_percent) >= 90) {
       add(
         'space:' + disk.id,
-        name + ' is nearly full',
+        name + ' is filling up',
         pct(disk.used_percent) + ' used. Free some space before the next big copy.',
         'storage'
       );
@@ -933,7 +933,7 @@ function driveIssues(s, add) {
     if (['fail', 'warning'].includes(smart.status)) {
       add(
         'smart:' + disk.id,
-        'The health check found a problem with ' + name,
+        name + (smart.status === 'fail' ? ' is failing' : ' may fail'),
         text(smart.reason, 'Open the drive health report to see what it found.'),
         'health',
         severity(smart.status === 'fail')
@@ -1977,7 +1977,9 @@ function vpnFileForm(on) {
       return;
     }
     if (chosen.size > VPN_FILE_MAX) {
-      toast('This file is too big to be a VPN file. Choose the WireGuard or OpenVPN file for a single VPN server.');
+      toast(
+        "This file is too big to be a VPN file. A VPN file is under 32 KB. On your VPN provider's site, download a WireGuard file (.conf) or an OpenVPN file (.ovpn) for one server. Then add that file here."
+      );
       return;
     }
     const body = { file: await chosen.text(), switch: 'on' };
@@ -2988,9 +2990,7 @@ function cardsSummary(set) {
   }
   lines.push(numeric(set.last_write_at) ? 'Last written to ' + ago(set.last_write_at) + '.' : 'Not written to yet.');
   if (numeric(set.full_card)) {
-    lines.push(
-      'Card ' + set.full_card + ' is full. Plug in a new card, and it becomes card ' + (set.full_card + 1) + '.'
-    );
+    lines.push('Card ' + set.full_card + ' is full. Plug in a new card. It becomes card ' + (set.full_card + 1) + '.');
   }
   return lines;
 }
@@ -4730,7 +4730,7 @@ function machineCard(m, w) {
     card.append(
       el('p', '', w.on(text(m.name, 'its own Tailscale machine') + (m.address ? ' (' + text(m.address) + ')' : ''))),
       hint(
-        'In the Tailscale admin console (Machines), open its menu and choose Disable key expiry, so it stays signed in.'
+        'In the Tailscale admin console, under Machines, open its menu and choose Disable key expiry, so it stays signed in.'
       )
     );
     return card;
@@ -11793,10 +11793,10 @@ const ADD_BADGES = {
 };
 const TAILSCALE_SIGN_IN =
   'Your server is not signed in to Tailscale. To sign it in, run  sudo tailscale up  on the server and open the link it prints.';
-/* Said on a part's Add while the reading has the "Available RAM is low" alert (collect.rs
+/* Said on a part's Add while the reading has the "Your server is low on memory" alert (collect.rs
  * memory-pressure): an add on a server already short of memory can stall it for long. */
 const SHORT_OF_MEMORY =
-  'Your server is short of memory right now (the "Available RAM is low" alert). Adding an app now can freeze the server for a long time, and the add can fail. Free some memory first, or restart the computer. Processes shows what uses the memory.';
+  'Your server is low on memory right now (the alert "Your server is low on memory"). Adding an app now can freeze your server for a long time, and the add can fail. Free some memory first, or restart your server. The Processes page shows what uses the memory.';
 /* What one part's card says and offers: its badge, the lines under it and its button (Add,
  * Try again, or the card on Your apps that adds it), or none. `s`: the reading (the
  * download VPN's own switch, and Tailscale's sign-in); `busy`: an add is at work. */

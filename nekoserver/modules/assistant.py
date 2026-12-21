@@ -51,8 +51,8 @@ TITLE = 'AI assistant'
 # The dashboard PIN (wizard.PIN_FILE): asking Neko is an app action, so it needs one.
 PIN_FILE = Path('/etc/nekoserver-control/pin.json')
 NO_PIN = (
-    'Ask Neko needs a dashboard PIN, and none was chosen; run  sudo bash install.sh  in a terminal '
-    'on the server to choose one'
+    'Ask Neko needs a PIN, and this server has none yet. To choose one, run setup again in a '
+    'terminal on the server: sudo bash install.sh'
 )
 # The dashboard collector's settings (dashboard.COLLECTOR_SETTINGS): the dashboard step
 # runs first, so the assistant tells it itself that Ask Neko is there.
