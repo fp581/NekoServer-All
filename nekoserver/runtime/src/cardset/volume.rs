@@ -193,6 +193,12 @@ impl Volume {
                 "the restore tool is missing, and a card is never set up without it",
             ));
         }
+        if e.set_display_name.is_empty() || !format::name_fits(&e.set_display_name) {
+            return Err(CardError::new(
+                Kind::Invalid,
+                "the set's name is too long for a card, so no card is set up with it",
+            ));
+        }
         let identity = Identity {
             backup_set_id: e.backup_set_id.clone(),
             volume_id: e.volume_id.clone(),

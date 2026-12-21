@@ -13,6 +13,14 @@ pub const RECORDS: &str = "records";
 pub const INVENTORY: &str = "inventory";
 pub const IDENTITY: &str = "identity.json";
 pub const README: &str = "README.txt";
+/// The most bytes (UTF-8, not characters) of a set's or a source's name on a card: every
+/// reader of archive format 1 refuses a longer one (neko_restore.py too), so no writer
+/// may put one there (`name_fits`).
+pub const NAME_MOST: usize = 64;
+/// Whether `name` is one a card may carry as a set's or a source's name (NAME_MOST).
+pub fn name_fits(name: &str) -> bool {
+    name.len() <= NAME_MOST && !name.contains('\0')
+}
 /// identity.json, an intent, a verified intent and a record are at most this large.
 pub const SMALL_FILE: u64 = 16_384;
 const SMALL_DEPTH: usize = 4;
@@ -316,7 +324,7 @@ impl Identity {
             backup_set_id: f.uuid("backup_set_id")?,
             volume_id: f.uuid("volume_id")?,
             sequence_number: f.int("sequence_number", 1, 9999)?,
-            set_display_name: f.text("set_display_name", 64)?,
+            set_display_name: f.text("set_display_name", NAME_MOST)?,
             created_at: f.time("created_at")?,
             filesystem_type: fs_type.to_string(),
             filesystem_uuid: f.text("filesystem_uuid", 64)?,
@@ -517,7 +525,7 @@ impl CopyMeta {
         f.exact("checksum_algorithm", "sha256")?;
         let meta = CopyMeta {
             txn: Txn::read(f)?,
-            source_display_name: f.text("source_display_name", 64)?,
+            source_display_name: f.text("source_display_name", NAME_MOST)?,
             byte_size: f.bytes("byte_size")?,
             checksum: f.checked("checksum", is_sha256)?,
             source_observed_at: f.time("source_observed_at")?,

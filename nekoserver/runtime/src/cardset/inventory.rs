@@ -441,7 +441,7 @@ fn source_entry(m: &Map<String, Value>) -> Res<SourceRow> {
     }
     Ok(SourceRow {
         source_id: f.uuid("source_id")?,
-        display_name: f.text("display_name", 64)?,
+        display_name: f.text("display_name", format::NAME_MOST)?,
         kind: kind.to_string(),
         created_at: f.time("created_at")?,
         retired_at: opt_time(&f, "retired_at")?,
@@ -491,7 +491,7 @@ fn parse_header(bytes: &[u8], vol: &Volume, stem: &str) -> Res<Header> {
         revision: f.int("revision", 1, 9_007_199_254_740_991)?,
         exported_at: f.time("exported_at")?,
         backup_set_id: f.uuid("backup_set_id")?,
-        set_display_name: f.text("set_display_name", 64)?,
+        set_display_name: f.text("set_display_name", format::NAME_MOST)?,
         written_to_volume_id: f.uuid("written_to_volume_id")?,
         includes_transactions_through: f.time("includes_transactions_through")?,
         sources: objects(&map, "sources", MAX_SOURCES)?
