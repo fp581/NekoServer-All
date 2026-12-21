@@ -543,6 +543,8 @@ def created_indexer(entry, name, key):
 # Seerr asks Sonarr and Radarr, so this is the one place it is needed.
 
 BYPARR_URL = 'http' + '://byparr:8191/'  # on Prowlarr and Byparr's own network (compose/prowlarr.yaml)
+# The tag kept in Prowlarr that gives a source the proxy: found again by it on each run, so
+# an identifier, never reworded or translated (tests/test_names_in_other_apps.py pins it).
 CLOUDFLARE_TAG = 'cloudflare'
 PROXIES = '/indexerproxy'
 PROXY_KIND = 'FlareSolverr'  # Prowlarr's name for a proxy that answers as FlareSolverr does
@@ -916,7 +918,9 @@ def signs_in(app, pro_key, found, key, apply):
     return True
 
 
-CLIENT = 'Neko-qBittorrent'  # the name of the download client setup makes in each Arr app
+# The name of the download client setup makes in each Arr app, by which the next run finds
+# it: an identifier kept in the apps, never reworded or translated (tests/test_names_in_other_apps.py pins it).
+CLIENT = 'Neko-qBittorrent'
 
 
 def existing_client(app, key, found, expected, login_checked, refused=None, apply=True):

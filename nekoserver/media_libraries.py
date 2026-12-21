@@ -22,6 +22,9 @@ from neko_common import (
 )
 
 PORTS = app_ports(('jellyfin', 'seerr', 'sonarr', 'radarr'))
+# Jellyfin's libraries setup makes: (folder, name, Jellyfin's kind). The names are kept in
+# Jellyfin, where a library of the person's with the same name is told apart by them:
+# never reworded or translated (tests/test_names_in_other_apps.py pins them).
 LIBRARIES = (('movies', 'Movies', 'movies'), ('tv', 'TV Shows', 'tvshows'))
 
 
@@ -478,6 +481,8 @@ def request_providers_row(apps):
     )
 
 
+# The name of NekoServer's own API key in Jellyfin: how it finds that key again on the next
+# run. A name stored in another app, so an identifier, never reworded or translated (tests/test_names_in_other_apps.py pins it).
 READINESS_APP = 'NekoServer readiness'
 
 

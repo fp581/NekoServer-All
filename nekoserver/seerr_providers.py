@@ -10,7 +10,9 @@ from neko_common import SHARED, app_port, safe_path
 SPECS = {'sonarr': (app_port('sonarr'), '/data/tv'), 'radarr': (app_port('radarr'), '/data/movies')}
 
 
-OUR_NAME = 'NekoServer '  # the start of each Arr server's name in Seerr
+# The start of each Arr server's name in Seerr, by which the next run finds it: an
+# identifier kept in Seerr, never reworded or translated (tests/test_names_in_other_apps.py pins it).
+OUR_NAME = 'NekoServer '
 # What each app's requests are for, as existing_media names the kinds.
 KINDS = {'sonarr': 'tv', 'radarr': 'movies'}
 # A person's own folder, as existing_media.container_path names it (/data/existing/movies,

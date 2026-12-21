@@ -59,6 +59,9 @@ from neko_common import (
 
 # category -> (its row of the placement table, the library's name, Jellyfin's kind).
 # "tv" is what the page calls shows (the name source_import and the library folder use).
+# The names, and the endings below, are kept in Jellyfin and Navidrome, where setup knows
+# the libraries it made by them (empty_library_removed): never reworded or translated
+# (tests/test_names_in_other_apps.py pins them).
 CATEGORIES = {
     'movies': ('movies', 'Movies (your folder)', 'movies'),
     'tv': ('movies', 'TV Shows (your folder)', 'tvshows'),
@@ -1167,6 +1170,8 @@ TOO_OLD = (
 
 
 YOUR_FOLDER = '(your folder)'  # how a library of the person's own folder ends
+YOUR_NEW_FOLDER = '(new, your folder)'  # ... of the folder that takes only the new files
+YOUR_FOLDER_NUMBER = '(your folder {number})'  # ... of a second (third...) folder
 # A folder NekoServer made on an Extra drive is not "your folder": its library says where
 # it is, as the dashboard names that drive.
 ON_A_DRIVE = '(Extra drive {drive})'
@@ -1184,8 +1189,8 @@ def library_name(entry):
         return name.replace(YOUR_FOLDER, ON_A_DRIVE.format(drive=entry['made']))
     number = entry['slot'][len(entry['holds']) + 1 :]
     if number == 'new':
-        return name.replace(YOUR_FOLDER, '(new, your folder)')
-    return name.replace(YOUR_FOLDER, f'(your folder {number})') if number else name
+        return name.replace(YOUR_FOLDER, YOUR_NEW_FOLDER)
+    return name.replace(YOUR_FOLDER, YOUR_FOLDER_NUMBER.format(number=number)) if number else name
 
 
 def ready_row(config, entry, how):
