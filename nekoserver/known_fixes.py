@@ -101,8 +101,10 @@ FIXES = (
         'id': 'drive_missing',
         'matches': (
             r'\(UUID [^)]+\) is not connected',
-            r'Drive UUID \S+ not found',
             r'The drive with ID \S+ is not connected',
+            # The next two are the words of earlier releases. A step that failed before an
+            # upgrade keeps its reason in setup's saved state, so they are still matched.
+            r'Drive UUID \S+ not found',
             r'Drive check failed: .* nothing is mounted there',
             r'External drive missing',
         ),

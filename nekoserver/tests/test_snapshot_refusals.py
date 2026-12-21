@@ -245,8 +245,14 @@ class RestoreTests(unittest.TestCase):
         return str(caught.exception)
 
     def test_the_new_folder_must_be_new_and_apart_from_the_snapshot(self):
-        self.assertEqual(self.refused(self.snap), 'Restore needs a new absolute directory')
-        self.assertEqual(self.refused(Path('new')), 'Restore needs a new absolute directory')
+        self.assertEqual(
+            self.refused(self.snap),
+            'The folder to restore into must be new, and given as a full path (starting with /)',
+        )
+        self.assertEqual(
+            self.refused(Path('new')),
+            'The folder to restore into must be new, and given as a full path (starting with /)',
+        )
         self.assertEqual(
             self.refused(self.snap / 'payload' / 'new'),
             'the restore folder must be outside the snapshot, and the snapshot outside it',
@@ -449,7 +455,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual((code, out), (1, ''))
         self.assertEqual(
             err,
-            'Snapshot verification or restoration failed. Live app data was not changed. '
+            "The snapshot could not be checked or restored. Your apps' files were not changed. "
             'Reason: a file of the snapshot does not match its fingerprint (checksum) or size, so it is damaged\n',
         )
         self.assertEqual(
