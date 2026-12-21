@@ -71,6 +71,7 @@ After upgrading, the next setup run recreates the app containers once (a setting
 - **RECOVERY.md has one numbered path for the day everything is lost except the USB drive**, in the order that works: new drives, setup once, your old settings from the USB drive, Immich's version, setup again, then the restores.
 - Rebuilding Immich now warns not to use the new, empty Immich before the saved database is loaded, and the copy command the recovery menu prints (`cp -a -n`) never overwrites a file already in the library.
 - "I deleted photos" now says that your backup cards and a Family Nest may hold a photo newer than the last weekly backup.
+- **The NekoServer Dashboard entry on the server's desktop opens in Firefox when Firefox is installed**, the browser setup signs in to the apps, so an app opened from the dashboard no longer asks for its login when a Chromium-family browser is installed too.
 
 ### Found in the soak test
 - The Updates page now uses the settle days you chose for its "installs from" dates, and shows when NekoServer upgrades by itself are switched off: setup now gives the dashboard both settings.

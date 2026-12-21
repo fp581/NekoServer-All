@@ -788,17 +788,22 @@ def runtime_binary():
 
 
 def launcher(port):
-    """A command that opens the dashboard in its own window, without browser tabs or
-    bars: an installed Chromium-family browser in app mode, otherwise the default
-    browser."""
+    """A command that opens the dashboard: in Firefox when it is installed, because setup
+    signs Firefox in to the apps (browser_signin), so an app opened from the dashboard is
+    signed in; otherwise in its own window, without tabs or bars, in a Chromium-family
+    browser's app mode; otherwise in the default browser."""
+    import browser_signin
+
     url = f'http://127.0.0.1:{port}/'
     return (
-        '#!/bin/sh\n# Managed by NekoServer: opens the dashboard in its own window.\n'
+        '#!/bin/sh\n# Managed by NekoServer: opens the dashboard.\n'
         f'url={url}\n'
+        f'for browser in {" ".join(browser_signin.FIREFOXES)}; do\n'
+        '  if command -v "$browser" >/dev/null 2>&1; then exec "$browser" --new-window "$url"; fi\n'
+        'done\n'
         'for browser in chromium google-chrome-stable google-chrome brave microsoft-edge-stable vivaldi-stable; do\n'
         '  if command -v "$browser" >/dev/null 2>&1; then exec "$browser" --app="$url" --class=NekoServer; fi\n'
         'done\n'
-        'if command -v firefox >/dev/null 2>&1; then exec firefox --new-window "$url"; fi\n'
         'exec xdg-open "$url"\n'
     )
 

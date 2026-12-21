@@ -8,7 +8,7 @@ The technical details (what runs behind it, how sensors are read, fan safety) ar
 
 | Where | Address |
 | --- | --- |
-| On the server | **http://127.0.0.1:8787/**, or **NekoServer Dashboard** in the app menu (opens in its own window) |
+| On the server | **http://127.0.0.1:8787/**, or **NekoServer Dashboard** in the app menu |
 | Phone, tablet or another computer | **https://yourserver.tailXXXX.ts.net:8448/** with Tailscale switched on (setup shows your exact address, and the phone setup page has a QR code for it) |
 
 The phone address works only on your own devices, signed in to your Tailscale account. Nothing is open to the internet.
@@ -20,7 +20,7 @@ You can install the dashboard as an app. It then opens in its own window, with t
 - **iPhone / iPad (Safari):** Share (□↑) → **Add to Home Screen**.
 - **Android (Chrome, Edge, Samsung Internet):** menu ⋮ → **Install app** (or **Add to Home screen**).
 - **Windows, macOS, Linux (Chrome, Edge, Brave):** the install icon in the address bar, or menu → **Install NekoServer**.
-- **On the server:** the **NekoServer Dashboard** menu entry opens it in an app window when Chromium, Chrome, Brave, Edge or Vivaldi is installed; otherwise in your normal browser (Firefox can't install sites as apps).
+- **On the server:** the **NekoServer Dashboard** menu entry opens it in Firefox when Firefox is installed. Setup signs Firefox in to the apps, so an app you open from the dashboard does not ask for its login. Firefox opens it in a normal window, because it can't install sites as apps. Without Firefox, the entry opens it in an app window when Chromium, Chrome, Brave, Edge or Vivaldi is installed, otherwise in your normal browser.
 
 To install it, open the secure Tailscale address (https) or the server's own address. Settings → *Use it like an app* shows the steps for the device you are on.
 

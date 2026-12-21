@@ -6,6 +6,7 @@ import inspect
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -370,11 +371,26 @@ class DashboardInstallTests(unittest.TestCase):
         self.assertIn('OnBootSec=', units['nekoserver-dashboard-collect.timer'])
         self.assertIn('WantedBy=timers.target', units['nekoserver-dashboard-collect.timer'])
 
-    def test_the_launcher_opens_an_app_window_and_falls_back(self):
-        text = dashboard.launcher(8787)
-        self.assertIn('--app="$url"', text)
-        self.assertIn('url=http://127.0.0.1:8787/', text)
-        self.assertTrue(text.rstrip().endswith('exec xdg-open "$url"'))
+    def opened_by_launcher(self, installed):
+        """What the launcher runs on a desktop where only the browsers `installed` are."""
+        with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as d:
+            folder, said = Path(d), Path(d) / 'said'
+            for name in (*installed, 'xdg-open'):
+                (folder / name).write_text(f'#!/bin/sh\necho {name} "$@" > {said}\n')
+                (folder / name).chmod(0o755)
+            (folder / 'launch').write_text(dashboard.launcher(8787))
+            subprocess.run(['/bin/sh', str(folder / 'launch')], env={'PATH': str(folder)}, check=True)
+            return said.read_text().split()
+
+    def test_the_launcher_opens_the_browser_setup_signed_in(self):
+        """Setup signs Firefox in to the apps (browser_signin): with Firefox there, the dashboard
+        opens in it, so an app opened from it does not ask for its login (ledger 822)."""
+        url = 'http://127.0.0.1:8787/'
+        self.assertEqual(self.opened_by_launcher(['chromium', 'firefox']), ['firefox', '--new-window', url])
+        self.assertEqual(self.opened_by_launcher(['google-chrome', 'firefox-esr']), ['firefox-esr', '--new-window', url])
+        # Without Firefox nothing was signed in: a Chromium-family app window, else the default browser.
+        self.assertEqual(self.opened_by_launcher(['chromium']), ['chromium', f'--app={url}', '--class=NekoServer'])
+        self.assertEqual(self.opened_by_launcher([]), ['xdg-open', url])
         entry = dashboard.desktop_entry(Path('/usr/local/lib/nekoserver-dashboard/v1'))
         self.assertIn('Exec=' + str(dashboard.LAUNCHER), entry)
         self.assertIn('icon-512.png', entry)

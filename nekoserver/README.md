@@ -337,7 +337,7 @@ The **TV user** is the account you log into on the server PC itself: the one who
 
 At the end of setup, the server's desktop (and its app menu) gets a shortcut for:
 
-- the **NekoServer Dashboard**, in its own window;
+- the **NekoServer Dashboard**, in Firefox when it is installed (the browser setup signs in to the apps), otherwise in its own window;
 - the **web browser**;
 - **Steam**, if it is installed (with Steam on your TV, also **Steam Big Picture** and **YouTube**);
 - **each app** that was set up: Jellyfin, Immich, Seerr, Navidrome, Nextcloud and the others. Each opens in your browser.
