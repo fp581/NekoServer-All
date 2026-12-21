@@ -65,6 +65,13 @@ class TokenTests(unittest.TestCase):
             self.assertEqual(guided_setup.retry_answer('no', True, {'yes'}, ''), '')
             self.assertEqual(guided_setup.retry_answer('ja', True, {'yes'}, 'no'), 'yes')
 
+    def test_a_choice_whose_first_is_taken_by_enter_says_so_whatever_its_words(self):
+        reworded = {**questions.Q['nas_kind'], 'how': 'Tippe 1 oder 2, dann Eingabe.'}
+        with mock.patch.dict(questions.Q, {'nas_kind': reworded}):
+            self.assertTrue(questions.window('nas_kind')['first'])
+        self.assertTrue(questions.window('logins_who')['first'])
+        self.assertFalse(questions.window('assistant_model')['first'])
+
     def test_a_yes_no_question_in_its_own_words_sends_the_tokens(self):
         page = questions.window('phone_ready')
         self.assertEqual(

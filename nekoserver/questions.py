@@ -53,6 +53,7 @@ STEAM = 'Steam on your TV'
 #   send    what the button that sends a typed answer says (text, secret)
 #   skip    the answer "Skip for now" gives, when the question can wait ('' is Enter alone)
 #   how     the terminal's line on how to answer, when the usual one does not fit
+#   first   Enter alone takes the first choice (FIRST_OF_TWO says so in the terminal)
 #   example values for the {names} in the words, for tests that show the question
 #   above   the question is about what setup listed just before it: the window shows that list too
 #   screen  where in setup it comes
@@ -137,6 +138,7 @@ Q = {
             ('2', 'As a shared folder (the files stay visible on the NAS)'),
         ],
         'how': FIRST_OF_TWO,
+        'first': True,
     },
     'nas_disks': {
         'screen': NAS,
@@ -186,6 +188,7 @@ Q = {
         'kind': 'choice',
         'choices': [('1', 'Create strong passwords for me (recommended)'), ('2', 'Choose my own logins')],
         'how': FIRST_OF_TWO,
+        'first': True,
     },
     'login_name': {
         'screen': LOGINS,
@@ -413,6 +416,7 @@ Q = {
             ('2', 'Copy them into the NekoServer library'),
         ],
         'how': FIRST_OF_TWO,
+        'first': True,
         'example': {'what': 'films'},
     },
     'existing_backup': {
@@ -423,6 +427,7 @@ Q = {
         'kind': 'choice',
         'choices': [('1', 'Yes, back it up (recommended)'), ('2', 'No, I keep my own copy')],
         'how': FIRST_OF_TWO,
+        'first': True,
         'example': {'what': 'music'},
     },
     'existing_new_files': {
@@ -440,6 +445,7 @@ Q = {
         'kind': 'choice',
         'choices': [('1', 'In the NekoServer library'), ('2', 'In another folder of mine')],
         'how': FIRST_OF_TWO,
+        'first': True,
         'example': {'what': 'films'},
     },
     'existing_new_folder': {
@@ -642,7 +648,7 @@ def window(key, choices=None, **values):
         'skip': asked['skip'],
         'skip_label': asked['skip_label'] or SKIP,
         # Enter alone takes the first in the terminal: the window shows it as the main button.
-        'first': asked['how'] == FIRST_OF_TWO,
+        'first': Q[key].get('first') is True,
         # The answer shown as the main button: "yes" unless the question names another
         # (where the terminal's default, or the safe answer, is no).
         'main': Q[key].get('main', setup_progress.ANSWER_YES if asked['kind'] == 'yesno' else None),
