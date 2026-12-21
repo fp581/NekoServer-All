@@ -413,7 +413,7 @@ pub(super) fn update(
     cfg: &Value,
     data: &Path,
     done: &mut Vec<String>,
-    failed: &mut Vec<String>,
+    failed: &mut super::Failures,
 ) -> Result<usize> {
     let night = || super::night(cfg);
     update_on(&Docker { cfg, data }, cfg, data, &night, done, failed)
@@ -425,7 +425,7 @@ fn update_on(
     data: &Path,
     night: &dyn Fn() -> bool,
     done: &mut Vec<String>,
-    failed: &mut Vec<String>,
+    failed: &mut super::Failures,
 ) -> Result<usize> {
     let mut undone = 0;
     let (pending, approved) = (
@@ -443,16 +443,19 @@ fn update_on(
         let sig = found["sig"].as_str().unwrap_or("");
         let name = format!("{} {}", part.what, found["version"].as_str().unwrap_or(""));
         if !night() {
-            failed.push(format!(
-                "{}: the night ended first, so it is updated on the next update night",
-                part.what
-            ));
+            failed.push(
+                part.name,
+                format!(
+                    "{}: the night ended first, so it is updated on the next update night",
+                    part.what
+                ),
+            );
             continue;
         }
         // Its earlier update's way back failed again just now (resume tried it): its
         // record must stay until that is done, and the next check tries it again.
         if record(data, part.name).exists() {
-            failed.push(format!(
+            failed.push(part.name, format!(
                 "{name}: its earlier update could not be undone yet. The next update check tries again, and this update waits until then"
             ));
             continue;
@@ -465,7 +468,7 @@ fn update_on(
         let old = match server.here(part, new).and_then(|()| server.image(part)) {
             Ok(old) => old,
             Err(e) => {
-                failed.push(format!("{name}: {e}"));
+                failed.push(part.name, format!("{name}: {e}"));
                 continue;
             }
         };
@@ -488,24 +491,28 @@ fn update_on(
                 done.push(name);
             }
             Outcome::NotTried(why) => {
-                failed.push(format!(
+                failed.push(
+                    part.name,
+                    format!(
                     "{name}: {why}. Nothing was changed, and the update is tried again next week"
-                ));
+                ),
+                );
             }
             Outcome::Undone(why) => {
                 crate::updates::unchoose(data, part.name, sig)?;
                 undone += 1;
-                failed.push(format!(
-                    "{name}: {why}. It went back to its previous version"
-                ));
+                failed.push(
+                    part.name,
+                    format!("{name}: {why}. It went back to its previous version"),
+                );
             }
             Outcome::Broken(why, then) => {
-                failed.push(format!("{name}: {why}. Then its previous version failed its check too ({then}). The next update check puts it back again"));
+                failed.push(part.name, format!("{name}: {why}. Then its previous version failed its check too ({then}). The next update check puts it back again"));
             }
         }
     }
     // Each part's failure in a line of the night's log, as its success is.
-    for failure in &failed[said..] {
+    for failure in &failed.lines[said..] {
         println!("Update: {failure}");
     }
     Ok(undone)
@@ -1132,12 +1139,14 @@ mod tests {
         let mut fake = Fake::new(&["nekoserver-nest", "neko-assistant"], reading);
         fake.set("tailscale", &id('a'));
         fake.start_fails_with = vec![id('a')];
-        let (mut done, mut failed) = (vec![], vec![]);
+        let (mut done, mut failed) = (vec![], super::super::Failures::default());
         let cfg = json!({});
         update_on(&fake, &cfg, &data, &|| true, &mut done, &mut failed).unwrap();
         assert_eq!(done, ["Ollama (Ask Neko) 1.1"]);
+        // Each line names the part it is about, for the next Update now.
+        assert_eq!(failed.apps, ["tailscale"]);
         assert!(
-            failed[0].contains("The next update check puts it back"),
+            failed.lines[0].contains("The next update check puts it back"),
             "{failed:?}"
         );
         assert!(record(&data, "tailscale").exists());
@@ -1205,14 +1214,14 @@ mod tests {
                     nights.set(nights.get() + 1);
                     [first, second][nights.get() - 1] != NightEnded
                 };
-                let (mut done, mut failed) = (vec![], vec![]);
+                let (mut done, mut failed) = (vec![], super::super::Failures::default());
                 let undone =
                     update_on(&fake, &json!({}), &data, &night, &mut done, &mut failed).unwrap();
                 let ends = [first, second];
                 let failures: Vec<&Ends> = ends.iter().filter(|e| **e != Kept).collect();
                 assert_eq!(failed.len(), failures.len(), "{ends:?}: {failed:?}");
                 assert_eq!(
-                    super::super::undone_night(&failed, undone),
+                    super::super::undone_night(&failed.lines, undone),
                     !failures.is_empty() && failures.iter().all(|e| **e == Undone),
                     "{ends:?}: {failed:?}"
                 );
@@ -1319,15 +1328,20 @@ mod tests {
             super::super::shown_version(&image("24.04"), ollama),
             super::super::shown_version(&image("26.04"), ollama),
         );
-        assert_eq!(new, "new build of 2026-12-10");
+        assert_eq!(new.shown, "new build of 2026-12-10");
+        assert!(!new.labelled);
         let mut pending = json!({});
         crate::updates::note_installed(&mut pending, "ollama", &now, 0.0);
-        assert!(!crate::updates::major_jump(&pending, "ollama", &new));
+        assert!(!crate::updates::major_jump(
+            &pending,
+            "ollama",
+            &new.saved()
+        ));
         // rest-server's label is its own version.
         let labelled = part("rest-server").labelled;
         assert_eq!(
             super::super::shown_version(&image("0.15.0"), labelled),
-            "0.15.0"
+            crate::updates::Version::label("0.15.0")
         );
     }
 

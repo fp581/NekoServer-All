@@ -122,9 +122,37 @@ fn not_for_timer(shape: &str) -> Option<String> {
         _ => Some("its connection is not reported as SATA".into()),
     }
 }
-/// The line setup shows: what was set, or why the drive keeps its own settings.
-fn left_to_drive(why: &str) -> String {
-    format!("Drive power settings: left to the drive itself, as {why}")
+/// What the service did for one drive: whether it set the standby timer (`applied`), and
+/// in words what was set or why the drive keeps its own settings.
+#[derive(Debug, PartialEq)]
+struct Said {
+    applied: bool,
+    words: String,
+}
+impl std::fmt::Display for Said {
+    /// The line setup shows from the service's log (server_os.py hdd_service_said).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Drive power settings: {}", self.words)
+    }
+}
+/// How the line for programs begins that follows each Said line in the service's log:
+/// setup reads it (server_os.py hdd_result) rather than the words. A format, never
+/// reworded.
+const RESULT_LINE: &str = "NekoServer HDD policy result: ";
+/// Say `said` in the log: the line for people, then the same as JSON for setup.
+fn tell(said: &Said) {
+    println!("{said}");
+    println!(
+        "{RESULT_LINE}{}",
+        serde_json::json!({"applied": said.applied, "said": said.words})
+    );
+}
+/// Why the drive keeps its own settings.
+fn left_to_drive(why: &str) -> Said {
+    Said {
+        applied: false,
+        words: format!("left to the drive itself, as {why}"),
+    }
 }
 pub fn run(a: &Args) -> Result<()> {
     let backup::Job {
@@ -135,10 +163,7 @@ pub fn run(a: &Args) -> Result<()> {
     } = backup::open_job(a, 64000)?;
     standby(&cfg)?;
     if common::nfs_export(&cfg["storage"]["media_hdd"]).is_some() {
-        println!(
-            "{}",
-            left_to_drive("the media drive is a folder the network storage box shares (the NAS looks after its own disks)")
-        );
+        tell(&left_to_drive("the media drive is a folder the network storage box shares (the NAS looks after its own disks)"));
         return Ok(());
     }
     let source = common::findmnt("SOURCE", "--mountpoint", &media, 20)?
@@ -156,10 +181,7 @@ pub fn run(a: &Args) -> Result<()> {
             Some(disk) if !disks.contains(&disk) => disks.push(disk),
             Some(_) => {}
             None => {
-                println!(
-                    "{}",
-                    left_to_drive("it is an encrypted, LVM or RAID device")
-                );
+                tell(&left_to_drive("it is an encrypted, LVM or RAID device"));
                 return Ok(());
             }
         }
@@ -176,10 +198,8 @@ pub fn run(a: &Args) -> Result<()> {
             &disk.to_string_lossy(),
         ])?;
         match not_for_timer(&shape) {
-            Some(why) if several => {
-                println!("{}", left_to_drive(&format!("{why} ({})", disk.display())))
-            }
-            Some(why) => println!("{}", left_to_drive(&why)),
+            Some(why) if several => tell(&left_to_drive(&format!("{why} ({})", disk.display()))),
+            Some(why) => tell(&left_to_drive(&why)),
             None => timed.push(disk),
         }
     }
@@ -206,14 +226,14 @@ pub fn run(a: &Args) -> Result<()> {
             Ok((code, _)) => applied(&shown, timer, code, &common::last_stderr()),
             Err(_) => no_answer(&shown),
         };
-        println!("{line}");
+        tell(&line);
     }
     Ok(())
 }
 /// The line for a disk that did not answer hdparm within its 20 seconds: like a refusal,
 /// the drive keeps its own settings, and the service does not fail at every start with
 /// only "hdparm took longer than 20 seconds".
-fn no_answer(disk: &str) -> String {
+fn no_answer(disk: &str) -> Said {
     left_to_drive(&format!(
         "it did not answer the standby timer within 20 seconds ({disk}). It keeps its own power settings; if this happens at every start, look at its health on the dashboard"
     ))
@@ -222,7 +242,7 @@ fn no_answer(disk: &str) -> String {
 /// controller) refused the standby timer, that it keeps its own power settings, with
 /// hdparm's reason. A refusal is the drive's answer, not a fault: failing for it would
 /// leave the service failed at every start, for a drive that works.
-fn applied(disk: &str, timer: u64, code: i32, said: &str) -> String {
+fn applied(disk: &str, timer: u64, code: i32, said: &str) -> Said {
     if code != 0 {
         let reason = if said.is_empty() {
             format!("hdparm exited with {code}")
@@ -233,17 +253,20 @@ fn applied(disk: &str, timer: u64, code: i32, said: &str) -> String {
             "it refused the standby timer ({disk}; {reason}). It keeps its own power settings"
         ));
     }
-    format!(
-        "Drive power settings: {disk} {}",
-        if timer == 0 {
-            "keeps spinning (its standby timer is off)".to_string()
-        } else {
-            format!(
-                "spins down after {} minutes without use",
-                (timer - 240) * 30
-            )
-        }
-    )
+    Said {
+        applied: true,
+        words: format!(
+            "{disk} {}",
+            if timer == 0 {
+                "keeps spinning (its standby timer is off)".to_string()
+            } else {
+                format!(
+                    "spins down after {} minutes without use",
+                    (timer - 240) * 30
+                )
+            }
+        ),
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -281,7 +304,7 @@ mod tests {
         // A virtual disk reports no connection at all.
         assert!(not_for_timer("disk 1").unwrap().contains("not reported"));
         assert_eq!(
-            left_to_drive("it is connected by USB"),
+            left_to_drive("it is connected by USB").to_string(),
             "Drive power settings: left to the drive itself, as it is connected by USB"
         );
     }
@@ -290,26 +313,32 @@ mod tests {
         // What a disk that rejects the timer gives (exit 22) is a line, not an error.
         let said = "HDIO_DRIVE_CMD(setidle) failed: Invalid argument";
         assert_eq!(
-            applied("/dev/sdb", 242, 22, said),
+            applied("/dev/sdb", 242, 22, said).to_string(),
             "Drive power settings: left to the drive itself, as it refused the standby timer (/dev/sdb; hdparm said: HDIO_DRIVE_CMD(setidle) failed: Invalid argument). It keeps its own power settings"
         );
-        assert!(applied("/dev/sdb", 242, 5, "").contains("(/dev/sdb; hdparm exited with 5)"));
+        assert!(applied("/dev/sdb", 242, 5, "")
+            .to_string()
+            .contains("(/dev/sdb; hdparm exited with 5)"));
         assert_eq!(
-            applied("/dev/sdb", 242, 0, ""),
+            applied("/dev/sdb", 242, 0, "").to_string(),
             "Drive power settings: /dev/sdb spins down after 60 minutes without use"
         );
         assert_eq!(
-            applied("/dev/sdb", 0, 0, ""),
+            applied("/dev/sdb", 0, 0, "").to_string(),
             "Drive power settings: /dev/sdb keeps spinning (its standby timer is off)"
         );
         let source = include_str!("os_policy.rs");
         assert!(!source.contains(&["HDD standby command ", "refused"].concat()));
         // A drive that does not answer in time is said so, and the service does not fail.
-        let late = no_answer("/dev/sdb");
+        let late = no_answer("/dev/sdb").to_string();
         assert!(late
             .starts_with("Drive power settings: left to the drive itself, as it did not answer"));
         assert!(late.contains("(/dev/sdb)"), "{late}");
         assert!(source.contains("Err(_) => no_answer(&shown),"));
+        // Whether the timer was set is said for programs too, whatever the words.
+        assert!(applied("/dev/sdb", 242, 0, "").applied);
+        assert!(!applied("/dev/sdb", 242, 22, said).applied && !no_answer("/dev/sdb").applied);
+        assert_eq!(RESULT_LINE, "NekoServer HDD policy result: ");
     }
     #[test]
     fn device_paths_are_narrow() {

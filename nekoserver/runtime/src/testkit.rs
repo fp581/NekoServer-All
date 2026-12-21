@@ -42,3 +42,12 @@ pub fn slow_acks(stream: &TcpStream) {
         );
     }
 }
+
+/// The lock at `path`, taken for a test, waiting a few seconds for it. A lock the code under
+/// test has just let go of can still be held for a moment by another test's child process:
+/// forked while the lock was held, it keeps a copy of its descriptor until it starts its
+/// program (O_CLOEXEC closes it only then), and flock's lock belongs to that open file.
+/// Taken at once, the test would fail whenever another test forks at that moment.
+pub fn lock_now(path: &Path) -> std::fs::File {
+    crate::common::lock_wait(path, Duration::from_secs(10)).expect("the lock is free")
+}

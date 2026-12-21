@@ -111,7 +111,8 @@ fn a_check_marks_a_damaged_copy_and_the_next_run_copies_it_again() {
     };
     assert_eq!(state(&store, &bad.txn().record_id), CopyState::Damaged);
     let card = store.volume(&volume_id(1)).unwrap().unwrap();
-    assert_eq!(card.last_recheck_result.as_deref(), Some("1 damaged"));
+    assert_eq!(card.last_recheck_result.as_deref(), Some("damaged"));
+    assert_eq!(card.last_recheck_damaged, Some(1));
     // The next run copies that file again, and only that one.
     let r = run_on(&mut store, &v, &p, &src);
     assert_eq!(r.state, RunState::Complete);
@@ -129,6 +130,73 @@ fn a_check_marks_a_damaged_copy_and_the_next_run_copies_it_again() {
     let again = recheck::check(&mut store, &v, &mut |_, _| {}).unwrap();
     assert_eq!(again.damaged, checked.damaged);
     assert!(again.waiting.is_empty(), "{again:?}");
+}
+
+/// One copy on the card made bad, then the card checked: the check finds it damaged.
+fn checked_with_damage(p: &Path, v: &Volume, store: &mut Store) {
+    let bad = &records(p)[1];
+    let path = p.join(format::ROOT).join(&bad.txn().archive_relative_path);
+    let mut b = payload(p, bad);
+    b[10] ^= 0xff;
+    fs::write(&path, b).unwrap();
+    let checked = recheck::check(store, v, &mut |_, _| {}).unwrap();
+    assert_eq!(checked.damaged.len(), 1);
+}
+
+/// The card's entry in the newest snapshot `found` holds.
+fn card_entry(found: &inventory::Found, id: &str) -> inventory::VolumeEntry {
+    let header = found.valid.iter().find(|h| h.snapshot_id == id).unwrap();
+    header.volumes[0].clone()
+}
+
+/// After a check that found damage, the card's inventory snapshots are still ones every
+/// reader takes (once a check found damage, every later snapshot used to be refused, so a
+/// new one was written on every run and none was ever pruned).
+#[test]
+fn an_inventory_written_after_a_check_found_damage_is_read() {
+    let s = Scratch::new("bt-check-inventory");
+    let (_src, p, v, mut store) = one_card(&s);
+    checked_with_damage(&p, &v, &mut store);
+    let first = match inventory::checkpoint(&v, &mut store, &format::now(), 3).unwrap() {
+        inventory::Checkpoint::Written(id) => id,
+        other => panic!("{other:?}"),
+    };
+    let found = inventory::read(&v).unwrap();
+    assert!(found.invalid.is_empty(), "{:?}", found.invalid);
+    let card = card_entry(&found, &first);
+    assert_eq!(card.last_recheck_result.as_deref(), Some("damaged"));
+    assert_eq!(card.last_recheck_damaged, Some(1));
+    // Nothing changed since: the next run writes no new snapshot.
+    let again = inventory::checkpoint(&v, &mut store, &format::now(), 3).unwrap();
+    assert_eq!(again, inventory::Checkpoint::Unchanged(first));
+}
+
+/// A snapshot as releases up to 2.0.0-rc.14 wrote it after a check found damage
+/// ("1 damaged" as the result) is read again: damaged, with its count.
+#[test]
+fn a_snapshot_with_the_old_damage_count_in_words_is_read() {
+    let s = Scratch::new("bt-check-old-words");
+    let (_src, p, v, mut store) = one_card(&s);
+    checked_with_damage(&p, &v, &mut store);
+    let id = inventory::write(&v, &mut store, &format::now()).unwrap();
+    let header = p
+        .join(format::ROOT)
+        .join(format::INVENTORY)
+        .join(format!("{id}.json"));
+    let mut saved: serde_json::Value = serde_json::from_slice(&fs::read(&header).unwrap()).unwrap();
+    let card = saved["volumes"][0].as_object_mut().unwrap();
+    card.remove("last_recheck_damaged");
+    card.insert("last_recheck_result".into(), "1 damaged".into());
+    fs::write(&header, format::to_line(&saved)).unwrap();
+    let found = inventory::read(&v).unwrap();
+    assert!(found.invalid.is_empty(), "{:?}", found.invalid);
+    let card = card_entry(&found, &id);
+    assert_eq!(card.last_recheck_result.as_deref(), Some("damaged"));
+    assert_eq!(card.last_recheck_damaged, Some(1));
+    // Anything else in its place is still refused.
+    saved["volumes"][0]["last_recheck_result"] = "1 damaged, 2 fine".into();
+    fs::write(&header, format::to_line(&saved)).unwrap();
+    assert_eq!(inventory::read(&v).unwrap().invalid.len(), 1);
 }
 
 /// Photos gone from the server (a dead HDD) are still counted as on the cards: the

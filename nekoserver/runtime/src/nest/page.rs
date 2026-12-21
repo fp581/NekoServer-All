@@ -737,8 +737,8 @@ fn backup_now(place: &Place) -> Result<Value> {
     if client::folders(&read(&place.client_file("settings.json"))).is_empty() {
         return Err(Error::new("Choose the folders to back up first"));
     }
-    if let Some(why) = client::backup_held(place) {
-        return Err(Error::new(why));
+    if let Some(hold) = client::backup_held(place) {
+        return Err(Error::new(hold.words()));
     }
     // Also ends the wait of a backup waiting to try again (client.rs try_again).
     common::atomic(&place.client_file("run-now"), b"", 0o600)?;
@@ -1046,7 +1046,7 @@ mod tests {
         std::fs::create_dir_all(p.client()).unwrap();
         let mark = json!({"state": "running", "started_at": super::super::now() - 600});
         write(&p.client_file("restore.json"), &mark).unwrap();
-        let held = common::lock(&p.client_file("restore.lock")).unwrap();
+        let held = crate::testkit::lock_now(&p.client_file("restore.lock"));
         settle_cut_off_jobs(&p);
         assert_eq!(read(&p.client_file("restore.json"))["state"], "running");
         drop(held);
@@ -1164,7 +1164,7 @@ mod tests {
         write(&p.client_file("kit.json"), &json!({"saved_at": 1})).unwrap();
         let invite = crate::nest::invite::tests::sample().to_text();
         // Not while a backup to the old nest is at work, except while it waits to try again.
-        let held = common::lock(&p.client_file("backup.lock")).unwrap();
+        let held = crate::testkit::lock_now(&p.client_file("backup.lock"));
         write(
             &p.client_file("status.json"),
             &json!({"state": "uploading"}),
@@ -1245,7 +1245,7 @@ mod tests {
             .join(format!("target/nest-forget-{}", std::process::id()));
         let p = place(&root).for_nest("n2");
         std::fs::create_dir_all(p.client()).unwrap();
-        let held = common::lock(&p.client_file("backup.lock")).unwrap();
+        let held = crate::testkit::lock_now(&p.client_file("backup.lock"));
         write(
             &p.client_file("status.json"),
             &json!({"state": "uploading"}),
@@ -1276,7 +1276,7 @@ mod tests {
         std::fs::create_dir_all(p.client()).unwrap();
         let mark = json!({"state": "running", "started_at": super::super::now() - 600});
         write(&p.client_file("restore.json"), &mark).unwrap();
-        let held = common::lock(&p.client_file("restore.lock")).unwrap();
+        let held = crate::testkit::lock_now(&p.client_file("restore.lock"));
         let refused = forget(&p).unwrap_err().to_string();
         assert!(
             refused.contains("A restore from this nest is running"),

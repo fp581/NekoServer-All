@@ -25,6 +25,12 @@ use std::time::{Duration, Instant};
 pub const OLLAMA: &str = "127.0.0.1:11434";
 /// What setup wrote about the assistant (modules/assistant.py report), on the app SSD.
 const REPORT: &str = "reports/assistant.json";
+/// The markers the model is told to write (the system prompt): the line naming a repair
+/// (`suggested`) and the start of a bug report, which the dashboard looks for too
+/// (app.js ASK_ACTION, ASK_BUG_REPORT). A protocol, never reworded or translated, also
+/// when the prompt around them is.
+const ACTION_MARKER: &str = "ACTION:";
+const BUG_REPORT_MARKER: &str = "BUG REPORT:";
 /// The collector's readings, which the summary is made from.
 pub const STATUS: &str = "/run/nekoserver-dashboard/status.json";
 /// The longest question taken, and the longest answer asked for.
@@ -946,9 +952,9 @@ pub fn messages(
          For a question that is not about this server or its apps, say in one sentence that you can only help with \
          the server. You cannot run commands or change anything yourself.\n\
          What the guides say:\n{guides}\n\
-         If one of these fixes would help, end your answer with exactly one line \"ACTION: <id>\" naming it, and \
+         If one of these fixes would help, end your answer with exactly one line \"{ACTION_MARKER} <id>\" naming it, and \
          nothing else on that line; otherwise write no ACTION line:\n{list}\n\
-         If the problem looks like a bug in NekoServer itself, end with a part that starts \"BUG REPORT:\": what \
+         If the problem looks like a bug in NekoServer itself, end with a part that starts \"{BUG_REPORT_MARKER}\": what \
          failed, what the log shows, and a fix you suggest in words."
     );
     let mut user = format!("{}\n\n{}", redact(question, known), redact(summary, known));
@@ -1076,9 +1082,12 @@ pub fn repair(
 /// Why a backup cannot be started now, or None: setup is running, an upgrade or a drive
 /// move is under way, a job is at work or waits to be finished, or another NekoServer job
 /// is running (each job holds its own lock while it runs).
+/// Why a backup cannot start while setup runs (`job_blocked`); the page's refusal adds
+/// when to try again (control.rs).
+pub(crate) const SETUP_RUNNING: &str = "Setup is running";
 pub fn job_blocked(operation_lock: &Path, active: &dyn Fn(&str) -> bool) -> Option<String> {
     if common::setup_running() {
-        return Some("Setup is running. Try again when it is done".into());
+        return Some(SETUP_RUNNING.into());
     }
     if held(operation_lock) {
         return Some("A NekoServer upgrade or a move to a new drive is running".into());
@@ -1600,7 +1609,7 @@ pub fn suggested(answer: &str, offered: &[(String, String)]) -> Option<String> {
     let named = answer
         .lines()
         .rev()
-        .find_map(|l| l.trim_start_matches(dressing).strip_prefix("ACTION:"))?
+        .find_map(|l| l.trim_start_matches(dressing).strip_prefix(ACTION_MARKER))?
         .trim_matches(dressing);
     offered
         .iter()
@@ -2668,8 +2677,13 @@ pub(crate) mod tests {
         );
         let system = m[0]["content"].as_str().unwrap();
         assert!(system.contains("- update_check: look now"));
-        assert!(system.contains("ACTION: <id>"));
-        assert!(system.contains("BUG REPORT:"));
+        assert!(system.contains("exactly one line \"ACTION: <id>\""));
+        assert!(system.contains("starts \"BUG REPORT:\""));
+        // The markers are a protocol the dashboard reads too: their bytes are pinned.
+        assert_eq!(
+            (ACTION_MARKER, BUG_REPORT_MARKER),
+            ("ACTION:", "BUG REPORT:")
+        );
         assert!(system.contains("cannot run commands"));
         assert!(!system.contains("restart_app"));
     }

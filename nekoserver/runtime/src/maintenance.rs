@@ -2,7 +2,7 @@
 //! The journal on the OS disk survives process death and SSD application restores.
 use crate::{
     backup,
-    common::{self, Error, Result},
+    common::{self, Error, ErrorKind, Result},
     media, Args, VERSION,
 };
 use serde_json::{json, Value};
@@ -101,7 +101,7 @@ fn names(cfg: &Value) -> Result<Vec<String>> {
         names.push("nextcloud".into());
     }
     if names.is_empty() {
-        return Err(Error::new(NO_APPS));
+        return Err(Error::of(ErrorKind::NoApps, NO_APPS));
     }
     Ok(names)
 }
@@ -111,7 +111,7 @@ const NO_APPS: &str = "No maintenance applications selected";
 /// with it its look for a new NekoServer release (the 2.0.0-rc.1 VMs).
 fn names_or_none(cfg: &Value) -> Result<Vec<String>> {
     match names(cfg) {
-        Err(e) if e.to_string() == NO_APPS => Ok(vec![]),
+        Err(e) if e.is(ErrorKind::NoApps) => Ok(vec![]),
         other => other,
     }
 }
@@ -1650,15 +1650,15 @@ const PROBE_FAILED: &str = "Nextcloud could not write a test file: ";
 /// for Nextcloud's own start (Redis, the first request), far short of the hour.
 const PROBE_GRACE: u64 = 120;
 /// Whether the health check stops waiting now: the test file failed again after PROBE_GRACE.
-fn probe_gave_up(error: &str, elapsed: u64) -> bool {
-    error.starts_with(PROBE_FAILED) && elapsed >= PROBE_GRACE
+fn probe_gave_up(error: &Error, elapsed: u64) -> bool {
+    error.is(ErrorKind::ProbeFailed) && elapsed >= PROBE_GRACE
 }
-/// What the health check says when it gives up on the test file.
-fn probe_advice(error: &str, elapsed: u64) -> String {
+/// What the health check says when it gives up on the test file (`error`, PROBE_FAILED).
+fn probe_advice(error: &Error, elapsed: u64) -> String {
     format!(
         "{} after {elapsed} seconds, though Nextcloud answers ({}). Its files folder on the media drive may no longer belong to Nextcloud, after a new drive for example. Run setup again so it gives the folder back, or look in Nextcloud's log. The command is  sudo bash install.sh",
         PROBE_FAILED.trim_end_matches(": "),
-        error.trim_start_matches(PROBE_FAILED)
+        error.program_said()
     )
 }
 /// Whether the health check goes on waiting after `wait` seconds (`elapsed` now): for an
@@ -1837,7 +1837,9 @@ impl Probe<'_> {
                 &script,
             ],
         )
-        .map_err(|e| Error::new(&format!("{PROBE_FAILED}{e}")))?;
+        .map_err(|e| {
+            Error::of(ErrorKind::ProbeFailed, &format!("{PROBE_FAILED}{e}")).saying(&e.to_string())
+        })?;
         Ok(())
     }
     /// Immich's database answers a query.
@@ -1896,8 +1898,8 @@ fn health(
         };
         let elapsed = start.elapsed().as_secs();
         // Nextcloud answers but cannot write: not a migration, so no hour's wait.
-        if probe_gave_up(&e.to_string(), elapsed) {
-            return Err(Error::new(&probe_advice(&e.to_string(), elapsed)));
+        if probe_gave_up(&e, elapsed) {
+            return Err(Error::new(&probe_advice(&e, elapsed)));
         }
         if elapsed >= wait {
             let working = keep_waiting(name, elapsed, wait, rehearsal, || {
@@ -2241,7 +2243,7 @@ fn rehearse(
 /// failed to create task for container..."), so it is the end that is kept. Docker cut off
 /// at its time limit wrote nothing of this run, so its own error stands then.
 fn docker_refused(e: Error) -> Error {
-    if !e.to_string().contains(" exited with ") {
+    if !e.is(ErrorKind::ProgramFailed) {
         return e;
     }
     let said = common::last_errors();
@@ -4328,7 +4330,7 @@ fn check_copies(cfgpath: &Path, cfg: &Value) -> Result<Vec<String>> {
 }
 /// The USB check found damage (rather than failing to run): that stops the monthly run.
 fn usb_damage(e: &Error) -> bool {
-    e.to_string().starts_with(backup::INTEGRITY)
+    e.is(ErrorKind::BackupDamaged)
 }
 /// Said when the night ended before the apps were stopped even with the checksum check
 /// postponed: no monthly snapshot can be taken until the night is longer.
@@ -4345,9 +4347,14 @@ fn mark_night_ran_out(data: &Path) {
 fn clear_night_ran_out(data: &Path) {
     let _ = fs::remove_file(data.join(NIGHT_MARKER));
 }
-/// How a failure that the night ran out begins (NIGHT_BEFORE_STOP, and the end of the
-/// night before an update): done in part, not failed.
-const NIGHT_ENDED: &str = "The night ended";
+/// Whether `failure` is that the night ran out, before the apps were
+/// stopped or before the updates: done in part, not failed.
+fn night_was_over(failure: &Error) -> bool {
+    matches!(
+        failure.kind(),
+        ErrorKind::NightEnded | ErrorKind::NightEndedBeforeStop
+    )
+}
 /// Said when the night ended before the apps were stopped: nothing was changed.
 const NIGHT_BEFORE_STOP: &str = "The night ended before the apps were stopped, because checking every copy took all night. So no monthly snapshot was taken and nothing was updated. The next try takes the snapshot and installs the updates first. The check of every copy waits for next month";
 /// Waits between tries of a download refused for now (a busy registry, GitHub's hourly
@@ -4416,7 +4423,8 @@ fn sleep_seconds(seconds: u64) {
     std::thread::sleep(std::time::Duration::from_secs(seconds));
 }
 /// `attempt`, tried again after each wait in `waits` while it fails for a reason that
-/// passes (TRANSIENT); any other failure, or one that keeps failing, is returned.
+/// passes (TRANSIENT, in the program's own words only, never NekoServer's around them);
+/// any other failure, or one that keeps failing, is returned.
 fn retry_transient<T>(
     waits: &[u64],
     sleep: impl Fn(u64),
@@ -4428,7 +4436,7 @@ fn retry_transient<T>(
             Ok(value) => return Ok(value),
             Err(e) => {
                 match left.next() {
-                    Some(&wait) if transient(&e.to_string()) => {
+                    Some(&wait) if transient(e.program_said()) => {
                         println!("Monthly update: a download was refused for now ({e}); trying again in {}", common::plural(wait, "second", "seconds"));
                         sleep(wait);
                     }
@@ -4671,7 +4679,8 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     // every night (all apps stopped for hours), and each run, complete, would push the
     // earlier months' snapshots out of those kept.
     if !audit && !in_window() {
-        return Err(Error::new(
+        return Err(Error::of(
+            ErrorKind::NightEnded,
             "The night ended before the updates. The snapshot and its restore test are done, and the updates wait",
         ));
     }
@@ -5002,7 +5011,7 @@ fn night_ended(cfg: &Value, postponed: bool, audit: bool, data_root: &Path) -> E
     if audit {
         mark_night_ran_out(data_root);
     }
-    Error::new(NIGHT_BEFORE_STOP)
+    Error::of(ErrorKind::NightEndedBeforeStop, NIGHT_BEFORE_STOP)
 }
 fn set_phase(phase: &str) -> Result<()> {
     let mut journal = load(Path::new(*JOURNAL))?;
@@ -5228,10 +5237,10 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         {
             Ok(held) => held,
             Err(e) if common::postponed(&e) => {
-                return Err(Error::new(&format!(
+                return Err(e.reworded(&format!(
                     "{}. {}",
                     common::POSTPONED,
-                    again_next_night(&cfg)
+                    again_next_night(&cfg).words
                 )))
             }
             Err(e) => return reported(e),
@@ -5330,7 +5339,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
             Ok(backup::Outcome {
                 partial: Some(json!([format!(
                     "Not started: the monthly check runs only at night, and the night was over when it could start. {}",
-                    again_next_night(&cfg)
+                    again_next_night(&cfg).words
                 )])),
             })
         });
@@ -5367,7 +5376,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
                     )])),
                 })
             }
-            Err(e) => return Err(Error::new(&format!("{failure}; then: {e}"))),
+            Err(e) => return Err(way_back_failed(&failure, &e)),
         };
         tidy_after_failure(&cfg);
         if let Ok(media) = string(&cfg, "media_mount") {
@@ -5385,12 +5394,12 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
                     .then(|| notes.clone()),
             });
         }
-        if failure.to_string().starts_with(NIGHT_ENDED) {
+        if night_was_over(&failure) {
             // The night ran out: after the snapshot and its restore test (only the update
             // waits), or before the apps were stopped (no snapshot either, said as it is).
             // Done in part, not failed: the next run goes on from there.
             let said = failure.to_string();
-            let said = if said == NIGHT_BEFORE_STOP {
+            let said = if failure.is(ErrorKind::NightEndedBeforeStop) {
                 said
             } else {
                 format!("app updates: {said}")
@@ -5398,7 +5407,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
             // What the night left undone is taken up again the next night, not next month.
             again = true;
             return Ok(backup::Outcome {
-                partial: Some(json!([format!("{said}. {}", again_next_night(&cfg))])),
+                partial: Some(json!([format!("{said}. {}", again_next_night(&cfg).words)])),
             });
         }
         // The monthly check installs nothing, so a failure never undid an update.
@@ -5625,12 +5634,17 @@ fn main_service(app: &str) -> &str {
 }
 /// How a version found is shown: an Immich release, a Nextcloud major, the image's own
 /// version label, or the day its image was built.
-fn version_of(app: &str, model: &Value, release: Option<&str>, step: Option<(u64, u64)>) -> String {
+fn version_of(
+    app: &str,
+    model: &Value,
+    release: Option<&str>,
+    step: Option<(u64, u64)>,
+) -> crate::updates::Version {
     if let Some(tag) = release {
-        return tag.to_string();
+        return crate::updates::Version::label(tag);
     }
     if let Some((_, to)) = step {
-        return format!("{to} (a new major version you approved)");
+        return crate::updates::Version::label(&format!("{to} (a new major version you approved)"));
     }
     let image = model["services"][main_service(app)]["image"]
         .as_str()
@@ -5639,24 +5653,30 @@ fn version_of(app: &str, model: &Value, release: Option<&str>, step: Option<(u64
 }
 /// How the image `image` (a tag or an ID) is shown: its version label when that is the
 /// maker's own version (`labelled`), else the day it was built.
-fn image_version(image: &str, labelled: bool) -> String {
+fn image_version(image: &str, labelled: bool) -> crate::updates::Version {
     let inspect = |format: &str| docker(&["image", "inspect", "--format", format, image]).ok();
     shown_version(&inspect, labelled)
 }
 /// `image_version` from the image's fields as `inspect` reads them.
-fn shown_version(inspect: &dyn Fn(&str) -> Option<String>, labelled: bool) -> String {
+fn shown_version(
+    inspect: &dyn Fn(&str) -> Option<String>,
+    labelled: bool,
+) -> crate::updates::Version {
     let label = labelled
         .then(|| inspect("{{index .Config.Labels \"org.opencontainers.image.version\"}}"))
         .flatten()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty() && s != "<no value>");
-    label.unwrap_or_else(|| {
-        let built = inspect("{{.Created}}").unwrap_or_default();
-        format!(
-            "new build of {}",
-            built.trim().get(..10).unwrap_or("an unknown day")
-        )
-    })
+    match label {
+        Some(label) => crate::updates::Version::label(&label),
+        None => {
+            let built = inspect("{{.Created}}").unwrap_or_default();
+            crate::updates::Version::built(&format!(
+                "new build of {}",
+                built.trim().get(..10).unwrap_or("an unknown day")
+            ))
+        }
+    }
 }
 /// `update-check` (daily, while the apps run): look for a new version of each app,
 /// download it, and note it with the day it was first seen. Nothing is stopped or
@@ -5826,12 +5846,12 @@ fn note_found(
     data: &Path,
     pending: &mut Value,
     app: &str,
-    found: (&str, &str),
+    found: (&str, &crate::updates::Version),
     settle: u64,
 ) -> Result<()> {
     let version = found.1;
     if crate::updates::record(data, pending, app, found, common::now(), settle)? {
-        let when = if crate::updates::major_jump(pending, app, version) {
+        let when = if crate::updates::major_jump(pending, app, &version.saved()) {
             "a new major version, it is installed only".to_string()
         } else {
             format!(
@@ -5839,7 +5859,7 @@ fn note_found(
                 common::plural(settle, "day", "days")
             )
         };
-        println!("{app}: {version} found; {when} if you choose \"Install at the next update night\" on the dashboard");
+        println!("{app}: {} found; {when} if you choose \"Install at the next update night\" on the dashboard", version.shown);
     }
     Ok(())
 }
@@ -6219,7 +6239,18 @@ pub fn update_apps(a: &Args) -> Result<()> {
     // line each, are kept beside it for the next Update now (standing_failures).
     let failures = told.failed.take();
     if result.is_err() && !failures.is_empty() {
-        let _ = backup::note_failed_report(&cfgpath, &data, "updates", "failures", json!(failures));
+        let _ = backup::note_failed_report(
+            &cfgpath,
+            &data,
+            "updates",
+            "failures",
+            json!(failures.lines),
+        );
+    }
+    // Which app or part each line is about, for the next Update now (standing_failures).
+    if !failures.is_empty() {
+        let apps = (FAILURE_APPS, json!(failures.apps));
+        let _ = backup::note_report(&cfgpath, &data, "updates", &["fail", "partial"], apps);
     }
     let result = match result {
         Err(_) if told.undone.get() => {
@@ -6308,8 +6339,33 @@ fn left_broken(
     failure: &impl std::fmt::Display,
     then: &impl std::fmt::Display,
 ) -> Error {
-    Error::new(&format!("{app}: {failure}; then: {then}"))
+    Error::of(
+        ErrorKind::WayBackFailed,
+        &format!("{app}: {failure}; then: {then}"),
+    )
 }
+/// A failure after which putting things back failed too (`then`): WayBackFailed, so the
+/// run's report says so (backup.rs settled_report, "way_back_failed").
+fn way_back_failed(failure: &impl std::fmt::Display, then: &impl std::fmt::Display) -> Error {
+    Error::of(
+        ErrorKind::WayBackFailed,
+        &format!("{failure}; then: {then}"),
+    )
+}
+/// Whether a failed run's report says that putting things back failed too: its flag
+/// ("way_back_failed"); for a report written by 2.0.0-rc.14 or earlier, which has none,
+/// the words that joined the two failures in its reason (OLD_THEN).
+fn way_back_failed_in(report: &Value) -> bool {
+    match report["way_back_failed"].as_bool() {
+        Some(failed) => failed,
+        None => report["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains(OLD_THEN)),
+    }
+}
+/// How releases up to 2.0.0-rc.14 joined a failure and the failure of putting things back
+/// in a report's reason, with no flag beside it. Never reworded.
+const OLD_THEN: &str = "; then: ";
 /// The night reads as "undone, everything runs as before" only when every one of its
 /// failures (`failed`) was an update undone (`undone` of them). Made once, from all of
 /// them: made as each ended, it depended on which failed first.
@@ -6340,13 +6396,36 @@ fn update_now_target(value: &str, apps: &[String]) -> Result<Option<(String, Str
 #[derive(Default)]
 struct Told {
     undone: std::cell::Cell<bool>,
-    failed: std::cell::RefCell<Vec<String>>,
+    failed: std::cell::RefCell<Failures>,
+}
+/// The failures of an update night, one line each for people, and the app or part each
+/// line is about (its id), for the programs that read them back (standing_failures).
+#[derive(Default, Clone, Debug, PartialEq)]
+pub(crate) struct Failures {
+    lines: Vec<String>,
+    apps: Vec<String>,
+}
+impl Failures {
+    pub(crate) fn push(&mut self, app: &str, line: String) {
+        self.apps.push(app.to_string());
+        self.lines.push(line);
+    }
+    fn extend(&mut self, other: &Failures) {
+        self.lines.extend(other.lines.iter().cloned());
+        self.apps.extend(other.apps.iter().cloned());
+    }
+    pub(crate) fn len(&self) -> usize {
+        self.lines.len()
+    }
+    pub(crate) fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
 }
 /// The failures of the last update night (or Update now) about other apps and parts, which
 /// still stand while Update now installs one app, and whether they were all updates undone.
 #[derive(Default)]
 struct Standing {
-    lines: Vec<String>,
+    lines: Failures,
     undone: bool,
 }
 /// What the last run's `report` said failed, except what it said of `app` (Update now on it
@@ -6356,26 +6435,50 @@ struct Standing {
 /// Without this, Update now on one app turned a failed night's report to "pass", and the
 /// alert about another app (or a part left broken) went away.
 fn standing_failures(report: &Value, app: &str) -> Standing {
-    let lines = match report["status"].as_str() {
+    let lines: Vec<&str> = match report["status"].as_str() {
         Some("partial") => &report["missing"],
         Some("fail") => &report["failures"],
         _ => &Value::Null,
-    };
-    let about_app = |line: &str| {
-        line.strip_prefix(app)
-            .is_some_and(|rest| rest.starts_with(' ') || rest.starts_with(':'))
-    };
+    }
+    .as_array()
+    .into_iter()
+    .flatten()
+    .filter_map(Value::as_str)
+    .collect();
+    let apps = lines_apps(report, &lines);
+    let mut standing = Failures::default();
+    for (line, about) in lines.iter().zip(apps) {
+        if about != app {
+            standing.push(&about, line.to_string());
+        }
+    }
     Standing {
-        lines: lines
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .filter(|line| !about_app(line))
-            .map(str::to_string)
-            .collect(),
+        lines: standing,
         undone: report["rolled_back"] == true,
     }
+}
+/// The app or part each of a report's failure `lines` is about: the report's
+/// "failure_apps", which update_apps saves beside them, when it still matches them line
+/// for line (a report cut to fit keeps fewer lines); else, as in a report of 2.0.0-rc.14 or
+/// earlier, which has none, each line's first word (old_line_app).
+fn lines_apps(report: &Value, lines: &[&str]) -> Vec<String> {
+    let saved: Vec<&str> = report[FAILURE_APPS]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if saved.len() == lines.len() {
+        return saved.into_iter().map(str::to_string).collect();
+    }
+    lines.iter().map(|line| old_line_app(line)).collect()
+}
+/// The report's list of the app or part each failure line is about (update_apps).
+const FAILURE_APPS: &str = "failure_apps";
+/// The app a failure line of 2.0.0-rc.14 or earlier is about: those releases began each
+/// one with the app's id, followed by a space or ":".
+fn old_line_app(line: &str) -> String {
+    line.split([' ', ':']).next().unwrap_or("").to_string()
 }
 /// `only`: "Update now" for that one app, with exactly the version chosen; `standing`: the
 /// failures of the last run it leaves standing.
@@ -6392,7 +6495,7 @@ fn install_due(
     let settle = crate::updates::settle_days(cfg);
     let now = common::now();
     let work = data.join(crate::updates::FOLDER).join(WORK);
-    let (mut done, mut failed) = (vec![], vec![]);
+    let (mut done, mut failed) = (vec![], Failures::default());
     // How many of `failed` are updates undone.
     let mut undone_now = 0;
     let apps = match only {
@@ -6403,7 +6506,7 @@ fn install_due(
         let found = waiting_version(data, &pending, &approved, &app, now, settle, only);
         let Some(found) = found else {
             if only.is_some() {
-                failed.push(format!(
+                failed.push(&app, format!(
                     "{app}: the version you chose is no longer waiting. Check for updates looks again"
                 ));
             }
@@ -6442,8 +6545,8 @@ fn install_due(
                 if let Err(e) = resumed {
                     if !installed {
                         let broken = left_broken(&app, &failure, &e);
-                        failed.push(broken.to_string());
-                        failed.extend(standing.lines.iter().cloned());
+                        failed.push(&app, broken.to_string());
+                        failed.extend(&standing.lines);
                         told.failed.replace(failed);
                         return Err(broken);
                     }
@@ -6451,7 +6554,7 @@ fn install_due(
                     // ends. The other apps wait, as no update starts beside its journal.
                     crate::updates::installed(data, &app, &sig)?;
                     done.push(format!("{app} {version}"));
-                    failed.push(format!("{app} {version}: installed, but {e}. It opens again once this run ends, and the other updates wait for the next update night"));
+                    failed.push(&app, format!("{app} {version}: installed, but {e}. It opens again once this run ends, and the other updates wait for the next update night"));
                     break;
                 }
                 tidy_after_failure(cfg);
@@ -6459,23 +6562,23 @@ fn install_due(
                 if installed {
                     crate::updates::installed(data, &app, &sig)?;
                     done.push(format!("{app} {version}"));
-                } else if failure.to_string().starts_with(NIGHT_ENDED) {
-                    failed.push(format!(
+                } else if night_was_over(&failure) {
+                    failed.push(
+                        &app,
+                        format!(
                         "{app}: the night ended first, so it is updated on the next update night"
-                    ));
+                    ),
+                    );
                 } else {
                     undone_now += usize::from(rolled_back(phase));
                     let run = journal["run"].as_str().unwrap_or("");
                     let aside = rolled_back(phase)
                         .then(|| set_aside(data, &app, run))
                         .flatten();
-                    failed.push(not_installed(
+                    failed.push(
                         &app,
-                        &version,
-                        &failure,
-                        (phase, chosen),
-                        aside.as_deref(),
-                    ));
+                        not_installed(&app, &version, &failure, (phase, chosen), aside.as_deref()),
+                    );
                 }
             }
         }
@@ -6486,10 +6589,10 @@ fn install_due(
     if standing.undone {
         undone_now += standing.lines.len();
     }
-    failed.extend(standing.lines.iter().cloned());
-    told.undone.set(undone_night(&failed, undone_now));
+    failed.extend(&standing.lines);
+    told.undone.set(undone_night(&failed.lines, undone_now));
     told.failed.replace(failed.clone());
-    night_outcome(&done, &failed)
+    night_outcome(&done, &failed.lines)
 }
 /// The update of `app` to `found`, ready to install. None, with why added to `failed`,
 /// when the night has ended, when setup changed the app since the check (the version is
@@ -6502,12 +6605,13 @@ fn ready_candidate(
     found: &Value,
     work: &Path,
     only: Option<(&str, &str)>,
-    failed: &mut Vec<String>,
+    failed: &mut Failures,
 ) -> Result<Option<Candidate>> {
     if only.is_none() && !night(cfg) {
-        failed.push(format!(
-            "{app}: the night ended first, so it is updated on the next update night"
-        ));
+        failed.push(
+            app,
+            format!("{app}: the night ended first, so it is updated on the next update night"),
+        );
         return Ok(None);
     }
     match load_candidate(cfg, data, app, found, work) {
@@ -6519,12 +6623,12 @@ fn ready_candidate(
             let said = forget_changed(data, app)?;
             // Update now installed nothing: not a success.
             if only.is_some() {
-                failed.push(said);
+                failed.push(app, said);
             }
             Ok(None)
         }
         Err(e) => {
-            failed.push(format!("{app}: {e}"));
+            failed.push(app, format!("{app}: {e}"));
             Ok(None)
         }
     }
@@ -6668,7 +6772,7 @@ fn whole_failures(failed: &[String]) -> String {
 /// reason, so these would otherwise never reach the dashboard. They come last, after what
 /// an app that did not come back said ("; then: "): a reason is cut at 300 characters.
 fn with_notes(failure: &Error, notes: &Value) -> Error {
-    Error::new(
+    failure.reworded(
         &notes
             .as_array()
             .into_iter()
@@ -6696,14 +6800,14 @@ fn finish_report(
         return Ok(false);
     }
     let mut value = load(report)?;
-    // Putting the earlier version back failed during the run ("; then: ", its journal
+    // Putting the earlier version back failed during the run (way_back_failed_in, its journal
     // kept) and is done now, with every app well: the report says the update was undone
     // after all.
     let reason = value["reason"].as_str().unwrap_or("").to_string();
     if undoes
         && value["status"] == "fail"
         && value["rolled_back"] != true
-        && reason.contains("; then: ")
+        && way_back_failed_in(&value)
         && cut_in.is_some()
         && !installed
         && unwell.is_none()
@@ -6733,6 +6837,9 @@ fn finish_report(
             unwell.map(str::to_string),
         );
         value["reason"] = json!(with_notes(&reason, notes).to_string());
+        if reason.is(ErrorKind::WayBackFailed) {
+            value["way_back_failed"] = json!(true);
+        }
         if undone && undoes {
             value["rolled_back"] = json!(true);
         }
@@ -6748,7 +6855,7 @@ fn retry_next_night(cfg: &Value, cfgpath: &Path, data: &Path, tried: u64) -> Str
         return format!("It failed {RETRY_NIGHTS} nights in a row, so it runs again next month");
     }
     let again = again_next_night(cfg);
-    let said = format!("{again} (night {} of {RETRY_NIGHTS})", tried + 1);
+    let said = format!("{} (night {} of {RETRY_NIGHTS})", again.words, tried + 1);
     // On a line of its own too: a long failure text leaves no room for it in the
     // report's reason (300 characters, in the log's last line as well).
     println!("Monthly update: {said}");
@@ -6756,9 +6863,10 @@ fn retry_next_night(cfg: &Value, cfgpath: &Path, data: &Path, tried: u64) -> Str
         backup::note_failed_report(cfgpath, data, "maintenance", key, value)
     };
     let _ = note("retries", json!(tried + 1));
-    let _ = note("retry_at", json!(again));
+    let _ = note(backup::RETRYING, json!(true));
+    let _ = note("retry_at", json!(again.words));
     // The time itself too, for programs (the dashboard), when it was arranged.
-    let next = again.strip_prefix(TRIES_AGAIN_ON);
+    let next = again.at;
     let _ = note("next_attempt", json!(next));
     said
 }
@@ -6766,9 +6874,10 @@ fn retry_next_night(cfg: &Value, cfgpath: &Path, data: &Path, tried: u64) -> Str
 /// next month.
 const RETRY_NIGHTS: u64 = 3;
 /// How many nights running the last run failed and was set to try again (its report
-/// says, "retries" with "retry_at"); 0 after a success, a partial run or a first failure.
+/// says, "retries" with backup::set_to_retry); 0 after a success, a partial run or a first
+/// failure.
 fn retries_made(report: &Value) -> u64 {
-    if report["status"] == "fail" && report["retry_at"].is_string() {
+    if report["status"] == "fail" && backup::set_to_retry(report) {
         report["retries"].as_u64().unwrap_or(0)
     } else {
         0
@@ -6779,7 +6888,7 @@ fn retries_made(report: &Value) -> u64 {
 /// with every app working again (the report's "rolled_back").
 fn failed_run(failure: Error, phase: Option<&str>, unwell: Option<String>) -> (Error, bool) {
     match unwell {
-        Some(unwell) => (Error::new(&format!("{failure}; then: {unwell}")), false),
+        Some(unwell) => (way_back_failed(&failure, &unwell), false),
         None => (failure, rolled_back(phase)),
     }
 }
@@ -6980,10 +7089,10 @@ const SETUP_WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 /// one-off transient timer would be forgotten by a restart while the report still
 /// promised the retry. Each retry rewrites the same file; one whose night has passed
 /// never fires again. Says what was arranged.
-fn again_next_night(cfg: &Value) -> String {
+fn again_next_night(cfg: &Value) -> NextTry {
     let time = cfg["maintenance"]["time"].as_str().unwrap_or("02:30");
     let Some(day) = next_night(time) else {
-        return "It runs again next month".to_string();
+        return NextTry::next_month("It runs again next month");
     };
     let day = past_update_night(
         &day,
@@ -6993,12 +7102,34 @@ fn again_next_night(cfg: &Value) -> String {
     let zone = std::env::var("TZ").unwrap_or_default();
     let when = format!("{day} {time}:00 {zone}").trim().to_string();
     if retry_timer(Path::new("/etc/systemd/system"), Some(&when), &systemctl) {
-        format!("{TRIES_AGAIN_ON}{when}")
+        NextTry {
+            words: format!("{TRIES_AGAIN_ON}{when}"),
+            at: Some(when),
+        }
     } else {
-        "NekoServer could not arrange a new try tomorrow night, so it runs next month. To run it yourself during a night:  sudo systemctl start nekoserver-maintenance.service".to_string()
+        NextTry::next_month("NekoServer could not arrange a new try tomorrow night, so it runs next month. To run it yourself during a night:  sudo systemctl start nekoserver-maintenance.service")
+    }
+}
+/// When the monthly run tries again: `at`, the calendar time of the next night's timer
+/// (None: next month), and `words`, that said for people.
+struct NextTry {
+    at: Option<String>,
+    words: String,
+}
+impl NextTry {
+    fn next_month(words: &str) -> NextTry {
+        NextTry {
+            at: None,
+            words: words.to_string(),
+        }
     }
 }
 const TRIES_AGAIN_ON: &str = "It tries again on ";
+/// The start of the next night's timer unit. Its Description is a format, never reworded
+/// or translated: setup, the upgrade and the uninstaller know NekoServer's own units by it
+/// (tests/test_unit_descriptions.py pins it on their side).
+const RETRY_TIMER_UNIT: &str =
+    "[Unit]\nDescription=NekoServer monthly update, tried again the next night\n";
 pub(crate) const RETRY_NIGHT_TIMER: &str = "nekoserver-maintenance-next-night.timer";
 /// Runs systemctl with the given arguments: whether it succeeded.
 fn systemctl(args: &[&str]) -> bool {
@@ -7018,7 +7149,7 @@ fn retry_timer(units: &Path, when: Option<&str>, systemctl: &dyn Fn(&[&str]) -> 
         return systemctl(&["daemon-reload"]);
     };
     let text = format!(
-        "[Unit]\nDescription=NekoServer monthly update, tried again the next night\n[Timer]\nOnCalendar={when}\nAccuracySec=1min\nPersistent=true\nUnit=nekoserver-maintenance.service\n[Install]\nWantedBy=timers.target\n"
+        "{RETRY_TIMER_UNIT}[Timer]\nOnCalendar={when}\nAccuracySec=1min\nPersistent=true\nUnit=nekoserver-maintenance.service\n[Install]\nWantedBy=timers.target\n"
     );
     common::atomic(&units.join(RETRY_NIGHT_TIMER), text.as_bytes(), 0o644).is_ok()
         && systemctl(&["daemon-reload"])
@@ -7760,7 +7891,10 @@ pub(crate) mod tests {
             &data,
             &mut pending,
             "jellyfin",
-            ("abcdef0123456789", "10.11.3"),
+            (
+                "abcdef0123456789",
+                &crate::updates::Version::label("10.11.3"),
+            ),
             1.0,
             7,
         )
@@ -7928,13 +8062,11 @@ pub(crate) mod tests {
             .unwrap();
         assert!(body[..late]
             .trim_end()
-            .ends_with("if !audit && !in_window() {\n        return Err(Error::new("));
+            .ends_with("if !audit && !in_window() {\n        return Err(Error::of(\n            ErrorKind::NightEnded,"));
         // An update the night ended for after its snapshot is deferred, not undone, and
         // its snapshot is not left to be listed as an undone update.
         let due = &source[source.find("fn install_due(").unwrap()..];
-        let deferred = due
-            .find("} else if failure.to_string().starts_with(NIGHT_ENDED) {")
-            .unwrap();
+        let deferred = due.find("} else if night_was_over(&failure) {").unwrap();
         assert!(
             deferred
                 < due
@@ -8350,6 +8482,10 @@ pub(crate) mod tests {
             &systemctl
         ));
         let text = fs::read_to_string(units.join(RETRY_NIGHT_TIMER)).unwrap();
+        // Its Description is how other releases know the unit as NekoServer's: pinned.
+        assert!(text.starts_with(
+            "[Unit]\nDescription=NekoServer monthly update, tried again the next night\n[Timer]\n"
+        ));
         assert!(
             text.contains("OnCalendar=2026-11-03 02:30:00 Europe/Lisbon\n"),
             "{text}"
@@ -9982,9 +10118,30 @@ pub(crate) mod tests {
         let part = "Ollama (Ask Neko) 1.1: its model did not answer. Then its previous version failed its check too (Docker refused). The next update check puts it back again";
         let jellyfin = "jellyfin: the night ended first, so it is updated on the next update night";
         let failed = json!({"status": "fail", "reason": "…", "failures": [sonarr, part, jellyfin]});
-        assert_eq!(standing_failures(&failed, "jellyfin").lines, [sonarr, part]);
+        // A report of rc.14 or earlier: each line's first word names its app.
+        assert_eq!(
+            standing_failures(&failed, "jellyfin").lines.lines,
+            [sonarr, part]
+        );
         let partial = json!({"status": "partial", "missing": [sonarr, jellyfin]});
-        assert_eq!(standing_failures(&partial, "sonarr").lines, [jellyfin]);
+        assert_eq!(
+            standing_failures(&partial, "sonarr").lines.lines,
+            [jellyfin]
+        );
+        // A report that names each line's app is read by that, whatever the words.
+        let named = json!({"status": "fail", "failures": ["Reworded", "Also reworded"],
+            "failure_apps": ["jellyfin", "sonarr"]});
+        let standing = standing_failures(&named, "jellyfin").lines;
+        assert_eq!(
+            (standing.lines, standing.apps),
+            (
+                vec!["Also reworded".to_string()],
+                vec!["sonarr".to_string()]
+            )
+        );
+        // A list cut to fit, so no longer line for line: read by the words.
+        let cut = json!({"status": "partial", "missing": [jellyfin], "failure_apps": ["sonarr", "jellyfin"]});
+        assert!(standing_failures(&cut, "jellyfin").lines.is_empty());
         // A refusal, a report from rc.12, a pass: nothing is carried.
         for report in [
             json!({"status": "fail", "reason": sonarr}),
@@ -10278,12 +10435,19 @@ pub(crate) mod tests {
             0,
             "a first failure"
         );
+        // A report as 2.0.0-rc.14 and earlier wrote it: its retry_at sentence says so.
         assert_eq!(
             retries_made(
                 &json!({"status": "fail", "retries": 2, "retry_at": "It tries again on 2026-11-03 02:30:00"})
             ),
             2
         );
+        // Now its flag does, whatever the sentence beside it.
+        let flagged =
+            json!({"status": "fail", "retries": 2, "retrying": true, "retry_at": "Reworded"});
+        assert_eq!(retries_made(&flagged), 2);
+        let unset = json!({"status": "fail", "retries": 2, "retrying": false, "retry_at": "x"});
+        assert_eq!(retries_made(&unset), 0);
         assert_eq!(
             retries_made(&json!({"status": "partial", "retries": 2, "retry_at": "x"})),
             0,
@@ -10317,13 +10481,24 @@ pub(crate) mod tests {
     /// check gives up after a short grace, not after the hour a migration may take.
     #[test]
     fn a_test_file_nextcloud_cannot_write_ends_the_wait_early() {
-        let probe = format!("{PROBE_FAILED}docker exited with 255 (thrown in /var/www/html/lib/private/Files/Node/Folder.php on line 180)");
+        let said = "docker exited with 255 (thrown in /var/www/html/lib/private/Files/Node/Folder.php on line 180)";
+        let probe =
+            Error::of(ErrorKind::ProbeFailed, &format!("{PROBE_FAILED}{said}")).saying(said);
         assert!(!probe_gave_up(&probe, PROBE_GRACE - 1));
         assert!(probe_gave_up(&probe, PROBE_GRACE));
         assert!(
-            !probe_gave_up("Container not healthy", MIGRATION_WAIT),
+            !probe_gave_up(&Error::new("Container not healthy"), MIGRATION_WAIT),
             "not the test file"
         );
+        // Told by its kind, not its words.
+        assert!(probe_gave_up(
+            &probe.reworded("Some other words"),
+            PROBE_GRACE
+        ));
+        assert!(!probe_gave_up(
+            &Error::new(&format!("{PROBE_FAILED}not from the probe")),
+            PROBE_GRACE
+        ));
         let said = probe_advice(&probe, 130);
         assert!(said.starts_with("Nextcloud could not write a test file after 130 seconds, though Nextcloud answers (docker exited with 255"), "{said}");
         assert!(said.contains("sudo bash install.sh"));
@@ -11095,7 +11270,7 @@ pub(crate) mod tests {
             || {
                 tries.set(tries.get() + 1);
                 if tries.get() < 3 {
-                    Err(Error::new("Error response from daemon: toomanyrequests: You have reached your pull rate limit"))
+                    Err(pull_failed("Error response from daemon: toomanyrequests: You have reached your pull rate limit"))
                 } else {
                     Ok("pulled")
                 }
@@ -11110,7 +11285,7 @@ pub(crate) mod tests {
             |_| panic!("waited"),
             || {
                 tries.set(tries.get() + 1);
-                Err(Error::new("manifest unknown"))
+                Err(pull_failed("manifest unknown"))
             },
         );
         assert!(missing.is_err());
@@ -11122,13 +11297,37 @@ pub(crate) mod tests {
             |_| (),
             || {
                 tries.set(tries.get() + 1);
-                Err(Error::new(
+                Err(pull_failed(
                     "curl: (22) The requested URL returned error: 503",
                 ))
             },
         );
         assert!(busy.is_err());
         assert_eq!(tries.get(), 3);
+        // Only the program's own words count: NekoServer's around them never decide.
+        tries.set(0);
+        let ours: Result<()> = retry_transient(
+            &[30],
+            |_| panic!("waited"),
+            || {
+                tries.set(tries.get() + 1);
+                Err(Error::by_program(
+                    "The download timed out: docker exited with 1 (manifest unknown)",
+                    "manifest unknown",
+                ))
+            },
+        );
+        assert!(ours.is_err());
+        assert_eq!(tries.get(), 1);
+    }
+    /// A download that failed as `checked` says it, the program having said `said`.
+    fn pull_failed(said: &str) -> Error {
+        Error::by_program(
+            &format!(
+                "A step of the monthly check or app update failed: docker exited with 1 ({said})"
+            ),
+            said,
+        )
     }
 
     #[test]
@@ -11145,8 +11344,10 @@ pub(crate) mod tests {
         let check = &source[source.find("fn look_for_updates(").unwrap()..];
         let check = &check[..check.find("\n}\n").unwrap()];
         assert!(check.contains("download_updates(") && !check.contains("stop(&"));
-        // The night ended before anything stopped: done in part, not a failure.
-        assert!(NIGHT_BEFORE_STOP.starts_with(NIGHT_ENDED));
+        // The night ended before anything stopped: done in part, not a failure, whatever
+        // the words.
+        let before_stop = night_ended(&json!({}), false, false, Path::new("/nonexistent"));
+        assert!(night_was_over(&before_stop) && night_was_over(&before_stop.reworded("x")));
     }
 
     #[test]
@@ -11367,6 +11568,7 @@ pub(crate) mod tests {
             reason.ends_with("; then: Immich did not become healthy; USB copy not checked: the drive would not mount"),
             "{reason}"
         );
+        assert_eq!(load(&report).unwrap()["way_back_failed"], true);
         fs::remove_file(&report).unwrap();
         let source = include_str!("maintenance.rs");
         let resume = &source[source.find("    if recover {\n        let report").unwrap()..];
@@ -11388,9 +11590,24 @@ pub(crate) mod tests {
             said.to_string(),
             "immich was not ready after 5 minutes; then: jellyfin was not ready after 5 minutes"
         );
+        assert!(said.is(ErrorKind::WayBackFailed));
         let (said, undone) = failed_run(Error::new("refused"), Some("updating"), None);
         assert!(undone);
         assert_eq!(said.to_string(), "refused");
+        assert!(!said.is(ErrorKind::WayBackFailed));
+        // A way back that failed is known by the report's flag, whatever its reason says;
+        // a report of 2.0.0-rc.14 or earlier, without one, by its words.
+        for (saved, failed) in [
+            (json!({"reason": "Reworded", "way_back_failed": true}), true),
+            (
+                json!({"reason": "a; then: b", "way_back_failed": false}),
+                false,
+            ),
+            (json!({"reason": "immich: refused; then: not ready"}), true),
+            (json!({"reason": "refused"}), false),
+        ] {
+            assert_eq!(way_back_failed_in(&saved), failed, "{saved}");
+        }
         // The same check cut off, finished at the next start.
         let report =
             crate::testkit::temp_dir().join(format!("neko-unwell-{}.json", std::process::id()));
@@ -11525,7 +11742,13 @@ pub(crate) mod tests {
     }
     #[test]
     fn only_damage_on_the_usb_drive_stops_the_monthly_run() {
-        assert!(usb_damage(&Error::new(&format!(
+        let damage = backup::damaged(&["2 HDD archive files no longer match".to_string()]);
+        assert!(usb_damage(&damage), "{damage}");
+        // Damage whatever its words: a rewording never lets the monthly run go on to
+        // update over damaged backups.
+        assert!(usb_damage(&damage.reworded("Reworded")));
+        // Nor do the words alone make damage of a drive that could not be checked.
+        assert!(!usb_damage(&Error::new(&format!(
             "{}2 HDD archive files no longer match",
             backup::INTEGRITY
         ))));
@@ -11572,7 +11795,9 @@ pub(crate) mod tests {
         assert!(night_ran_out(&data));
         clear_night_ran_out(&data);
         assert!(!night_ran_out(&data));
-        assert!(!NIGHT_TOO_SHORT.starts_with(NIGHT_ENDED)); // a failure, not "done in part"
+        // A failure, not "done in part".
+        let too_short = night_ended(&json!({}), true, false, &data);
+        assert!(!night_was_over(&too_short), "{too_short}");
         let source = include_str!("maintenance.rs");
         let first = &source[source.find("fn checks_first(").unwrap()..];
         assert!(
@@ -11624,7 +11849,7 @@ pub(crate) mod tests {
             |_| panic!("waited"),
             || {
                 tries.set(tries.get() + 1);
-                Err(Error::new(digest))
+                Err(pull_failed(digest))
             },
         );
         assert!(r.is_err());

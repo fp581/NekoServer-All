@@ -178,6 +178,7 @@ impl Rebuild<'_> {
             last_recheck_result: v.last_recheck_result.clone(),
             capacity_bytes: v.capacity_bytes,
             observed: false,
+            last_recheck_damaged: v.last_recheck_damaged,
         })
     }
 

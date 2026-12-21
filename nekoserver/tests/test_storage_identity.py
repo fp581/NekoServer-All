@@ -244,6 +244,24 @@ class SubvolumeCheckTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'exit 2'):
             neko_common.verify_storage(self.CONFIG, ask=lambda *a: (2, ''))
 
+    def test_a_drive_not_connected_names_its_fix_by_its_id(self):
+        import known_fixes
+
+        said = 'NekoServer runtime reason id: drive_missing\nNekoServer runtime failed: Reworded. No success recorded.'
+        with self.assertRaises(known_fixes.KnownFailure) as refused:
+            neko_common.verify_storage(self.CONFIG, ask=lambda *a: (1, said))
+        self.assertEqual((str(refused.exception), refused.exception.reason_id), ('Reworded.', 'drive_missing'))
+        import native_runtime
+
+        self.assertEqual(native_runtime.REASON_ID_LINE, 'NekoServer runtime reason id: ')  # a format
+        # The USB drive not plugged in shares that fix.
+        self.assertEqual(known_fixes.fix_for('Reworded', 'usb_missing')['id'], 'drive_missing')
+        # An id setup does not know is no known fix: the words, as before.
+        unknown = said.replace('drive_missing', 'later_kind')
+        with self.assertRaises(RuntimeError) as plain:
+            neko_common.verify_storage(self.CONFIG, ask=lambda *a: (1, unknown))
+        self.assertNotIsInstance(plain.exception, known_fixes.KnownFailure)
+
     def test_the_tree_is_read_as_the_runtime_reads_it(self):
         with mock.patch.object(neko_common, 'findmnt', return_value='u btrfs /dev/sdb1[/]'):
             self.assertEqual(neko_common.mounted_identity('/x'), ('u', 'btrfs', ''))

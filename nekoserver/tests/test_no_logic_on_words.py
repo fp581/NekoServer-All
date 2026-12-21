@@ -96,6 +96,7 @@ ALLOWED = {
     'modules/server_os.py: NAS_WATCH_OWNED': "a unit's Description NekoServer knows its own unit by (frozen)",
     'modules/storage.py: INSTALL_BEGIN': OWN_FILE + ' (/etc/fstab)',
     'native_runtime.py: NO_SUCCESS': "OPEN (B16): the Rust runtime's failure line; it is to send the reason as a field",
+    'native_runtime.py: REASON_ID_LINE': "the runtime's line naming a failure's id (main.rs REASON_ID_LINE, a format pinned on both sides)",
     'native_runtime.py: RUNTIME_FAILED': "OPEN (B16): the Rust runtime's failure line; it is to send the reason as a field",
     'neko_common.py: BROKEN_PROGRAM': "a container's own output (the C library's message), English",
     'neko_common.py: _not_downloaded': "Python's ssl error (OpenSSL), English only",

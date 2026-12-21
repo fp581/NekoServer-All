@@ -49,7 +49,13 @@ pub fn kits_on(mount: &Path) -> Vec<PathBuf> {
     found.sort();
     found
 }
+/// The first line of every Recovery Kit file. A format, never reworded or translated:
+/// kits stay on USB keys for years and are opened by whatever release a household runs
+/// then (`open`, and by hand as FAMILY-NEST.md says).
 const FIRST_LINE: &str = "NekoServer Recovery Kit 1";
+/// How the kit's second line begins, before the day it was saved and its nest. A format
+/// like FIRST_LINE: `open` skips this line, and `find_command` reads the rest of it.
+const SAVED_LABEL: &str = "Saved:";
 /// The shortest passphrase a kit takes.
 pub const SHORTEST: usize = 12;
 const OPENSSL: [&str; 7] = [
@@ -131,7 +137,7 @@ pub fn seal(invite: &Invite, passphrase: &str) -> Result<String> {
         invite.from.as_str()
     };
     Ok(format!(
-        "{FIRST_LINE}\nSaved: {} (nest: {who})\n{}",
+        "{FIRST_LINE}\n{SAVED_LABEL} {} (nest: {who})\n{}",
         chrono::Local::now().format("%Y-%m-%d"),
         String::from_utf8_lossy(&sealed)
     ))
@@ -144,7 +150,7 @@ pub fn open(text: &str, passphrase: &str) -> Result<Invite> {
         return Err(Error::new("This is not a NekoServer Recovery Kit"));
     }
     let body: String = lines
-        .filter(|l| !l.starts_with("Saved:"))
+        .filter(|l| !l.starts_with(SAVED_LABEL))
         .map(|l| format!("{}\n", l.trim()))
         .collect();
     let plain = openssl(&["-d", "-a"], body.as_bytes(), passphrase)?;
@@ -308,7 +314,7 @@ fn find_command(folder: &Path) -> Result<()> {
                 .unwrap_or_default();
             let saved = text
                 .lines()
-                .find_map(|l| l.strip_prefix("Saved: "))
+                .find_map(|l| l.strip_prefix(SAVED_LABEL).map(str::trim_start))
                 .unwrap_or("");
             let found = serde_json::json!({"kit": kit, "label": drive.label, "size": drive.size, "saved": saved});
             println!("{found}");
@@ -365,6 +371,39 @@ mod tests {
         assert!(check_passphrase("short").is_err());
         assert!(check_passphrase("123456789012").is_err());
         assert!(check_passphrase("correct horse battery").is_ok());
+    }
+
+    /// A kit as releases since 2.0.0-rc.1 save it, with the test invite `sample()`
+    /// sealed with the passphrase "correct horse battery".
+    const SAVED_KIT: &str = "NekoServer Recovery Kit 1
+Saved: 2026-11-30 (nest: Gran)
+U2FsdGVkX1+nnWHYUMsRVTh4r0RrAzj6QufaVLNdFw8cUhY0j/OCGUXEQeA8JuRd
++1WkeYuRY2Eu+/+wp9dMUk4mjEn0xfKJOaJbtcaFol4s3l8UffDcB48in907aq6t
+NtRl5b9jOWVQIAzmlCAXGnnpr8hU2CBWFymsbE4yeRmvKdD0tV29gtS01I4ujfit
+E1p8BLa90C+UJJF/dKGcNogwPmvmglI1zJtrra2rdLSMWsWkJ0pxU70vfHERYbVR
+dwh5watdTg9nZIapJ+aYheKQP2dydVxq85Ju4p+m3oPC7zToo5VvozJL2Wog7olm
+QHEhYMIjDLx5hK1PrxPoluyhK9gryD2hH+v3BSLQsi+O6lr6a55S01LTWi5mPl27
+0LZ5MAuwCnm7/DfpWGq3veXNvfwbD+2ZZk9MUslS2eO36TY57lmgx3Q33dn8URRC
+";
+
+    /// The kit's first line and its "Saved:" label are a file format: their bytes never
+    /// change, and a kit saved by an earlier release still opens.
+    #[test]
+    fn the_kit_format_is_pinned_and_an_earlier_kit_opens() {
+        assert_eq!(FIRST_LINE.as_bytes(), b"NekoServer Recovery Kit 1");
+        assert_eq!(SAVED_LABEL.as_bytes(), b"Saved:");
+        if !openssl_here() {
+            return;
+        }
+        assert_eq!(open(SAVED_KIT, "correct horse battery").unwrap(), sample());
+        let text = seal(&sample(), "correct horse battery").unwrap();
+        let mut lines = text.lines();
+        assert_eq!(lines.next(), Some(FIRST_LINE));
+        let saved = lines.next().unwrap();
+        assert!(
+            saved.starts_with("Saved: ") && saved.ends_with(" (nest: Gran)"),
+            "{saved}"
+        );
     }
 
     #[test]

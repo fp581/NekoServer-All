@@ -452,9 +452,17 @@ fn check(
             ..Seen::default()
         },
     );
+    Ok(checked_said(number, &checked))
+}
+
+/// What a check of card `number` found, in words.
+fn checked_said(number: u64, checked: &recheck::Checked) -> String {
     let fine = common::plural(checked.fine, "copy", "copies");
     if checked.damaged.is_empty() {
-        return Ok(format!("Card {number} is checked. All {fine} are fine."));
+        return match checked.fine {
+            1 => format!("Card {number} is checked. Its 1 copy is fine."),
+            _ => format!("Card {number} is checked. All {fine} are fine."),
+        };
     }
     let mut words = format!(
         "Card {number} is checked. {fine} fine, {} damaged ({}).",
@@ -469,12 +477,29 @@ fn check(
             if checked.waiting.len() == 1 { "that file".to_string() } else { format!("those {} files", checked.waiting.len()) }
         ));
     }
-    Ok(words)
+    words
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A card with one copy, all fine, is said with "is" (it said "All 1 copy are fine").
+    #[test]
+    fn a_check_of_one_fine_copy_is_said_in_good_english() {
+        let fine = |n: u64| recheck::Checked {
+            fine: n,
+            ..Default::default()
+        };
+        assert_eq!(
+            checked_said(2, &fine(1)),
+            "Card 2 is checked. Its 1 copy is fine."
+        );
+        assert_eq!(
+            checked_said(2, &fine(3)),
+            "Card 2 is checked. All 3 copies are fine."
+        );
+    }
 
     #[test]
     fn a_oneshot_that_is_activating_is_running() {

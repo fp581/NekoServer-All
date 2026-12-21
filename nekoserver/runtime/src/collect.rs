@@ -1,7 +1,7 @@
 /// Every monitored app (shared.json); notify.rs names an alert for each (checked by a test).
 pub(crate) use crate::common::APPS;
 use crate::{
-    common::{self, num, probe, round, turned_read_only, Error, Result},
+    common::{self, num, probe, round, turned_read_only, Error, ErrorKind, Result},
     Args, VERSION,
 };
 use regex::Regex;
@@ -447,6 +447,39 @@ const SMART_ERRORS: &str =
     "Its own health check (SMART) reports errors, now or in the past. Check the drive";
 const SMART_ASLEEP: &str =
     "Its health is not known yet. The drive is asleep or does not report it, and NekoServer does not wake it to ask";
+/// Each SMART finding: its id (saved beside the words as "reason_code", a format) and its
+/// words.
+const SMART_REASONS: [(&str, &str); 9] = [
+    ("passed", SMART_PASSED),
+    ("failed", SMART_FAILED),
+    ("nvme_critical", NVME_CRITICAL),
+    ("nvme_worn", NVME_WORN),
+    ("ssd_worn", SSD_WORN),
+    ("bad_sectors", BAD_SECTORS),
+    ("spare_sectors", SPARE_SECTORS),
+    ("smart_errors", SMART_ERRORS),
+    ("asleep", SMART_ASLEEP),
+];
+/// `r` says the SMART finding `code` (SMART_REASONS): its id and its words.
+fn smart_said(r: &mut Value, code: &str) {
+    let words = SMART_REASONS
+        .iter()
+        .find(|(id, _)| *id == code)
+        .map_or("", |(_, words)| words);
+    r["reason_code"] = json!(code);
+    r["reason"] = json!(words);
+}
+/// The SMART finding a reading names: its "reason_code"; for one saved by 2.0.0-rc.14 or
+/// earlier, which has none, its words as those releases wrote them (the same words then).
+fn smart_code(reading: &Value) -> Option<&'static str> {
+    let found = |hit: &dyn Fn(&(&str, &str)) -> bool| {
+        SMART_REASONS.iter().find(|row| hit(row)).map(|row| row.0)
+    };
+    match reading["reason_code"].as_str() {
+        Some(code) => found(&|row| row.0 == code),
+        None => found(&|row| reading["reason"] == row.1),
+    }
+}
 /// How much of a SATA SSD's rated writes are used, in percent (the standard "Percentage
 /// Used Endurance Indicator" of its device statistics, page 7), or Null. NVMe drives
 /// report wear in their own health log; this covers SATA SSDs (a common app SSD).
@@ -463,11 +496,11 @@ fn sata_wear(v: &Value) -> Value {
     num(used, 0.0, 255.0)
 }
 fn smart_summary(v: &Value, code: i32) -> Value {
-    let mut r =
-        json!({"status":"unknown","temperature":null,"wear_percent":null,"reason":SMART_ASLEEP});
+    let mut r = json!({"status":"unknown","temperature":null,"wear_percent":null});
+    smart_said(&mut r, "asleep");
     if let Some(pass) = v["smart_status"]["passed"].as_bool() {
         r["status"] = json!(if pass { "pass" } else { "fail" });
-        r["reason"] = json!(if pass { SMART_PASSED } else { SMART_FAILED });
+        smart_said(&mut r, if pass { "passed" } else { "failed" });
     } else {
         return r;
     }
@@ -489,33 +522,32 @@ fn smart_summary(v: &Value, code: i32) -> Value {
     );
     if critical.as_f64().map(|n| n != 0.0).unwrap_or(false) {
         r["status"] = json!("fail");
-        r["reason"] = json!(NVME_CRITICAL);
+        smart_said(&mut r, "nvme_critical");
     } else if r["status"] == "pass" && r["wear_percent"].as_f64().unwrap_or(0.0) >= 90.0 {
         r["status"] = json!("warning");
-        r["reason"] = json!(
-            if v["nvme_smart_health_information_log"]["percentage_used"].is_null() {
-                SSD_WORN
-            } else {
-                NVME_WORN
-            }
-        );
+        let worn = if v["nvme_smart_health_information_log"]["percentage_used"].is_null() {
+            "ssd_worn"
+        } else {
+            "nvme_worn"
+        };
+        smart_said(&mut r, worn);
     }
     if let Some(table) = v["ata_smart_attributes"]["table"].as_array() {
         for row in table {
             if num(&row["raw"]["value"], 0.0, 1e18).as_f64().unwrap_or(0.0) > 0.0 {
                 if row["id"] == 197 || row["id"] == 198 {
                     r["status"] = json!("fail");
-                    r["reason"] = json!(BAD_SECTORS);
+                    smart_said(&mut r, "bad_sectors");
                 } else if row["id"] == 5 && r["status"] == "pass" {
                     r["status"] = json!("warning");
-                    r["reason"] = json!(SPARE_SECTORS);
+                    smart_said(&mut r, "spare_sectors");
                 }
             }
         }
     }
     if code >= 0 && code & 0b11111000 != 0 && r["status"] == "pass" {
         r["status"] = json!("warning");
-        r["reason"] = json!(SMART_ERRORS);
+        smart_said(&mut r, "smart_errors");
     }
     r
 }
@@ -552,23 +584,17 @@ fn smart(source: &str, identity: &str, cache: &mut Value, now: f64, interval: f6
     let key = format!("{identity}|{dev}");
     let old = &cache[&key];
     let stamp = num(&old["checked_at"], 0.0, now).as_f64();
-    // A reading with words of its own (or of an older version) is asked again.
-    let reasons = [
-        SMART_PASSED,
-        SMART_FAILED,
-        NVME_CRITICAL,
-        NVME_WORN,
-        SSD_WORN,
-        BAD_SECTORS,
-        SPARE_SECTORS,
-        SMART_ERRORS,
-        SMART_ASLEEP,
-    ];
-    if ["pass", "warning", "fail", "unknown"].contains(&text(&old["status"]))
-        && reasons.contains(&text(&old["reason"]))
-        && stamp.map(|s| now - s < interval).unwrap_or(false)
-    {
-        return json!({"status":old["status"],"temperature":num(&old["temperature"],1.0,150.0),"wear_percent":num(&old["wear_percent"],0.0,1000.0),"checked_at":old["checked_at"],"reason":old["reason"]});
+    // A reading with a finding this release does not know is asked again; a known one is
+    // said in this release's words.
+    let known = smart_code(old);
+    if let (Some(code), true, true) = (
+        known,
+        ["pass", "warning", "fail", "unknown"].contains(&text(&old["status"])),
+        stamp.is_some_and(|s| now - s < interval),
+    ) {
+        let mut kept = json!({"status":old["status"],"temperature":num(&old["temperature"],1.0,150.0),"wear_percent":num(&old["wear_percent"],0.0,1000.0),"checked_at":old["checked_at"]});
+        smart_said(&mut kept, code);
+        return kept;
     }
     let (code, s) = probe(&smart_command(&dev), 15);
     let v: Value = serde_json::from_str(&s).unwrap_or_else(|_| empty());
@@ -1996,11 +2022,14 @@ fn restart_done(saved: &mut Value, booted: f64) {
     }) else {
         return;
     };
-    let left: Vec<Value> = lines
-        .iter()
-        .filter(|l| !crate::system_update::asks_restart(l.as_str().unwrap_or("")))
-        .cloned()
-        .collect();
+    // The lines that ask for the restart: as the report names them, or for a report of
+    // 2.0.0-rc.14 or earlier, which does not, by their words.
+    let asked = saved["restart_lines"].as_array();
+    let asks = |line: &Value| match asked {
+        Some(asked) => asked.contains(line),
+        None => crate::system_update::old_asks_restart(line.as_str().unwrap_or("")),
+    };
+    let left: Vec<Value> = lines.iter().filter(|l| !asks(l)).cloned().collect();
     if left.is_empty() {
         saved["status"] = json!("pass");
         saved["last_success"] = saved["last_partial"].clone();
@@ -2390,8 +2419,16 @@ pub(crate) const USB_FULL: &str = "The USB drive is full. Don't delete anything 
 /// be taken away, so this asks the person to plug it in: a warning, not an urgent failure
 /// that would wake the phone every night while the drive stays away.
 fn usb_was_away(saved: &Value) -> bool {
-    text(&saved["reason"]) == common::sanitize(crate::backup::USB_MISSING)
+    match saved["reason_id"].as_str() {
+        Some(id) => id == "usb_missing",
+        None => text(&saved["reason"]) == common::sanitize(OLD_USB_MISSING),
+    }
 }
+/// The weekly copy's reason for a USB drive not plugged in, as releases up to
+/// 2.0.0-rc.14 saved it in its report with no "reason_id": such a report is still read
+/// as the drive away until the next weekly run writes its own. Never shown, never
+/// reworded.
+const OLD_USB_MISSING: &str = "External drive missing: the USB backup drive you chose at setup is not plugged in. Plug it in. If you replaced it with a new one, remove \"external_backup_uuid\" under \"photos\" in my-config.json, then run setup again to choose it: sudo bash install.sh";
 fn with_full_usb_advice(key: &str, said: String) -> String {
     if key == "external" && said.contains("No space left on device") {
         format!("{said} {USB_FULL}")
@@ -2680,7 +2717,7 @@ fn media(report: Option<&MediaReport>) -> Value {
                 let state = text(&v["result"]);
                 if re.is_match(key) && ["pass", "warning", "fail", "needs_setup"].contains(&state) {
                     r["checks"].as_array_mut().unwrap().push(
-                        json!({"name":key.replace('_'," ").replace(':'," · "),"status":state}),
+                        json!({"key":key,"name":key.replace('_'," ").replace(':'," · "),"status":state}),
                     );
                     let count = r["counts"][state].as_u64().unwrap_or(0) + 1;
                     r["counts"][state] = json!(count);
@@ -3006,11 +3043,12 @@ fn space_advice(id: &str, full: bool) -> &'static str {
 }
 /// What a drive's health alert says: what its own health check (SMART) found, in plain
 /// words, and what to do: the drive may fail and should be replaced while it still works.
-fn health_advice(id: &str, reason: &str, failing: bool) -> String {
-    let found = match reason {
-        BAD_SECTORS | SPARE_SECTORS => reason,
-        SMART_FAILED | NVME_CRITICAL => SMART_FAILED,
-        NVME_WORN | SSD_WORN => NVME_WORN,
+fn health_advice(id: &str, code: Option<&str>, failing: bool) -> String {
+    let found = match code {
+        Some("bad_sectors") => BAD_SECTORS,
+        Some("spare_sectors") => SPARE_SECTORS,
+        Some("failed" | "nvme_critical") => SMART_FAILED,
+        Some("nvme_worn" | "ssd_worn") => NVME_WORN,
         _ => "Its own health check (SMART) reports errors",
     };
     let what = match (id, failing) {
@@ -3107,7 +3145,7 @@ fn nas_held(s: &Value) -> bool {
 /// The apps that are stopped (exited, never started or dead) while the app SSD or the
 /// media HDD is missing, or while the NAS check holds them: they are stopped on purpose,
 /// and start again by themselves once the drive is back (or takes writes again).
-fn held_apps(s: &Value) -> Vec<&str> {
+fn held_apps(s: &Value) -> Vec<&Value> {
     let away = s["storage"]
         .as_array()
         .into_iter()
@@ -3130,9 +3168,12 @@ fn held_apps(s: &Value) -> Vec<&str> {
                 || (["exited", "created", "dead"].contains(&text(&a["state"]))
                     && (any_stopped || for_shares.contains(&text(&a["id"]))))
         })
-        .map(|a| text(&a["name"]))
-        .filter(|n| !n.is_empty())
+        .filter(|a| !text(&a["name"]).is_empty())
         .collect()
+}
+/// The names of the apps `held` (held_apps), for the words of an alert.
+fn names_of<'a>(held: &[&'a Value]) -> Vec<&'a str> {
+    held.iter().map(|a| text(&a["name"])).collect()
 }
 /// What the check of your shared folders found (shared_folders.rs), from its report on
 /// the app SSD: each folder, the share it is on, whether it answers, and the apps it
@@ -3242,9 +3283,11 @@ fn docker_silent_since(silent: bool, previous: &Value, cpu: &Value, now: f64) ->
     })
 }
 /// What Docker's alert says when it is down: the apps it stopped and how to start it.
-fn docker_down_advice(apps: &[&str]) -> String {
+/// `command`: how Docker is started again ("start", or "restart" when it runs but does
+/// not answer).
+fn docker_down_advice(apps: &[&str], command: &str) -> String {
     format!(
-        "None of the apps run without it ({}). Restart your server, or start Docker again with this command: sudo systemctl start docker. The apps start with it. If a drive is not connected, connect it first. If Docker stops again, this command shows why: sudo journalctl -u docker.service -n 60",
+        "None of the apps run without it ({}). Restart your server, or start Docker again with this command: sudo systemctl {command} docker. The apps start with it. If a drive is not connected, connect it first. If Docker stops again, this command shows why: sudo journalctl -u docker.service -n 60",
         apps.join(", ")
     )
 }
@@ -3252,10 +3295,10 @@ fn docker_down_advice(apps: &[&str]) -> String {
 /// instead of one "stopped" per app: decided here, once.
 fn mark_held(s: &mut Value) {
     apps_without_docker(s);
-    let held: Vec<String> = held_apps(s).into_iter().map(String::from).collect();
+    let held: Vec<Value> = held_apps(s).iter().map(|a| a["id"].clone()).collect();
     if let Some(apps) = s["applications"].as_array_mut() {
         for a in apps {
-            let on_hold = held.iter().any(|n| a["name"] == n.as_str());
+            let on_hold = held.contains(&a["id"]);
             a["held"] = json!(on_hold);
         }
     }
@@ -3305,13 +3348,39 @@ fn setup_unfinished(report: &Value) -> Value {
                 .take(6)
                 .map(|line| chars(line, 600))
                 .collect();
-            json!({"id": chars(text(&step["id"]), 60), "title": chars(text(&step["title"]), 120),
+            // Which step is setup's "press Retry", as setup says (known_fixes.py retry_step).
+            let mut row = json!({"id": chars(text(&step["id"]), 60), "title": chars(text(&step["title"]), 120),
                 "reason": chars(text(&step["reason"]), 1000),
-                "fix": chars(text(&step["fix"]["title"]), 200), "fix_steps": fix_steps})
+                "fix": chars(text(&step["fix"]["title"]), 200), "fix_steps": fix_steps});
+            // Which step is setup's "press Retry", when setup says (known_fixes.py
+            // retry_step; null: none of them).
+            if let Some(retry) = step["fix"].get("retry_step") {
+                row["retry_step"] = json!(retry.as_u64().filter(|n| *n < 6));
+            }
+            row
         })
         .collect();
     json!({ "unfinished": steps })
 }
+/// A fix's steps the page can say: all but setup's "press Retry" (the page has no Retry
+/// button), known by its number (`retry_step`); in a report an older setup wrote, without
+/// one, by its frozen first words (OLD_RETRY_STEP).
+fn page_steps<'a>(step: &Value, lines: &[&'a str]) -> Vec<&'a str> {
+    let retry = step["retry_step"].as_u64();
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(at, line)| match retry {
+            Some(retry) => *at as u64 != retry,
+            None if step["retry_step"].is_null() && step.get("retry_step").is_some() => true,
+            None => !line.starts_with(OLD_RETRY_STEP),
+        })
+        .map(|(_, line)| *line)
+        .collect()
+}
+/// How setup's "press Retry" step began in the reports of 2.0.0-rc.14 and earlier, which
+/// do not number it. Never shown, never reworded.
+const OLD_RETRY_STEP: &str = "Then press Retry";
 /// What Needs attention says of a setup step that failed: its reason, the fix when
 /// there is one, and the command to run. Setup itself is never started from the page:
 /// that would be root's setup run from a web page.
@@ -3323,14 +3392,13 @@ fn setup_step_detail(step: &Value) -> String {
     let fix = text(&step["fix"]);
     if !fix.is_empty() {
         said.push_str(&format!(" What usually fixes it: {fix}."));
-        for (number, line) in step["fix_steps"]
+        let lines: Vec<&str> = step["fix_steps"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
-            .filter(|line| !line.starts_with("Then press Retry"))
-            .enumerate()
-        {
+            .collect();
+        for (number, line) in page_steps(step, &lines).into_iter().enumerate() {
             said.push_str(&format!(" {}. {line}", number + 1));
         }
     }
@@ -3434,7 +3502,8 @@ pub(crate) fn alerts(s: &Value) -> Value {
     startup_alerts(&mut out, s);
     // Apps stopped on purpose while a drive is missing are named in that drive's alert,
     // not raised one by one (each with advice that can't help): one alert to act on.
-    let held = held_apps(s);
+    let held_rows = held_apps(s);
+    let held = names_of(&held_rows);
     let named = drive_alerts(&mut out, s, &held);
     nas_target_alerts(&mut out, s);
     for a in s["arrays"].as_array().into_iter().flatten() {
@@ -3443,7 +3512,7 @@ pub(crate) fn alerts(s: &Value) -> Value {
     load_alerts(&mut out, s);
     nas_hold_alert(&mut out, s, &held, named);
     for a in s["applications"].as_array().into_iter().flatten() {
-        if !held.contains(&text(&a["name"])) {
+        if !held_rows.iter().any(|h| h["id"] == a["id"]) {
             app_alert(&mut out, a);
         }
     }
@@ -3484,7 +3553,7 @@ fn nest_backup(one: &crate::nest::Place, id: String) -> Option<Value> {
     let tested = crate::nest::read(&one.client_file("restore-tested.json"));
     Some(
         json!({"id": id, "from": invite.from, "state": status["state"],
-        "message": status["message"], "last_success": status["last_success"]["at"],
+        "message": status["message"], "hold": status["hold"], "last_success": status["last_success"]["at"],
         "paired_at": modified_at(&one.pairing_file()),
         "no_folders": crate::nest::client::folders(&settings).is_empty(),
         "missing_folders": status["missing_folders"],
@@ -3645,11 +3714,11 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
         let message = text(&nest["message"]).to_string();
         // A hold (nest::client::backup_held) is no fault of the connection: it says itself
         // what ends it.
-        let held = [
-            crate::nest::client::RESTORE_AT_WORK,
-            crate::nest::client::SETUP_RESTORE_UNFINISHED,
-        ]
-        .contains(&message.as_str());
+        use crate::nest::client::{hold_of, Hold};
+        let held = matches!(
+            hold_of(nest),
+            Some(Hold::RestoreAtWork | Hold::SetupRestore)
+        );
         let (title, detail) = match (failed, stale, last) {
             (true, _, _) if held => (
                 format!("Backups to {who} wait until setup's restore is done"),
@@ -3970,8 +4039,8 @@ fn startup_alerts(out: &mut Alerts, s: &Value) {
         // services everything else depends on must start with the computer.
         let name = text(&unit["unit"]);
         let core = !name.ends_with(".timer") || name == "nekoserver-dashboard-collect.timer";
-        let docker_apps = (name == "docker.service" && !without_docker.is_empty())
-            .then(|| docker_down_advice(&without_docker));
+        let docker_down = name == "docker.service" && !without_docker.is_empty();
+        let docker_apps = docker_down.then(|| docker_down_advice(&without_docker, "start"));
         // Enabled is not the same as healthy: a failed service is reported either way
         // (a finished one-shot, such as a resume service, is "inactive", not failed).
         if unit["active"] == "failed" {
@@ -3993,16 +4062,13 @@ fn startup_alerts(out: &mut Alerts, s: &Value) {
                 format!("{} is not running", text(&unit["name"])),
                 docker_apps.as_deref().unwrap_or("It is stopped. If a drive is not connected, connect it and restart your server. Otherwise the guide shows how to start it."),
             );
-        } else if let Some(apps) = docker_apps {
+        } else if docker_down {
             // Running, yet it has not answered for DOCKER_SILENT (apps_without_docker).
             out.add(
                 format!("startup:{name}:silent"),
                 "critical",
                 "Docker is not answering, so the apps' state is not known".into(),
-                &apps.replace(
-                    "sudo systemctl start docker",
-                    "sudo systemctl restart docker",
-                ),
+                &docker_down_advice(&without_docker, "restart"),
             );
         }
         if core && unit["enabled"] == false {
@@ -4043,6 +4109,8 @@ fn running_on<'a>(s: &'a Value, d: &Value) -> Vec<&'a str> {
         .map(|a| text(&a["name"]))
         .collect()
 }
+/// Said of a drive that is connected but did not answer when asked how much space it has.
+const NOT_ANSWERING: &str = "The drive is connected, but it did not answer when NekoServer asked how much space it has. Files on it may be out of reach until it answers. Wait a minute. If it stays like this, check the drive's cable and power, or, for a drive on a network storage box, that the box is on.";
 const GONE_FOR_GOOD: &str = " If you no longer have this drive, first press Disconnect folder for each of its folders on the Media folders page. Then press Stop using this drive on the Drives page.";
 /// A drive that is away, has errors, waits, turned read-only or is filling up.
 /// `stopped`: the apps held while it is away, when its alert names them; `running`: the
@@ -4050,7 +4118,21 @@ const GONE_FOR_GOOD: &str = " If you no longer have this drive, first press Disc
 fn drive_state_alert(out: &mut Alerts, d: &Value, stopped: &str, running: &str) {
     let id = text(&d["id"]);
     let name = text(&d["name"]);
-    if d["status"] != "mounted" {
+    if d["status"] == UNANSWERED {
+        // Connected, but its space check got no answer: never said as not connected.
+        let mut detail = NOT_ANSWERING.to_string();
+        if !running.is_empty() {
+            detail.push_str(&format!(
+                " These apps may not reach their files until it answers: {running}."
+            ));
+        }
+        out.add(
+            format!("mount:{id}"),
+            "critical",
+            format!("{name} is not responding"),
+            &detail,
+        );
+    } else if d["status"] != "mounted" {
         let mut detail = unavailable_detail(text(&d["status"]), stopped);
         if !running.is_empty() {
             detail.push_str(&format!(
@@ -4066,7 +4148,7 @@ fn drive_state_alert(out: &mut Alerts, d: &Value, stopped: &str, running: &str) 
             format!("mount:{id}"),
             "critical",
             if d["status"] == "wrong_drive" {
-                format!("{name}: another drive is in its place")
+                format!("{name}: different drive detected")
             } else {
                 format!("{name} is not connected")
             },
@@ -4126,7 +4208,7 @@ fn drive_health_alert(out: &mut Alerts, d: &Value) {
             } else {
                 format!("{name} may fail")
             },
-            &health_advice(id, text(&d["smart"]["reason"]), failing),
+            &health_advice(id, smart_code(&d["smart"]), failing),
         );
     }
 }
@@ -4406,9 +4488,9 @@ fn media_alerts(out: &mut Alerts, s: &Value) {
         .into_iter()
         .flatten()
         .filter(|c| c["status"] == "fail")
-        .map(|c| text(&c["name"]))
+        .map(|c| text(&c["key"]))
         .collect();
-    let only_held = !failed.is_empty() && failed.iter().all(|name| held_ids.contains(name));
+    let only_held = !failed.is_empty() && failed.iter().all(|key| held_ids.contains(key));
     if s["media"]["counts"]["fail"].as_u64().unwrap_or(0) > 0 && !only_held {
         out.add(
             "media-failure".into(),
@@ -4633,7 +4715,7 @@ fn home_network(cfg: &Value) -> Value {
 fn home_network_status(cfg: &Value, rows: Option<&Value>) -> &'static str {
     match rows.map(|rows| crate::startup::lan(cfg, rows)) {
         Some(Ok(())) => "ok",
-        Some(Err(e)) if e.to_string() == crate::startup::LAN_GONE => "moved",
+        Some(Err(e)) if e.is(ErrorKind::LanGone) => "moved",
         _ => "unknown",
     }
 }
@@ -5128,6 +5210,15 @@ type LastAdd = (String, &'static str, Option<String>);
 /// card to the add before it (add_apps.py keeps that one as "earlier"). An add a restart cut
 /// off shows "unfinished" while a step of it is cut off in `states` (step_cut_off): its own
 /// step may be done while its address, backup or tile is not.
+/// Whether two of setup's step records (state.json) failed or wait for the same reason:
+/// by their `reason_id` when both have one (setup saves it beside the words), else by
+/// the words, as a record an older setup wrote holds only those.
+fn same_reason(now: &Value, then: &Value) -> bool {
+    match (now["reason_id"].as_str(), then["reason_id"].as_str()) {
+        (Some(id), Some(was)) => id == was,
+        _ => now["reason"] == then["reason"],
+    }
+}
 fn last_add(
     mut report: Value,
     setup_ran: Option<f64>,
@@ -5167,9 +5258,7 @@ fn last_add(
             .into_iter()
             .flatten()
             .map(|step| (&states[text(step)], &before[text(step)]))
-            .filter(|(now, then)| {
-                now["status"] != then["status"] || now["reason"] != then["reason"]
-            })
+            .filter(|(now, then)| now["status"] != then["status"] || !same_reason(now, then))
             .map(|(now, _)| now)
             .find(|r| {
                 matches!(
@@ -5517,6 +5606,18 @@ mod add_apps_tests {
         earlier["before"] = json!({"accounts": {"status": "needs_setup", "reason": "Account setup pending for: seerr"}});
         fs::write(data.join("reports/jobs/add.json"), earlier.to_string()).unwrap();
         assert_eq!(shown(0)["state"], "installed");
+        // The same wait reworded by a later setup (its id kept beside the words) is still
+        // the one from before; another id is another wait.
+        let reworded = |id: &str| {
+            json!({"media": {"status": "success"}, "accounts": {"status": "needs_setup",
+                "reason": "Reworded", "reason_id": id}})
+        };
+        earlier["before"]["accounts"]["reason_id"] = json!("login_waits");
+        fs::write(data.join("reports/jobs/add.json"), earlier.to_string()).unwrap();
+        fs::write(&state_file, reworded("login_waits").to_string()).unwrap();
+        assert_eq!(shown(0)["state"], "installed");
+        fs::write(&state_file, reworded("another_wait").to_string()).unwrap();
+        assert_eq!(shown(0)["state"], "needs_you");
         fs::write(&state_file, r#"{"media": {"status": "success"}}"#).unwrap();
         // A Try again refused (a backup was running) leaves the failed add's state.
         let refused = json!({"format": "neko-add-v1", "item": "media_music", "status": "refused",
@@ -6249,11 +6350,63 @@ mod os_tests {
         let detail = text(&found[0]["detail"]);
         assert!(detail.starts_with("/mnt/tank/films on nas:/tank is not connected. Jellyfin, Radarr are stopped until it is connected again"), "{detail}");
         // Held on purpose: those two; Navidrome, stopped for another reason, is not.
-        assert_eq!(held_apps(&s), ["Jellyfin", "Radarr"]);
+        assert_eq!(names_of(&held_apps(&s)), ["Jellyfin", "Radarr"]);
         // No report: nothing said, nothing held.
         let plain = json!({"storage": s["storage"], "applications": s["applications"]});
         assert!(held_apps(&plain).is_empty());
         assert!(!alerts(&plain).to_string().contains("share:"));
+    }
+    /// A drive that is connected but did not answer the space check is said so, never as
+    /// not connected; another drive in its place is "different drive detected", as the
+    /// page says.
+    #[test]
+    fn a_drive_that_does_not_answer_is_not_said_as_not_connected() {
+        let s = json!({"storage": [
+            {"id": "media_hdd", "name": "Media drive", "status": UNANSWERED},
+            {"id": "data_ssd", "name": "Apps drive", "status": "wrong_drive"}]});
+        let shown = alerts(&s);
+        let said: Vec<(&str, &str)> = shown
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|a| text(&a["id"]).starts_with("mount:"))
+            .map(|a| (text(&a["title"]), text(&a["detail"])))
+            .collect();
+        let quiet = said
+            .iter()
+            .find(|(t, _)| t.starts_with("Media drive"))
+            .unwrap();
+        assert_eq!(quiet.0, "Media drive is not responding");
+        assert!(
+            quiet
+                .1
+                .starts_with("The drive is connected, but it did not answer"),
+            "{}",
+            quiet.1
+        );
+        assert!(!quiet.1.contains("not connected"), "{}", quiet.1);
+        let other = said
+            .iter()
+            .find(|(t, _)| t.starts_with("Apps drive"))
+            .unwrap();
+        assert_eq!(other.0, "Apps drive: different drive detected");
+        assert!(other.1.contains("run setup again"), "{}", other.1);
+    }
+    /// Apps are held by their ids: two with the same name (two services NekoServer does
+    /// not know, both "The app", or names in another language) never hold each other.
+    #[test]
+    fn an_app_is_held_by_its_id_not_its_name() {
+        let mut s = json!({"storage": [{"id": "media_hdd", "name": "Media drive", "status": "missing"}],
+            "applications": [{"id": "a", "name": "The app", "state": "exited"},
+                {"id": "b", "name": "The app", "state": "running"}]});
+        mark_held(&mut s);
+        let held: Vec<&Value> = s["applications"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| &a["held"])
+            .collect();
+        assert_eq!(held, [&json!(true), &json!(false)]);
     }
     /// The music's own drive away and its share up says the drive's alert only; the share
     /// away and the drive up says the share's alert only.
@@ -6459,6 +6612,21 @@ mod os_tests {
             !detail.contains("Retry this step"),
             "the page has no Retry: {detail}"
         );
+        // A report that numbers the Retry step: that one is left out, whatever its words.
+        let numbered = json!({"steps": [{"id": "docker", "title": "Docker", "reason": "r",
+            "fix": {"title": "t", "steps": ["Reworded start", "Reworded retry"], "retry_step": 1}}]});
+        let said =
+            text(&alerts(&json!({"setup": setup_unfinished(&numbered)}))[0]["detail"]).to_string();
+        assert!(
+            said.contains("1. Reworded start") && !said.contains("Reworded retry"),
+            "{said}"
+        );
+        // One that says none is the Retry step keeps every step, whatever their words.
+        let none = json!({"steps": [{"id": "docker", "title": "Docker", "reason": "r",
+            "fix": {"title": "t", "steps": ["Then press Retry, or wait"], "retry_step": null}}]});
+        let said =
+            text(&alerts(&json!({"setup": setup_unfinished(&none)}))[0]["detail"]).to_string();
+        assert!(said.contains("1. Then press Retry, or wait"), "{said}");
         // No fix known: the reason and the command.
         let plain = shown[1]["detail"].as_str().unwrap();
         assert!(
@@ -6765,6 +6933,15 @@ mod os_tests {
         let mut saved = report(json!([later]));
         restart_done(&mut saved, 50.0);
         assert_eq!(saved, report(json!([later])));
+        // A report that names its restart lines is read by that, whatever their words.
+        let mut saved = report(json!(["Reworded", down]));
+        saved["restart_lines"] = json!(["Reworded"]);
+        restart_done(&mut saved, 200.0);
+        assert_eq!(saved["missing"], json!([down]));
+        let mut saved = report(json!([later]));
+        saved["restart_lines"] = json!([]);
+        restart_done(&mut saved, 200.0);
+        assert_eq!(saved["missing"], json!([later]));
     }
     #[test]
     fn jobs_of_a_switched_off_app_are_retired_not_overdue() {
@@ -7418,9 +7595,13 @@ mod os_tests {
         let _ = fs::remove_dir_all(&data);
         fs::create_dir_all(data.join("reports/jobs")).unwrap();
         let cfg = json!({"data_mount": data.to_string_lossy(), "photos": {"external_backup_uuid": "0000dead-0000-4000-8000-00000000beef"}, "nextcloud": {"enabled": true}});
-        let usb = |reason: &str| {
-            // As the weekly copy records a failure (backup.rs, finished).
-            let saved = json!({"status": "fail", "stage": "checking the USB drive", "reason": common::sanitize(reason), "started_at": 900.0});
+        let usb_said = |reason: &str, id: Option<&str>| {
+            // As the weekly copy records a failure (backup.rs settled_report); releases up
+            // to rc.14 saved no reason_id.
+            let mut saved = json!({"status": "fail", "stage": "checking the USB drive", "reason": common::sanitize(reason), "started_at": 900.0});
+            if let Some(id) = id {
+                saved["reason_id"] = json!(id);
+            }
             fs::write(data.join("reports/jobs/external.json"), saved.to_string()).unwrap();
             let rows = backups(&cfg, 1000.0, true, None);
             let row = rows
@@ -7433,7 +7614,14 @@ mod os_tests {
             let shown = alerts(&json!({ "backups": [row] }));
             shown[0].clone()
         };
-        let away = usb(crate::backup::USB_MISSING);
+        let usb = |reason: &str| usb_said(reason, None);
+        // A report with the id is known by it, whatever its words.
+        let away = usb_said("Reworded", Some("usb_missing"));
+        assert_eq!(away["level"], "warning");
+        let elsewhere = usb_said(crate::backup::USB_MISSING, Some("drive_missing"));
+        assert_eq!(elsewhere["level"], "critical");
+        // A report an older release saved: known by its frozen words.
+        let away = usb(OLD_USB_MISSING);
         assert_eq!(away["level"], "warning");
         assert_eq!(
             away["title"],
@@ -8311,8 +8499,9 @@ mod user_panel_tests {
             "storage": [{"id": "media_hdd", "name": "Media drive", "status": "mounted"}],
             "startup": [{"unit": "docker.service", "name": "Apps (Docker)", "enabled": true, "active": docker}],
             // The app checks fail too: said by Docker's alert, not as one of their own.
-            "media": {"counts": {"fail": 2}, "checks": [{"name": "jellyfin", "status": "fail"},
-                                                        {"name": "immich", "status": "fail"}]},
+            // Each check row keeps its key: its name is for showing (and may be any words).
+            "media": {"counts": {"fail": 2}, "checks": [{"key": "jellyfin", "name": "Reworded", "status": "fail"},
+                                                        {"key": "immich", "name": "Immich · app", "status": "fail"}]},
             "applications": [
                 {"id": "jellyfin", "name": "Jellyfin", "state": "unknown", "health": "unknown"},
                 {"id": "immich", "name": "Immich", "state": "unknown", "health": "unknown"}
@@ -8601,10 +8790,34 @@ mod round_two_tests {
         assert!(
             smart_summary(&json!({"smart_status": {"passed": true}}), 0)["wear_percent"].is_null()
         );
+        assert_eq!(smart_summary(&nvme, 0)["reason_code"], "nvme_worn");
         // Asked of SATA disks only.
         assert!(smart_command("/dev/sda").contains(&"--log=devstat"));
         assert!(!smart_command("/dev/nvme0n1").contains(&"--log=devstat"));
         assert_eq!(smart_command("/dev/sda").last(), Some(&"/dev/sda"));
+    }
+    /// A SMART reading kept from the last collection is known by its finding's id, and
+    /// said in this release's words; one an earlier release kept, with no id, by its words.
+    /// The advice follows the id too.
+    #[test]
+    fn a_kept_smart_reading_is_known_by_its_finding_not_its_words() {
+        let key = "id-1|/dev/sdzz";
+        let kept = |reading: Value| {
+            let mut cache = json!({ key: reading });
+            smart("/dev/sdzz", "id-1", &mut cache, 1000.0, 3600.0)
+        };
+        let reworded = kept(json!({"status": "warning", "checked_at": 900.0,
+            "reason_code": "spare_sectors", "reason": "Reworded"}));
+        assert_eq!(
+            (&reworded["reason"], &reworded["reason_code"]),
+            (&json!(SPARE_SECTORS), &json!("spare_sectors"))
+        );
+        let old = kept(json!({"status": "fail", "checked_at": 900.0, "reason": BAD_SECTORS}));
+        assert_eq!(old["reason_code"], "bad_sectors");
+        let advice = health_advice("media_hdd", smart_code(&reworded), false);
+        assert!(advice.starts_with(SPARE_SECTORS), "{advice}");
+        assert!(health_advice("os", None, true)
+            .starts_with("Its own health check (SMART) reports errors"));
     }
     /// The upgrade runs as nekoserver-upgrade@<release>; asking the plain unit
     /// "nekoserver-upgrade", which does not exist, would read a run at work as cut off.
@@ -9177,7 +9390,7 @@ mod behaviour_pins {
             "backup_key": false,
             "integrity": [{"id": "usb", "name": "USB drive", "damaged": 1, "disagree": 2}],
             "updates": [{"app": "immich", "name": "Immich", "available": "v3", "current": "v2"}],
-            "media": {"status": "stale", "counts": {"fail": 1}, "checks": [{"name": "Jellyfin", "status": "fail"}]}
+            "media": {"status": "stale", "counts": {"fail": 1}, "checks": [{"key": "jellyfin", "name": "Jellyfin", "status": "fail"}]}
         })
     }
 
@@ -9901,6 +10114,29 @@ mod split_tests {
         assert_eq!(
             crate::notify::label_of("nest:backup:first").unwrap(),
             "Family Nest: your backups to a nest need you"
+        );
+    }
+
+    /// A hold is known by its id whatever its words, and one an earlier release wrote in
+    /// its own words (rc.12's, no id) is still a wait for setup's restore, not a failure.
+    #[test]
+    fn a_nest_hold_in_other_words_is_still_said_as_a_wait() {
+        let day = 86_400;
+        let s = json!({"generated_at": (10 * day) as f64, "nest": {"backups": [
+            {"id": "", "from": "Gran", "state": "failed", "last_success": 9 * day,
+                "hold": "setup_restore", "message": "Reworded"},
+            {"id": "n2", "from": "Eve", "state": "failed", "last_success": 9 * day,
+                "message": "Backups wait: setup's restore into the folders' own places did not finish, and a backup now would save half-restored folders as the newest restore point. Run  sudo bash install.sh  on this server to finish that restore, or answer No to it there."},
+        ]}});
+        let mut out = Alerts::default();
+        nest_backup_alerts(&mut out, &s);
+        let titles: Vec<_> = out.0.iter().map(|a| a["title"].as_str().unwrap()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Backups to Gran wait until setup's restore is done",
+                "Backups to Eve wait until setup's restore is done"
+            ]
         );
     }
 

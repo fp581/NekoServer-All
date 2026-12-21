@@ -20,16 +20,122 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+/// What went wrong, for the code that decides what to do about it: retry, wait, skip
+/// quietly or fail. The words of an error are for people only and may be reworded or
+/// translated, so no decision is ever taken by reading them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ErrorKind {
+    /// Any other failure.
+    #[default]
+    Other,
+    /// The job gave way to setup or to a change on the Drives or Media folders page, an
+    /// upgrade or a drive move (POSTPONED, POSTPONED_FOR_WORK): no failure.
+    Postponed,
+    /// The job gave way to the monthly run (backup.rs MONTHLY_YIELD, MONTHLY_SKIP).
+    GaveWayToMonthly,
+    /// A backup copy failed its checksum check (backup.rs INTEGRITY): damage.
+    BackupDamaged,
+    /// The monthly run's night ended (maintenance.rs `night_was_over`), and whether before
+    /// the apps were stopped (NIGHT_BEFORE_STOP: nothing was changed).
+    NightEnded,
+    NightEndedBeforeStop,
+    /// Nextcloud could not write its test file (maintenance.rs PROBE_FAILED).
+    ProbeFailed,
+    /// No apps are selected for the monthly update (maintenance.rs NO_APPS).
+    NoApps,
+    /// The drive written to is full (ENOSPC, EDQUOT).
+    DriveFull,
+    /// The alert server was not reached at all (UNREACHED).
+    Unreached,
+    /// Another job holds the lock (LOCK_BUSY).
+    LockBusy,
+    /// A job waited its whole time for another job's lock (WAITED_OUT).
+    WaitedOut,
+    /// A program was stopped at NekoServer's time limit for it (TIME_LIMIT_FOR_IT).
+    TimedOut,
+    /// The configured home network is not active (startup.rs LAN_GONE).
+    LanGone,
+    /// An app's API did not answer yet: it may still be starting (media.rs STARTING).
+    NotReady,
+    /// An app's API answered 404 (media.rs NOT_THERE).
+    NotThere,
+    /// An app's API refused NekoServer's key (media.rs REJECTED).
+    Rejected,
+    /// A folder holds more files than NekoServer lists (host_snapshot.rs TOO_MANY).
+    TooMany,
+    /// A file changed or went away while it was copied (backup.rs): in use, next run.
+    SourceChanged,
+    /// A program NekoServer ran ended with an error (`failed`): its own words are in
+    /// `Error::program_said`.
+    ProgramFailed,
+    /// The USB backup drive is not plugged in (backup.rs USB_MISSING).
+    UsbMissing,
+    /// A drive of the settings is not connected: nothing is mounted where it belongs
+    /// (backup.rs `drive_check`).
+    DriveMissing,
+    /// An update or check failed, and putting things back as they were failed too
+    /// (maintenance.rs): the report says so ("way_back_failed").
+    WayBackFailed,
+}
 #[derive(Debug)]
-pub struct Error(String);
+pub struct Error {
+    kind: ErrorKind,
+    text: String,
+    /// What the program that failed said (its error output, `failed`), apart from
+    /// NekoServer's words around it: a decision on another program's own words reads
+    /// only these. Empty for NekoServer's own failures.
+    program_said: String,
+}
 impl Error {
     pub fn new(s: &str) -> Self {
-        Self(s.into())
+        Self::of(ErrorKind::Other, s)
+    }
+    /// An error of `kind`, said in `text`.
+    pub fn of(kind: ErrorKind, text: &str) -> Self {
+        Self {
+            kind,
+            text: text.into(),
+            program_said: String::new(),
+        }
+    }
+    /// A program's failure (ProgramFailed) said in `text`, the program's own words
+    /// being `said`.
+    pub fn by_program(text: &str, said: &str) -> Self {
+        Self {
+            program_said: said.into(),
+            ..Self::of(ErrorKind::ProgramFailed, text)
+        }
+    }
+    pub fn kind(&self) -> ErrorKind {
+        self.kind
+    }
+    pub fn is(&self, kind: ErrorKind) -> bool {
+        self.kind == kind
+    }
+    /// The same error, with what the program behind it said (`program_said`).
+    pub fn saying(self, said: &str) -> Self {
+        Self {
+            program_said: said.into(),
+            ..self
+        }
+    }
+    /// What the failed program said (see `program_said`), "" when no program said it.
+    pub fn program_said(&self) -> &str {
+        &self.program_said
+    }
+    /// The same failure said in other words (a wrapper adding what was being done): its
+    /// kind and the program's own words stay, so the decision about it does not change.
+    pub fn reworded(&self, text: &str) -> Self {
+        Self {
+            kind: self.kind,
+            text: text.into(),
+            program_said: self.program_said.clone(),
+        }
     }
 }
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.text)
     }
 }
 impl std::error::Error for Error {}
@@ -40,43 +146,45 @@ impl From<std::io::Error> for Error {
         // A full drive is said in plain words with what to do (the job's stage says which
         // drive), instead of only "No space left on device (os error 28)".
         if matches!(e.raw_os_error(), Some(libc::ENOSPC) | Some(libc::EDQUOT)) {
-            return Self(format!(
-                "{DRIVE_FULL} ({e}). Free up space on it, or move to a bigger drive"
-            ));
+            return Self::of(
+                ErrorKind::DriveFull,
+                &format!("{DRIVE_FULL} ({e}). Free up space on it, or move to a bigger drive"),
+            );
         }
-        Self(format!("Filesystem or process operation failed: {e}"))
+        Self::new(&format!("Filesystem or process operation failed: {e}"))
     }
 }
 /// How the error of a full drive begins (see From<std::io::Error>).
 const DRIVE_FULL: &str = "The drive NekoServer was saving to is full";
 /// Whether `e` says that the drive written to is full.
 pub fn drive_full(e: &Error) -> bool {
-    e.0.starts_with(DRIVE_FULL)
+    e.is(ErrorKind::DriveFull)
 }
 impl From<serde_json::Error> for Error {
     // The parser's own reason is kept ("expected value at line 1 column 1"); what is read
     // from a file goes through json_from or settings_json, which name the file too.
     fn from(e: serde_json::Error) -> Self {
-        Self(format!("Invalid JSON ({e})"))
+        Self::new(&format!("Invalid JSON ({e})"))
     }
 }
 /// An I/O error with the file or folder it was about, so a failure names the file instead
 /// of only "No such file or directory (os error 2)".
 pub fn at(e: std::io::Error, path: &Path) -> Error {
     if e.kind() == std::io::ErrorKind::NotFound {
-        return Error(format!("{} is missing ({e})", path.display()));
+        return Error::new(&format!("{} is missing ({e})", path.display()));
     }
-    Error(format!("{}, at {}", Error::from(e), path.display()))
+    let error = Error::from(e);
+    error.reworded(&format!("{error}, at {}", path.display()))
 }
 /// The error of a program that could not be started, with its name: otherwise a program
 /// that is not installed gives the same "No such file or directory" as a missing file.
 pub fn not_started(e: std::io::Error, program: &str) -> Error {
     if e.kind() == std::io::ErrorKind::NotFound {
-        return Error(format!(
+        return Error::new(&format!(
             "The program {program} is not installed, so it could not start ({e}). Run setup again: it installs what NekoServer needs. The command is: sudo bash install.sh"
         ));
     }
-    Error(format!("The program {program} could not start: {e}"))
+    Error::new(&format!("The program {program} could not start: {e}"))
 }
 /// What to do about a settings file of NekoServer's own that is missing or damaged.
 const WRITE_ANEW: &str = "Run setup again to write a new one. The command is: sudo bash install.sh";
@@ -84,7 +192,7 @@ const WRITE_ANEW: &str = "Run setup again to write a new one. The command is: su
 /// that it is missing, by name, with what to do.
 pub fn settings_there(path: &Path, whose: &str) -> Result<fs::Metadata> {
     fs::metadata(path).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => Error(format!(
+        std::io::ErrorKind::NotFound => Error::new(&format!(
             "{whose} settings file {} is missing. {WRITE_ANEW}",
             path.display()
         )),
@@ -95,7 +203,7 @@ pub fn settings_there(path: &Path, whose: &str) -> Result<fs::Metadata> {
 pub fn settings_json(path: &Path, whose: &str, limit: usize) -> Result<Value> {
     settings_there(path, whose)?;
     serde_json::from_slice(&bytes(path, limit)?).map_err(|e| {
-        Error(format!(
+        Error::new(&format!(
             "{whose} settings file {} cannot be read ({e}). Someone changed it by hand, or it is damaged. {WRITE_ANEW}",
             path.display()
         ))
@@ -204,7 +312,7 @@ mod private_settings_tests {
 /// with the parser's reason (a bare "Invalid JSON" says neither).
 pub fn json_from(path: &Path, limit: usize) -> Result<Value> {
     serde_json::from_slice(&bytes(path, limit)?)
-        .map_err(|e| Error(format!("{} is not valid JSON ({e})", path.display())))
+        .map_err(|e| Error::new(&format!("{} is not valid JSON ({e})", path.display())))
 }
 pub type Result<T> = std::result::Result<T, Error>;
 /// The most of a job's report (reports/jobs) that is read back. It is written to fit
@@ -229,7 +337,7 @@ pub fn first_few(items: &[String], n: usize) -> String {
 /// error instead of replacing it: the first error is the one that explains the run.
 pub fn first_error<T>(result: Result<T>, later: Result<()>) -> Result<T> {
     match (result, later) {
-        (Err(first), Err(also)) => Err(Error(format!("{first} (also: {also})"))),
+        (Err(first), Err(also)) => Err(first.reworded(&format!("{first} (also: {also})"))),
         (result, Ok(())) => result,
         (Ok(_), Err(also)) => Err(also),
     }
@@ -293,7 +401,7 @@ pub fn on_drive(path: &Path) -> Result<()> {
         .map_err(|_| Error::new("Drive check unavailable"))?;
     for (root, dev) in drives {
         if path.starts_with(&root) && !fs::metadata(&root).is_ok_and(|m| m.dev() == dev) {
-            return Err(Error(format!(
+            return Err(Error::new(&format!(
                 "The drive at {} went away during the backup: it was unplugged, or it failed. The backup stopped, and nothing was saved on the system drive instead. Connect the drive again, then run the backup again",
                 root.display()
             )));
@@ -1177,7 +1285,10 @@ pub fn deliver(runtime: &Path, name: &str, config: &str, failure: &str) -> Resul
         // curl got no answer at all: no connection, a name that does not resolve, a
         // certificate refused (a wrong clock). Told apart from a refusal, so the advice
         // fits (an internet down for a day is no reason to set the alerts up again).
-        return Err(Error::new(&format!("{failure}: {UNREACHED}")));
+        return Err(Error::of(
+            ErrorKind::Unreached,
+            &format!("{failure}: {UNREACHED}"),
+        ));
     }
     if !status
         .trim()
@@ -1192,7 +1303,7 @@ pub fn deliver(runtime: &Path, name: &str, config: &str, failure: &str) -> Resul
 pub const UNREACHED: &str = "the server could not be reached";
 /// Whether a `deliver` error is one where the server was not reached (`UNREACHED`).
 pub fn unreached(error: &Error) -> bool {
-    error.to_string().ends_with(UNREACHED)
+    error.is(ErrorKind::Unreached)
 }
 pub fn lock(path: &Path) -> Result<File> {
     safe(path)?;
@@ -1214,7 +1325,7 @@ pub fn lock(path: &Path) -> Result<File> {
         )));
     }
     if f.try_lock().is_err() {
-        return Err(Error::new(&format!(
+        return Err(Error::of(ErrorKind::LockBusy, &format!(
             "{LOCK_BUSY}: {} is running, and only one of these tasks runs at a time. This one did not start. It runs at its next time, or you can start it again when the other is done",
             holder(path)
         )));
@@ -1226,7 +1337,7 @@ pub fn lock(path: &Path) -> Result<File> {
 /// help nothing.
 const LOCK_BUSY: &str = "Another task is running";
 fn busy(e: &Error) -> bool {
-    e.to_string().starts_with(LOCK_BUSY)
+    e.is(ErrorKind::LockBusy)
 }
 /// Who holds the lock at `path`, in words: the kernel names the process (/proc/locks)
 /// and its command line says which job it is. "another NekoServer job" when that cannot
@@ -1288,7 +1399,7 @@ fn waiting_line(who: &str, max: Duration) -> String {
 }
 /// Whether `e` says that a job waited its whole time for another job's lock.
 pub fn waited_out(e: &Error) -> bool {
-    e.to_string().contains(WAITED_OUT)
+    e.is(ErrorKind::WaitedOut)
 }
 const WAITED_OUT: &str = "was still running after";
 /// What a job fails with when the other job was still at work after `max`.
@@ -1299,7 +1410,7 @@ fn still_held(path: &Path, max: Duration) -> Error {
         .next()
         .map(|first| first.to_uppercase().chain(who).collect::<String>())
         .unwrap_or_default();
-    Error::new(&format!(
+    Error::of(ErrorKind::WaitedOut, &format!(
         "{who} {WAITED_OUT} {}, so this task did not start. The other one holds {}. This task runs at its next time. If the other one never ends, restart your server",
         plural(max.as_secs() / 60, "minute", "minutes"),
         path.display()
@@ -1349,8 +1460,7 @@ pub const POSTPONED: &str = "Postponed: setup is running";
 pub const POSTPONED_FOR_WORK: &str =
     "Postponed: a change on the Drives or Media folders page, an upgrade or a drive move is at work";
 pub fn postponed(e: &Error) -> bool {
-    let said = e.to_string();
-    said.starts_with(POSTPONED) || said.starts_with(POSTPONED_FOR_WORK)
+    e.is(ErrorKind::Postponed)
 }
 /// `lock_wait` for the backups' shared lock (installer/recovery.lock), which setup holds
 /// too while it changes apps, also while it waits at a question for you. When setup is
@@ -1422,10 +1532,10 @@ fn lock_wait_giving_way(
         };
         if start.elapsed() >= limit {
             return Err(match holder {
-                Holder::Setup => Error::new(&format!(
+                Holder::Setup => Error::of(ErrorKind::Postponed, &format!(
                     "{POSTPONED}, perhaps waiting for an answer to a question. This run did not fail: it runs again at its next time. Setup is the command sudo bash install.sh"
                 )),
-                Holder::Work => Error::new(&format!(
+                Holder::Work => Error::of(ErrorKind::Postponed, &format!(
                     "{POSTPONED_FOR_WORK}. The Drives, Media folders or Updates page shows it. This run did not fail: it runs again at its next time"
                 )),
                 Holder::Other => still_held(path, max),
@@ -1672,20 +1782,23 @@ pub fn failed(args: &[&str], code: i32, what: &str) -> Error {
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
     let detail = last_stderr();
-    Error::new(&format!(
-        "{what}: {program} exited with {code}{}",
-        if detail.is_empty() {
-            String::new()
-        } else {
-            format!(" ({detail})")
-        }
-    ))
+    Error::by_program(
+        &format!(
+            "{what}: {program} exited with {code}{}",
+            if detail.is_empty() {
+                String::new()
+            } else {
+                format!(" ({detail})")
+            }
+        ),
+        &detail,
+    )
 }
 /// Said of a program `command` stopped at its time limit (`took_too_long` looks for it).
 const TIME_LIMIT_FOR_IT: &str = "NekoServer's time limit for it";
 /// Whether `e` is a program `command` stopped at its time limit.
 pub fn took_too_long(e: &Error) -> bool {
-    e.to_string().contains(TIME_LIMIT_FOR_IT)
+    e.is(ErrorKind::TimedOut)
 }
 fn too_much_output(args: &[&str]) -> String {
     format!(
@@ -1802,7 +1915,7 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
         let late = start.elapsed() >= Duration::from_secs(timeout);
         if patient && late {
             stop_patiently(&mut child, pid);
-            return Err(Error::new(&format!(
+            return Err(Error::of(ErrorKind::TimedOut, &format!(
                 "{program} was still running after {} minutes, NekoServer's time limit for it. It was asked to stop after finishing the step it was on",
                 timeout / 60
             )));
@@ -1822,14 +1935,17 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
                 let _ = child.wait();
             });
             // Which of the two, and which program: the reason reaches the dashboard.
-            return Err(Error::new(&match late {
-                true => format!(
-                    "{} took longer than {}, {TIME_LIMIT_FOR_IT}, so it was stopped",
-                    command_name(args),
-                    duration_words(timeout)
+            return Err(match late {
+                true => Error::of(
+                    ErrorKind::TimedOut,
+                    &format!(
+                        "{} took longer than {}, {TIME_LIMIT_FOR_IT}, so it was stopped",
+                        command_name(args),
+                        duration_words(timeout)
+                    ),
                 ),
-                false => too_much_output(args),
-            }));
+                false => Error::new(&too_much_output(args)),
+            });
         }
         if let Some(s) = child.try_wait()? {
             break s;
@@ -2590,7 +2706,14 @@ mod lock_tests {
         )
         .unwrap();
         assert_eq!(code, 3);
-        let error = failed(&["/usr/bin/sh"], code, "Copy failed").to_string();
+        let failure = failed(&["/usr/bin/sh"], code, "Copy failed");
+        // The program's own words are kept apart from NekoServer's around them.
+        assert_eq!(failure.program_said(), "disk full: No space left on device");
+        assert_eq!(
+            failure.reworded("Reworded").program_said(),
+            failure.program_said()
+        );
+        let error = failure.to_string();
         assert!(
             error.contains("sh exited with 3") && error.contains("No space left on device"),
             "{error}"
@@ -3112,8 +3235,12 @@ mod lock_tests {
         let root = scratch("lock-words");
         let path = root.join("recovery.lock");
         let held = lock(&path).unwrap();
-        let said = lock(&path).unwrap_err().to_string();
-        assert!(busy(&Error::new(&said)), "{said}");
+        let taken = lock(&path).unwrap_err();
+        let said = taken.to_string();
+        assert!(busy(&taken), "{said}");
+        // Busy by its kind: reworded it is still waited for, and the words alone are not.
+        assert!(busy(&taken.reworded("Reworded")));
+        assert!(!busy(&Error::new(&said)), "{said}");
         assert!(!said.contains("unsafe lock"), "{said}");
         assert!(
             said.contains("only one of these tasks runs at a time"),
@@ -3121,9 +3248,9 @@ mod lock_tests {
         );
         assert!(said.contains("did not start"), "{said}");
         // Waited out: who, how long, and what to do.
-        let late = lock_wait(&path, Duration::from_millis(20))
-            .unwrap_err()
-            .to_string();
+        let late = lock_wait(&path, Duration::from_millis(20)).unwrap_err();
+        assert!(waited_out(&late) && waited_out(&late.reworded("Reworded")));
+        let late = late.to_string();
         assert!(late.contains("was still running after 0 minutes"), "{late}");
         assert!(late.contains(&path.display().to_string()), "{late}");
         assert!(late.contains("runs at its next time"), "{late}");
@@ -3258,10 +3385,7 @@ sys.stdin.read()",
         // Another job (no setup lock open) still holds it after the wait: a failure.
         fs::write(&setup, b"").unwrap();
         let other = shared_lock_wait_with(&shared, &setup, short, short).unwrap_err();
-        assert!(
-            !postponed(&other) && other.to_string().contains("was still running after"),
-            "{other}"
-        );
+        assert!(!postponed(&other) && waited_out(&other), "{other}");
         // Setup holds it (the holder has setup's own lock open, as install.sh's programs do).
         let setup_open = File::open(&setup).unwrap();
         let waited =
@@ -3293,6 +3417,11 @@ sys.stdin.read()",
         let gave = lock_wait_giving_way(&shared, &setup, &|| true, Duration::from_secs(60), short)
             .unwrap_err();
         assert!(postponed(&gave), "{gave}");
+        assert!(postponed(&gave.reworded("Reworded")), "told by its kind");
+        assert!(
+            !postponed(&Error::new(POSTPONED_FOR_WORK)),
+            "not by its words"
+        );
         assert!(gave.to_string().starts_with(POSTPONED_FOR_WORK), "{gave}");
         // The same when the work holds the backups' lock as well.
         let held = lock(&shared).unwrap();
@@ -3442,8 +3571,9 @@ sys.stdin.read()",
             lock_wait(&path, long),
             shared_lock_wait_with(&path, &root.join("setup.lock"), long, long),
         ] {
-            let said = result.unwrap_err().to_string();
-            assert!(!busy(&Error::new(&said)), "{said}");
+            let error = result.unwrap_err();
+            let said = error.to_string();
+            assert!(!busy(&error), "{said}");
             assert!(!said.contains("was still running"), "{said}");
         }
         assert!(start.elapsed() < Duration::from_secs(5));

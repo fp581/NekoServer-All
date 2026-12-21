@@ -30,8 +30,8 @@
 
 use super::machine::{Pass, LIBRARY};
 use super::{read, write, Place};
-use crate::common::{self, Error, Result};
-use crate::media::{call, JELLYFIN_SIGN_IN, NOT_THERE};
+use crate::common::{self, Error, ErrorKind, Result};
+use crate::media::{call, JELLYFIN_SIGN_IN};
 use serde_json::{json, Value};
 use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
@@ -445,8 +445,10 @@ pub fn keep(place: &Place) {
 /// login that is gone already is no error. An app that refuses the connection is stopped,
 /// most often by a job that stops the apps for a while (a backup, the monthly check).
 fn plain(app: &str, e: Error) -> Error {
+    if e.is(ErrorKind::NotThere) {
+        return e;
+    }
     match e.to_string() {
-        said if said == NOT_THERE => e,
         said if said.contains("Connection refused") => Error::new(&format!(
             "{app} is not running right now. If a backup or an update is running, {app} starts again by itself when it ends. Otherwise, choose Restart app for it on the Your apps page"
         )),
@@ -912,7 +914,7 @@ fn undo(apps: &Apps, made: &Made) -> Vec<String> {
 /// A removal's answer, with "it was not there" counted as done.
 fn gone(done: Result<Value>) -> Result<()> {
     match done {
-        Err(e) if e.to_string() != NOT_THERE => Err(e),
+        Err(e) if !e.is(ErrorKind::NotThere) => Err(e),
         _ => Ok(()),
     }
 }
@@ -980,7 +982,7 @@ fn share_picks(apps: &Apps, all: &mut Value, others: &[Value], member: &Value) -
         Some(playlist) => {
             match apps.jellyfin("GET", &format!("/Items/{playlist}?userId={admin}"), None) {
                 Ok(_) => Some(playlist.to_string()),
-                Err(e) if e.to_string() == NOT_THERE => None,
+                Err(e) if e.is(ErrorKind::NotThere) => None,
                 Err(e) => return Err(e),
             }
         }
@@ -1049,7 +1051,7 @@ fn untagged(apps: &Apps, tag: &str, items: Vec<String>) -> (Vec<String>, Option<
     let mut left = items;
     while let Some(item) = left.last() {
         match apps.tag_item(item, tag, false) {
-            Err(e) if e.to_string() != NOT_THERE => return (left, Some(e)),
+            Err(e) if !e.is(ErrorKind::NotThere) => return (left, Some(e)),
             _ => {
                 left.pop();
             }
@@ -1318,7 +1320,7 @@ pub fn mark(place: &Place, library: &Value, request: &Value) -> Result<Value> {
     let mut failed = None;
     for item in &items {
         match apps.tag_item(item, &tag, on) {
-            Err(e) if e.to_string() != NOT_THERE => {
+            Err(e) if !e.is(ErrorKind::NotThere) => {
                 failed = Some(e);
                 break;
             }

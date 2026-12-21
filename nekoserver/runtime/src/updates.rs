@@ -114,7 +114,7 @@ pub(crate) fn record(
     data: &Path,
     pending: &mut Value,
     app: &str,
-    found_now: (&str, &str),
+    found_now: (&str, &Version),
     now: f64,
     settle_days: u64,
 ) -> Result<bool> {
@@ -122,10 +122,13 @@ pub(crate) fn record(
     let mut found: Vec<Value> = pending["apps"][app].as_array().cloned().unwrap_or_default();
     let new = !found.iter().any(|c| c["sig"] == sig);
     if new {
-        found.push(json!({"sig": sig, "version": version, "first_seen": now}));
+        let mut row = version.saved();
+        row["sig"] = json!(sig);
+        row["first_seen"] = json!(now);
+        found.push(row);
     }
     let chosen = approved(data)["apps"][app].as_str().map(str::to_string);
-    let installable = |c: &Value| !major_jump(pending, app, c["version"].as_str().unwrap_or(""));
+    let installable = |c: &Value| !major_jump(pending, app, c);
     let (kept, dropped) = keeps(found, now, settle_days, chosen.as_deref(), &installable);
     for c in dropped {
         remove_candidate(data, app, c["sig"].as_str().unwrap_or(""))?;
@@ -171,8 +174,58 @@ fn keeps(
     (kept, dropped)
 }
 /// What `app` runs now, as the check last saw it (shown on the Updates page).
-pub(crate) fn note_installed(pending: &mut Value, app: &str, version: &str, now: f64) {
-    pending["installed"][app] = json!({"version": version, "checked_at": now});
+pub(crate) fn note_installed(pending: &mut Value, app: &str, version: &Version, now: f64) {
+    pending["installed"][app] = version.saved();
+    pending["installed"][app]["checked_at"] = json!(now);
+}
+/// A version as the update check shows it, and what kind of words those are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Version {
+    /// How it is shown: the maker's version label ("4.0.15.2941-ls290", "v2.1.0"), or the
+    /// day the image was built, in words.
+    pub shown: String,
+    /// Whether `shown` is the maker's own label, whose leading number is the major version.
+    pub labelled: bool,
+}
+impl Version {
+    pub fn label(shown: &str) -> Version {
+        Version {
+            shown: shown.to_string(),
+            labelled: true,
+        }
+    }
+    pub fn built(shown: &str) -> Version {
+        Version {
+            shown: shown.to_string(),
+            labelled: false,
+        }
+    }
+    /// As pending.json keeps it: its words ("version") and their kind beside them
+    /// ("version_kind", LABEL or BUILD_DATE, a format).
+    pub fn saved(&self) -> Value {
+        let kind = if self.labelled { LABEL } else { BUILD_DATE };
+        json!({"version": self.shown, "version_kind": kind})
+    }
+}
+/// The kinds of a saved version (pending.json "version_kind"): the maker's label, or the
+/// day the image was built.
+const LABEL: &str = "label";
+const BUILD_DATE: &str = "build_date";
+/// The major version of a saved version (a version found, or the one installed): the
+/// leading number of its label, none for a build day. A version saved by 2.0.0-rc.14 or
+/// earlier has no kind: its words alone, read as those releases read them (a label begins
+/// with its number, a build day's words with a letter, "new build of ...").
+fn major_of(saved: &Value) -> Option<u64> {
+    let words = saved["version"].as_str().unwrap_or("");
+    match saved["version_kind"].as_str() {
+        Some(BUILD_DATE) => None,
+        _ => words
+            .trim_start_matches('v')
+            .split(|c: char| !c.is_ascii_digit())
+            .next()?
+            .parse::<u64>()
+            .ok(),
+    }
 }
 /// The app runs what the check found: nothing waits for it.
 pub(crate) fn forget(data: &Path, pending: &mut Value, app: &str) -> Result<()> {
@@ -211,8 +264,9 @@ pub(crate) fn installed(data: &Path, app: &str, sig: &str) -> Result<()> {
     let mut found = pending(data);
     let list: Vec<Value> = found["apps"][app].as_array().cloned().unwrap_or_default();
     let this = list.iter().find(|c| c["sig"] == sig);
-    if let Some(version) = this.and_then(|c| c["version"].as_str()) {
-        note_installed(&mut found, app, version, common::now());
+    if let Some(c) = this.filter(|c| c["version"].is_string()) {
+        found["installed"][app] = json!({"version": c["version"], "version_kind": c["version_kind"],
+            "checked_at": common::now()});
     }
     let at = this
         .and_then(|c| c["first_seen"].as_f64())
@@ -251,22 +305,15 @@ fn remove_candidate(data: &Path, app: &str, sig: &str) -> Result<()> {
     }
     Ok(())
 }
-/// Whether `version` of `app` is a new major version, as the images label their versions
-/// ("4.0.15.2941-ls290", "v2.1.0": the leading number). Breaking changes come with a new
-/// major, so it is installed only when you choose it on the dashboard, never by itself.
-/// Immich and Nextcloud have a major rule of their own (their settings), and a version
-/// with no number (an image without a version label) is not held.
-pub(crate) fn major_jump(pending: &Value, app: &str, version: &str) -> bool {
-    let major = |v: &str| {
-        v.trim_start_matches('v')
-            .split(|c: char| !c.is_ascii_digit())
-            .next()?
-            .parse::<u64>()
-            .ok()
-    };
-    let now = pending["installed"][app]["version"].as_str().unwrap_or("");
+/// Whether the version `found` of `app` (as pending.json keeps it) is a new major version,
+/// as the images label their versions ("4.0.15.2941-ls290", "v2.1.0": the leading number,
+/// `major_of`). Breaking changes come with a new major, so it is installed only when you
+/// choose it on the dashboard, never by itself. Immich and Nextcloud have a major rule of
+/// their own (their settings), and an image without a version label is not held.
+pub(crate) fn major_jump(pending: &Value, app: &str, found: &Value) -> bool {
+    let now = &pending["installed"][app];
     !["immich", "nextcloud"].contains(&app)
-        && matches!((major(now), major(version)), (Some(a), Some(b)) if a != b)
+        && matches!((major_of(now), major_of(found)), (Some(a), Some(b)) if a != b)
 }
 /// The version of `app` the weekly update installs now, or None: the one you chose to
 /// install, else the newest one that has waited `settle_days` and is no new major
@@ -292,7 +339,7 @@ pub(crate) fn due(
     found
         .iter()
         .filter(|c| now - c["first_seen"].as_f64().unwrap_or(now) >= settle_days as f64 * DAY)
-        .filter(|c| !major_jump(pending, app, c["version"].as_str().unwrap_or("")))
+        .filter(|c| !major_jump(pending, app, c))
         .find(|c| ready(c["sig"].as_str().unwrap_or("")))
         .cloned()
 }
@@ -362,7 +409,7 @@ pub(crate) fn for_dashboard(data: &Path, settle_days: u64, now: f64) -> Value {
                     "first_seen": first,
                     "installs_from": first + settle_days as f64 * DAY,
                     "approved": chosen["apps"][app.as_str()] == c["sig"],
-                    "major": major_jump(&found, app, c["version"].as_str().unwrap_or("")),
+                    "major": major_jump(&found, app, c),
                 }));
             }
         }
@@ -716,7 +763,7 @@ mod tests {
             &data,
             &mut found,
             "jellyfin",
-            ("aaaa", "10.11.1"),
+            ("aaaa", &Version::label("10.11.1")),
             NOW - 8.0 * DAY,
             7
         )
@@ -725,13 +772,21 @@ mod tests {
             &data,
             &mut found,
             "jellyfin",
-            ("bbbb", "10.11.2"),
+            ("bbbb", &Version::label("10.11.2")),
             NOW - 2.0 * DAY,
             7
         )
         .unwrap());
         // Seen again: it keeps the day it was first seen.
-        assert!(!record(&data, &mut found, "jellyfin", ("bbbb", "10.11.2"), NOW, 7).unwrap());
+        assert!(!record(
+            &data,
+            &mut found,
+            "jellyfin",
+            ("bbbb", &Version::label("10.11.2")),
+            NOW,
+            7
+        )
+        .unwrap());
         save_pending(&data, &found).unwrap();
         let ready = |_: &str| true;
         let none = json!({"apps": {}});
@@ -755,7 +810,15 @@ mod tests {
         assert!(approve(&data, "jellyfin", "cccc").is_err());
         // Two approvals one after the other, each under the lock: both choices survive.
         let mut found = pending(&data);
-        record(&data, &mut found, "sonarr", ("dddd", "4.0.1"), NOW, 7).unwrap();
+        record(
+            &data,
+            &mut found,
+            "sonarr",
+            ("dddd", &Version::label("4.0.1")),
+            NOW,
+            7,
+        )
+        .unwrap();
         save_pending(&data, &found).unwrap();
         approve(&data, "sonarr", "dddd").unwrap();
         assert_eq!(approved(&data)["apps"]["jellyfin"], "bbbb");
@@ -792,8 +855,16 @@ mod tests {
         // A new major version waits for you, however long it has settled; a version of
         // the major it runs still goes in by itself, and so does the major you chose.
         let mut found = pending(&data);
-        note_installed(&mut found, "radarr", "5.2.6.9671-ls250", NOW);
-        let (major, minor) = (("ffff", "6.0.0.1-ls1"), ("abab", "5.2.7.1-ls251"));
+        note_installed(
+            &mut found,
+            "radarr",
+            &Version::label("5.2.6.9671-ls250"),
+            NOW,
+        );
+        let (major, minor) = (
+            ("ffff", &Version::label("6.0.0.1-ls1")),
+            ("abab", &Version::label("5.2.7.1-ls251")),
+        );
         record(&data, &mut found, "radarr", major, NOW - 9.0 * DAY, 7).unwrap();
         save_pending(&data, &found).unwrap();
         assert!(due(&found, &none, "radarr", NOW, 7, &ready).is_none());
@@ -813,13 +884,28 @@ mod tests {
         assert_eq!(chosen["sig"], "ffff");
         // Immich and Nextcloud keep their own major rule; an image with no version label is
         // not held.
-        note_installed(&mut found, "nextcloud", "31.0.6", NOW);
+        note_installed(&mut found, "nextcloud", &Version::label("31.0.6"), NOW);
+        let step = Version::label("32 (a new major version you approved)");
+        assert!(!major_jump(&found, "nextcloud", &step.saved()));
+        let built = Version::built("new build of 2026-12-01");
+        assert!(!major_jump(&found, "sonarr", &built.saved()));
+        // A build day is never a major version, however it is worded.
+        note_installed(&mut found, "sonarr", &Version::label("4.0.1"), NOW);
+        let reworded = Version::built("2026-12-01 build");
+        assert!(!major_jump(&found, "sonarr", &reworded.saved()));
+        assert!(major_jump(
+            &found,
+            "sonarr",
+            &Version::label("5.0.0").saved()
+        ));
+        // A version saved by 2.0.0-rc.14 or earlier, with no kind: its words, as then.
+        let old = |words: &str| json!({"version": words});
         assert!(!major_jump(
             &found,
-            "nextcloud",
-            "32 (a new major version you approved)"
+            "sonarr",
+            &old("new build of 2026-12-01")
         ));
-        assert!(!major_jump(&found, "sonarr", "new build of 2026-12-01"));
+        assert!(major_jump(&found, "sonarr", &old("5.0.0")));
         let _ = fs::remove_dir_all(data);
     }
     /// Every order in which builds of the major Radarr runs (5) and of a new major (6, which
@@ -835,7 +921,7 @@ mod tests {
         for builds in 1..=6u32 {
             for majors in 0..1u32 << builds {
                 let mut kept = pending(&data);
-                note_installed(&mut kept, "radarr", "5.0.0.1-ls1", NOW);
+                note_installed(&mut kept, "radarr", &Version::label("5.0.0.1-ls1"), NOW);
                 let mut all = kept.clone();
                 all["apps"]["radarr"] = json!([]);
                 for build in 0..builds {
@@ -843,7 +929,15 @@ mod tests {
                     let (sig, version) =
                         (format!("{build:04}"), format!("{major}.{build}.0.1-ls1"));
                     let seen = NOW + f64::from(build) * 2.0 * DAY;
-                    record(&data, &mut kept, "radarr", (&sig, &version), seen, 7).unwrap();
+                    record(
+                        &data,
+                        &mut kept,
+                        "radarr",
+                        (&sig, &Version::label(&version)),
+                        seen,
+                        7,
+                    )
+                    .unwrap();
                     all["apps"]["radarr"]
                         .as_array_mut()
                         .unwrap()
@@ -889,7 +983,15 @@ mod tests {
         let data = scratch("installed");
         let mut found = pending(&data);
         for (sig, at) in [("aaaa", 30.0), ("bbbb", 20.0), ("cccc", 10.0)] {
-            record(&data, &mut found, "immich", (sig, sig), NOW - at * DAY, 7).unwrap();
+            record(
+                &data,
+                &mut found,
+                "immich",
+                (sig, &Version::label(sig)),
+                NOW - at * DAY,
+                7,
+            )
+            .unwrap();
             fs::create_dir_all(candidate_folder(&data, "immich", sig)).unwrap();
         }
         save_pending(&data, &found).unwrap();
@@ -919,7 +1021,7 @@ mod tests {
                 &data,
                 &mut found,
                 "sonarr",
-                (&format!("{day:04}"), "x"),
+                (&format!("{day:04}"), &Version::label("x")),
                 now,
                 7,
             )
@@ -1130,13 +1232,13 @@ mod tests {
             &data,
             &mut found,
             "nextcloud",
-            ("abcd", "32.0.1"),
+            ("abcd", &Version::label("32.0.1")),
             NOW - DAY,
             7,
         )
         .unwrap();
         save_pending(&data, &found).unwrap();
-        note_installed(&mut found, "nextcloud", "32.0.0", NOW);
+        note_installed(&mut found, "nextcloud", &Version::label("32.0.0"), NOW);
         save_pending(&data, &found).unwrap();
         let shown = for_dashboard(&data, 7, NOW);
         let app = &shown["apps"][0];

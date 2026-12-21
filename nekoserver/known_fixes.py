@@ -197,9 +197,15 @@ class Said(str):
         return said
 
 
+# Ids the runtime saves for a kind of failure whose fix is another's (backup.rs reason_id).
+SAME_FIX = MappingProxyType({'usb_missing': 'drive_missing'})
+
+
 def known(reason_id):
     """The id itself when it is one of REASON_IDS (read from a file: anything else is
-    ignored), else None."""
+    ignored), or the id whose fix it shares (SAME_FIX), else None."""
+    if isinstance(reason_id, str):
+        reason_id = SAME_FIX.get(reason_id, reason_id)
     return reason_id if isinstance(reason_id, str) and reason_id in REASON_IDS else None
 
 
@@ -233,10 +239,14 @@ def recorded_id(record):
 
 
 def fix_for(reason, reason_id=None):
-    """The known fix for a failure: {'id', 'title', 'steps'}, or None when setup knows no
+    """The known fix for a failure: {'id', 'title', 'steps', 'retry_step'}, or None when setup knows no
     fix for it. By its id when it has one, else by its words."""
     fix = FIX_OF.get(known(reason_id) or id_from_words(reason))
-    return {'id': fix['id'], 'title': fix['title'], 'steps': list(fix['steps'])} if fix else None
+    if not fix:
+        return None
+    # Which step is "press Retry", for the dashboard, which has no Retry button and leaves it out.
+    retry = next((number for number, step in enumerate(fix['steps']) if step is RETRY), None)
+    return {'id': fix['id'], 'title': fix['title'], 'steps': list(fix['steps']), 'retry_step': retry}
 
 
 def fix_of(record):

@@ -3,7 +3,7 @@
 //! makes and removes family members' logins in the same apps.
 use crate::{
     backup,
-    common::{self, Error, Result, MEDIA_APPS},
+    common::{self, Error, ErrorKind, Result, MEDIA_APPS},
     serve, Args,
 };
 use serde_json::{json, Value};
@@ -64,8 +64,8 @@ fn success(code: Option<u16>) -> Result<()> {
     match code {
         // 204: a change Jellyfin made, with nothing to say.
         Some(200 | 201 | 204) => Ok(()),
-        Some(401 | 403) => Err(Error::new(REJECTED)),
-        Some(404) => Err(Error::new(NOT_THERE)),
+        Some(401 | 403) => Err(Error::of(ErrorKind::Rejected, REJECTED)),
+        Some(404) => Err(Error::of(ErrorKind::NotThere, NOT_THERE)),
         _ => Err(Error::new("The app answered with an error")),
     }
 }
@@ -133,10 +133,13 @@ fn read_answer(
         // A read that ran out of time is said as that, not as the system's "Resource
         // temporarily unavailable (os error 11)".
         let count = stream.read(&mut buf).map_err(|e| match e.kind() {
-            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => Error::new(&format!(
-                "The app did not answer within {} seconds. {STARTING}",
-                wait.as_secs()
-            )),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => Error::of(
+                ErrorKind::NotReady,
+                &format!(
+                    "The app did not answer within {} seconds. {STARTING}",
+                    wait.as_secs()
+                ),
+            ),
             _ => e.into(),
         })?;
         if count == 0 {
@@ -169,9 +172,10 @@ fn get(app: &str, endpoint: &str, auth: Option<(&str, &str)>) -> Result<Value> {
 fn app_end(tables: &[impl AsRef<Path>], stream: &TcpStream) -> Result<()> {
     let own = common::euid();
     match serve::connection_owner(tables, stream) {
-        Some(serve::UNTRUSTED) => Err(Error::new(&format!(
-            "The app closed the connection at once. {STARTING}"
-        ))),
+        Some(serve::UNTRUSTED) => Err(Error::of(
+            ErrorKind::NotReady,
+            &format!("The app closed the connection at once. {STARTING}"),
+        )),
         Some(uid) if uid != 0 && uid != own => Err(Error::new(
             "A program of another account on your server is using the app's port",
         )),
@@ -696,7 +700,7 @@ fn jellyfin_ready(
         Some(("X-Emby-Token", &key)),
     ) {
         // Revoked or replaced: needs setup (which renews it), not a failure.
-        Err(e) if e.to_string() == REJECTED => return Ok(false),
+        Err(e) if e.is(ErrorKind::Rejected) => return Ok(false),
         other => other?,
     };
     let libraries = array(&values)?;
@@ -1127,9 +1131,10 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let mut stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let _held = listener.accept().unwrap();
-        let silent = read_answer(&mut stream, Instant::now(), Duration::from_millis(50))
-            .unwrap_err()
-            .to_string();
+        let silent =
+            read_answer(&mut stream, Instant::now(), Duration::from_millis(50)).unwrap_err();
+        assert!(silent.is(ErrorKind::NotReady), "{silent}");
+        let silent = silent.to_string();
         assert!(silent.ends_with(STARTING), "{silent}");
         assert!(!silent.contains("os error"), "{silent}");
     }
@@ -1308,11 +1313,14 @@ mod tests {
         assert!(success(Some(200)).is_ok());
         assert!(success(Some(204)).is_ok());
         assert_eq!(success(Some(404)).unwrap_err().to_string(), NOT_THERE);
+        assert!(success(Some(404)).unwrap_err().is(ErrorKind::NotThere));
         for code in [401, 403] {
             assert_eq!(success(Some(code)).unwrap_err().to_string(), REJECTED);
+            assert!(success(Some(code)).unwrap_err().is(ErrorKind::Rejected));
         }
         for code in [Some(500), Some(404), None] {
             assert_ne!(success(code).unwrap_err().to_string(), REJECTED);
+            assert!(!success(code).unwrap_err().is(ErrorKind::Rejected));
         }
     }
     /// The same cases `tests/test_review_fixes.py` runs against Python.

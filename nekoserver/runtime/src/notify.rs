@@ -1031,6 +1031,11 @@ mod tests {
         let sent = send(&cfg, &runtime, "test", 3);
         std::fs::remove_dir_all(&runtime).unwrap();
         assert_eq!(why_not_sent(&sent), json!("unreachable"), "{sent:?}");
+        // Told by its kind, not by how its words end.
+        let reworded = sent.map_err(|e| e.reworded("Reworded"));
+        assert_eq!(why_not_sent(&reworded), json!("unreachable"));
+        let lookalike = Err(Error::new(&format!("Refused: {}", common::UNREACHED)));
+        assert_eq!(why_not_sent(&lookalike), json!("refused"));
         let refused = Err(Error::new("Notification delivery failed"));
         assert_eq!(why_not_sent(&refused), json!("refused"));
         assert_eq!(why_not_sent(&Ok(())), Value::Null);

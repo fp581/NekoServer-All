@@ -413,6 +413,22 @@ fn enrolment_writes_identity_readme_and_folders() {
     let other = s.dir("card-without-tool");
     assert!(Volume::enrol(&other, &expect(&other, 4), &without).is_err());
     assert_eq!(fs::read_dir(&other).unwrap().count(), 0, "nothing made");
+    // Nor with a set's name no reader takes: 64 bytes at most, not 64 letters.
+    let mut long = enrolment(4);
+    long.set_display_name = "ü".repeat(33);
+    assert_eq!(
+        Volume::enrol(&other, &expect(&other, 4), &long)
+            .unwrap_err()
+            .kind,
+        Kind::Invalid
+    );
+    assert_eq!(fs::read_dir(&other).unwrap().count(), 0, "nothing made");
+    let mut fits = enrolment(4);
+    fits.set_display_name = "é".repeat(32);
+    let vol = Volume::enrol(&other, &expect(&other, 4), &fits).unwrap();
+    assert_eq!(vol.identity.set_display_name, fits.set_display_name);
+    drop(vol);
+    let _ = fs::remove_dir_all(&other);
     // a second enrolment of the same card is refused
     assert_eq!(
         Volume::enrol(&path, &expect(&path, 3), &enrolment(3))

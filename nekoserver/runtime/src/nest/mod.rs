@@ -318,7 +318,7 @@ pub fn size_words(bytes: u64) -> String {
         unit += 1;
     }
     match unit {
-        0 => format!("{bytes} bytes"),
+        0 => common::plural(bytes, "byte", "bytes"),
         _ => format!("{value:.1} {}", UNITS[unit]),
     }
 }
@@ -388,6 +388,9 @@ mod tests {
     #[test]
     fn sizes_in_words() {
         assert_eq!(size_words(512), "512 bytes");
+        // One byte is not "1 bytes".
+        assert_eq!(size_words(1), "1 byte");
+        assert_eq!(size_words(0), "0 bytes");
         assert_eq!(size_words(1_400_000_000), "1.4 GB");
         assert_eq!(size_words(500_000_000_000), "500.0 GB");
     }

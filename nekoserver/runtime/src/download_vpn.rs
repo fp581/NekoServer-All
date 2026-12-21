@@ -403,10 +403,7 @@ pub(crate) fn reading(cfg: &Value, data: Option<&Path>) -> Option<Value> {
     // a new file of the same kind that waited while the VPN is on (download_vpn.py
     // change_waits): the change did not take effect (the report's message says why).
     // A VPN switched on with no file kept is said apart.
-    let waited = on
-        && report["message"]
-            .as_str()
-            .is_some_and(|m| m.starts_with("Nothing was changed"));
+    let waited = on && unchanged(&report);
     let not_applied = !changing
         && ((wanted != on && (on || kept(data).is_some()))
             || report["prowlarr_pending"] == true
@@ -423,6 +420,20 @@ pub(crate) fn reading(cfg: &Value, data: Option<&Path>) -> Option<Value> {
         "message": common::sanitize(report["message"].as_str().unwrap_or("")),
     }))
 }
+/// The change asked for was not set up (the report's `unchanged`, download_vpn.py), so a
+/// VPN file kept with it is not used; for a report written by 2.0.0-rc.14 or earlier,
+/// with no such field, its message's first words (OLD_NOTHING_CHANGED).
+fn unchanged(report: &Value) -> bool {
+    match report["unchanged"].as_bool() {
+        Some(unchanged) => unchanged,
+        None => report["message"]
+            .as_str()
+            .is_some_and(|m| m.starts_with(OLD_NOTHING_CHANGED)),
+    }
+}
+/// How a report written by 2.0.0-rc.14 or earlier, with no `unchanged` field, begins its
+/// message when the change was not set up. Never shown, never reworded.
+const OLD_NOTHING_CHANGED: &str = "Nothing was changed";
 /// The VPN container as Docker sees it: "up" (running, its own health check passes: the
 /// tunnel works), "starting", "down", or "no_answer" when Docker does not answer.
 fn gluetun_state() -> &'static str {
@@ -694,9 +705,19 @@ mod tests {
         fs::write(tmp.join("reports/download-vpn.json"), report.to_string()).unwrap();
         assert_eq!(reading(&cfg, Some(&tmp)).unwrap()["not_applied"], true);
         // On as switched, but a new file of the same kind waited for a backup: not applied.
+        // Said by the report's `unchanged`, whatever its words.
+        let report = json!({"on": true, "wanted": true, "applied_at": 250.0,
+            "unchanged": true, "message": "Reworded"});
+        choose(&tmp, true, 200.0).unwrap();
+        fs::write(tmp.join("reports/download-vpn.json"), report.to_string()).unwrap();
+        assert_eq!(reading(&cfg, Some(&tmp)).unwrap()["not_applied"], true);
+        let report = json!({"on": true, "wanted": true, "applied_at": 250.0,
+            "unchanged": false, "message": "Nothing was changed yet: a backup was still running"});
+        fs::write(tmp.join("reports/download-vpn.json"), report.to_string()).unwrap();
+        assert_eq!(reading(&cfg, Some(&tmp)).unwrap()["not_applied"], false);
+        // A report as 2.0.0-rc.14 wrote it, without `unchanged`: read by its words.
         let report = json!({"on": true, "wanted": true, "applied_at": 250.0,
             "message": "Nothing was changed yet: a backup was still running"});
-        choose(&tmp, true, 200.0).unwrap();
         fs::write(tmp.join("reports/download-vpn.json"), report.to_string()).unwrap();
         assert_eq!(reading(&cfg, Some(&tmp)).unwrap()["not_applied"], true);
         fs::remove_dir_all(&tmp).unwrap();
