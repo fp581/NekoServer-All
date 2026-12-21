@@ -175,6 +175,12 @@ class PartTests(unittest.TestCase):
             ],
         )
 
+    def test_the_parts_page_has_an_id_that_is_not_its_words(self):
+        # The window keeps what was slid by this id over a reload, whatever the title says.
+        person = Person(['yes'])
+        person.part()
+        self.assertEqual(person.pages[0]['id'], QUESTION)
+
     def test_the_windows_switches_are_kept_when_some_are_still_off(self):
         # Continue with two of three on yes: the window answers no and says which are on.
         person = Person(['no'], window='one three')

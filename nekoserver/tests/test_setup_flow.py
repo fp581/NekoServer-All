@@ -1095,6 +1095,30 @@ class SetupWindowTests(unittest.TestCase):
             [['api/answer', {'seq': 9, 'text': 'no', 'fields': {'answer': 'no', 'done': 'tailscale jellyfin'}}]],
         )
 
+    def test_what_was_slid_on_a_part_is_kept_by_its_id_not_its_title(self):
+        question = self.PART['question'] + ' [yes/no]: '
+        page = {**self.PART, 'id': 'phone_ready'}
+        seen = self.page([self.asked(question, page, kind='yesno', slide=['tailscale'])])
+        self.assertEqual(seen['session'], {'neko-part:phone_ready:tailscale': 'yes'})
+        # The window reloaded and the part's title reads otherwise now: the switch is still on.
+        kept = {'session': seen['session']}
+        reworded = {**page, 'title': 'Your phone'}
+        seen = self.page([self.asked(question, reworded, kind='yesno', **kept)])
+        self.assertEqual([step['on'] for step in seen['part']], [True, True, False])
+
+    def test_a_mark_an_earlier_window_kept_by_the_title_is_taken_over(self):
+        # A window of 2.0.0-rc.14 or earlier kept the marks under the part's title. Reloaded
+        # as this release's window, the mark is still on and moves to the part's id.
+        question = self.PART['question'] + ' [yes/no]: '
+        page = {**self.PART, 'id': 'phone_ready'}
+        earlier = {'session': {'neko-part:Set up your phone:tailscale': 'yes'}}
+        seen = self.page([self.asked(question, page, kind='yesno', **earlier)])
+        self.assertEqual([step['on'] for step in seen['part']], [True, True, False])
+        self.assertEqual(seen['session'], {'neko-part:phone_ready:tailscale': 'yes'})
+        # A page from a setup of that release has no id: its title is the key, as it was.
+        seen = self.page([self.asked(question, self.PART, kind='yesno', **earlier)])
+        self.assertEqual([step['on'] for step in seen['part']], [True, True, False])
+
     def test_a_steps_own_question_can_be_left_for_later_and_no_other_yes_no_can(self):
         step = {'form': 'confirm_step', 'fields': {'answer': ''}, 'asking': 'answer'}
         seen = self.page(

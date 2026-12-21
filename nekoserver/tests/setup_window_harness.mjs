@@ -122,6 +122,14 @@ globalThis.fetch = async (route, options) => {
   if (state.fail) return { ok: false, status: state.fail, json: async () => ({}) };
   return { ok: true, status: 200, json: async () => state };
 };
+// The window's storage for this session: {"session": {"key": "value"}} in the first state is
+// what an earlier window left there; what is in it at the end is printed.
+const kept = new Map(Object.entries(states[0].session ?? {}));
+globalThis.sessionStorage = {
+  getItem: key => (kept.has(key) ? kept.get(key) : null),
+  setItem: (key, value) => kept.set(key, String(value)),
+  removeItem: key => kept.delete(key)
+};
 const waits = [];
 globalThis.setTimeout = fn => {
   waits.push(fn);
@@ -456,6 +464,7 @@ console.log(
         button: card.children[card.children.length - 1].textContent
       })),
     savesAtOnce,
+    session: Object.fromEntries(kept),
     parts,
     subs,
     review,

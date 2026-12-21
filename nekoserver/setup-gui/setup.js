@@ -786,17 +786,30 @@
     $('ask-page').replaceChildren(choices);
   }
 
-  /* What the person marked on a part's page, kept for a reload of the window (only
-     where the browser allows it; without it the switches simply start off). */
+  /* What the person marked on a part's page, kept for a reload of the window by the
+     part's id (only where the browser allows it; without it the switches simply start off). */
   function marked(page, step, value) {
-    const key = 'neko-part:' + page.title + ':' + step.id;
+    const key = 'neko-part:' + (page.id ?? page.title) + ':' + step.id;
     try {
-      if (value === undefined) return sessionStorage.getItem(key) === 'yes';
+      if (value === undefined) return (sessionStorage.getItem(key) ?? keptByTitle(page, step, key)) === 'yes';
       sessionStorage.setItem(key, value ? 'yes' : 'no');
     } catch {
       /* no storage here: nothing is remembered */
     }
     return value === true;
+  }
+
+  /* A mark a window of 2.0.0-rc.14 or earlier kept under the part's title (a page of that
+     setup has no id): moved over to the part's id, and its value. */
+  function keptByTitle(page, step, key) {
+    if (page.id == null) return null;
+    const old = 'neko-part:' + page.title + ':' + step.id;
+    const value = sessionStorage.getItem(old);
+    if (value != null) {
+      sessionStorage.setItem(key, value);
+      sessionStorage.removeItem(old);
+    }
+    return value;
   }
 
   /* One card for each step of a part: its title, what to do, and its switch. The caption

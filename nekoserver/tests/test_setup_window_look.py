@@ -248,7 +248,7 @@ class NothingMovesTests(unittest.TestCase):
         """The phone part's steps each have a sliding yes."""
         part = {
             'form': 'part', 'fields': {'answer': '', 'done': ''}, 'asking': 'answer', 'title': 'Set up your phone',
-            'question': 'Is your phone set up, and did an app open on mobile data?',
+            'id': 'phone_ready', 'question': 'Is your phone set up, and did an app open on mobile data?',
             'steps': [
                 {'id': 'tailscale', 'title': 'Tailscale on the phone', 'done': False,
                  'lines': ['Install Tailscale on the phone from the App Store or Google Play, long enough to wrap.']},
@@ -276,7 +276,7 @@ class NothingMovesTests(unittest.TestCase):
                 self.assertEqual(measured['partCaptions'], ['yes', 'not yet', 'yes'])
                 # What was slid is kept for a reload of the window, where the browser allows it.
                 if measured['kept'] != 'no storage':
-                    self.assertIn(['neko-part:Set up your phone:tailscale', 'yes'], measured['kept'])
+                    self.assertIn(['neko-part:phone_ready:tailscale', 'yes'], measured['kept'])
 
     def test_the_finishing_page_keeps_to_a_narrow_window(self):
         """In a window 390 pixels wide each app's card on the finishing page fits: its

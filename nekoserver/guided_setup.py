@@ -751,6 +751,7 @@ def part(ctx, title, steps, question, done=(), intro=(), targets=(), prompt=None
     with setup_progress.page(
         'part',
         {'show': '', 'answer': '', 'done': ''},
+        id=question,  # what the window keeps its switches by over a reload (never the words)
         title=title,
         question=asked['title'],
         hint=asked['hint'],
