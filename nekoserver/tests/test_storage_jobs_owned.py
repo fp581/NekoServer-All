@@ -43,17 +43,19 @@ class OwnedTests(Jobs):
         foreign_files.assert_unchanged_when_said(self, message, before, foreign_files.tree_hash(self.d3))
         self.assertEqual(self.started, [])
 
-    def test_a_move_back_never_takes_an_empty_folder_of_the_owner_with_the_name_of_its_new_copy(self):
+    def test_a_move_back_never_takes_a_folder_of_the_owner_with_the_name_of_its_new_copy(self):
         self.config['locations']['movies'] = 'd3'
         self.files(self.d3, **{'library/tv/show.mkv': 'now'})
         old = self.root / f'media/nekoserver-old-movies-{"f" * 16}'
         self.files(old, **{'library/tv/show.mkv': 'before'})
         self.prove_old_copy('media', 'movies', 'f' * 16)
         theirs = self.root / f'media/nekoserver-new-movies-{ID}'
-        theirs.mkdir()  # empty: Linux would rename the old copy over it
+        # (An empty one is taken away as a folder NekoServer left: the fifth review, D6.)
+        self.files(theirs, **{'mine.txt': 'the owner'})
         self.assertEqual(self.run_job('back', kind='movies', copy='f' * 16), 1)
         self.assertIn('already has the name NekoServer gives the new copy', last_result(self.root)['message'])
-        self.assertTrue(theirs.is_dir() and old.is_dir())
+        self.assertTrue(old.is_dir())
+        self.assertEqual((theirs / 'mine.txt').read_text(), 'the owner')
         self.assertEqual(self.started, [])
 
     def old_copy_on_media(self):

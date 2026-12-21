@@ -642,6 +642,26 @@ class DrivesNewWordsTests(unittest.TestCase):
         self.assertEqual(untucked['sent'], [])
         self.assertIn(row['path'], untucked['window'])
 
+    def test_a_moves_kept_copy_is_deleted_without_the_tick_and_the_server_checks_it(self):
+        """The fifth review (D2c): a move's new copy kept by its undo has no tick; the server compares
+        its contents before it deletes."""
+        row = kept_row(needs_tick=False)
+        typed = [('type', 'drive-confirm', 'delete kept photos'), ('type', 'drive-pin', '1234')]
+        done = drives(look={'kept': [row]}, steps=[('press', KEPT_DELETE), *typed, ('submit',)])
+        [[_, body]] = done['sent']
+        self.assertNotIn('saved_ok', body)
+
+    def test_files_found_and_not_recorded_are_shown_without_any_button(self):
+        """The fifth review (908): what NekoServer merely finds is information only."""
+        found = {
+            'kind': 'movies', 'place': 'd3', 'place_words': 'Extra drive d3', 'path': '/mnt/x/library/movies',
+            'names': ['Kept (2026)'], 'words': 'Your films and shows are not on this drive now. NekoServer does not use them.',
+        }  # fmt: skip
+        said = drives(look={'found': [found]})
+        self.assertIn('NekoServer does not use them', said['page'])
+        self.assertIn('Kept (2026)', said['page'])
+        self.assertEqual([b for b in said['buttons'] if 'Delete' in b[0]], [])
+
     def test_kept_files_that_may_not_be_deleted_now_say_why_and_offer_no_delete(self):
         why = 'These files changed after NekoServer set them aside, so NekoServer no longer offers to delete it.'
         said = drives(look={'kept': [kept_row(delete_why_not=why)]})

@@ -471,10 +471,10 @@ class AtTheStartTests(Jobs):
         said = last_result(self.root)['message']
         self.assertIn('docker.service did not start again, so your apps stay stopped', said)
         self.assertNotIn('started again.', said)
-        self.assertEqual(
-            storage_jobs.waiting(self.root / 'state'),
-            [{'job': 'retire', 'kind': 'photos', 'here': 'media', 'id': ID}],
-        )
+        # Setup never ran for the new place, so the apps still use the old folders: nothing waits to
+        # move them aside (the fifth review, 912).
+        self.assertEqual(storage_jobs.waiting(self.root / 'state'), [])
+        self.assertIn('still use the old folders on Media and backups drive', said)
 
     def test_a_job_the_start_could_not_finish_is_tried_again_once_its_drive_is_back(self):
         self.files(self.root / 'media/photos/immich-library', **{'x.jpg': 'one'})

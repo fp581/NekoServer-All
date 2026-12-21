@@ -92,7 +92,8 @@ def same_entry(path, there):
 
 def copy_deleting(source, target, final=False, out=print, again=False, skip=(), only=None, keep_in=None, newest=False):
     """migrate.copy as it really is (rsync -a, with --delete on the last pass): the last pass
-    also removes from `target` what `source` does not have, `skip` at its top left alone."""
+    also removes from `target` what `source` does not have (into `keep_in` when given), `skip` at
+    its top left alone."""
     source, target = Path(source), Path(target)
     copy(source, target, final=final, skip=skip, only=only, keep_in=keep_in, newest=newest)
     if not final:
@@ -100,7 +101,12 @@ def copy_deleting(source, target, final=False, out=print, again=False, skip=(), 
     for path in sorted(target.rglob('*'), key=lambda p: -len(p.parts)):
         rel = path.relative_to(target)
         if rel.parts[0] not in skip and not os.path.lexists(source / rel):
-            path.rmdir() if path.is_dir() and not path.is_symlink() else path.unlink()
+            if keep_in and not (path.is_dir() and not path.is_symlink()):
+                # As rsync's --backup with --delete: a deleted file is moved into the kept folder.
+                (Path(keep_in) / rel).parent.mkdir(parents=True, exist_ok=True)
+                os.rename(path, Path(keep_in) / rel)
+            else:
+                path.rmdir() if path.is_dir() and not path.is_symlink() else path.unlink()
 
 
 class Jobs(unittest.TestCase):
@@ -677,7 +683,7 @@ class DriveTests(Jobs):
             mock.patch.object(storage_jobs.os.path, 'ismount', lambda folder: True),
         ):
             self.assertEqual(self.run_job('release', drive='d3'), 1)
-        self.assertIn('Nothing was changed', last_result(self.root)['message'])
+        self.assertIn('It stopped before it changed anything', last_result(self.root)['message'])
         self.assertIsNone(saved_journal(self.root))
         self.assertIn('d3', self.config['storage'])
 

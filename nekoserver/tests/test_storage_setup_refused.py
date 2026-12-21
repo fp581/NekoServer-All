@@ -80,7 +80,10 @@ class UnswitchTests(Jobs):
             self.assertEqual(self.run_job('move', kind='photos', to='d3'), 1)
         self.assertEqual((self.root / 'ssd/photos/immich-library/a/x.jpg').read_text(), 'one')
         self.assertEqual((self.root / 'ssd/photos/immich-library/late.jpg').read_text(), 'taken meanwhile')
-        self.assertEqual([p for p in (self.root / 'drives/d3').rglob('*') if not p.is_dir()], [])
+        # Only the new copy the undo kept (the apps used it after the switch), listed with Delete.
+        d3 = self.root / 'drives/d3'
+        tops = {p.relative_to(d3).parts[0] for p in d3.rglob('*') if not p.is_dir()}
+        self.assertTrue(all(top.startswith('nekoserver-new-') for top in tops), tops)
         self.assertEqual([s['locations'] for s in self.setups], [{'photos': 'd3'}, {}])
         for index in (0, 1):
             self.assertEqual(self.saved(index)['locations'], {})
@@ -116,7 +119,8 @@ class UnswitchTests(Jobs):
         self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})
         with self.refusing(REFUSED, None):
             self.run_job('move', kind='photos', to='media')
-        self.assertEqual(self.run_job('move', kind='photos', to='media'), 0)
+        # A new request has a new id (the page makes one), beside the copy the undo kept.
+        self.assertEqual(self.run_job('move', kind='photos', to='media', id='e' * 16), 0)
         self.assertEqual(self.saved()['locations'], {'photos': 'media'})
 
     def test_backups_retired_before_setup_come_back_when_it_refuses(self):
@@ -129,7 +133,10 @@ class UnswitchTests(Jobs):
         self.assertEqual((self.root / 'media/backups/host.tar').read_text(), 'h')
         self.assertEqual((self.root / 'media/photos/archive/2020.zip').read_text(), 'z')
         self.assertFalse((self.root / f'media/nekoserver-old-backups-{ID}').exists())
-        self.assertEqual([p for p in (self.root / 'drives/d3').rglob('*') if not p.is_dir()], [])
+        # Only the new copy the undo kept (the apps used it after the switch), listed with Delete.
+        d3 = self.root / 'drives/d3'
+        tops = {p.relative_to(d3).parts[0] for p in d3.rglob('*') if not p.is_dir()}
+        self.assertTrue(all(top.startswith('nekoserver-new-') for top in tops), tops)
         self.assertEqual(unbind.call_args[0][0]['locations'], {'backups': 'd3'})
         self.assertEqual(self.saved()['locations'], {})
 

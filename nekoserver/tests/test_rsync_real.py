@@ -221,10 +221,21 @@ class WhatIsReplacedIsKept(RealRsync):
         self.copy(keep_in=kept)
         self.assertEqual(tree(kept), {'was a file': 'only here', 'was a link': '-> /nowhere'})
 
-    def test_a_deleting_pass_never_takes_a_list_or_a_kept_folder(self):
-        for options in ({'keep_in': self.kept_folder()}, {'only': ['a']}):
-            with self.subTest(options=list(options)), self.assertRaises(ValueError):
-                self.copy(final=True, **options)
+    def test_a_deleting_pass_never_takes_a_list(self):
+        with self.assertRaises(ValueError):
+            self.copy(final=True, only=['a'])
+
+    def test_a_deleting_pass_sets_aside_what_it_replaces_and_deletes(self):
+        """Move back's last pass into an old copy (the fifth review, D2b): rsync's --backup with --delete
+        moves every file it replaces or deletes into the kept folder."""
+        make(self.source, {'a.mkv': 'new'})
+        make(self.target, {'a.mkv': 'old version', 'gone.mkv': 'deleted at the source'})
+        kept = self.kept_folder()
+        self.copy(final=True, keep_in=kept)
+        self.assertEqual((self.target / 'a.mkv').read_text(), 'new')
+        self.assertFalse((self.target / 'gone.mkv').exists())
+        self.assertEqual((kept / 'a.mkv').read_text(), 'old version')
+        self.assertEqual((kept / 'gone.mkv').read_text(), 'deleted at the source')
 
 
 class ErrorsAsTheyReallyAre(RealRsync):

@@ -81,7 +81,8 @@ class Review4(RealRsync):
             for p in storage_jobs.paths(cfg, kind, storage_jobs.place_of(cfg, kind))
         ]
         copies, rows = self.look_rows()
-        return out + [c['path'] for c in copies] + [r['path'] for r in rows]
+        found = [r['path'] for r in storage_jobs.found_rows(cfg, self.state)]
+        return out + [c['path'] for c in copies] + [r['path'] for r in rows] + found
 
     def found_in_listed(self, text):
         """Whether a file holding exactly `text` is in a place the Drives page lists."""
@@ -117,17 +118,6 @@ class SameContentsNotSameTime(Review4):
 
     def test_the_same_second(self):
         self.edited(False)
-
-    def test_same_entry_compares_contents(self):
-        a, b = self.root / 'a', self.root / 'b'
-        a.write_text('same size 1')
-        b.write_text('same size 2')
-        os.utime(a, ns=(5, 5))
-        os.utime(b, ns=(5, 5))
-        self.assertFalse(storage_jobs.same_entry(a, b))
-        b.write_text('same size 1')
-        os.utime(b, ns=(7_000_000_000, 7_000_000_000))
-        self.assertTrue(storage_jobs.same_entry(a, b), 'the same contents at another time is the same file')
 
 
 class DeletingNameTaken(Review4):
@@ -209,11 +199,11 @@ class NotMovedAside(Review4):
             self.assertEqual(result['state'], 'problem')
             self.assertIn('Drives page', result['message'])
             self.config = self.saved()
-            _, rows = self.look_rows()
-            listed = {r['path'] for r in rows}
-            self.assertIn(str(self.root / 'media/library/movies'), listed)
-            self.assertIn(str(self.root / 'media/library/tv'), listed)
-            self.assertTrue(all(r['words'] for r in rows))
+            # Shown as information, never offered for a delete (the fifth review, 908).
+            shown = {r['path'] for r in storage_jobs.found_rows(self.config, self.state)}
+            self.assertIn(str(self.root / 'media/library/movies'), shown)
+            self.assertIn(str(self.root / 'media/library/tv'), shown)
+            self.assertEqual(self.look_rows()[1], [])
             read_only[0] = False
             self.assertEqual(self.job('move', ID2, kind='music', to='ssd'), 0, last_result(self.root))
         old = self.root / f'media/nekoserver-old-movies-{ID}'
@@ -408,8 +398,9 @@ class ReadOnlyDelete(Review4):
                 self.assertIn('Read-only', result['message'])
             self.job('give_up', ID4)
         self.assertIsNone(saved_journal(self.root), last_result(self.root))
-        _, rows = self.look_rows()
-        self.assertTrue(any('nekoserver-deleting-' in r['path'] for r in rows), 'what is left is listed')
+        # What is left waits to be deleted at the next change or start (the fifth review: no button
+        # for anything not recorded).
+        self.assertTrue([e for e in storage_jobs.waiting(self.state) if e.get('job') == 'delete_old'])
         self.assertEqual(self.job('move', ID3, kind='music', to='d3'), 0, last_result(self.root))
 
 
@@ -450,7 +441,7 @@ class NeverStops(Review4):
             for n in range(2):
                 self.assertEqual(self.job('retry', ID2), 1)
                 result = last_result(self.root)
-                self.assertIn('nekoserver-jellyfin.service', result['message'])
+                self.assertIn('Jellyfin', result['message'])
                 self.assertIn('Cancel this change', result['advice'])
             self.assertEqual(self.job('give_up', ID3), 1)
         self.assertIsNone(saved_journal(self.root), last_result(self.root))

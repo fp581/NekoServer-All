@@ -299,7 +299,7 @@ class UndoAfterTheSwitch(RealRsync):
         self.assertEqual((self.root / 'media' / kept / f'library/movies/{name}/film [1080p].mkv').read_text(), 'film 2')
         self.assertIn(kept, message)
         self.assertEqual(self.saved()['locations']['movies'], 'media')
-        self.assertFalse(list(self.d3.glob('nekoserver-new-*')))
+        self.assertEqual(len(list(self.d3.glob('nekoserver-new-*'))), 1, 'kept and listed (the fifth review, D2a)')
 
     def test_a_full_old_drive_during_the_copy_back_still_undoes_and_keeps_the_rest(self):
         self.files(self.root / 'media', **{'library/movies/Up (2009)/Up.mkv': 'x'})

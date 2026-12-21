@@ -128,7 +128,8 @@ class MoveStepsTests(Marked):
         self.assertEqual(self.run_job('move', kind='photos', to='media'), 0)
         self.copies.clear()
         self.assertEqual(self.run_job('back', kind='photos', copy=ID), 0)
-        self.assertEqual([c[1:] for c in self.copies], [(False, True), (True, False)])
+        # rsync's quick check only, no whole-library read inside a change (the fifth review, 911).
+        self.assertEqual([c[1:] for c in self.copies], [(False, False), (True, False)])
 
     def test_a_kind_of_several_folders_moves_the_ones_there(self):
         # Films and shows: library/movies is not there, library/tv and library/downloads are.
@@ -243,7 +244,9 @@ class StoppedTests(Marked):
             self.assertEqual(self.run_job('move', kind='photos', to='media'), 1)
         self.assertEqual(last_result(self.root)['state'], 'failed')
         self.assertEqual(
-            last_result(self.root)['message'], 'The change stopped: No space left on device. Nothing was changed.'
+            last_result(self.root)['message'],
+            'The change stopped. Your files are still where they were, and your settings were not changed. '
+            'A drive is full. Technical detail: No space left on device',
         )
         self.assertIsNone(saved_journal(self.root))
         self.assertEqual(self.started, [None])
@@ -254,7 +257,9 @@ class StoppedTests(Marked):
             self.assertEqual(self.run_job('move', kind='photos', to='media'), 1)
         self.assertEqual(last_result(self.root)['state'], 'failed')
         self.assertEqual(
-            last_result(self.root)['message'], 'The change stopped after the switch: Read-only file system'
+            last_result(self.root)['message'],
+            'The change stopped after the switch. A drive cannot be written to right now. It may have become '
+            'read-only after a disk error. Technical detail: Read-only file system',
         )
         self.assertEqual(last_result(self.root)['advice'], 'NekoServer finishes it at the next start.')
         self.assertTrue(saved_journal(self.root)['committed'])
@@ -542,7 +547,7 @@ class FinishedAtTheStartTests(Marked):
         self.assertEqual(self.started, [[UNIT]])
         self.assertIsNone(saved_journal(self.root))
         message = last_result(self.root)['message']
-        self.assertIn('could not copy them all to the new place (The copy stopped (rsync exit code 23))', message)
+        self.assertIn('could not copy them all to the new place', message)
         old = self.root / f'ssd/nekoserver-old-photos-{ID}/photos/immich-library/late.jpg'
         self.assertEqual(old.read_text(), 'meanwhile')
         self.assertIn(str(old.parents[2]), message)
@@ -609,8 +614,8 @@ class FinishedAtTheStartTests(Marked):
         saved['undo'].update(here='ssd', to='media')
         storage_jobs.write_state('journal.json', saved, self.root / 'state')
         self.assertEqual(self.finish(), 0)
-        # Compared by contents (again: --checksum), never by size and time alone.
-        self.assertEqual(self.copies, [('ssd/photos/immich-library', False, True)])
+        # rsync's quick check: no whole-library read inside a change (the fifth review, 911).
+        self.assertEqual(self.copies, [('ssd/photos/immich-library', False, False)])
         # What it replaces goes into a kept folder of its own at the top of the new drive.
         self.assertEqual(self.kept, [Path(f'media/nekoserver-kept-photos-{ID}-1/photos/immich-library')])
         self.assertTrue((self.root / 'media/photos/immich-library/x.jpg').exists())
@@ -621,7 +626,7 @@ class FinishedAtTheStartTests(Marked):
         with mock.patch.object(storage_jobs, 'setup_again', side_effect=RuntimeError('setup failed')):
             self.assertEqual(self.finish(), 1)
         self.assertEqual(last_result(self.root)['state'], 'failed')
-        self.assertEqual(last_result(self.root)['message'], 'Finishing the change at the start stopped: setup failed.')
+        self.assertEqual(last_result(self.root)['message'], 'Finishing the change at the start stopped. setup failed.')
         self.assertIn('Try again', last_result(self.root)['advice'])
         self.assertIn('Cancel this change', last_result(self.root)['advice'], 'a change that needs no drive')
         self.assertIsNotNone(saved_journal(self.root))

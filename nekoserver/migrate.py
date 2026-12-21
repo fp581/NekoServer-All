@@ -408,10 +408,10 @@ def copy(source, target, final=False, out=print, again=False, skip=(), only=None
 
 def check_copy(final, skip, only, keep_in, argv=()):
     """What copy refuses before rsync runs (the tests' stand-in copy asks the same): a pass that
-    deletes with a list of names or a kept folder, a kept folder that is not new and empty, a
+    deletes with a list of names, a kept folder that is not new and empty, a
     name of a person's in a pattern (excluded), and an argument run would refuse."""
-    if final and (keep_in or only is not None):
-        raise ValueError('a copy that deletes at its target must copy everything and set nothing aside')
+    if final and only is not None:
+        raise ValueError('a copy that deletes at its target must copy everything')
     if keep_in and (not Path(keep_in).is_dir() or any(Path(keep_in).iterdir())):
         raise ValueError(f'{keep_in} must be a new, empty folder, because rsync would replace what is in it')
     excluded(skip)

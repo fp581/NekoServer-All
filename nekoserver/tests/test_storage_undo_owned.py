@@ -125,7 +125,7 @@ class UndoOwnedTests(Owned):
         self.assertFalse((self.d3 / 'library/tv/show.mkv').exists(), 'the new copy went back out of the way')
         self.assertFalse((self.d3 / 'library/downloads/a.part').exists())
         message = last_result(self.root)['message']
-        self.assertIn('Nothing was changed.', message)
+        self.assertIn('your settings were not changed.', message)
         self.assertIn(str(self.d3 / 'library/tv/theirs.mkv'), message)
         self.assertFalse((self.d3 / f'nekoserver-new-movies-{ID}').exists())
         self.assert_films_still_on_media()
@@ -254,12 +254,11 @@ class UndoOwnedTests(Owned):
     def test_a_move_an_earlier_release_cut_in_its_switch_is_undone_and_can_be_made_again(self):
         self.cut_by_an_earlier_release()
         self.assertEqual(self.resume(), 0)
-        self.assertEqual(
-            last_result(self.root)['message'], 'The power went off during the change. Everything is as it was before.'
-        )
+        # Nothing records what an earlier release put in place, so its new copy is kept and listed
+        # rather than proven by a comparison at the start (the fifth review, D2d).
+        self.assertIn(str(self.d3 / f'nekoserver-new-movies-{ID}'), last_result(self.root)['message'])
         self.assertFalse((self.d3 / 'library/tv').exists())
         self.assertFalse((self.d3 / 'library/downloads').exists())
-        self.assertFalse((self.d3 / f'nekoserver-new-movies-{ID}').exists())
         self.assert_films_still_on_media()
         again = dict(self.request('move', kind='movies', to='d3'), id='2' * 16)
         storage_jobs.run_request(again, self.config, self.settings, self.root / 'state', self.root / 'run')
@@ -291,7 +290,10 @@ class UndoOwnedTests(Owned):
         with mock.patch.object(storage_jobs.Job, 'commit', side_effect=OSError('Read-only file system')):
             self.assertEqual(self.run_job('move', kind='movies', to='d3'), 1)
         self.assertEqual(
-            last_result(self.root)['message'], 'The change stopped: Read-only file system. Nothing was changed.'
+            last_result(self.root)['message'],
+            'The change stopped. Your files are still where they were, and your settings were not changed. A drive '
+            'cannot be written to right now. It may have become read-only after a disk error. Technical detail: '
+            'Read-only file system',
         )
         self.assertEqual(sorted(p.name for p in self.d3.iterdir()), [], 'the library folder it made goes too')
         self.assert_films_still_on_media()
@@ -350,9 +352,8 @@ class UndoOwnedTests(Owned):
             storage_jobs.run_request(request, self.config, self.settings, self.root / 'state', self.root / 'run')
         # Its copies went into the old copy before it stopped: that is said, not "Nothing was changed".
         message = last_result(self.root)['message']
-        self.assertTrue(
-            message.startswith('The change stopped: Read-only file system. Your settings were not changed.')
-        )
+        self.assertTrue(message.startswith('The change stopped.'), message)
+        self.assertNotIn('Nothing was changed', message)
         self.assertIn('The old copy on Media and backups drive was being brought up to date', message)
         self.assertEqual((old / 'library/tv/show.mkv').read_text(), 'show')
         self.assertEqual((old / 'library/downloads/a.part').read_text(), 'dl')
@@ -383,7 +384,8 @@ class UndoOwnedTests(Owned):
         self.assertEqual((self.root / 'media/library/movies/film.mkv').read_text(), 'film')
         self.assertFalse((self.d3 / 'library/tv').exists())
         self.assertFalse((self.d3 / 'library/movies').exists())
-        self.assertFalse((self.d3 / f'nekoserver-new-movies-{ID}').exists())
+        # The apps used the new copy after the switch: kept and listed, never deleted by the undo.
+        self.assertTrue((self.d3 / f'nekoserver-new-movies-{ID}').is_dir())
         self.assert_films_still_on_media()
 
 
@@ -408,8 +410,8 @@ class MoreUndoWordsTests(Owned):
         self.assertFalse((self.d3 / 'library/downloads/a.part').exists())
         self.assertEqual((self.root / 'media/library/downloads/b.part').read_text(), 'b')
         message = last_result(self.root)['message']
-        self.assertIn('is in the way: it is there already. Nothing was changed.', message)
-        self.assertIn(str(self.d3 / 'library/downloads/b.part'), message.split('Nothing was changed.')[1])
+        self.assertIn('is in the way: it is there already.', message)
+        self.assertIn(str(self.d3 / 'library/downloads/b.part'), message.split('it is there already.')[1])
 
     def test_a_link_where_a_kinds_folder_goes_is_called_a_link(self):
         (self.root / 'elsewhere').mkdir()
@@ -492,7 +494,7 @@ class CutWhileUndoingTests(Owned):
         self.assertFalse((self.d3 / f'nekoserver-new-movies-{ID}').exists())
         self.assert_films_still_on_media()
 
-    def test_a_power_cut_while_an_undone_switch_deletes_the_new_copy_keeps_the_films_downloads(self):
+    def test_an_undone_switch_keeps_its_new_copy_and_the_films_downloads(self):
         # The music is on d3 already, with its downloads inside the films' downloads folder there.
         self.config['locations'] = {'movies': 'media', 'music': 'd3'}
         shutil.rmtree(self.root / 'media/library/downloads/music')
@@ -503,17 +505,14 @@ class CutWhileUndoingTests(Owned):
             if job.config['locations']['movies'] == 'd3':
                 raise RuntimeError('setup refused d3')
 
-        def cut_in_the_delete(path, *_args, **_kwargs):
-            raise PowerCut
-
         with (
             mock.patch.object(storage_jobs, 'setup_again', refused),
             mock.patch.object(storage_jobs, 'refused_place', return_value=True),
+            mock.patch('shutil.rmtree', side_effect=AssertionError('the undo deleted its new copy')),
         ):
-            with mock.patch('shutil.rmtree', cut_in_the_delete), self.assertRaises(PowerCut):
-                self.run_job('move', kind='movies', to='d3')
-            self.assertEqual(saved_journal(self.root)['phase'], 'unswitch')
-            self.assertEqual(self.resume(), 0)
+            self.assertEqual(self.run_job('move', kind='movies', to='d3'), 1)
+        self.assertIsNone(saved_journal(self.root))
+        self.assertTrue((self.d3 / f'nekoserver-new-movies-{ID}').is_dir())
         self.assertEqual((self.root / 'media/library/downloads/a.part').read_text(), 'dl')
         self.assertEqual((self.root / 'media/library/tv/show.mkv').read_text(), 'show')
         self.assertEqual((self.d3 / 'library/downloads/music/s.flac').read_text(), 'song')
