@@ -28,6 +28,7 @@ import urllib.request
 from pathlib import Path
 from types import MappingProxyType
 
+import known_fixes
 import setup_progress
 from neko_common import atomic_write, stop_on_hangup
 
@@ -642,11 +643,12 @@ class Family:
         except subprocess.TimeoutExpired as exc:
             self._after_interruption()
             # The time actually waited (a family may allow more than asked).
-            raise RuntimeError(
+            raise known_fixes.KnownFailure(
                 _installing(missing)
                 + ' did not finish within '
                 + str(int(exc.timeout or timeout) // 60)
-                + ' minutes; run setup again'
+                + ' minutes; run setup again',
+                'download_timeout',
             ) from None
         except BaseException:
             self._after_interruption()
@@ -1261,8 +1263,9 @@ class Debian(PackageLock, Family):
                 ) from None
             raise RuntimeError(answered_badly(name, url, exc.code, self.download_tries)) from None
         except (OSError, http.client.HTTPException) as exc:
-            raise RuntimeError(
-                unreachable(name, url, f'the key that checks {name}\'s packages', _why(exc), self.download_tries)
+            raise known_fixes.KnownFailure(
+                unreachable(name, url, f'the key that checks {name}\'s packages', _why(exc), self.download_tries),
+                'no_internet',
             ) from None
         if not data or len(data) >= 65536 or not valid_key(data):
             raise RuntimeError(
@@ -1692,10 +1695,11 @@ class Fedora(PackageLock, Family):
                 ) from None
             raise RuntimeError(answered_badly(repository.maker, url, exc.code, self.download_tries)) from None
         except (OSError, http.client.HTTPException) as exc:
-            raise RuntimeError(
+            raise known_fixes.KnownFailure(
                 unreachable(
                     repository.maker, url, f'the list of {repository.maker}\'s packages', _why(exc), self.download_tries
-                )
+                ),
+                'no_internet',
             ) from None
 
     def add_repository(self, repository):

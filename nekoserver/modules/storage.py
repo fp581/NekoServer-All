@@ -12,6 +12,8 @@ import subprocess
 import sys
 import types
 from pathlib import Path
+
+import known_fixes
 from neko_common import (
     nextcloud_enabled,
     atomic_json,
@@ -888,7 +890,7 @@ def saved_choice(
         asking = apply and interactive
         said = gone_said(key, uuid, not_offered(inventory or {}, uuid), asking)
         if not asking:
-            raise RuntimeError(said)
+            raise known_fixes.KnownFailure(said, 'drive_missing')
         out_fn(said)
         record.pop('uuid', None)
         record.pop('fstype', None)
@@ -915,7 +917,7 @@ def gone_said(key, uuid, reason, asking):
     """A saved drive that setup cannot use now, in plain words: the drive that held the
     apps is not connected (or is connected but cannot be used, `reason`), and what to do:
     choose the new one now when setup asks (`asking`), else in a terminal. Nothing is
-    formatted either way. "(UUID ...) is not connected" is what known_fixes.py knows."""
+    formatted either way. Raised, it names its fix (known_fixes 'drive_missing')."""
     drive = f'The drive that held {HELD.get(key, "your files")} (UUID {uuid})'
     if asking:
         unplugged, choose = 'stop here (Ctrl+C), connect it', 'choose the new one below'
@@ -1119,8 +1121,10 @@ def remember_subvolumes(config, run=subprocess.run):
 def validate_device(uuid, fstype):
     source = Path(BY_UUID + uuid)
     if not source.exists():
-        raise RuntimeError(
-            f'The drive with ID {uuid} is not connected. Plug it in (lsblk -f lists the drives this PC sees)'
+        raise known_fixes.KnownFailure(
+            f'The drive with ID {uuid} is not connected. Plug it in (lsblk -f lists the drives this PC sees)',
+            'drive_missing',
+            f'The drive with ID {uuid} is not connected',
         )
     actual_type = call(['blkid', '-s', 'TYPE', '-o', 'value', str(source)])
     if actual_type != fstype:

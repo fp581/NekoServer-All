@@ -2,6 +2,7 @@
 
 import guided_setup
 import json
+import known_fixes
 import os
 import account_store
 import setup_progress
@@ -25,10 +26,8 @@ DEPENDENCIES = ['media', 'recovery']
 DESCRIPTION = 'Wait for media startup, collect sources and run guided configuration/readiness reporting'
 
 
-DOCKER_DOWN = (
-    'Docker is not running, so none of the apps can be reached and nothing could be connected. '
-    'Start it (sudo systemctl start docker), then retry this step'
-)
+DOCKER_DOWN_FIRST = 'Docker is not running, so none of the apps can be reached and nothing could be connected'
+DOCKER_DOWN = DOCKER_DOWN_FIRST + '. Start it (sudo systemctl start docker), then retry this step'
 
 
 def docker_running(run=subprocess.run):
@@ -45,7 +44,7 @@ def docker_running(run=subprocess.run):
     except (OSError, subprocess.SubprocessError):
         done = None
     if done is None or done.returncode != 0:
-        raise RuntimeError(DOCKER_DOWN)
+        raise known_fixes.KnownFailure(DOCKER_DOWN, 'docker_down', DOCKER_DOWN_FIRST)
 
 
 def logins_not_verified(ctx):
