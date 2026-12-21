@@ -983,11 +983,8 @@ mod tests {
         assert_eq!(row("photos")["place"], "d3");
         assert_eq!(row("photos")["place_words"], "Extra drive d3");
         assert_eq!(row("photos")["bytes"], 7);
-        let copies: Vec<&Value> = row("photos")["old_copies"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .collect();
+        let photos = row("photos");
+        let copies: Vec<&Value> = photos["old_copies"].as_array().unwrap().iter().collect();
         assert_eq!(
             copies
                 .iter()
