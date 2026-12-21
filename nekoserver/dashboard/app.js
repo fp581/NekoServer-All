@@ -2047,18 +2047,28 @@ function issuePlace(id) {
   };
   return ['nest', cards[what] ?? '', 'Open the Family Nest page'];
 }
-/* A card to bring into view once its page is drawn (an alert's Open button). */
-let scrollTarget = '';
+/* A card to bring into view once its page is shown and drawn (an alert's Open button),
+ * with the page it is on: { route, card }. */
+let scrollTarget = null;
 function showPlace([route, card]) {
-  scrollTarget = card;
+  scrollTarget = card ? { route, card } : null;
   location.hash = '#' + route;
   scrollToTarget();
 }
+/* Brings the card into view once, when it is drawn on the page shown. A card of a page
+ * visited before is still there while that page is hidden: it has no box on the screen
+ * then, so the target waits for the page to be shown (route, render). */
 function scrollToTarget() {
-  const card = scrollTarget && $(scrollTarget);
-  if (card?.scrollIntoView) {
-    scrollTarget = '';
+  const card = scrollTarget && $(scrollTarget.card);
+  if (card?.scrollIntoView && card.getClientRects().length) {
+    scrollTarget = null;
     card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
+/* Another page chosen before the card could be shown: it is not scrolled to later. */
+function keepTargetOf(route) {
+  if (scrollTarget && scrollTarget.route !== route) {
+    scrollTarget = null;
   }
 }
 function issueRow(issue) {
@@ -12193,6 +12203,7 @@ function route() {
     // not shown in its old place here.
     MEDIA.asked = false;
   }
+  keepTargetOf(state.route);
   state.routed = true; // the other pages are hidden from here on: only this page's cats load
   $('page-title').textContent = ROUTES[state.route];
   document.title = 'NekoServer · ' + ROUTES[state.route];
