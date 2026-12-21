@@ -469,37 +469,47 @@ class DashboardPageTests(unittest.TestCase):
         )
         self.assertEqual(issues, [])
         self.assertEqual(len(start), 2)
-        self.assertTrue(start[0].startswith('first backups due '), start)
-        self.assertEqual(start[1], 'finish checking your server')
+        self.assertTrue(start[0].startswith('Your first backups start '), start)
+        self.assertEqual(start[1], 'Finish the server check in Help.')
         self.assertTrue(tile.startswith('First backup '), tile)
         self.assertEqual(copies[1], tile, 'the Backups page says what Home says')
         self.assertEqual(words[0], 'Getting started')
-        self.assertIn('Finish checking your server', words[2].replace('finish', 'Finish'))
+        self.assertEqual(words[1], 'Setup complete')
+        self.assertEqual(words[2], ' '.join(start))
         # Once the backups have run and the check is done, the note goes away.
         done = status(backups=[{**j, 'status': 'pass', 'last_success': 1.0} for j in new])
         start, words = page(('gettingStarted', done), ('companionWords', ['resting', done, []]))
         self.assertEqual((start, words[0]), ([], 'All well'))
 
-    def test_the_professional_theme_says_it_plainly_and_moonlit_neko_keeps_its_cat(self):
-        """The Professional theme (DASHBOARD.md, "Themes") shows no cat, so its words don't
-        speak as one: "Nothing needs your attention right now", not "Neko can take it easy"."""
+    def test_both_looks_say_the_same_and_only_the_cat_look_greets(self):
+        """A status reads the same in every look (WRITING.md): the hero's words are the same in
+        the cat look and in Professional; only the cat look's greeting and picture are its own.
+        With alerts, the most urgent one leads by its own title and the rest are counted."""
         done = status(backups=[{'name': 'app-backup', 'status': 'pass', 'last_success': 1.0}])
-        issue = [{'level': 'warning', 'title': 'The USB backup drive is not connected'}]
-        cat, plain, cat_first, plain_first, plain_issue = page(
-            ('wordsIn', ['neko', 'resting', done, []]),
+        issue = {'level': 'warning', 'title': 'The USB backup drive is not connected', 'detail': 'Plug it in.'}
+        urgent = {'level': 'critical', 'title': 'Media drive is not connected', 'detail': 'Check it.'}
+        for mood, s, issues in (
+            ('resting', done, []),
+            ('curious', None, []),
+            ('curious', done, []),
+            ('afraid', done, [issue]),
+            ('afraid', done, [issue, urgent, issue]),
+        ):
+            cat, plain = page(('wordsIn', ['neko', mood, s, issues]), ('wordsIn', ['professional', mood, s, issues]))
+            self.assertEqual(cat, plain, mood)
+            self.assertFalse(any('Neko' in w for w in plain), plain)
+        calm, one, three = page(
             ('wordsIn', ['professional', 'resting', done, []]),
-            ('wordsIn', ['neko', 'curious', None, []]),
-            ('wordsIn', ['professional', 'curious', None, []]),
-            ('wordsIn', ['professional', 'afraid', done, issue]),
+            ('wordsIn', ['professional', 'afraid', done, [issue]]),
+            ('wordsIn', ['professional', 'afraid', done, [issue, urgent, issue]]),
         )
-        self.assertIn('Neko', cat[2])
-        self.assertEqual(plain[1:3], ['Everything is running.', 'Nothing needs your attention right now.'])
-        self.assertIn('Neko', cat_first[2])
-        for words in (plain, plain_first, plain_issue):
-            self.assertFalse(any('Neko' in w for w in words), words)
-        self.assertEqual(plain_issue[1], 'The USB backup drive is not connected')
-        # The same state, the same label and the same next step: only the voice differs.
-        self.assertEqual((cat[0], cat[3], cat[4]), (plain[0], plain[3], plain[4]))
+        self.assertEqual(calm[1], 'No active alerts')
+        self.assertEqual(one[1:4], ['The USB backup drive is not connected', 'Plug it in.', 'View alerts'])
+        self.assertEqual(three[:4], ['Urgent', 'Media drive is not connected', '2 more alerts', 'View alerts'])
+        html = (ROOT / 'dashboard/index.html').read_text()
+        self.assertIn('id="hero-greeting">Welcome home.<', html)
+        app = (ROOT / 'dashboard/app.js').read_text()
+        self.assertIn("$('hero-greeting').hidden = professional();", app)
 
     def test_the_usb_copy_says_the_app_settings_come_back_too(self):
         """The weekly USB copy carries the newest app settings; its card on the Backups page
@@ -802,19 +812,19 @@ class UserPanelFindingsTests(unittest.TestCase):
         self.assertEqual(kept, 'Short.')
 
     def test_pin_refusals_say_the_tries_left_and_until_when_to_wait(self):
-        # What the control service sends is shown, with the wait as a local time.
+        """A refusal is composed from what the control service sends with it: the tries
+        left, or whose wrong PINs it waits for (lockout) and until when (wait_seconds, as a
+        local time). The time is on the sentence it belongs to, never after another one,
+        and no delay is written into the page. An older answer is said as it was sent."""
         noon = 1793534400000  # 2026-11-01 12:00 UTC
-        tries, locked, old = page(
-            (
-                'pinRefusal',
-                {
-                    'answer': {
-                        'error': 'E44',
-                        'message': 'Wrong PIN. You have 3 tries left on this device',
-                        'tries_left': 3,
-                    }
-                },
-            ),
+        time = r'(14:05|0?2:05\s?PM)'  # 12:05 UTC in Israel, as the browser's language writes times
+        wait = {'wait_seconds': 300, 'message': 'Words the page does not repeat'}
+        tries, device, wrong, shared, server, old, bare = page(
+            ('pinRefusal', {'answer': {'error': 'E44', 'message': 'Wrong PIN. 3 left', 'tries_left': 3}}),
+            ('pinRefusal', {'answer': {'error': 'E45', 'lockout': 'device', **wait}, 'now': noon}),
+            ('pinRefusal', {'answer': {'error': 'E44', 'lockout': 'device', **wait}, 'now': noon}),
+            ('pinRefusal', {'answer': {'error': 'E45', 'lockout': 'shared', **wait}, 'now': noon}),
+            ('pinRefusal', {'answer': {'error': 'E44', 'lockout': 'server', **wait}, 'now': noon}),
             (
                 'pinRefusal',
                 {
@@ -829,14 +839,26 @@ class UserPanelFindingsTests(unittest.TestCase):
             ('pinRefusal', {'answer': {'error': 'E44'}}),
             zone='Asia/Jerusalem',
         )
-        self.assertEqual(tries, 'E44 · Wrong PIN. You have 3 tries left on this device.')
-        # 12:05 UTC is 14:05 in Israel (written as the browser's language writes times).
+        self.assertEqual(tries, 'Incorrect PIN. You have 3 attempts left on this device. (E44)')
+        self.assertRegex(device, rf'^Too many incorrect PINs on this device. You can try again at {time}. \(E45\)$')
         self.assertRegex(
-            locked,
-            r'^E45 · Too many wrong PINs. You can try again on this device in 5 minutes '
-            r'\(at (14:05|0?2:05\s?PM)\)\.$',
+            wrong, rf'^Incorrect PIN. Too many incorrect PINs on this device. You can try again at {time}.'
         )
-        self.assertEqual(old, 'E44 · Wrong PIN.')
+        # The other devices' shared tries: the time is when they may try, and the server can still unlock.
+        self.assertRegex(
+            shared,
+            rf'^Too many incorrect PINs from other devices. Phones, tablets and other computers can try again at '
+            rf'{time}. You can still unlock on the server itself. \(E45\)$',
+        )
+        self.assertRegex(server, rf'on the server itself. It can try again at {time}. Phones, tablets')
+        for said in (tries, device, wrong, shared, server):
+            self.assertNotIn('Words the page does not repeat', said)
+            self.assertNotIn('Each device counts alone', said)
+        self.assertRegex(
+            old,
+            rf'^Too many wrong PINs. You can try again on this device in 5 minutes \(until {time}\). \(E45\)$',
+        )
+        self.assertEqual(bare, 'Incorrect PIN. (E44)')
 
     def test_the_pin_dialog_shows_its_own_refusals(self):
         # A toast sits under the modal dialog's backdrop, so the refusal is written
@@ -1020,7 +1042,9 @@ class CatCompanionTests(unittest.TestCase):
         does not borrow the cats of panels it shares, and every page has one."""
         html = (ROOT / 'dashboard/index.html').read_text()
         named = dict(
-            re.findall(r'data-cat="([a-z]+)">\s*<div>\s*<span class="eyebrow">[^<]*</span>\s*<h2>([^<]*)</h2>', html)
+            re.findall(
+                r'data-cat="([a-z]+)">\s*<div>\s*(?:<span class="eyebrow">[^<]*</span>\s*)?<h2>([^<]*)</h2>', html
+            )
         )
         self.assertEqual(sorted(named), sorted(self.PACKAGE))
         self.assertEqual(named['health'], 'Checks &amp; monitoring')
@@ -2103,7 +2127,7 @@ class DownloadVpnCardTests(unittest.TestCase):
         self.assertIn('Off', said['words'])
         self.assertEqual(said['parts'], ['vpn:off'])
         self.assertIn('qBittorrent downloads from your home address.', said['words'])
-        self.assertIn('VPN file: none yet.', said['words'])
+        self.assertIn('No VPN file saved yet.', said['words'])
         self.assertNotIn('Switch VPN on', said['words'])
         self.assertIn('Use this file and switch VPN on', said['words'])
         self.assertEqual(said['keys'], ['vpn-file'], 'no switch without a file, only the file')
@@ -2111,7 +2135,7 @@ class DownloadVpnCardTests(unittest.TestCase):
     def test_no_card_without_qbittorrent_and_no_buttons_with_the_drive_away(self):
         self.assertIsNone(page(['vpnCard', {'status': status()}])[0])
         said = self.card({'state': 'unknown'})
-        self.assertIn('Unknown while the apps drive is not connected.', said['words'])
+        self.assertIn('NekoServer can’t tell while the apps drive is not connected.', said['words'])
         self.assertNotIn('Use this file', said['words'])
         self.assertEqual(said['keys'], [])
 
@@ -2171,7 +2195,7 @@ class DownloadVpnCardTests(unittest.TestCase):
         self.assertNotIn('Connected', off['words'])
         self.assertEqual(off['parts'], ['vpn:not_off_yet'])
         applied = self.card({'state': 'up', 'on': True, 'wanted': True, 'file': 'wireguard', 'not_applied': False})
-        self.assertNotIn('Try again', applied['words'])
+        self.assertNotIn('Retry', applied['words'])
         self.assertNotIn('vpn-again', applied['keys'])
 
     def test_its_alert_opens_the_vpns_own_guide(self):

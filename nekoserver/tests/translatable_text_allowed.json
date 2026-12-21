@@ -100,9 +100,6 @@
   "addProgress": {
    "spliced value": 3
   },
-  "appsSummary": {
-   "spliced value": 1
-  },
   "appsTab": {
    "spliced value": 1
   },
@@ -126,10 +123,6 @@
    "spliced value": 1
   },
   "checkDialog": {
-   "spliced value": 1
-  },
-  "companionWords": {
-   "case change": 1,
    "spliced value": 1
   },
   "confirmClose": {
@@ -169,12 +162,6 @@
   },
   "extraDriveActions": {
    "spliced value": 1
-  },
-  "favoriteButton": {
-   "spliced value": 2
-  },
-  "gettingStarted": {
-   "grammar in code": 1
   },
   "guideCommands": {
    "spliced value": 2
@@ -337,9 +324,6 @@
   "recommendedSourcesCard": {
    "spliced value": 1
   },
-  "renderAttention": {
-   "spliced value": 1
-  },
   "renderProcesses": {
    "spliced value": 2
   },
@@ -372,9 +356,6 @@
    "spliced value": 1
   },
   "upgradeStage": {
-   "spliced value": 1
-  },
-  "vpnState": {
    "spliced value": 1
   },
   "waitingWorkCard": {

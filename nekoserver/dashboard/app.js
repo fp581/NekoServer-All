@@ -32,7 +32,11 @@ function learnClock(response) {
 const LOCAL = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
 /* A phone or tablet: no right-click there, so the ⋯ button is the way to the actions. */
 const TOUCH = matchMedia('(pointer: coarse)').matches;
-const MENU_HOW = TOUCH ? 'Tap ⋯ next to' : 'Right-click';
+// How to open an app's or a process's menu here, each a whole sentence.
+const APP_MENU_HOW = TOUCH ? 'Tap ⋯ on an app to restart it.' : 'Right-click an app to restart it.';
+const PROCESS_MENU_HOW = TOUCH
+  ? 'Tap ⋯ next to a program to restart its app or close a desktop app.'
+  : 'Right-click a program to restart its app or close a desktop app.';
 
 /* ---------- commands and settings quoted in sentences ----------
  * What a person types in a terminal, or writes in a settings file, exactly as it must be
@@ -354,7 +358,7 @@ const LABELS = {
 const ROUTES = {
   home: 'Home',
   ask: 'Ask Neko',
-  apps: 'Your apps',
+  apps: 'Apps',
   add: 'Add apps',
   backups: 'Backups',
   hardware: 'Hardware',
@@ -368,7 +372,7 @@ const ROUTES = {
   cards: 'Backup cards',
   nest: 'Family Nest',
   themes: 'Themes',
-  attention: 'Needs attention',
+  attention: 'Alerts',
   help: 'Help'
 };
 /* Pages that show live hardware readings (polled every few seconds). */
@@ -390,66 +394,65 @@ const CONTROL_ROUTES = new Set([
   'updates'
 ]);
 /* Short, stable error codes. E10-E42 come from the server; E01, E02 and E12 are
- * noticed by this page. DASHBOARD.md lists the same table. */
+ * noticed by this page. Each says what happened (the title), then how it affects you and
+ * what to do next; the code comes second, for searching and for help. serve.rs and
+ * DASHBOARD.md list the same table. */
 const ERRORS = {
   E01: ['Can’t reach your server', 'Check that your server is on. Away from home, turn on Tailscale on this device.'],
   E02: [
-    'Your server is slow to answer',
-    'It may be busy with a backup or an update. This page keeps trying by itself.'
+    'Your server is taking longer than usual',
+    'A backup or an update may be running. This page tries again automatically.'
   ],
-  E10: ['No readings yet', 'Your server takes its first readings within a minute of starting.'],
-  E11: ['Can’t read the latest readings', 'This usually fixes itself within a minute. If not, run setup again.'],
+  E10: ['Waiting for your server’s status', 'This usually takes up to a minute after your server starts.'],
+  E11: ['Couldn’t load the latest server status', 'Wait a minute. If this continues, run setup again on your server.'],
   E12: [
-    'The readings are out of date',
-    'No new readings have arrived. Help shows the command to check the service that takes them.'
+    'Server status is out of date',
+    'No new status has arrived. Help shows how to check the service that collects it.'
   ],
   E20: [
-    'No live readings right now',
-    'Hardware readings come back by themselves. If they don’t, restart the dashboard.'
+    'Live hardware data is unavailable',
+    'Other readings still update every minute. If live data doesn’t return, restart the dashboard.'
   ],
   E21: [
     'Server controls are unavailable',
-    'Can’t reach the control service, which handles the PIN, fans, lights, app changes and Ask Neko. See Help.'
+    'Can’t reach the control service. PIN, fan, lighting, app and Ask Neko changes won’t work. See Help.'
   ],
-  E40: ['Page not found', 'Use the menu to go back.'],
-  E41: [
-    'Open the dashboard from its own address',
-    'Use the address setup gave you, on this computer or through Tailscale.'
-  ],
-  E42: ['This request is not supported', 'Reload the page.'],
+  E40: ['Page not found', 'Choose a page from the menu.'],
+  E41: ['Use your dashboard address', 'Open the address shown during setup, on the server or through Tailscale.'],
+  E42: ['This request is not supported', 'Reload the page and try again.'],
   E43: [
-    'Enter your PIN to change this',
-    'Apps, updates, Ask Neko, media, drives, cards, old backups and Family Nest need it. Fans, on other devices.'
+    'Enter your dashboard PIN',
+    'Apps, updates, Ask Neko, media, drives, cards, old backups and Family Nest need it, even on the server.'
   ],
-  E44: [
-    'Wrong PIN',
-    'Check your PIN and try again. Forgot it? DASHBOARD.md, “Your PIN”, says how to find it or pick a new one.'
-  ],
-  E45: [
-    'Too many wrong PINs',
-    'After five wrong PINs this device waits 5 minutes, then twice as long each time. Each device counts alone.'
-  ],
+  E44: ['Incorrect PIN', 'Check your PIN and try again. Forgot it? See “Your PIN” in DASHBOARD.md.'],
+  E45: ['Too many PIN attempts', 'Wait until the time shown, then try again.'],
   E46: [
-    'Your change could not be saved',
-    'Nothing changed. Your server’s system drive may be full or failing. See Help, “Fans don’t change”.'
+    'Couldn’t save your change',
+    'Nothing changed. The system drive may be full or failing. See “Fans don’t change” in Help.'
   ],
   E47: [
-    'Not now, your server is busy',
-    'A backup, the monthly check or another restart is running. Try again when it is done.'
+    'Can’t complete this action right now',
+    'Wait for the task that is running to finish, or connect the drive it needs. Then try again.'
   ],
   E48: [
-    'This can’t be stopped from here',
-    'Databases, backups and the system never stop from here. Restart the whole app, or close a desktop app.'
+    'Can’t stop this process here',
+    'It is part of an app or of the system. Restart the whole app, or close a desktop app.'
   ]
 };
+/* E21 on Fans & lights, where those are the controls that are missing. */
+const FAN_CONTROLS_AWAY = [
+  'Fan and lighting controls are unavailable',
+  'Can’t reach the control service. Open Help to check it.'
+];
 class CodedError extends Error {
   constructor(code) {
     super(ERRORS[code]?.[0] || 'Error');
     this.code = ERRORS[code] ? code : 'E01';
   }
 }
+/* An error said as its title, with its code after it for searching and for help. */
 function codeLine(code) {
-  return code + ' · ' + ERRORS[code][0];
+  return filled('{title} ({code})', { title: ERRORS[code][0], code: technical(code) });
 }
 
 /* ---------- state ---------- */
@@ -1172,11 +1175,20 @@ function gettingStarted(s) {
   if (jobs.length && noCopyYet(all)) {
     const due = firstDue(jobs);
     parts.push(
-      (jobs.length === 1 ? 'first backup ' : 'first backups ') + (due ? 'due ' + localTime(due) : 'on their schedule')
+      due
+        ? counted(
+            jobs.length,
+            { one: 'Your first backup is due {time}.', other: 'Your first backups start {time}.' },
+            { time: localTime(due) }
+          )
+        : counted(jobs.length, {
+            one: 'Your first backup runs on its schedule.',
+            other: 'Your first backups run on their schedule.'
+          })
     );
   }
   if (CHECK_TO_DO.has(s?.acceptance?.status ?? 'unknown')) {
-    parts.push('finish checking your server');
+    parts.push('Finish the server check in Help.');
   }
   return parts;
 }
@@ -1280,9 +1292,11 @@ function renderProblem(code, s) {
   if (!code) {
     return;
   }
-  const since = s && code !== 'E10' ? ' Showing readings from ' + ago(s.generated_at) + '.' : '';
-  $('problem-title').textContent = codeLine(code) + '. ';
-  $('problem-detail').textContent = ERRORS[code][1] + since;
+  const [title, detail] = code === 'E21' && state.route === 'cooling' ? FAN_CONTROLS_AWAY : ERRORS[code];
+  const since = s && code !== 'E10' ? ' ' + filled('Last updated {time}.', { time: ago(s.generated_at) }) : '';
+  $('problem-title').textContent = title + '. ';
+  $('problem-detail').textContent = detail + since;
+  $('problem-link').textContent = filled('Help with {code}', { code: technical(code) });
 }
 /* How many alerts there are, said alike in the menu and on Home: [level, words], or null
  * with none. Urgent ones are named as urgent. */
@@ -1301,6 +1315,10 @@ function alertsCount(issues) {
     ]
   );
 }
+const STATUS_OLD = 'Status out of date';
+// A badge on a reading that is out of date: what it showed can no longer be vouched for.
+const STATUS_UNAVAILABLE = 'Status unavailable';
+const ALL_GOOD = 'All good';
 /* The server's overall state for the sidebar: [dot level, words]. Old readings first (they
  * can't vouch for anything), then the alerts, then a feed this page lost. */
 function overall(code, s) {
@@ -1310,11 +1328,11 @@ function overall(code, s) {
   const lost = lostFeeds()[0];
   return firstOf(
     [
-      [readingsOld(), ['warning', 'Readings out of date']],
+      [readingsOld(), ['warning', STATUS_OLD]],
       [state.issues.length, alertsCount(state.issues)],
       [lost, ['warning', lost?.[1]]]
     ],
-    ['pass', 'All good']
+    ['pass', ALL_GOOD]
   );
 }
 function connection(code, s) {
@@ -1358,17 +1376,20 @@ function renderChrome() {
   $('nav-ask').hidden = !assistantSetUp(s);
   $('nav-cards').hidden = !cardsOn(s);
   $('nav-nest').hidden = !nestOn(s);
-  $('footer-status').textContent = s ? 'Readings from ' + ago(s.generated_at) : 'Waiting for readings';
+  $('footer-status').textContent = s ? lastUpdated(s) : 'Not updated yet';
 }
 
 /* ---------- home ---------- */
+function lastUpdated(s) {
+  return filled('Last updated {time}', { time: ago(s.generated_at) });
+}
 function heroStatus() {
   return firstOf(
     [
-      [!state.status || readingsOld(), ['unknown', 'Readings out of date']],
+      [!state.status || readingsOld(), ['unknown', STATUS_OLD]],
       [state.issues.length, alertsCount(state.issues)]
     ],
-    ['pass', state.status && gettingStarted(state.status).length ? 'Getting started' : 'Everything looks good']
+    ['pass', state.status && gettingStarted(state.status).length ? 'Getting started' : ALL_GOOD]
   );
 }
 /* No backup has made a copy yet: a new server. Once one has, the others still to run are
@@ -1544,9 +1565,17 @@ function appsSummary(s) {
   if (apps.length && notSetUp === apps.length) {
     return 'Not set up yet';
   }
-  return (
-    running + ' of ' + (apps.length - notSetUp) + ' running' + (notSetUp ? ' · ' + notSetUp + ' not set up yet' : '')
-  );
+  const named = { running, notSetUp };
+  return notSetUp
+    ? counted(
+        apps.length - notSetUp,
+        {
+          one: '{running} of {count} running · {notSetUp} not set up yet',
+          other: '{running} of {count} running · {notSetUp} not set up yet'
+        },
+        named
+      )
+    : counted(apps.length, { one: '{running} of {count} running', other: '{running} of {count} running' }, named);
 }
 function renderSummaries(s) {
   $('summary-apps').textContent = appsSummary(s);
@@ -1562,7 +1591,7 @@ function glanceProcessor(s) {
     h = live ? state.history : [];
   const series = h.length > 1 ? h.map(r => r.cpu) : s.history.map(r => r.cpu);
   return stat(
-    'Processor',
+    'CPU',
     pct(live?.cpu?.percent ?? s.metrics.cpu_percent),
     text(live?.cpu?.name ?? s.metrics.cpu_model, 'Waiting for a second reading'),
     spark(series, 100)
@@ -1573,7 +1602,9 @@ function glanceMemory(s) {
     m = s.metrics;
   const percent = live.percent ?? m.memory_percent,
     used = live.used ?? m.memory_used;
-  const detail = numeric(used) ? bytes(used) + ' of ' + bytes(live.total ?? m.memory_total) : 'Waiting for a reading';
+  const detail = numeric(used)
+    ? filled('{used} of {total}', { used: bytes(used), total: bytes(live.total ?? m.memory_total) })
+    : 'Waiting for a reading';
   return stat('Memory', pct(percent), detail, meter(percent, percent >= 90 ? 'hot' : ''));
 }
 function processorTemperature(s) {
@@ -1585,12 +1616,12 @@ function processorTemperature(s) {
 function glanceTemperature(s) {
   const t = processorTemperature(s);
   if (!numeric(t)) {
-    return stat('Processor temperature', '—', 'No sensor reported');
+    return stat('CPU temperature', '—', 'No CPU temperature sensor found');
   }
   return stat(
-    'Processor temperature',
+    'CPU temperature',
     degrees(t),
-    t >= 85 ? 'Running hot. Check the fans.' : 'Hottest processor sensor',
+    t >= 85 ? 'Running hot. Check the fans on Sensors.' : 'Hottest CPU sensor',
     meter(t, heat(t))
   );
 }
@@ -1601,14 +1632,14 @@ function glanceNetwork() {
     return stat(
       'Network',
       '—',
-      state.liveError ? codeLine(state.liveError) : 'Waiting for live readings',
+      state.liveError ? codeLine(state.liveError) : 'Waiting for live data',
       spark([], 0, 'alt')
     );
   }
   return stat(
     'Network',
     '↓ ' + rate(last.receive),
-    '↑ ' + rate(last.send) + ' sent',
+    filled('↑ {rate} sent', { rate: rate(last.send) }),
     spark(
       h.map(r => r.receive),
       0,
@@ -1622,7 +1653,7 @@ function renderHome() {
     return;
   }
   setBadge('overall', ...heroStatus());
-  $('updated').textContent = 'Updated ' + ago(s.generated_at);
+  $('updated').textContent = lastUpdated(s);
   renderSummaries(s);
   put('glance', [glanceProcessor(s), glanceMemory(s), glanceTemperature(s), glanceNetwork()]);
 }
@@ -1758,85 +1789,76 @@ function panelAlerts(s, issues) {
     health: issues.some(i => STORAGE_ISSUE.test(i.id))
   };
 }
-/* The words beside the cat: [state, title, text, action, where it leads]. */
+/* The words beside the cat: [state, title, text, action, where it leads]. They are the
+ * same in every look: only the cat look's greeting (index.html, hero-greeting) and its
+ * picture are its own. */
+const VIEW_BACKUPS = 'View backups';
 function companionWords(mood, s, issues) {
-  // Moonlit Neko's cat speaks for itself; Professional says the same plainly.
-  const voice = (cat, plain) => (professional() ? plain : cat);
   if (!s) {
     return [
       'Checking',
-      voice('Welcome home.', 'Waiting for the first readings.'),
-      voice(
-        'Neko is waiting for your server’s first readings.',
-        'Your server’s first readings arrive within a minute.'
-      ),
-      'Help',
+      ERRORS.E10[0],
+      'This usually takes up to a minute after your server starts.',
+      'Open Help',
       '#help'
     ];
   }
-  const top = issues.find(i => i.level === 'critical') || issues[0],
-    jobs = runningJobs(s);
-  const words = {
-    afraid: [
-      top?.level === 'critical' ? 'Urgent' : 'Needs a look',
-      issues.length === 1 ? text(top?.title, 'Something needs a look.') : issues.length + ' things need a look.',
-      issues.length === 1
-        ? voice('Neko spotted it. Press See what to do to fix it.', 'Press See what to do to fix it.')
-        : 'The first one: ' + text(top?.title, 'see the list') + '.',
-      'See what to do',
-      '#attention'
-    ],
-    curious: [
-      'Checking',
-      'Waiting for fresh readings.',
-      'The last readings are from ' +
-        ago(s.generated_at) +
-        '. Until new ones arrive, what you see here may be out of date.',
-      'What does this mean?',
-      '#help-errors'
-    ],
-    playful: [
-      'Busy',
-      jobs.length === 1 ? jobName(jobs[0]) + ' is running.' : jobs.length + ' tasks are running.',
-      voice(
-        'Neko is keeping an eye on it. Backups shows how far it has got and how it ends.',
-        'Backups shows how far it has got and how it ends.'
-      ),
-      'Open Backups',
-      '#backups'
-    ],
-    happy: [
-      'Finished',
-      jobName(finished) + ' finished.',
-      'Its newest backup is from just now.',
-      'Open Backups',
-      '#backups'
-    ],
-    resting: [
-      'All well',
-      voice('Everything has its place.', 'Everything is running.'),
-      voice(
-        'Nothing needs your attention right now. Neko can take it easy.',
-        'Nothing needs your attention right now.'
-      ),
-      'View server health',
-      '#health'
-    ]
-  };
   const start = mood === 'resting' ? gettingStarted(s) : [];
   if (start.length) {
-    // A new server with nothing wrong: what is still to come, said as information.
-    const said = start.join(' · ');
+    // A new server with nothing wrong: what is still to come, said as information. Only
+    // the server check left: Help has its checklist.
+    const checkOnly = start.length === 1 && CHECK_TO_DO.has(s.acceptance?.status ?? 'unknown');
+    const [action, where] = checkOnly ? ['Open Help', '#help'] : [VIEW_BACKUPS, '#backups'];
+    return ['Getting started', 'Setup complete', start.join(' '), action, where];
+  }
+  return COMPANION[mood](s, issues);
+}
+/* Each mood's words, from the readings and the alerts. */
+const COMPANION = {
+  afraid: (s, issues) => {
+    // The most urgent alert by its own title; the rest counted.
+    const top = issues.find(i => i.level === 'critical') || issues[0];
     return [
-      'Getting started',
-      'Your server is set up.',
-      said.charAt(0).toUpperCase() + said.slice(1) + '.',
-      'Open Backups',
+      top?.level === 'critical' ? 'Urgent' : 'Alert',
+      text(top?.title, alertsCount(issues)?.[1]),
+      issues.length > 1
+        ? counted(issues.length - 1, { one: '{count} more alert', other: '{count} more alerts' })
+        : shortText(text(top?.detail)),
+      'View alerts',
+      '#attention'
+    ];
+  },
+  curious: s => [
+    'Out of date',
+    ERRORS.E12[0],
+    filled('Last updated {time}. Your server’s status may have changed since then.', { time: ago(s.generated_at) }),
+    'Open Help',
+    '#help-errors'
+  ],
+  playful: s => {
+    const jobs = runningJobs(s);
+    return [
+      'In progress',
+      jobs.length === 1
+        ? filled('{task} in progress', { task: asGiven(jobName(jobs[0])) })
+        : counted(jobs.length, { one: '{count} task in progress', other: '{count} tasks in progress' }),
+      counted(jobs.length, {
+        one: 'Backups shows how far it has got and how it ends.',
+        other: 'Backups shows how far they have got and how they end.'
+      }),
+      VIEW_BACKUPS,
       '#backups'
     ];
-  }
-  return words[mood];
-}
+  },
+  happy: () => [
+    'Finished',
+    filled('{task} finished', { task: asGiven(jobName(finished)) }),
+    'Its newest backup is from just now.',
+    VIEW_BACKUPS,
+    '#backups'
+  ],
+  resting: () => ['All well', 'No active alerts', '', 'View server health', '#health']
+};
 /* Still pictures instead of animations: the setting, or the device's "reduce motion". */
 function stillCats() {
   const motion = readStore('motion', 'system');
@@ -1946,9 +1968,11 @@ function renderCats() {
     celebrate($('hero-cat'));
   }
   const [label, title, words, action, where] = companionWords(mood, s, issues);
+  $('hero-greeting').hidden = professional();
   $('hero-state').textContent = label;
   $('hero-title').textContent = title;
   $('hero-text').textContent = words;
+  $('hero-text').hidden = !words;
   $('hero-action').textContent = action;
   $('hero-action').setAttribute('href', where);
   const moods = panelMoods(s, issues, { done: !!finished, stale });
@@ -2026,7 +2050,9 @@ function favoriteButton(id, name) {
         favorites.add(id);
       }
       if (!saveStore('favorites', [...favorites])) {
-        toast('Saved until you close this page. This browser does not let the dashboard save settings.');
+        toast(
+          'Your favourites are kept until you close this page. This browser doesn’t let the dashboard save settings.'
+        );
       }
       render();
     },
@@ -2034,7 +2060,10 @@ function favoriteButton(id, name) {
   );
   keyed(star, 'favorite-' + id);
   star.setAttribute('aria-pressed', String(on));
-  star.setAttribute('aria-label', on ? 'Remove ' + name + ' from favourites' : 'Add ' + name + ' to favourites');
+  star.setAttribute(
+    'aria-label',
+    filled(on ? 'Remove {app} from favourites' : 'Add {app} to favourites', { app: asGiven(name) })
+  );
   return star;
 }
 function openControl(app, spec) {
@@ -2044,7 +2073,7 @@ function openControl(app, spec) {
     a.href = address;
     a.target = '_blank';
     a.rel = 'noopener noreferrer';
-    a.setAttribute('aria-label', 'Open ' + spec.name);
+    a.setAttribute('aria-label', filled('Open {app}', { app: asGiven(spec.name) }));
     return keyed(a, 'open-' + app.id);
   }
   // Server apps and Steam explain how to reach them; YouTube always has an address.
@@ -2076,7 +2105,7 @@ function appCard(app, old) {
       firstOf(
         [
           [action?.state === 'running', badge('restarting', 'Restarting…')],
-          [old, badge('unknown', 'Old reading')]
+          [old, badge('unknown', STATUS_UNAVAILABLE)]
         ],
         badge(st, LABELS[st])
       )
@@ -2101,18 +2130,17 @@ function appCard(app, old) {
  * cards is a favourite; a search that matches none of them says so instead. */
 function noAppsMessage(s) {
   const favouritesOnly = state.appFilter === 'favorites';
-  const searched = $('app-search').value.trim() !== '';
+  const query = $('app-search').value.trim();
   const anyFavourite = () => [...serverApps(s), ...extraApps(s)].some(a => favorites.has(a.id));
+  const named = { query: asGiven(query) };
   return firstOf(
     [
-      [!s, 'Your apps appear when your server sends its first readings.'],
-      [
-        favouritesOnly && searched && anyFavourite(),
-        'None of your favourites matches your search. Clear the search to see them.'
-      ],
-      [favouritesOnly, 'No favourites yet. Tap ☆ on an app to add it.']
+      [!s, 'Your apps appear once your server sends its status.'],
+      [favouritesOnly && query && anyFavourite(), filled('No favourites match “{query}”.', named)],
+      [favouritesOnly, 'No favourites yet. Select ☆ next to an app to add it.'],
+      [query, filled('No apps match “{query}”.', named)]
     ],
-    'No matching apps.'
+    'No apps in this group.'
   );
 }
 /* Streaming in Jellyfin with no TMDB key: setup asks for it only at a terminal, so an
@@ -2164,6 +2192,7 @@ const VPN_STREAMING = filled(
   'Streaming in Jellyfin (the P2P Stream plugin) has its own torrent engine and does not use this VPN. What it streams still comes from your home address. To stop that, switch streaming off. In Jellyfin, open Dashboard, Plugins, P2P Stream and choose Disable. Then set {setting} under {section} in {file}, so setup leaves it off.',
   { setting: technical(STREAMING_OFF), section: technical(ONBOARDING_KEY), file: technical(MY_CONFIG) }
 );
+const VPN_FILES = { wireguard: 'VPN file: WireGuard.', openvpn: 'VPN file: OpenVPN.' };
 const VPN_FREE_PLANS =
   'Free VPN plans usually forbid torrent downloads like these, and they are slow. Use a paid plan that allows them.';
 /* The VPN's state: [badge class, badge word, sentence, the state's fixed name]. */
@@ -2171,14 +2200,17 @@ function vpnState(v) {
   const address = text(v.address);
   return firstOf(
     [
-      [v.state === 'unknown', ['unknown', 'Not known', 'Unknown while the apps drive is not connected.', 'unknown']],
+      [
+        v.state === 'unknown',
+        ['unknown', 'Unknown', 'NekoServer can’t tell while the apps drive is not connected.', 'unknown']
+      ],
       [v.changing, ['running', 'Changing', 'Setting up qBittorrent again. This takes a minute.', 'changing']],
       [
         v.not_applied && v.wanted,
         [
           'warning',
           'Not switched on yet',
-          "You switched the VPN on, but it is not in use yet. qBittorrent is stopped, still downloads from your home address or still uses your previous VPN file. Or Prowlarr's searches do not use the VPN yet. The message below says why. Fix that, then press Try again.",
+          "You switched the VPN on, but it is not in use yet. qBittorrent is stopped, still downloads from your home address or still uses your previous VPN file. Or Prowlarr's searches do not use the VPN yet. The message below says why. Fix that, then select Retry.",
           'not_on_yet'
         ]
       ],
@@ -2187,7 +2219,7 @@ function vpnState(v) {
         [
           'warning',
           'Not switched off yet',
-          'You switched the VPN off, but qBittorrent still runs through it, or Prowlarr still sends its searches through it. The message below says why. Fix that, then press Try again.',
+          'You switched the VPN off, but qBittorrent still runs through it, or Prowlarr still sends its searches through it. The message below says why. Fix that, then select Retry.',
           'not_off_yet'
         ]
       ],
@@ -2197,7 +2229,9 @@ function vpnState(v) {
           'healthy',
           'Connected',
           address
-            ? 'To the outside world, your downloads come from ' + address + ', not your home address.'
+            ? filled('To the outside world, your downloads come from {address}, not your home address.', {
+                address: technical(address)
+              })
             : 'Downloads come from the VPN, not your home address.',
           'connected'
         ]
@@ -2205,12 +2239,7 @@ function vpnState(v) {
       [v.state === 'starting', ['running', 'Connecting', 'The VPN is connecting.', 'connecting']],
       [
         v.state === 'no_answer',
-        [
-          'unknown',
-          'Not known',
-          'Docker did not answer just now. NekoServer checks the VPN again shortly.',
-          'no_answer'
-        ]
+        ['unknown', 'Unknown', 'Docker did not answer just now. NekoServer checks the VPN again shortly.', 'no_answer']
       ],
       [
         v.state === 'down',
@@ -2240,7 +2269,10 @@ function vpnCard(s) {
     el(
       'p',
       'muted',
-      'VPN file: ' + ({ wireguard: 'WireGuard', openvpn: 'OpenVPN' }[v.file] || 'none yet') + '. ' + VPN_FREE_PLANS
+      filled('{file} {free}', {
+        file: VPN_FILES[v.file] || 'No VPN file saved yet.',
+        free: VPN_FREE_PLANS
+      })
     )
   );
   if (v.streaming) card.append(el('p', 'muted', VPN_STREAMING));
@@ -2267,7 +2299,7 @@ function vpnCard(s) {
   if (v.not_applied) {
     actions.append(
       keyed(
-        button('Try again', () =>
+        button('Retry', () =>
           withPin(() => appAction('download-vpn', { switch: on ? 'on' : 'off' }, 'Setting the download VPN up again…'))
         ),
         'vpn-again'
@@ -2333,14 +2365,14 @@ function renderApps() {
     ...(vpn ? [vpn] : []),
     ...(shown.length ? shown.map(app => appCard(app, old)) : [empty(noAppsMessage(s))])
   ]);
-  $('app-access-note').textContent =
-    (LOCAL
+  // Only apps that are set up have the restart menu, so the hint is given only then.
+  const menu = shown.some(app => !CATALOG[app.id]?.shortcut && appState(app) !== 'not_set_up');
+  $('app-access-note').textContent = filled('{where} {menu}', {
+    where: LOCAL
       ? 'Apps open on this computer. Favourites and settings are saved in this browser.'
-      : 'Everyday apps open through Tailscale. Management apps open on your server itself.') +
-    // Only apps that are set up have the restart menu, so the hint is given only then.
-    (shown.some(app => !CATALOG[app.id]?.shortcut && appState(app) !== 'not_set_up')
-      ? ' ' + MENU_HOW + ' an app to restart it.'
-      : '');
+      : 'Everyday apps open through Tailscale. Management apps open on your server itself.',
+    menu: menu ? APP_MENU_HOW : ''
+  }).trim();
 }
 
 /* ---------- attention ---------- */
@@ -2348,7 +2380,7 @@ function renderApps() {
 function issuePlace(id) {
   const [kind, what, which = ''] = id.split(':');
   if (id === 'backups:old-kept') {
-    return ['backups', 'old-backups', 'Open the Backups page'];
+    return ['backups', 'old-backups', 'Open Backups'];
   }
   if (kind !== 'nest') {
     return null;
@@ -2361,7 +2393,7 @@ function issuePlace(id) {
     future: 'nest-slot-' + which,
     late: 'nest-slot-' + which
   };
-  return ['nest', cards[what] ?? '', 'Open the Family Nest page'];
+  return ['nest', cards[what] ?? '', 'Open Family Nest'];
 }
 /* A card to bring into view once its page is shown and drawn (an alert's Open button),
  * with the page it is on: { route, card }. */
@@ -2402,7 +2434,7 @@ function issueRow(issue) {
   }
   actions.append(
     keyed(
-      button('What should I do?', () => showGuide(issue.guide, issue.unit)),
+      button('View guide', () => showGuide(issue.guide, issue.unit)),
       'issue-' + issue.id
     )
   );
@@ -2420,7 +2452,7 @@ function issueRow(issue) {
 }
 function renderAttention() {
   if (!state.status) {
-    put('attention-list', [empty('No readings from your server yet.')]);
+    put('attention-list', [empty('Waiting for your server’s status.')]);
     return;
   }
   const all = state.issues,
@@ -2428,13 +2460,17 @@ function renderAttention() {
     shown = onHome ? all.slice(0, 3) : all;
   if (!shown.length) {
     const calm = el('div', 'calm');
-    calm.append(el('span', '', '✓'), el('div', '', 'Nothing needs your attention right now.'));
+    calm.append(el('span', '', '✓'), el('div', '', 'No active alerts'));
     put('attention-list', [calm]);
     return;
   }
   put('attention-list', shown.map(issueRow));
   if (onHome && all.length > 3) {
-    const more = el('a', 'text-link', 'See ' + (all.length - 3) + ' more →');
+    const more = el(
+      'a',
+      'text-link',
+      counted(all.length - 3, { one: 'View {count} more alert →', other: 'View {count} more alerts →' })
+    );
     more.href = '#attention';
     $('attention-list').append(more);
   }
@@ -6471,19 +6507,56 @@ async function postControl(op, body = {}) {
     clearTimeout(timer);
   }
 }
-/* A refused PIN: the server says how many tries are left, or how long to wait; the wait
- * is also shown as a time on this device's clock ("at 12:41"). */
-function pinRefusal(answer, now = Date.now()) {
-  const code = text(answer.error, 'E01');
+/* A refused PIN, said from what the server sends with it (control.rs): the tries left
+ * (`tries_left`), or whose wrong PINs it waits for (`lockout`: this device's, the other
+ * devices' together, or the server's own) and for how long (`wait_seconds`), shown as a
+ * time on this device's clock. Each case is its own sentence, so the time is always on
+ * the sentence it belongs to. An answer without them (an older server) is said as the
+ * server wrote it. The code comes last, for searching and for help. */
+const PIN_WAITS = {
+  device: 'Too many incorrect PINs on this device. You can try again at {time}.',
+  shared:
+    'Too many incorrect PINs from other devices. Phones, tablets and other computers can try again at {time}. You can still unlock on the server itself.',
+  server:
+    'Too many incorrect PINs on the server itself. It can try again at {time}. Phones, tablets and other computers can still unlock. To start over, run setup again and choose a new PIN.'
+};
+const PIN_TRIES = {
+  one: 'Incorrect PIN. You have {count} attempt left on this device.',
+  other: 'Incorrect PIN. You have {count} attempts left on this device.'
+};
+function pinWait(answer) {
+  const wait = answer.wait_seconds;
+  return numeric(wait) && wait > 0 && wait <= 7 * 86400 ? wait : null;
+}
+// The time a wait ends, on this device's clock; with its day when that is not today.
+function waitEnds(wait, now) {
+  const end = new Date(now + wait * 1000);
+  const sameDay = end.toDateString() === new Date(now).toDateString();
+  return end.toLocaleString([], {
+    ...(sameDay ? {} : { weekday: 'short' }),
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+}
+function pinRefusalWords(answer, now) {
+  const code = text(answer.error, 'E01'),
+    wait = pinWait(answer),
+    tries = answer.tries_left;
+  if (wait && Object.hasOwn(PIN_WAITS, answer.lockout)) {
+    const waiting = filled(PIN_WAITS[answer.lockout], { time: waitEnds(wait, now) });
+    return code === 'E44' ? filled('Incorrect PIN. {waiting}', { waiting }) : waiting;
+  }
+  if (Number.isInteger(tries) && tries > 0) {
+    return counted(tries, PIN_TRIES);
+  }
   const said = text(answer.message, ERRORS[code]?.[0] || 'Something went wrong').replace(/\.$/, '');
-  const wait =
-    numeric(answer.wait_seconds) && answer.wait_seconds > 0 && answer.wait_seconds <= 7 * 86400
-      ? answer.wait_seconds
-      : null;
-  const at = wait
-    ? ' (at ' + new Date(now + wait * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ')'
-    : '';
-  return code + ' · ' + said + at + '.';
+  return wait ? filled('{said} (until {time}).', { said, time: waitEnds(wait, now) }) : filled('{said}.', { said });
+}
+function pinRefusal(answer, now = Date.now()) {
+  return filled('{words} ({code})', {
+    words: pinRefusalWords(answer, now),
+    code: technical(text(answer.error, 'E01'))
+  });
 }
 function controlMessage(answer) {
   const code = text(answer.error, 'E01');
@@ -6527,10 +6600,11 @@ function canChange() {
 }
 
 /* ---------- access ---------- */
+const PIN_TITLE = 'Enter your dashboard PIN';
 function unlockDialog(
   then = null,
   eyebrow = 'FANS & LIGHTS',
-  why = 'Enter the PIN you chose during setup. You need it only on phones, tablets and other computers.'
+  why = 'Changing fans and lighting from a phone, tablet or another computer needs the PIN you chose during setup.'
 ) {
   const form = el('form', 'unlock'),
     input = el('input');
@@ -6566,11 +6640,11 @@ function unlockDialog(
     }
     setControlToken(text(answer.token));
     $('dialog').close();
-    toast('Unlocked on this device until you close the page, or for 12 hours.');
+    toast('Unlocked on this device for 12 hours, or until you close this page.');
     await load('control');
     then?.();
   });
-  openDialog(eyebrow, 'Unlock changes', [el('p', '', why), form, said]);
+  openDialog(eyebrow, PIN_TITLE, [el('p', '', why), form, said]);
   requestAnimationFrame(() => input.focus());
 }
 /* What the Family Nest page showed, forgotten: the Recovery Kit and an invite open a
@@ -6605,13 +6679,13 @@ function accessRow(access) {
   }
   if (access.pin_set) {
     return [
-      hint('Anyone on your Tailscale can look. To change anything from this device, you need your PIN.'),
+      hint('Anyone on your Tailscale network can view this page. Changes from this device need your PIN.'),
       button('Unlock changes', unlockDialog, 'button small')
     ];
   }
   return [
     hint(
-      'You can make changes only on your server itself. To use phones and tablets too, run setup again and choose a PIN.'
+      'You can make changes only on the server itself. To make them from phones and other computers too, run setup again and choose a PIN.'
     )
   ];
 }
@@ -8501,7 +8575,7 @@ function announceActions() {
 
 /* ---------- health ---------- */
 function driveBadge(disk, old) {
-  return old ? badge('unknown', 'Old reading') : badge(...driveState(disk));
+  return old ? badge('unknown', STATUS_UNAVAILABLE) : badge(...driveState(disk));
 }
 /* How this PC's connection to the network storage box is (status.network_storage). */
 const NAS_STATES = {
@@ -8576,7 +8650,9 @@ function memberRow(m) {
 function arrayCard(a, old) {
   const card = el('article', 'card'),
     [kind, label] = ARRAY_BADGES[a.status] || ARRAY_BADGES.unknown;
-  card.append(cardHeading(text(a.name, 'Drive array'), old ? badge('unknown', 'Old reading') : badge(kind, label)));
+  card.append(
+    cardHeading(text(a.name, 'Drive array'), old ? badge('unknown', STATUS_UNAVAILABLE) : badge(kind, label))
+  );
   if (a.status === 'rebuilding' && numeric(a.progress)) {
     card.append(meter(a.progress, ''));
   }

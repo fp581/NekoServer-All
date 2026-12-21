@@ -481,7 +481,7 @@ const CHECKS = {
         page,
         () =>
           !document.getElementById('toast').hidden ||
-          document.getElementById('dialog-title').textContent === 'Unlock changes'
+          document.getElementById('dialog-title').textContent === 'Enter your dashboard PIN'
       );
       toast = await page.evaluate(() =>
         document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent

@@ -207,7 +207,7 @@ class MenuAndHomeTests(unittest.TestCase):
         self.assertNotIn('not running', line)
         # Readings that really are old are said so, first.
         old = self.chrome(route='cooling', failed={'control': 'E21'}, s=status(generated_at=time.time() - 3600))
-        self.assertEqual((old['code'], old['overall'][1]), ('E12', 'Readings out of date'))
+        self.assertEqual((old['code'], old['overall'][1]), ('E12', 'Status out of date'))
         # An alert is not hidden behind the controls.
         alert = self.chrome([{'level': 'critical', 'title': 'B'}], route='cooling', failed={'control': 'E21'})
         self.assertEqual(alert['overall'], ['critical', '1 urgent alert'])
@@ -245,7 +245,7 @@ class ProcessesTests(unittest.TestCase):
         _, skipped = self.said({'rows': [], 'count': 0, 'skipped': 1})
         self.assertEqual(skipped, 'No processes to display. Some process details were unavailable.')
         _, failed = self.said({'rows': [], 'count': 0}, error='E01')
-        self.assertTrue(failed.startswith('E01 · '), failed)
+        self.assertTrue(failed.endswith(' (E01)'), failed)
         _, loading = self.said(None)
         self.assertEqual(loading, 'Loading…')
 

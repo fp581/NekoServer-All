@@ -24,7 +24,7 @@
       <aside class="sidebar" aria-label="NekoServer">
         <a class="brand" href="#home" aria-label="NekoServer home">
           <img src="logo.svg" width="42" height="42" alt="" />
-          <span class="brand-name">Neko<strong>Server</strong><small>YOUR LITTLE HOME CLOUD</small></span>
+          <span class="brand-name">Neko<strong>Server</strong></span>
         </a>
         <nav class="nav-list" aria-label="Main navigation">
           <a class="nav" href="#home" data-route="home"
@@ -34,7 +34,7 @@
             ><span class="nav-icon" aria-hidden="true">✧</span><span class="nav-text">Ask Neko</span></a
           >
           <a class="nav" href="#apps" data-route="apps"
-            ><span class="nav-icon" aria-hidden="true">▦</span><span class="nav-text">Your apps</span
+            ><span class="nav-icon" aria-hidden="true">▦</span><span class="nav-text">Apps</span
             ><b class="count" data-count="apps">—</b></a
           >
           <a class="nav" href="#add" data-route="add"
@@ -77,7 +77,7 @@
             ><span class="nav-icon" aria-hidden="true">◐</span><span class="nav-text">Themes</span></a
           >
           <a class="nav" href="#attention" data-route="attention"
-            ><span class="nav-icon" aria-hidden="true">◇</span><span class="nav-text">Needs attention</span
+            ><span class="nav-icon" aria-hidden="true">◇</span><span class="nav-text">Alerts</span
             ><b class="count" data-count="issues">—</b></a
           >
           <a class="nav" href="#help" data-route="help"
@@ -97,7 +97,6 @@
           <div class="title">
             <img class="topbar-logo" src="logo.svg" width="34" height="34" alt="" />
             <div>
-              <div class="eyebrow">NEKO CONTROL ROOM</div>
               <h1 id="page-title">Home</h1>
             </div>
           </div>
@@ -116,8 +115,8 @@
               class="icon-button"
               id="refresh"
               type="button"
-              title="Refresh now"
-              aria-label="Refresh readings now"
+              title="Refresh"
+              aria-label="Refresh the server's status"
             >
               ↻
             </button>
@@ -129,7 +128,7 @@
 
         <div id="problem" class="banner warning" role="alert" hidden>
           <strong id="problem-title"></strong><span id="problem-detail"></span>
-          <a class="banner-link" href="#help-errors" id="problem-link">What does this mean?</a>
+          <a class="banner-link" href="#help-errors" id="problem-link">Error codes in Help</a>
         </div>
 
         <!-- HOME -->
@@ -141,13 +140,13 @@
             </figure>
           </div>
           <div class="hero-copy">
+            <p class="hero-greeting" id="hero-greeting">Welcome home.</p>
             <span class="cat-state" id="hero-state">Checking</span>
-            <h2 id="hero-title">Welcome home.</h2>
-            <p id="hero-text">Neko is waiting for the server's first readings.</p>
+            <h2 id="hero-title">Waiting for your server’s status</h2>
+            <p id="hero-text">This usually takes up to a minute after your server starts.</p>
             <div class="hero-bottom">
               <a class="button small" id="hero-action" href="#health">View server health</a
-              ><span class="badge unknown" id="overall">Waiting for readings</span
-              ><span id="updated">No readings yet</span>
+              ><span class="badge unknown" id="overall">Waiting</span><span id="updated">Not updated yet</span>
             </div>
           </div>
         </section>
@@ -176,12 +175,11 @@
         <section class="panel" data-page="home attention">
           <header class="section-head with-cat" data-cat="attention">
             <div>
-              <span class="eyebrow">NEXT STEPS</span>
-              <h2>What needs your attention</h2>
+              <h2>Alerts</h2>
             </div>
-            <a href="#attention" class="text-link" data-only="home">View all →</a>
+            <a href="#attention" class="text-link" data-only="home">View alerts →</a>
           </header>
-          <div id="attention-list"><p class="empty">Waiting for the first health check.</p></div>
+          <div id="attention-list"><p class="empty">Waiting for your server’s status.</p></div>
         </section>
 
         <section class="panel ask" data-page="ask">
@@ -209,10 +207,9 @@
         <section class="panel" data-page="home">
           <header class="section-head with-cat" data-cat="home">
             <div>
-              <span class="eyebrow">RIGHT NOW</span>
-              <h2>Your server at a glance</h2>
+              <h2>Hardware</h2>
             </div>
-            <a href="#hardware" class="text-link">Hardware →</a>
+            <a href="#hardware" class="text-link">View hardware →</a>
           </header>
           <div class="glance" id="glance"></div>
         </section>
@@ -221,11 +218,10 @@
         <section class="panel" data-page="home apps">
           <header class="section-head with-cat" data-cat="apps">
             <div>
-              <span class="eyebrow">OPEN SOMETHING GOOD</span>
-              <h2>Your apps</h2>
-              <p data-only="apps">Star your favourites to keep them first.</p>
+              <h2>Apps</h2>
+              <p data-only="apps">Select ☆ to keep favourites at the top in this browser.</p>
             </div>
-            <a href="#apps" class="text-link" data-only="home">All apps →</a>
+            <a href="#apps" class="text-link" data-only="home">View all apps →</a>
           </header>
           <div class="app-controls" data-only="apps">
             <label class="search"
@@ -240,7 +236,7 @@
               <button type="button" data-filter="manage" aria-pressed="false">Management</button>
             </fieldset>
           </div>
-          <div class="app-grid" id="apps"><p class="empty">Your installed apps will appear here.</p></div>
+          <div class="app-grid" id="apps"><p class="empty">Waiting for your server’s status.</p></div>
           <p class="section-note" id="app-access-note" data-only="apps"></p>
         </section>
 
@@ -598,8 +594,7 @@
         </section>
 
         <footer>
-          <span>Your server. Your things. <span class="rose">✦</span></span
-          ><span id="footer-status">Waiting for readings</span>
+          <span id="footer-status">Not updated yet</span>
         </footer>
       </main>
     </div>
@@ -609,7 +604,7 @@
       <a href="#apps" data-route="apps"><span aria-hidden="true">▦</span>Apps</a>
       <a href="#hardware" data-route="hardware"><span aria-hidden="true">▥</span>Hardware</a>
       <a href="#attention" data-route="attention"
-        ><span aria-hidden="true">◇<b class="tab-count" data-count="issues" hidden></b></span>Attention</a
+        ><span aria-hidden="true">◇<b class="tab-count" data-count="issues" hidden></b></span>Alerts</a
       >
       <button type="button" id="more"><span aria-hidden="true">☰</span>More</button>
     </nav>
