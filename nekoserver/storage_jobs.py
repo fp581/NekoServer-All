@@ -4896,11 +4896,14 @@ def worked(job):
         job.done()
         return 1
     except Away as gone:
-        return ended_away(job, gone)
+        ended_away(job, gone)
+        return 1
     except NotUndone as stuck:
-        return ended_not_undone(job, stuck)
+        ended_not_undone(job, stuck)
+        return 1
     except Exception as error:  # noqa: BLE001
-        return ended_by_error(job, error)
+        ended_by_error(job, error)
+        return 1
     looked_again(job)
     job.result('done', message)
     job.done()
@@ -4917,10 +4920,9 @@ def ended_away(job, gone):
             'failed',
             f'{gone} NekoServer finishes the change at the next start, without that drive if it is still not connected.',
         )
-        return 1
+        return
     job.result('failed', undone_words(job, f'{gone} {away_promise(job)}'), gone.advice)
     job.done()
-    return 1
 
 
 def ended_not_undone(job, stuck):
@@ -4936,7 +4938,6 @@ def ended_not_undone(job, stuck):
         f'{verb(kind, "them")}, and your apps are running again.',
         stuck_advice(job.config, read_state(JOURNAL, job.state)),
     )
-    return 1
 
 
 def ended_by_error(job, error):
@@ -4949,16 +4950,16 @@ def ended_by_error(job, error):
         job.result(
             'failed', f'The change stopped after the switch. {said}', 'NekoServer finishes it at the next start.'
         )
-        return 1
+        return
     # A disk erase that stopped part-way has wiped the disk already.
     if (saved or {}).get('phase') in ('erase', 'partition', 'format', 'add'):
         job.result('failed', f'The change stopped. The disk was already erased. To use it, erase it again. {said}')
         job.done()
-        return 1
+        return
     if saved and job.action not in ('move', 'back'):
         # Kept, so Try again or the next start put back what it had begun (undo_cut_off).
         job.result('failed', f'The change stopped before it was finished. {said}', stuck_advice(job.config, saved))
-        return 1
+        return
     before = (
         'Your files are still where they were, and your settings were not changed.'
         if saved
@@ -4970,7 +4971,6 @@ def ended_by_error(job, error):
         'Press Look again to see where your files are now.' + (BACK_AGAIN if job.action == 'back' else ''),
     )
     job.done()
-    return 1
 
 
 def away_promise(job):
@@ -5050,7 +5050,8 @@ def resumed(config, settings_files, state=None, folder=None, out=print, hand_off
         undone_at_start(job, saved)
         return 0
     saved = committed_before_docker(job, saved)
-    return committed_finished(job, saved, settings_files, hand_off)
+    committed_finished(job, saved, settings_files, hand_off)
+    return 0
 
 
 def committed_finished(job, saved, settings_files, hand_off):
@@ -5059,9 +5060,8 @@ def committed_finished(job, saved, settings_files, hand_off):
     if job.action in ('move', 'back', 'use', 'release', 'mirror_add'):
         if hand_off:
             hand_to_finish(settings_files)
-        return 0
+        return
     finish_cut_off(job, saved, by=AT_START if hand_off else 'Try again')
-    return 0
 
 
 def still_away(config, saved):

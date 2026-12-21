@@ -746,12 +746,12 @@ def start_again(stopped, out=print):
 def mounted_identity(folder):
     """(UUID, filesystem, Btrfs subvolume or "") of what is mounted at `folder` now (the
     last of mounts stacked there), or None when nothing is."""
-    # The folder may come from a journal: only a full path is asked about, so findmnt can never
-    # read it as an option.
-    folder = os.path.normpath(str(folder))
-    if not folder.startswith(os.sep):
+    # The folder may come from a journal: only a full path is asked about, by its real path, so
+    # findmnt can never read it as an option.
+    real = os.path.realpath(folder)
+    if not str(folder).startswith(os.sep) or not real.startswith(os.sep):
         return None
-    shown = run(['findmnt', '-n', '-o', 'UUID,FSTYPE,SOURCE', '--mountpoint', folder], 30, check=False)
+    shown = run(['findmnt', '-n', '-o', 'UUID,FSTYPE,SOURCE', '--mountpoint', real], 30, check=False)
     lines = [line.split() for line in shown.stdout.splitlines() if line.split()] if shown.returncode == 0 else []
     if not lines or len(lines[-1]) < 3:
         return None
