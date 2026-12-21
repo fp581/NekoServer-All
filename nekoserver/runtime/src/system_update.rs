@@ -261,7 +261,9 @@ pub(crate) fn startable_snapshots() -> bool {
     snapper && (menu_service || boot_menu.iter().any(|p| Path::new(p).exists()))
 }
 
-/// The description of NekoServer's own snapshots of the system disk.
+/// The description of NekoServer's own snapshots of the system disk. A format, never
+/// reworded or translated: snapper keeps it for good, and NekoServer knows its own older
+/// snapshots by it (`own_snapshots`), to remove them before they fill the system disk.
 const SNAPSHOT_NAME: &str = "NekoServer: before the monthly system update";
 
 /// The snapshot taken before the update, by its number. Of NekoServer's own snapshots,
@@ -1823,6 +1825,11 @@ mod tests {
     fn only_the_newest_two_own_snapshots_are_kept() {
         let listed = " # | Description\n---+--------------------------------------------\n 0 | current\n 4 | NekoServer: before the monthly system update\n 5 | pre\n 9 │ NekoServer: before the monthly system update\n12 │ NekoServer: before the monthly system update\n";
         assert_eq!(own_snapshots(listed), ["4", "9", "12"]);
+        // The description snapper keeps for good is a format: pinned.
+        assert_eq!(
+            SNAPSHOT_NAME.as_bytes(),
+            b"NekoServer: before the monthly system update"
+        );
         let source = include_str!("system_update.rs");
         let take = &source[source.find("fn take_snapshot(").unwrap()..];
         let take = &take[..take.find("\n}\n").unwrap()];

@@ -7007,6 +7007,11 @@ fn again_next_night(cfg: &Value) -> String {
     }
 }
 const TRIES_AGAIN_ON: &str = "It tries again on ";
+/// The start of the next night's timer unit. Its Description is a format, never reworded
+/// or translated: setup, the upgrade and the uninstaller know NekoServer's own units by it
+/// (tests/test_unit_descriptions.py pins it on their side).
+const RETRY_TIMER_UNIT: &str =
+    "[Unit]\nDescription=NekoServer monthly update, tried again the next night\n";
 pub(crate) const RETRY_NIGHT_TIMER: &str = "nekoserver-maintenance-next-night.timer";
 /// Runs systemctl with the given arguments: whether it succeeded.
 fn systemctl(args: &[&str]) -> bool {
@@ -7026,7 +7031,7 @@ fn retry_timer(units: &Path, when: Option<&str>, systemctl: &dyn Fn(&[&str]) -> 
         return systemctl(&["daemon-reload"]);
     };
     let text = format!(
-        "[Unit]\nDescription=NekoServer monthly update, tried again the next night\n[Timer]\nOnCalendar={when}\nAccuracySec=1min\nPersistent=true\nUnit=nekoserver-maintenance.service\n[Install]\nWantedBy=timers.target\n"
+        "{RETRY_TIMER_UNIT}[Timer]\nOnCalendar={when}\nAccuracySec=1min\nPersistent=true\nUnit=nekoserver-maintenance.service\n[Install]\nWantedBy=timers.target\n"
     );
     common::atomic(&units.join(RETRY_NIGHT_TIMER), text.as_bytes(), 0o644).is_ok()
         && systemctl(&["daemon-reload"])
@@ -8356,6 +8361,10 @@ pub(crate) mod tests {
             &systemctl
         ));
         let text = fs::read_to_string(units.join(RETRY_NIGHT_TIMER)).unwrap();
+        // Its Description is how other releases know the unit as NekoServer's: pinned.
+        assert!(text.starts_with(
+            "[Unit]\nDescription=NekoServer monthly update, tried again the next night\n[Timer]\n"
+        ));
         assert!(
             text.contains("OnCalendar=2026-11-03 02:30:00 Europe/Lisbon\n"),
             "{text}"
