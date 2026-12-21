@@ -1072,7 +1072,8 @@ class UnreadableEntries(RuntimeError):
         self.problems = problems
         shown = '; '.join(f'{p}: {why}' for p, why in problems[:5])
         more = f' and {len(problems) - 5} more' if len(problems) > 5 else ''
-        super().__init__(f'{len(problems)} entries could not be read: {shown}{more}')
+        self.listed = shown + more  # the entries, as the restore names them
+        super().__init__(f'{len(problems)} entries could not be read: {self.listed}')
 
 
 def file_entry(path, problems):
@@ -1184,8 +1185,7 @@ def backup_files(root, tree_root=None):
         )
     except UnreadableEntries as exc:
         raise RuntimeError(
-            'Some backup files could not be read; nothing was restored from a partial list: '
-            + str(exc).split(': ', 1)[1]
+            'Some backup files could not be read; nothing was restored from a partial list: ' + exc.listed
         ) from None
 
 
