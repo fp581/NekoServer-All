@@ -79,62 +79,16 @@ fn label(id: &str) -> Option<String> {
     }
     let (kind, key) = id.split_once(':')?;
     if kind == "nest" {
-        let (what, id) = key.split_once(':')?;
-        let nest = matches!(id, "first" | "n2" | "n3" | "n4");
-        let slot = !id.is_empty()
-            && id.len() <= 64
-            && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
-        let said = match what {
-            // nest:<what>:<nest> (collect.rs nest_backup_alerts): this home's own backups.
-            "backup" if nest => "Family Nest: your backups to a nest need you",
-            "dated" if nest => "Family Nest: some of your backups are dated in the future",
-            "kit" if nest => "Family Nest: no up-to-date Recovery Kit is saved",
-            // nest:<what>:<slot id> (collect.rs nest_alerts): a slot kept here, said
-            // without the person's name.
-            "late" if slot => "Family Nest: a family member's backups have stopped",
-            "check" if slot => {
-                "Family Nest: the weekly check found damage in a family member's backups"
-            }
-            "future" if slot => {
-                "Family Nest: a family member's space has backups dated in the future"
-            }
-            _ => return None,
-        };
-        return Some(said.to_string());
+        return nest_label(key);
     }
     if kind == "nas" {
-        // nas:<target's iSCSI name>: only a plain name is said.
-        let plain = !key.is_empty()
-            && key.len() <= 223
-            && key
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b".:-_".contains(&b));
-        return plain.then(|| "Your network storage box is not connected".to_string());
+        return nas_label(key);
     }
     if kind == "share" {
-        // share:<what it holds> (collect.rs share_alerts): a folder of the person's own
-        // on a network share (films or music used where they are), not answering, with
-        // the apps that use it stopped. Without a label here the phone would never hear of
-        // it, though the dashboard shows it as urgent.
-        let plain = !key.is_empty()
-            && key.len() <= 20
-            && key
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b));
-        return plain.then(|| "A shared folder on your network does not answer".to_string());
+        return share_label(key);
     }
     if kind == "startup" {
-        // startup:<unit> (won't start after a restart), startup:<unit>:failed, or
-        // startup:<unit>:silent (running, yet not answering: a Docker that hangs).
-        let (unit, said) = [
-            (":failed", "stopped with an error"),
-            (":silent", "not answering"),
-        ]
-        .iter()
-        .find_map(|(end, said)| Some((key.strip_suffix(end)?, *said)))
-        .unwrap_or((key, "does not start after a restart"));
-        let name = crate::collect::STARTUP.iter().find(|u| u.0 == unit)?.1;
-        return Some(format!("{name}: {said}"));
+        return startup_label(key);
     }
     let phrase = match kind {
         "array-lost" => Some("has lost a drive"),
@@ -230,6 +184,66 @@ fn label(id: &str) -> Option<String> {
             _ => "app needs attention",
         }
     ))
+}
+/// The label of a nest:<what>:<id> alert.
+fn nest_label(key: &str) -> Option<String> {
+    let (what, id) = key.split_once(':')?;
+    let nest = matches!(id, "first" | "n2" | "n3" | "n4");
+    let slot = !id.is_empty()
+        && id.len() <= 64
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    let said = match what {
+        // nest:<what>:<nest> (collect.rs nest_backup_alerts): this home's own backups.
+        "backup" if nest => "Family Nest: your backups to a nest need you",
+        "dated" if nest => "Family Nest: some of your backups are dated in the future",
+        "kit" if nest => "Family Nest: no up-to-date Recovery Kit is saved",
+        // nest:<what>:<slot id> (collect.rs nest_alerts): a slot kept here, said
+        // without the person's name.
+        "late" if slot => "Family Nest: a family member's backups have stopped",
+        "check" if slot => {
+            "Family Nest: the weekly check found damage in a family member's backups"
+        }
+        "future" if slot => "Family Nest: a family member's space has backups dated in the future",
+        _ => return None,
+    };
+    Some(said.to_string())
+}
+/// The label of a nas:<target> alert.
+fn nas_label(key: &str) -> Option<String> {
+    // nas:<target's iSCSI name>: only a plain name is said.
+    let plain = !key.is_empty()
+        && key.len() <= 223
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".:-_".contains(&b));
+    plain.then(|| "Your network storage box is not connected".to_string())
+}
+/// The label of a share:<what> alert.
+fn share_label(key: &str) -> Option<String> {
+    // share:<what it holds> (collect.rs share_alerts): a folder of the person's own
+    // on a network share (films or music used where they are), not answering, with
+    // the apps that use it stopped. Without a label here the phone would never hear of
+    // it, though the dashboard shows it as urgent.
+    let plain = !key.is_empty()
+        && key.len() <= 20
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b));
+    plain.then(|| "A shared folder on your network does not answer".to_string())
+}
+/// The label of a startup:<unit> alert.
+fn startup_label(key: &str) -> Option<String> {
+    // startup:<unit> (won't start after a restart), startup:<unit>:failed, or
+    // startup:<unit>:silent (running, yet not answering: a Docker that hangs).
+    let (unit, said) = [
+        (":failed", "stopped with an error"),
+        (":silent", "not answering"),
+    ]
+    .iter()
+    .find_map(|(end, said)| Some((key.strip_suffix(end)?, *said)))
+    .unwrap_or((key, "does not start after a restart"));
+    let name = crate::collect::STARTUP.iter().find(|u| u.0 == unit)?.1;
+    Some(format!("{name}: {said}"))
 }
 /// What a drive alert says, by its kind.
 fn drive_words(kind: &str) -> &'static str {

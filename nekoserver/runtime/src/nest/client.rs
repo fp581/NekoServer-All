@@ -567,6 +567,15 @@ impl Ended {
     }
 }
 
+/// What the end of a try leads to: another try, the end (given up, said already), or the
+/// backup saved or failed.
+enum Then {
+    TryAgain,
+    Stop,
+    Saved(Ended),
+    Failed(Ended, bool),
+}
+
 impl<'a> Backup<'a> {
     fn new(
         place: &'a Place,
@@ -646,12 +655,43 @@ impl<'a> Backup<'a> {
         if why == Why::Scheduled {
             self.status["last_scheduled_day"] = json!(super::local_now().0);
         }
+        let Some(mut present) = self.ready_to_back_up()? else {
+            return Ok(());
+        };
+        loop {
+            self.read_settings_again(&mut present);
+            self.status["started_at"] = json!(super::now());
+            self.status["progress"] = Value::Null;
+            // restic first waits for the nest (up to 15 minutes when it does not answer);
+            // its first progress line says it is looking at the files.
+            self.say("scanning", "Connecting to the nest.")?;
+            let then = match self.old_points_listed()? {
+                Some(then) => then,
+                None => {
+                    if pairing(self.place)["old_points"] == "held" {
+                        return self.say("failed", OLD_POINTS_HELD);
+                    }
+                    let ended = self.attempt(&present)?;
+                    self.after_attempt(ended, &present)?
+                }
+            };
+            match then {
+                Then::TryAgain => {}
+                Then::Stop => return Ok(()),
+                Then::Saved(ended) => return self.saved(&ended),
+                Then::Failed(ended, alone) => return self.failed_with(&ended, alone),
+            }
+        }
+    }
+
+    /// The folders to back up, or None when the backup can not begin (said on the page).
+    fn ready_to_back_up(&mut self) -> Result<Option<Vec<PathBuf>>> {
         // A missing or too old restic is said on the page, not only in the journal, so the
         // page never keeps saying "Backed up" while every backup fails.
         if let Err(e) = restic::new_enough(&self.place.restic) {
             self.status["error_kind"] = json!("restic");
             self.say("failed", &format!("{e}. Run setup again on your server: it installs a restic that Family Nest can use. The command: sudo bash install.sh"))?;
-            return Ok(());
+            return Ok(None);
         }
         let (present, missing) = self.what_to_back_up();
         if present.is_empty() {
@@ -662,7 +702,7 @@ impl<'a> Backup<'a> {
                 format!("None of the folders you chose to back up is there any more: {}. Choose them again on the Family Nest page.", list_words(&missing))
             };
             self.say("failed", &words)?;
-            return Ok(());
+            return Ok(None);
         }
         self.status["missing_folders"] = json!(missing
             .iter()
@@ -670,83 +710,82 @@ impl<'a> Backup<'a> {
             .collect::<Vec<_>>());
         if super::own_address(self.place).as_deref() == Some(self.invite.address.as_str()) {
             self.status["error_kind"] = json!("this_server");
-            return self.say("failed", AT_THIS_SERVER);
+            self.say("failed", AT_THIS_SERVER)?;
+            return Ok(None);
         }
-        let mut present = present;
-        loop {
-            // Read again before each try, so a speed limit or a folder added or removed
-            // during the wait counts for this try.
-            let fresh = read(&self.place.client_file("settings.json"));
-            if !folders(&fresh).is_empty() {
-                self.settings = fresh;
-                let (now_present, _) = self.what_to_back_up();
-                if !now_present.is_empty() {
-                    present = now_present;
-                }
-            }
-            self.status["started_at"] = json!(super::now());
-            self.status["progress"] = Value::Null;
-            // restic first waits for the nest (up to 15 minutes when it does not answer);
-            // its first progress line says it is looking at the files.
-            self.say("scanning", "Connecting to the nest.")?;
-            // Never a first backup to a slot before it is known whether it holds restore
-            // points from before this pairing (see pairing): the nest lists them first.
-            if old_points_unknown(self.place) {
-                let kind = refresh_snapshots(self.place, &self.invite)?;
-                if kind != Kind::Done {
-                    let reason = read(&self.place.client_file("snapshots.json"))["error"]
-                        .as_str()
-                        .unwrap_or("")
-                        .to_string();
-                    let lost = Ended::stopped(kind, reason);
-                    if !kind.transient() {
-                        return self.failed(&lost);
-                    }
-                    if !self.try_again(&lost)? {
-                        return Ok(());
-                    }
-                    continue;
-                }
-            }
-            if pairing(self.place)["old_points"] == "held" {
-                return self.say("failed", OLD_POINTS_HELD);
-            }
-            let ended = self.attempt(&present)?;
-            match ended.kind {
-                Kind::Done | Kind::DoneWithUnreadable => match self.confirmed(&ended.snapshot) {
-                    Ok(true) => return self.saved(&ended),
-                    Ok(false) => {
-                        let lost = Ended {
-                            kind: Kind::Other,
-                            reason: "The nest did not list the backup just sent".into(),
-                            ..ended
-                        };
-                        if !self.try_again(&lost)? {
-                            return Ok(());
-                        }
-                    }
-                    Err(e) => {
-                        let lost = Ended {
-                            kind: Kind::Network,
-                            reason: e.to_string(),
-                            ..ended
-                        };
-                        if !self.try_again(&lost)? {
-                            return Ok(());
-                        }
-                    }
-                },
-                kind if kind.transient() => {
-                    if !self.try_again(&ended)? {
-                        return Ok(());
-                    }
-                }
-                _ => {
-                    let alone = ended.kind == Kind::StorageFull && self.always_alone(&present)?;
-                    return self.failed_with(&ended, alone);
-                }
+        Ok(Some(present))
+    }
+
+    /// Read again before each try, so a speed limit or a folder added or removed during the
+    /// wait counts for this try.
+    fn read_settings_again(&mut self, present: &mut Vec<PathBuf>) {
+        let fresh = read(&self.place.client_file("settings.json"));
+        if !folders(&fresh).is_empty() {
+            self.settings = fresh;
+            let (now_present, _) = self.what_to_back_up();
+            if !now_present.is_empty() {
+                *present = now_present;
             }
         }
+    }
+
+    /// Never a first backup to a slot before it is known whether it holds restore points
+    /// from before this pairing (see pairing): the nest lists them first. None when they
+    /// are known.
+    fn old_points_listed(&mut self) -> Result<Option<Then>> {
+        if !old_points_unknown(self.place) {
+            return Ok(None);
+        }
+        let kind = refresh_snapshots(self.place, &self.invite)?;
+        if kind == Kind::Done {
+            return Ok(None);
+        }
+        let reason = read(&self.place.client_file("snapshots.json"))["error"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        let lost = Ended::stopped(kind, reason);
+        if !kind.transient() {
+            return Ok(Some(Then::Failed(lost, false)));
+        }
+        self.try_again_or_stop(&lost).map(Some)
+    }
+
+    /// What one try's end leads to.
+    fn after_attempt(&mut self, ended: Ended, present: &[PathBuf]) -> Result<Then> {
+        match ended.kind {
+            Kind::Done | Kind::DoneWithUnreadable => match self.confirmed(&ended.snapshot) {
+                Ok(true) => Ok(Then::Saved(ended)),
+                Ok(false) => {
+                    let lost = Ended {
+                        kind: Kind::Other,
+                        reason: "The nest did not list the backup just sent".into(),
+                        ..ended
+                    };
+                    self.try_again_or_stop(&lost)
+                }
+                Err(e) => {
+                    let lost = Ended {
+                        kind: Kind::Network,
+                        reason: e.to_string(),
+                        ..ended
+                    };
+                    self.try_again_or_stop(&lost)
+                }
+            },
+            kind if kind.transient() => self.try_again_or_stop(&ended),
+            _ => {
+                let alone = ended.kind == Kind::StorageFull && self.always_alone(present)?;
+                Ok(Then::Failed(ended, alone))
+            }
+        }
+    }
+
+    fn try_again_or_stop(&mut self, ended: &Ended) -> Result<Then> {
+        Ok(match self.try_again(ended)? {
+            true => Then::TryAgain,
+            false => Then::Stop,
+        })
     }
 
     /// One restic backup, its progress written for the page as it goes.
@@ -964,10 +1003,6 @@ impl<'a> Backup<'a> {
         }
         self.invite = invite;
         Ok(true)
-    }
-
-    fn failed(self, ended: &Ended) -> Result<()> {
-        self.failed_with(ended, false)
     }
 
     /// `always_saved`: the slot was full, and what the apps need was saved on its own.
@@ -1621,22 +1656,10 @@ pub fn restore(place: &Place) -> Result<()> {
             left_out.extend(too_big.into_iter().map(|(path, _)| path));
             not_here += &changed_words(&paths, |p| cut_off(p) && !rewrite(p));
             if !again {
-                let filled: Vec<&String> = paths
-                    .iter()
-                    .filter(|p| holds_no_files(Path::new(p)))
-                    .collect();
-                let mut spare = Vec::new();
-                for path in paths.iter().filter(|p| !filled.contains(p)) {
-                    special_files(Path::new(path), &mut spare);
-                }
-                mark = json!({"filled": filled, "spare": spare, "seen": super::now()});
+                mark = first_try_marks(&paths);
                 write(&unfinished, &mark)?;
             }
-            let words = if paths.is_empty() {
-                "none of its folders".to_string()
-            } else {
-                paths.join(", ")
-            };
+            let words = folders_words(&paths);
             (PathBuf::from("/"), words)
         } else {
             let target = restore_target(request["target"].as_str().unwrap_or(""))?;
@@ -1683,8 +1706,7 @@ pub fn restore(place: &Place) -> Result<()> {
     // "Restore tried" reads it (collect.rs nest_restore_said). One refused before restic
     // ran (no restore point chosen, a folder not empty) says nothing about the backups.
     if ran.get() {
-        let tested = json!({"state": if outcome.is_ok() { "completed" } else { "failed" }, "at": super::now()});
-        let _ = write(&place.client_file("restore-tested.json"), &tested);
+        restore_tested(place, outcome.is_ok());
     }
     match outcome {
         Ok(done) => completed(
@@ -1694,18 +1716,52 @@ pub fn restore(place: &Place) -> Result<()> {
             request["original"] == true,
             &unfinished,
         ),
-        Err(e) => {
-            state["state"] = json!("failed");
-            let again = match request["original"] == true {
-                true => FINISH_IN_SETUP,
-                false => "Restoring again into a new folder starts over.",
-            };
-            state["message"] = json!(format!(
-                "The restore stopped: {e}. Files restored so far are kept. {again}"
-            ));
-        }
+        Err(e) => restore_stopped(&mut state, &e, request["original"] == true),
     }
     write(&result_path, &state)
+}
+
+/// The note setup's restore into the folders' own places keeps at its first try: the
+/// folders it found missing or empty ("filled"), the programs and device files the others
+/// hold ("spare"), and when it last wrote ("seen").
+fn first_try_marks(paths: &[String]) -> Value {
+    let filled: Vec<&String> = paths
+        .iter()
+        .filter(|p| holds_no_files(Path::new(p)))
+        .collect();
+    let mut spare = Vec::new();
+    for path in paths.iter().filter(|p| !filled.contains(p)) {
+        special_files(Path::new(path), &mut spare);
+    }
+    json!({"filled": filled, "spare": spare, "seen": super::now()})
+}
+
+/// The folders a restore into their own places writes, in words.
+fn folders_words(paths: &[String]) -> String {
+    if paths.is_empty() {
+        "none of its folders".to_string()
+    } else {
+        paths.join(", ")
+    }
+}
+
+/// The dashboard's "Restore tried": how the last restore that reached restic ended.
+fn restore_tested(place: &Place, completed: bool) {
+    let tested =
+        json!({"state": if completed { "completed" } else { "failed" }, "at": super::now()});
+    let _ = write(&place.client_file("restore-tested.json"), &tested);
+}
+
+/// A restore that stopped, said in its result.
+fn restore_stopped(state: &mut Value, e: &Error, original: bool) {
+    state["state"] = json!("failed");
+    let again = match original {
+        true => FINISH_IN_SETUP,
+        false => "Restoring again into a new folder starts over.",
+    };
+    state["message"] = json!(format!(
+        "The restore stopped: {e}. Files restored so far are kept. {again}"
+    ));
 }
 
 /// How long after a try's last note that it was at work (`seen`) its own writes may still
@@ -2897,7 +2953,7 @@ mod tests {
         let before = json!({"usage": usage_value(100_000_000_000, 500)});
         let full = Ended::stopped(Kind::StorageFull, "507 Insufficient Storage".into());
         Backup::new(&place, invite, json!({}), before, lock)
-            .failed(&full)
+            .failed_with(&full, false)
             .unwrap();
         let usage = read(&place.client_file("status.json"))["usage"].clone();
         assert_eq!(usage["percent"], 94.0);

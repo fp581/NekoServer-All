@@ -3655,99 +3655,112 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
 fn nest_alerts(out: &mut Alerts, s: &Value) {
     let now = s["generated_at"].as_f64().unwrap_or(0.0) as u64;
     for slot in s["nest"]["slots"].as_array().into_iter().flatten() {
-        let name = match text(&slot["name"]) {
-            "" => "a family member",
-            named => named,
-        };
-        // The family's server cannot read the nest's check (nest::check), so the words ask
-        // the nest's owner to tell them.
-        if slot["check"]["result"] == "damaged" {
-            out.add(
-                format!("nest:check:{}", text(&slot["id"])),
-                "critical",
-                format!("The weekly check of {name}'s backups found damage"),
-                &format!("Some of the backups stored here for {name} could not be read back as they were saved, so a restore from their space may fail. Tell {name} today. Their server should make a fresh backup of its important folders to another place, like a USB drive or another nest. Then check your server's media drive: the Drives page shows its health. The same backups are checked again next week."),
-            );
-        }
-        // Said to the family too (nest_backup_alerts), in the same words.
-        if let Some(count) = slot["future"]["count"].as_u64() {
-            out.add(
-                format!("nest:future:{}", text(&slot["id"])),
-                "warning",
-                format!("{name}'s space has backups dated in the future"),
-                &format!(
-                    "{} dated after today. The newest says {}. Until they are gone, the clean-up of old backups deletes nothing from this space, so that none of {name}'s real backups is deleted in their place. Tell {name}. Their server's clock may be wrong, or someone may have used their server's key to add them. FAMILY-NEST.md says how to delete those backups once you both know which they are.",
-                    common::plural(count, "backup is", "backups are"),
-                    text(&slot["future"]["newest"])
-                ),
-            );
-        }
+        slot_alerts(out, slot);
     }
     for slot in s["nest"]["late"].as_array().into_iter().flatten() {
-        let name = match text(&slot["name"]) {
-            "" => "a family member",
-            named => named,
-        };
-        if slot["not_mounted"] == true {
-            out.add(
-                format!("nest:late:{}", text(&slot["id"])),
-                "warning",
-                format!("{name}'s space is not connected"),
-                "Their backups cannot reach it. Restart your server. If the Family Nest page still says Its drive is not connected, the space's file system may need a check.",
-            );
-            continue;
-        }
-        let days = now.saturating_sub(slot["since"].as_u64().unwrap_or(now)) / 86_400;
-        let title = if slot["never"] == true {
-            format!("No backup from {name} yet, {days} days after their space was made")
-        } else {
-            format!("No backup from {name} for {days} days")
-        };
-        let when = |key: &str| {
-            slot["nest_off"][key]
-                .as_i64()
-                .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
-                .map(|t| {
-                    t.with_timezone(&chrono::Local)
-                        .format("%Y-%m-%d %H:%M")
-                        .to_string()
-                })
-                .unwrap_or_default()
-        };
-        // The cause the nest knows itself comes first (nest::host::late_slots).
-        let detail = if let Some(percent) = slot["full"].as_f64() {
-            format!("Their space here is {percent}% full, so their backups may no longer fit. Make the space bigger with Change size or delete on the Family Nest page, or ask {name} to back up fewer folders. The backups stored here are safe.")
-        } else if slot["nest_off"].is_object() {
-            format!("Your server was off, or its Family Nest timer stopped, from {} to {}, after their last backup came in. So their backups could not reach it. Their next backup should come by itself. If none comes within a day, ask {name}: the Family Nest page on their dashboard says why. The backups stored here are safe.", when("from"), when("until"))
-        } else {
-            format!("Their server may be switched off, or its backups stopped. Ask {name}: the Family Nest page on their dashboard says why. The backups stored here are safe.")
-        };
+        late_alert(out, slot, now);
+    }
+    for machine in s["nest"]["machines"].as_array().into_iter().flatten() {
+        machine_alert(out, machine);
+    }
+}
+/// A slot kept here whose weekly check found damage, or that holds backups dated in the
+/// future.
+fn slot_alerts(out: &mut Alerts, slot: &Value) {
+    let name = match text(&slot["name"]) {
+        "" => "a family member",
+        named => named,
+    };
+    // The family's server cannot read the nest's check (nest::check), so the words ask
+    // the nest's owner to tell them.
+    if slot["check"]["result"] == "damaged" {
+        out.add(
+            format!("nest:check:{}", text(&slot["id"])),
+            "critical",
+            format!("The weekly check of {name}'s backups found damage"),
+            &format!("Some of the backups stored here for {name} could not be read back as they were saved, so a restore from their space may fail. Tell {name} today. Their server should make a fresh backup of its important folders to another place, like a USB drive or another nest. Then check your server's media drive: the Drives page shows its health. The same backups are checked again next week."),
+        );
+    }
+    // Said to the family too (nest_backup_alerts), in the same words.
+    if let Some(count) = slot["future"]["count"].as_u64() {
+        out.add(
+            format!("nest:future:{}", text(&slot["id"])),
+            "warning",
+            format!("{name}'s space has backups dated in the future"),
+            &format!(
+                "{} dated after today. The newest says {}. Until they are gone, the clean-up of old backups deletes nothing from this space, so that none of {name}'s real backups is deleted in their place. Tell {name}. Their server's clock may be wrong, or someone may have used their server's key to add them. FAMILY-NEST.md says how to delete those backups once you both know which they are.",
+                common::plural(count, "backup is", "backups are"),
+                text(&slot["future"]["newest"])
+            ),
+        );
+    }
+}
+/// A family member whose backups to this nest have stopped, with the cause the nest knows.
+fn late_alert(out: &mut Alerts, slot: &Value, now: u64) {
+    let name = match text(&slot["name"]) {
+        "" => "a family member",
+        named => named,
+    };
+    if slot["not_mounted"] == true {
         out.add(
             format!("nest:late:{}", text(&slot["id"])),
             "warning",
-            title,
-            &detail,
+            format!("{name}'s space is not connected"),
+            "Their backups cannot reach it. Restart your server. If the Family Nest page still says Its drive is not connected, the space's file system may need a check.",
         );
+        return;
     }
-    for machine in s["nest"]["machines"].as_array().into_iter().flatten() {
-        let (what, login) = (text(&machine["what"]), &machine["login"]);
-        let signed_out = (login["state"] == "NeedsLogin" && login["signed_in_before"] == true)
-            || signed_in_until_past(login);
-        let soon = login["days_left"]
-            .as_f64()
-            .is_some_and(|d| d <= EXPIRY_WARNING_DAYS);
-        if signed_out || soon {
-            out.add(
-                format!("nest:machine:{}", text(&machine["suffix"])),
-                if signed_out { "critical" } else { "warning" },
-                if signed_out {
-                    format!("{what}'s Tailscale machine is signed out")
-                } else {
-                    format!("{what}'s Tailscale sign-in runs out soon")
-                },
-                "Family members reach it through Tailscale, so their backups or streaming stop when its sign-in runs out. If the Family Nest page asks, sign it in again there. Then, in the Tailscale admin console under Machines, choose Disable key expiry for it.",
-            );
-        }
+    let days = now.saturating_sub(slot["since"].as_u64().unwrap_or(now)) / 86_400;
+    let title = if slot["never"] == true {
+        format!("No backup from {name} yet, {days} days after their space was made")
+    } else {
+        format!("No backup from {name} for {days} days")
+    };
+    let when = |key: &str| {
+        slot["nest_off"][key]
+            .as_i64()
+            .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
+            .map(|t| {
+                t.with_timezone(&chrono::Local)
+                    .format("%Y-%m-%d %H:%M")
+                    .to_string()
+            })
+            .unwrap_or_default()
+    };
+    // The cause the nest knows itself comes first (nest::host::late_slots).
+    let detail = if let Some(percent) = slot["full"].as_f64() {
+        format!("Their space here is {percent}% full, so their backups may no longer fit. Make the space bigger with Change size or delete on the Family Nest page, or ask {name} to back up fewer folders. The backups stored here are safe.")
+    } else if slot["nest_off"].is_object() {
+        format!("Your server was off, or its Family Nest timer stopped, from {} to {}, after their last backup came in. So their backups could not reach it. Their next backup should come by itself. If none comes within a day, ask {name}: the Family Nest page on their dashboard says why. The backups stored here are safe.", when("from"), when("until"))
+    } else {
+        format!("Their server may be switched off, or its backups stopped. Ask {name}: the Family Nest page on their dashboard says why. The backups stored here are safe.")
+    };
+    out.add(
+        format!("nest:late:{}", text(&slot["id"])),
+        "warning",
+        title,
+        &detail,
+    );
+}
+/// A Tailscale machine of the nest that is signed out, or whose sign-in runs out soon.
+fn machine_alert(out: &mut Alerts, machine: &Value) {
+    let (what, login) = (text(&machine["what"]), &machine["login"]);
+    let signed_out = (login["state"] == "NeedsLogin" && login["signed_in_before"] == true)
+        || signed_in_until_past(login);
+    let soon = login["days_left"]
+        .as_f64()
+        .is_some_and(|d| d <= EXPIRY_WARNING_DAYS);
+    if signed_out || soon {
+        out.add(
+            format!("nest:machine:{}", text(&machine["suffix"])),
+            if signed_out { "critical" } else { "warning" },
+            if signed_out {
+                format!("{what}'s Tailscale machine is signed out")
+            } else {
+                format!("{what}'s Tailscale sign-in runs out soon")
+            },
+            "Family members reach it through Tailscale, so their backups or streaming stop when its sign-in runs out. If the Family Nest page asks, sign it in again there. Then, in the Tailscale admin console under Machines, choose Disable key expiry for it.",
+        );
     }
 }
 /// The alerts the dashboard shows, in the order they are raised.
