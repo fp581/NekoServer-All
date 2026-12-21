@@ -35,6 +35,10 @@
     waiting: 'pending'
   };
   const HEADERS = { 'Content-Type': 'application/json' };
+  // What this window's buttons send, as setup reads them (setup_progress.ANSWER_*): tokens of
+  // the protocol between the window and setup, never words for people. Never reword or
+  // translate them: a setup of another release reads the same.
+  const ANSWER = Object.freeze({ yes: 'yes', no: 'no', open: 'open', check: 'check' });
   const chosen = {}; // the switches pressed here that are not saved yet
   let switches = {}; // every switch as it stands: {id: on}
   let cards = []; // the cards of the first page
@@ -358,7 +362,8 @@
   });
   for (const b of askButtons())
     b.addEventListener('click', () => {
-      if (askedSeq != null) void answer(askedSeq, b.dataset.answer, b.id === 'ask-skip');
+      // Yes and No name their token (index.html data-answer); Skip for now sends none.
+      if (askedSeq != null) void answer(askedSeq, ANSWER[b.dataset.answer] ?? '', b.id === 'ask-skip');
     });
   $('ask-page-skip').addEventListener('click', () => {
     if (askedSeq == null) return;
@@ -428,7 +433,7 @@
     build: buildRetry,
     values: page => ({ answer: page.leave }),
     problem: () => '',
-    send: page => (page.leave === 'no' ? 'Not now' : 'Finish setup'),
+    send: page => (page.leave === ANSWER.no ? 'Not now' : 'Finish setup'),
     skip: false,
     note: () =>
       'Retry this step runs that step again, then the steps that waited for it. Steps that already worked stay done.'
@@ -920,7 +925,7 @@
   /* Yes when every switch is on; the steps marked go along either way. */
   function partValues() {
     return {
-      answer: partSwitches.every(input => input.checked) ? 'yes' : 'no',
+      answer: partSwitches.every(input => input.checked) ? ANSWER.yes : ANSWER.no,
       done: partSwitches
         .filter(input => input.checked)
         .map(input => input.value)
@@ -1396,8 +1401,8 @@
     parts.push(...links.map(handoffLink));
     if (steps.length && !links.length && shown.missing) parts.push(el('p', { class: 'muted', text: shown.missing }));
     const buttons = [];
-    if (shown.open) buttons.push(handoffButton('open', 'Open again', 'Opening the page again…'));
-    if (shown.check) buttons.push(handoffButton('check', 'Check again', 'Checking again…'));
+    if (shown.open) buttons.push(handoffButton(ANSWER.open, 'Open again', 'Opening the page again…'));
+    if (shown.check) buttons.push(handoffButton(ANSWER.check, 'Check again', 'Checking again…'));
     if (buttons.length) parts.push(el('div', { class: 'row-inputs' }, ...buttons));
     parts.push(...(shown.logins || []).map(loginCard));
     target.replaceChildren(...parts);
@@ -1427,7 +1432,7 @@
     return box;
   }
 
-  /* "Open again" and "Check again": the word the terminal takes for each, sent as the answer. */
+  /* "Open again" and "Check again": the answer each stands for (ANSWER), sent as it is. */
   function handoffButton(word, label, note) {
     const button = el('button', { type: 'button', class: 'secondary', id: 'ask-handoff-' + word, text: label });
     button.addEventListener('click', () => {

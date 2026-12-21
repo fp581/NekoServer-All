@@ -126,6 +126,19 @@ def note(text):
     event('note', text=str(text)[:600])
 
 
+# ----- the answers the setup window sends
+
+# What the window's buttons send, as setup reads them: tokens of the protocol between the
+# window and setup, not words for people. A window of another release sends the same (an
+# upgrade, or its way back), so they are never reworded or translated. The terminal takes
+# them as typed too, beside the words a person types there (guided_setup.TYPED).
+ANSWER_YES = 'yes'
+ANSWER_NO = 'no'
+ANSWER_OPEN = 'open'  # "Open again" at a step that opened a page in the browser
+ANSWER_CHECK = 'check'  # "Check again" there
+ANSWERS = (ANSWER_YES, ANSWER_NO, ANSWER_OPEN, ANSWER_CHECK)
+
+
 # ----- questions
 
 
