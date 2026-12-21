@@ -1697,10 +1697,13 @@ function appAddress(id) {
   }
   return null; // a phone's "localhost" is the phone itself: never guess an address
 }
+/* The cards that are not the server's apps: YouTube, and Steam Big Picture only where the
+ * TV step set it up (collect.rs tv; older readings don't say, so it stays). */
+function extraApps(s) {
+  return [{ id: 'youtube' }, ...(LOCAL && s?.tv?.set_up !== false ? [{ id: 'steam' }] : [])];
+}
 function shownApps(s, onHome) {
-  // Steam Big Picture only where the TV step set it up (collect.rs tv; older readings
-  // don't say, so it stays).
-  const extras = [{ id: 'youtube' }, ...(LOCAL && s.tv?.set_up !== false ? [{ id: 'steam' }] : [])];
+  const extras = extraApps(s);
   const filter = onHome ? 'all' : state.appFilter;
   const query = onHome ? '' : $('app-search').value.trim().toLowerCase();
   const wanted = a => {
@@ -1798,11 +1801,20 @@ function appCard(app, old) {
   }
   return card;
 }
+/* Why no app card is shown. With Favourites on, "No favourites yet" only when none of the
+ * cards is a favourite; a search that matches none of them says so instead. */
 function noAppsMessage(s) {
+  const favouritesOnly = state.appFilter === 'favorites';
+  const searched = $('app-search').value.trim() !== '';
+  const anyFavourite = () => [...serverApps(s), ...extraApps(s)].some(a => favorites.has(a.id));
   return firstOf(
     [
       [!s, 'Your apps appear when your server sends its first readings.'],
-      [state.appFilter === 'favorites', 'No favourites yet. Tap ☆ on an app to add it.']
+      [
+        favouritesOnly && searched && anyFavourite(),
+        'None of your favourites matches your search. Clear the search to see them.'
+      ],
+      [favouritesOnly, 'No favourites yet. Tap ☆ on an app to add it.']
     ],
     'No matching apps.'
   );
