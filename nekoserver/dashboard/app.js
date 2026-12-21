@@ -3420,9 +3420,15 @@ function renderCards() {
     row.append(el('strong', '', offer.name), el('p', offer.action || offer.check ? '' : 'reason', offer.said));
     let act = null;
     if (offer.action) {
-      act = button(offer.action, () => enrolDialog(d, next), 'button small');
+      act = keyed(
+        button(offer.action, () => enrolDialog(d, next), 'button small'),
+        'cards-enrol:' + next
+      );
     } else if (offer.check) {
-      act = button('Check this card', () => checkDialog(d, offer.check), 'button small secondary');
+      act = keyed(
+        button('Check this card', () => checkDialog(d, offer.check), 'button small secondary'),
+        'cards-check:' + offer.check
+      );
     }
     if (act) {
       act.disabled = busy;

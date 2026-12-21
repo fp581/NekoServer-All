@@ -35,6 +35,13 @@ async function open(browser, route, width = 1280, missing = [], look = null) {
   return page;
 }
 
+/* The first button under `where` with this key (data-focus), or else with this name. */
+async function pressKeyOrName(where, wanted) {
+  const keyed = where.locator('[data-focus="' + wanted + '"]');
+  const named = where.getByRole('button', { name: wanted, exact: true });
+  await ((await keyed.count()) ? keyed : named).first().click();
+}
+
 /* Waits until `test` (run in the page) is true, 5 seconds at most. Not waitForFunction: a
    test that is not true at once is run again through eval there, which the page's own
    Content Security Policy refuses. */
@@ -407,12 +414,15 @@ const CHECKS = {
     const page = await open(browser, 'cards', width);
     const nav = await page.evaluate(() => !document.getElementById('nav-cards').hidden);
     const set = await page.evaluate(() => document.getElementById('cards-set').innerText);
+    const setKeys = await page.evaluate(() =>
+      [...document.querySelectorAll('#cards-set [data-focus]')].map(b => b.dataset.focus)
+    );
     await page.locator('[data-focus="cards-look"]').click();
     await page.waitForSelector('#cards-drives article');
     const drives = await page.evaluate(() =>
       [...document.querySelectorAll('#cards-drives article')].map(a => a.innerText.replace(/\s+/g, ' ').trim())
     );
-    await page.locator('#cards-drives').getByRole('button', { name: 'Use as backup card 2' }).click();
+    await page.locator('[data-focus="cards-enrol:2"]').click();
     const dialog = await page.evaluate(() => document.getElementById('dialog-title').textContent);
     await page.locator('#cards-ack').check();
     await page.locator('#dialog [data-focus="dialog-go"]').click();
@@ -422,7 +432,7 @@ const CHECKS = {
       document.documentElement.scrollWidth,
       document.documentElement.clientWidth
     ]);
-    return { nav, set, drives, dialog, toast, widths };
+    return { nav, set, setKeys, drives, dialog, toast, widths };
   },
   /* A check or a take-back on the Backup cards page, in theme `look` at `width`: the
      page looks for cards, then `start` (a button's name) is pressed, then the dialog's
@@ -436,16 +446,19 @@ const CHECKS = {
     await page.waitForResponse(r => r.url().endsWith('/api/control'), { timeout: 5000 }).catch(() => undefined);
     await page.locator('[data-focus="cards-look"]').click();
     await until(page, () => document.querySelectorAll('#cards-drives article').length > 0);
-    const offered = await page.evaluate(() =>
+    const buttons = await page.evaluate(() =>
       [...document.querySelectorAll('#cards-drives button, #cards-set button')].map(b => {
         const box = b.getBoundingClientRect();
-        return [b.textContent, !b.disabled && box.width > 0 && box.height > 0];
+        return [b.textContent, !b.disabled && box.width > 0 && box.height > 0, b.dataset.focus ?? null];
       })
     );
+    // The buttons by their names, and the same by their keys (the ones that have one).
+    const offered = buttons.map(([name, on]) => [name, on]);
+    const keys = buttons.filter(([, , key]) => key).map(([, on, key]) => [key, on]);
     if (!start) {
-      return { offered, errors: page.errorsSeen };
+      return { offered, keys, errors: page.errorsSeen };
     }
-    await page.getByRole('button', { name: start }).first().click();
+    await pressKeyOrName(page.locator('body'), start);
     await page.waitForTimeout(200);
     const dialog = await page.evaluate(() => {
       const d = document.getElementById('dialog');
@@ -462,7 +475,7 @@ const CHECKS = {
     let toast = '',
       asked = [];
     if (dialog.length) {
-      await page.locator('#dialog').getByRole('button', { name: go, exact: true }).click();
+      await pressKeyOrName(page.locator('#dialog'), go);
       // A message, or the PIN asked for (the dialog open again).
       await until(
         page,
@@ -508,7 +521,10 @@ const CHECKS = {
     const after = await page.evaluate(() =>
       [...document.querySelectorAll('#cards-drives article')].map(a => a.textContent)
     );
-    return { offered, dialog, toast, asked, lines, after, errors: page.errorsSeen, widths };
+    const afterKeys = await page.evaluate(() =>
+      [...document.querySelectorAll('#cards-drives article [data-focus]')].map(b => b.dataset.focus)
+    );
+    return { offered, keys, dialog, toast, asked, lines, after, afterKeys, errors: page.errorsSeen, widths };
   }
 };
 
