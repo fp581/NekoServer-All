@@ -11367,6 +11367,18 @@ function keptCard(row, busy) {
   return card;
 }
 const KEPT_DELETE = 'Delete set-aside files';
+/* Files found on a drive that NekoServer does not use: what they are and where, never a button. */
+function foundCard(row) {
+  const card = el('article', 'card drive-kept');
+  card.append(
+    cardHeading('On the ' + text(row.place_words, 'drive'), badge('neutral', 'Not used')),
+    el('p', '', text(row.words))
+  );
+  if (words(row.names).length) {
+    card.append(el('p', '', 'What is in it: ' + words(row.names).slice(0, 10).join(', ')));
+  }
+  return card;
+}
 function deleteKept(row) {
   typedDialog(
     'DELETE SET-ASIDE FILES',
@@ -11381,11 +11393,12 @@ function deleteKept(row) {
     (confirm, pin) =>
       drivesSent(
         'data-delete-old',
-        { kind: row.kind, copy: row.id, confirm, pin, saved_ok: true },
+        // Without the tick (a move's kept copy only) the server first checks its contents.
+        { kind: row.kind, copy: row.id, confirm, pin, ...(row.needs_tick === false ? {} : { saved_ok: true }) },
         'Deleting the set-aside files…'
       ),
     'button danger',
-    'I have looked at them and saved what I need.'
+    row.needs_tick === false ? null : 'I have looked at them and saved what I need.'
   );
 }
 /* Where a kind is, as its card says it: [state, label, words or null]. A kind backed up on
@@ -11765,6 +11778,11 @@ function renderDrives() {
   const kept = list(look?.kept).filter(row => typeof object(row).id === 'string');
   if (kept.length) {
     nodes.push(drivesGrid(kept, row => keptCard(row, busy), 'Set-aside files', ''));
+  }
+  // Found and not recorded by NekoServer (storage_jobs.py found_rows): information only, no button.
+  const found = list(look?.found).filter(row => typeof object(row).words === 'string');
+  if (found.length) {
+    nodes.push(drivesGrid(found, foundCard, 'Files NekoServer does not use', ''));
   }
   if (signed) {
     const again = button('Look again', () => void drivesLookNow(), 'button small secondary');
