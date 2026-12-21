@@ -131,9 +131,7 @@ class MenuTests(Server, unittest.TestCase):
             'A check only looks. A repair changes the drive',
         ):
             self.assertIn(words, said)
-        self.assertLess(
-            said.index('Choosing an item changes nothing yet'), said.index('What do you need to do?')
-        )
+        self.assertLess(said.index('Choosing an item changes nothing yet'), said.index('What do you need to do?'))
         # A restore is not sold as more than it is.
         self.assertIn('It does not reinstall Linux or your apps.', said)
 
@@ -593,18 +591,28 @@ class MissingDriveCheckTests(unittest.TestCase):
     def test_a_drive_that_is_not_mounted_is_named_not_called_fine(self):
         said = self.check_with_mounted({'/srv/nekoserver'})
         self.assertNotIn('Both drives', said)
-        self.assertIn('The media drive (/mnt/nekoserver-media) is not plugged in, or your server cannot open it', said)
-        self.assertIn('The apps drive takes new files', said)
+        self.assertIn(
+            'Not checked: the media drive (/mnt/nekoserver-media) is not plugged in, or your server cannot open it',
+            said,
+        )
+        self.assertIn('Linux counted no errors on the apps drive, and it takes new files', said)
 
     def test_neither_drive_mounted(self):
         said = self.check_with_mounted(set())
         self.assertNotIn('takes new files', said)
-        self.assertIn('The apps drive (/srv/nekoserver) is not plugged in, or your server cannot open it', said)
-        self.assertIn('The media drive (/mnt/nekoserver-media) is not plugged in, or your server cannot open it', said)
+        self.assertIn(
+            'Not checked: the apps drive (/srv/nekoserver) is not plugged in, or your server cannot open it', said
+        )
+        self.assertIn(
+            'Not checked: the media drive (/mnt/nekoserver-media) is not plugged in, or your server cannot open it',
+            said,
+        )
 
     def test_both_mounted_and_well_is_said_as_before(self):
         said = self.check_with_mounted({'/srv/nekoserver', '/mnt/nekoserver-media'})
-        self.assertIn('Both drives take new files and Linux counted no errors on them: nothing to check.', said)
+        self.assertIn(
+            'Both drives take new files, and Linux counted no errors on them: there is nothing to check.', said
+        )
 
     def test_a_share_that_stopped_answering_is_never_looked_at_to_see_it_is_mounted(self):
         """Whether a drive is mounted is read from the kernel's mount table: os.path.ismount looks
@@ -698,7 +706,7 @@ class CheckOfAConnectedDriveTests(unittest.TestCase):
 
         self.check(run, said)
         self.assertEqual([argv[0] for argv in ran], ['findmnt', 'findmnt'])
-        self.assertIn('at /mnt/nekoserver-drives/one, /srv/nekoserver', said[-1])
+        self.assertIn('at /mnt/nekoserver-drives/one and /srv/nekoserver', said[-1])
         self.assertIn('the apps keep running', said[-1])
 
     def test_a_drive_mounted_inside_it_is_refused_before_anything_stops(self):

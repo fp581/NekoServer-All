@@ -518,8 +518,7 @@ OTHER_BACKUP = 'Get them from {other}, if it has them.'
 FIX_LISTED = 'They are now listed for {fix}, which replaces them with a copy that still matches.'
 FIX_OFFERED = '{fix} replaces damaged or missing copies with a copy that still matches.'
 DAMAGED_KEPT = (
-    'NekoServer saved the damaged copies as they are in {folder}. Some may still partly open; none of them '
-    'was checked.'
+    'NekoServer saved the damaged copies as they are in {folder}. Some may still partly open; none of them was checked.'
 )
 
 
@@ -1368,7 +1367,9 @@ class Files:
         """The files that come back, in words, for the review."""
         count = file_count(len(self.picked))
         if self.date is not None:
-            return filled('the {count} you had at the backup of {date}, each as it was then', count=count, date=self.date)
+            return filled(
+                'the {count} you had at the backup of {date}, each as it was then', count=count, date=self.date
+            )
         if self.latest:
             return filled(
                 'everything this backup ever saved, also files you deleted or renamed, in the newest version of each '
@@ -1644,8 +1645,11 @@ class Usb:
             )
         except subprocess.TimeoutExpired:
             raise RuntimeError(
-                'this PC did not say within 30 seconds whether the USB drive is open at ' + str(self.mount) + '. '
-                'Check that the drive is plugged in, then try again'
+                filled(
+                    'this PC did not say within 30 seconds whether the USB drive is open at {folder}. Check that the '
+                    'drive is plugged in, then try again',
+                    folder=technical(str(self.mount)),
+                )
             ) from None
         if listed.returncode != 0:
             link = Path('/dev/disk/by-uuid') / self.uuid
@@ -1673,8 +1677,11 @@ class Usb:
         self.same_nas_disk(found[2].partition('[')[0])
         if not private_mount_options(found[1], self.fstype):
             raise RuntimeError(
-                'the USB drive is open in a way that lets other accounts on this computer read it. Close it '
-                '(sudo umount ' + str(self.mount) + ') and try again. NekoServer then opens it privately'
+                filled(
+                    'the USB drive is open in a way that lets other accounts on this computer read it. Close it '
+                    '(sudo umount {folder}) and try again. NekoServer then opens it privately',
+                    folder=technical(str(self.mount)),
+                )
             )
         return self.mount
 
@@ -2566,7 +2573,7 @@ def restore_monthly(config, prompt, output):
     rows = [
         ('Restore', dict(MENU)['monthly']),
         ('From', f'{run} (made {dict(runs)[run]})'),
-        ('Apps in it', ', '.join(snapshot_apps(run)) or 'not listed in this snapshot'),
+        ('Apps in it', listing(snapshot_apps(run), 'plain') or 'not listed in this snapshot'),
         (
             'Not in it',
             'Linux itself, your photos, your Nextcloud files, movies, shows and music. A monthly snapshot never holds those.',
@@ -2881,10 +2888,19 @@ class Saved:
             os.close(folder)
 
 
+ORIGINAL = 'Original'  # the label of the live file, beside the backup copies (settle_conflict)
+
+
 def describe(label, path):
+    """One copy as a choice: where it is, its size and when it last changed."""
     info = path.stat()
     when = dt.datetime.fromtimestamp(info.st_mtime).strftime('%Y-%m-%d %H:%M')
-    return f'{label}: {info.st_size} bytes, last changed {when}'
+    if label == ORIGINAL:
+        return filled('The original: {size} bytes, last changed {when}', size=info.st_size, when=when)
+    drive = DRIVE_NAMES.get(label, label)
+    return filled(
+        'The copy on the {drive}: {size} bytes, last changed {when}', drive=drive, size=info.st_size, when=when
+    )
 
 
 def settle_unrecorded(key, present, sums, live, prompt, output):
@@ -2893,13 +2909,13 @@ def settle_unrecorded(key, present, sums, live, prompt, output):
     candidates = [(label, path, sums[label]) for label, _, path in present if sums[label]]
     chosen = next((c for c in candidates if live and c[2] == live), None)
     if chosen is None and len(candidates) < 2:
-        return None, 'skipped: no second copy to compare with'
+        return None, 'Skipped: there is no second copy to compare it with.'
     if chosen is None:
         output(f'\n{key} differs between the backups and has no recorded checksum:')
         options = [(c, describe(c[0], c[1])) for c in candidates]
         chosen = choose('Which copy is the right one?', options + [(None, 'Keep both as they are')], prompt, output)
         if chosen is None:
-            return None, 'kept both as they are'
+            return None, 'Both copies were kept as they are.'
     return chosen[2], chosen[1]
 
 
@@ -2910,21 +2926,29 @@ def settle_conflict(key, present, sums, recorded, live, original, prompt, output
     matches = {sha: [label for label, sha2 in recorded.items() if sha2 == sha] for sha in recorded.values()}
     candidates = [(label, path, sums[label]) for label, _, path in present if sums[label] in matches]
     if live in matches:
-        candidates.append(('Original', original, live))
+        candidates.append((ORIGINAL, original, live))
     if not candidates:
-        return None, 'the backups record different checksums and no copy matches either. Every copy was left untouched'
+        return None, 'The backups record different checksums, and no copy matches either. Every copy was left as it is.'
     output(f'\n{key}: the backups disagree about this file. Each one\'s checksum list records a')
     output('different version, so neither can be trusted to decide. Choose the right one, or keep both.')
     options = [
-        (c, describe(c[0], c[1]) + ' (matches the ' + ' and '.join(matches[c[2]]) + ' list)') for c in candidates
+        (
+            c,
+            filled(
+                '{copy} (matches the checksum list on the {drives})',
+                copy=describe(c[0], c[1]),
+                drives=listing([DRIVE_NAMES.get(label, label) for label in matches[c[2]]]),
+            ),
+        )
+        for c in candidates
     ]
     chosen = choose('Which copy is the right one?', options + [(None, 'Keep both as they are')], prompt, output)
     if chosen is None:
-        return None, 'the backups disagree. Both copies were left as they are'
+        return None, 'The backups disagree. Both copies were left as they are.'
     return chosen[2], chosen[1]
 
 
-NO_GOOD_COPY = 'no copy matches its recorded checksum any more. Every copy was left untouched'
+NO_GOOD_COPY = 'No copy matches its recorded checksum any more. Every copy was left as it is.'
 
 
 class NoGoodCopy(str):
@@ -2932,7 +2956,7 @@ class NoGoodCopy(str):
 
 
 LOST_OPTION = (
-    'Accept that this saved copy is lost: move it to the "neko-damaged" folder (saved there, never '
+    'Accept that this saved copy is lost: move it to the "neko-damaged" folder (it is kept there, not '
     'deleted) and stop checking it, so the monthly snapshot and updates go on'
 )
 
@@ -2960,6 +2984,16 @@ def undecided(key, why, present, ledgers, every_copy, asking):
     return why, set()
 
 
+# A saved copy no copy can repair, and what accepting it as lost did.
+LOST_TAIL = (
+    'No other copy (nor the original, which changed or is gone) holds what was saved, so it cannot be repaired. '
+    'Until you decide, the monthly check finds it again, and the monthly snapshot and updates wait.'
+)
+LOST_GONE = '{key}: the saved copy is missing. ' + LOST_TAIL
+LOST_CHANGED = '{key}: the saved copy no longer matches its recorded checksum. ' + LOST_TAIL
+ACCEPTED_DAMAGED = 'Accepted as lost. The damaged copy is saved in {folder}.'
+
+
 def accept_lost(key, present, ledgers, prompt, output, aside):
     """No copy holds what was recorded for this file, and its original can't stand in
     (edited since, or gone): it can't be repaired. You decide: keep it as it is (the
@@ -2967,21 +3001,14 @@ def accept_lost(key, present, ledgers, prompt, output, aside):
     the saved copy is lost: it goes to <tree>/neko-damaged/<time>/ (kept, never
     deleted), and its checksum entry is retired, with why, so the checks pass again."""
     gone = not any(saved.lexists() for _, _, saved in present)
-    say(
-        output,
-        f'\n{key}: the saved copy '
-        + ('is missing' if gone else 'no longer matches its recorded checksum')
-        + ', and no other copy (nor the original, which changed or is gone) holds what was saved,'
-        ' so it cannot be repaired. Until you decide, the monthly check finds it again and the'
-        ' monthly snapshot and updates wait.',
-    )
+    output('\n' + filled(LOST_GONE if gone else LOST_CHANGED, key=technical(key)))
     pick = choose(
         'What do you want to do?', [('keep', 'Keep it as it is for now'), ('lost', LOST_OPTION)], prompt, output
     )
     if pick != 'lost':
         return NO_GOOD_COPY, set()
     if not all(tree.usable() for _, tree, _ in present):  # a drive went away while you chose
-        return 'nothing was changed: ' + '; '.join(t.gone for _, t, _ in present if t.gone), set()
+        return filled('Nothing was changed: {why}.', why=listing([t.gone for _, t, _ in present if t.gone])), set()
     for _, _, saved in present:
         if saved.lexists():
             saved.set_aside(aside)
@@ -2990,10 +3017,8 @@ def accept_lost(key, present, ledgers, prompt, output, aside):
         if key in known and tree.usable():
             record_ledger(tree.root, {}, 'lost', retire={key: why})
             del known[key]
-    return (
-        'accepted as lost' + ('' if gone else f' (the damaged copy is saved in {QUARANTINE}/{aside})'),
-        {label for label, _, _ in present},
-    )
+    said = 'Accepted as lost.' if gone else filled(ACCEPTED_DAMAGED, folder=technical(f'{QUARANTINE}/{aside}'))
+    return said, {label for label, _, _ in present}
 
 
 def put_copies(present, sums, good, expected, aside):
@@ -3027,16 +3052,24 @@ def record_sums(key, ledgers, expected, settled, failed):
     return unrecorded
 
 
+# What the repair did to one file's copies, a whole sentence each.
+REPAIRED = {
+    'one': 'The copy on the {drives} was repaired.',
+    'other': 'The copies on the {drives} were repaired.',
+}
+NOT_REPAIRED = 'The copy on the {drive} was NOT repaired: {why}.'
+NOT_RECORDED = 'The copy on the {drive} was written, but its checksum was NOT saved ({why}), so it stays listed.'
+INTACT = 'Already intact.'
+INTACT_HERE = 'The copies that could be checked are already intact.'  # another drive's copy was away
+
+
 def repair_said(fixed, failed, unrecorded):
-    """What happened to one file's copies, in words."""
-    done = [label for label in fixed if label not in unrecorded]
-    said = ['repaired the ' + ' and '.join(DRIVE_NAMES.get(label, label) for label in done) + ' copy'] if done else []
-    said += [f'the {DRIVE_NAMES.get(label, label)} copy was NOT repaired: {why}' for label, why in failed.items()]
-    said += [
-        f'the {DRIVE_NAMES.get(label, label)} copy was written, but its checksum was NOT saved ({why}), so it stays listed'
-        for label, why in unrecorded.items()
-    ]
-    return '; '.join(said) or 'already intact'
+    """What happened to one file's copies, in words ('' when nothing needed repairing)."""
+    done = [DRIVE_NAMES.get(label, label) for label in fixed if label not in unrecorded]
+    said = [counted(len(done), REPAIRED, drives=listing(done))] if done else []
+    said += [filled(NOT_REPAIRED, drive=DRIVE_NAMES.get(label, label), why=why) for label, why in failed.items()]
+    said += [filled(NOT_RECORDED, drive=DRIVE_NAMES.get(label, label), why=why) for label, why in unrecorded.items()]
+    return ' '.join(said)
 
 
 def repair_one(key, trees, ledgers, original, prompt, output, aside, every_copy=True, hint=None):
@@ -3163,8 +3196,9 @@ def repair_job(job, hints, asking, resolved):
     for key in keys:
         original = originals / live_name(key, trees[0].root) if originals else None
         result, verified = repair_one(key, trees, ledgers, original, prompt, output, aside, every_copy, hints.get(key))
-        said = [result] + [f'the {tree.drive()} copy was NOT repaired: {tree.gone}' for tree in away]
-        output(f'  {key}: ' + '; '.join(said))
+        said = [result or (INTACT_HERE if away else INTACT)]
+        said += [filled(NOT_REPAIRED, drive=tree.drive(), why=tree.gone) for tree in away]
+        output(f'  {key}: ' + ' '.join(said))
         for name in names:
             if NEEDS[name] <= verified:
                 resolved[name].append(key)
@@ -3294,7 +3328,16 @@ def repair_blocked(config, run=subprocess.run):
     )
     working = [line.split()[0] for line in (listed.stdout or '').splitlines() if line.split()]
     working = [unit for unit in working if unit != NAS_WATCH]
-    return (', '.join(working) + ' is at work') if working else None
+    return (
+        counted(len(working), TASKS_RUNNING, units=listing([technical(unit) for unit in working])) if working else None
+    )
+
+
+# NekoServer's own tasks that are running, said where a check or repair must wait for them.
+TASKS_RUNNING = {
+    'one': 'A NekoServer task is running ({units})',
+    'other': 'Some NekoServer tasks are running ({units})',
+}
 
 
 CHECK, REPAIR = 'check', 'repair'  # section 3's two actions on a drive
@@ -3337,18 +3380,22 @@ def on_the_drive(config, folder):
     return 'movies, shows and music, and the backups NekoServer keeps there'
 
 
+# A drive's problem in drive_facts: whether it takes new files, then Linux's count of errors.
+TAKES_FILES = 'It takes new files.'
+NO_NEW_FILES = 'It does NOT take new files any more.'
+ERRORS_COUNTED = {'one': 'Linux counted {count} error on it.', 'other': 'Linux counted {count} errors on it.'}
+
+
 def drive_facts(name, folder, found, config, writes, errors):
     """The exact drive a check or repair is about, and what it costs: said before the question."""
     device, fstype, uuid = found
-    counted = errors(folder)
+    problem = (TAKES_FILES if writes(folder) else NO_NEW_FILES) + ' ' + counted(errors(folder), ERRORS_COUNTED)
     return [
         f'\nThe drive: {name}',
         f'  Device:       {device or "unknown"}' + (f' (identity {uuid})' if uuid else ''),
         f'  Connected at: {folder} (formatted as {fstype or "unknown"})',
         f'  Holds:        {on_the_drive(config, folder)}',
-        '  Problem:      '
-        + ('it takes new files, ' if writes(folder) else 'it does NOT take new files any more, ')
-        + f'and Linux counted {counted} error{"" if counted == 1 else "s"} on it',
+        f'  Problem:      {problem}',
         '  Apps:         EVERY app is stopped while this runs, the ones on the other drive too, and so are the '
         'shared folders (Samba). Nothing can be watched, uploaded or downloaded meanwhile.',
         '  How long:     a few minutes on a small drive, an hour or more on a large or badly damaged one.',
@@ -3361,10 +3408,19 @@ SHARED_FOLDER = (
 )
 
 
-def first_up(name):
-    """A drive's name at the start of a sentence: "the application SSD" -> "The application
-    SSD" (str.capitalize would make it "The application ssd")."""
-    return name[:1].upper() + name[1:]
+# A drive that needs no check or repair, or that can't be looked at: said per action.
+DRIVE_AWAY = (
+    'Not checked: {name} ({folder}) is not plugged in, or your server cannot open it. Plug it in, then run  sudo '
+    'bash install.sh . Setup opens the drives and says if one is not the one chosen.'
+)
+BOTH_FINE = {
+    CHECK: 'Both drives take new files, and Linux counted no errors on them: there is nothing to check.',
+    REPAIR: 'Both drives take new files, and Linux counted no errors on them: there is nothing to repair.',
+}
+ONE_FINE = {
+    CHECK: 'Linux counted no errors on {name}, and it takes new files: there is nothing to check.',
+    REPAIR: 'Linux counted no errors on {name}, and it takes new files: there is nothing to repair.',
+}
 
 
 def nothing_to_do(rows, action, output):
@@ -3372,15 +3428,12 @@ def nothing_to_do(rows, action, output):
     that is not mounted is named, never counted as one that takes new files."""
     away = [(name, folder) for name, folder, _ in rows if not is_mount_point(folder)]
     for name, folder in away:
-        output(
-            f'{first_up(name)} ({folder}) is not plugged in, or your server cannot open it, so it cannot be checked '
-            'here. Plug it in, then run  sudo bash install.sh . It opens the drives and says if one is not the one chosen.'
-        )
+        output(filled(DRIVE_AWAY, name=name, folder=technical(str(folder))))
     if not away:
-        output(f'Both drives take new files and Linux counted no errors on them: nothing to {action}.')
+        output(BOTH_FINE[action])
     elif len(away) < len(rows):
         here = next(name for name, folder, _ in rows if is_mount_point(folder))
-        output(f'{first_up(here)} takes new files and Linux counted no errors on it: nothing to {action}.')
+        output(filled(ONE_FINE[action], name=here))
 
 
 def checked_drive(config, prompt, output, run, writes, errors, action=CHECK):
@@ -3403,8 +3456,13 @@ def checked_drive(config, prompt, output, run, writes, errors, action=CHECK):
     if export or found[1] in SHARES:
         say(
             output,
-            f'\n{first_up(name)} ({folder}) is a folder the NAS shares ({export or found[0]}), and it does not '
-            'take new files.',
+            '\n'
+            + filled(
+                'The folder {folder} ({name}) is shared by the NAS ({export}), and it does not take new files.',
+                folder=technical(str(folder)),
+                name=name,
+                export=technical(export or found[0]),
+            ),
             SHARED_FOLDER,
             'On the NAS, check that its disks are healthy, that the volume is not full or read-only,',
             'and that this PC still has read and write access to the shared folder.',
@@ -3418,7 +3476,7 @@ def checked_drive(config, prompt, output, run, writes, errors, action=CHECK):
         return
     busy = repair_blocked(config, run)
     if busy:
-        output(f'{busy}: choose this again once it has finished. Nothing was changed.')
+        output(filled('{busy}. Choose this again once it has finished. Nothing was changed.', busy=busy))
         return
     elsewhere = also_connected(uuid, folder, run)
     if elsewhere:
@@ -3513,6 +3571,13 @@ def own_tool(action, fstype, device):
     return tools.get((fstype, action), f'the checking tool of {fstype or "its kind of formatting"}')
 
 
+# A drive NekoServer does not check or repair itself (drive_approved).
+OWN_TOOL_NEEDED = {
+    CHECK: 'NekoServer checks only drives formatted as ext4 itself. This one is formatted as {fstype}.',
+    REPAIR: 'NekoServer repairs only drives formatted as ext4 itself. This one is formatted as {fstype}.',
+}
+
+
 def drive_approved(action, device, fstype, prompt, output):
     """The approval of a check or of a repair, asked before anything is stopped. A check: a
     typed yes. A repair: the drive's own name typed out, after the warning; Enter alone,
@@ -3522,8 +3587,8 @@ def drive_approved(action, device, fstype, prompt, output):
     if fstype != 'ext4':
         say(
             output,
-            f'NekoServer can {action} only drives formatted as ext4 itself. This one is {fstype or "something else"}.',
-            'It can stop the apps and disconnect the drive for you, then say the command to run for it.',
+            filled(OWN_TOOL_NEEDED[action], fstype=technical(fstype or 'unknown')),
+            'It can stop the apps and disconnect the drive for you, then show the command to run for it.',
         )
     if action == CHECK:
         return asked('check_drive', prompt, output)
@@ -3536,7 +3601,7 @@ def drive_approved(action, device, fstype, prompt, output):
         'file is. It can NOT be undone. A file that was damaged can come back empty, cut short, or be moved to a',
         'folder named lost+found under a number instead of its name. Some may be lost.',
         'First copy anything on this drive that you can\'t lose and that has no backup to another drive. Run',
-        '"Check a drive" first if you have not: it shows the damage and changes nothing.',
+        f'"{CHECK_NAME}" first if you have not: it shows the damage and changes nothing.',
     )
     return questions.ask('repair_drive', prompt, name=name).strip() == name
 
@@ -3559,10 +3624,11 @@ def also_connected(uuid, folder, run):
     others = [t for t in dict.fromkeys(found + nest_slots(folder)) if t != str(folder)]
     if not others:
         return None
-    return (
-        f'{folder} can not be disconnected on its own: it is also connected, or holds another drive, at '
-        f'{", ".join(others)}. '
-        'Start the PC from a Linux USB stick and check the drive there with e2fsck instead.'
+    return filled(
+        '{folder} cannot be disconnected on its own: it is also connected, or holds another drive, at {others}. '
+        'Start the PC from a Linux USB stick and check the drive there with e2fsck instead.',
+        folder=technical(str(folder)),
+        others=listing([technical(other) for other in others]),
     )
 
 
@@ -3576,9 +3642,13 @@ def not_mounted(uuid, device, run):
     where = (still.stdout or '').split()
     if where:
         raise RuntimeError(
-            f'{device} is still open at {", ".join(where)}, so it was NOT checked or repaired. That is never '
-            'done on a drive in use. Nothing on the drive was changed. The apps stay stopped. Run  sudo bash '
-            'install.sh  to connect everything again and start them.'
+            filled(
+                '{device} is still open at {where}, so it was NOT checked or repaired: NekoServer never does that '
+                'on a drive in use. Nothing on the drive was changed. The apps stay stopped. Run  sudo bash '
+                'install.sh  to connect everything again and start them.',
+                device=technical(device),
+                where=listing([technical(place) for place in where]),
+            )
         )
 
 
@@ -3695,6 +3765,13 @@ def nas_main_drive(config):
     return any(isinstance(r, dict) and r.get('network') for r in (config or {}).get('storage', {}).values())
 
 
+# Services that did not start again after a check or repair (start_apps).
+NOT_STARTED = {
+    'one': '{units} did not start again. Its log says why:  journalctl -u {first}',
+    'other': '{units} did not start again. The log of each says why, for example:  journalctl -u {first}',
+}
+
+
 def start_apps(run, output, config=None):
     """The apps started again: through the NAS check when it is there (it starts them only
     once every drive on the NAS takes writes, through the drive-return checks), else the
@@ -3721,7 +3798,14 @@ def start_apps(run, output, config=None):
             and run(['systemctl', 'start', unit], capture_output=True, text=True, timeout=300, check=False).returncode
         ]
         if failed:
-            output(f'Not everything started again: {", ".join(failed)} (see  journalctl -u {failed[0]} ).')
+            output(
+                counted(
+                    len(failed),
+                    NOT_STARTED,
+                    units=listing([technical(unit) for unit in failed]),
+                    first=technical(failed[0]),
+                )
+            )
             return
     output('The apps are started again.')
 
@@ -3754,7 +3838,7 @@ def repair_backups(config, prompt, output):
         *(f'  {file_count(count)} in {place}' for place, count in counts.items() if count),
         'Each one is compared with the checksum recorded when it was backed up (its fingerprint), and',
         'replaced by a copy that still matches it: the other backup\'s, or your own file in the app.',
-        'A damaged copy is moved to a folder named "neko-damaged" on the same drive, never deleted.',
+        'A damaged copy is moved to a folder named "neko-damaged" on the same drive, where it is kept, not deleted.',
         'Your own photos and files in the apps are only read. No app is stopped.',
     )
     if not asked('fix_copies', prompt, output):
@@ -3822,7 +3906,12 @@ def settings(config_path=None, output=None):
             # The Drives page's places; the release's own example stays as it is.
             take_places(config, [] if path == ROOT / 'config.json' else [path], out=output or print)
             return config
-    raise RuntimeError('Settings file not found: ' + ', '.join(str(p) for p in candidates))
+    raise RuntimeError(
+        filled(
+            'No settings file was found. NekoServer looked for {files}.',
+            files=listing([technical(str(p)) for p in candidates], 'or'),
+        )
+    )
 
 
 def stop_on_sigterm():
@@ -4138,7 +4227,5 @@ def menu_loop(config, prompt, output):
                 output(filled(DID_NOT_FINISH, why=went_wrong(exc)))
     except (EOFError, KeyboardInterrupt):
         # Restores and repairs finished before this stay as they are.
-        output(
-            '\n' + (STOPPED_AFTER_APPROVAL if APPROVALS[0] > before else STOPPED_BEFORE_APPROVAL)
-        )
+        output('\n' + (STOPPED_AFTER_APPROVAL if APPROVALS[0] > before else STOPPED_BEFORE_APPROVAL))
         return 1

@@ -1136,61 +1136,6 @@
    "spliced value": 1
   }
  },
- "recovery_wizard.py": {
-  "accept_lost": {
-   "English list": 1
-  },
-  "also_connected": {
-   "English list": 1
-  },
-  "as_of": {
-   "English list": 1
-  },
-  "drive_facts": {
-   "grammar in code": 1
-  },
-  "first_up": {
-   "case change": 1
-  },
-  "kept_off_note": {
-   "English list": 1,
-   "grammar in code": 1
-  },
-  "missing": {
-   "English list": 1,
-   "case change": 1,
-   "grammar in code": 2
-  },
-  "not_mounted": {
-   "English list": 1
-  },
-  "open": {
-   "spliced value": 2
-  },
-  "repair_blocked": {
-   "English list": 1
-  },
-  "repair_job": {
-   "English list": 1
-  },
-  "repair_said": {
-   "English list": 2,
-   "spliced value": 1
-  },
-  "restore_monthly": {
-   "English list": 1
-  },
-  "settings": {
-   "English list": 1
-  },
-  "settle_conflict": {
-   "English list": 1,
-   "spliced value": 1
-  },
-  "start_apps": {
-   "English list": 1
-  }
- },
  "seerr_providers.py": {
   "check_standard": {
    "case change": 1
