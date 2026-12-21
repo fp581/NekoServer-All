@@ -149,20 +149,22 @@ class ArrayMemberTests(unittest.TestCase):
             self.assertEqual(said['look'], 'badge pass', said)
 
 
+# A process as the live service lists it.
+PROCESS = {'pid': 4242, 'start': 99, 'name': 'jellyfin', 'state': 'S', 'cpu': 2.5, 'memory': 1000}
+
+
 @unittest.skipUnless(NODE, 'node is not installed')
 class ProcessTableTests(unittest.TestCase):
     """The Processes table puts each row's ⋯ menu (the keyboard's way to Restart and Close)
     in its first column, and aligns its number columns, by column, not by the column's
     words (B3)."""
 
-    PROCESS = {'pid': 4242, 'start': 99, 'name': 'jellyfin', 'state': 'S', 'cpu': 2.5, 'memory': 1000}
-
     def test_each_row_keeps_its_menu_with_the_column_words_changed(self):
         reword = {'Process': 'Program', 'App': 'Application', 'Number': 'PID'}
-        for (cells,) in both(('processCells', self.PROCESS), reword=reword):
+        for (cells,) in both(('processCells', PROCESS), reword=reword):
             self.assertEqual([c['menu'] for c in cells], [True, False, False, False, False])
             self.assertEqual([c['look'] for c in cells], ['', '', 'num', 'num', 'num'])
-        (cells,) = page(('processCells', self.PROCESS))
+        (cells,) = page(('processCells', PROCESS))
         self.assertEqual([c['label'] for c in cells], ['Process', 'App', 'Processor', 'Memory', 'Number'])
 
 
@@ -268,6 +270,10 @@ class RestoreFolderTests(unittest.TestCase):
         self.assertEqual(self.offered(self.BASE + ' 2/Photos'), [self.BASE])
 
 
+# A close at work, as the control service lists it.
+CLOSING = {'key': 'desktop:a', 'kind': 'desktop', 'state': 'running', 'pid': 10, 'label': 'Firefox'}
+
+
 @unittest.skipUnless(NODE, 'node is not installed')
 class DesktopProgramTests(unittest.TestCase):
     """A program opened on the desktop is matched with its close at work by the app's own
@@ -276,10 +282,9 @@ class DesktopProgramTests(unittest.TestCase):
 
     FIREFOX_A = '/user.slice/user-1000.slice/user@1000.service/app.slice/app-firefox-1.scope'
     FIREFOX_B = '/user.slice/user-1000.slice/user@1000.service/app.slice/app-firefox-2.scope'
-    CLOSING = {'key': 'desktop:a', 'kind': 'desktop', 'state': 'running', 'pid': 10, 'label': 'Firefox'}
 
     def test_a_close_at_work_is_found_by_the_app_s_path(self):
-        closing = {**self.CLOSING, 'target': self.FIREFOX_A}
+        closing = {**CLOSING, 'target': self.FIREFOX_A}
         same, other, old = page(
             (
                 'desktopAction',
@@ -349,30 +354,33 @@ class KeyedControlTests(unittest.TestCase):
         self.assertEqual(sent[-1][1], {'switch': 'off'})
 
 
+# Each command or setting the page quotes, by its constant's name.
+COMMANDS = {
+    'SETUP_COMMAND': 'sudo bash install.sh',
+    'TAILSCALE_UP_COMMAND': 'sudo tailscale up',
+    'SENSORS_DETECT_COMMAND': 'sudo sensors-detect',
+    'ACCEPTANCE_COMMAND': 'sudo python3 acceptance.py --profile full --save',
+    'ENABLE_SERVICE_COMMAND': 'sudo systemctl enable --now <name>',
+    'MY_CONFIG': 'my-config.json',
+    'ONBOARDING_KEY': '"onboarding"',
+    'STREAMING_OFF': '"streaming": false',
+    'RGB_OFF': '"rgb": false',
+    'FAN_CONTROL_OFF': '"fan_control": false',
+    'SECURITY_UPDATES_KEY': '"security_updates"',
+    'MONTHLY_UPDATES_OFF': '"system_updates_monthly": false',
+    'MAINTENANCE_KEY': 'maintenance',
+    'HEALTH_WAIT_KEY': 'health_wait_seconds',
+}
+
+
 class QuotedCommandTests(unittest.TestCase):
     """Commands and settings the page quotes inside its sentences (A7) are constants the
     sentences take in, exactly as a person must type them, and the ones setup reads."""
 
     APP = FrozenMarkerTests.APP
-    COMMANDS = {
-        'SETUP_COMMAND': 'sudo bash install.sh',
-        'TAILSCALE_UP_COMMAND': 'sudo tailscale up',
-        'SENSORS_DETECT_COMMAND': 'sudo sensors-detect',
-        'ACCEPTANCE_COMMAND': 'sudo python3 acceptance.py --profile full --save',
-        'ENABLE_SERVICE_COMMAND': 'sudo systemctl enable --now <name>',
-        'MY_CONFIG': 'my-config.json',
-        'ONBOARDING_KEY': '"onboarding"',
-        'STREAMING_OFF': '"streaming": false',
-        'RGB_OFF': '"rgb": false',
-        'FAN_CONTROL_OFF': '"fan_control": false',
-        'SECURITY_UPDATES_KEY': '"security_updates"',
-        'MONTHLY_UPDATES_OFF': '"system_updates_monthly": false',
-        'MAINTENANCE_KEY': 'maintenance',
-        'HEALTH_WAIT_KEY': 'health_wait_seconds',
-    }
 
     def test_each_is_pinned_and_quoted_through_its_constant_only(self):
-        for name, wanted in self.COMMANDS.items():
+        for name, wanted in COMMANDS.items():
             self.assertEqual(FrozenMarkerTests().constant(name), wanted, name)
             self.assertGreaterEqual(len(re.findall(rf'\b{name}\b', self.APP)), 2, name + ' is used')
         self.assertIn("const RECOVER_COMMAND = SETUP_COMMAND + ' --recover';", self.APP)
@@ -402,26 +410,28 @@ class QuotedCommandTests(unittest.TestCase):
         self.assertIn("('health_wait_seconds', 300, 30, 1800)", maintenance)
 
 
+# Two cards of an earlier backup set, as cards-list gives them.
+OLDER_CARDS = [
+    {
+        'mount': f'/run/media/amy/OLD{n}',
+        'label': f'OLD{n}',
+        'size': 32e9,
+        'fstype': 'exfat',
+        'usable': False,
+        'why': 'This card belongs to another backup set.',
+        'older_set': {'made': 1700000000, 'number': n, 'set': 'set-from-before'},
+    }
+    for n in (1, 2)
+]
+
+
 @unittest.skipUnless(NODE, 'node is not installed')
 class HarnessByKeyTests(unittest.TestCase):
     """The test harness presses the page's controls by their keys, so a flow still runs, and
     sends the same, with the words on its buttons changed."""
 
-    OLDER_CARDS = [
-        {
-            'mount': f'/run/media/amy/OLD{n}',
-            'label': f'OLD{n}',
-            'size': 32e9,
-            'fstype': 'exfat',
-            'usable': False,
-            'why': 'This card belongs to another backup set.',
-            'older_set': {'made': 1700000000, 'number': n, 'set': 'set-from-before'},
-        }
-        for n in (1, 2)
-    ]
-
     def test_use_these_cards_again_is_found_by_its_key(self):
-        call = ('cardsTakeBack', {'drives': self.OLDER_CARDS, 'answer': {'ok': True, 'message': 'Started.'}})
+        call = ('cardsTakeBack', {'drives': OLDER_CARDS, 'answer': {'ok': True, 'message': 'Started.'}})
         for (answer,) in both(call, reword={'Use these cards again': 'Take these cards back'}):
             self.assertEqual(answer['sent'], [{'set': 'set-from-before', 'numbers': [1, 2]}])
 
