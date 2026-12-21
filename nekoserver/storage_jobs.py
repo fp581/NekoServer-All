@@ -3943,7 +3943,7 @@ def only_here(config, kind, base):
                 return None
             continue
         lines = migrate.differences(copy_, now, **copy_skip(skip))
-        if any(line.startswith(migrate.COMPARISON_STOPPED) for line in lines):
+        if migrate.comparison_stopped(lines):
             return None
         found += [os.path.join(rel, line.split(' ', 1)[-1]) for line in lines if counted_line(line)]
     return found

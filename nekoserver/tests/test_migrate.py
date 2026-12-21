@@ -572,6 +572,24 @@ class MoveTests(unittest.TestCase):
         self.assertIn(('umount', str(self.staging)), again)
         self.assertLess(again.index(('umount', str(self.staging))), again.index(('mount_staging', str(self.staging))))
 
+    def test_a_comparison_that_stopped_is_said_so_whatever_its_words(self):
+        """rsync stopping in the comparison is told by its exit code, never by the words of the
+        line that says so: in other words it is still no file that differs."""
+        real, stopped = migrate.differences, subprocess.CompletedProcess(['rsync'], 23, stdout='', stderr='')
+
+        def reworded(*given, **named):
+            with (
+                mock.patch.object(migrate, 'run', return_value=stopped),
+                mock.patch.object(migrate, 'COMPARISON_STOPPED', 'chopped short'),
+            ):
+                return real(*given, **named)
+
+        with mock.patch.object(migrate, 'differences', side_effect=reworded):
+            self.move()
+        said = '\n'.join(map(str, self.said))
+        self.assertIn('so the copy on the new drive could not be checked', said)
+        self.assertNotIn('not the same on both drives', said)
+
     def test_one_file_that_differs_is_said_as_one(self):
         """The count of differing files is said in good English ("1 file", not "1 files")."""
         with mock.patch.object(migrate, 'differences', return_value=['films/a.mkv']):

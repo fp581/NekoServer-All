@@ -468,12 +468,28 @@ def excluded(skip):
     return [f'--exclude=/{name}' for name in skip]
 
 
-# What differences gives when its comparison fails: never an empty list, which would mean "the same".
+# The one line differences gives when its comparison fails, for people to read: never an empty
+# list, which would mean "the same". Code knows that answer by its `stopped`, never by these words.
 COMPARISON_STOPPED = 'the comparison of every file did not finish'
 
 
+class Differences(list):
+    """differences' answer: rsync's line for each entry that differs. `stopped` is rsync's exit
+    code when the comparison did not finish (then the list holds the one line that says so)."""
+
+    def __init__(self, lines=(), stopped=None):
+        super().__init__(lines)
+        self.stopped = stopped
+
+
+def comparison_stopped(differ):
+    """Whether differences' answer `differ` is of a comparison that did not finish (a plain list,
+    as a test gives, never is)."""
+    return getattr(differ, 'stopped', None) is not None
+
+
 def differences(source, target, skip=()):
-    """Every file compared by checksum: what differs (empty when the copy is exact)."""
+    """Every file compared by checksum: what differs (empty when the copy is exact), as Differences."""
     shown = run(
         [
             *RSYNC,
@@ -488,8 +504,8 @@ def differences(source, target, skip=()):
         check=False,
     )
     if shown.returncode != 0:
-        return [f'{COMPARISON_STOPPED} (rsync exit code {shown.returncode})']
-    return [line for line in shown.stdout.splitlines() if line.strip()]
+        return Differences([f'{COMPARISON_STOPPED} (rsync exit code {shown.returncode})'], stopped=shown.returncode)
+    return Differences(line for line in shown.stdout.splitlines() if line.strip())
 
 
 BOOT_ID = Path('/proc/sys/kernel/random/boot_id')
@@ -1091,7 +1107,7 @@ def copy_to_new(journal, drive, old, new, places, out):
     mount_staging(new['uuid'], new['fstype'], staging)
     same_drives(mountpoint, old, staging, new)
     differ = differences(mountpoint, staging)
-    if differ and differ[0].startswith(COMPARISON_STOPPED):
+    if comparison_stopped(differ):
         raise RuntimeError(f'{differ[0]}, so the copy on the new drive could not be checked')
     if differ:
         differs = 'is' if len(differ) == 1 else 'are'
