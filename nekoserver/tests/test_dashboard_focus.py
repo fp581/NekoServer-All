@@ -42,7 +42,7 @@ def focus_after(before, after):
     """The pid whose ⋯ button has the focus after a refresh from rows `before` (the first
     focused) to rows `after`, or None."""
     app = (ROOT / 'dashboard/app.js').read_text()
-    pieces = [re.search(r'^const FOCUSABLE = .*$', app, re.MULTILINE).group(0)]
+    pieces = [re.search(rf'^const {name} = .*$', app, re.MULTILINE).group(0) for name in ('FOCUSABLE', 'WORD_COLUMNS')]
     for name in ('keyed', 'focusName', 'withFocus', 'menuButton', 'processKey', 'processRow'):
         pieces.append(re.search(rf'^function {name}\(.*?^\}}', app, re.MULTILINE | re.DOTALL).group(0))
     script = (
