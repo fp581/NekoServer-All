@@ -4562,13 +4562,22 @@ WORK = {'use': use, 'release': release, 'move': move, 'back': back, 'delete_old'
 # ---- D: a mirror's replacement drive (mirror_add.py, with this file's erase) ---------------
 
 
+# The programs whose words mirror_add reads ("missing", "faulty", "write errs"), run in English
+# whatever language the PC is set to: they print device paths and numbers, never a person's names
+# (findmnt does, as the system's language writes them, so it keeps that language).
+IN_ENGLISH = ('btrfs', 'mdadm')
+
+
 def ran(argv, timeout=None):
     """(exit code, what it said) of a command, for mirror_add: a missing tool, or one past
     its time limit, says so."""
     import subprocess
 
+    from neko_common import in_english
+
+    env = in_english() if argv[0] in IN_ENGLISH else None
     try:
-        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False, env=env)
     except (OSError, subprocess.TimeoutExpired) as error:
         return 127, str(error)
     return done.returncode, done.stdout + done.stderr
