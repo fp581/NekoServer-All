@@ -307,7 +307,7 @@ fn take_snapshot() -> Result<String> {
         let mut delete = vec!["snapper", "-c", "root", "delete"];
         delete.extend(own[..own.len() - 2].iter().map(String::as_str));
         if common::probe(&delete, 600).0 != 0 {
-            println!("System updates: NekoServer's older snapshots of the system disk could not be removed (sudo snapper list shows them)");
+            println!("System updates: NekoServer's older snapshots of the system drive could not be removed (sudo snapper list shows them)");
         }
     }
     Ok(said.trim().to_string())
@@ -748,7 +748,7 @@ fn before_install(family: &str, snapshot_ok: bool) -> Result<()> {
     if snapshot_ok {
         common::stage("taking a snapshot of the system drive");
         println!(
-            "System updates: snapshot {} of the system disk taken first (it is in the boot menu)",
+            "System updates: snapshot {} of the system drive taken first (it is in the boot menu)",
             take_snapshot()?
         );
     }

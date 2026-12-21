@@ -33,7 +33,7 @@ fn label(id: &str) -> Option<String> {
         // One id for a sign-in that ran out and one never made (collect.rs, alerts), so
         // the label must not say "signed out" to a server that was never signed in.
         "tailscale:login" => return Some("Phone access needs a Tailscale sign-in".into()),
-        "tailscale:off" => return Some("Phone access is off: Tailscale needs you".into()),
+        "tailscale:off" => return Some("Phone access is off: Tailscale is switched off".into()),
         "tailscale:expiry" => {
             return Some("Phone access stops soon: your Tailscale sign-in runs out".into())
         }

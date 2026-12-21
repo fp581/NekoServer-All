@@ -75,7 +75,7 @@ const NOT_A_VPN_FILE: &str = "NekoServer cannot use this file as a VPN file. On 
 /// a person can act on, otherwise.
 pub(crate) fn check(text: &str) -> std::result::Result<Checked, String> {
     if text.len() as u64 > number("max_file_bytes") {
-        return Err("This file is too big to be a VPN file: it is over 32 KB. Add the WireGuard or OpenVPN file of one server.".into());
+        return Err("This file is too big to be a VPN file. A VPN file is under 32 KB. On your VPN provider's site, download a WireGuard file (.conf) or an OpenVPN file (.ovpn) for one server. Then add that file here.".into());
     }
     if text.contains('\0') || text.trim().is_empty() {
         return Err(NOT_A_VPN_FILE.into());

@@ -3011,7 +3011,7 @@ fn copy_newest_of(kind: &DumpKind, hdd_dumps: &Path, usb: &Path) -> Result<Optio
         )?;
     if !fits {
         problems.push(format!(
-            "the newest {label} database copy ({name}) did not fit on the USB drive. Make room on it or use a bigger one"
+            "the newest {label} database copy ({name}) did not fit on the USB drive. Use a bigger USB drive, and keep this one as an older copy (deleting files on it does not help)"
         ));
         return Ok(Some(problems.join("; ")));
     }
