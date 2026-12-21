@@ -39,6 +39,10 @@ import guided_setup
 import nfs_exports
 from neko_restore import read_at_most
 from neko_common import typed_folder as typed_folder_named
+
+# tar's messages ("Not found in archive") are read in English whatever language the PC is
+# set to, or a password list without an app's .env would be refused as damaged.
+from neko_common import in_english
 from neko_common import (
     cards_enabled,
     take_places,
@@ -1201,6 +1205,11 @@ def missing_copies(missing, files_listed, sums):
     return {copy: sha for copy, sha in pairs if copy is not None}
 
 
+# Why a saved copy was accepted as lost, as accept_lost writes it into the backup ledgers
+# ("retired") and every release reads it back (lost_note, accepted_check): a format kept on
+# the backup drives, never reworded or translated (tests pin it).
+LOST_MISSING = 'missing'
+LOST_DAMAGED = 'damaged; kept in ' + QUARANTINE + '/{aside}'
 ACCEPTED = ', accepted as lost in the recovery menu'  # how accept_lost ends its reason
 KEPT_ASIDE = re.compile(r'kept in ' + re.escape(QUARANTINE) + r'/([0-9TZ]+)')
 
@@ -2061,16 +2070,6 @@ PASSWORD_FILES = ('secrets/accounts',)
 APP_PASSWORD_FILES = ('compose/*/.env', 'appdata/nextcloud/html/config/config.php')
 
 
-def in_english():
-    """The environment for a program whose messages are read here (tar's "Not found in
-    archive"): its messages in English whatever language the PC is set to, or a password
-    list without an app's .env would be refused as damaged. LANGUAGE is dropped: it can
-    override the language of the messages even under LC_ALL."""
-    found = {key: value for key, value in os.environ.items() if key != 'LANGUAGE'}
-    found['LC_ALL'] = 'C'
-    return found
-
-
 def not_found_only(said, optional):
     """Whether tar's complaints are only that some of the `optional` names were not in
     the archive (an app not installed has no .env)."""
@@ -2910,7 +2909,7 @@ def accept_lost(key, present, ledgers, prompt, output, aside):
     for _, _, saved in present:
         if saved.lexists():
             saved.set_aside(aside)
-    why = ('missing' if gone else f'damaged; kept in {QUARANTINE}/{aside}') + ', accepted as lost in the recovery menu'
+    why = (LOST_MISSING if gone else LOST_DAMAGED.format(aside=aside)) + ACCEPTED
     for tree, known in ledgers:
         if key in known and tree.usable():
             record_ledger(tree.root, {}, 'lost', retire={key: why})

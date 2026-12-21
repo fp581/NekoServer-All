@@ -5,6 +5,8 @@ import network_access
 from pathlib import Path
 import host
 from neko_common import (
+    OWN_FILE_MARK,
+    in_english,
     look_alike_letters,
     printable,
     safe_path,
@@ -255,7 +257,7 @@ def wanted_shares(config):
     return shares
 
 
-MANAGED_HEADER = '# Managed by NekoServer'
+MANAGED_HEADER = OWN_FILE_MARK
 SHARE_FILE = '/etc/samba/nekoserver.conf'
 # Default share folders that other setup steps create (relative to the media HDD).
 MADE_BY_SETUP = {
@@ -358,7 +360,8 @@ def samba_account(settings, previous=None):
 
 
 def call(args, timeout=180):
-    p = subprocess.run(args, text=True, capture_output=True, timeout=timeout, check=False)
+    # In English: its "Created symlink" notices are left out by their words below.
+    p = subprocess.run(args, text=True, capture_output=True, timeout=timeout, check=False, env=in_english())
     if p.returncode:
         # systemctl enable --now prints its "Created symlink" notices too; the reason is
         # in the other lines ("Job for smb.service failed ...").

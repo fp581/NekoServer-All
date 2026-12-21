@@ -234,6 +234,7 @@ jobs:
           done=0
           sudo NEKOSERVER_RELEASE_CHECKED=1 SUDO_USER="$(id -un)" python3 "$RUNNER_TEMP/at_a_terminal.py" || done=$?
           if [[ "$done" != 0 && -n "$FROM" ]]; then
+            # The installer's log markers (installer.py MARKERS): a frozen protocol, never reworded.
             left="$(sudo grep -ohE '(FAILED|NEEDS SETUP|BLOCKED) [a-z_]+' /srv/nekoserver/installer/state/install.log | sort -u)"
             echo "Left for later by $FROM: $left"
             [[ "$left" == 'NEEDS SETUP onboarding' ]] && done=0

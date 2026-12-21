@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT))
 import host  # noqa: E402
 import storage_jobs  # noqa: E402
 import upgrade  # noqa: E402
-from neko_common import VERSION, hold_operation, release_name, release_rank  # noqa: E402
+from neko_common import VERSION, Fact, hold_operation, release_name, release_rank  # noqa: E402
 
 NEWER = 'v{}.{}.{}Beta'.format(*[n + (1 if i == 1 else 0) for i, n in enumerate(release_rank(VERSION)[:3])])
 FINISHED = 'Finished: 2 of 3 steps done; 1 failed, waiting or unfinished'  # the installer's last line
@@ -457,27 +457,56 @@ class UpgradeTests(unittest.TestCase):
         # The second look asked nothing_at_work again: a lock taken in between came first
         # in its answer, and the upgrade went on over the unfinished monthly update.
         finish, asked = self.unfinished_monthly_update(finished=True)
-        looks = iter([None, 'The backups are at work'])
-        with mock.patch.object(upgrade, 'nothing_at_work', side_effect=lambda **kw: next(looks, None)):
+        looks = iter([None, (upgrade.SHARED_LOCK, 'The backups are at work')])
+        with mock.patch.object(upgrade, 'work_at_hand', side_effect=lambda **kw: next(looks, None)):
             self.assertEqual(self.upgrade(self.setup(0), finish_run=finish), 0)
         self.assertEqual(len(asked), 1)
 
     def test_the_backups_lock_the_update_night_hands_over_is_waited_for(self):
         # The night lets go of it once this run holds the operation lock; a backup taking it
         # then gives way. A backup still holding it after a minute refuses the upgrade.
-        held = upgrade.SHARED_LOCK_HELD
+        held = (upgrade.SHARED_LOCK, upgrade.SHARED_LOCK_HELD)
         for looks, refused in (([held, held, None], False), ([held] * 20, True)):
             with self.subTest(refused=refused):
                 answers = iter(looks)
                 with (
                     mock.patch.object(upgrade, 'room_short', return_value=None),
                     mock.patch.object(upgrade, 'restart_pending', return_value=None),
-                    mock.patch.object(upgrade, 'nothing_at_work', side_effect=lambda **kw: next(answers)),
+                    mock.patch.object(upgrade, 'work_at_hand', side_effect=lambda **kw: next(answers)),
                     mock.patch.object(upgrade.time, 'sleep') as slept,
                 ):
                     reason = upgrade.refusal_before_start(NEWER, {}, None, None, None)
                 self.assertEqual(reason is not None, refused)
                 self.assertEqual(slept.call_count, 12 if refused else 2)
+
+    def test_the_backups_lock_is_waited_for_by_its_code_not_its_words(self):
+        """What holds the upgrade back is told by a code: other words for the backups' lock
+        are still waited for, a minute at most."""
+        answers = iter([(upgrade.SHARED_LOCK, 'Made-up words for the backups at work')] * 2 + [None])
+        with (
+            mock.patch.object(upgrade, 'room_short', return_value=None),
+            mock.patch.object(upgrade, 'restart_pending', return_value=None),
+            mock.patch.object(upgrade, 'work_at_hand', side_effect=lambda **kw: next(answers)),
+            mock.patch.object(upgrade.time, 'sleep') as slept,
+        ):
+            self.assertIsNone(upgrade.refusal_before_start(NEWER, {}, None, None, None))
+        self.assertEqual(slept.call_count, 2)
+
+    def test_the_backups_lock_held_is_said_in_its_words_and_named_by_its_code(self):
+        import fcntl
+
+        with tempfile.TemporaryDirectory() as folder, open(Path(folder) / 'recovery.lock', 'a') as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            free = Path(folder) / 'setup.lock'
+            with (
+                mock.patch.object(upgrade, 'MIGRATE_JOURNAL', Path(folder) / 'migrate.json'),
+                mock.patch.object(upgrade.storage_jobs, 'STATE', Path(folder)),
+            ):
+                looks = dict(lock=free, journal=Path(folder) / 'j', recovery=Path(folder) / 'recovery.lock')
+                found = upgrade.work_at_hand(**looks, monthly=False)
+                said = upgrade.nothing_at_work(**looks, monthly=False)
+        self.assertEqual(found, (upgrade.SHARED_LOCK, upgrade.SHARED_LOCK_HELD))
+        self.assertEqual(said, upgrade.SHARED_LOCK_HELD)
 
     def test_setup_at_work_is_waited_for_before_a_monthly_update_is_finished(self):
         finish, asked = self.unfinished_monthly_update(finished=True)
@@ -550,6 +579,34 @@ class UpgradeTests(unittest.TestCase):
         self.assertIn('exit code 1', problem(1, stamped + 'START photos', 'Traceback'))
         # Only what this run wrote counts: the failed step above belongs to an earlier run.
         self.assertIsNone(problem(installer.WAITING, stamped + FINISHED))
+
+    def refused_for_a_terminal(self, code, line):
+        """The upgrade's report after the new release's setup refused with `code` and `line`
+        (install.sh's or the installer's last words): whether the update night tries it again."""
+
+        def refused(project, settings, account, log_file):
+            with open(log_file, 'a') as log:
+                log.write(line + '\n')
+            return code
+
+        self.assertEqual(self.upgrade(refused), 2)
+        row = upgrade.ended_report({'finished_at': 1}, 2, self.said[-1], self.journal)
+        return row['nothing_changed']
+
+    def test_a_refusal_only_a_terminal_clears_is_not_tried_again_whatever_its_words(self):
+        """install.sh ends with NEEDS_TERMINAL (4) when only a run in a terminal can set the
+        release up (Arch's new packages, openSUSE's Python): known by that code."""
+        self.assertIs(self.refused_for_a_terminal(4, 'Made-up words: run setup in a terminal'), False)
+
+    def test_an_older_releases_refusal_for_a_terminal_is_known_by_its_frozen_words(self):
+        """host.py's sentence, as 2.0.0-rc.14 and earlier end setup with it (exit code 2)."""
+        words = (
+            'ERROR: NekoServer needs packages this system does not have yet (samba). On Arch new packages come only '
+            'with a full system update, which the dashboard never does. Run  sudo bash install.sh  in a terminal: it '
+            'updates the system first.'
+        )
+        self.assertIs(self.refused_for_a_terminal(2, words), False)
+        self.assertIs(self.refused_for_a_terminal(1, 'Another NekoServer setup is running.'), True)
 
     def test_a_setup_refused_before_any_step_ran_changes_nothing_and_runs_no_older_setup(self):
         """The new release's install.sh refused (a restart waiting): nothing was changed, so
@@ -1424,7 +1481,8 @@ class UpgradeReportTests(unittest.TestCase):
         self.assertFalse(back['put_back_before'])
         # Refused until setup runs in a terminal (Arch's new packages): never tried again
         # by the update night, which would be refused the same way every time.
-        terminal = self.report(2, 'its setup stopped before any step ran (ERROR: ' + host.ARCH_NEW_PACKAGES + ')')
+        said = 'its setup stopped before any step ran (ERROR: ' + host.ARCH_NEW_PACKAGES + ')'
+        terminal = self.report(2, Fact(Fact.NEEDS_TERMINAL, said))
         self.assertFalse(terminal['nothing_changed'])
         # Refused for another release: that one is tried again.
         self.assertTrue(self.report(2, 'not newer', unit='nekoserver-upgrade@v999.0.0')['nothing_changed'])

@@ -60,6 +60,13 @@ class OriginTests(unittest.TestCase):
         self.drive(NEW)
         self.assertEqual(backup_origin.nights_from_before(self.config, self.nights), 1)
 
+    def test_the_count_does_not_read_the_labels(self):
+        """The nights from before are counted as found, not by the words added to their label."""
+        self.night(1_700_000_000_000_000, OLD)
+        self.drive(NEW)
+        with mock.patch.dict(backup_origin.BEFORE, {'apps': ' - made-up words for an older night'}):
+            self.assertEqual(backup_origin.nights_from_before(self.config, self.nights), 1)
+
     def test_nothing_is_marked_without_a_drive_change(self):
         self.drive(NEW)
         one = self.night(1_700_000_000_000_000, NEW)

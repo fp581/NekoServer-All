@@ -211,11 +211,18 @@ def ask_runtime(project, config, args, timeout=60, run=subprocess.run):
     return done.returncode, ((done.stdout or '') + (done.stderr or '')).strip()
 
 
+# The words the runtime puts around a failed check's reason (runtime/src/main.rs and
+# common.rs), taken off here: what the two programs agree on, so the runtime's words are
+# changed only together with these.
+RUNTIME_FAILED = 'NekoServer runtime failed: '
+NO_SUCCESS = ' No success recorded.'
+
+
 def reason_of(said, fallback):
     """Why one of the runtime's checks refused, from what it said: its last line, without
     the "NekoServer runtime failed:" around it."""
     line = (said or '').strip().splitlines()[-1].strip() if (said or '').strip() else ''
-    line = line.removeprefix('NekoServer runtime failed: ').removesuffix(' No success recorded.')
+    line = line.removeprefix(RUNTIME_FAILED).removesuffix(NO_SUCCESS)
     return line or fallback
 
 

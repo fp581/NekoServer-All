@@ -41,6 +41,7 @@ import existing_page
 import neko_common
 from neko_common import (
     DRIVE_NAME,
+    Fact,
     SETTINGS_HELP,
     SETUP_LOCK,
     OPERATION_BUSY,
@@ -52,6 +53,7 @@ from neko_common import (
     checked_settings,
     default_settings,
     ensure_directory,
+    facts,
     extra_drives,
     files_root,
     findmnt,
@@ -1153,8 +1155,8 @@ def bind_folders(ctx, steps, out):
             out['notes'].append(str(row['reason']))
     # A folder an app holds open stays connected until a restart (existing_media says so
     # in its log): that is the person's next step, never only a line in the log.
-    for line in out['log'][logged:]:
-        if 'still connected' in line and line not in out['next']:
+    for line in facts(out['log'][logged:], Fact.STILL_CONNECTED):
+        if line not in out['next']:
             out['next'].append(line)
     out['connected'] = [row['path'] for row in rows if row.get('mounted')]
 
@@ -1163,14 +1165,13 @@ def restart_apps(ctx, steps, out):
     """The media apps restarted, as a folder they see changed; one not restarted is said."""
     logged = len(out['log'])
     try:
-        out['restarted'] = steps['restart'](manifests(ctx.config), [], ctx.log)
+        out['restarted'] = steps['restart'](manifests(ctx.config), {}, ctx.log)
     except Exception as exc:
         failed(out, 'restart', exc)
     # An app not restarted still sees the folders as before (one switched to
     # read-only stays writable for it): a step not done, never only a log line.
-    for line in out['log'][logged:]:
-        if ': not restarted (' in line:
-            failed(out, 'restart', line.split(';')[0])
+    for line in facts(out['log'][logged:], Fact.NOT_RESTARTED):
+        failed(out, 'restart', line.split(';')[0])
 
 
 def copy_waiting(ctx, steps, out):
@@ -1182,9 +1183,9 @@ def copy_waiting(ctx, steps, out):
     except Exception as exc:
         left = [exc]
     said = out['log'][logged:]
-    out['next'] += [line for line in said if line.startswith(existing_page.LEFT_OUT)]
+    out['next'] += facts(said, Fact.FILES_LEFT_OUT)
     if left:
-        not_copied = [line for line in said if line.startswith('Your own folder ')]
+        not_copied = facts(said, Fact.NOT_COPIED)
         failed(out, 'copy', not_copied[-1] if not_copied else left[-1])
 
 
@@ -1357,7 +1358,13 @@ def change(settings, asked, folder, out, steps=None, lock=apps_lock):
         progress = CopyProgress(
             folder, out['id'], lambda said: write_result(folder, {**out, 'state': 'working', 'message': said})
         )
-        ctx = Context(config, lambda line: out['log'].append(str(line)), settings.save, progress)
+        # A Fact stays one: the next steps read them (bind_folders, restart_apps, copy_waiting).
+        ctx = Context(
+            config,
+            lambda line: out['log'].append(line if isinstance(line, str) else str(line)),
+            settings.save,
+            progress,
+        )
         try:
             tell_apps(ctx, kinds, settings.path, out, steps, copies=not asked.get('full'))
         finally:
@@ -1381,12 +1388,14 @@ def change(settings, asked, folder, out, steps=None, lock=apps_lock):
 
 def change_or_refuse(settings, asked, folder, out, steps, lock):
     """change(), with a setup step that stopped said as the page's refusal."""
+    from recovery_tools import Busy
+
     try:
         change(settings, asked, folder, out, steps, lock)
     except Refusal:
         raise
     except RuntimeError as exc:
-        raise Refusal(BACKUP_RUNNING if 'backup or monthly update is running' in str(exc) else str(exc)) from None
+        raise Refusal(BACKUP_RUNNING if isinstance(exc, Busy) else str(exc)) from None
 
 
 def refuse_while_busy(held, asked):

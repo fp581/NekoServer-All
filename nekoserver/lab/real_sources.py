@@ -178,6 +178,7 @@ def streaming_test(root):
     print('   setup said:', rows)
     settings = jellyfin.call(p2p_stream.settings_endpoint())
     names = [i['Name'] for i in settings.get('Indexers', [])]
+    # The name P2P Stream gives Prowlarr's source (p2p_stream.INDEXER_NAME).
     check('Prowlarr: Torrentio' in names, 'P2P Stream has Prowlarr\'s sources, Torrentio among them', names)
     check(settings.get('DownloadPath') == p2p_stream.CACHE, 'its cache is the streaming folder on the films\' drive')
     libraries = [f['Name'] for f in media_libraries.folders(jellyfin)]

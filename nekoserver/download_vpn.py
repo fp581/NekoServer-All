@@ -362,10 +362,12 @@ def deployed(data):
         return False
 
 
-def report(config, on, message='', asked_at=None):
+def report(config, on, message='', asked_at=None, unchanged=False):
     """What was set up, for the dashboard's card (download_vpn.rs reading). `asked_at`: when
     the switch was read for it (now when not given). A switch pressed after that moment is
-    newer than what was set up, so the card goes on saying it is changing."""
+    newer than what was set up, so the card goes on saying it is changing. `unchanged`: the
+    change asked for was not set up (the message says why), so a VPN file kept with it is
+    not read by the VPN that runs."""
     data = config['data_mount']
     atomic_json(
         safe_path(Path(data) / FACTS['report']),
@@ -378,11 +380,15 @@ def report(config, on, message='', asked_at=None):
             'streaming': streaming_on(config),
             'message': message,
             'prowlarr_pending': PROWLARR_LATER in message,
+            'unchanged': unchanged,
         },
     )
 
 
 NOTHING_CHANGED = 'Nothing was changed'  # how the card's message starts when a change was not set up
+# How a report written by 2.0.0-rc.14 or earlier, with no `unchanged` field, starts its
+# message when the change was not set up. A file format now: never reworded.
+OLD_NOTHING_CHANGED = 'Nothing was changed'
 
 
 def card_report(data):
@@ -397,7 +403,16 @@ def card_report(data):
 def change_waits(data):
     """The dashboard's last change was not set up (apply_once): a VPN file kept with it
     is not read by the VPN that runs."""
-    return str(card_report(data).get('message')).startswith(NOTHING_CHANGED)
+    value = card_report(data)
+    if isinstance(value.get('unchanged'), bool):
+        return value['unchanged']
+    return unchanged_by_old_words(value)
+
+
+def unchanged_by_old_words(value):
+    """Whether a report written before the `unchanged` field says, in its words, that the
+    change was not set up."""
+    return str(value.get('message')).startswith(OLD_NOTHING_CHANGED)
 
 
 def say_on_card(config, message):
@@ -489,7 +504,7 @@ def apply_once(config, log):
                 forget_unbound_files(data, vpn)
     except RuntimeError as exc:  # the shared lock: busy, or an update left unfinished
         said = lock_not_taken(exc)
-        report(config, deployed(data), said, asked_at)
+        report(config, deployed(data), said, asked_at, unchanged=True)
         log(f'Downloads through a VPN: {said}')
         return 1
     said = prowlarr_proxy(config, vpn is not None, log)
@@ -530,11 +545,11 @@ def forget_unbound_files(data, vpn):
 
 def lock_not_taken(exc):
     """What the card says when the shared lock was not taken (`exc`): nothing was changed."""
-    from recovery_tools import BUSY
+    from recovery_tools import BUSY, Busy
 
     # Setup (an app added, an upgrade, a run at a terminal) holds the shared lock too.
     holder = held_lock_reason([(SETUP_LOCK, 'setup (an app being added, an upgrade or a run at a terminal)')])
-    if str(exc) != BUSY:
+    if not isinstance(exc, Busy):
         return f'{NOTHING_CHANGED}: {exc}'
     where = '' if holder else ' (the Backups page shows it)'
     return (

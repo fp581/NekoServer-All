@@ -127,8 +127,9 @@ class AcceptedCheckTests(unittest.TestCase):
 
     def test_the_menus_reason_is_the_one_read_back(self):
         """accept_lost writes the reason this reads: its ending and the kept-aside folder."""
-        source = (ROOT / 'recovery_wizard.py').read_text()
-        self.assertIn("f'damaged; kept in {QUARANTINE}/{aside}') + ', accepted as lost in the recovery menu'", source)
+        written = wizard.LOST_DAMAGED.format(aside='20261101T020000Z') + wizard.ACCEPTED
+        self.assertTrue(written.endswith(wizard.ACCEPTED))
+        self.assertEqual(wizard.KEPT_ASIDE.search(written)[1], '20261101T020000Z')
         self.assertEqual(
             wizard.KEPT_ASIDE.search('damaged; kept in neko-damaged/20261101T020000Z, x')[1], '20261101T020000Z'
         )

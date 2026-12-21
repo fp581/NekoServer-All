@@ -3,8 +3,10 @@ connected to Seerr through Jellyfin's own API, as Jellyfin's source has it (Jell
 Controllers: Packages, Repositories, Plugins, System)."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import io
 import sys
 import unittest
+import urllib.error
 import urllib.parse
 from pathlib import Path
 from unittest import mock
@@ -47,7 +49,7 @@ class Jellyfin:
 
     def call(self, endpoint, method='GET', payload=None):
         if self.down:
-            raise RuntimeError('jellyfin: unavailable or incompatible API response')
+            raise media_libraries.AppUnavailable('jellyfin')
         path, _, query = endpoint.partition('?')
         if method != 'GET':
             self.changes.append((method, path))
@@ -66,10 +68,10 @@ class Jellyfin:
             assert asked == {'assemblyGuid': jellyfin_requests.GUID, 'repositoryUrl': jellyfin_requests.REPOSITORY}
             assert any(r['Url'] == jellyfin_requests.REPOSITORY for r in self.repositories), 'repository first'
             if not self.available:
-                raise RuntimeError('jellyfin: HTTP 404')
+                raise media_libraries.AppHTTPError('jellyfin', 404)
             if self.download_fails:
                 self.download_fails -= 1
-                raise RuntimeError('jellyfin: HTTP 500')
+                raise media_libraries.AppHTTPError('jellyfin', 500)
             self.plugin = 'Restart'
             return {}
         if path == '/System/Restart':
@@ -275,6 +277,57 @@ class SearchAndRequestTests(unittest.TestCase):
 
         source = Path(config_checks.__file__).read_text()
         self.assertIn("'search_and_request_in_jellyfin',", source)
+
+
+class Refusing:
+    """An opener whose every request Jellyfin answers with this HTTP status, or not at all."""
+
+    def __init__(self, status=None):
+        self.status = status
+
+    def open(self, request, timeout):
+        if self.status is None:
+            raise OSError('timed out')
+        raise urllib.error.HTTPError(request.full_url, self.status, 'refused', {}, io.BytesIO(b''))
+
+
+class ClientErrorTests(unittest.TestCase):
+    """A call's trouble is known by its kind and its HTTP status, never by its words."""
+
+    def client(self, status=None):
+        client = media_libraries.Client('jellyfin')
+        client.opener = Refusing(status)
+        return client
+
+    def test_a_password_jellyfin_refuses_is_to_be_typed_again_whatever_the_words(self):
+        with mock.patch.object(media_libraries, 'HTTP_ERROR', 'Jellyfin answered with status {status}'):
+            with self.assertRaises(media_libraries.SetupRequired):
+                media_libraries.sign_in(self.client(401), 'admin', 'secret')
+
+    def test_no_build_for_this_jellyfin_is_known_whatever_the_words(self):
+        jellyfin = Jellyfin()
+        client = self.client(404)
+        jellyfin.call = lambda endpoint, method='GET', payload=None: (
+            jellyfin.repositories if endpoint == '/Repositories' else client.call(endpoint, method, payload)
+        )
+        with mock.patch.object(media_libraries, 'HTTP_ERROR', 'Jellyfin answered with status {status}'):
+            with self.assertRaisesRegex(media_libraries.SetupRequired, 'found no Jellyfin Enhanced'):
+                jellyfin_requests.install(jellyfin, lambda line: None, Clock(), Clock().sleep)
+
+    def test_a_revoked_key_is_known_whatever_the_words(self):
+        with mock.patch.object(media_libraries, 'HTTP_ERROR', 'Jellyfin answered with status {status}'):
+            with self.assertRaisesRegex(media_libraries.SetupRequired, 'no longer accepts'):
+                media_readiness.jellyfin_folders(self.client(403))
+
+    def test_a_slow_library_add_is_waited_for_whatever_the_words(self):
+        client = self.client()
+        with (
+            mock.patch.object(media_libraries, 'UNAVAILABLE', 'Jellyfin did not answer in time'),
+            mock.patch.object(media_libraries, 'added', return_value=True),
+            mock.patch.object(media_libraries, 'folders', return_value=[]),
+            mock.patch.object(media_libraries, 'matching', return_value={'Name': 'Movies'}),
+        ):
+            self.assertEqual(media_libraries.add_library(client, 'movies', 'Movies', 'movies'), {'Name': 'Movies'})
 
 
 class SeerrLinkedToAnotherJellyfinTests(unittest.TestCase):

@@ -2,7 +2,7 @@
 
 import subprocess
 
-from neko_common import RELEASE_IN_PATH, SYSTEMD_UNITS, safe_path
+from neko_common import OWN_UNIT_DESCRIPTION, RELEASE_IN_PATH, SYSTEMD_UNITS, safe_path
 
 TIMER = '.timer'
 
@@ -16,8 +16,7 @@ def retire(paths, run):
         lines = path.read_text().splitlines()
         owner = path.name.rsplit('.', 1)[0]
         if not any(
-            line.startswith('Description=NekoServer ')
-            or line in ('Description=' + owner, 'Description=' + owner + ' timer')
+            line.startswith(OWN_UNIT_DESCRIPTION) or line in ('Description=' + owner, 'Description=' + owner + ' timer')
             for line in lines
         ):
             raise RuntimeError('Unmanaged schedule preserved: ' + path.name)

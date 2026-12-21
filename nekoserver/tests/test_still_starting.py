@@ -1,6 +1,7 @@
 """A container whose health check has not finished yet is marked so by a field of its
 check row (acceptance.containers: 'starting'), which the first checkup and the gateway
-step wait on; the row's detail is only the words a person reads."""
+step wait on (the gateway step's own test: test_gateway_cloud_origin.py); the row's detail
+is only the words a person reads."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
@@ -13,14 +14,9 @@ sys.path.insert(0, str(ROOT))
 
 import acceptance  # noqa: E402
 import first_checkup  # noqa: E402
-import gateway_tools  # noqa: E402
 
 REWORDED = 'Reworded: give it a minute, it is warming up.'
 STARTING_ROW = {'id': 'container:jellyfin', 'name': 'Jellyfin', 'status': 'fail', 'detail': REWORDED, 'starting': True}
-
-
-class Stop(Exception):
-    """Ends the gateway step once it went past its wait."""
 
 
 class StartingTests(unittest.TestCase):
@@ -47,20 +43,6 @@ class StartingTests(unittest.TestCase):
         ):
             passed, problems = first_checkup.inspect({}, sleep=slept.append, clock=lambda: 0)
         self.assertEqual((passed, problems, slept), (1, [], [10]))
-
-    def test_the_gateway_step_waits_for_it_whatever_its_words(self):
-        rows = iter([[STARTING_ROW], []])
-        slept = []
-        with (
-            mock.patch.object(gateway_tools, 'selected', return_value=[]),
-            mock.patch.object(gateway_tools, 'local_opener'),
-            mock.patch.object(gateway_tools.host, 'snap_docker', return_value=False),
-            mock.patch.object(gateway_tools, 'unverified_containers', side_effect=lambda *_: next(rows)),
-            mock.patch.object(gateway_tools.health, 'applications', side_effect=Stop),
-            self.assertRaises(Stop),
-        ):
-            gateway_tools.readiness({'gateway': {'confirmed_services': []}}, sleep=slept.append, clock=lambda: 0)
-        self.assertEqual(slept, [10])
 
 
 if __name__ == '__main__':

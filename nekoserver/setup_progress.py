@@ -225,7 +225,19 @@ def question_kind(text, secret):
 
 CUT = '\x00'  # in _recent: where the last answered question, or the step before, ended
 STAMP = re.compile(r'\[\d{4}-\d\d-\d\dT[^\]]*\] ')
-MARKERS = ('START ', 'PASS ', 'FAILED ', 'NEEDS SETUP ', 'UNAVAILABLE ', 'BLOCKED ')  # the installer's step lines
+# The installer's step lines in install.log (installer.py writes them, taking them from here as
+# it loads this file first). A file format, not prose: upgrade.py, storage_jobs.py and CI read
+# them back. Never reword or translate them (tests/test_installer_log_format.py pins their bytes).
+LOG_START = 'START '
+LOG_PASS = 'PASS '
+LOG_FAILED = 'FAILED '
+LOG_NEEDS_SETUP = 'NEEDS SETUP '
+LOG_UNAVAILABLE = 'UNAVAILABLE '
+LOG_BLOCKED = 'BLOCKED '
+STEP_MARKERS = (LOG_START, LOG_PASS, LOG_FAILED, LOG_NEEDS_SETUP, LOG_UNAVAILABLE, LOG_BLOCKED)
+# The run's last line starts with this, then a space and the count. upgrade.py of 2.0.0-rc.13
+# and later finds it as "Finished: " (FINISHED_LINE, STARTED_LINE).
+LOG_FINISHED = 'Finished:'
 UNSAID_HEADING = '==='  # how a heading reads that was printed without its kind (lines_as)
 
 
@@ -257,7 +269,7 @@ def question_lines():
     lines = []
     for kind, line in raw:
         line = STAMP.sub('', line).rstrip()
-        if line.strip() and not line.startswith(MARKERS):
+        if line.strip() and not line.startswith(STEP_MARKERS):
             lines.append((kind, line))
     heading = next((i for i in range(len(lines) - 1, -1, -1) if starts_context(*lines[i])), None)
     if heading is not None:

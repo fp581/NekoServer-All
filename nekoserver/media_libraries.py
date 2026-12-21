@@ -1,6 +1,7 @@
 """Authenticated library setup. No account creation, resets or secret persistence."""
 
 import getpass
+from http import HTTPStatus
 import account_store
 import json
 import os
@@ -21,6 +22,9 @@ from neko_common import (
 )
 
 PORTS = app_ports(('jellyfin', 'seerr', 'sonarr', 'radarr'))
+# Jellyfin's libraries setup makes: (folder, name, Jellyfin's kind). The names are kept in
+# Jellyfin, where a library of the person's with the same name is told apart by them:
+# never reworded or translated (tests/test_names_in_other_apps.py pins them).
 LIBRARIES = (('movies', 'Movies', 'movies'), ('tv', 'TV Shows', 'tvshows'))
 
 
@@ -67,6 +71,33 @@ def jellyfin_headers(app, headers):
     return sent
 
 
+# What a call's trouble says (AppHTTPError, AppUnavailable); callers test the kind and
+# the status, never these words.
+HTTP_ERROR = '{app}: HTTP {status}'
+UNAVAILABLE = '{app}: unavailable or incompatible API response'
+
+
+class AppHTTPError(RuntimeError):
+    """An app's API answered a call with an HTTP error `status`."""
+
+    def __init__(self, app, status):
+        super().__init__(HTTP_ERROR.format(app=app, status=status))
+        self.app, self.status = app, status
+
+
+class AppUnavailable(RuntimeError):
+    """An app's API did not answer a call in time, or not with JSON."""
+
+    def __init__(self, app):
+        super().__init__(UNAVAILABLE.format(app=app))
+        self.app = app
+
+
+def http_status(exc):
+    """The HTTP status an app answered a call with (`exc`), or None."""
+    return exc.status if isinstance(exc, AppHTTPError) else None
+
+
 class Client:
     def __init__(self, app):
         self.app = app
@@ -100,9 +131,9 @@ class Client:
         except urllib.error.HTTPError as exc:
             code = exc.code
             exc.close()
-            raise RuntimeError(f'{self.app}: HTTP {code}') from None
+            raise AppHTTPError(self.app, code) from None
         except (OSError, ValueError):
-            raise RuntimeError(f'{self.app}: unavailable or incompatible API response') from None
+            raise AppUnavailable(self.app) from None
 
     def close(self):
         if self.app == 'jellyfin' and self.headers.get('X-Emby-Token'):
@@ -219,7 +250,7 @@ def add_library(client, category, name, kind):
     try:
         client.call('/Library/VirtualFolders?' + query, 'POST', new_library_options())
     except RuntimeError as exc:
-        if str(exc) != 'jellyfin: unavailable or incompatible API response':
+        if not isinstance(exc, AppUnavailable):
             raise
         deadline = time.monotonic() + ADDING_WAIT
         while not added(client, category, name, kind):
@@ -282,7 +313,7 @@ def sign_in(client, user, secret):
     try:
         auth = client.call('/Users/AuthenticateByName', 'POST', {'Username': user, 'Pw': secret})
     except RuntimeError as exc:
-        if str(exc) != 'jellyfin: HTTP 401':
+        if http_status(exc) != HTTPStatus.UNAUTHORIZED:
             raise
         # A typing mistake: something to do again, not a broken Jellyfin.
         raise SetupRequired(
@@ -450,6 +481,8 @@ def request_providers_row(apps):
     )
 
 
+# The name of NekoServer's own API key in Jellyfin: how it finds that key again on the next
+# run. A name stored in another app, so an identifier, never reworded or translated (tests/test_names_in_other_apps.py pins it).
 READINESS_APP = 'NekoServer readiness'
 
 

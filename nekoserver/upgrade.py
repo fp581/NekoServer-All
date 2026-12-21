@@ -69,7 +69,7 @@ from neko_common import (
     settings_path,
     tag_rank,
 )
-from neko_common import mounted_here, take_places
+from neko_common import Fact, mounted_here, take_places
 
 # Every module the upgrade uses is loaded now, before any setup runs: a way back runs an
 # older release's setup, and that one may delete this release's folder as a spare.
@@ -132,30 +132,41 @@ SHARED_LOCK_HELD = (
 )
 
 
-def nothing_at_work(lock=SETUP_LOCK, journal=JOURNAL, maintenance=None, recovery=None, monthly=True):
-    """Why the upgrade cannot start now, or None. Setup holds its lock while it runs;
-    an unfinished app update or monthly check is finished first (`monthly`: looked at
-    too), and a Drives page change or a move to another drive that is not finished
-    stops it; an upgrade already recorded is not started twice. The backups' lock is tried
-    too: a backup or an app update at work is waited for by setup, but an upgrade would
-    then sit for hours."""
+# What work_at_hand found, by its code.
+SETUP_RUNNING = 'setup_running'
+SHARED_LOCK = 'shared_lock'  # the backups' shared lock, held (SHARED_LOCK_HELD)
+LOCK_WORDS = {SETUP_RUNNING: 'Setup (sudo bash install.sh) is running', SHARED_LOCK: SHARED_LOCK_HELD}
+
+
+def work_at_hand(lock=SETUP_LOCK, journal=JOURNAL, maintenance=None, recovery=None, monthly=True):
+    """(code, why) of the work that keeps the upgrade from starting now, or None. Setup
+    holds its lock while it runs; an unfinished app update or monthly check is finished
+    first (`monthly`: looked at too), and a Drives page change or a move to another drive
+    that is not finished stops it; an upgrade already recorded is not started twice. The
+    backups' lock is tried too: a backup or an app update at work is waited for by setup,
+    but an upgrade would then sit for hours."""
     if Path(journal).exists():
-        return 'A NekoServer upgrade is already at work (or one was cut off and is being put right)'
+        return 'upgrade', 'A NekoServer upgrade is already at work (or one was cut off and is being put right)'
     if monthly and Path(maintenance or MAINTENANCE_JOURNAL).exists():
-        return UNFINISHED_MONTHLY
+        return 'monthly_update', UNFINISHED_MONTHLY
     if Path(MIGRATE_JOURNAL).exists():
-        return (
+        return 'drive_move', (
             'A move to a new drive is not finished yet (if it stopped half way, finish it with: '
             'sudo python3 migrate.py resume)'
         )
     if (storage_jobs.STATE / storage_jobs.JOURNAL).exists():
-        return 'A change on the Drives page is not finished yet (Try again there, or Finish without that drive for a drive lost for good, or restart the computer)'
-    return held_lock_reason(
-        [
-            (lock, 'Setup (sudo bash install.sh) is running'),
-            (recovery, SHARED_LOCK_HELD),
-        ]
-    )
+        return 'drives_change', (
+            'A change on the Drives page is not finished yet (Try again there, or Finish without that drive for a '
+            'drive lost for good, or restart the computer)'
+        )
+    held = held_lock_reason([(lock, SETUP_RUNNING), (recovery, SHARED_LOCK)])
+    return (held, LOCK_WORDS[held]) if held else None
+
+
+def nothing_at_work(lock=SETUP_LOCK, journal=JOURNAL, maintenance=None, recovery=None, monthly=True):
+    """Why the upgrade cannot start now, in words (work_at_hand), or None."""
+    found = work_at_hand(lock=lock, journal=journal, maintenance=maintenance, recovery=recovery, monthly=monthly)
+    return found[1] if found else None
 
 
 def owner(config):
@@ -424,18 +435,42 @@ def setup_problem(setup, project, settings, account, log_file, failing=()):
         return None
     if not STARTED_LINE.search(said):
         last = next((line.strip() for line in reversed(said.splitlines()) if line.strip()), 'nothing was said')
-        return f'{REFUSED} ({last}; the log: {log_file})'
+        terminal = code == NEEDS_TERMINAL or OLD_ARCH_NEW_PACKAGES in last
+        return SetupRefused(f'{REFUSED} ({last}; the log: {log_file})', needs_terminal=terminal)
     return f'its setup stopped (exit code {code}; the log says why: {log_file})'
+
+
+class SetupRefused(str):
+    """setup_problem's answer for a setup that changed nothing: install.sh refused before
+    any step ran (a pending restart, the setup lock). `needs_terminal`: only setup run in a
+    terminal can clear it, so the update night does not try that release again."""
+
+    def __new__(cls, words, needs_terminal=False):
+        refused = super().__new__(cls, words)
+        refused.needs_terminal = needs_terminal
+        return refused
 
 
 # The installer's own lines in setup's log (installer.MARKERS), each after a time stamp:
 # a step that failed, the end of a run, and any line of a run that began (a step started
-# or the end), which install.sh's own refusals never reach.
+# or the end), which install.sh's own refusals never reach. A protocol between releases,
+# never reworded or translated: this release reads the log of the release it upgrades to,
+# and the way back reads the older release's (tests pin the bytes).
 FAILED_LINE = re.compile(r'^\[[^\]\n]*\] (FAILED .*)$', re.MULTILINE)
 FINISHED_LINE = re.compile(r'^\[[^\]\n]*\] Finished: ', re.MULTILINE)
 STARTED_LINE = re.compile(r'^\[([^\]\n]*)\] (START |Finished: )', re.MULTILINE)
 # A setup that changed nothing: install.sh refused (a pending restart, the setup lock).
 REFUSED = 'its setup stopped before any step ran'
+# install.sh's exit code when only setup run in a terminal can go on (NEKOSERVER_KEEP_SYSTEM:
+# Arch's new packages, openSUSE's Python needing a system update). A protocol code.
+NEEDS_TERMINAL = 4
+# host.py's sentence (ARCH_NEW_PACKAGES) as 2.0.0-rc.14 and earlier end setup with it (exit
+# code 2) when Arch needs new packages: the release upgraded to or put back may be one of
+# them. A format now: never reworded.
+OLD_ARCH_NEW_PACKAGES = (
+    'On Arch new packages come only with a full system update, which the dashboard never does. '
+    'Run  sudo bash install.sh  in a terminal: it updates the system first.'
+)
 
 
 def log_since(log_file, written):
@@ -604,7 +639,8 @@ def added_units(before, units=None, run=None):
 def nekoservers(unit):
     """Whether a unit file is recognisably one NekoServer's setup writes: it runs a release's
     program (names its folder), or its description is NekoServer's or the unit's own name
-    (as modules/_schedules.retire recognises them)."""
+    (as modules/_schedules.retire recognises them). The Descriptions of every release are
+    read here, so they are a format (neko_common.OWN_UNIT_DESCRIPTION)."""
     try:
         text = unit.read_text(errors='replace')
     except OSError:
@@ -782,11 +818,12 @@ def upgrade_held(
     out(f'Setting up {tag} (a few minutes; longer when the background program is compiled). The log: {log_file}')
     record('installing', journal, project=str(project))
     problem = setup_problem(setup, project, settings, account, log_file, failing)
-    if problem and problem.startswith(REFUSED):
+    if isinstance(problem, SetupRefused):
         # Nothing was set up, so the older setup is not run (it would be refused the same way).
         journal.unlink(missing_ok=True)
         changed = f'The monthly update was finished by {tag}; nothing else' if downloaded else 'Nothing'
-        out(f'The upgrade to {tag} did not start: {problem}. {changed} was changed; this server stays on {VERSION}')
+        said = f'The upgrade to {tag} did not start: {problem}. {changed} was changed; this server stays on {VERSION}'
+        out(Fact(Fact.NEEDS_TERMINAL, said) if problem.needs_terminal else said)
         return 2
     if problem is None:
         record('verifying', journal)
@@ -816,12 +853,14 @@ def refusal_before_start(tag, config, lock, journal, recovery):
     # lock (maintenance.rs start_release), and a backup that takes it after that gives way
     # to the upgrade: so that lock held is looked at again for up to a minute.
     waited = 0
-    while (busy := nothing_at_work(lock=lock, journal=journal, recovery=recovery, monthly=False)) == SHARED_LOCK_HELD:
+    while (found := work_at_hand(lock=lock, journal=journal, recovery=recovery, monthly=False)) and found[
+        0
+    ] == SHARED_LOCK:
         if waited >= 60:
             break
         time.sleep(5)
         waited += 5
-    busy = busy or restart_pending()
+    busy = (found[1] if found else None) or restart_pending()
     if busy:
         return busy + '; the upgrade did not start, nothing was changed. Try again later.'
     return None
@@ -890,7 +929,7 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
     # you, or cut off) failing again is not the way back's doing.
     unfinished = {*saved.get('unfinished', ()), *saved.get('failing', ())}
     problem = setup_problem(setup, previous, settings, account, log_file, unfinished)
-    if problem and problem.startswith(REFUSED) and restart_pending():
+    if isinstance(problem, SetupRefused) and restart_pending():
         # A system update during the upgrade owes a restart, and every setup refuses until
         # then. It waits ("back_waits"): the resume service finishes it as the computer starts.
         record('back_waits', journal)
@@ -1142,7 +1181,8 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
     said = []
 
     def told(line):
-        said.append(str(line))
+        # A Fact stays one: ended_report reads it.
+        said.append(line if isinstance(line, str) else str(line))
         out(line)
 
     if not isinstance(old, dict):
@@ -1181,7 +1221,8 @@ def reported(config, unit, work, journal=JOURNAL, now=time.time, out=print):
 
 
 def ended_report(row, code, last, journal):
-    """The report of the upgrade that ended with `code`, `last` the last thing it said."""
+    """The report of the upgrade that ended with `code`, `last` the last thing it said
+    (a Fact of NEEDS_TERMINAL when only setup run in a terminal can go on)."""
     if code == 0:
         row.update(status='pass', last_success=row['finished_at'])
     elif code == 2 and journal.exists():
@@ -1189,7 +1230,7 @@ def ended_report(row, code, last, journal):
     else:
         # A refusal that only a run in a terminal can clear (Arch's new packages) is no
         # refusal the update night tries again: it would be refused the same way each time.
-        retried = code == 2 and host.ARCH_NEW_PACKAGES not in last
+        retried = code == 2 and getattr(last, 'kind', None) != Fact.NEEDS_TERMINAL
         row.update(status='partial', missing=[last], last_partial=row['finished_at'], nothing_changed=retried)
     return row
 

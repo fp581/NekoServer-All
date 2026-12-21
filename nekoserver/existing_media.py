@@ -38,6 +38,7 @@ import placement
 import source_import
 from neko_common import (
     EXTRA_MOUNTS,
+    Fact,
     SHARED,
     app_port,
     atomic_json,
@@ -58,6 +59,9 @@ from neko_common import (
 
 # category -> (its row of the placement table, the library's name, Jellyfin's kind).
 # "tv" is what the page calls shows (the name source_import and the library folder use).
+# The names, and the endings below, are kept in Jellyfin and Navidrome, where setup knows
+# the libraries it made by them (empty_library_removed): never reworded or translated
+# (tests/test_names_in_other_apps.py pins them).
 CATEGORIES = {
     'movies': ('movies', 'Movies (your folder)', 'movies'),
     'tv': ('movies', 'TV Shows (your folder)', 'tvshows'),
@@ -73,6 +77,8 @@ EXISTING = 'existing'
 CONTAINER = '/data/existing'
 FSTAB = Path('/etc/fstab')
 # The lines setup keeps in /etc/fstab for these folders, between two marks.
+# A format (how NekoServer knows its own file, in every release): never reworded or
+# translated (tests/test_ownership_marks.py pins it).
 BEGIN = '# NekoServer: existing media used where it is (written by setup from my-config.json)'
 END = '# NekoServer: end of existing media'
 # Never a media folder: the system's own.
@@ -957,7 +963,8 @@ def use_in_place(
     # the new ones no longer name is disconnected, so no app goes on seeing it.
     for point in sorted(set(fstab_mounts('\n'.join(own_lines(before)))) - set(fstab_mounts('\n'.join(lines)))):
         if mounted(point) is not None and not disconnected(run, mounted, point):
-            log(STILL_CONNECTED.format(point=point, written=written_there(closed_to_new_files(run, point))))
+            written = written_there(closed_to_new_files(run, point))
+            log(Fact(Fact.STILL_CONNECTED, STILL_CONNECTED.format(point=point, written=written)))
     return [mounted_row(config, entry, (run, find, kind, mounted), log) for entry in wanted]
 
 
@@ -1165,6 +1172,8 @@ TOO_OLD = (
 
 
 YOUR_FOLDER = '(your folder)'  # how a library of the person's own folder ends
+YOUR_NEW_FOLDER = '(new, your folder)'  # ... of the folder that takes only the new files
+YOUR_FOLDER_NUMBER = '(your folder {number})'  # ... of a second (third...) folder
 # A folder NekoServer made on an Extra drive is not "your folder": its library says where
 # it is, as the dashboard names that drive.
 ON_A_DRIVE = '(Extra drive {drive})'
@@ -1182,8 +1191,8 @@ def library_name(entry):
         return name.replace(YOUR_FOLDER, ON_A_DRIVE.format(drive=entry['made']))
     number = entry['slot'][len(entry['holds']) + 1 :]
     if number == 'new':
-        return name.replace(YOUR_FOLDER, '(new, your folder)')
-    return name.replace(YOUR_FOLDER, f'(your folder {number})') if number else name
+        return name.replace(YOUR_FOLDER, YOUR_NEW_FOLDER)
+    return name.replace(YOUR_FOLDER, YOUR_FOLDER_NUMBER.format(number=number)) if number else name
 
 
 def ready_row(config, entry, how):

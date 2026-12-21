@@ -23,7 +23,7 @@ import wizard  # noqa: E402
 from modules import storage  # noqa: E402
 from test_install_state import Pc  # noqa: E402
 
-SSD_LABEL = storage.DRIVES[0][1]
+SSD_LABEL = storage.drive_label({}, 'data_ssd', storage.DRIVES[0][1])
 
 
 class LostDriveFirstTests(unittest.TestCase):

@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import installer  # noqa: E402
+import setup_progress  # noqa: E402
 
 FROZEN = {
     'LOG_START': 'START ',
@@ -22,7 +23,7 @@ FROZEN = {
     'LOG_NEEDS_SETUP': 'NEEDS SETUP ',
     'LOG_UNAVAILABLE': 'UNAVAILABLE ',
     'LOG_BLOCKED': 'BLOCKED ',
-    'LOG_FINISHED': 'Finished: ',
+    'LOG_FINISHED': 'Finished:',  # the line goes on with a space: 'Finished: 3 of 4 steps done; ...'
 }
 
 
@@ -31,6 +32,8 @@ class LogFormatTests(unittest.TestCase):
         for name, marker in FROZEN.items():
             self.assertEqual(getattr(installer, name), marker, name)
         self.assertEqual(installer.MARKERS, tuple(FROZEN.values()))
+        # The setup window leaves the step lines (not the last one) out of a question's context.
+        self.assertEqual(setup_progress.STEP_MARKERS, tuple(FROZEN.values())[:-1])
 
     def written(self, outcome):
         said = []

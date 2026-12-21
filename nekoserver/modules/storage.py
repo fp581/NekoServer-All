@@ -15,6 +15,7 @@ from pathlib import Path
 
 import known_fixes
 from neko_common import (
+    in_english,
     nextcloud_enabled,
     atomic_json,
     atomic_write,
@@ -45,7 +46,8 @@ def window_row(answer):
 
 
 def call(argv, timeout=30):
-    p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
+    """A tool's output, read with its messages in English (btrfs's "Some devices missing")."""
+    p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False, env=in_english())
     if p.returncode:
         raise RuntimeError(f'{argv[0]} failed: {p.stderr.strip()[:400]}')
     return p.stdout.strip()
@@ -392,22 +394,16 @@ def empty_disk(dev):
 
 
 # The drives setup asks for: (settings key, what it is for, its short name).
-DRIVES = (
-    ('data_ssd', 'the apps drive (apps, photos and music)', 'the apps drive'),
-    (
-        'media_hdd',
-        'the media and backups drive (movies, shows, Nextcloud files and backups)',
-        'the media and backups drive',
-    ),
-)
+# The two drive roles of the settings, each with its short name.
+DRIVES = (('data_ssd', 'the apps drive'), ('media_hdd', 'the media and backups drive'))
 
 
-def drive_label(config, key, label):
-    """What setup calls a drive when it asks for it: what goes on it on this server."""
+def drive_label(config, key, short):
+    """What setup calls a drive when it asks for it: its short name, and what goes on it
+    on this server (only that)."""
     from neko_common import drive_holds
 
-    # Only what goes on the drive on this server.
-    return label.split(' (')[0] + ' (' + drive_holds(config, key) + ')'
+    return short + ' (' + drive_holds(config, key) + ')'
 
 
 GIB = 1024**3
@@ -547,8 +543,8 @@ def resolve_storage_identity(config, inventory, apply=False, interactive=False, 
     table = drive_table.rows(inventory, config, items) if apply else []
     selected = set()
     selected_disks = set()
-    for key, label, _ in DRIVES:
-        label = drive_label(config, key, label)
+    for key, short in DRIVES:
+        label = drive_label(config, key, short)
         record = configured.setdefault(key, {})
         if shared_folder(record, key):
             # A folder the NAS shares (NFS): no disk to look for here; network_storage
@@ -1480,6 +1476,8 @@ def place_drives(context, inventory):
 # (<apps' drive>/appdata/<app>), so every path stays what it is. The folder underneath is
 # made unwritable: with the drive away, the app finds a folder it cannot write to
 # instead of starting over empty on the apps' drive.
+# A format (how NekoServer knows its own file, in every release): never reworded or
+# translated (tests/test_ownership_marks.py pins it).
 INSTALL_BEGIN = '# NekoServer: apps installed on another drive (written by setup from my-config.json)'
 INSTALL_END = '# NekoServer: end of apps installed on another drive'
 
@@ -2488,7 +2486,7 @@ def page_fields(config):
     with no drive yet, a kind of files with no place yet, the offline drive not chosen."""
     storage = config.get('storage', {})
     asked = {}
-    for key, _label, _short in DRIVES:
+    for key, _short in DRIVES:
         record = storage.get(key) if isinstance(storage.get(key), dict) else {}
         if not str(record.get('uuid', '')).strip():
             asked[key] = ''

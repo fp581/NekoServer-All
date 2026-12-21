@@ -483,7 +483,7 @@ class JellyfinLibraryLoginTests(unittest.TestCase):
                 if endpoint == '/System/Info/Public':
                     return {'Id': 'server', 'StartupWizardCompleted': True}
                 if endpoint == '/Users/AuthenticateByName':
-                    raise RuntimeError('jellyfin: HTTP 401')
+                    raise media_libraries.AppHTTPError('jellyfin', 401)
                 raise AssertionError(endpoint)
 
             def close(self):
@@ -2055,7 +2055,7 @@ class JellyfinOnlyReadinessTests(unittest.TestCase):
             def call(self, endpoint, method='GET', payload=None):
                 if endpoint == '/System/Info/Public':
                     return {'Id': 'srv', 'StartupWizardCompleted': True}
-                raise RuntimeError('jellyfin: HTTP 401')
+                raise media_libraries.AppHTTPError('jellyfin', 401)
 
             def close(self):
                 pass
@@ -2338,7 +2338,7 @@ class LibraryScanTests(unittest.TestCase):
                 if path == '/Library/VirtualFolders' and method == 'POST':
                     made.append({**asked, 'listed_at': clock['now'] + (20 if asked['name'] == 'TV Shows' else 0)})
                     if asked['name'] == 'TV Shows':
-                        raise RuntimeError('jellyfin: unavailable or incompatible API response')  # timed out
+                        raise media_libraries.AppUnavailable('jellyfin')  # timed out
                     return {}
                 if path == '/Library/VirtualFolders':
                     # Listed at once (as the real Jellyfin 12.4 did), its ID only once added.

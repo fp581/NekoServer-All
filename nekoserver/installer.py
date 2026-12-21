@@ -48,16 +48,22 @@ from neko_common import mounted_here
 
 # The installer's own log lines (a step's status), as against a step's own words. A file
 # format, not prose: upgrade.py (this release's and the release an upgrade or its way back
-# runs), storage_jobs.py and CI (real-apps.yml) read install.log by these words. Never
-# reword or translate them (tests/test_installer_log_format.py pins their bytes).
-LOG_START = 'START '
-LOG_PASS = 'PASS '
-LOG_FAILED = 'FAILED '
-LOG_NEEDS_SETUP = 'NEEDS SETUP '
-LOG_UNAVAILABLE = 'UNAVAILABLE '
-LOG_BLOCKED = 'BLOCKED '
-LOG_FINISHED = 'Finished: '
-MARKERS = (LOG_START, LOG_PASS, LOG_FAILED, LOG_NEEDS_SETUP, LOG_UNAVAILABLE, LOG_BLOCKED, LOG_FINISHED)
+# runs: FAILED_LINE, FINISHED_LINE, STARTED_LINE), the setup window (setup_progress.py,
+# where they are written down, as that file is loaded before this one), the Drives page's
+# jobs (storage_jobs.py refused_place) and CI (real-apps.yml) read install.log by these
+# words. Never reword or translate them (tests/test_installer_log_format.py pins their bytes).
+from setup_progress import (
+    LOG_BLOCKED,
+    LOG_FAILED,
+    LOG_FINISHED,
+    LOG_NEEDS_SETUP,
+    LOG_PASS,
+    LOG_START,
+    LOG_UNAVAILABLE,
+    STEP_MARKERS,
+)
+
+MARKERS = (*STEP_MARKERS, LOG_FINISHED)
 # What a setup run ends with (install.sh hands it on): 0 when every step is done, WAITING
 # when a step only waits for you (Tailscale's sign-in, say) or for such a step, STEP_FAILED
 # when a step failed. A failed step must not end with 1 (WAITING): the upgrade would take
@@ -806,7 +812,7 @@ def finished(plan, tally, log):
     done, out of the steps this PC can have), and the exit code."""
     here = len(plan) - len(tally.unavailable)
     log(
-        f'{LOG_FINISHED}{here - len(tally.failures)} of {here} steps done; '
+        f'{LOG_FINISHED} {here - len(tally.failures)} of {here} steps done; '
         + (f'{len(tally.unavailable)} not available on this system; ' if tally.unavailable else '')
         + f'{len(tally.failures)} failed, waiting or unfinished; log={log.path}'
     )

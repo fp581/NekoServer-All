@@ -41,7 +41,7 @@ class Jellyfin:
             return self.repositories
         if endpoint.startswith('/Packages/Installed/Streamyfin?'):
             if not self.builds:
-                raise RuntimeError('jellyfin: HTTP 404')
+                raise media_libraries.AppHTTPError('jellyfin', 404)
             self.plugins = [{'Id': ID, 'Name': 'Streamyfin', 'Status': 'Restart'}]
             return {}
         if endpoint == '/System/Restart':

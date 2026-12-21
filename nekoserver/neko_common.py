@@ -317,9 +317,15 @@ class _TimedSocket(socket.socket):
         return super().recv_into(buffer, nbytes, flags)
 
 
-# Where NekoServer's systemd units live; every one it writes starts with this.
+# Where NekoServer's systemd units live; every one it writes starts with MANAGED_UNIT.
 SYSTEMD_UNITS = Path('/etc/systemd/system')
-MANAGED_UNIT = '[Unit]\nDescription=NekoServer '
+# How NekoServer knows its own systemd units: the start of their Description. Setup, the
+# upgrade, its way back to an older release and the uninstaller of every release read
+# it, so each unit's Description is a file format, not prose: never reworded or
+# translated (tests/test_unit_descriptions.py pins every one). Words for a person are
+# never made from a Description.
+OWN_UNIT_DESCRIPTION = 'Description=NekoServer '
+MANAGED_UNIT = '[Unit]\n' + OWN_UNIT_DESCRIPTION
 # What every long-lived NekoServer service of the runtime is kept from (the control and
 # collect services, the heartbeat and the alerts): the kernel's log, the clock, new
 # namespaces, another personality, real-time scheduling, and system calls outside
@@ -1021,6 +1027,43 @@ def _copy_ledger(path, out, root, entries, how, replace, retire):
     return [rel for rel in entries if rel in added] + [rel for rel in retire if rel in retired]
 
 
+# The first line (or the start of one) of the configuration files NekoServer writes, by
+# which setup, the upgrade and the uninstaller of every release know them as its own. A
+# format, not prose: never reworded or translated (tests/test_ownership_marks.py pins it).
+OWN_FILE_MARK = '# Managed by NekoServer'
+
+
+def in_english():
+    """The environment for a program whose messages are read here: its messages in English
+    (LC_ALL=C) whatever language the PC is set to, so a translated message is never taken
+    for another. LANGUAGE is dropped: it can override the language of the messages even
+    under LC_ALL."""
+    found = {key: value for key, value in os.environ.items() if key != 'LANGUAGE'}
+    found['LC_ALL'] = 'C'
+    return found
+
+
+class Fact(str):
+    """A log line that is also a fact another step acts on (the Media folders page reads
+    them, media_locations.py): `kind` names it, so no reader looks for words in the line."""
+
+    NOT_RESTARTED = 'not_restarted'  # an app that sees the person's own folders
+    NOT_COPIED = 'not_copied'  # one of the person's folders waiting to be copied
+    FILES_LEFT_OUT = 'files_left_out'  # a folder copied with files left out
+    STILL_CONNECTED = 'still_connected'  # a folder taken away that an app holds open
+    NEEDS_TERMINAL = 'needs_terminal'  # an upgrade refused until setup runs in a terminal (upgrade.py)
+
+    def __new__(cls, kind, line):
+        fact = super().__new__(cls, line)
+        fact.kind = kind
+        return fact
+
+
+def facts(lines, kind):
+    """The lines that are Facts of this kind, in their order."""
+    return [line for line in lines if getattr(line, 'kind', None) == kind]
+
+
 def sha256_file(path):
     """SHA-256 of a file, read in full."""
     with open(path, 'rb') as stream:
@@ -1035,7 +1078,8 @@ class UnreadableEntries(RuntimeError):
         self.problems = problems
         shown = '; '.join(f'{p}: {why}' for p, why in problems[:5])
         more = f' and {len(problems) - 5} more' if len(problems) > 5 else ''
-        super().__init__(f'{len(problems)} entries could not be read: {shown}{more}')
+        self.listed = shown + more  # the entries, as the restore names them
+        super().__init__(f'{len(problems)} entries could not be read: {self.listed}')
 
 
 def file_entry(path, problems):
@@ -1147,8 +1191,7 @@ def backup_files(root, tree_root=None):
         )
     except UnreadableEntries as exc:
         raise RuntimeError(
-            'Some backup files could not be read; nothing was restored from a partial list: '
-            + str(exc).split(': ', 1)[1]
+            'Some backup files could not be read; nothing was restored from a partial list: ' + exc.listed
         ) from None
 
 

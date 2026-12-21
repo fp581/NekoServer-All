@@ -62,7 +62,8 @@ def peer_bindings(peer, config):
 VPN_SERVICE = neko_common.SHARED['compose']['vpn']['service']
 VPN_FILES = [download_vpn.FACTS[key] for key in ('control', 'wireguard', 'openvpn', 'user', 'password')]
 # A container whose health check has not finished yet (Docker started it a moment ago):
-# its check row says so with 'starting' (still_starting), and these words as its detail.
+# its check row says so in its own 'starting' field (still_starting: what readers such as
+# gateway_tools and first_checkup test), and these words as its detail.
 STARTING = 'Still starting: its health check has not finished yet.'
 # Where Immich's containers see the photo library and the database (shared.json, the list
 # the snapshot's Compose rules use).

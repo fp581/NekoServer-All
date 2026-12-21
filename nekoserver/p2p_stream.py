@@ -113,6 +113,11 @@ def prowlarr_sources(key, opener=None):
     ]
 
 
+# What P2P Stream lists each of Prowlarr's sources as (found again by its address, ours();
+# the lab's check of real sources reads it, lab/real_sources.py).
+INDEXER_NAME = 'Prowlarr: {source}'
+
+
 def ours(indexer):
     return str((indexer or {}).get('Url', '')).startswith(PROWLARR + '/')
 
@@ -122,7 +127,12 @@ def wanted_indexers(current, sources, key):
     own Torznab address for it; any of the person's own (another address) kept as it is."""
     kept = [i for i in current or [] if isinstance(i, dict) and not ours(i)]
     made = [
-        {'Name': f'Prowlarr: {s["name"]}', 'Url': f'{PROWLARR}/{s["id"]}/api', 'ApiKey': key, 'Enabled': True}
+        {
+            'Name': INDEXER_NAME.format(source=s['name']),
+            'Url': f'{PROWLARR}/{s["id"]}/api',
+            'ApiKey': key,
+            'Enabled': True,
+        }
         for s in sources
     ]
     return kept + made

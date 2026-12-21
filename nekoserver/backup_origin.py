@@ -88,19 +88,26 @@ def released(config, kind):
     return path, {o for o in read(path).get('released') or () if isinstance(o, str)}
 
 
-def marked(config, kind, runs, made):
-    """`runs` ((folder, label) pairs, each with its manifest.json) with the ones from before
-    the drive change marked, and, when there are such, the others marked as made since.
-    `made(folder)` says when one was made (seconds)."""
+def from_before(config, kind, runs, made):
+    """The folders of `runs` ((folder, label) pairs, each with its manifest.json) made
+    before the drive change. `made(folder)` says when one was made (seconds)."""
     now = now_for(config, kind)
     if not now:
-        return runs
+        return set()
     _, let_go = released(config, kind)
     before = set()
     for folder, _ in runs:
         origin = origin_of(read(Path(folder) / MANIFEST, 128_000_000).get('origin'), made(folder), now)
         if origin is not None and origin != now[0] and origin not in let_go:
             before.add(folder)
+    return before
+
+
+def marked(config, kind, runs, made):
+    """`runs` ((folder, label) pairs, each with its manifest.json) with the ones from before
+    the drive change marked, and, when there are such, the others marked as made since.
+    `made(folder)` says when one was made (seconds)."""
+    before = from_before(config, kind, runs, made)
     if not before:
         return runs
     old = BEFORE.get(kind, BEFORE_DRIVE)
@@ -113,8 +120,7 @@ def nights_from_before(config, folder):
     are known before the first backup on this drive wrote its id."""
     root = Path(folder)
     runs = [(path, '') for path in root.glob('snapshot-*-*') if (path / MANIFEST).is_file()]
-    shown = marked(config, 'apps', runs, lambda path: int(path.name.split('-')[1]) / 1e6)
-    return sum(label.endswith(BEFORE_DRIVE) for _, label in shown)
+    return len(from_before(config, 'apps', runs, lambda path: int(path.name.split('-')[1]) / 1e6))
 
 
 def restored_from(config, kind, folder, made):

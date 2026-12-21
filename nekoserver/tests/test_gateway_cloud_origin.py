@@ -312,6 +312,28 @@ class ReadinessTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, r'not verified: Music / navidrome \(sudo docker ps -a'):
                 gateway_tools.readiness(dict(self.CONFIG))
 
+    def test_a_container_still_starting_is_waited_for_whatever_its_words(self):
+        """A container still starting is told by its check's own field, not by the words."""
+        mock.patch.object(gateway_tools, 'navidrome_onboarded').start()
+        mock.patch.object(gateway_tools.host, 'snap_docker', return_value=False).start()
+        healthy = [
+            {'id': a, 'state': 'running', 'health': 'healthy'} for a in gateway_tools.selected(dict(self.CONFIG))
+        ]
+        mock.patch.object(gateway_tools.health, 'applications', return_value=healthy).start()
+        self.addCleanup(mock.patch.stopall)
+        row = {'id': 'container:navidrome', 'name': 'Music / navidrome', 'status': 'fail'}
+        starting = [{**row, 'detail': 'Made-up words for a container still starting', 'starting': True}]
+        passed = [{**row, 'status': 'pass', 'detail': 'ok'}]
+        now, slept = [0.0], []
+
+        def sleep(seconds):
+            slept.append(seconds)
+            now[0] += seconds
+
+        with mock.patch('acceptance.containers', side_effect=[starting, passed]):
+            gateway_tools.readiness(dict(self.CONFIG), sleep=sleep, clock=lambda: now[0])
+        self.assertEqual(slept, [10])
+
     def test_a_container_still_starting_is_waited_for(self):
         # Docker restarted minutes ago (a drive came back): a health check still "starting" is
         # waited for, not failed at once.
