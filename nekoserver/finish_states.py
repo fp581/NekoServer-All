@@ -829,11 +829,25 @@ def collect(config, plan, read=None, since=None):
         'browser': browser_report(data, since),
         'library': asked('library', dict),
         'jobs': job_statuses(data),
+        **answers(data),
+    }
+
+
+def answers(data):
+    """What people said about the tests: in the acceptance checklist, on the finishing
+    page, and in the TV step, with when (said_times)."""
+    return {
         'witnessed': witnessed_tests(data),
         'person': person_tests(data),
         'said_at': said_times(data),
         'tv_confirmed': tv_confirmed(data),
     }
+
+
+def answered_since(config, facts):
+    """`facts` (collect) with what people said about the tests read again, so the page
+    shows an answer given after setup looked; the rest is as setup found it."""
+    return {**facts, **answers(app_drive(config))}
 
 
 def known_tests():

@@ -1069,11 +1069,11 @@ UNCHECKED = (
 )
 
 
-def read_states(config, plan, since=None):
-    """(what finish_states finds on this server, why it could not look). (None, None) where
-    no app was ever installed: nothing to check. (None, the words) when the checks stopped:
-    the outcome is then never "ready", as nothing says the apps work. `since`: when this
-    run began."""
+def read_facts(config, plan, since=None):
+    """(the facts finish_states reads from this server, why it could not look). (None,
+    None) where no app was ever installed: nothing to check. (None, the words) when the
+    checks stopped: the outcome is then never "ready", as nothing says the apps work.
+    `since`: when this run began."""
     import finish_states
 
     # Nothing to ask where no app was ever installed (Docker's folder is not on the app
@@ -1081,9 +1081,22 @@ def read_states(config, plan, since=None):
     try:
         if not (data_folder(config) / 'docker-engine').is_dir():
             return None, None
-        return finish_states.summary(finish_states.collect(config, plan, since=since)), None
+        return finish_states.collect(config, plan, since=since), None
     except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
         return None, UNCHECKED.format(why=str(exc)[:200] or type(exc).__name__)
+
+
+def read_states(config, plan, since=None):
+    """(what finish_states finds on this server, why it could not look), as read_facts."""
+    facts, unchecked = read_facts(config, plan, since)
+    return summary_of(facts), unchecked
+
+
+def summary_of(facts):
+    """finish_states.summary of the facts, None without them."""
+    import finish_states
+
+    return finish_states.summary(facts) if facts else None
 
 
 def finishing_screen(config, states, page=None, output=print, checkup=None, ran=(), summary=None, unchecked=None):
@@ -1598,11 +1611,15 @@ def finish_once(code, path, default_state, output, window, ran, checked):
         lines.append(str(line))
         output(line)
 
-    summary, unchecked = read_states(config, planned(config, states, steps)[0], since)
+    facts, unchecked = read_facts(config, planned(config, states, steps)[0], since)
+    summary = summary_of(facts)
     complete = finishing_screen(config, states, page, shown, checkup, steps, summary, unchecked)
     if window is None:
         return (0 if complete and finished_all else 1), None
     judged = judge(step_groups(config, states, steps), checkup, summary, unchecked)
+    # The window makes its page again after a test is answered there, or when it is
+    # opened again, so a refreshed page never shows an answer as not given.
+    window.answered_page = (lambda: answered_page(config, facts, judged, (states, steps))) if facts else None
     # The window shows the same summary; give it a moment to fetch it.
     heading = next((text.strip() for text in lines[1:2]), '')  # under the first ruled line
     shown_page = window_finish_page(config, summary, judged, (states, steps))
@@ -1653,6 +1670,18 @@ def window_finish_page(config, summary, judged=None, run=None):
         return finish_page.page(config, summary, PIN_FILE.exists(), judged, retryable)
     except (ImportError, OSError, RuntimeError, KeyError, TypeError, ValueError):
         return None
+
+
+def answered_page(config, facts, judged, run):
+    """The finishing page made again with the tests' answers as they are now (one given on
+    the page since, say); everything else as setup found it. None when it cannot be made."""
+    import finish_states
+
+    try:
+        summary = summary_of(finish_states.answered_since(config, facts))
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+        return None
+    return window_finish_page(config, summary, judged, run)
 
 
 # Said under the finishing screen while the window is open for its buttons.

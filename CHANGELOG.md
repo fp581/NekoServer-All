@@ -7,6 +7,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - The Backups page's USB copy card says that photos and files added since the last good backup are not on the USB drive yet.
 - Pressing Test later on setup's finishing page no longer hides a test that did not work: it stays failed until you try it again and it works, on that page and on the dashboard.
 - With two or more Family Nests, a restore that worked from one nest no longer hides a restore that failed from another: the dashboard's Restore tried counts each nest by its own last restore and names the nests that did not work or are not tested yet.
+- An answer you give to a test on setup's finishing page now shows there at once and stays shown when you reload or open the page again, instead of going back to "not tried yet".
 
 ## v2.0.0-rc.13
 
