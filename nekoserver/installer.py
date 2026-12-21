@@ -1107,6 +1107,10 @@ def outcome(result, complete_status):
         # A reason the step knows the kind of (known_fixes.Said) keeps it beside the words.
         if known_fixes.reason_id_of(waiting['reason']):
             waiting['reason_id'] = known_fixes.reason_id_of(waiting['reason'])
+        # The apps it waits for (the accounts step's): what a later run compares, not the words.
+        apps = result.get('apps_waiting')
+        if isinstance(apps, list) and all(isinstance(app, str) for app in apps):
+            waiting['apps_waiting'] = apps
         # `later`: the step did everything a program can, and what is left is for the
         # person whenever they like (their phone, a USB drive for the offline copy). The
         # finishing screen lists it as something for later, not as an unfinished server.

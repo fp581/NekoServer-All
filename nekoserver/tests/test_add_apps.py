@@ -406,6 +406,16 @@ class StepsTests(unittest.TestCase):
         self.assertEqual(add_apps.outcome('nextcloud', plan, seerr, config, True, seerr)[0], 'pass')
         more = {**done, 'accounts': {'status': 'needs_setup', 'reason': 'Account setup pending for: nextcloud'}}
         self.assertEqual(add_apps.outcome('nextcloud', plan, more, config, True, seerr)[0], 'needs_you')
+
+        # Told by the apps the step waits for, whatever its words say (a newer release's words
+        # after an upgrade); a record of an older release, without the list, by its words.
+        def waits_for(apps, words):
+            return {**done, 'accounts': {'status': 'needs_setup', 'reason': words, 'apps_waiting': apps}}
+
+        before, now = waits_for(['seerr'], 'Seerr waits.'), waits_for(['seerr'], 'Seerr is still waiting.')
+        self.assertEqual(add_apps.outcome('nextcloud', plan, now, config, True, before)[0], 'pass')
+        later = waits_for(['nextcloud', 'seerr'], 'Seerr waits.')
+        self.assertEqual(add_apps.outcome('nextcloud', plan, later, config, True, before)[0], 'needs_you')
         # No USB drive chosen for the weekly photo copy: left for later, not waiting for you.
         (Path(folder) / 'compose/immich').mkdir()
         (Path(folder) / 'compose/immich/compose.yaml').write_text('services: {}\n')
@@ -415,6 +425,13 @@ class StepsTests(unittest.TestCase):
         status, said, _ = add_apps.outcome('tv', plan, done, config, 'Another NekoServer installation is active')
         self.assertEqual(status, 'fail')
         self.assertIn('Another NekoServer installation is active', said[0])
+
+    def test_the_step_record_keeps_the_apps_the_accounts_step_waits_for(self):
+        import installer
+
+        waits = {'status': 'needs_setup', 'reason': 'r', 'apps_waiting': ['seerr']}
+        self.assertEqual(installer.outcome(waits, 'success')['apps_waiting'], ['seerr'])
+        self.assertNotIn('apps_waiting', installer.outcome({**waits, 'apps_waiting': ['seerr', 5]}, 'success'))
 
     def test_an_extra_is_added_only_with_its_dashboard_page_and_on_this_pc(self):
         _, plan = add_apps.profile_for(shipped(), 'tv', self.modules)

@@ -32,6 +32,7 @@ def run(ctx):
         return {
             'status': 'needs_setup',
             'reason': 'These accounts are not set up yet: ' + ', '.join(pending) + '. Their saved passwords stay saved',
+            'apps_waiting': sorted(pending),
         }
     ctx.log('Selected app logins verified and saved.')
     for line in where_saved(ctx.config):
