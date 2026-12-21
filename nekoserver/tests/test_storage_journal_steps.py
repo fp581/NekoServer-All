@@ -290,6 +290,7 @@ class StoppedTests(Marked):
         ):
             shown = storage_jobs.describe(dict(world(self.disk), named={}))[0]
             asked = {k: shown[k] for k in ('by_id', 'serial', 'size_bytes')}
+            self.page_showed(self.disk)
             self.assertEqual(self.run_job('use', how='erase', disk=asked, confirm='4 TB AAAA'), 1)
         self.assertEqual(last_result(self.root)['state'], 'failed')
         self.assertEqual(
@@ -312,6 +313,7 @@ class StoppedTests(Marked):
         ):
             shown = storage_jobs.describe(dict(world(self.disk), named={}))[0]
             asked = {k: shown[k] for k in ('by_id', 'serial', 'size_bytes')}
+            self.page_showed(self.disk)
             self.assertEqual(self.run_job('use', how='erase', disk=asked, confirm='4 TB AAAA'), 1)
         said = last_result(self.root)['message']
         self.assertIn('The disk was already erased', said)
@@ -714,6 +716,7 @@ class UseAndReleaseTests(Marked):
             journal({'phase': 'format', 'partuuid': 'p-1', 'uuid': 'u-erased', 'partition': '/dev/sdc1'})
             return '/dev/sdc1'
 
+        self.page_showed(self.disk)
         with mock.patch.object(storage_jobs, 'erase', erase):
             self.assertEqual(self.run_job('use', how='erase', disk=self.asked(), confirm='4 TB AAAA'), 0)
         self.assertEqual(asked, [(self.asked()['by_id'], 'S-AAAA', self.asked()['size_bytes'], 'neko-d4')])

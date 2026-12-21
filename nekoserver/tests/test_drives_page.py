@@ -114,6 +114,28 @@ class DrivesPageTests(unittest.TestCase):
         source = (ROOT / 'dashboard/app.js').read_text()
         self.assertIn('stale !== DRIVES.lookedFor', source)
 
+    def test_a_disk_formatted_since_the_look_is_looked_at_again_whatever_words_the_look_used(self):
+        """Whether the look found a disk blank is its `blank`, never the words it shows: a disk
+        formatted on another PC since a look found it blank is looked at again, also when the look
+        says it in other words; a look an older release wrote (no `blank`) is read by its words."""
+        hdd = {'by_id': 'ata-HDD_1', 'serial': 'S1', 'size_bytes': 4000}
+        now = 1_800_000_000
+        status = {'generated_at': now, 'metrics': {'uptime_seconds': 3600}}
+
+        def stale(fstype, **row):
+            answer = {'ok': True, 'looked_at': now - 60, 'look': {'disks': [dict(hdd, **row)]}}
+            return ('drivesLookStale', [dict(status, disks=[dict(hdd, fstype=fstype)]), answer])
+
+        said = page(
+            stale('ext4', blank=True, on_it='Rien : le disque est vide.'),  # formatted since, the look reworded
+            stale('', blank=True, on_it='Rien : le disque est vide.'),  # still blank
+            stale('ntfs', blank=False, on_it='Nothing NekoServer can read'),  # not blank, words like the old ones
+            stale('ext4', on_it='Nothing: the disk is blank.'),  # an older release's look, formatted since
+            stale('', on_it='Nothing: the disk is blank.'),  # an older release's look, still blank
+        )
+        self.assertEqual([bool(why) for why in said], [True, False, False, True, False])
+        self.assertTrue(said[0].startswith('contents:'))
+
     def test_the_media_folders_are_looked_at_again_each_time_their_page_is_come_to(self):
         """Films and shows moved on the Drives page are shown in their new place on Media folders
         without loading the page again."""
@@ -529,6 +551,20 @@ class DrivesNewWordsTests(unittest.TestCase):
         status = {'by_id': 'ata-WD_S1', 'model': 'WD Red', 'serial': 'S1', 'size_bytes': 4e12, 'role': 'none'}
         looked = {**status, 'offer': 'erase', 'on_it': 'Nothing: the disk is blank.', 'confirm_words': '4 TB S1'}
         return status, looked
+
+    def test_the_blank_disk_hint_follows_the_looks_blank_and_never_its_words(self):
+        status, looked = self.disk()
+        hints = {
+            'reworded': dict(looked, blank=True, on_it='Rien : le disque est vide.'),
+            'not blank': dict(looked, blank=False, on_it='Nothing NekoServer can read'),
+            'older look': looked,
+        }
+        shown = {name: drives({'disks': [status]}, {'disks': [row]})['page'] for name, row in hints.items()}
+        blank = 'This disk is blank. NekoServer prepares it before using it.'
+        self.assertIn(blank, shown['reworded'])
+        self.assertIn(blank, shown['older look'])
+        self.assertNotIn(blank, shown['not blank'])
+        self.assertIn('NekoServer cannot use this disk as it is (Nothing NekoServer can read).', shown['not blank'])
 
     def test_erasing_a_disk_a_mirror_could_take_points_to_the_mirror_and_needs_a_tick(self):
         status, looked = self.disk()

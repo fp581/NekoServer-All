@@ -1620,12 +1620,51 @@ def on_it(disk):
         if found.get('fsused'):
             words += f' ({size_words(found["fsused"])} used)'
         shown.append(words)
-    if not disk['partitions'] and not shown:
+    if blank(disk):
         return 'Nothing: the disk is blank.'
     count = disk['partitions']
     plural = '' if count == 1 else 's'
     head = f'{count} partition{plural}: ' if count else ''
     return head + (', '.join(shown) or 'no filesystem NekoServer can read')
+
+
+def blank(disk):
+    """Whether a disk (a `describe` row) is blank: no partition and no filesystem on it."""
+    return not disk['partitions'] and not disk['filesystems']
+
+
+def contents(disk):
+    """What is on a disk as the look keeps it, to tell later whether it changed: how many
+    partitions, and the type and UUID of each filesystem."""
+    found = sorted([str(f.get('fstype') or ''), str(f.get('uuid') or '')] for f in disk['filesystems'])
+    return {'partitions': disk['partitions'], 'filesystems': found}
+
+
+# What on_it said of a blank disk in a look written before the look said `blank` and `contents`
+# (NekoServer 2.0.0-rc.13 and earlier). Frozen: only those looks are read by it.
+OLD_BLANK_WORDS = 'Nothing: the disk is blank.'
+
+
+def shown_as_it_is(shown, disk):
+    """Whether `disk` (a `describe` row, as it is now) holds what the look's row `shown` said: its
+    contents; for a look written before it had them, a disk it showed blank must still be blank."""
+    if isinstance(shown.get('contents'), dict):
+        return shown['contents'] == contents(disk)
+    return shown.get('on_it') != OLD_BLANK_WORDS or blank(disk)
+
+
+# The advice of a refusal because the disks are no longer as the page showed them.
+LOOK_AGAIN = 'Press Look again.'
+
+
+def as_shown(job, disk):
+    """Stop before an erase unless `disk` (as it is now) holds what the last look, which the page
+    showed, said it did: one blank then and formatted on another PC since is not erased."""
+    looked = read_state(LOOK, job.state) or {}
+    rows = looked.get('disks') if isinstance(looked.get('disks'), list) else []
+    shown = next((r for r in rows if isinstance(r, dict) and r.get('by_id') == disk['by_id']), None)
+    if shown is None or not shown_as_it_is(shown, disk):
+        raise Stop('What is on that disk has changed since the page showed it. Nothing was erased.', LOOK_AGAIN)
 
 
 def taken_over(disk):
@@ -1661,6 +1700,9 @@ def disk_entry(config, disk, minimum, copies):
         'refused': why,
         'confirm_words': confirm_words(disk) if disk['serial'] else None,
         'on_it': on_it(disk),
+        # What the page decides by, and what an erase checks the disk still holds (as_shown).
+        'blank': blank(disk),
+        'contents': contents(disk),
         'fs': fs
         and {'type': fs['fstype'], 'label': fs.get('label'), 'uuid': fs.get('uuid'), 'used_bytes': fs.get('fsused')},
         'drive': drive,
@@ -2030,7 +2072,7 @@ def chosen_disk(job, minimum):
     rows = describe(dict(world_now(job.config), named=settings_uuids(job.config)))
     found = [d for d in rows if d['by_id'] == asked['by_id']]
     if len(found) != 1 or found[0]['serial'] != asked['serial'] or found[0]['size_bytes'] != asked['size_bytes']:
-        raise Stop('That disk is not plugged in the way the page showed it. Nothing was changed.', 'Press Look again.')
+        raise Stop('That disk is not plugged in the way the page showed it. Nothing was changed.', LOOK_AGAIN)
     why = refusal(found[0], minimum)
     if why:
         raise Stop(f'NekoServer cannot use that disk. {why["words"]} Nothing was changed.')
@@ -2066,6 +2108,7 @@ def use(job):
                 'The words you typed do not match the disk. Nothing was erased.',
                 f'Type exactly: {confirm_words(row)}',
             )
+        as_shown(job, row)
         job.progress('erase')
         disk = job.request['disk']
 
@@ -4376,6 +4419,7 @@ def mirror_job(job):
         raise Stop(
             'The words you typed do not match the disk. Nothing was erased.', f'Type exactly: {confirm_words(row)}'
         )
+    as_shown(job, row)
     return mirror_add.run_job(job.request, mirror_context(job))
 
 

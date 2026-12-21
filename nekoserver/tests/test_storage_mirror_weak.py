@@ -52,6 +52,7 @@ class ReplacementDiskTests(base.Jobs):
             self.assertIn('Add the replacement drive', said)
             self.assertIn('Nothing was changed', said)
             erased.assert_not_called()
+            self.page_showed(self.disk)
             self.run_job('use', **erase, extra_ok=True)
             erased.assert_called_once()
         # Taken over as it is, it keeps its files: never pointed at the mirror's erase.
@@ -64,6 +65,7 @@ class ReplacementDiskTests(base.Jobs):
         self.arrays.append(pool(self.root / 'media', rebuilding=True))
         self.arrays.append(dict(pool(self.root / 'media'), id='btrfs-big', min_bytes=10**15))
         erase = dict(how='erase', disk=self.asked(), confirm=storage_jobs.confirm_words(self.row()))
+        self.page_showed(self.disk)
         with mock.patch.object(storage_jobs, 'erase', side_effect=storage_jobs.Refused('x', 'Erased here.')):
             self.run_job('use', **erase)
         self.assertIn('Erased here.', last_result(self.root)['message'])

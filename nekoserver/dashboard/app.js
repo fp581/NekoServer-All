@@ -10806,6 +10806,13 @@ async function drivesState() {
   }
   return answer;
 }
+/* What on_it said of a blank disk in a look written before the look said `blank` (NekoServer
+ * 2.0.0-rc.13 and earlier). Frozen: only those looks are read by it. */
+const OLD_BLANK_WORDS = 'Nothing: the disk is blank.';
+/* Whether the look's row shows its disk as blank: its `blank`, or an older look's words. */
+function lookedBlank(row) {
+  return typeof row.blank === 'boolean' ? row.blank : text(row.on_it) === OLD_BLANK_WORDS;
+}
 /* Why the last look can no longer be trusted, or ''. An old look can offer a drive as it
  * was then ("Use this drive", nothing erased) though it has changed since, and the server
  * would refuse the press. The page asks for a look itself when the disks it shows are not the
@@ -10832,7 +10839,7 @@ function drivesLookStale(answer) {
   const changed = connected.filter(disk => {
     const row = object(looked.find(found => found.by_id === disk.by_id));
     const blankNow = !text(disk.fstype),
-      blankThen = text(row.on_it).startsWith('Nothing');
+      blankThen = lookedBlank(row);
     return (blankNow && !!row.fs) || (!blankNow && blankThen);
   });
   if (changed.length) {
@@ -11135,7 +11142,7 @@ function diskActions(d, row, busy) {
       // A blank disk read "NekoServer cannot use it as it is (Nothing: the disk is blank.)."
       nodes.push(
         hint(
-          text(row.on_it).startsWith('Nothing')
+          lookedBlank(row)
             ? 'This disk is blank. NekoServer prepares it before using it.'
             : 'NekoServer cannot use this disk as it is (' + text(row.on_it, 'nothing readable on it') + ').'
         )

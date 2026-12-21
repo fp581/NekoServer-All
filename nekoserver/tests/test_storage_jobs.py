@@ -315,6 +315,13 @@ class Jobs(unittest.TestCase):
     def saved(self, index=-1):
         return json.loads(self.settings[index].read_text())
 
+    def page_showed(self, *lsblk):
+        """The look the page showed before an erase was pressed, of the disks `lsblk` as they are
+        (an erase goes on only while the disk holds what it said: storage_jobs.as_shown)."""
+        rows = storage_jobs.describe(dict(world(*lsblk), named={}))
+        look = {'at': 1, 'disks': [storage_jobs.disk_entry(self.config, row, 0, []) for row in rows]}
+        storage_jobs.write_state(storage_jobs.LOOK, look, self.root / 'state')
+
 
 class MoveTests(Jobs):
     def test_photos_moved_to_the_media_drive_keep_an_old_copy_on_the_apps_drive(self):
@@ -760,6 +767,7 @@ class MirrorTests(Jobs):
         return {k: shown[k] for k in ('by_id', 'serial', 'size_bytes')}
 
     def test_the_mirror_job_gets_the_one_erase_after_the_words_of_the_disk(self):
+        self.page_showed(self.disk)
         self.assertEqual(self.run_job('mirror_add', array='md-md0', disk=self.asked(), confirm='4 tb aaaa'), 0)
         self.assertIs(self.handed[0]['refused'], storage_jobs.Refused)
         self.assertEqual(last_result(self.root)['state'], 'done')

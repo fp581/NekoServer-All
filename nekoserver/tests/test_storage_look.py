@@ -153,9 +153,11 @@ class LookTests(unittest.TestCase):
         )
         page = (ROOT / 'dashboard/app.js').read_text()
         # The page looks again by itself when a disk's contents are no longer what the look
-        # found (blank now, a filesystem then, or the other way round).
+        # found (blank now, a filesystem then, or the other way round), by the look's `blank`.
         self.assertIn("return (blankNow && !!row.fs) || (!blankNow && blankThen);", page)
-        self.assertTrue(storage_jobs.on_it({'filesystems': [], 'partitions': 0}).startswith('Nothing'))
+        self.assertIn('blankThen = lookedBlank(row);', page)
+        self.assertTrue(storage_jobs.blank({'filesystems': [], 'partitions': 0}))
+        self.assertFalse(storage_jobs.blank({'filesystems': [], 'partitions': 1}))
         self.assertIn("nodes.push(drivesGrid(away, row => awayDriveCard(row, busy), 'Not connected', ''));", page)
         self.assertIn("releaseDisk({ drive: row.drive, drive_words: name, old_copy_words: row.old_copy_words })", page)
 
