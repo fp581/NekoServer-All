@@ -931,7 +931,9 @@ def best_for(table, key, config, chosen, order):
 
 
 def in_this_pc_first(row):
-    return bool((row['device'] or {}).get('network')), -size_bytes(row)
+    """An internal drive before a USB drive, before one on a NAS, then the biggest: a USB
+    drive can be unplugged or knocked loose, and it is the one to keep for the offline backup."""
+    return bool((row['device'] or {}).get('network')), row['kind'] == 'usb', -size_bytes(row)
 
 
 def ssd_first(row):
@@ -947,11 +949,13 @@ def recommended(table, config):
     """The drive setup would choose for each role, so that a person who changes nothing
     gets a sensible layout: {'data_ssd': row or None, 'media_hdd': ..., 'usb': ...}.
 
-    The media and backups get the biggest drive of their own that can hold them (one in
-    this PC before one on a NAS); the apps get an SSD among the others, the
-    biggest, else any other drive; the offline backup gets a USB drive that is neither.
-    With three drives that is the classic three-drive layout. The disk Linux
-    runs from is recommended only where no drive of its own can have the role; with one
+    The media and backups get the biggest drive of their own that can hold them (one inside
+    this PC before a USB drive, and either before one on a NAS); the apps get an SSD among the
+    others inside this PC, the biggest, else another drive inside it, else the disk Linux runs
+    from, and a USB drive only when that cannot hold them (apps_drive); the offline backup gets
+    a USB drive that is neither. With three drives that is the classic three-drive layout.
+    The disk Linux runs from is recommended only where no drive of its own can have the role
+    (for the apps: none inside this PC); with one
     drive of its own, both are on it, unless that drive is a hard disk and Linux runs from
     an SSD with room for the apps: the apps then stay on the SSD (apps_beside_media). A
     role that has its drive already keeps it, and that drive is offered for no other."""
@@ -959,7 +963,7 @@ def recommended(table, config):
     if chosen['media_hdd'] is None:
         chosen['media_hdd'] = best_for(table, 'media_hdd', config, chosen, in_this_pc_first)
     if chosen['data_ssd'] is None:
-        chosen['data_ssd'] = best_for(table, 'data_ssd', config, chosen, ssd_first)
+        chosen['data_ssd'] = apps_drive(table, config, chosen)
         # No other drive of its own: both on that one drive, before the disk Linux runs from.
         chosen['data_ssd'] = apps_beside_media(chosen['data_ssd'], chosen['media_hdd'], config)
     # The apps' drive chosen, and no other drive of its own for the backups: that one, before the system disk.
@@ -979,6 +983,17 @@ def chosen_before_back(table, config):
     return {
         key: row for key, row in rows.items() if row is not None and has[key] is None and not verdict(row, key, config)
     }
+
+
+def apps_drive(table, config, chosen):
+    """The apps' drive: the best one inside this PC of their own (an SSD first), else the disk
+    Linux runs from when it can hold them, and only then a USB drive: a USB drive can be
+    unplugged or knocked loose, and it is the one to keep for the offline backup."""
+    inside = [row for row in drives_of_their_own(table, 'data_ssd', config, chosen) if row['kind'] != 'usb']
+    if inside:
+        return min(inside, key=ssd_first)
+    system = next((row for row in table if row['system'] and not verdict(row, 'data_ssd', config)), None)
+    return system or best_for(table, 'data_ssd', config, chosen, ssd_first)
 
 
 def apps_beside_media(apps, media, config):

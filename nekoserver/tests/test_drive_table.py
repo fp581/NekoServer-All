@@ -414,6 +414,28 @@ class QuestionTests(DriveListCase):
             best = drive_table.recommended(self.table(inventory={'blockdevices': [system, hard_disk]}), dict(FOLDERS))
             self.assertEqual(best['data_ssd']['uuid'], 'hdd-0001')
 
+    def test_the_media_drive_is_an_internal_one_before_a_usb_drive(self):
+        """A USB drive of the same size as an internal one, or bigger, listed first: the media
+        and backups go on the internal drive (a USB drive can be unplugged or knocked loose),
+        the apps stay on Linux's SSD rather than go to the USB drive, and the USB drive is left
+        for the offline backup. Found on a test server's install."""
+        system = INVENTORY['blockdevices'][2]  # the NVMe SSD Linux runs from
+        internal = INVENTORY['blockdevices'][4]  # a 1.8 TB hard disk on SATA
+        for size in ('1.8T', '3.6T'):
+            with self.subTest(usb_size=size):
+                usb = disk('sdh', size, 'WD Elements', 'usb', True, part('sdh1', 'ext4', 'usb-hdd-01', size, 'big'))
+                rows = self.table(inventory={'blockdevices': [system, usb, internal]})
+                with mock.patch.object(drive_table, 'system_verdict', return_value=''):
+                    best = drive_table.recommended(rows, dict(FOLDERS))
+                self.assertEqual(best['media_hdd']['uuid'], 'hdd-0001')
+                self.assertTrue(best['data_ssd']['system'])
+                self.assertEqual(best['usb']['uuid'], 'usb-hdd-01')
+        # With only a USB drive of its own, it still takes the media.
+        usb = disk('sdh', '1.8T', 'WD Elements', 'usb', True, part('sdh1', 'ext4', 'usb-hdd-01', '1.8T', 'big'))
+        with mock.patch.object(drive_table, 'system_verdict', return_value=''):
+            best = drive_table.recommended(self.table(inventory={'blockdevices': [system, usb]}), dict(FOLDERS))
+        self.assertEqual(best['media_hdd']['uuid'], 'usb-hdd-01')
+
     def test_what_setup_recommends_follows_each_disks_kind_and_never_its_words(self):
         """The USB drive for the offline backup, an SSD for the apps and the apps kept on Linux's SSD
         beside a hard disk: the same choices with every row's type said in other words."""
