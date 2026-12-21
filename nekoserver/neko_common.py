@@ -1027,6 +1027,16 @@ def _copy_ledger(path, out, root, entries, how, replace, retire):
     return [rel for rel in entries if rel in added] + [rel for rel in retire if rel in retired]
 
 
+def in_english():
+    """The environment for a program whose messages are read here: its messages in English
+    (LC_ALL=C) whatever language the PC is set to, so a translated message is never taken
+    for another. LANGUAGE is dropped: it can override the language of the messages even
+    under LC_ALL."""
+    found = {key: value for key, value in os.environ.items() if key != 'LANGUAGE'}
+    found['LC_ALL'] = 'C'
+    return found
+
+
 class Fact(str):
     """A log line that is also a fact another step acts on (the Media folders page reads
     them, media_locations.py): `kind` names it, so no reader looks for words in the line."""

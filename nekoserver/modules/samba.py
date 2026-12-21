@@ -5,6 +5,7 @@ import network_access
 from pathlib import Path
 import host
 from neko_common import (
+    in_english,
     look_alike_letters,
     printable,
     safe_path,
@@ -358,7 +359,8 @@ def samba_account(settings, previous=None):
 
 
 def call(args, timeout=180):
-    p = subprocess.run(args, text=True, capture_output=True, timeout=timeout, check=False)
+    # In English: its "Created symlink" notices are left out by their words below.
+    p = subprocess.run(args, text=True, capture_output=True, timeout=timeout, check=False, env=in_english())
     if p.returncode:
         # systemctl enable --now prints its "Created symlink" notices too; the reason is
         # in the other lines ("Job for smb.service failed ...").

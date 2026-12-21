@@ -32,6 +32,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from neko_common import in_english
+
 TRANSPORT = 'nfs'
 PORT = 2049  # NFS's port
 # How Linux names a mounted shared folder: NFS version 4, or version 3.
@@ -152,7 +154,8 @@ def mounted(found):
 
 
 def run_tool(argv, timeout=60, run=subprocess.run):
-    return run(argv, capture_output=True, text=True, timeout=timeout, check=False)
+    """A tool run with its messages in English: mount_refused reads mount.nfs's."""
+    return run(argv, capture_output=True, text=True, timeout=timeout, check=False, env=in_english())
 
 
 def answers(host, timeout=5, port=PORT):

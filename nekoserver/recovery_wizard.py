@@ -39,6 +39,10 @@ import guided_setup
 import nfs_exports
 from neko_restore import read_at_most
 from neko_common import typed_folder as typed_folder_named
+
+# tar's messages ("Not found in archive") are read in English whatever language the PC is
+# set to, or a password list without an app's .env would be refused as damaged.
+from neko_common import in_english
 from neko_common import (
     cards_enabled,
     take_places,
@@ -2059,16 +2063,6 @@ def recorded_checksum(run, name):
 # Compose .env and Nextcloud's config.php only for the apps installed.
 PASSWORD_FILES = ('secrets/accounts',)
 APP_PASSWORD_FILES = ('compose/*/.env', 'appdata/nextcloud/html/config/config.php')
-
-
-def in_english():
-    """The environment for a program whose messages are read here (tar's "Not found in
-    archive"): its messages in English whatever language the PC is set to, or a password
-    list without an app's .env would be refused as damaged. LANGUAGE is dropped: it can
-    override the language of the messages even under LC_ALL."""
-    found = {key: value for key, value in os.environ.items() if key != 'LANGUAGE'}
-    found['LC_ALL'] = 'C'
-    return found
 
 
 def not_found_only(said, optional):

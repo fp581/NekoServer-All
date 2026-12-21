@@ -13,6 +13,7 @@ import sys
 import types
 from pathlib import Path
 from neko_common import (
+    in_english,
     nextcloud_enabled,
     atomic_json,
     atomic_write,
@@ -43,7 +44,8 @@ def window_row(answer):
 
 
 def call(argv, timeout=30):
-    p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
+    """A tool's output, read with its messages in English (btrfs's "Some devices missing")."""
+    p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False, env=in_english())
     if p.returncode:
         raise RuntimeError(f'{argv[0]} failed: {p.stderr.strip()[:400]}')
     return p.stdout.strip()
