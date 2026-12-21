@@ -1429,6 +1429,11 @@ fn nest_waits(op: &str, journals: &[&Path; 7]) -> Option<Value> {
     job_waits(change, journals)
 }
 
+/// Why "Run now" of a backup is refused while another job is at work (`why`,
+/// assist::job_blocked), with when to try again.
+fn not_now(why: &str) -> String {
+    format!("Not now: {why}. Try again when it is done.")
+}
 /// The refusal of a change that waits for another job (apps::waits_for), in its words.
 fn job_waits(change: apps::Change, journals: &[&Path; 7]) -> Option<Value> {
     let job = apps::waits_for(change, journals)?;
@@ -1768,10 +1773,7 @@ fn run_repair(
             if let Some(why) =
                 assist::job_blocked(Path::new(*common::OPERATION_LOCK), &assist::unit_active)
             {
-                return refuse(
-                    "E47",
-                    &format!("Not now: {why}. Try again when it is done."),
-                );
+                return refuse("E47", &not_now(&why));
             }
             if let Some(refused) = job_drive_missing(&common::json(config, 64000)) {
                 return refused;
@@ -3801,6 +3803,15 @@ mod tests {
         assert!(!board.0.join("run/originals.json").exists());
     }
 
+    /// "Run now" refused while setup runs says when to try again once (it said
+    /// "Try again when it is done" twice).
+    #[test]
+    fn a_backup_refused_while_setup_runs_says_when_to_try_again_once() {
+        assert_eq!(
+            not_now(assist::SETUP_RUNNING),
+            "Not now: Setup is running. Try again when it is done."
+        );
+    }
     /// Detection that its wait stopped says the wait's reason (too warm, Stop pressed);
     /// a failure is said as it is, even one whose words happen to be "Stopped".
     #[test]

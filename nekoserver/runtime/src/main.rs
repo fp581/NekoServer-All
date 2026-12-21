@@ -84,24 +84,31 @@ fn main() {
             println!("{}", common::sanitize(&e.to_string()));
             return;
         }
-        let stage = common::current_stage();
-        let reason = common::sanitize(&e.to_string());
-        // A reason that already ends a sentence (or was cut with "…") gets no second full stop.
-        let stop = if reason.ends_with(['.', '…', '!', '?']) {
-            ""
-        } else {
-            "."
-        };
-        eprintln!(
-            "NekoServer runtime failed{}: {reason}{stop} No success recorded.",
-            if stage.is_empty() {
-                String::new()
-            } else {
-                format!(" while {stage}")
-            },
-        );
+        for line in failure_lines(&common::current_stage(), &e) {
+            eprintln!("{line}");
+        }
         std::process::exit(1)
     }
+}
+/// What a failed run says on its error output. Its last line is the reason, framed as
+/// setup reads it (native_runtime.py reason_of): the step it was at, when there is one,
+/// goes on a line of its own before it, so it never ends up inside setup's reason.
+fn failure_lines(stage: &str, e: &Error) -> Vec<String> {
+    let reason = common::sanitize(&e.to_string());
+    // A reason that already ends a sentence (or was cut with "…") gets no second full stop.
+    let stop = if reason.ends_with(['.', '…', '!', '?']) {
+        ""
+    } else {
+        "."
+    };
+    let mut lines = vec![];
+    if !stage.is_empty() {
+        lines.push(format!("NekoServer runtime failed while {stage}."));
+    }
+    lines.push(format!(
+        "NekoServer runtime failed: {reason}{stop} No success recorded."
+    ));
+    lines
 }
 /// What runtime/build.py looks for in the binary it copies: the mark it gave this build
 /// (NEKOSERVER_BUILD_MARK), so a binary another build put in a shared build folder is
@@ -264,5 +271,29 @@ fn entry() -> Result<()> {
         "seal-passwords" => backup::seal_passwords(&a),
         "weekly" => backup::weekly(&a),
         _ => unreachable!(),
+    }
+}
+
+#[cfg(test)]
+mod failure_tests {
+    use super::*;
+
+    /// The step a run was at goes on its own line: setup reads the last line's reason
+    /// between "NekoServer runtime failed: " and " No success recorded." (it got the
+    /// whole frame when a step was named: "NekoServer runtime failed while …").
+    #[test]
+    fn the_step_a_run_failed_at_stays_out_of_setups_reason() {
+        let e = Error::new("Drive check failed: the media drive is not connected");
+        assert_eq!(
+            failure_lines("checking the drives", &e),
+            [
+                "NekoServer runtime failed while checking the drives.",
+                "NekoServer runtime failed: Drive check failed: the media drive is not connected. No success recorded."
+            ]
+        );
+        assert_eq!(
+            failure_lines("", &Error::new("Run it as root.")),
+            ["NekoServer runtime failed: Run it as root. No success recorded."]
+        );
     }
 }

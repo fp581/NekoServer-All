@@ -1082,9 +1082,12 @@ pub fn repair(
 /// Why a backup cannot be started now, or None: setup is running, an upgrade or a drive
 /// move is under way, a job is at work or waits to be finished, or another NekoServer job
 /// is running (each job holds its own lock while it runs).
+/// Why a backup cannot start while setup runs (`job_blocked`); the page's refusal adds
+/// when to try again (control.rs).
+pub(crate) const SETUP_RUNNING: &str = "Setup is running";
 pub fn job_blocked(operation_lock: &Path, active: &dyn Fn(&str) -> bool) -> Option<String> {
     if common::setup_running() {
-        return Some("Setup is running. Try again when it is done".into());
+        return Some(SETUP_RUNNING.into());
     }
     if held(operation_lock) {
         return Some("A NekoServer upgrade or a move to a new drive is running".into());
