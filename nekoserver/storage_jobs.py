@@ -22,6 +22,7 @@ import types
 from pathlib import Path
 
 from neko_common import SHARED
+from setup_progress import LOG_FINISHED, LOG_NEEDS_SETUP, LOG_PASS, LOG_UNAVAILABLE, STEP_MARKERS
 
 # Disks are told apart by their names under /dev/disk/by-id, never by /dev/sdX alone.
 BY_ID = Path('/dev/disk/by-id')
@@ -3371,12 +3372,10 @@ KIND_STEPS = {
     'music': ('media', 'music', 'music_backup', 'samba'),
     'backups': ('app_backup', 'host_backup', 'photo_backup', 'maintenance', 'backup_cards'),
 }
-# The installer's log markers (installer.MARKERS writes them): a format, read in logs an older
-# release wrote too, so never reworded or translated.
-PASSED, NEEDS_SETUP, NOT_HERE = 'PASS', 'NEEDS SETUP', 'UNAVAILABLE'
-STEP_MARKERS = ('START', PASSED, 'FAILED', NEEDS_SETUP, NOT_HERE, 'BLOCKED')
-FINISHED_MARKER = 'Finished:'
-STEP_LINE = re.compile(r'(?:^|\] )(' + '|'.join(STEP_MARKERS) + r') ([a-z_]+)')
+# The installer's log markers, as it writes them (setup_progress holds them, a format read in
+# logs an older release wrote too): a step line's marker, then its step.
+PASSED, NEEDS_SETUP, NOT_HERE = (marker.strip() for marker in (LOG_PASS, LOG_NEEDS_SETUP, LOG_UNAVAILABLE))
+STEP_LINE = re.compile(r'(?:^|\] )(' + '|'.join(marker.strip() for marker in STEP_MARKERS) + r') ([a-z_]+)')
 FINE = (PASSED, NOT_HERE)
 # NEEDS SETUP is a pass only for the backup steps (their drive not plugged in): a step that
 # points an app at its folders may stop for the person before it wrote them.
@@ -3396,7 +3395,7 @@ def refused_place(job, kind):
         found = STEP_LINE.search(line)
         if found:
             last[found[2]], ended = found[1], False
-        elif FINISHED_MARKER in line:
+        elif LOG_FINISHED in line:
             ended = True
     return not ended or any(
         last.get(step, PASSED) not in (*FINE, *((NEEDS_SETUP,) if step in BACKUP_STEPS else ()))

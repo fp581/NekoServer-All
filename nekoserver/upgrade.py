@@ -428,7 +428,7 @@ def setup_problem(setup, project, settings, account, log_file, failing=()):
         return None
     said = log_since(log_file, written)
     failed = FAILED_LINE.findall(said)
-    new = [line for line in failed if line[len('FAILED ') :].split(':')[0] not in failing]
+    new = [line for line in failed if line[len(installer.LOG_FAILED) :].split(':')[0] not in failing]
     if new or (code == installer.STEP_FAILED and not failed):
         return f'its setup ended with a failed step ({"; ".join(new) or f"exit code {code}"}; the log: {log_file})'
     if code in (installer.WAITING, installer.STEP_FAILED) and FINISHED_LINE.search(said):
@@ -455,10 +455,13 @@ class SetupRefused(str):
 # a step that failed, the end of a run, and any line of a run that began (a step started
 # or the end), which install.sh's own refusals never reach. A protocol between releases,
 # never reworded or translated: this release reads the log of the release it upgrades to,
-# and the way back reads the older release's (tests pin the bytes).
-FAILED_LINE = re.compile(r'^\[[^\]\n]*\] (FAILED .*)$', re.MULTILINE)
-FINISHED_LINE = re.compile(r'^\[[^\]\n]*\] Finished: ', re.MULTILINE)
-STARTED_LINE = re.compile(r'^\[([^\]\n]*)\] (START |Finished: )', re.MULTILINE)
+# and the way back reads the older release's (setup_progress holds the markers;
+# tests/test_installer_log_format.py pins their bytes).
+FAILED_LINE = re.compile(r'^\[[^\]\n]*\] (' + installer.LOG_FAILED + '.*)$', re.MULTILINE)
+FINISHED_LINE = re.compile(r'^\[[^\]\n]*\] ' + installer.LOG_FINISHED + ' ', re.MULTILINE)
+STARTED_LINE = re.compile(
+    r'^\[([^\]\n]*)\] (' + installer.LOG_START + '|' + installer.LOG_FINISHED + ' )', re.MULTILINE
+)
 # A setup that changed nothing: install.sh refused (a pending restart, the setup lock).
 REFUSED = 'its setup stopped before any step ran'
 # install.sh's exit code when only setup run in a terminal can go on (NEKOSERVER_KEEP_SYSTEM:
