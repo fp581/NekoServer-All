@@ -9500,7 +9500,7 @@ const KEPT_VALUES = {
   motion: ['system', 'on', 'off']
 };
 // edits: how many times a choice was made here (an answer asked for before one is old).
-const PREFS = { who: null, kept: false, asked: false, asking: false, edits: 0 };
+const PREFS = { who: null, local: false, kept: false, asked: false, asking: false, edits: 0 };
 function preferencesNow() {
   const kept = key => {
     const value = readStore(key, KEPT_FIRST[key]);
@@ -9533,7 +9533,15 @@ async function askPreferences(body) {
 function whoIsAsking(answer) {
   PREFS.asked = true;
   PREFS.who = typeof answer.who === 'string' ? answer.who : null;
+  PREFS.local = askedOnServer(answer);
   PREFS.kept = answer.kept === true;
+}
+/* The name a runtime of 2.0.0-rc.14 or earlier gives the browser on the server itself, the
+ * only way it says so (it sends no `local`). Kept as it was for that older runtime. */
+const OLD_LOCAL_WHO = 'this server';
+/* Whether the preferences answer is for the browser on the server itself. */
+function askedOnServer(answer) {
+  return typeof answer.local === 'boolean' ? answer.local : answer.who === OLD_LOCAL_WHO;
 }
 /* What the server keeps for this person, taken over what this browser had (they chose
  * it on another device since). A theme this release does not have is left alone. */
@@ -9613,7 +9621,7 @@ function themesRemembered() {
   if (!PREFS.asked) {
     return 'Your theme is saved in this browser.';
   }
-  if (PREFS.kept && PREFS.who === 'this server') {
+  if (PREFS.kept && PREFS.local) {
     return 'Your theme is saved for the browser on the server itself.';
   }
   if (PREFS.kept && PREFS.who) {

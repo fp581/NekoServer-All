@@ -180,5 +180,28 @@ class FanPresetTests(unittest.TestCase):
         self.assertEqual(len({json.dumps(c) for c in presets['curves']}), 3)
 
 
+@unittest.skipUnless(NODE, 'node is not installed')
+class ThemesRememberedTests(unittest.TestCase):
+    """Who the Themes page says a theme is kept for: the browser on the server itself is
+    known by the server's `local`, not by the name it shows for it (B10)."""
+
+    ON_SERVER = 'Your theme is saved for the browser on the server itself.'
+
+    def said(self, **answer):
+        return page(('themesKept', [{'ok': True, 'kept': True, 'preferences': None, **answer}]))[0][1]
+
+    def test_the_server_itself_is_known_by_its_flag(self):
+        self.assertEqual(self.said(who='the box in the cupboard', local=True), self.ON_SERVER)
+        self.assertEqual(
+            self.said(who='amy@example.com', local=False),
+            'Your theme is saved for amy@example.com, on every device where you open the dashboard through Tailscale.',
+        )
+
+    def test_a_server_that_sends_no_flag_is_read_by_its_old_name(self):
+        # The runtime of 2.0.0-rc.14 and earlier answers with the name only.
+        self.assertEqual(self.said(who='this server'), self.ON_SERVER)
+        self.assertIn('for amy@example.com,', self.said(who='amy@example.com'))
+
+
 if __name__ == '__main__':
     unittest.main()
