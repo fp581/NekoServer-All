@@ -457,27 +457,56 @@ class UpgradeTests(unittest.TestCase):
         # The second look asked nothing_at_work again: a lock taken in between came first
         # in its answer, and the upgrade went on over the unfinished monthly update.
         finish, asked = self.unfinished_monthly_update(finished=True)
-        looks = iter([None, 'The backups are at work'])
-        with mock.patch.object(upgrade, 'nothing_at_work', side_effect=lambda **kw: next(looks, None)):
+        looks = iter([None, (upgrade.SHARED_LOCK, 'The backups are at work')])
+        with mock.patch.object(upgrade, 'work_at_hand', side_effect=lambda **kw: next(looks, None)):
             self.assertEqual(self.upgrade(self.setup(0), finish_run=finish), 0)
         self.assertEqual(len(asked), 1)
 
     def test_the_backups_lock_the_update_night_hands_over_is_waited_for(self):
         # The night lets go of it once this run holds the operation lock; a backup taking it
         # then gives way. A backup still holding it after a minute refuses the upgrade.
-        held = upgrade.SHARED_LOCK_HELD
+        held = (upgrade.SHARED_LOCK, upgrade.SHARED_LOCK_HELD)
         for looks, refused in (([held, held, None], False), ([held] * 20, True)):
             with self.subTest(refused=refused):
                 answers = iter(looks)
                 with (
                     mock.patch.object(upgrade, 'room_short', return_value=None),
                     mock.patch.object(upgrade, 'restart_pending', return_value=None),
-                    mock.patch.object(upgrade, 'nothing_at_work', side_effect=lambda **kw: next(answers)),
+                    mock.patch.object(upgrade, 'work_at_hand', side_effect=lambda **kw: next(answers)),
                     mock.patch.object(upgrade.time, 'sleep') as slept,
                 ):
                     reason = upgrade.refusal_before_start(NEWER, {}, None, None, None)
                 self.assertEqual(reason is not None, refused)
                 self.assertEqual(slept.call_count, 12 if refused else 2)
+
+    def test_the_backups_lock_is_waited_for_by_its_code_not_its_words(self):
+        """What holds the upgrade back is told by a code: other words for the backups' lock
+        are still waited for, a minute at most."""
+        answers = iter([(upgrade.SHARED_LOCK, 'Made-up words for the backups at work')] * 2 + [None])
+        with (
+            mock.patch.object(upgrade, 'room_short', return_value=None),
+            mock.patch.object(upgrade, 'restart_pending', return_value=None),
+            mock.patch.object(upgrade, 'work_at_hand', side_effect=lambda **kw: next(answers)),
+            mock.patch.object(upgrade.time, 'sleep') as slept,
+        ):
+            self.assertIsNone(upgrade.refusal_before_start(NEWER, {}, None, None, None))
+        self.assertEqual(slept.call_count, 2)
+
+    def test_the_backups_lock_held_is_said_in_its_words_and_named_by_its_code(self):
+        import fcntl
+
+        with tempfile.TemporaryDirectory() as folder, open(Path(folder) / 'recovery.lock', 'a') as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            free = Path(folder) / 'setup.lock'
+            with (
+                mock.patch.object(upgrade, 'MIGRATE_JOURNAL', Path(folder) / 'migrate.json'),
+                mock.patch.object(upgrade.storage_jobs, 'STATE', Path(folder)),
+            ):
+                looks = dict(lock=free, journal=Path(folder) / 'j', recovery=Path(folder) / 'recovery.lock')
+                found = upgrade.work_at_hand(**looks, monthly=False)
+                said = upgrade.nothing_at_work(**looks, monthly=False)
+        self.assertEqual(found, (upgrade.SHARED_LOCK, upgrade.SHARED_LOCK_HELD))
+        self.assertEqual(said, upgrade.SHARED_LOCK_HELD)
 
     def test_setup_at_work_is_waited_for_before_a_monthly_update_is_finished(self):
         finish, asked = self.unfinished_monthly_update(finished=True)

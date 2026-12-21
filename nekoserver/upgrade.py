@@ -132,30 +132,41 @@ SHARED_LOCK_HELD = (
 )
 
 
-def nothing_at_work(lock=SETUP_LOCK, journal=JOURNAL, maintenance=None, recovery=None, monthly=True):
-    """Why the upgrade cannot start now, or None. Setup holds its lock while it runs;
-    an unfinished app update or monthly check is finished first (`monthly`: looked at
-    too), and a Drives page change or a move to another drive that is not finished
-    stops it; an upgrade already recorded is not started twice. The backups' lock is tried
-    too: a backup or an app update at work is waited for by setup, but an upgrade would
-    then sit for hours."""
+# What work_at_hand found, by its code.
+SETUP_RUNNING = 'setup_running'
+SHARED_LOCK = 'shared_lock'  # the backups' shared lock, held (SHARED_LOCK_HELD)
+LOCK_WORDS = {SETUP_RUNNING: 'Setup (sudo bash install.sh) is running', SHARED_LOCK: SHARED_LOCK_HELD}
+
+
+def work_at_hand(lock=SETUP_LOCK, journal=JOURNAL, maintenance=None, recovery=None, monthly=True):
+    """(code, why) of the work that keeps the upgrade from starting now, or None. Setup
+    holds its lock while it runs; an unfinished app update or monthly check is finished
+    first (`monthly`: looked at too), and a Drives page change or a move to another drive
+    that is not finished stops it; an upgrade already recorded is not started twice. The
+    backups' lock is tried too: a backup or an app update at work is waited for by setup,
+    but an upgrade would then sit for hours."""
     if Path(journal).exists():
-        return 'A NekoServer upgrade is already at work (or one was cut off and is being put right)'
+        return 'upgrade', 'A NekoServer upgrade is already at work (or one was cut off and is being put right)'
     if monthly and Path(maintenance or MAINTENANCE_JOURNAL).exists():
-        return UNFINISHED_MONTHLY
+        return 'monthly_update', UNFINISHED_MONTHLY
     if Path(MIGRATE_JOURNAL).exists():
-        return (
+        return 'drive_move', (
             'A move to a new drive is not finished yet (if it stopped half way, finish it with: '
             'sudo python3 migrate.py resume)'
         )
     if (storage_jobs.STATE / storage_jobs.JOURNAL).exists():
-        return 'A change on the Drives page is not finished yet (Try again there, or Finish without that drive for a drive lost for good, or restart the computer)'
-    return held_lock_reason(
-        [
-            (lock, 'Setup (sudo bash install.sh) is running'),
-            (recovery, SHARED_LOCK_HELD),
-        ]
-    )
+        return 'drives_change', (
+            'A change on the Drives page is not finished yet (Try again there, or Finish without that drive for a '
+            'drive lost for good, or restart the computer)'
+        )
+    held = held_lock_reason([(lock, SETUP_RUNNING), (recovery, SHARED_LOCK)])
+    return (held, LOCK_WORDS[held]) if held else None
+
+
+def nothing_at_work(lock=SETUP_LOCK, journal=JOURNAL, maintenance=None, recovery=None, monthly=True):
+    """Why the upgrade cannot start now, in words (work_at_hand), or None."""
+    found = work_at_hand(lock=lock, journal=journal, maintenance=maintenance, recovery=recovery, monthly=monthly)
+    return found[1] if found else None
 
 
 def owner(config):
@@ -816,12 +827,14 @@ def refusal_before_start(tag, config, lock, journal, recovery):
     # lock (maintenance.rs start_release), and a backup that takes it after that gives way
     # to the upgrade: so that lock held is looked at again for up to a minute.
     waited = 0
-    while (busy := nothing_at_work(lock=lock, journal=journal, recovery=recovery, monthly=False)) == SHARED_LOCK_HELD:
+    while (found := work_at_hand(lock=lock, journal=journal, recovery=recovery, monthly=False)) and found[
+        0
+    ] == SHARED_LOCK:
         if waited >= 60:
             break
         time.sleep(5)
         waited += 5
-    busy = busy or restart_pending()
+    busy = (found[1] if found else None) or restart_pending()
     if busy:
         return busy + '; the upgrade did not start, nothing was changed. Try again later.'
     return None
