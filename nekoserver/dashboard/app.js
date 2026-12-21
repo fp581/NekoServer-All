@@ -71,12 +71,17 @@ function firstOf(rules, fallback) {
   }
   return fallback;
 }
+/* An element with its class and its text. Text marked technical() reads left to right in
+ * it, and text marked asGiven() in its own direction (dir="auto"). */
 function el(tag, className, content) {
   const n = document.createElement(tag);
   if (className) {
     n.className = className;
   }
-  if (content !== undefined && content !== null) {
+  if (isMarked(content)) {
+    n.textContent = content.value;
+    n.dir = content.isolated === 'technical' ? 'ltr' : 'auto';
+  } else if (content !== undefined && content !== null) {
     n.textContent = String(content);
   }
   return n;
@@ -109,9 +114,94 @@ function saveStore(key, value) {
 function joined(parts) {
   return parts.filter(Boolean).join(' · ');
 }
-/* "1 file", "3 files". */
-function plural(n, one, many = one + 's') {
-  return n + ' ' + (n === 1 ? one : many);
+/* ---------- words for people ----------
+ * So that every sentence can be translated as one whole (WRITING.md, "Writing for
+ * translation"; plans/wording-overhaul/helpers.md shows each helper with an example). The
+ * page's language and writing direction are set here and nowhere else. This block is in
+ * dashboard/app.js and in setup-gui/setup.js, word for word (the two pages share no file):
+ * test_translatable_text.py checks that the two copies match. */
+const LOCALE = 'en-GB';
+const DIRECTION = 'ltr';
+const PLURALS = new Intl.PluralRules(LOCALE);
+const LISTS = {
+  and: { type: 'conjunction', style: 'long' },
+  or: { type: 'disjunction', style: 'long' },
+  plain: { type: 'unit', style: 'short' }
+};
+// A value's place in a sentence: '{name}'.
+const MARK = /\{(\w+)\}/g;
+// Unicode's invisible isolates, which keep a value's own direction inside a sentence that
+// reads the other way: left to right for a technical value, its own for a given name.
+const ISOLATES = { technical: ['⁦', '⁩'], given: ['⁨', '⁩'] };
+
+/* The page's language and direction, on its root element (<html>). */
+function showLanguage(root) {
+  root.lang = LOCALE;
+  root.dir = DIRECTION;
+}
+/* A value that is never translated and always reads left to right: a command, a path, an
+ * address, a serial number, a setting's name, an error code. */
+function technical(value) {
+  return Object.freeze({ isolated: 'technical', value: String(value) });
+}
+/* A name a person or another app gave (a drive's label, a folder, an app's own name, a
+ * family member): shown as it was given, in the direction it is written in. */
+function asGiven(value) {
+  return Object.freeze({ isolated: 'given', value: String(value) });
+}
+function isMarked(value) {
+  return value !== null && typeof value === 'object' && Object.hasOwn(ISOLATES, value.isolated);
+}
+/* A value as text in a sentence. A marked one is set apart by the isolates only on a page
+ * that reads right to left: left to right, it needs none. */
+function plainValue(value) {
+  if (!isMarked(value)) {
+    return String(value);
+  }
+  if (DIRECTION === 'ltr') {
+    return value.value;
+  }
+  const [start, end] = ISOLATES[value.isolated];
+  return start + value.value + end;
+}
+/* A sentence with its named values put in: filled('Back up {folder}', { folder: 'Photos' }).
+ * A mark that `named` does not name stays as it is. */
+function filled(sentence, named) {
+  return sentence.replace(MARK, (mark, key) => (Object.hasOwn(named, key) ? plainValue(named[key]) : mark));
+}
+/* A sentence about a number, in the form the language's plural rules choose for it. Each
+ * form is a whole sentence, '{count}' standing for the number: counted(2, { one: '{count}
+ * backup failed', other: '{count} backups failed' }). English has `one` and `other`; a
+ * language with more forms (`two`, `few`, `many`) adds them, and `other` stands in for any
+ * form not given. `named`: the sentence's other values, and `count` too, to show the number
+ * some other way than as it is. */
+function counted(n, forms, named) {
+  return filled(forms[PLURALS.select(n)] ?? forms.other, { count: n, ...named });
+}
+/* A list as the language says it: listed(['A', 'B', 'C']) is "A, B and C"; with 'or',
+ * "A, B or C"; 'plain' is a list that is not part of a sentence: "A, B, C". */
+function listed(items, how = 'and') {
+  return new Intl.ListFormat(LOCALE, LISTS[how]).format(items.map(plainValue));
+}
+/* ---------- end of words for people ---------- */
+
+/* Counts said in several places, each form a whole phrase (counted()). */
+const FILES = { one: '{count} file', other: '{count} files' };
+const BACKUPS = { one: '{count} backup', other: '{count} backups' };
+
+/* A sentence with its named values put in, as nodes for the page: a value marked
+ * technical() or asGiven() is in a <bdi> of its own (el above), so it keeps its direction in
+ * a sentence that reads the other way. */
+function filledNodes(sentence, named) {
+  const nodes = sentence.split(MARK).map((part, i) => (i % 2 ? markNode(part, named) : document.createTextNode(part)));
+  return nodes.filter(node => node.textContent !== '');
+}
+// split() gives the sentence's words and the names in its marks by turns.
+function markNode(key, named) {
+  return Object.hasOwn(named, key) ? valueNode(named[key]) : document.createTextNode('{' + key + '}');
+}
+function valueNode(value) {
+  return isMarked(value) ? el('bdi', '', value) : document.createTextNode(String(value));
 }
 
 /* ---------- formatting ---------- */
@@ -159,7 +249,7 @@ function ago(at) {
   if (d < 86400) {
     return Math.floor(d / 3600) + ' h ago';
   }
-  return plural(Math.floor(d / 86400), 'day') + ' ago'; // not "1 days ago"
+  return counted(Math.floor(d / 86400), { one: '{count} day ago', other: '{count} days ago' });
 }
 function duration(s) {
   if (!numeric(s) || s < 0) {
@@ -310,7 +400,7 @@ const ERRORS = {
   E11: ['Can’t read the latest readings', 'This usually fixes itself within a minute. If not, run setup again.'],
   E12: [
     'The readings are out of date',
-    'The service that takes readings has stopped. Help shows the command to check it.'
+    'No new readings have arrived. Help shows the command to check the service that takes them.'
   ],
   E20: [
     'No live readings right now',
@@ -448,6 +538,8 @@ function validStatus(raw) {
     applications: rows(raw.applications, 20),
     storage: rows(raw.storage, 20),
     backups: rows(raw.backups, 30).filter(backupInUse),
+    // Whether the collector listed a copy job at all, in use or not (backupsVerdict).
+    backups_listed: copyJobListed(rows(raw.backups, 30)),
     alerts: rows(raw.alerts),
     integrity: rows(raw.integrity, 20),
     history: rows(raw.history, 120),
@@ -555,9 +647,6 @@ function liveFresh() {
 /* The live readings to show as current, or null (the page then says what it shows). */
 function currentLive() {
   return liveFresh() ? state.live : null;
-}
-function criticalCount() {
-  return state.issues.filter(i => i.level === 'critical').length;
 }
 
 /* ---------- shared pieces ---------- */
@@ -867,7 +956,10 @@ function appIssues(s, add) {
   }
   // Setup stopped before it got to these apps: one item saying so, not one per app.
   if (notSetUp.length) {
-    const names = notSetUp.map(a => appSpec(a.id, a).name).join(', ');
+    const names = listed(
+      notSetUp.map(a => appSpec(a.id, a).name),
+      'plain'
+    );
     add(
       'setup-unfinished',
       'Setup isn’t finished yet',
@@ -889,7 +981,7 @@ function arrayShown(a) {
   const names = words(a.holds_names)
     .map(n => text(n))
     .filter(Boolean);
-  return text(a.name, 'Drive array') + (names.length ? ' (' + names.join(', ') + ')' : '');
+  return text(a.name, 'Drive array') + (names.length ? ' (' + listed(names, 'plain') + ')' : '');
 }
 // A drive array that lost a drive, and (while it rebuilds) how far the rebuild is.
 function arrayLostIssues(a, shown, reason, add) {
@@ -926,30 +1018,43 @@ function arrayIssues(s, add) {
     }
   }
 }
+/* The page's own alert for a drive that is not mounted as it should be, when the server
+ * sent none, by its status: [title, what to do]. Each is said as what it is (driveState). */
+const NEVER_FORMAT = 'Never format a drive to make this message go away.';
+const DRIVE_AWAY_ALERTS = {
+  wrong_drive: [
+    '{name}: different drive detected',
+    filled(
+      'Another drive is connected in its place, or this one was reformatted or replaced. If you reformatted or replaced it on purpose, run setup again so NekoServer learns the new one: {command}. Otherwise connect the drive you chose at setup and restart your server.',
+      { command: technical(SETUP_COMMAND) }
+    )
+  ],
+  unavailable: [
+    '{name} is not responding',
+    'It is connected, but it did not answer when its space was checked. If this continues, check its cable and power, then restart your server. ' +
+      NEVER_FORMAT
+  ],
+  missing: ['{name} is not connected', 'Check that the drive is plugged in and switched on. ' + NEVER_FORMAT]
+};
+function awayIssue(disk, name) {
+  const [title, detail] = DRIVE_AWAY_ALERTS[disk.status] || DRIVE_AWAY_ALERTS.missing;
+  return [filled(title, { name }), detail];
+}
 function driveIssues(s, add) {
   arrayIssues(s, add);
   for (const disk of s.storage) {
     const name = text(disk.name, 'Drive'),
       smart = object(disk.smart);
     if (disk.status !== 'mounted') {
-      add(
-        'mount:' + disk.id,
-        name + ' is not connected',
-        'Check that the drive is plugged in and switched on. Never format a drive to make this message go away.',
-        'storage',
-        'critical'
-      );
+      add('mount:' + disk.id, ...awayIssue(disk, name), 'storage', 'critical');
     } else if (disk.read_only === true) {
       add(
         'mount:' + disk.id,
         name + ' stopped taking new files',
-        'Linux stopped writing to it after errors. The apps that save files there are stopped. To check the drive, run  ' +
-          RECOVER_COMMAND +
-          '  and choose "' +
-          MENU_DRIVES +
-          '", then "' +
-          MENU_CHECK_DRIVE +
-          '".',
+        filled(
+          'Linux stopped writing to it after errors. The apps that save files there are stopped. To check the drive, run  {command}  and choose "{menu}", then "{choice}".',
+          { command: technical(RECOVER_COMMAND), menu: MENU_DRIVES, choice: MENU_CHECK_DRIVE }
+        ),
         'storage',
         'critical'
       );
@@ -1079,8 +1184,10 @@ function otherIssues(s, add) {
     add(
       'integrity:' + check.id,
       text(check.name, 'Backup copy') + ' has damaged or missing files',
-      plural(integrityBad(check), 'file needs', 'files need') +
-        ' a look. Don’t delete any copy. Follow the repair guide.',
+      counted(integrityBad(check), {
+        one: '{count} file needs a look. Don’t delete any copy. Follow the repair guide.',
+        other: '{count} files need a look. Don’t delete any copy. Follow the repair guide.'
+      }),
       'integrity',
       'critical'
     );
@@ -1141,6 +1248,20 @@ function collectIssues(s) {
 }
 
 /* ---------- chrome: banner, connection, counts ---------- */
+/* The server's readings could not be fetched, or the last ones are old: what the page
+ * shows is out of date. */
+function readingsOld() {
+  return !!state.statusError || (!!state.status && statusStale());
+}
+/* The other feeds the open page has lost while the readings are current, in the order the
+ * banner names them: [its error code, what the menu says meanwhile]. */
+function lostFeeds() {
+  return [
+    [LIVE_ROUTES.has(state.route) && state.liveError, 'Live readings unavailable'],
+    [state.route === 'processes' && state.processError, 'Process list unavailable'],
+    [NEEDS_CONTROL.has(state.route) && state.controlError, 'Controls unavailable']
+  ].filter(([code]) => code);
+}
 function problem() {
   if (state.statusError) {
     return state.statusError;
@@ -1148,16 +1269,7 @@ function problem() {
   if (state.status && statusStale()) {
     return 'E12';
   }
-  if (LIVE_ROUTES.has(state.route) && state.liveError) {
-    return state.liveError;
-  }
-  if (state.route === 'processes' && state.processError) {
-    return state.processError;
-  }
-  if (NEEDS_CONTROL.has(state.route) && state.controlError) {
-    return state.controlError;
-  }
-  return null;
+  return lostFeeds()[0]?.[0] ?? null;
 }
 /* Pages whose work is done by the control service: while it can't be reached (E21), they
  * say so at the top, not only after a button is pressed or a PIN typed. */
@@ -1171,16 +1283,35 @@ function renderProblem(code, s) {
   $('problem-title').textContent = codeLine(code) + '. ';
   $('problem-detail').textContent = ERRORS[code][1] + since;
 }
-/* The server's overall state for the sidebar: [dot level, words]. */
+/* How many alerts there are, said alike in the menu and on Home: [level, words], or null
+ * with none. Urgent ones are named as urgent. */
+function alertsCount(issues) {
+  const all = issues.length,
+    urgent = issues.filter(i => i.level === 'critical').length;
+  return firstOf(
+    [
+      [!all, null],
+      [!urgent, ['warning', counted(all, { one: '{count} alert', other: '{count} alerts' })]],
+      [urgent === all, ['critical', counted(all, { one: '{count} urgent alert', other: '{count} urgent alerts' })]]
+    ],
+    [
+      'critical',
+      counted(urgent, { one: '{all} alerts, {count} urgent', other: '{all} alerts, {count} urgent' }, { all })
+    ]
+  );
+}
+/* The server's overall state for the sidebar: [dot level, words]. Old readings first (they
+ * can't vouch for anything), then the alerts, then a feed this page lost. */
 function overall(code, s) {
   if (!s) {
     return ['unknown', code ? codeLine(code) : 'Connecting'];
   }
+  const lost = lostFeeds()[0];
   return firstOf(
     [
-      [code, ['warning', 'Readings out of date']],
-      [criticalCount(), ['critical', 'Needs attention']],
-      [state.issues.length, ['warning', 'A few things need a look']]
+      [readingsOld(), ['warning', 'Readings out of date']],
+      [state.issues.length, alertsCount(state.issues)],
+      [lost, ['warning', lost?.[1]]]
     ],
     ['pass', 'All good']
   );
@@ -1231,22 +1362,13 @@ function renderChrome() {
 
 /* ---------- home ---------- */
 function heroStatus() {
-  const critical = criticalCount(),
-    issues = state.issues.length;
   return firstOf(
     [
-      [statusStale() || state.statusError, ['unknown', 'Readings out of date']],
-      [critical, ['critical', critical + ' urgent']],
-      [issues, ['warning', issues + ' need a look']]
+      [!state.status || readingsOld(), ['unknown', 'Readings out of date']],
+      [state.issues.length, alertsCount(state.issues)]
     ],
     ['pass', state.status && gettingStarted(state.status).length ? 'Getting started' : 'Everything looks good']
   );
-}
-/* Every copy job either passed or has not run yet, and at least one has not: [true, when
- * the first is due]. A job still to run for the first time is not "unchecked". */
-function onlyFirstRuns(jobs) {
-  const waiting = jobs.filter(firstRun);
-  return [waiting.length > 0 && jobs.every(j => j.status === 'pass' || firstRun(j)), firstDue(waiting), waiting.length];
 }
 /* No backup has made a copy yet: a new server. Once one has, the others still to run are
  * no longer "first backups", and the tile does not say "First run". */
@@ -1259,27 +1381,159 @@ function noCopyYet(jobs) {
 function copyJobs(jobs) {
   return jobs.filter(j => j.status !== 'disabled' && !COPIES_NOTHING.has(j.id));
 }
+/* Where each copy job stands, for the backups' summary: the first of these that holds of
+ * it, else "incomplete" (no result that says how it went). */
+const JOB_STANDINGS = [
+  ['blocked', j => !!j.blocked],
+  ['off', j => backupScheduleOff(j) && !['fail', 'partial', 'running'].includes(j.status)],
+  ['failed', j => j.status === 'fail' && j.usb_away !== true],
+  ['attention', j => ['fail', 'partial', 'stale'].includes(j.status)],
+  ['running', j => j.status === 'running'],
+  ['fine', j => j.status === 'pass'],
+  ['first', firstRun]
+];
+function jobStanding(job) {
+  return JOB_STANDINGS.find(([, holds]) => holds(job))?.[0] ?? 'incomplete';
+}
+/* The badge levels from the worst down: a summary of several troubles takes the worst. */
+const WORST_FIRST = ['fail', 'warning', 'unknown', 'running'];
+/* How the backups in use stand, said once for Home's Backups tile and the Backups page's
+ * RECENT BACKUPS badge alike: [badge level, words]. Every trouble is said with its count,
+ * none hidden behind another ("1 backup failed · 1 running"). `listed`: whether the
+ * collector listed any copy job at all (in use or not): with none in use, it tells a
+ * server with no backup set up from a status that says nothing about them. */
+function backupsVerdict(all, listed) {
+  const jobs = copyJobs(list(all));
+  if (!jobs.length) {
+    return (listed ?? copyJobListed(all))
+      ? ['needs_setup', 'No backups set up']
+      : ['unknown', 'Backup status unavailable'];
+  }
+  const troubles = backupTroubles(jobs);
+  if (!troubles.length) {
+    return quietBackups(jobs);
+  }
+  const level = WORST_FIRST.find(worst => troubles.some(([l]) => l === worst));
+  return [level, joined(troubles.map(([, words]) => words))];
+}
+function copyJobListed(all) {
+  return list(all).some(j => !COPIES_NOTHING.has(j.id));
+}
+/* What is wrong or at work among the copy jobs, in the order it is said: [[level, words]]. */
+function backupTroubles(jobs) {
+  const standing = jobs.map(jobStanding);
+  const howMany = name => standing.filter(s => s === name).length;
+  const failed = howMany('failed'),
+    attention = failed + howMany('attention'),
+    blocked = howMany('blocked'),
+    running = howMany('running');
+  const off = jobs.filter((_, i) => standing[i] === 'off');
+  const alone = attention + blocked + off.length + howMany('incomplete') === 0;
+  return [
+    [
+      attention && attention === failed,
+      'fail',
+      counted(failed, { one: '{count} backup failed', other: '{count} backups failed' })
+    ],
+    [
+      attention > failed,
+      failed ? 'fail' : 'warning',
+      counted(attention, { one: '{count} backup needs attention', other: '{count} backups need attention' })
+    ],
+    [
+      blocked,
+      'warning',
+      counted(blocked, {
+        one: '{count} backup can’t run: a drive is not connected',
+        other: '{count} backups can’t run: a drive is not connected'
+      })
+    ],
+    [off.length, 'warning', scheduleOffWords(off)],
+    [
+      running,
+      'running',
+      alone
+        ? counted(running, { one: '{count} backup running', other: '{count} backups running' })
+        : counted(running, { one: '{count} running', other: '{count} running' })
+    ],
+    [howMany('incomplete'), 'unknown', 'Backup status incomplete']
+  ]
+    .filter(([holds]) => holds)
+    .map(([, level, words]) => [level, words]);
+}
+/* Backups whose schedule is off: the one by its name with its last good copy, or how many. */
+function scheduleOffWords(off) {
+  if (off.length !== 1) {
+    return filled('Automatic backups are off for {count} backups', { count: off.length });
+  }
+  const [job] = off,
+    named = { job: text(job.name, 'a backup'), when: ago(job.last_success) };
+  return numeric(job.last_success)
+    ? filled('Automatic backups are off for {job}. Last successful backup: {when}', named)
+    : filled('Automatic backups are off for {job}', named);
+}
+/* Nothing wrong and nothing at work: every job worked, or some have still to run. */
+function quietBackups(jobs) {
+  const first = jobs.filter(firstRun);
+  if (!first.length) {
+    return ['pass', 'All recent backups worked'];
+  }
+  if (!noCopyYet(jobs)) {
+    return [
+      'pass',
+      counted(first.length, {
+        one: 'Recent backups worked · {count} not run yet',
+        other: 'Recent backups worked · {count} not run yet'
+      })
+    ];
+  }
+  const due = firstDue(first);
+  return [
+    'unknown',
+    due
+      ? filled('First backup {time}', { time: localTime(due) })
+      : counted(first.length, { one: 'First backup still to come', other: 'First backups still to come' })
+  ];
+}
 function backupSummary(s) {
-  const jobs = copyJobs(s.backups);
-  const bad = jobs.filter(j => ['fail', 'partial', 'stale'].includes(j.status)).length;
-  const [starting, due, waiting] = onlyFirstRuns(jobs);
+  return backupsVerdict(s.backups, s.backups_listed)[1];
+}
+/* What a drive's row says of it, alike on Home's Storage tile and on Server health:
+ * [badge level, words]. Its status is the collector's (collect.rs storage): "mounted",
+ * "wrong_drive" (another drive is mounted in its place), "unavailable" (mounted, but its
+ * space check got no answer) or "missing"; a drive on a NAS that waits for the NAS is
+ * "mounted" with `waiting`. */
+function driveState(disk) {
+  if (disk.status !== 'mounted') {
+    return DRIVE_AWAY[disk.status] || DRIVE_AWAY.missing;
+  }
   return firstOf(
     [
-      [jobs.some(j => j.blocked), 'Paused until a drive is connected'],
-      [jobs.some(j => j.status === 'running'), 'Backup running'],
-      [bad, plural(bad, 'needs', 'need') + ' a look'],
-      [jobs.length && jobs.every(j => j.status === 'pass'), 'All recent backups worked'],
-      [starting && noCopyYet(jobs), due ? 'First backup ' + localTime(due) : 'First backups still to come'],
-      [starting, 'Recent backups worked · ' + waiting + ' not run yet']
+      [disk.read_only === true, ['fail', 'Read-only']],
+      [disk.waiting === true, ['warning', 'Waiting for the NAS']]
     ],
-    'Not all checked yet'
+    ['pass', 'Connected']
   );
 }
+const DRIVE_AWAY = {
+  wrong_drive: ['fail', 'Different drive detected'],
+  unavailable: ['fail', 'Drive not responding'],
+  missing: ['fail', 'Not connected']
+};
+/* A drive's free space, or what keeps it from being known. A row from before drives had a
+ * status is taken as it is. */
 function freeSpace(disk) {
-  if (disk?.status && disk.status !== 'mounted') {
-    return 'Drive not connected';
+  const [level, words] = disk?.status ? driveState(disk) : ['pass'];
+  if (level !== 'pass') {
+    return words;
   }
   return disk && numeric(disk.total) && numeric(disk.used) ? bytes(disk.total - disk.used) + ' free' : '—';
+}
+/* Home's Storage tile: [the drive it is about, its free space]. The media drive, else the
+ * first one listed: its own space, not the whole server's. */
+function storageTile(s) {
+  const disk = s.storage.find(d => d.id === 'media_hdd') || s.storage[0];
+  return [text(disk?.name, 'Storage'), freeSpace(disk)];
 }
 /* "8 of 10 running", counting only the apps setup has set up. */
 function appsSummary(s) {
@@ -1296,7 +1550,9 @@ function appsSummary(s) {
 function renderSummaries(s) {
   $('summary-apps').textContent = appsSummary(s);
   $('summary-backups').textContent = backupSummary(s);
-  $('summary-storage').textContent = freeSpace(s.storage.find(d => d.id === 'media_hdd') || s.storage[0]);
+  const [drive, free] = storageTile(s);
+  $('summary-storage-label').textContent = drive;
+  $('summary-storage').textContent = free;
   $('summary-uptime').textContent = duration(currentLive()?.cpu?.uptime_seconds ?? s.metrics.uptime_seconds);
 }
 /* Live readings when the page has them, else the collector's latest minute. */
@@ -1903,14 +2159,10 @@ function streamingKeyCard(s) {
  * it is up and the address it shows outside, switches it on or off and takes a new VPN
  * file; the server checks the file and keeps it where only the system can read it. */
 const VPN_FILE_MAX = 32 * 1024; // shared.json "download_vpn" "max_file_bytes"
-const VPN_STREAMING =
-  'Streaming in Jellyfin (the P2P Stream plugin) has its own torrent engine and does not use this VPN. What it streams still comes from your home address. To stop that, switch streaming off. In Jellyfin, open Dashboard, Plugins, P2P Stream and choose Disable. Then set ' +
-  STREAMING_OFF +
-  ' under ' +
-  ONBOARDING_KEY +
-  ' in ' +
-  MY_CONFIG +
-  ', so setup leaves it off.';
+const VPN_STREAMING = filled(
+  'Streaming in Jellyfin (the P2P Stream plugin) has its own torrent engine and does not use this VPN. What it streams still comes from your home address. To stop that, switch streaming off. In Jellyfin, open Dashboard, Plugins, P2P Stream and choose Disable. Then set {setting} under {section} in {file}, so setup leaves it off.',
+  { setting: technical(STREAMING_OFF), section: technical(ONBOARDING_KEY), file: technical(MY_CONFIG) }
+);
 const VPN_FREE_PLANS =
   'Free VPN plans usually forbid torrent downloads like these, and they are slow. Use a paid plan that allows them.';
 /* The VPN's state: [badge class, badge word, sentence, the state's fixed name]. */
@@ -2615,24 +2867,8 @@ function protectionItem(label, [st, title], detail) {
   box.append(el('small', '', label), badge(st, title), el('p', '', detail));
   return box;
 }
-function recentCopies(all) {
-  const jobs = copyJobs(all);
-  const bad = jobs.filter(j => ['fail', 'partial', 'stale'].includes(j.status)).length;
-  const unscheduled = j => !onDemand(j) && j.timer?.known !== false && (!j.timer?.installed || !j.timer?.active);
-  const unchecked = !jobs.length || jobs.some(j => !numeric(j.last_success) || unscheduled(j));
-  const [starting] = onlyFirstRuns(jobs);
-  return firstOf(
-    [
-      [jobs.some(j => j.blocked), ['warning', 'Can’t run, drive not connected']],
-      [bad, ['warning', plural(bad, 'needs', 'need') + ' a look']],
-      [
-        starting && !jobs.some(unscheduled),
-        noCopyYet(jobs) ? ['unknown', 'First backups still to come'] : ['pass', 'Working so far']
-      ],
-      [unchecked, ['unknown', 'Not all checked']]
-    ],
-    ['pass', 'All working']
-  );
+function recentCopies(all, listed) {
+  return backupsVerdict(all, listed);
 }
 /* A checksum result counts only with a believable date, and only while it is recent.
  * Only the monthly full check reads every copy (the hourly and weekly copies compare
@@ -2651,12 +2887,21 @@ function filesIntact(checks) {
     unverified = checks.reduce((n, c) => n + count(c.unverified), 0);
   return firstOf(
     [
-      [damaged, ['fail', plural(damaged, 'file')]],
-      [checks.some(c => c.blocked), ['warning', 'Can’t check, drive not connected']],
-      [checks.some(c => !checkDated(c)), ['unknown', 'No full check yet']],
-      [checks.some(checkOverdue), ['stale', 'Check overdue']],
-      [unverified, ['unknown', unverified + ' not yet checked']],
-      [checks.length, ['pass', 'All files match']]
+      [
+        damaged,
+        ['fail', counted(damaged, { one: '{count} file failed the check', other: '{count} files failed the check' })]
+      ],
+      [checks.some(c => c.blocked), ['warning', 'Connect the drive to check its files']],
+      [checks.some(c => !checkDated(c)), ['unknown', 'No full file check yet']],
+      [checks.some(checkOverdue), ['stale', 'File check overdue']],
+      [
+        unverified,
+        [
+          'unknown',
+          counted(unverified, { one: '{count} file still needs checking', other: '{count} files still need checking' })
+        ]
+      ],
+      [checks.length, ['pass', 'All checked files match']]
     ],
     ['unknown', 'No check yet']
   );
@@ -2675,12 +2920,10 @@ const RESTORE_NAMES = {
 };
 /* How a restore test is tried and how it is recorded: a restore done with the recovery
  * menu counts only once it is recorded, until then the page says "Not yet". */
-const RESTORE_HOW =
-  ' To test one, bring files back with the recovery menu and look at what came back. Then mark the test as done. Recovery menu: ' +
-  RECOVER_COMMAND +
-  ' (see RECOVERY.md). To mark it: in the NekoServer folder, run ' +
-  ACCEPTANCE_COMMAND +
-  ' --manual and answer yes for that test.';
+const RESTORE_HOW = filled(
+  ' To test one, bring files back with the recovery menu and look at what came back. Then mark the test as done. Recovery menu: {command} (see RECOVERY.md). To mark it: in the NekoServer folder, run {mark} and answer yes for that test.',
+  { command: technical(RECOVER_COMMAND), mark: technical(ACCEPTANCE_COMMAND + ' --manual') }
+);
 /* A restore from a nest counts by itself once it has worked: nothing to record. */
 const NEST_RESTORE_HOW =
   ' For Family Nest, bring back a folder with the Restore files card on the Family Nest page, and look at what came back. It counts as soon as it has worked.';
@@ -2692,7 +2935,11 @@ function nestRestoreWords(s) {
   if (nests.length < 2) {
     return '';
   }
-  const names = found => found.map(n => text(n.from, 'the family nest')).join(', ');
+  const names = found =>
+    listed(
+      found.map(n => text(n.from, 'the family nest')),
+      'plain'
+    );
   const failed = nests.filter(n => n.restore === 'not_working'),
     untested = nests.filter(n => !['seen', 'not_working'].includes(n.restore));
   return (
@@ -2704,6 +2951,22 @@ function nestRestoreWords(s) {
     (failed.length ? ' Did not work: ' + names(failed) + '.' : '') +
     (untested.length ? ' Not tested yet: ' + names(untested) + '.' : '')
   );
+}
+/* Every restore test passed: the ones a person confirmed, and Family Nest's, which the
+ * software records by itself when a restore completes (no person said they opened the
+ * files), counted for each nest. */
+function restoresWorked(s, tested) {
+  const confirmed = tested.filter(id => id !== 'nest_restore').map(id => RESTORE_NAMES[id]),
+    nests = list(object(s.nest).backups).length;
+  const nest = firstOf(
+    [
+      [!tested.includes('nest_restore'), ''],
+      [nests < 2, 'Latest Family Nest restore completed.']
+    ],
+    filled('Latest Family Nest restore completed from each of the {count} nests.', { count: nests })
+  );
+  const person = confirmed.length ? filled('Confirmed by you: {tests}.', { tests: listed(confirmed, 'plain') }) : '';
+  return [person, nest].filter(Boolean).join(' ');
 }
 /* Restore confidence for the backups this server actually makes: each kind of data
  * needs its own witnessed restore test, and "Yes" only once every one has passed. Each
@@ -2734,7 +2997,11 @@ function restoreTried(s) {
     untested = needed.filter(id => !['seen', 'not_working'].includes(said[id]));
   // Which tests are in which state, by their ids (what the words below name).
   const tests = { tested, failed, untested };
-  const names = ids => ids.map(id => RESTORE_NAMES[id]).join(', ');
+  const names = ids =>
+    listed(
+      ids.map(id => RESTORE_NAMES[id]),
+      'plain'
+    );
   const others = [...failed, ...untested].filter(id => id !== 'nest_restore');
   const nestLeft = [...failed, ...untested].includes('nest_restore');
   const how =
@@ -2753,7 +3020,7 @@ function restoreTried(s) {
     };
   }
   if (!untested.length) {
-    return { result: ['pass', 'Yes'], words: 'Tested and confirmed: ' + names(tested) + '.', tests };
+    return { result: ['pass', 'Yes'], words: restoresWorked(s, tested), tests };
   }
   if (!tested.length) {
     return {
@@ -2774,7 +3041,7 @@ function renderProtection(s, fresh) {
   put('protection', [
     protectionItem(
       'RECENT BACKUPS',
-      fresh ? recentCopies(s.backups) : old,
+      fresh ? recentCopies(s.backups, s.backups_listed) : old,
       'Each scheduled backup and whether its last run worked.'
     ),
     protectionItem(
@@ -2911,7 +3178,17 @@ function integrityResult(check, monthlyAt) {
     when = usbCheckWhen(check, monthlyAt);
   return firstOf(
     [
-      [damaged, { state: 'fail', label: 'Needs repair', words: plural(damaged, 'damaged or missing file') + '.' }],
+      [
+        damaged,
+        {
+          state: 'fail',
+          label: 'Needs repair',
+          words: counted(damaged, {
+            one: '{count} damaged or missing file.',
+            other: '{count} damaged or missing files.'
+          })
+        }
+      ],
       [check.blocked, { state: 'warning', label: 'Drive not connected', words: text(check.blocked) }],
       [
         !checkDated(check),
@@ -2933,7 +3210,11 @@ function integrityResult(check, monthlyAt) {
       ],
       [
         unverified,
-        { state: 'warning', label: 'Partly checked', words: plural(unverified, 'file') + ' not checked yet.' }
+        {
+          state: 'warning',
+          label: 'Partly checked',
+          words: counted(unverified, { one: '{count} file not checked yet.', other: '{count} files not checked yet.' })
+        }
       ]
     ],
     { state: 'pass', label: 'Matches', words: 'Every file on the list matched.' }
@@ -3028,7 +3309,7 @@ function oldBackupsBox(s) {
   const box = el('div', 'callout');
   const rows = el('ul', 'plain-list');
   for (const k of shown) {
-    rows.append(el('li', '', OLD_BACKUP_KINDS[k.kind] + ': ' + plural(k.count, 'backup') + ', ' + bytes(k.bytes)));
+    rows.append(el('li', '', OLD_BACKUP_KINDS[k.kind] + ': ' + counted(k.count, BACKUPS) + ', ' + bytes(k.bytes)));
   }
   box.append(el('strong', '', 'Backups from before the drive change'), el('p', '', text(held.words)), rows);
   const origins = Object.fromEntries(shown.map(k => [k.kind, k.origins]));
@@ -3057,7 +3338,7 @@ function oldBackupsBox(s) {
  * page reads the server again, so a list that changed meanwhile is shown as it is now. */
 function oldBackupsGoDialog(shown, origins) {
   const kinds = el('ul', 'plain-list');
-  kinds.append(...shown.map(k => el('li', '', OLD_BACKUP_KINDS[k.kind] + ': ' + plural(k.count, 'backup'))));
+  kinds.append(...shown.map(k => el('li', '', OLD_BACKUP_KINDS[k.kind] + ': ' + counted(k.count, BACKUPS))));
   typedDialog(
     'OLD BACKUPS',
     'Delete the old backups?',
@@ -3067,9 +3348,10 @@ function oldBackupsGoDialog(shown, origins) {
       el(
         'p',
         '',
-        'Nothing is deleted right away. From now on, each new backup deletes the oldest of them. You can’t undo this, so first bring back anything you need from them. To do that, run ' +
-          RECOVER_COMMAND +
-          '. Its lists mark these backups as from before the drive change.'
+        filled(
+          'Nothing is deleted right away. From now on, each new backup deletes the oldest of them. You can’t undo this, so first bring back anything you need from them. To do that, run {command}. Its lists mark these backups as from before the drive change.',
+          { command: technical(RECOVER_COMMAND) }
+        )
       )
     ],
     null,
@@ -3104,7 +3386,10 @@ function cardSet(s = state.status, looked = state.cardsLook) {
 /* Which cards of the set are plugged in ("Cards 1 and 2 are in."), or that none is. */
 function cardsInside(inside, total) {
   if (!inside.length) {
-    return 'None of your backup cards is plugged in. You have ' + plural(total, 'card') + '.';
+    return counted(total, {
+      one: 'None of your backup cards is plugged in. You have {count} card.',
+      other: 'None of your backup cards is plugged in. You have {count} cards.'
+    });
   }
   const one = inside.length === 1;
   return (one ? 'Card ' : 'Cards ') + inside.join(' and ') + (one ? ' is' : ' are') + ' plugged in.';
@@ -3123,10 +3408,11 @@ function cardsSummary(set, here = false) {
   const lines = [cardsInside(inside, cards.length)];
   if (numeric(set.files_on_cards)) {
     lines.push(
-      plural(set.files_on_cards, 'file') +
-        ' on the cards, ' +
-        plural(count(set.files_waiting), 'file') +
-        ' waiting for a card.'
+      counted(set.files_on_cards, { one: '{count} file on the cards, ', other: '{count} files on the cards, ' }) +
+        counted(count(set.files_waiting), {
+          one: '{count} file waiting for a card.',
+          other: '{count} files waiting for a card.'
+        })
     );
   }
   lines.push(numeric(set.last_write_at) ? 'Last written to ' + ago(set.last_write_at) + '.' : 'Not written to yet.');
@@ -3150,7 +3436,7 @@ function cardLine(c) {
   return joined([
     'Card ' + c.number,
     c.plugged ? 'plugged in' : 'not plugged in',
-    plural(count(c.files), 'file'),
+    counted(count(c.files), FILES),
     c.full ? 'full' : '',
     st && st !== 'in_use' ? text(CARD_STATES[st], st.replaceAll('_', ' ')) : ''
   ]);
@@ -3208,7 +3494,7 @@ function cardsTaskLine(task) {
       doing = numeric(task.card) ? 'Checking card ' + task.card : 'Checking card';
     }
     const far =
-      numeric(task.total) && task.total > 0 ? ': ' + count(task.done) + ' of ' + plural(task.total, 'file') : '';
+      numeric(task.total) && task.total > 0 ? ': ' + count(task.done) + ' of ' + counted(task.total, FILES) : '';
     return { line: doing + far + '…', running: true, failed: false };
   }
   const done = check ? 'The check has finished.' : 'Your server uses these cards again.';
@@ -3306,10 +3592,7 @@ function checkDialog(d, number) {
  * again. The request names that set and the cards shown (`set`, `numbers`), and the server
  * refuses when the cards plugged in are not those (cards/tasks.rs not_as_shown). */
 function takeBackDialog(set, numbers) {
-  const which =
-    numbers.length === 1
-      ? 'card ' + numbers[0]
-      : 'cards ' + numbers.slice(0, -1).join(', ') + ' and ' + numbers[numbers.length - 1];
+  const which = numbers.length === 1 ? 'card ' + numbers[0] : 'cards ' + listed(numbers);
   cardsConfirm(
     'Use these cards again?',
     [
@@ -3685,9 +3968,10 @@ async function nestAsk(op, body = {}, after = null, look = null) {
   renderNest();
   return false;
 }
+/* `label`: its words, or the nodes of filledNodes(). */
 function field(label, input, help = '') {
-  const wrap = el('label', 'field', label);
-  wrap.append(input);
+  const wrap = el('label', 'field');
+  wrap.append(...(Array.isArray(label) ? label : [label]), input);
   if (help) {
     wrap.append(el('small', 'hint', help));
   }
@@ -3758,6 +4042,13 @@ function nestPairCard(c = {}) {
   card.append(box, pair, ...(pair.disabled ? [hint(NEST_RESTORING)] : []));
   return card;
 }
+/* Files a backup could not read: whether the backup still counts. */
+const UNREADABLE_LOST = {
+  one: '{count} file or folder could not be read, so this backup does not count. Check that their drive is connected and that your server is allowed to read them:',
+  other:
+    '{count} files or folders could not be read, so this backup does not count. Check that their drive is connected and that your server is allowed to read them:'
+};
+const UNREADABLE_SKIPPED = { one: '{count} file or folder skipped:', other: '{count} files or folders skipped:' };
 function nestStatusLines(status) {
   const lines = [];
   const progress = object(status.progress);
@@ -3793,22 +4084,16 @@ function nestStatusLines(status) {
       items.append(el('li', '', item));
     }
     const lost = status.error_kind === 'unreadable';
-    lines.push(
-      el(
-        'p',
-        'reason',
-        plural(unreadable.count, 'file or folder', 'files or folders') +
-          (lost
-            ? ' could not be read, so this backup does not count. Check that their drive is connected and that your server is allowed to read them:'
-            : ' skipped:')
-      ),
-      items
-    );
+    lines.push(el('p', 'reason', counted(unreadable.count, lost ? UNREADABLE_LOST : UNREADABLE_SKIPPED)), items);
   }
   const missing = words(status.missing_folders);
   if (missing.length) {
     lines.push(
-      el('p', 'reason', 'Left out because they are missing or empty. Is a drive not connected? ' + missing.join(', '))
+      el(
+        'p',
+        'reason',
+        'Left out because they are missing or empty. Is a drive not connected? ' + listed(missing, 'plain')
+      )
     );
   }
   return lines;
@@ -3847,7 +4132,7 @@ function nestUsage(usage, words) {
 }
 /* "1,234 files, 3.2 GB": what a restore point holds, when restic noted it. */
 function pointSize(p) {
-  return joined([numeric(p.files) ? plural(p.files, 'file') : '', numeric(p.bytes) ? bytes(p.bytes) : '']);
+  return joined([numeric(p.files) ? counted(p.files, FILES) : '', numeric(p.bytes) ? bytes(p.bytes) : '']);
 }
 /* A nest card's id on the page, for an alert's "Open" to bring it into view. */
 function nestCardId(what, c) {
@@ -3870,7 +4155,7 @@ function nestHeldBox(c) {
       '',
       sentenceStart(who) +
         ' has ' +
-        (numeric(found.count) ? plural(found.count, 'backup') : 'backups') +
+        (numeric(found.count) ? counted(found.count, BACKUPS) : 'backups') +
         ' of your home from before your server was connected to it' +
         (text(found.newest) ? ' (the newest from ' + new Date(found.newest).toLocaleString() + ')' : '') +
         '. New backups to it are paused, because they would push those older backups out at the nest’s clean-up of old backups.'
@@ -4190,7 +4475,7 @@ function nestRestorePicker(points, gone) {
       '',
       joined([
         new Date(p.time).toLocaleString(),
-        words(p.paths).join(', '),
+        listed(words(p.paths), 'plain'),
         pointSize(p),
         p.since_pairing === false ? 'from before your server was connected' : '',
         p.since_pairing === true ? 'since your server was connected' : '',
@@ -4707,9 +4992,9 @@ function nestPreview(preview, slot = {}) {
       'Checked ' +
         ago(p.at) +
         '. The next clean-up keeps ' +
-        plural(list(p.keep).length, 'backup') +
+        counted(list(p.keep).length, BACKUPS) +
         ' and deletes ' +
-        plural(remove.length, 'backup') +
+        counted(remove.length, BACKUPS) +
         '.'
     )
   ];
@@ -4830,7 +5115,7 @@ function nestSlotCard(h, slot) {
   );
   card.append(
     cardHeading(
-      text(slot.name, slot.id),
+      asGiven(text(slot.name, slot.id)),
       marked(badge(away || usage.nearly_full ? 'warning' : 'pass', said), 'slot:' + use)
     )
   );
@@ -5152,7 +5437,7 @@ function nestSlotChange(slot, room) {
       'button small secondary'
     ),
     field(
-      'Type “' + text(slot.name) + '” to delete their backups',
+      filledNodes('Type “{name}” to delete their backups', { name: asGiven(text(slot.name)) }),
       confirm,
       'This deletes every backup in it, and their login stops working. You can’t undo this.'
     ),
@@ -5250,7 +5535,7 @@ function selectOf(options, value) {
 /* The library machine's card: its sign-in, as the nest's. */
 function libraryMachineCard(lib) {
   const offered = list(lib.apps).map(a => LIBRARY_APPS[a.app] || text(a.app));
-  const names = offered.length > 1 ? offered.slice(0, -1).join(', ') + ' and ' + offered.at(-1) : offered.join('');
+  const names = listed(offered);
   return machineCard(object(lib.machine), {
     title: 'The library on Tailscale',
     short: 'library',
@@ -5295,7 +5580,7 @@ function libraryChoices(lib, m = {}) {
   const [ticks, ticked] = libraryTicks(lib, list(m.libraries));
   const way = selectOf(LIBRARY_WAYS, text(m.way, 'picked'));
   const streams = selectOf(
-    [1, 2, 3, 4, 5].map(n => [n, plural(n, 'device')]),
+    [1, 2, 3, 4, 5].map(n => [n, counted(n, { one: '{count} device', other: '{count} devices' })]),
     numeric(m.streams) ? m.streams : 2
   );
   const quality = selectOf(LIBRARY_QUALITY, numeric(m.quality_mbps) ? m.quality_mbps : 8);
@@ -5394,7 +5679,9 @@ function filmsShared(way, films, marked) {
   if (way === 'except') {
     return films + (marked ? ', except ' + marked : ', nothing hidden yet');
   }
-  return marked ? plural(marked, 'title') + ' chosen' : 'No films or shows chosen yet';
+  return marked
+    ? counted(marked, { one: '{count} title chosen', other: '{count} titles chosen' })
+    : 'No films or shows chosen yet';
 }
 /* Which films and shows a family member sees, in a few words. */
 function libraryShares(m) {
@@ -5552,8 +5839,7 @@ function libraryPickerResults(items, found, picked, mark) {
   return [
     hint(
       (items.length >= (found.most || 200) ? 'The first ' : '') +
-        plural(items.length, 'title') +
-        ' shown. ' +
+        counted(items.length, { one: '{count} title shown. ', other: '{count} titles shown. ' }) +
         (picked ? 'Ticked: shared with them.' : 'Unticked: hidden from them.')
     ),
     keyed(
@@ -5595,13 +5881,16 @@ function libraryMemberCard(lib, m) {
   const card = el('article', 'card');
   const who = text(m.name, 'Family member');
   card.append(
-    cardHeading(who, badge('neutral', libraryShares(m) || 'Nothing shared')),
+    cardHeading(asGiven(who), badge('neutral', libraryShares(m) || 'Nothing shared')),
     el(
       'p',
       '',
       joined([
         'Login: ' + text(m.login),
-        plural(numeric(m.streams) ? m.streams : 1, 'device') + ' signed in at once',
+        counted(numeric(m.streams) ? m.streams : 1, {
+          one: '{count} device signed in at once',
+          other: '{count} devices signed in at once'
+        }),
         qualityLimit(lib, m)
       ])
     )
@@ -5612,9 +5901,9 @@ function libraryMemberCard(lib, m) {
         'p',
         '',
         'Can ask in Seerr for ' +
-          plural(m.movies_week, 'film') +
+          counted(m.movies_week, { one: '{count} film', other: '{count} films' }) +
           ' and ' +
-          plural(m.seasons_week, 'season') +
+          counted(m.seasons_week, { one: '{count} season', other: '{count} seasons' }) +
           ' a week. You approve each request.'
       )
     );
@@ -5794,7 +6083,9 @@ function renderNest() {
 /* ---------- hardware ---------- */
 function processorCard(cpu) {
   const clock = numeric(cpu.clock_mhz) ? (cpu.clock_mhz / 1000).toFixed(1) + ' GHz' : '';
-  const threads = numeric(cpu.logical_cpus) ? plural(cpu.logical_cpus, 'thread') : '';
+  const threads = numeric(cpu.logical_cpus)
+    ? counted(cpu.logical_cpus, { one: '{count} thread', other: '{count} threads' })
+    : '';
   return stat(
     'Processor',
     pct(cpu.percent),
@@ -7028,7 +7319,7 @@ function copyDialog(card) {
       const requests = copyRequests(fans, settingFrom(card.draft), chosen);
       const answers = await Promise.all(requests.map(([op, body]) => postControl(op, body)));
       const failed = answers.filter(answer => !answer.ok).map(controlMessage);
-      const done = 'Copied to ' + plural(chosen.length, 'place') + '.';
+      const done = counted(chosen.length, { one: 'Copied to {count} place.', other: 'Copied to {count} places.' });
       go.disabled = false;
       void load('control');
       if (answers.some(answer => answer.error === 'E43') && state.control?.access?.pin_set) {
@@ -7291,7 +7582,10 @@ function updateGroupCard(card, fans, inventory, names, parts) {
   const [look, label] = OUTPUT_STATES[groupState(outs.map(o => object(fans.state?.[o.id]).mode))];
   parts.badgeNode.className = 'badge ' + look;
   parts.badgeNode.textContent = label;
-  parts.now.textContent = plural(outs.length, 'fan output') + ' share this setting';
+  parts.now.textContent = counted(outs.length, {
+    one: '{count} fan output share this setting',
+    other: '{count} fan outputs share this setting'
+  });
   const notes = [...new Set(outs.map(o => text(object(fans.state?.[o.id]).note)).filter(Boolean))];
   const unknown = outs.some(o => !linkedFans(fans.settings?.[o.id], inventory).length);
   parts.note.textContent =
@@ -7398,7 +7692,9 @@ function outputsBadge(c) {
     return ['neutral', 'Switched off'];
   }
   const outputs = list(c.fans?.inventory?.outputs);
-  return outputs.length ? ['neutral', plural(outputs.length, 'output')] : ['unknown', 'None found'];
+  return outputs.length
+    ? ['neutral', counted(outputs.length, { one: '{count} output', other: '{count} outputs' })]
+    : ['unknown', 'None found'];
 }
 /* The cards the page shows, in order: each group (its outputs are inside it), then each
  * output in no group. */
@@ -7578,7 +7874,15 @@ function lightCard(d) {
   const own = hint('This effect makes its own colours, so colour and brightness don’t apply to it.');
   root.append(
     head,
-    el('p', 'hint', joined([text(d.kind), d.leds ? plural(d.leds, 'light') : '', text(d.location)])),
+    el(
+      'p',
+      'hint',
+      joined([
+        text(d.kind),
+        d.leds ? counted(d.leds, { one: '{count} light', other: '{count} lights' }) : '',
+        text(d.location)
+      ])
+    ),
     colorWrap,
     brightness,
     effect,
@@ -7657,7 +7961,9 @@ const LIGHT_STATES = {
   disabled: [
     'neutral',
     'Switched off',
-    'RGB lighting is switched off in setup, so NekoServer leaves your lights alone. (Setting: ' + RGB_OFF + '.)'
+    filled('RGB lighting is switched off in setup, so NekoServer leaves your lights alone. (Setting: {setting}.)', {
+      setting: technical(RGB_OFF)
+    })
   ],
   not_running: [
     'warning',
@@ -7704,9 +8010,10 @@ function renderCooling() {
     put('fan-detect', []);
     put('fan-outputs', [
       empty(
-        'Fan control is switched off in setup, so the motherboard runs every fan. To set curves here, switch it on in setup and run setup again. (Setting: ' +
-          FAN_CONTROL_OFF +
-          '.)'
+        filled(
+          'Fan control is switched off in setup, so the motherboard runs every fan. To set curves here, switch it on in setup and run setup again. (Setting: {setting}.)',
+          { setting: technical(FAN_CONTROL_OFF) }
+        )
       )
     ]);
     cooling.outputsKey = cooling.fansKey = '';
@@ -7783,29 +8090,48 @@ function processRow(r) {
   });
   return tr;
 }
-function noProcessesMessage() {
-  if (state.processes) {
-    return 'No matching processes.';
-  }
-  return state.processError ? codeLine(state.processError) : 'Loading…';
+/* Why the table is empty: the list could not be fetched (said first), has not come yet,
+ * has nothing the search finds (among only the busiest when the list is cut off), or has
+ * nothing at all. `query`: what was typed in the search box. */
+/* How many processes the list holds, as a number to read ("5,000"): past the server's
+ * limit it holds only that many of them (live.rs MAX_PROCESSES). */
+function listedProcesses(rows) {
+  return rows.length.toLocaleString('en-GB');
 }
-function noProcessesRow() {
+function noProcessesMessage(query) {
+  const p = state.processes;
+  if (state.processError || !p) {
+    return state.processError ? codeLine(state.processError) : 'Loading…';
+  }
+  const rows = list(p.rows);
+  if (query && rows.length) {
+    return p.truncated
+      ? filled('No matches among the {count} listed processes', { count: listedProcesses(rows) })
+      : 'No matching processes.';
+  }
+  return count(p.skipped)
+    ? 'No processes to display. Some process details were unavailable.'
+    : 'No processes to display';
+}
+function noProcessesRow(query) {
   const tr = el('tr'),
-    td = el('td', 'empty', noProcessesMessage());
+    td = el('td', 'empty', noProcessesMessage(query));
   td.colSpan = 5;
   tr.append(td);
   return tr;
 }
-/* The Processes badge: the error, how many run (all of them, also past the 5000 listed:
- * the server counts every one), or "Waiting" before the first list came. */
-function processCount(p, rows) {
+/* The Processes badge: the error, how many processes there are (all of them, running or
+ * not, also past the ones listed: the server counts every one), with what the search found
+ * beside it, or "Waiting" before the first list came. */
+function processCount(p, rows, query, found) {
   if (state.processError) {
     return state.processError;
   }
   if (!state.processes) {
     return 'Waiting';
   }
-  return (numeric(p.count) ? p.count : rows.length) + ' running';
+  const all = counted(numeric(p.count) ? p.count : rows.length, { one: '{count} process', other: '{count} processes' });
+  return query ? joined([counted(found.length, { one: '{count} match', other: '{count} matches' }), all]) : all;
 }
 /* Whether a process row is found by what was typed in the search box: its name, its app's
  * name, its app's id (the same in every language) or its number. */
@@ -7820,9 +8146,9 @@ function renderProcesses() {
   shown.sort(PROCESS_SORTS[$('process-sort').value] || PROCESS_SORTS.cpu);
   const pages = Math.max(1, Math.ceil(shown.length / 50));
   state.processPage = Math.min(state.processPage, pages - 1);
-  setBadge('process-count', state.processError ? 'warning' : 'neutral', processCount(p, rows));
+  setBadge('process-count', state.processError ? 'warning' : 'neutral', processCount(p, rows, query, shown));
   const page = shown.slice(state.processPage * 50, (state.processPage + 1) * 50);
-  put('process-rows', page.length ? page.map(processRow) : [noProcessesRow()]);
+  put('process-rows', page.length ? page.map(processRow) : [noProcessesRow(query)]);
   $('process-page').textContent = 'Page ' + (state.processPage + 1) + ' of ' + pages;
   $('process-prev').disabled = state.processPage === 0;
   $('process-next').disabled = state.processPage >= pages - 1;
@@ -7830,7 +8156,8 @@ function renderProcesses() {
     '100% processor means one full core, so busy programs can go above 100%. ' +
     MENU_HOW +
     ' a program to restart its app or close a desktop app.' +
-    (p.truncated ? ' Only the 5000 busiest are listed.' : '');
+    (p.truncated ? ' ' + filled('Only the {count} busiest are listed.', { count: listedProcesses(rows) }) : '') +
+    (count(p.skipped) ? ' Some process details were unavailable.' : '');
 }
 
 /* ---------- app controls ----------
@@ -8173,19 +8500,7 @@ function announceActions() {
 
 /* ---------- health ---------- */
 function driveBadge(disk, old) {
-  if (old) {
-    return badge('unknown', 'Old reading');
-  }
-  if (disk.status === 'mounted' && disk.read_only === true) {
-    return badge('fail', 'Read-only');
-  }
-  if (disk.status === 'mounted' && disk.waiting === true) {
-    return badge('warning', 'Waiting for the NAS');
-  }
-  if (disk.status === 'mounted') {
-    return badge('pass', 'Connected');
-  }
-  return badge('fail', disk.status === 'wrong_drive' ? 'Wrong drive' : 'Not connected');
+  return old ? badge('unknown', 'Old reading') : badge(...driveState(disk));
 }
 /* How this PC's connection to the network storage box is (status.network_storage). */
 const NAS_STATES = {
@@ -8298,14 +8613,10 @@ function driveCard(disk, old, arrays) {
   if (disk.read_only === true) {
     card.append(
       hint(
-        'This drive no longer accepts new files: Linux made it read-only after errors. The apps that save files there are stopped. ' +
-          'To check it, run  ' +
-          RECOVER_COMMAND +
-          '  and choose "' +
-          MENU_DRIVES +
-          '", then "' +
-          MENU_CHECK_DRIVE +
-          '".'
+        filled(
+          'This drive no longer accepts new files: Linux made it read-only after errors. The apps that save files there are stopped. To check it, run  {command}  and choose "{menu}", then "{choice}".',
+          { command: technical(RECOVER_COMMAND), menu: MENU_DRIVES, choice: MENU_CHECK_DRIVE }
+        )
       )
     );
   } else if (disk.waiting === true) {
@@ -8678,7 +8989,7 @@ function upgradeAtWork(release, s, asked) {
 function recommendedSourcesCard(s) {
   const names = (Array.isArray(s.recommended_sources) ? s.recommended_sources : []).map(n => text(n)).filter(Boolean);
   if (!names.length || state.sourcesAnswered === s.generated_at) return null;
-  const said = names.length === 1 ? names[0] : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
+  const said = listed(names);
   const card = el('div', 'card');
   card.append(
     el('strong', '', 'New recommended download sources'),
@@ -8759,7 +9070,10 @@ function autoUpgradeWords(r) {
     return 'upgrades by itself: off';
   }
   return r.auto_upgrade === true && numeric(r.settle_days)
-    ? 'upgrades by itself after ' + plural(r.settle_days, 'day') + ' of waiting'
+    ? counted(r.settle_days, {
+        one: 'upgrades by itself after {count} day of waiting',
+        other: 'upgrades by itself after {count} days of waiting'
+      })
     : '';
 }
 function nekoserverTab(s) {
@@ -8799,11 +9113,10 @@ function nekoserverTab(s) {
       el(
         'p',
         'callout',
-        'The upgrade failed, and putting the previous release back failed too. Nothing fixes this by itself. On the server, run  ' +
-          SETUP_COMMAND +
-          '  in ' +
-          text(upgrade.previous, 'the previous release’s folder') +
-          '. App updates and the monthly check wait until then.'
+        filled(
+          'The upgrade failed, and putting the previous release back failed too. Nothing fixes this by itself. On the server, run  {command}  in {folder}. App updates and the monthly check wait until then.',
+          { command: technical(SETUP_COMMAND), folder: text(upgrade.previous, 'the previous release’s folder') }
+        )
       )
     );
   } else if (text(upgrade.phase) === 'back_waits') {
@@ -8898,9 +9211,10 @@ function nekoserverTab(s) {
     el(
       'p',
       'section-note',
-      'An upgrade never updates Linux’s own packages. On Arch, a release that needs a new package stops and asks you to run  ' +
-        SETUP_COMMAND +
-        '  in a terminal, which updates the system first.'
+      filled(
+        'An upgrade never updates Linux’s own packages. On Arch, a release that needs a new package stops and asks you to run  {command}  in a terminal, which updates the system first.',
+        { command: technical(SETUP_COMMAND) }
+      )
     )
   );
   return nodes;
@@ -8936,9 +9250,10 @@ function systemUpdatesNote(sys) {
       : ' OS recovery backup: NekoServer has not made one yet. The nightly host backup saves the system settings NekoServer manages, not the whole system drive.';
   return (
     installs +
-    ' The app snapshots cannot undo a Linux, kernel or Docker upgrade. A move to a new Linux release (a new Ubuntu, say) is a separate step you do yourself. Running  ' +
-    SETUP_COMMAND +
-    '  also installs what NekoServer needs, and on Arch that updates the whole system.' +
+    filled(
+      ' The app snapshots cannot undo a Linux, kernel or Docker upgrade. A move to a new Linux release (a new Ubuntu, say) is a separate step you do yourself. Running  {command}  also installs what NekoServer needs, and on Arch that updates the whole system.',
+      { command: technical(SETUP_COMMAND) }
+    ) +
     recovery
   );
 }
@@ -8953,19 +9268,19 @@ function rollingUpdatesNote(monthly) {
     );
   return (
     rolling +
-    ' You switched off the monthly system updates in setup, so NekoServer does not install system updates. Update the system yourself. (Setting: ' +
-    MONTHLY_UPDATES_OFF +
-    '.)'
+    filled(
+      ' You switched off the monthly system updates in setup, so NekoServer does not install system updates. Update the system yourself. (Setting: {setting}.)',
+      { setting: technical(MONTHLY_UPDATES_OFF) }
+    )
   );
 }
 /* What NekoServer installs of CentOS Stream, which publishes no security notices. */
 function centosUpdatesNote(monthly) {
   if (monthly)
     return 'CentOS Stream publishes no security notices. So NekoServer installs all its system updates, security fixes included, on the monthly night (the 1st), after the rest of that night’s work went well.';
-  return (
-    'CentOS Stream publishes no security notices, so it has no separate security updates for the weekly update night. You switched off the monthly system updates in setup. Update the system yourself. (Setting: ' +
-    MONTHLY_UPDATES_OFF +
-    '.)'
+  return filled(
+    'CentOS Stream publishes no security notices, so it has no separate security updates for the weekly update night. You switched off the monthly system updates in setup. Update the system yourself. (Setting: {setting}.)',
+    { setting: technical(MONTHLY_UPDATES_OFF) }
   );
 }
 /* What NekoServer installs on the weekly and monthly update nights of any other Linux. */
@@ -8973,23 +9288,18 @@ function updateNightsNote(weekly, monthly) {
   if (weekly && monthly)
     return 'NekoServer installs security updates on the weekly update night, and all system updates on the monthly night (the 1st). Each time, it waits until the rest of that night’s work went well.';
   if (weekly)
-    return (
-      'NekoServer installs security updates on the weekly update night, after the rest of that night’s work went well. You switched off the other system updates in setup, so install those yourself. (Setting: ' +
-      MONTHLY_UPDATES_OFF +
-      '.)'
+    return filled(
+      'NekoServer installs security updates on the weekly update night, after the rest of that night’s work went well. You switched off the other system updates in setup, so install those yourself. (Setting: {setting}.)',
+      { setting: technical(MONTHLY_UPDATES_OFF) }
     );
   if (monthly)
-    return (
-      'NekoServer installs all system updates on the monthly night (the 1st), after the rest of that night’s work went well. You switched off the weekly security updates in setup. (Setting: ' +
-      SECURITY_UPDATES_OFF +
-      '.)'
+    return filled(
+      'NekoServer installs all system updates on the monthly night (the 1st), after the rest of that night’s work went well. You switched off the weekly security updates in setup. (Setting: {setting}.)',
+      { setting: technical(SECURITY_UPDATES_OFF) }
     );
-  return (
-    'NekoServer does not install system updates, because you switched both kinds off in setup. Update the system yourself. (Settings: ' +
-    SECURITY_UPDATES_KEY +
-    ' and ' +
-    MONTHLY_UPDATES_OFF +
-    '.)'
+  return filled(
+    'NekoServer does not install system updates, because you switched both kinds off in setup. Update the system yourself. (Settings: {security} and {monthly}.)',
+    { security: technical(SECURITY_UPDATES_KEY), monthly: technical(MONTHLY_UPDATES_OFF) }
   );
 }
 function systemTab(s) {
@@ -9024,7 +9334,13 @@ function systemTab(s) {
   }
   if (numeric(sys.count)) {
     nodes.push(
-      el('p', '', sys.count ? plural(sys.count, 'package update') + ' waiting.' : 'No package updates waiting.')
+      el(
+        'p',
+        '',
+        sys.count
+          ? counted(sys.count, { one: '{count} package update waiting.', other: '{count} package updates waiting.' })
+          : 'No package updates waiting.'
+      )
     );
     const rows = el('div', 'row-list');
     rows.append(...list(sys.updates).map(systemUpdateRow));
@@ -9170,7 +9486,9 @@ const GUIDES = {
     steps: [
       'Read its log with the commands below. The last lines usually say why.',
       'Run setup again. It switches every NekoServer service back on and starts it.',
-      'Or start just that service with “' + ENABLE_SERVICE_COMMAND + '”. Its name is shown under it.'
+      filled('Or start just that service with “{command}”. Its name is shown under it.', {
+        command: technical(ENABLE_SERVICE_COMMAND)
+      })
     ],
     unit: null,
     setup: true
@@ -9253,9 +9571,10 @@ const GUIDES = {
     title: 'Outside heartbeat',
     intro: 'An outside service notices when your whole server goes quiet. This is optional.',
     steps: [
-      'To set it up, run  ' +
-        SETUP_COMMAND +
-        '  on the server and switch on “Warn me if the server stops checking in”. HEARTBEAT.md has the steps. The outside service must run somewhere other than this server.',
+      filled(
+        'To set it up, run  {command}  on the server and switch on “Warn me if the server stops checking in”. HEARTBEAT.md has the steps. The outside service must run somewhere other than this server.',
+        { command: technical(SETUP_COMMAND) }
+      ),
       'Check the heartbeat service below.',
       'Test it once. You should get an alert when it stops, and another when it is back.'
     ],
@@ -9265,9 +9584,10 @@ const GUIDES = {
     title: 'Phone notifications',
     intro: 'Phone notifications and this page’s browser alerts are two different things.',
     steps: [
-      'To set up phone notifications, run  ' +
-        SETUP_COMMAND +
-        '  on the server and switch on “Send alerts to my phone” on its first page. NOTIFICATIONS.md has the steps for the phone.',
+      filled(
+        'To set up phone notifications, run  {command}  on the server and switch on “Send alerts to my phone” on its first page. NOTIFICATIONS.md has the steps for the phone.',
+        { command: technical(SETUP_COMMAND) }
+      ),
       'Check the service below. Keep private addresses out of screenshots.',
       'Browser alerts only work while this page is open.'
     ],
@@ -9281,11 +9601,10 @@ const GUIDES = {
       'The Updates page shows each app’s version, what is waiting and when it installs. “Update now” and “Install at the next update night” take the same safe steps: a snapshot, the update, checks, and an undo if it fails.',
       'An app is offline for a few minutes while it updates. If an update fails, NekoServer undoes it. The app then runs its previous version, and NekoServer tries again next week.',
       'If an update stopped half way, NekoServer finishes it by itself. Let it finish before you change anything else.',
-      'If the same app’s update is undone every week, a big update may keep it busy for longer. Setup can give apps more time to start: “' +
-        HEALTH_WAIT_KEY +
-        '” under “' +
-        MAINTENANCE_KEY +
-        '”, up to 1800.',
+      filled(
+        'If the same app’s update is undone every week, a big update may keep it busy for longer. Setup can give apps more time to start: “{setting}” under “{section}”, up to 1800.',
+        { setting: technical(HEALTH_WAIT_KEY), section: technical(MAINTENANCE_KEY) }
+      ),
       'Big version jumps wait for you to approve them.',
       'The command below shows the log of the update night. The daily check is nekoserver-update-check.service, and the monthly check is nekoserver-maintenance.service.'
     ],
@@ -9297,7 +9616,9 @@ const GUIDES = {
       'Setup stopped before it set up every app. The apps it has not set up yet are not broken. They are just not there yet.',
     steps: [
       'On the server, open a terminal in the NekoServer folder you downloaded.',
-      'Run  ' + SETUP_COMMAND + '  again. It carries on where it stopped and says what still needs you.',
+      filled('Run  {command}  again. It carries on where it stopped and says what still needs you.', {
+        command: technical(SETUP_COMMAND)
+      }),
       'Come back here. Each app appears once setup has set it up.'
     ]
   },
@@ -9307,9 +9628,10 @@ const GUIDES = {
       'NekoServer can only set fans that Linux can control. Laptops and some motherboards control their fans themselves.',
     steps: [
       'Check the control service with the commands below.',
-      'No fan outputs listed? Install your Linux’s sensors package, run “' +
-        SENSORS_DETECT_COMMAND +
-        '”, accept its suggestions, and restart. The package is “lm_sensors” on Arch, Fedora and RHEL, “lm-sensors” on Debian and Ubuntu, and “sensors” on openSUSE. DASHBOARD.md, “A sensor is missing”, has the command for each.',
+      filled(
+        'No fan outputs listed? Install your Linux’s sensors package, run “{command}”, accept its suggestions, and restart. The package is “lm_sensors” on Arch, Fedora and RHEL, “lm-sensors” on Debian and Ubuntu, and “sensors” on openSUSE. DASHBOARD.md, “A sensor is missing”, has the command for each.',
+        { command: technical(SENSORS_DETECT_COMMAND) }
+      ),
       'Fans plugged into a hub or a case controller may only show up in that device’s own app.'
     ],
     unit: 'nekoserver-control.service'
@@ -9340,9 +9662,10 @@ const GUIDES = {
     title: 'Why a sensor is missing',
     intro: 'The dashboard finds every sensor Linux reports, automatically.',
     steps: [
-      'Some motherboards need a driver. For many boards, install your Linux’s sensors package, run “' +
-        SENSORS_DETECT_COMMAND +
-        '”, then restart. The package is “lm_sensors” on Arch, Fedora and RHEL, “lm-sensors” on Debian and Ubuntu, and “sensors” on openSUSE. DASHBOARD.md, “A sensor is missing”, has the command for each.',
+      filled(
+        'Some motherboards need a driver. For many boards, install your Linux’s sensors package, run “{command}”, then restart. The package is “lm_sensors” on Arch, Fedora and RHEL, “lm-sensors” on Debian and Ubuntu, and “sensors” on openSUSE. DASHBOARD.md, “A sensor is missing”, has the command for each.',
+        { command: technical(SENSORS_DETECT_COMMAND) }
+      ),
       'Virtual machines usually have no sensors.',
       'NVIDIA graphics need the NVIDIA driver. Their readings update once a minute.'
     ],
@@ -9405,7 +9728,15 @@ function guideCommands(guide, unit) {
   }
   if (guide.recover) {
     const cmd = installer(true);
-    nodes.push(cmd ? commandBox(cmd) : note('In the saved NekoServer folder on the server, run: ' + RECOVER_COMMAND));
+    nodes.push(
+      cmd
+        ? commandBox(cmd)
+        : note(
+            filled('In the saved NekoServer folder on the server, run: {command}', {
+              command: technical(RECOVER_COMMAND)
+            })
+          )
+    );
   }
   if (guide.acceptance) {
     const script = installedScript('acceptance.py'),
@@ -9417,7 +9748,9 @@ function guideCommands(guide, unit) {
     // The tests you watch yourself (a test restore, say) are recorded with --manual; a
     // test recorded before is kept by later checks.
     nodes.push(
-      run ? commandBox(run) : note('In the saved NekoServer folder, run: ' + ACCEPTANCE_COMMAND),
+      run
+        ? commandBox(run)
+        : note(filled('In the saved NekoServer folder, run: {command}', { command: technical(ACCEPTANCE_COMMAND) })),
       note(
         'To add a test you did yourself, such as a test of bringing files back, add --manual. It asks you about each one.'
       )
@@ -10244,7 +10577,7 @@ function mediaUnlock() {
 function mediaFolderRow(kind, f) {
   const row = el('div', 'row media-folder'),
     info = el('div');
-  info.append(el('h3', '', f.path), el('p', '', text(MEDIA_ROLE[f.use], 'Your folder')));
+  info.append(el('h3', '', technical(text(f.path))), el('p', '', text(MEDIA_ROLE[f.use], 'Your folder')));
   if (f.new_files) {
     info.append(el('p', 'media-target', 'New downloads go here'));
   }
@@ -10299,10 +10632,15 @@ function confirmTakeAway(kind, f) {
 function mediaKindCard(kind) {
   const card = el('article', 'card media-kind'),
     rows = el('div', 'row-list');
-  card.append(cardHeading(text(MEDIA_KIND[kind.kind]), badge('pass', plural(list(kind.folders).length + 1, 'place'))));
+  card.append(
+    cardHeading(
+      text(MEDIA_KIND[kind.kind]),
+      badge('pass', counted(list(kind.folders).length + 1, { one: '{count} place', other: '{count} places' }))
+    )
+  );
   const library = el('div', 'row media-folder'),
     info = el('div');
-  info.append(el('h3', '', 'NekoServer library'), el('p', '', text(kind.library)));
+  info.append(el('h3', '', 'NekoServer library'), el('p', '', technical(text(kind.library))));
   if (kind.target === 'library') {
     info.append(el('p', 'media-target', 'New downloads go here'));
   } else if (kind.downloads) {
@@ -10321,7 +10659,7 @@ function mediaKindCard(kind) {
   rows.append(library, ...list(kind.folders).map(f => mediaFolderRow(kind, f)));
   card.append(rows);
   for (const path of words(kind.copies)) {
-    card.append(hint('Waiting to be copied into the library: ' + path));
+    card.append(hint(filled('Waiting to be copied into the library: {path}', { path: technical(path) })));
   }
   if (!kind.downloads) {
     card.append(hint('This server does not download new ' + kind.words + ', so you have no place to choose for them.'));
@@ -10384,8 +10722,7 @@ function mediaProgress(p) {
   const said =
     p.files_done +
     ' of ' +
-    plural(p.files_total, 'file') +
-    ' copied (' +
+    counted(p.files_total, { one: '{count} file copied (', other: '{count} files copied (' }) +
     bytes(p.bytes_done) +
     ' of ' +
     bytes(p.bytes_total) +
@@ -11242,13 +11579,13 @@ function eraseDialog(row, title, action, send, said = [], tick = null) {
   const fsWords = row.fs
     ? joined([
         text(fs.type),
-        fs.label ? '“' + fs.label + '”' : '',
+        fs.label ? filled('“{label}”', { label: asGiven(fs.label) }) : '',
         numeric(fs.used_bytes) ? bytes(fs.used_bytes) + ' used' : ''
       ])
     : 'None this server can read';
   for (const [term, value] of [
-    ['Model', text(row.model, 'Not known')],
-    ['Serial', text(row.serial, 'Not known')],
+    ['Model', text(row.model) ? asGiven(row.model) : 'Not known'],
+    ['Serial', text(row.serial) ? technical(row.serial) : 'Not known'],
     ['Size', bytes(row.size_bytes)],
     ['What is on it', text(row.on_it, 'Nothing')],
     ['Filesystem', fsWords]
@@ -11549,7 +11886,14 @@ function moveWords(words, result) {
     'NekoServer copies your ' +
     words +
     ' while your apps keep running. For the last step, all apps pause and then start again by themselves.';
-  return Number.isInteger(n) && n >= 0 ? said + ' Last time, that pause took ' + plural(n, 'second') + '.' : said;
+  return Number.isInteger(n) && n >= 0
+    ? said +
+        ' ' +
+        counted(n, {
+          one: 'Last time, that pause took {count} second.',
+          other: 'Last time, that pause took {count} seconds.'
+        })
+    : said;
 }
 function moveDialog(k, busy) {
   const targets = list(k.targets);
@@ -11799,7 +12143,7 @@ function keptCard(row, busy) {
     el('p', '', bytes(row.bytes))
   );
   if (words(row.names).length) {
-    card.append(el('p', '', 'What is in it: ' + words(row.names).join(', ')));
+    card.append(el('p', '', 'What is in it: ' + listed(words(row.names), 'plain')));
   }
   card.append(hint(text(row.where_words)));
   const gone = keyed(
@@ -11824,7 +12168,7 @@ function foundCard(row) {
     el('p', '', text(row.words))
   );
   if (words(row.names).length) {
-    card.append(el('p', '', 'What is in it: ' + words(row.names).slice(0, 10).join(', ')));
+    card.append(el('p', '', 'What is in it: ' + listed(words(row.names).slice(0, 10), 'plain')));
   }
   return card;
 }
@@ -12141,7 +12485,7 @@ function drivesProgress(p) {
     bar.value = Math.min(p.bytes_done, p.bytes_total);
     bar.setAttribute('aria-label', 'Done so far');
     const files =
-      numeric(p.files_total) && p.files_total > 0 ? p.files_done + ' of ' + plural(p.files_total, 'file') + ', ' : '';
+      numeric(p.files_total) && p.files_total > 0 ? p.files_done + ' of ' + counted(p.files_total, FILES) + ', ' : '';
     return [bar, el('p', 'media-progress-said', files + bytes(p.bytes_done) + ' of ' + bytes(p.bytes_total))];
   }
   if (numeric(p.percent)) {
@@ -12276,10 +12620,10 @@ const ADD_BADGES = {
 /* Tailscale's own word for a server signed in and connected (its BackendState, passed on
  * unchanged by the collector): Tailscale's format, not NekoServer's words. */
 const TAILSCALE_RUNNING = 'Running';
-const TAILSCALE_SIGN_IN =
-  'Your server is not signed in to Tailscale. To sign it in, run  ' +
-  TAILSCALE_UP_COMMAND +
-  '  on the server and open the link it prints.';
+const TAILSCALE_SIGN_IN = filled(
+  'Your server is not signed in to Tailscale. To sign it in, run  {command}  on the server and open the link it prints.',
+  { command: technical(TAILSCALE_UP_COMMAND) }
+);
 /* Said on a part's Add while the reading has the "Your server is low on memory" alert (collect.rs
  * memory-pressure): an add on a server already short of memory can stall it for long. */
 const SHORT_OF_MEMORY =
@@ -12341,14 +12685,20 @@ function addOffer(item, state, busy) {
       lines.push('To finish it, use the ' + text(item.title, 'its') + ' card on Your apps.');
       action = yourApps;
     } else {
-      lines.push('To finish it, run setup again in a terminal on the server: ' + SETUP_COMMAND);
+      lines.push(
+        filled('To finish it, run setup again in a terminal on the server: {command}', {
+          command: technical(SETUP_COMMAND)
+        })
+      );
     }
   } else if (state === 'not_here') {
     lines.push('You can’t add it on this server: ' + text(item.reason, 'this computer can’t run it') + '.');
   } else if (state === 'terminal') {
     lines.push(
       text(item.why, 'Setup needs something only you can give, so you add it in a terminal.'),
-      'To add it, run  ' + SETUP_COMMAND + '  on the server and switch it on on the first page.'
+      filled('To add it, run  {command}  on the server and switch it on on the first page.', {
+        command: technical(SETUP_COMMAND)
+      })
     );
   } else if (state === 'card') {
     lines.push(text(item.why));
@@ -12524,8 +12874,10 @@ function renderAddApps() {
   if (!s.add_apps) {
     put('add-apps', [
       empty(
-        'NekoServer cannot show the list right now. Either the apps drive is not connected, or setup has not run since this update. Run setup once on the server: ' +
-          SETUP_COMMAND
+        filled(
+          'NekoServer cannot show the list right now. Either the apps drive is not connected, or setup has not run since this update. Run setup once on the server: {command}',
+          { command: technical(SETUP_COMMAND) }
+        )
       )
     ]);
     return;
@@ -12758,6 +13110,7 @@ setInterval(() => {
 /* The page's start: the theme this browser knows at once, this person's own from the
    server when it answers, then the page the address names. */
 function start() {
+  showLanguage(document.documentElement);
   applyPreferences();
   PREFS.asking = true;
   void loadPreferences(); // this person's own theme, when the server keeps one for them

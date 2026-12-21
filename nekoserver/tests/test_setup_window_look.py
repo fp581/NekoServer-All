@@ -360,7 +360,7 @@ class ThemeTests(unittest.TestCase):
         css = (PAGE / 'setup.css').read_text(encoding='utf-8')
         script = (PAGE / 'theme.js').read_text(encoding='utf-8')
         # Dark, in the Professional look, named on the page itself: the first paint is its colours.
-        self.assertIn('<html lang="en" data-neko-theme="dark" data-neko-look="professional">', html)
+        self.assertIn('<html lang="en-GB" dir="ltr" data-neko-theme="dark" data-neko-look="professional">', html)
         self.assertIn('id="theme-toggle"', html)
         self.assertIn('id="look-toggle"', html)  # the cat's colours are a press away
         self.assertIn("return look === 'neko' ? 'neko' : 'professional';", script)  # anything else is Professional

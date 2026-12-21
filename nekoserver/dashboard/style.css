@@ -17,6 +17,18 @@
 * {
   box-sizing: border-box;
 }
+/* Commands, paths, addresses and codes read left to right, also inside a sentence or a page
+   that reads right to left. */
+code,
+.code {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+/* What a person types reads in its own direction (as dir="auto" would), whatever the page's. */
+input,
+textarea {
+  unicode-bidi: plaintext;
+}
 html {
   -webkit-text-size-adjust: 100%;
   scroll-padding-top: 16px;
@@ -98,7 +110,7 @@ p {
 .skip {
   position: fixed;
   top: -80px;
-  left: 20px;
+  inset-inline-start: 20px;
   z-index: 40;
   background: var(--purple);
   color: var(--bg);
@@ -131,10 +143,11 @@ html [hidden][hidden] {
 }
 .sidebar {
   position: fixed;
-  inset: 0 auto 0 0;
+  inset-block: 0;
+  inset-inline: 0 auto;
   width: 248px;
   background: var(--side);
-  border-right: 1px solid var(--line);
+  border-inline-end: 1px solid var(--line);
   padding: 28px 18px 20px;
   display: flex;
   flex-direction: column;
@@ -202,7 +215,7 @@ html [hidden][hidden] {
 .count {
   font-size: 12px;
   padding: 1px 7px;
-  margin-left: auto;
+  margin-inline-start: auto;
   background: var(--raised);
   border-radius: 6px;
   font-weight: 600;
@@ -223,7 +236,7 @@ html [hidden][hidden] {
   font-size: 12px;
 }
 main {
-  margin-left: 248px;
+  margin-inline-start: 248px;
   padding: 30px 40px 28px;
   width: calc(100% - 248px);
   max-width: 1640px;
@@ -407,7 +420,7 @@ h1 {
   background: none;
   padding: 10px 0;
   min-height: 44px;
-  text-align: left;
+  text-align: start;
 }
 .text-link:hover,
 .text-button:hover {
@@ -430,7 +443,7 @@ h1 {
   color: var(--text);
 }
 .banner-link {
-  margin-left: 8px;
+  margin-inline-start: 8px;
   text-decoration: underline;
   white-space: nowrap;
 }
@@ -475,7 +488,8 @@ h1 {
   display: grid;
   align-items: center;
   gap: 8px;
-  padding: 16px 24px 16px 16px;
+  padding-block: 16px;
+  padding-inline: 16px 24px;
   margin-bottom: 18px;
   --aura: var(--purple);
   isolation: isolate;
@@ -494,7 +508,8 @@ h1 {
     box-shadow 0.6s;
 }
 .hero-copy {
-  padding: 8px 8px 8px 12px;
+  padding-block: 8px;
+  padding-inline: 12px 8px;
   min-width: 0;
 }
 .cat-state {
@@ -767,11 +782,13 @@ h1 {
 .nav.active::before {
   content: '';
   position: absolute;
-  left: -18px;
+  inset-inline-start: -18px;
   top: 10px;
   bottom: 10px;
   width: 3px;
-  border-radius: 0 3px 3px 0;
+  border-radius: 0;
+  border-start-end-radius: 3px;
+  border-end-end-radius: 3px;
   background: var(--purple);
   box-shadow: 0 0 12px var(--purple);
 }
@@ -1375,7 +1392,7 @@ details.more summary span {
 }
 .process-table th,
 .process-table td {
-  text-align: left;
+  text-align: start;
   padding: 12px;
   border-bottom: 1px solid var(--line);
 }
@@ -1385,7 +1402,7 @@ details.more summary span {
   font-size: 13px;
 }
 .process-table .num {
-  text-align: right;
+  text-align: end;
   font-variant-numeric: tabular-nums;
 }
 .process-table td small {
@@ -1397,7 +1414,7 @@ details.more summary span {
   max-width: 320px;
   overflow-wrap: anywhere;
   position: relative;
-  padding-right: 52px;
+  padding-inline-end: 52px;
 }
 .pager {
   display: flex;
@@ -1802,10 +1819,11 @@ dialog li {
   color: var(--muted);
 }
 dialog ol {
-  padding-left: 22px;
+  padding-inline-start: 22px;
 }
 dialog li {
-  padding: 3px 0 6px 4px;
+  padding-block: 3px 6px;
+  padding-inline: 4px 0;
 }
 .field {
   font-size: 14px;
@@ -1835,9 +1853,11 @@ dialog .guide-note,
 .guide-note {
   font-size: 13px;
   padding: 11px 13px;
-  border-left: 3px solid var(--purple);
+  border-inline-start: 3px solid var(--purple);
   background: var(--raised);
-  border-radius: 0 8px 8px 0;
+  border-radius: 0;
+  border-start-end-radius: 8px;
+  border-end-end-radius: 8px;
 }
 .more-list {
   display: grid;
@@ -1966,7 +1986,7 @@ body.tv {
   background: none;
   border: 0;
   border-radius: 8px;
-  text-align: left;
+  text-align: start;
   font-size: 14px;
   font-weight: 600;
 }
@@ -2007,7 +2027,7 @@ body.tv {
 }
 .process-table .menu-button {
   position: absolute;
-  right: 4px;
+  inset-inline-end: 4px;
   top: 50%;
   transform: translateY(-50%);
 }
@@ -2070,7 +2090,7 @@ body.tv {
 }
 .media-next {
   margin: 0;
-  padding-left: 20px;
+  padding-inline-start: 20px;
   font-size: 14px;
   line-height: 1.6;
   overflow-wrap: anywhere;
@@ -2153,8 +2173,7 @@ body.tv {
   position: absolute;
   z-index: 30;
   top: calc(100% - 2px);
-  left: 0;
-  right: 0;
+  inset-inline: 0;
   max-width: 360px;
   padding: 12px 14px;
   border-radius: 12px;
@@ -2180,7 +2199,7 @@ body.tv {
 .media-list button {
   width: 100%;
   justify-content: flex-start;
-  text-align: left;
+  text-align: start;
   overflow-wrap: anywhere;
 }
 .media-browse:not(:empty) {
@@ -2301,7 +2320,7 @@ body.tv {
   .count {
     position: absolute;
     top: 4px;
-    right: 8px;
+    inset-inline-end: 8px;
     font-size: 10px;
     padding: 0 5px;
   }
@@ -2317,7 +2336,7 @@ body.tv {
     display: none;
   }
   main {
-    margin-left: 92px;
+    margin-inline-start: 92px;
     width: calc(100% - 92px);
     padding: 26px 26px 24px;
   }
@@ -2417,7 +2436,7 @@ body.tv {
   .tab-count {
     position: absolute;
     top: -4px;
-    left: 14px;
+    inset-inline-start: 14px;
     font-size: 10px;
     background: var(--red);
     color: var(--bg);
@@ -2430,13 +2449,15 @@ body.tv {
     border-radius: 18px;
     grid-template-columns: 112px minmax(0, 1fr);
     gap: 4px;
-    padding: 12px 14px 12px 10px;
+    padding-block: 12px;
+    padding-inline: 10px 14px;
   }
   .cat-box.main {
     padding: 7px;
   }
   .hero-copy {
-    padding: 4px 0 4px 8px;
+    padding-block: 4px;
+    padding-inline: 8px 0;
   }
   .hero h2 {
     font-size: 23px;
@@ -2595,7 +2616,7 @@ body.tv {
   .process-table td.num {
     border: 0;
     padding: 0;
-    text-align: left;
+    text-align: start;
   }
   .process-table td:first-child {
     grid-column: 1 / -1;
@@ -2732,7 +2753,8 @@ body.tv {
   max-width: 85%;
   margin: 0;
   padding: 10px 14px;
-  border-radius: 14px 14px 4px 14px;
+  border-radius: 14px;
+  border-end-end-radius: 4px;
   background: var(--purple-soft);
   white-space: pre-wrap;
 }
@@ -2740,7 +2762,8 @@ body.tv {
   max-width: 92%;
   margin: 0;
   padding: 10px 14px;
-  border-radius: 14px 14px 14px 4px;
+  border-radius: 14px;
+  border-end-start-radius: 4px;
   background: var(--raised);
   white-space: pre-wrap;
 }
@@ -2810,7 +2833,7 @@ body.tv {
   background: var(--bg);
   color: var(--text);
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 .theme-picture:hover {
@@ -2831,7 +2854,7 @@ body.tv {
   gap: 0.3rem;
   padding: 0.45rem 0.35rem;
   background: var(--side);
-  border-right: 1px solid var(--line);
+  border-inline-end: 1px solid var(--line);
 }
 .theme-picture-side i {
   display: block;
@@ -2942,7 +2965,7 @@ body.tv {
 }
 .nest-page .plain-list {
   margin: 4px 0 8px;
-  padding-left: 20px;
+  padding-inline-start: 20px;
   overflow-wrap: anywhere;
 }
 .nest-page > .card > .button {

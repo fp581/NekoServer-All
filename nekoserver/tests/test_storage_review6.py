@@ -733,9 +733,12 @@ class Words(Review6):
         )
 
     def test_counts(self):
-        self.assertEqual(storage_jobs.counted(1, 'file'), '1 file')
-        self.assertEqual(storage_jobs.counted(2, 'file'), '2 files')
-        self.assertEqual(storage_jobs.counted(1200, 'file'), '1,200 files')
+        def files(n):
+            return storage_jobs.counted(n, storage_jobs.FILES, count=storage_jobs.number(n))
+
+        self.assertEqual(files(1), '1 file')
+        self.assertEqual(files(2), '2 files')
+        self.assertEqual(files(1200), '1,200 files')
 
 
 class NoRecordNeedsTheTick(Review6):

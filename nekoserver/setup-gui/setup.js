@@ -3,6 +3,79 @@
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
+
+  /* ---------- words for people ----------
+   * So that every sentence can be translated as one whole (WRITING.md, "Writing for
+   * translation"; plans/wording-overhaul/helpers.md shows each helper with an example). The
+   * page's language and writing direction are set here and nowhere else. This block is in
+   * dashboard/app.js and in setup-gui/setup.js, word for word (the two pages share no file):
+   * test_translatable_text.py checks that the two copies match. */
+  const LOCALE = 'en-GB';
+  const DIRECTION = 'ltr';
+  const PLURALS = new Intl.PluralRules(LOCALE);
+  const LISTS = {
+    and: { type: 'conjunction', style: 'long' },
+    or: { type: 'disjunction', style: 'long' },
+    plain: { type: 'unit', style: 'short' }
+  };
+  // A value's place in a sentence: '{name}'.
+  const MARK = /\{(\w+)\}/g;
+  // Unicode's invisible isolates, which keep a value's own direction inside a sentence that
+  // reads the other way: left to right for a technical value, its own for a given name.
+  const ISOLATES = { technical: ['⁦', '⁩'], given: ['⁨', '⁩'] };
+
+  /* The page's language and direction, on its root element (<html>). */
+  function showLanguage(root) {
+    root.lang = LOCALE;
+    root.dir = DIRECTION;
+  }
+  /* A value that is never translated and always reads left to right: a command, a path, an
+   * address, a serial number, a setting's name, an error code. */
+  function technical(value) {
+    return Object.freeze({ isolated: 'technical', value: String(value) });
+  }
+  /* A name a person or another app gave (a drive's label, a folder, an app's own name, a
+   * family member): shown as it was given, in the direction it is written in. */
+  function asGiven(value) {
+    return Object.freeze({ isolated: 'given', value: String(value) });
+  }
+  function isMarked(value) {
+    return value !== null && typeof value === 'object' && Object.hasOwn(ISOLATES, value.isolated);
+  }
+  /* A value as text in a sentence. A marked one is set apart by the isolates only on a page
+   * that reads right to left: left to right, it needs none. */
+  function plainValue(value) {
+    if (!isMarked(value)) {
+      return String(value);
+    }
+    if (DIRECTION === 'ltr') {
+      return value.value;
+    }
+    const [start, end] = ISOLATES[value.isolated];
+    return start + value.value + end;
+  }
+  /* A sentence with its named values put in: filled('Back up {folder}', { folder: 'Photos' }).
+   * A mark that `named` does not name stays as it is. */
+  function filled(sentence, named) {
+    return sentence.replace(MARK, (mark, key) => (Object.hasOwn(named, key) ? plainValue(named[key]) : mark));
+  }
+  /* A sentence about a number, in the form the language's plural rules choose for it. Each
+   * form is a whole sentence, '{count}' standing for the number: counted(2, { one: '{count}
+   * backup failed', other: '{count} backups failed' }). English has `one` and `other`; a
+   * language with more forms (`two`, `few`, `many`) adds them, and `other` stands in for any
+   * form not given. `named`: the sentence's other values, and `count` too, to show the number
+   * some other way than as it is. */
+  function counted(n, forms, named) {
+    return filled(forms[PLURALS.select(n)] ?? forms.other, { count: n, ...named });
+  }
+  /* A list as the language says it: listed(['A', 'B', 'C']) is "A, B and C"; with 'or',
+   * "A, B or C"; 'plain' is a list that is not part of a sentence: "A, B, C". */
+  function listed(items, how = 'and') {
+    return new Intl.ListFormat(LOCALE, LISTS[how]).format(items.map(plainValue));
+  }
+  /* ---------- end of words for people ---------- */
+
+  showLanguage(document.documentElement);
   // A step waiting for another one has not failed: it runs once that one is done.
   const MARKS = {
     success: '✓',
@@ -111,7 +184,7 @@
         )
       );
     const count = extra.installs.length;
-    const words = 'Installs ' + count + (count === 1 ? ' package' : ' packages');
+    const words = counted(count, { one: 'Installs {count} package', other: 'Installs {count} packages' });
     const toggle = el('button', {
       type: 'button',
       class: 'packages-toggle',
@@ -1054,7 +1127,7 @@
     made.hidden = !madeFor.length;
     made.textContent = madeFor.length
       ? 'Setup makes and saves these for you: ' +
-        madeFor.join(', ') +
+        listed(madeFor, 'plain') +
         '. You type nothing for them. Show login shows each one when you need it.'
       : '';
   }
@@ -1088,7 +1161,8 @@
     // No PIN is a choice: phones can then only look at the dashboard.
     if (app.pin && !password && !again) return '';
     if (!password) return app.name + ': fill in a ' + (app.pin ? 'PIN' : 'password') + '.';
-    if (app.least && password.length < app.least) return app.name + ': use at least ' + app.least + ' characters.';
+    if (app.least && password.length < app.least)
+      return filled('{app}: use at least {least} characters.', { app: asGiven(app.name), least: app.least });
     if (password !== again) return app.name + ': the two passwords do not match.';
     return '';
   }
@@ -1933,7 +2007,7 @@
   function showDetails(notes, log) {
     $('now-details').hidden = !notes.length && !log;
     $('now-notes').replaceChildren(...notes.map(n => el('li', { text: n })));
-    $('now-log').textContent = log ? 'The full log is in ' + log : '';
+    $('now-log').textContent = log ? filled('The full log is in {path}', { path: technical(log) }) : '';
   }
 
   // "Show details" stays open once the person opens it, also after a reload of the window.
@@ -1964,7 +2038,13 @@
     const waiting = state.steps.filter(s => s.status === 'needs_setup');
     $('now-label').textContent = 'BETWEEN STEPS';
     $('now-title').textContent = 'Getting the next step ready…';
-    $('now-text').textContent = waiting.length ? 'Still needs you: ' + waiting.map(s => s.title).join(', ') : '';
+    $('now-text').textContent = waiting.length
+      ? 'Still needs you: ' +
+        listed(
+          waiting.map(s => s.title),
+          'plain'
+        )
+      : '';
     $('now-packages').replaceChildren();
     showDetails([], state.log);
   }
@@ -1972,7 +2052,7 @@
   function progress(state) {
     const pct = state.total ? Math.round((100 * state.done) / state.total) : 0;
     $('fill').style.width = pct + '%';
-    $('count').textContent = state.done + ' of ' + state.total + ' steps done';
+    $('count').textContent = filled('{done} of {total} steps done', { done: state.done, total: state.total });
   }
 
   /* The badge at the top: its words, its look, and the fixed name of the state it shows

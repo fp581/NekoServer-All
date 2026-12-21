@@ -30,20 +30,27 @@ def restore_tried(backups, passed, said=None, nests=()):
     )
     names = re.search(r'^const RESTORE_NAMES = \{.*?\};', app, re.MULTILINE | re.DOTALL).group(0)
     how = '\n'.join(
-        re.search(rf'^const {name} =\n.*?;$', app, re.MULTILINE | re.DOTALL).group(0)
+        re.search(rf'^const {name} =\s.*?;$', app, re.MULTILINE | re.DOTALL).group(0)
         for name in ('RESTORE_HOW', 'NEST_RESTORE_HOW')
     )
     func = '\n'.join(
-        re.search(rf'^function {name}\(s\) \{{.*?^\}}', app, re.MULTILINE | re.DOTALL).group(0)
-        for name in ('nestRestoreWords', 'restoreTried')
+        re.search(rf'^function {name}\(.*?^\}}', app, re.MULTILINE | re.DOTALL).group(0)
+        for name in ('firstOf', 'nestRestoreWords', 'restoresWorked', 'restoreTried')
     )
+    words = app[
+        app.index('/* ---------- words for people ----------') : app.index(
+            '/* ---------- end of words for people ---------- */'
+        )
+    ]
     status = {
         'backups': backups,
         'acceptance': {'status': 'unknown', 'manual_checks': []},
         'restore_said': {**{i: 'seen' for i in passed}, **(said or {})},
         'nest': {'backups': [n if isinstance(n, dict) else {'id': n} for n in nests]},
     }
-    script = f'{helpers}\n{names}\n{how}\n{func}\nconsole.log(JSON.stringify(restoreTried({json.dumps(status)})));'
+    script = (
+        f'{words}\n{helpers}\n{names}\n{how}\n{func}\nconsole.log(JSON.stringify(restoreTried({json.dumps(status)})));'
+    )
     return json.loads(subprocess.run([NODE, '-e', script], capture_output=True, text=True, check=True).stdout)
 
 
@@ -122,7 +129,8 @@ class RestoreTriedTests(unittest.TestCase):
         self.assertIn('Restore files card on the Family Nest page', waiting['words'])
         tried = restore_tried(backups, ['independent_restore', 'nest_restore'], nests=['first'])
         self.assertEqual(tried['result'], ['pass', 'Yes'])
-        self.assertIn('Family Nest', tried['words'])
+        # A nest's restore is recorded by the software when it completes: not "confirmed by you".
+        self.assertEqual(tried['words'], 'Confirmed by you: photos. Latest Family Nest restore completed.')
         self.assertIn('nest_restore', tried['tests']['tested'])
         failed = restore_tried(backups, ['independent_restore'], {'nest_restore': 'not_working'}, nests=['first'])
         self.assertEqual(failed['result'][0], 'fail')
@@ -157,7 +165,11 @@ class RestoreTriedTests(unittest.TestCase):
             backups, ['independent_restore', 'nest_restore'], nests=[brother, {**parents, 'restore': 'seen'}]
         )
         self.assertEqual(both['result'], ['pass', 'Yes'])
-        self.assertNotIn('nests', both['words'])
+        self.assertEqual(
+            both['words'], 'Confirmed by you: photos. Latest Family Nest restore completed from each of the 2 nests.'
+        )
+        alone = restore_tried([], ['nest_restore'], nests=['first'])
+        self.assertEqual(alone['words'], 'Latest Family Nest restore completed.')
 
     def test_with_one_nest_the_words_stay_short(self):
         backups = [row('archive', ['independent_restore'])]

@@ -379,7 +379,8 @@ def assess(
 
 def usb_pending_words(config):
     """What the next weekly copy still has to add, naming only what this server has."""
-    from neko_common import immich_wanted, listed, nextcloud_enabled
+    from neko_common import immich_wanted, nextcloud_enabled
+    from translatable import listed
 
     photos = immich_wanted(config)
     cloud = nextcloud_enabled(config)

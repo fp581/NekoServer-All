@@ -15,6 +15,7 @@ import host
 import setup_progress
 from neko_common import VERSION, find_program, safe_path
 from neko_common import mounted_here
+from translatable import filled, listed
 
 
 # When a nightly job that a backup time moved runs first (the backups page's review).
@@ -64,7 +65,7 @@ def yes_no(question, prompt=None, output=None, how=' [yes/no]: ', others=()):
             return False
         if answer in others:
             return answer
-        output('Please type ' + ', '.join(('yes', 'no', *others)[:-1]) + ' or ' + ('yes', 'no', *others)[-1] + '.')
+        output(filled('Please type {answers}.', answers=listed(('yes', 'no', *others), 'or')))
 
 
 def interactive(ctx):
@@ -1472,15 +1473,7 @@ def daily_words(config):
     parts.append(
         "the copy of this PC's own settings " + ('an hour after it' if parts else 'an hour after the time you choose')
     )
-    return as_a_list(parts)
-
-
-def as_a_list(parts):
-    """Words as a list in a sentence: "", "a", "a and b", "a, b and c"."""
-    parts = list(parts)
-    if len(parts) < 2:
-        return ''.join(parts)
-    return ', '.join(parts[:-1]) + ' and ' + parts[-1]
+    return listed(parts)
 
 
 def weekly_copy(config):
@@ -1495,7 +1488,7 @@ def weekly_words(config):
 
     photos, cloud = photo_backup.copies(config)
     taken = [name for name, on in (('your photos', photos), ('your Nextcloud files', cloud)) if on]
-    what = as_a_list(taken + ['the password list', 'the app settings'])
+    what = listed(taken + ['the password list', 'the app settings'])
     return what + (", with Immich's database copy 45 minutes before it" if photos else '')
 
 
@@ -1633,7 +1626,7 @@ def backups_as_shown(ctx, shown, counts):
         said.append(f'the weekly USB copy on {shown["weekly_day"]} at {shown["weekly"]}')
     said.append(f'the monthly check on the 1st at {shown["monthly"]}')
     kept = [f'the newest {count_offered(field)} {field["what"]}' for field in counts if count_offered(field)]
-    return 'The backups run ' + ', '.join(said) + '.' + (' Kept: ' + as_a_list(kept) + '.' if kept else '')
+    return 'The backups run ' + ', '.join(said) + '.' + (' Kept: ' + listed(kept) + '.' if kept else '')
 
 
 def one_backup_question(ctx, shown, counts, prompt, output):

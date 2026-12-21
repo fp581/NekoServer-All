@@ -1376,7 +1376,16 @@ class CapabilitiesTest(unittest.TestCase):
             (Path(tmp) / 'run/reboot-required').write_text('')
             rows = self.rows(tmp, text='ID=debian\n')
             self.assertEqual(capabilities.value(rows, 'family'), 'Debian / Ubuntu')
-            self.assertIn('No restart pending', ' '.join(capabilities.missing(rows)))
+            [said] = capabilities.missing(rows)
+            # What happened, that setup's own installs can be the cause, and what to do, in
+            # that order, and no "found:" list or an earlier update blamed.
+            self.assertTrue(said.startswith('a restart is needed first. '), said)
+            self.assertIn('setup itself has just installed', said)
+            self.assertIn('sudo reboot', said)
+            self.assertTrue(said.endswith('setup carries on where it stopped.'), said)
+            self.assertNotIn('earlier update', said)
+            self.assertNotIn('found:', said)
+            self.assertFalse(capabilities.value(rows, 'restart') == 'none')
 
     def test_switched_on_firewall_is_a_note(self):
         with tempfile.TemporaryDirectory() as tmp:

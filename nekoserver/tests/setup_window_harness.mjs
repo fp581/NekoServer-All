@@ -70,7 +70,8 @@ globalThis.document = {
     elements[id] ??= element(id);
     return elements[id];
   },
-  createElement: tag => Object.assign(element(tag), { tagName: tag })
+  createElement: tag => Object.assign(element(tag), { tagName: tag }),
+  documentElement: element('html')
 };
 let poll = 0;
 // {"refuseStart": "why"} in any state: Start setup is answered as the server's 409 is.

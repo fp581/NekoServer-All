@@ -16,8 +16,15 @@ NODE = shutil.which('node')
 APP = (ROOT / 'dashboard/app.js').read_text() if (ROOT / 'dashboard/app.js').exists() else ''
 
 
+def words_block():
+    """The page's "words for people" helpers (filled, counted, listed ...), as one piece."""
+    start = APP.index('/* ---------- words for people ----------')
+    return APP[start : APP.index('/* ---------- end of words for people ---------- */')]
+
+
 def pieces(consts=(), objects=(), functions=()):
-    found = [re.search(rf'^const {name} = .*$', APP, re.MULTILINE).group(0) for name in consts]
+    found = [words_block()]
+    found += [re.search(rf'^const {name} = .*$', APP, re.MULTILINE).group(0) for name in consts]
     found += [re.search(rf'^const {name} = \{{.*?\}};', APP, re.MULTILINE | re.DOTALL).group(0) for name in objects]
     found += [function(name) for name in functions]
     return '\n'.join(found)
@@ -46,7 +53,6 @@ class ChecksumVerdictTests(unittest.TestCase):
             consts=('numeric', 'count', 'text', 'INTEGRITY_MAX_AGE'),
             functions=(
                 'firstOf',
-                'plural',
                 'integrityBad',
                 'checkDated',
                 'checkOverdue',
@@ -89,7 +95,7 @@ class ChecksumVerdictTests(unittest.TestCase):
             'missing': 0,
             'unverified': 0,
         }
-        self.assertEqual(self.verdicts(row), [['pass', 'All files match'], 'Matches'])
+        self.assertEqual(self.verdicts(row), [['pass', 'All checked files match'], 'Matches'])
         # A fresh quick run does not hide that the last full check is two months old.
         row['full_at'] = now - 60 * 86400
         self.assertEqual(self.verdicts(row)[0][0], 'stale')
@@ -99,7 +105,6 @@ class ChecksumVerdictTests(unittest.TestCase):
             consts=('numeric', 'count', 'text', 'INTEGRITY_MAX_AGE'),
             functions=(
                 'firstOf',
-                'plural',
                 'integrityBad',
                 'checkDated',
                 'checkOverdue',

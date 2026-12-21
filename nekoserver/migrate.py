@@ -40,6 +40,8 @@ import sys
 import time
 from pathlib import Path
 
+from translatable import listed
+
 from neko_common import (
     file_count,
     SETTINGS_HELP,
@@ -615,7 +617,7 @@ def not_empty(name, staging, cut=None):
     `cut`: the old drive's folder, when the note says a copy of this same move onto it was cut off."""
     names = sorted(p.name for p in Path(staging).iterdir() if p.name != 'lost+found')
     shown = names[:5] + ([f'{len(names) - 5} more'] if len(names) > 5 else [])
-    held = shown[0] if len(shown) == 1 else ', '.join(shown[:-1]) + ' and ' + shown[-1]
+    held = listed(shown)
     if cut:
         return (
             f'{name} is not empty. It holds {held}. NekoServer noted that an earlier try of this same move began '

@@ -334,7 +334,7 @@ class DashboardInBrowserTests(unittest.TestCase):
             with self.subTest(route=route, label=label):
                 self.assertEqual(answer, {'before': label, 'after': label})
 
-    def test_a_page_whose_work_needs_the_control_service_says_it_is_not_running(self):
+    def test_a_page_whose_work_needs_the_control_service_says_its_controls_are_unavailable(self):
         # No control service here (E21): every page whose work needs it says so at once,
         # instead of offering to unlock or asking for the PIN first.
         routes = ['cooling', 'media', 'drives', 'updates', 'ask', 'home', 'apps']

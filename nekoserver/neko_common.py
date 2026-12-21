@@ -22,6 +22,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from translatable import counted, listed
+
 VERSION = '2.0.0-rc.14'
 
 # "Europe/London", and the one-word zones zoneinfo also ships ("Japan", "CET", "UTC").
@@ -1534,7 +1536,7 @@ def drives_said(config, saved):
         return '; no Extra drives'
     if len(names) == 1:
         return f'; Extra drive {names[0]}'
-    return '; Extra drives ' + ', '.join(names[:-1]) + ' and ' + names[-1]
+    return '; Extra drives ' + listed(names)
 
 
 def take_places(config, paths=(), out=print, record=None):
@@ -2548,11 +2550,6 @@ def media_apps_wanted(config):
     return any(media_group(config, group) for group in MEDIA_GROUPS)
 
 
-def listed(parts):
-    """'a', 'a and b', 'a, b and c'."""
-    return ', '.join(parts[:-1]) + ' and ' + parts[-1] if len(parts) > 1 else ''.join(parts)
-
-
 def drive_holds(config, key):
     """What goes on the drive of this role ('data_ssd', 'media_hdd', 'usb'), naming only
     what this server has (never "photos" with Photos off)."""
@@ -3141,9 +3138,12 @@ def size_said(size):
     return f'{max(1, round(size / 1024**2))} MB'
 
 
+FILES = {'one': '{count} file', 'other': '{count} files'}
+
+
 def file_count(count):
     """ "1 file", "2 files"."""
-    return f'{count} file' + ('' if count == 1 else 's')
+    return counted(count, FILES)
 
 
 FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC

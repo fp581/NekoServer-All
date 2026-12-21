@@ -112,7 +112,21 @@ const CALLS = new Set([
   'desktopAction',
   'desktopMenu',
   // The Processes page's search: whether a row is found by what was typed.
-  'processMatches'
+  'processMatches',
+  // What two screens say of one state, said by one function (test_screens_agree.py).
+  'driveState',
+  'freeSpace',
+  'storageTile',
+  'backupsVerdict',
+  'alertsCount',
+  'chromeWords',
+  'processWords',
+  'codeLine',
+  'problem',
+  'overall',
+  'heroStatus',
+  'processCount',
+  'noProcessesMessage'
 ]);
 /* Calls answered from another function's result, with more of it; the ask* and media*
    ones run a piece of the page on a page that keeps what is put on it (ASK_PAGE below). */
@@ -345,7 +359,12 @@ const folder = mkdtempSync(join(tmpdir(), 'neko-app-'));
 let app;
 try {
   const copy = join(folder, 'app.mjs');
-  writeFileSync(copy, source + '\nexport { ' + [...CALLS, ...ASK_PAGE].join(', ') + ' };\n', { mode: 0o600 });
+  // Only what the page has: a call to a function an older page lacks then fails by itself,
+  // not every call of the run.
+  const offered = [...CALLS, ...ASK_PAGE].filter(name =>
+    new RegExp('^(?:async )?(?:function|const|let) ' + name + '\\b', 'm').test(source)
+  );
+  writeFileSync(copy, source + '\nexport { ' + offered.join(', ') + ' };\n', { mode: 0o600 });
   app = await import(pathToFileURL(copy).href);
 } finally {
   rmSync(folder, { recursive: true, force: true });
@@ -434,6 +453,31 @@ const SPECIAL = {
     }
   },
   appsSummary: argument => app.appsSummary(app.validStatus(argument)),
+  // Home's Storage tile: [its label, what it says].
+  storageTile: argument => app.storageTile(app.validStatus(argument)),
+  // The menu's state, Home's badge and the banner's code for a status, its alerts, the page
+  // open and the feeds that failed ({live, control, processes, status}: their codes).
+  chromeWords: ([s, issues, route, failed = {}]) => {
+    Object.assign(app.state, {
+      status: s && app.validStatus(s),
+      issues,
+      route,
+      statusError: failed.status ?? null,
+      liveError: failed.live ?? null,
+      processError: failed.processes ?? null,
+      controlError: failed.control ?? null
+    });
+    const code = app.problem();
+    return { code, overall: app.overall(code, app.state.status), hero: app.heroStatus() };
+  },
+  // The Processes page for a list (or null before the first), its error and the search:
+  // [the badge, the empty table's words].
+  processWords: ([processes, error, query = '']) => {
+    Object.assign(app.state, { processes, processError: error });
+    const rows = processes?.rows ?? [];
+    const found = rows.filter(r => app.processMatches(r, query));
+    return [app.processCount(processes ?? {}, rows, query, found), app.noProcessesMessage(query)];
+  },
   assistantSetUp: argument => app.assistantSetUp(app.validStatus(argument)),
   askIntro: argument => app.askIntro(argument.status && app.validStatus(argument.status), argument.control),
   // The cat: a reading in, its moods out (with the issues the page would list for it).
