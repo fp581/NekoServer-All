@@ -103,7 +103,11 @@ const CALLS = new Set([
   // The Updates page's System tab: which system updates NekoServer installs by itself.
   'systemUpdatesNote',
   // The page and card an alert is about (its Open button).
-  'issuePlace'
+  'issuePlace',
+  // The Sensors page and Home: temperatures by their group.
+  'processorTemperature',
+  'temperatureGroups',
+  'sensorRowLabel'
 ]);
 /* Calls answered from another function's result, with more of it; the ask* and media*
    ones run a piece of the page on a page that keeps what is put on it (ASK_PAGE below). */
@@ -379,6 +383,16 @@ const SPECIAL = {
   groupableOutputs: ([fans, group]) => app.groupableOutputs(fans, group).map(o => o.id),
   upgradeAtWork: ([release, s, asked]) => app.upgradeAtWork(release, s, asked),
   addCard: ([item, s, busy]) => app.addCard(item, s, busy),
+  // The processor's temperature from fresh live readings, or the collector's (40 here).
+  processorTemperature: live => {
+    Object.assign(app.state, { live: { ...live, generated_at: Date.now() / 1000 }, liveError: null });
+    return app.processorTemperature({ metrics: { temperature: 40 } });
+  },
+  // The Sensors page's temperature cards: each one's group, name and row labels.
+  temperatureGroups: temps =>
+    app
+      .temperatureGroups(temps)
+      .map(g => ({ id: g.id, name: g.name, labels: g.rows.map(t => app.sensorRowLabel(t, g.id)) })),
   gettingStarted: argument => app.gettingStarted(app.validStatus(argument)),
   companionWords: ([mood, s, issues]) => app.companionWords(mood, app.validStatus(s), issues),
   // The hero's words in a theme (DASHBOARD.md, "Themes"), kept as Settings keeps it.

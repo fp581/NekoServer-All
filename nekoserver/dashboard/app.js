@@ -1282,7 +1282,7 @@ function glanceMemory(s) {
 }
 function processorTemperature(s) {
   const temps = list(currentLive()?.sensors)
-    .filter(x => x.kind === 'temperature' && x.group === 'Processor')
+    .filter(x => x.kind === 'temperature' && sensorGroup(x) === 'cpu')
     .map(x => x.value);
   return temps.length ? Math.max(...temps) : s.metrics.temperature;
 }
@@ -5783,24 +5783,63 @@ function sensorLimit(t) {
     100
   );
 }
+/* The sensor groups the live service sends as group_id (live.rs group_of), and what the
+ * page calls each. */
+const SENSOR_GROUPS = {
+  cpu: 'Processor',
+  gpu: 'Graphics',
+  drives: 'Drives',
+  system: 'System',
+  wifi: 'Wi-Fi',
+  board: 'Motherboard',
+  cooling: 'Cooling',
+  other: 'Other'
+};
+/* A live service of 2.0.0-rc.14 or earlier sends no group_id, only the group's name in
+ * group, in these words. A format: kept as they are for that older service. */
+const OLD_SENSOR_GROUP_IDS = {
+  Processor: 'cpu',
+  Graphics: 'gpu',
+  Drives: 'drives',
+  System: 'system',
+  'Wi-Fi': 'wifi',
+  Motherboard: 'board',
+  Cooling: 'cooling',
+  Other: 'other'
+};
+/* The id of a reading's sensor group. */
+function sensorGroup(t) {
+  return text(t?.group_id) || OLD_SENSOR_GROUP_IDS[text(t?.group)] || 'other';
+}
+/* Groups whose readings are told apart by their chip, as their labels repeat. */
+const CHIP_SHOWN = new Set(['drives', 'other']);
+function sensorRowLabel(t, group) {
+  return text(t.label) + (CHIP_SHOWN.has(group) ? ' · ' + text(t.chip) : '');
+}
 function sensorRow(t, group) {
   const row = el('div', 'sensor-row'),
     level = heat(t.value, t);
-  const label = text(t.label) + (group === 'Drives' || group === 'Other' ? ' · ' + text(t.chip) : '');
   row.append(
-    el('span', 'sensor-label', label),
+    el('span', 'sensor-label', sensorRowLabel(t, group)),
     el('strong', 'sensor-value ' + level, degrees(t.value)),
     meter((t.value / sensorLimit(t)) * 100, level)
   );
   return row;
 }
-function temperatureGroup(group, temps) {
-  const rows = temps.filter(t => t.group === group),
-    box = el('article', 'sensor-group');
+/* The temperature cards: one for each group, in the order the groups first come, with the
+ * group's name (the live service's own for a group this page does not know). */
+function temperatureGroups(temps) {
+  return [...new Set(temps.map(sensorGroup))].map(id => {
+    const rows = temps.filter(t => sensorGroup(t) === id);
+    return { id, name: SENSOR_GROUPS[id] ?? text(rows[0].group, SENSOR_GROUPS.other), rows };
+  });
+}
+function temperatureGroup({ id, name, rows }) {
+  const box = el('article', 'sensor-group');
   const hottest = Math.max(...rows.map(r => r.value));
-  box.append(cardHeading(group, el('span', 'badge ' + HEAT_BADGE[heat(hottest)], degrees(hottest))));
+  box.append(cardHeading(name, el('span', 'badge ' + HEAT_BADGE[heat(hottest)], degrees(hottest))));
   for (const t of rows) {
-    box.append(sensorRow(t, group));
+    box.append(sensorRow(t, id));
   }
   return box;
 }
@@ -5841,7 +5880,7 @@ function driveTemperatures() {
     .filter(d => numeric(d.smart?.temperature))
     .map(d => ({
       kind: 'temperature',
-      group: 'Drives',
+      group_id: 'drives',
       label: text(d.name, 'Drive'),
       value: d.smart.temperature,
       chip: 'health check ' + ago(d.smart.checked_at)
@@ -5852,7 +5891,7 @@ function renderSensors() {
     sensors = list(live?.sensors);
   const of = kind => sensors.filter(s => s.kind === kind);
   const temps = [...of('temperature'), ...driveTemperatures()],
-    groups = [...new Set(temps.map(t => t.group))];
+    groups = temperatureGroups(temps);
   setBadge('sensor-count', ...sensorBadge({ live, temps, fresh: liveFresh() }));
   if (!live) {
     put('temperatures', [empty(state.liveError ? codeLine(state.liveError) : 'Looking for sensors…')]);
@@ -5861,7 +5900,7 @@ function renderSensors() {
   put(
     'temperatures',
     groups.length
-      ? groups.map(g => temperatureGroup(g, temps))
+      ? groups.map(temperatureGroup)
       : [empty('No temperature sensors found. A virtual machine or a missing driver can hide them. Help says more.')]
   );
   const fans = [...of('fan').map(fanCard), ...of('fan_duty').map(dutyCard)];

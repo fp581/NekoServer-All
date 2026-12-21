@@ -74,5 +74,58 @@ class AddAppsTryAgainTests(unittest.TestCase):
         self.assertIs(first['action']['again'], False)
 
 
+@unittest.skipUnless(NODE, 'node is not installed')
+class SensorGroupTests(unittest.TestCase):
+    """The page finds the processor's temperatures, and puts drive temperatures together, by
+    the group id the live service sends (A3, B2), and by the group names an older live
+    service sends instead (OLD_SENSOR_GROUP_IDS)."""
+
+    @staticmethod
+    def sensor(value, group, group_id=None, label='Tctl', chip='k10temp'):
+        reading = {'kind': 'temperature', 'value': value, 'group': group, 'label': label, 'chip': chip}
+        return {**reading, 'group_id': group_id} if group_id else reading
+
+    def test_the_processor_temperature_is_found_by_its_group_id(self):
+        cpu_now, cpu_old, none = page(
+            # A live service that sends ids: the group's name may be in any words.
+            ('processorTemperature', {'sensors': [self.sensor(61, 'Prozessor', 'cpu'), self.sensor(90, 'GPU', 'gpu')]}),
+            # One from before the ids (2.0.0-rc.14 and earlier) sends the English name only.
+            ('processorTemperature', {'sensors': [self.sensor(58, 'Processor'), self.sensor(90, 'Graphics')]}),
+            ('processorTemperature', {'sensors': [self.sensor(90, 'Graphics', 'gpu')]}),
+        )
+        self.assertEqual(cpu_now, 61)
+        self.assertEqual(cpu_old, 58)
+        self.assertEqual(none, 40, 'no processor sensor: the collector\'s reading')
+
+    def test_drive_temperatures_share_one_card_and_show_their_chip(self):
+        live = [
+            self.sensor(40, 'Laufwerke', 'drives', label='Composite', chip='nvme'),
+            self.sensor(50, 'Prozessor', 'cpu'),
+            self.sensor(30, 'Andere', 'other', label='temp1', chip='mystery'),
+        ]
+        smart = {'kind': 'temperature', 'value': 35, 'group_id': 'drives', 'label': 'Media drive', 'chip': 'check'}
+        old = [self.sensor(40, 'Drives', label='Composite', chip='nvme'), self.sensor(50, 'Processor')]
+        now, before = page(('temperatureGroups', live + [smart]), ('temperatureGroups', old + [smart]))
+        self.assertEqual(
+            now,
+            [
+                {'id': 'drives', 'name': 'Drives', 'labels': ['Composite · nvme', 'Media drive · check']},
+                {'id': 'cpu', 'name': 'Processor', 'labels': ['Tctl']},
+                {'id': 'other', 'name': 'Other', 'labels': ['temp1 · mystery']},
+            ],
+        )
+        self.assertEqual(
+            before,
+            [
+                {'id': 'drives', 'name': 'Drives', 'labels': ['Composite · nvme', 'Media drive · check']},
+                {'id': 'cpu', 'name': 'Processor', 'labels': ['Tctl']},
+            ],
+        )
+
+    def test_a_group_the_page_does_not_know_keeps_the_name_the_live_service_gave(self):
+        (shown,) = page(('temperatureGroups', [self.sensor(45, 'Battery', 'battery', label='BAT0', chip='acpi')]))
+        self.assertEqual(shown, [{'id': 'battery', 'name': 'Battery', 'labels': ['BAT0']}])
+
+
 if __name__ == '__main__':
     unittest.main()
