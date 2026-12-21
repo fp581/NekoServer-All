@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import migrate  # noqa: E402
 import storage_jobs  # noqa: E402
 from tests.foreign_files import PowerCut, tree_listing  # noqa: E402
-from tests.test_storage_jobs import ID, last_result, saved_journal  # noqa: E402
+from tests.test_storage_jobs import ID, last_result, promises_nothing_changed, saved_journal  # noqa: E402
 from tests.test_storage_real_rsync import ID2, ID3, ID4  # noqa: E402
 from tests.test_storage_review4 import UP  # noqa: E402
 from tests.test_storage_review5 import Review5  # noqa: E402
@@ -661,6 +661,7 @@ class MoveBackIntoFolderInTheWay(Review6):
         result = last_result(self.root)
         self.assertEqual(code, 1)
         self.assertTrue(result['message'].endswith('The Drives page shows these files. Nothing was changed.'))
+        self.assertTrue(promises_nothing_changed(result), 'by its code too')
         self.assertNotIn('set aside', result['message'])
         self.assertEqual(self.argvs, [])  # not one copy
         self.assertEqual(self.drives_now(), before)

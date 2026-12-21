@@ -22,7 +22,7 @@ import migrate  # noqa: E402
 import storage_jobs  # noqa: E402
 from tests.foreign_files import PowerCut  # noqa: E402
 from tests.test_rsync_real import ODD_NAMES, RSYNC_MISSING, SKIP_WORDS  # noqa: E402
-from tests.test_storage_jobs import ID, Jobs, last_result, saved_journal  # noqa: E402
+from tests.test_storage_jobs import ID, Jobs, last_result, promises_nothing_changed, saved_journal  # noqa: E402
 
 REAL_COPY, REAL_DIFFERENCES = migrate.copy, migrate.differences
 ID2, ID3, ID4 = 'fedcba9876543210', 'aaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbb'
@@ -156,6 +156,7 @@ class OrdinaryMoves(RealRsync):
         result = last_result(self.root)
         self.assertIn('Extra drive d3 is full', result['message'])
         self.assertIn('Nothing was changed', result['message'])
+        self.assertTrue(promises_nothing_changed(result), 'by its code too')
         self.assertIn('Make room on that drive', result['advice'])
         self.assertEqual(self.started, [None], 'the first pass runs with the apps running: none was stopped')
         self.assertEqual(json.loads(self.settings[0].read_text())['locations']['movies'], 'media')

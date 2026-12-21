@@ -199,6 +199,7 @@ class MoveBackToACopyThatMayBeNewer(AfterCommit):
         self.assertIn('what the apps saved on this drive before it went', message)
         self.assertIn('press Move to… and choose Extra drive d3', message)
         self.assertIn('Nothing was changed', message)
+        self.assertTrue(promises_nothing_changed(last_result(self.root)), 'by its code too')
         self.assertEqual(sorted(p.relative_to(found['path']) for p in Path(found['path']).rglob('*')), before)
         self.assertEqual(self.saved()['locations']['movies'], 'media')
 
@@ -252,6 +253,7 @@ class OldCopyWithoutARecord(AfterCommit):
         message = last_result(self.root)['message']
         self.assertIn('no list of what it held', message)
         self.assertIn('Nothing was changed', message)
+        self.assertTrue(promises_nothing_changed(last_result(self.root)), 'by its code too')
         self.assertEqual((old / 'library/tv/show.mkv').read_text(), 'from an earlier release')
         [found] = storage_jobs.old_copies(self.config, measure=lambda _p: 0)
         self.assertEqual(storage_jobs.old_copy_row(self.config, self.root / 'state', found)['instead'], 'd3')
@@ -588,6 +590,7 @@ class TrueWordsAndWaysOut(AfterCommit):
         self.assertFalse(promises_nothing_changed(last_result(self.root)))
         self.assertIn('The old copy on Media and backups drive was being brought up to date', message)
         self.assertIn('Your settings were not changed', message)
+        self.assertIn(last_result(self.root)['promise'], ('settings_kept', 'files_and_settings_kept'))
 
     def test_a_move_back_refused_before_it_began_still_promises_nothing_changed(self):
         self.assertEqual(self.run_job('move', kind='movies', to='d3'), 0)
@@ -598,6 +601,7 @@ class TrueWordsAndWaysOut(AfterCommit):
         ):
             self.assertEqual(self.run_job('back', kind='movies', copy=ID, id='e' * 16), 1)
         self.assertIn('Nothing was changed', last_result(self.root)['message'])
+        self.assertTrue(promises_nothing_changed(last_result(self.root)), 'by its code too')
 
     def test_a_folder_that_holds_files_already_is_named_with_the_way_out(self):
         self.files(self.d3, **{'library/tv/left-there.mkv': 'x'})
@@ -608,6 +612,7 @@ class TrueWordsAndWaysOut(AfterCommit):
         self.assertIn('Look in that folder', message)
         self.assertIn(f'{self.d3}/nekoserver-new-movies-1111111111111111', message)
         self.assertIn('Nothing was changed', message)
+        self.assertTrue(promises_nothing_changed(last_result(self.root)), 'by its code too')
 
     def test_an_rc12_move_back_from_a_lost_drive_cut_in_its_switch_says_the_way_out(self):
         # The films are on d3, which is lost; the old copy on media was being put in place.

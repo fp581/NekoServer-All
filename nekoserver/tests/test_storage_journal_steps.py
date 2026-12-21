@@ -194,6 +194,7 @@ class InTheWayTests(Marked):
         message = last_result(self.root)['message']
         self.assertIn('already holds files (mine.jpg)', message)
         self.assertTrue(message.endswith('Nothing was changed.'))
+        self.assertTrue(promises_nothing_changed(last_result(self.root)), 'by its code too')
         self.assertEqual((self.copies, self.journals()), ([], []))
 
 

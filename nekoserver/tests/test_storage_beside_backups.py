@@ -13,7 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import storage_jobs  # noqa: E402
-from tests.test_storage_jobs import ID, Jobs, last_result  # noqa: E402
+from tests.test_storage_jobs import ID, Jobs, last_result, promises_nothing_changed  # noqa: E402
 from tests.test_storage_refusals import world  # noqa: E402
 
 REAL = storage_jobs.beside_backups
@@ -68,6 +68,7 @@ class BesideTests(Jobs):
         self.assertEqual(self.run_job('move', kind='photos', to='d3'), 1)
         self.assertIn('tick that you understand', last_result(self.root)['message'])
         self.assertIn('Nothing was changed', last_result(self.root)['message'])
+        self.assertTrue(promises_nothing_changed(last_result(self.root)), 'by its code too')
         self.assertEqual(self.saved()['locations'] if self.settings[-1].exists() else {}, {})
         self.assertEqual(self.run_job('move', kind='photos', to='d3', beside_ok=True), 0)
         self.assertEqual(self.saved()['locations']['photos'], 'd3')
@@ -90,6 +91,7 @@ class BesideTests(Jobs):
         self.assertIn('backup of your photos would then be on the drive they are on', message)
         self.assertIn('tick that you understand in the move back window', message)
         self.assertIn('Nothing was changed', message)
+        self.assertTrue(promises_nothing_changed(last_result(self.root)), 'by its code too')
         old = self.root / f'drives/d3/nekoserver-old-photos-{ID}/photos/immich-library/x.jpg'
         self.assertEqual(old.read_text(), 'then')
         self.assertEqual(self.run_job('back', kind='photos', copy=ID, beside_ok=True), 0)
