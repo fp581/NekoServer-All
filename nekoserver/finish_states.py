@@ -171,7 +171,7 @@ def answered_here(answer):
     if answer is True:
         return row(DONE, 'answered_here')
     if answer is False:
-        return row(FAILED, 'no_answer_here')
+        return row(FAILED, 'no_answer_here', do='open_again')
     return row(NOT_TESTED, 'not_checked_from_here')
 
 
@@ -421,24 +421,37 @@ def step_items(facts):
     return attention, pending
 
 
+# An app's checks that decide the outcome (app_items), and the ones among them whose
+# failure needs attention: the app itself is not there or does not answer on this PC.
+APP_CHECKS = ('installed', 'address', 'login', 'home', 'remote')
+APP_BROKEN = ('installed', 'address')
+
+
 def app_items(apps):
     """(attention, pending) from the apps: one that is not installed or does not answer
-    needs attention; a login NekoServer could not use, an app still starting, or one
-    whose container could not be checked (Docker did not answer) is pending."""
+    needs attention; a login NekoServer could not use, a home or Tailscale address that
+    did not answer when this server opened it, an app still starting, or one whose
+    container could not be checked (Docker did not answer) is pending. An address that is
+    not set up, or was not opened, holds nothing up."""
     attention, pending = [], []
     for app in apps:
-        for name in ('installed', 'address', 'login'):
+        for name in (name for name in APP_CHECKS if name in app['states']):
             state = app['states'][name]
             item = {'id': f"{name}:{app['id']}", **state}
-            if state['state'] == FAILED and name != 'login':
-                attention.append(item)
-            elif (
-                state['state'] == FAILED
-                or (state['state'] == WAITING and state['reason'] != 'not_installed_yet')
-                or (name == 'installed' and state['state'] == NOT_TESTED)
+            if state['state'] == FAILED:
+                (attention if name in APP_BROKEN else pending).append(item)
+            elif (state['state'] == WAITING and state['reason'] != 'not_installed_yet') or (
+                name == 'installed' and state['state'] == NOT_TESTED
             ):
                 pending.append(item)
     return attention, pending
+
+
+def portal_items(portal):
+    """(attention, pending) from the at-home app menu: pending when it did not answer
+    when this server opened it, as an app's home address is (app_items)."""
+    failed = portal is not None and portal['state'] == FAILED
+    return [], ([{**portal, 'id': 'portal:home'}] if failed else [])
 
 
 def backup_items(backups, plan):
@@ -486,8 +499,10 @@ def summary(facts):
     """
     apps = app_rows(facts)
     backups, restores, tv = backup_rows(facts), restore_rows(facts), tv_rows(facts)
+    portal = portal_row(facts)
     attention, pending = [], []
-    for found in (step_items(facts), app_items(apps), backup_items(backups, facts['plan'])):
+    checked = (step_items(facts), app_items(apps), portal_items(portal), backup_items(backups, facts['plan']))
+    for found in checked:
         attention += [item for item in found[0] if item['id'] not in {a['id'] for a in attention}]
         pending += found[1]
     tests = [{'id': app['test'], 'app': app['id'], **app['states']['tried']} for app in apps if app['test']]
@@ -499,7 +514,7 @@ def summary(facts):
         # The optional extras still left (they never hold the outcome back).
         'optional_left': sum(bool(item.get('optional')) for item in pending),
         # The at-home app menu: its address and whether it answered when opened here.
-        'portal': portal_row(facts),
+        'portal': portal,
         # The updates and every backup of this server set up (the heading's "scheduled").
         'scheduled': facts['steps'].get('maintenance') == 'success'
         and bool(backups)

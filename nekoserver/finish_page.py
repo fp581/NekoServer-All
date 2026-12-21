@@ -34,7 +34,7 @@ def test_shown(test):
 
 
 # Each address of an app, apart: (its key in the summary, its state, its label).
-ADDRESSES = (('home_url', 'home', 'At home'), ('remote_url', 'remote', 'Away, with Tailscale'))
+ADDRESSES = tuple((key + '_url', key, label) for key, label in wizard.ADDRESS_STATES)
 # What opening an address from this server can tell, and what it cannot.
 REACH_NOTE = (
     'NekoServer checked these addresses from this server only. '
@@ -122,6 +122,9 @@ TODO_SAID = {
     'enter_login': "Run setup again: it asks you for this app's login and checks it.",
     'run_backup': 'It runs by itself at its usual time. To run it now, run setup again. Its first checkup makes a backup.',
     'open_backups': "The dashboard's Backups page says what went wrong.",
+    'open_again': (
+        "Open the address again in a minute. If it still does not answer, look at the dashboard's Needs attention."
+    ),
     'check_again': (
         'Setup could not check whether the app is running, because Docker (the program that runs the apps) '
         'did not answer. Wait a few minutes, then run setup again. It checks the apps again, and what is done stays done.'
@@ -133,13 +136,7 @@ def item_shown(item, names, retryable=()):
     """Something that still waits or needs fixing: its name, how it stands in the
     terminal's words, what is left to do, and the step "Try this step again" runs (None
     when setup cannot run it from here)."""
-    kind, _, what = str(item.get('id', '')).partition(':')
-    if kind == 'step':
-        name = wizard.title(what)
-    elif kind == 'backup':
-        name = 'Backup: ' + what.replace('_', ' ')
-    else:
-        name = names.get(what, what.capitalize())
+    name = item_name(str(item.get('id', '')), names)
     action = item.get('action') or {}
     step = action.get('step') if action.get('do') in ('retry_step', 'finish_step') else None
     return {
@@ -147,6 +144,25 @@ def item_shown(item, names, retryable=()):
         'todo': TODO_SAID.get(action.get('do'), ''),
         'retry': step if step in retryable else None,
     }
+
+
+# What is left, named by its kind (item_name): a step, a backup, the app menu, an app's
+# address; anything else is the app itself ('login:prowlarr').
+ITEM_NAMES = {
+    'step': wizard.title,
+    'backup': lambda what: 'Backup: ' + what.replace('_', ' '),
+    'portal': lambda _: 'The app menu at home',
+}
+ADDRESS_NAMES = {'home': "{}'s home address", 'remote': "{}'s Tailscale address"}
+
+
+def item_name(item_id, names):
+    """The name of something left to do, from its id ('step:media', 'home:jellyfin')."""
+    kind, _, what = item_id.partition(':')
+    if kind in ITEM_NAMES:
+        return ITEM_NAMES[kind](what)
+    app = names.get(what, what.capitalize())
+    return ADDRESS_NAMES.get(kind, '{}').format(app)
 
 
 def later_shown(config):

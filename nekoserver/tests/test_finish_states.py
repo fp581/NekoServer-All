@@ -486,6 +486,60 @@ class RestoreRowTests(unittest.TestCase):
         self.assertEqual(finish_states.every_one(rows), WAITING)
 
 
+class FailedAddressTests(unittest.TestCase):
+    """A home or Tailscale address, or the app menu at home, that did not answer when setup's
+    last checks opened it keeps the page from saying the installation is complete; one not
+    set up, or not opened, holds nothing up (bug 930)."""
+
+    def summary(self, reach, portal=None):
+        apps = [
+            {**app, 'home_url': 'https://192.168.1.20:8096/', 'remote_url': 'https://neko.example.ts.net:8442/'}
+            if app['id'] == 'jellyfin'
+            else app
+            for app in facts()['apps']
+        ]
+        return finish_states.summary(facts(apps=apps, reach=reach, portal=portal))
+
+    def test_a_home_address_that_did_not_answer_is_left_to_do(self):
+        self.assertEqual(self.summary({'home': {'jellyfin': True}, 'remote': {'jellyfin': True}})['outcome'], READY)
+        for where in ('home', 'remote'):
+            with self.subTest(where=where):
+                result = self.summary({where: {'jellyfin': False}})
+                self.assertEqual((result['outcome'], result['attention']), (PENDING, []))
+                item = next(item for item in result['pending'] if item['id'] == where + ':jellyfin')
+                self.assertEqual((item['state'], item['reason']), (FAILED, 'no_answer_here'))
+                self.assertFalse(item.get('optional'))
+
+    def test_the_app_menu_that_did_not_answer_is_left_to_do(self):
+        result = self.summary({'home': {'portal': False}}, portal='https://192.168.1.20/')
+        self.assertEqual(result['outcome'], PENDING)
+        self.assertIn('portal:home', {item['id'] for item in result['pending']})
+        self.assertEqual(self.summary({'home': {'portal': True}}, portal='https://192.168.1.20/')['outcome'], READY)
+
+    def test_an_address_not_set_up_or_not_opened_holds_nothing_up(self):
+        self.assertEqual(finish_states.summary(facts(reach={'home': {'jellyfin': False}}))['outcome'], READY)
+        self.assertEqual(self.summary({})['outcome'], READY)
+
+    def test_the_page_and_the_terminal_name_it(self):
+        import finish_page
+        import wizard
+
+        result = self.summary({'home': {'jellyfin': False, 'portal': False}}, portal='https://192.168.1.20/')
+        names = {app['id']: app['name'] for app in result['apps']}
+        shown = [finish_page.item_shown(item, names) for item in result['pending']]
+        self.assertIn(
+            {
+                'text': "Jellyfin's home address: needs fixing (it did not answer when this server opened it)",
+                'todo': "Open the address again in a minute. If it still does not answer, look at the dashboard's Needs attention.",
+                'retry': None,
+            },
+            shown,
+        )
+        self.assertIn('The app menu at home: needs fixing', ' '.join(item['text'] for item in shown))
+        lines = ' '.join(wizard.states_lines(result))
+        self.assertIn('At home: needs fixing (it did not answer when this server opened it)', lines)
+
+
 class OptionalOutcomeTests(unittest.TestCase):
     """One outcome: an optional extra that did not finish is counted and listed, and a
     usable server stays ready; a needed step that waits is never ready."""

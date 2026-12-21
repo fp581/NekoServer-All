@@ -938,6 +938,8 @@ def sorted_steps(plan, states):
 # "all done" (finish_states.py judges; these are the words).
 STATE_WORDS = {'done': 'done', 'failed': 'needs fixing', 'not_tested': 'not tried yet', 'waiting': 'waiting'}
 APP_STATES = (('installed', 'Installed'), ('login', 'Login verified'), ('address', 'Opens'), ('tried', 'Tried by you'))
+# An app's home and Tailscale addresses, each with its label (the finishing page's too).
+ADDRESS_STATES = (('home', 'At home'), ('remote', 'Away, with Tailscale'))
 REASONS = {
     'step_did_not_finish': 'its part of setup did not finish',
     'step_waits_for_you': 'waiting for something only you can do',
@@ -1071,7 +1073,14 @@ def states_lines(summary, judged=None):
     heading, more = finish_heading(summary, judged)
     lines = ['', 'How things stand: ' + heading] + ([more] if more else [])
     for app in summary.get('apps', []):
-        said = [f'{label}: {state_said(app["states"][key])}' for key, label in APP_STATES if key in app['states']]
+        states = app['states']
+        said = [f'{label}: {state_said(states[key])}' for key, label in APP_STATES if key in states]
+        # An address only when it did not answer: one not set up is no news here.
+        said += [
+            f'{label}: {state_said(states[key])}'
+            for key, label in ADDRESS_STATES
+            if states.get(key, {}).get('state') == 'failed'
+        ]
         lines.append(f"  {app['name']}. " + '. '.join(said) + '.')
     server = summary.get('server', {})
     if server:
