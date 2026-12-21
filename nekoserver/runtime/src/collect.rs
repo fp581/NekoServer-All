@@ -3716,7 +3716,7 @@ fn nest_alerts(out: &mut Alerts, s: &Value) {
         };
         // The cause the nest knows itself comes first (nest::host::late_slots).
         let detail = if let Some(percent) = slot["full"].as_f64() {
-            format!("Their space here is {percent}% full, so their backups may no longer fit. Make the space bigger with Change size or remove on the Family Nest page, or ask {name} to back up fewer folders. The backups stored here are safe.")
+            format!("Their space here is {percent}% full, so their backups may no longer fit. Make the space bigger with Change size or delete on the Family Nest page, or ask {name} to back up fewer folders. The backups stored here are safe.")
         } else if slot["nest_off"].is_object() {
             format!("Your server was off, or its Family Nest timer stopped, from {} to {}, after their last backup came in. So their backups could not reach it. Their next backup should come by itself. If none comes within a day, ask {name}: the Family Nest page on their dashboard says why. The backups stored here are safe.", when("from"), when("until"))
         } else {
@@ -7935,7 +7935,7 @@ mod user_panel_tests {
     #[test]
     fn only_a_backup_says_this_backup_while_a_drive_is_missing() {
         for (key, ..) in JOBS {
-            let said = blocked_words(key, "Media drive");
+            let said = blocked_words(key, "media drive");
             assert!(
                 said.starts_with("The media drive is not connected, so "),
                 "{said}"
@@ -8778,7 +8778,7 @@ mod round_two_tests {
         assert!(said.starts_with("2 files were not copied"), "{said}");
         assert!(
             said.contains(
-                "not copied. 2 are too big for the room left on the USB drive. Make room"
+                "not copied. 2 are too big for the room left on the USB drive. Use a bigger USB drive"
             ),
             "{said}"
         );

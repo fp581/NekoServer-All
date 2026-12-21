@@ -235,8 +235,8 @@ fn label(id: &str) -> Option<String> {
 fn drive_words(kind: &str) -> &'static str {
     match kind {
         "mount" => "the drive is not connected",
-        "space" => "the drive is almost full",
-        _ => "the drive's health check gives a warning",
+        "space" => "the drive is filling up",
+        _ => "the drive may fail",
     }
 }
 fn endpoint(s: &str) -> bool {

@@ -1101,7 +1101,7 @@ pub fn maintain(place: &Place, slot: &Value) -> Result<Value> {
             let low = !extra.is_empty();
             (true, low, if low { "Done. The space was nearly full, so only unused room was freed, such as what a backup that did not fit left behind." } else { "Done." })
         }
-        None => (false, true, "Old backups were deleted, but the space is too full to free their room safely. Make the space bigger with Change size or remove."),
+        None => (false, true, "Old backups were deleted, but the space is too full to free their room safely. Make the space bigger with Change size or delete on the Family Nest page."),
     };
     let _ = fs::remove_file(place.host_file(&format!("preview-{id}.json")));
     let mut done = json!({"result": "done", "at": super::now(), "removed": ids, "pruned": pruned, "low_space": low_space, "message": message});

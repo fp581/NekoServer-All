@@ -139,7 +139,7 @@ class CheckTests(unittest.TestCase):
         del self.pc.mounts[str(self.pc.nas)]  # the NAS is off: its folder is on the system disk
         refused = self.refusal()
         self.assertEqual(refused.code, 'not_mounted')
-        self.assertIn(f'Nothing is mounted at {self.pc.nas} now', str(refused))
+        self.assertIn(f'No drive or share is open at {self.pc.nas} now', str(refused))
         self.assertIn('not your films', str(refused))
         # A share mounted on first use that did not connect.
         self.pc.mounts[str(self.pc.nas)] = ('systemd-1', 'autofs')

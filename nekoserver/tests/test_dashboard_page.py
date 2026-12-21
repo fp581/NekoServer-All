@@ -1859,10 +1859,10 @@ class MediaFoldersPageTests(unittest.TestCase):
         self.assertIs(copy['formSent'][-1]['downloads'], False)
 
     def test_a_refusal_and_the_next_steps_are_said_in_the_servers_words(self):
-        refused = media_result(state='refused', message='Nothing is mounted at /mnt/nas now.')
+        refused = media_result(state='refused', message='No drive or share is open at /mnt/nas now.')
         (flow,) = page(('mediaFlow', {'result': refused}))
         self.assertIn('Nothing changed', flow['page'])
-        self.assertIn('Nothing is mounted at /mnt/nas now.', flow['page'])
+        self.assertIn('No drive or share is open at /mnt/nas now.', flow['page'])
         steps = media_result(next=['Seerr: Open Seerr, Settings, Services, Radarr, and choose /data/existing/movies'])
         (flow,) = page(('mediaFlow', {'result': steps}))
         self.assertIn('What to do next', flow['page'])
