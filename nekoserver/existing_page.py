@@ -44,15 +44,23 @@ ALREADY = '{path} is already connected for your {words}.'  # the dashboard's pag
 BACKED_UP = {True: 'copied each night with the music backup.', False: 'not backed up by NekoServer.'}
 
 
+# Where the music backup question's words put the folder: setup asks it of a NAS share, the
+# Media folders page of a folder made on an Extra drive too (hint_made).
+SHARE_PLACE = 'on the network share'
+MADE_PLACE = 'in the new folder'
+
+
 def backup_question():
     """The question setup asks about music on a NAS ("Back this up too?"), in its own
     words, for the dashboard's Media folders page to ask the same: {'title', 'hint',
-    'choices': [{'backup': True/False, 'label'}]}, the first one being Enter's."""
+    'hint_made' (its words for a folder made on an Extra drive), 'choices': [{'backup':
+    True/False, 'label'}]}, the first one being Enter's."""
     asked = questions.words('existing_backup', what='music')
     labels = dict(asked['choices'])
     return {
         'title': asked['title'],
         'hint': asked['hint'],
+        'hint_made': asked['hint'].replace(SHARE_PLACE, MADE_PLACE),
         'choices': [{'backup': True, 'label': labels[FIRST]}, {'backup': False, 'label': labels[SECOND]}],
     }
 

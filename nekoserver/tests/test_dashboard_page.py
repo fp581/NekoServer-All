@@ -1965,6 +1965,10 @@ class MediaFoldersPageTests(unittest.TestCase):
             ('mediaFlow', {'result': result, 'add': {'path': '/mnt/nas/music', 'downloads': False, 'how': 'copy'}}),
         )
         self.assertEqual(asked['title'], questions.Q['existing_backup']['title'])
+        # For a folder made on an Extra drive the server sends the words the page made before
+        # (2.0.0-rc.14 replaced the share's place in them itself).
+        self.assertEqual(asked['hint_made'], asked['hint'].replace('on the network share', 'in the new folder'))
+        self.assertNotEqual(asked['hint_made'], asked['hint'])
         for words in (asked['title'], asked['choices'][0]['label'], asked['choices'][1]['label']):
             self.assertIn(words, yes['form'])
         self.assertIn('Backup: not backed up by NekoServer.', yes['page'])
