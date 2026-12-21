@@ -743,6 +743,7 @@ class DriveTests(Jobs):
         with mock.patch.object(migrate, 'nothing_at_work', return_value=waits):
             self.assertEqual(self.run_job('move', kind='photos', to='media'), 1)
         self.assertEqual(last_result(self.root)['message'], f'{waits}. Nothing was changed.')
+        self.assertEqual(last_result(self.root)['promise'], 'nothing_changed')
         self.assertEqual(self.setups, [])
 
     def test_a_drive_with_data_on_it_is_never_given_up(self):
