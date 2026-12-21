@@ -414,6 +414,37 @@ class QuestionTests(DriveListCase):
             best = drive_table.recommended(self.table(inventory={'blockdevices': [system, hard_disk]}), dict(FOLDERS))
             self.assertEqual(best['data_ssd']['uuid'], 'hdd-0001')
 
+    def test_what_setup_recommends_follows_each_disks_kind_and_never_its_words(self):
+        """The USB drive for the offline backup, an SSD for the apps and the apps kept on Linux's SSD
+        beside a hard disk: the same choices with every row's type said in other words."""
+        system, hard_disk = INVENTORY['blockdevices'][2], INVENTORY['blockdevices'][4]
+
+        def reworded(table):
+            for n, row in enumerate(table):
+                row['type'] = f'kind number {n}'
+            return table
+
+        with mock.patch.object(drive_table, 'system_verdict', return_value=''):
+            for words in ('as shown', 'reworded'):
+                with self.subTest(words=words):
+                    shown = (lambda table: table) if words == 'as shown' else reworded
+                    best = drive_table.recommended(shown(self.table()), dict(FOLDERS))
+                    numbers = {key: row['number'] for key, row in best.items()}
+                    self.assertEqual(numbers, {'data_ssd': 2, 'media_hdd': 3, 'usb': 4})
+                    two = shown(self.table(inventory={'blockdevices': [system, hard_disk]}))
+                    best = drive_table.recommended(two, dict(FOLDERS))
+                    self.assertTrue(best['data_ssd']['system'])
+                    self.assertEqual(best['media_hdd']['uuid'], 'hdd-0001')
+
+    def test_each_disk_kind_is_said_in_its_own_words(self):
+        """The kind decides, and the words show it: the type each row shows is the one of its kind."""
+        kinds = {row['name']: (row['kind'], row['type']) for row in self.table()}
+        self.assertEqual(kinds['sda1'], ('ssd', 'SSD'))
+        self.assertEqual(kinds['sdb1'], ('hdd', 'HDD'))
+        self.assertEqual(kinds['sdc1'], ('usb', 'USB drive'))
+        self.assertEqual(kinds['nvme1n1p1'], ('nvme', 'NVMe SSD'))
+        self.assertEqual(kinds['sdf'], ('iscsi', 'network disk (iSCSI)'))
+
     def test_the_drive_chosen_before_back_is_the_one_enter_takes(self):
         """Back on the review asks for the drives again with the ones chosen before marked, so
         Enter takes them; setup's own choice is offered only where the one chosen is not
