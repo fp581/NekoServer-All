@@ -36,6 +36,9 @@ from modules import dashboard, nextcloud, photos, storage  # noqa: E402
 from tests.test_storage_jobs import ID, Jobs, last_result, saved_journal  # noqa: E402
 
 REFUSED = 'FAILED photos: Existing Immich paths differ'
+# How a setup step ends the reason it refuses with (modules/storage.py and others): its own
+# promise, which a Drives job quoting it may not make for the job (Said.quoted).
+STEP_PROMISE = ' Nothing was changed.'
 # The real one: the jobs' fixture replaces it with a fake for every test.
 REAL_SETUP_AGAIN = storage_jobs.setup_again
 
@@ -66,7 +69,9 @@ class Refusing:
             log = setup_log(*(f'FAILED {step}: no' for step in re.findall(r'FAILED ([a-z_]+)', error or '')))
         (job.state / f'setup-{job.id}.log').write_text(log)
         if error:
-            raise RuntimeError(error)
+            # Every refusal ends as a step's does, with the step's own promise: the jobs' harness
+            # (Jobs.promise_checked) holds each result's words to its own promise's code.
+            raise RuntimeError(error + STEP_PROMISE)
 
 
 class UnswitchTests(Jobs):
