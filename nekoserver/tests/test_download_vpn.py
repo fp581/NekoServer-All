@@ -478,7 +478,9 @@ class ProwlarrTests(unittest.TestCase):
             self.assertIs(read()['prowlarr_pending'], False)
             # A new VPN file that waited for the lock keeps waiting: connecting the apps
             # alone never says it is in use.
-            download_vpn.report(config, True, f'{download_vpn.NOTHING_CHANGED} yet: a backup was still running')
+            download_vpn.report(
+                config, True, f'{download_vpn.NOTHING_CHANGED} yet: a backup was still running', None, True
+            )
             download_vpn.say_on_card(config, '')
             self.assertTrue(download_vpn.change_waits(folder))
 
@@ -561,7 +563,7 @@ class SetupSaysTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 media._run(ctx)
             proxy.assert_called_once_with(config, False, ctx.log)
-            report.assert_called_once_with(config, False, 'said')
+            report.assert_called_once_with(config, False, 'said', unchanged=False)
             # qBittorrent not set up again with the VPN as it was: it still runs behind it.
             stack.enter_context(
                 mock.patch.object(media, 'deploy_manifests', return_value=['qbittorrent: pull refused'])
@@ -573,14 +575,14 @@ class SetupSaysTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 media._run(ctx)
             proxy.assert_called_once_with(config, True, ctx.log)
-            report.assert_called_once_with(config, True, 'said')
+            report.assert_called_once_with(config, True, 'said', unchanged=False)
             # Switched off, and qBittorrent could not be stopped: it still runs behind the VPN.
             stack.enter_context(mock.patch.object(download_vpn, 'for_setup', return_value=None))
             proxy.reset_mock()
             report.reset_mock()
             with self.assertRaises(RuntimeError):
                 media._run(ctx)
-            report.assert_called_once_with(config, True, 'said')
+            report.assert_called_once_with(config, True, 'said', unchanged=False)
             # Logins not verified yet: the connecting step returns early.
             stack.enter_context(mock.patch.object(onboarding, 'docker_running'))
             stack.enter_context(mock.patch.object(onboarding, 'follow_favourite_shows'))
@@ -624,8 +626,7 @@ class SetupSaysTests(unittest.TestCase):
                     media._run(ctx)
                 self.assertEqual(run.called, restarts)
                 # Not restarted, the change stays waiting for the next setup run.
-                waiting = report.call_args.args[2].startswith(download_vpn.NOTHING_CHANGED)
-                self.assertEqual(waiting, not restarts)
+                self.assertIs(report.call_args.kwargs['unchanged'], not restarts)
                 # Its failed start may have stopped the VPN too: never said to run on the file before.
                 self.assertNotIn('still uses', report.call_args.args[2])
             # A restart that fails is said with the app that did not start, and the report is still written.
@@ -634,7 +635,7 @@ class SetupSaysTests(unittest.TestCase):
             media.deploy_manifests.return_value = ['jellyfin: slow to start']
             with self.assertRaisesRegex(RuntimeError, 'jellyfin: slow to start.*qbittorrent: not restarted'):
                 media._run(ctx)
-            self.assertTrue(report.call_args.args[2].startswith(download_vpn.NOTHING_CHANGED))
+            self.assertIs(report.call_args.kwargs['unchanged'], True)
             run.side_effect = None
             media.deploy_manifests.return_value = []
             # Set up as the dashboard asked: the VPN that runs reads the file kept, no restart.
@@ -860,6 +861,34 @@ class ApplyTests(unittest.TestCase):
             download_vpn.apply(self.config, said.append)
             self.assertIn('Nothing was changed yet: setup (an app being added', self.written()['message'])
             self.assertNotIn('Backups page', self.written()['message'])
+
+    def test_a_change_not_set_up_still_waits_when_the_words_change(self):
+        """The report says the change was not set up in a field of its own: a release with
+        other words (an upgrade) still restarts qBittorrent for the waiting VPN file."""
+        from recovery_tools import BUSY
+
+        download_vpn.choose(self.folder, True)
+        held = mock.MagicMock()
+        held.__enter__.side_effect = RuntimeError(BUSY)
+        with (
+            mock.patch('recovery_tools.lock', return_value=held),
+            mock.patch.object(download_vpn, 'held_lock_reason', return_value=None),
+        ):
+            download_vpn.apply(self.config, lambda line: None)
+        self.assertIs(self.written()['unchanged'], True)
+        with mock.patch.object(download_vpn, 'NOTHING_CHANGED', 'Made-up words'):
+            self.assertTrue(download_vpn.change_waits(self.folder))
+
+    def test_a_report_without_the_field_is_read_by_its_frozen_words(self):
+        """A report as 2.0.0-rc.14 wrote it: only the message says the change waits."""
+        path = Path(self.folder, 'reports/download-vpn.json')
+        for message, waits in (
+            ('Nothing was changed yet: a backup or monthly update was still running after 15 minutes.', True),
+            ('qBittorrent could not be set up: no space left', False),
+            ('', False),
+        ):
+            path.write_text(json.dumps({'format': 'neko-download-vpn-v1', 'on': True, 'message': message}))
+            self.assertEqual(download_vpn.change_waits(self.folder), waits, message)
 
     def test_an_app_update_left_unfinished_once_the_lock_is_held_is_said_in_plain_words(self):
         """An app update can start, and fail, while the switch waits for the shared lock. The
