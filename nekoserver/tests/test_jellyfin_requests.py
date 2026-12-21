@@ -3,6 +3,7 @@ connected to Seerr through Jellyfin's own API, as Jellyfin's source has it (Jell
 Controllers: Packages, Repositories, Plugins, System)."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import io
 import sys
 import unittest
 import urllib.error
@@ -287,7 +288,7 @@ class Refusing:
     def open(self, request, timeout):
         if self.status is None:
             raise OSError('timed out')
-        raise urllib.error.HTTPError(request.full_url, self.status, 'refused', {}, None)
+        raise urllib.error.HTTPError(request.full_url, self.status, 'refused', {}, io.BytesIO(b''))
 
 
 class ClientErrorTests(unittest.TestCase):
