@@ -301,7 +301,7 @@ const ERRORS = {
   E42: ['This request is not supported', 'Reload the page.'],
   E43: [
     'Enter your PIN to change this',
-    'Fans, lights on other devices. Apps, updates, Ask Neko, media, drives, cards, old backups, Family Nest on all.'
+    'Fans and lights need it on other devices. Apps, updates, Ask Neko, media folders, drives, backup cards, old backups and Family Nest need it on every device.'
   ],
   E44: [
     'Wrong PIN',
@@ -317,7 +317,7 @@ const ERRORS = {
   ],
   E47: [
     'Not now, your server is busy',
-    'A backup, the monthly update or another restart is running. Try again when it has finished.'
+    'A backup, the monthly check or another restart is running. Try again when it is done.'
   ],
   E48: [
     'This can’t be stopped from here',
@@ -1232,6 +1232,9 @@ function backupSummary(s) {
   );
 }
 function freeSpace(disk) {
+  if (disk && disk.status && disk.status !== 'mounted') {
+    return 'Drive not connected';
+  }
   return disk && numeric(disk.total) && numeric(disk.used) ? bytes(disk.total - disk.used) + ' free' : '—';
 }
 /* "8 of 10 running", counting only the apps setup has set up. */
@@ -1477,10 +1480,7 @@ function companionWords(mood, s, issues) {
       top?.level === 'critical' ? 'Urgent' : 'Needs a look',
       issues.length === 1 ? text(top?.title, 'Something needs a look.') : issues.length + ' things need a look.',
       issues.length === 1
-        ? voice(
-            'Neko spotted it. “What should I do?” beside it says how to fix it.',
-            '“What should I do?” beside it says how to fix it.'
-          )
+        ? voice('Neko spotted it. Press See what to do to fix it.', 'Press See what to do to fix it.')
         : 'The first one: ' + text(top?.title, 'see the list') + '.',
       'See what to do',
       '#attention'
@@ -1815,7 +1815,7 @@ function streamingKeyCard(s) {
   input.setAttribute('aria-label', 'TMDB API key');
   const label = el('label', 'field', 'TMDB API key');
   label.append(input);
-  const save = el('button', 'button small', 'Save');
+  const save = el('button', 'button small', 'Save this key');
   save.type = 'submit';
   form.append(label, save);
   form.addEventListener('submit', e => {
@@ -2973,10 +2973,13 @@ function cardsInside(inside, total) {
 }
 /* What the set is, in a few lines: which card is in, how many files are on the cards and
  * how many wait for one, when a card was last written. The Backups page says the same. */
-function cardsSummary(set) {
+function cardsSummary(set, here = false) {
   const cards = list(set.cards);
   if (!cards.length) {
-    return ['No card is set up yet. Plug in an empty SD card or USB stick and choose it on the Backup cards page.'];
+    return [
+      'No card is set up yet. Plug in an empty SD card or USB stick, then choose it ' +
+        (here ? 'below, under “Cards and USB sticks plugged in”.' : 'on the Backup cards page.')
+    ];
   }
   const inside = cards.filter(c => c.plugged === true).map(c => c.number);
   const lines = [cardsInside(inside, cards.length)];
@@ -3264,7 +3267,7 @@ function renderCards() {
   const set = cardSet(s);
   const box = el('div', 'callout');
   box.append(el('strong', '', text(set.set_name, 'Your backup cards')));
-  for (const line of cardsSummary(set)) {
+  for (const line of cardsSummary(set, true)) {
     box.append(el('p', '', line));
   }
   const look = state.cardsLook;
@@ -3396,6 +3399,13 @@ async function lookAtNest(quiet = false) {
     forgetNest();
     unlockDialog(lookAtNest, 'FAMILY NEST', NEST_PIN);
     return;
+  } else if (answer.error === 'E43' && state.control?.access?.pin_set === false) {
+    // No PIN on this server at all: the server's own sentence says how to choose one.
+    forgetNest();
+    NEST.refused = text(
+      answer.message,
+      'The Family Nest page needs a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server.'
+    );
   } else if (answer.error === 'E43') {
     // The unlock ran out while the page looked again by itself: what it showed goes, so a
     // last state ("Uploading 40%") is not left up for good, and the page says why.
@@ -3856,7 +3866,7 @@ function nestVisibleHelp(nest) {
       '',
       'The key that opens them is in the invite. ' +
         sentenceStart(who) +
-        ' sees it once, when they send it to you. Their server also keeps a key of its own, to delete your old backups. Either key opens your backups, so choose a nest you trust.'
+        ' sees it once, when they send it to you. Their server also stores a key of its own, to delete your old backups. Either key opens your backups, so choose a nest you trust.'
     )
   );
   return box;
@@ -4424,7 +4434,7 @@ function nestKitCard(c) {
 /* ---- the slots this server keeps ---- */
 function nestNewSlotCard(h) {
   const card = el('article', 'card');
-  card.append(el('h3', '', 'Keep a family member’s backups here'));
+  card.append(el('h3', '', 'Store a family member’s backups here'));
   const result = object(h.slot_result);
   if (result.state === 'running') {
     card.append(el('p', '', 'Making or changing a space…'));
@@ -8247,7 +8257,7 @@ function appsTab(s) {
     'section-note',
     'NekoServer looks for new versions every day. Each one waits ' +
       (numeric(found.settle_days) ? found.settle_days : 7) +
-      ' days, so there is time for a bad release to be reported. To skip the wait, choose a newer version below. Then it installs on the weekly update night, one app at a time. NekoServer takes a snapshot first, checks the app afterwards, and undoes the update if it fails. Bigger version jumps wait for you.'
+      ' days, so there is time for a bad release to be reported. Then it installs on the weekly update night, one app at a time. To skip the wait, press Update now or Install at the next update night beside a version below. NekoServer takes a snapshot first, checks the app afterwards, and undoes the update if it fails. Bigger version jumps wait for you.'
   );
   const actions = el('div', 'update-actions');
   actions.append(
@@ -8784,7 +8794,7 @@ const GUIDES = {
     steps: [
       'On themoviedb.org, make a free account and sign in.',
       'Open Settings, then API, and copy the API Key (32 letters and digits).',
-      'Open Your apps, paste it in the card “Streaming in Jellyfin needs a TMDB key”, and press Save.',
+      'Open Your apps, paste it in the card “Streaming in Jellyfin needs a TMDB key”, and press Save this key.',
       'After a minute, search in Jellyfin for a film you don’t have.'
     ],
     unit: 'nekoserver-streaming-key.service'

@@ -108,7 +108,7 @@ START_WAIT = 120
 EXPLAIN = (
     'A private assistant inside the dashboard ("Ask Neko"): it explains what the dashboard shows,',
     'reads the logs of a problem with passwords and keys taken out, and can suggest a fix from a short',
-    'list that runs only when you press Approve. Its model runs on this server, not at an outside service.',
+    'list that runs only when you press Run this fix. Its model runs on this server, not at an outside service.',
     'Your other apps come first: it has a memory limit and the lowest priority, and everything works without it.',
     'The model is downloaded from the Ollama library during setup (so it needs the internet) and kept on the',
     'app SSD (appdata/assistant/models). NekoServer itself and its backups never contain it.',
