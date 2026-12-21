@@ -162,7 +162,7 @@ pub fn unfinished_job(journals: &[&Path]) -> Option<String> {
         ("A host backup", ON_ITS_OWN),
         ("An Immich snapshot", ON_ITS_OWN),
         ("A NekoServer upgrade", "The Updates page (NekoServer tab) shows how far it is, and what to do if it could not finish"),
-        ("A move to a new drive", "If it stopped half way, finish it with this command: sudo python3 migrate.py resume"),
+        ("A move of the apps drive or the media drive to a new drive (started in a terminal)", "If it stopped half way, finish it with this command in the NekoServer folder: sudo python3 migrate.py resume"),
         ("A change on the Drives page", "The Drives page shows how far it is. If it stopped half way, press Try again there. For a drive that is lost for good, press Finish without that drive"),
     ];
     // A shorter list holds the last of these journals, so each keeps its own words.

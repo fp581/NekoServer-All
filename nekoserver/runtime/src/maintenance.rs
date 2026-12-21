@@ -5498,7 +5498,9 @@ pub(crate) static UPGRADE_JOURNAL: std::sync::LazyLock<&str> =
 const UPGRADING: &str = "NekoServer is being upgraded, or an upgrade stopped half way or could not be undone. So this waits for its next time. The NekoServer tab of the Updates page shows how far it is and what to do";
 /// A move of the SSD or the HDD to a new drive at work or cut off (migrate.py).
 pub(crate) const MIGRATE_JOURNAL: &str = "/etc/nekoserver-backups/migrate.json";
-const MOVING: &str = "A drive is being moved to a new one, or a move stopped half way, so this waits for its next time. To finish a move that stopped, run:  sudo python3 migrate.py resume";
+/// Only the terminal's whole-drive move (migrate.py) writes this record: a change on the
+/// Drives page keeps its own and is finished with its Try again (storage_jobs.py).
+const MOVING: &str = "Your apps drive or media drive is being moved to a new drive, or that move stopped half way, so this waits for its next time. That kind of move is started in a terminal, not on the Drives page. To finish one that stopped, run this in the NekoServer folder:  sudo python3 migrate.py resume";
 pub(crate) fn no_upgrade() -> Result<()> {
     if Path::new(*UPGRADE_JOURNAL).exists() {
         return Err(Error::new(UPGRADING));
