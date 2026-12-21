@@ -1998,8 +1998,11 @@ function vpnCard(s) {
   // A change that did not take effect is set up again as it is switched.
   if (v.not_applied) {
     actions.append(
-      button('Try again', () =>
-        withPin(() => appAction('download-vpn', { switch: on ? 'on' : 'off' }, 'Setting the download VPN up again…'))
+      keyed(
+        button('Try again', () =>
+          withPin(() => appAction('download-vpn', { switch: on ? 'on' : 'off' }, 'Setting the download VPN up again…'))
+        ),
+        'vpn-again'
       )
     );
   }
