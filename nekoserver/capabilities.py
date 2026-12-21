@@ -1,10 +1,11 @@
 """What this computer can do, found by looking rather than by the distribution's name.
 
 Setup stops unless the computer has an x86-64 processor, systemd 247 or newer,
-Python 3.11 or newer, a supported Linux family and no restart left pending by an
-earlier update. Docker Engine is required too; setup installs it when missing. SELinux
-may be enforcing on Fedora, RHEL and openSUSE, where setup adds NekoServer's rules
-(selinux_policy.py); on any other family setup stops while it is enforcing.
+Python 3.11 or newer, a supported Linux family and no restart left pending by a
+system update (setup's own package step can be the one that asks for it). Docker
+Engine is required too; setup installs it when missing. SELinux may be enforcing on
+Fedora, RHEL and openSUSE, where setup adds NekoServer's rules (selinux_policy.py);
+on any other family setup stops while it is enforcing.
 Everything else (AppArmor, firewall, desktop) is reported so a beginner can see what
 was found.
 """
@@ -31,6 +32,15 @@ SELINUX_ENFORCING = (
     'SELinux is enforcing, and NekoServer adds its SELinux rules only on Fedora, RHEL (Rocky, AlmaLinux, '
     'CentOS Stream) and openSUSE. On this Linux, switch SELinux to permissive: sudo setenforce 0, and '
     'SELINUX=permissive in /etc/selinux/config so it stays after a restart, then run setup again'
+)
+
+# Said after "This computer cannot run NekoServer setup yet: " when Linux asks for a restart
+# (/run/reboot-required or the like): what happened, why, and what to do. Setup's own
+# package step can be what asked for it, so no earlier update is blamed.
+RESTART_FIRST = (
+    'a restart is needed first. A system update, which can be one setup itself has just installed, changed '
+    'parts of Linux that only take effect after a restart, and setup cannot continue safely before then. '
+    'Restart this computer (sudo reboot), then run  sudo bash install.sh  again: setup carries on where it stopped.'
 )
 
 
@@ -217,13 +227,7 @@ def detect(run=subprocess.run, root='/', machine=None, python=None, which=shutil
             True,
         ),
         row('family', 'Supported Linux family', family.label if family else 'not supported yet', family, True),
-        row(
-            'restart',
-            'No restart pending from an earlier update',
-            'restart needed (sudo reboot)' if restart else 'none',
-            not restart,
-            True,
-        ),
+        row('restart', 'No restart pending', 'restart needed' if restart else 'none', not restart, True, RESTART_FIRST),
         row(
             'cgroup',
             'Control groups v2',

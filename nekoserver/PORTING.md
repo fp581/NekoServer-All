@@ -16,7 +16,7 @@ Every supported system must have all of these. Setup checks them first and stops
 - **systemd** 247 or newer (NekoServer's services, timers and storage guards are systemd units)
 - **Python 3.11** or newer (to run setup)
 - **Docker Engine** with the Compose plugin (setup installs them when missing)
-- a **supported Linux family**, and no restart left pending by an earlier update
+- a **supported Linux family**, and no restart left pending by a system update
 
 ## What a family adapter provides
 
