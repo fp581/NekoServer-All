@@ -324,7 +324,15 @@ class ReadinessTests(unittest.TestCase):
         ]
         mock.patch.object(gateway_tools.health, 'applications', return_value=healthy).start()
         self.addCleanup(mock.patch.stopall)
-        starting = [{'id': 'container:navidrome', 'name': 'Music / navidrome', 'status': 'fail', 'detail': STARTING}]
+        starting = [
+            {
+                'id': 'container:navidrome',
+                'name': 'Music / navidrome',
+                'status': 'fail',
+                'detail': STARTING,
+                'starting': True,
+            }
+        ]
         passed = [{'id': 'container:navidrome', 'name': 'Music / navidrome', 'status': 'pass', 'detail': 'ok'}]
         now = [0.0]
         slept = []
