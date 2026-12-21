@@ -398,13 +398,21 @@ def words(row):
 
 
 def details(row):
-    """The drive's details, shown under it and behind the window's Details: Linux's name
-    for it, the disk it is on, the filesystem and its ID, where it is open, how full it is."""
+    """The drive's details as the terminal says them under it: linux_words after DETAILS."""
+    return DETAILS + linux_words(row)
+
+
+DETAILS = 'Details: '
+
+
+def linux_words(row):
+    """The drive's details, behind the window's Details: Linux's name for it, the disk it is
+    on, the filesystem and its ID, where it is open, how full it is."""
     if row['export']:
-        return f"Details: the NAS shares it at {row['export']}"
+        return f"the NAS shares it at {row['export']}"
     disk = row['disks'][0] if row['disks'] else ''
     name = row['name'] + (f' on {disk}' if disk and disk != row['name'] else '')
-    return '; '.join(part for part in (f'Details: {name}', inside(row)) if part)
+    return '; '.join(part for part in (name, inside(row)) if part)
 
 
 def state(row, config):
@@ -417,7 +425,7 @@ def state(row, config):
     if not any(not verdict(row, key, config) for key in ROLES):
         return "can't be used: " + first_sentence(verdict(row, 'media_hdd', config))
     if row['system']:
-        return 'the system drive (the drive Linux runs from)'
+        return SYSTEM_STATE
     return 'has files: kept as they are' if row['files'] else 'ready to use'
 
 
@@ -512,8 +520,9 @@ def role_of(row, config):
 
 # Said with the disk Linux runs from wherever it can be chosen (a PC with one drive, or
 # with one drive beside it, is a server too).
+SYSTEM_STATE = 'the system drive (the drive Linux runs from)'  # how such a drive stands (state)
 SYSTEM_DISK = (
-    'It is the system drive (the drive Linux runs from). NekoServer stores this in a folder on it '
+    f'It is {SYSTEM_STATE}. NekoServer stores this in a folder on it '
     '(/var/lib/nekoserver). If that drive fails, you lose Linux and what is stored there together, and a full '
     'system drive stops Linux too. A drive of its own is the safer choice.'
 )
@@ -749,20 +758,32 @@ def listed(table, key, config):
 
 def for_window(table, key, config):
     """The same list as the setup window draws it: one card for each drive."""
-    return [
-        {
-            'number': row['number'],
-            'name': row['name'],
-            'what': words(row),
-            'state': state(row, config),
-            'details': details(row),
-            'role': (f'Chosen as {role(has)}' if (has := role_of(row, config)) else ''),
-            'why': verdict(row, key, config),
-            # What choosing it means, said before it is chosen (the disk Linux runs from).
-            'caution': system_caution() if row['system'] and key != 'usb' and not verdict(row, key, config) else '',
-        }
-        for row in table
-    ]
+    return [window_card(row, key, config) for row in table]
+
+
+def window_card(row, key, config):
+    """One drive's card in the setup window. Beside the words, what the window needs to
+    put them together without reading them: the details without their heading (`about`),
+    the reason it cannot have the role as a list names it (`why_short`), and whether the
+    caution says already how it stands (`state_in_caution`). `details` is the terminal's
+    line, for a window of 2.0.0-rc.14 or earlier."""
+    why = verdict(row, key, config)
+    stands = state(row, config)
+    # What choosing it means, said before it is chosen (the disk Linux runs from).
+    caution = system_caution() if row['system'] and key != 'usb' and not why else ''
+    return {
+        'number': row['number'],
+        'name': row['name'],
+        'what': words(row),
+        'state': stands,
+        'details': details(row),
+        'about': linux_words(row),
+        'role': (f'Chosen as {role(has)}' if (has := role_of(row, config)) else ''),
+        'why': why,
+        'why_short': why.split('. ')[0],
+        'caution': caution,
+        'state_in_caution': bool(caution) and stands == SYSTEM_STATE,  # SYSTEM_DISK names it
+    }
 
 
 def another_drive(key):

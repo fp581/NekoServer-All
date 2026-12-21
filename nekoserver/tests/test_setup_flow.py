@@ -977,6 +977,34 @@ class SetupWindowTests(unittest.TestCase):
             [['api/answer', {'seq': 9, 'text': '2', 'fields': {'data_ssd': '2', 'media_hdd': '3', 'usb': '', 'photos': 'ssd'}}]],
         )  # fmt: skip
 
+    def test_a_drives_lines_come_from_its_fields_not_its_words(self):
+        # Setup says a drive's details without their heading, the short reason it cannot
+        # be chosen, whether its caution already says how it stands, and how a role is
+        # named in a sentence: the window joins no words of its own guessing.
+        rows = [
+            {**self.DRIVES[0], 'why': 'Systemplatte. Nie.', 'why_short': 'the system one'},
+            {**self.DRIVES[1], 'state': 'bereit', 'caution': 'Achtung: Systemplatte.', 'state_in_caution': True,
+             'details': 'Angaben: sda1', 'about': 'sda1 on sda'},
+            self.DRIVES[2],
+        ]  # fmt: skip
+        places = [['', 'Apps drive'], ['drive:2', 'On a drive of their own: 2']]
+        page = {
+            'form': 'storage', 'asking': 'data_ssd', 'fields': {'data_ssd': '2', 'photos': ''},
+            'title': 'Where?', 'hint': '', 'names': '', 'network': '',
+            'roles': [{'key': 'data_ssd', 'title': 'Apps-Platte', 'in_sentence': 'die Apps-Platte', 'holds': 'apps',
+                       'needs': '', 'optional': False, 'rows': rows}],
+            'places': [{'key': 'photos', 'title': 'Photos', 'options': places}],
+        }  # fmt: skip
+        seen = self.page([self.asked('Number: ', page)])
+        apps, photos = seen['storage']
+        self.assertEqual(apps['options'][1][1], '1 · WD SN770, 477 GB NVMe SSD (not this one: the system one)')
+        self.assertEqual((apps['note'], apps['details']), ('Achtung: Systemplatte.', 'sda1 on sda'))
+        self.assertEqual(photos['options'][1][1:], ['On a drive of their own: 2 (already die Apps-Platte)', True])
+        # A drive card of its own page shows the same details.
+        cards = {'form': 'drives', 'fields': {'choice': ''}, 'asking': 'choice', 'rows': rows, 'what': 'Which?'}
+        seen = self.page([self.asked('Number: ', cards)])
+        self.assertEqual(seen['drives'][1]['details'], 'sda1 on sda')
+
     PART = {
         'form': 'part', 'fields': {'answer': '', 'done': ''}, 'asking': 'answer', 'title': 'Set up your phone',
         'question': 'Is your phone set up, and did an app open on mobile data?',

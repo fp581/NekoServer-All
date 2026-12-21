@@ -1106,13 +1106,14 @@
     return select;
   }
 
-  /* A drive's details (Linux's name for it, its filesystem and ID), folded away under its line. */
+  /* A drive's details (Linux's name for it, its filesystem and ID), folded away under its
+     line. A setup of 2.0.0-rc.14 or earlier sends them with the terminal's heading only. */
   function driveDetails(drive) {
     return el(
       'details',
       { class: 'drive-details' },
       el('summary', { text: 'Details' }),
-      el('small', { text: drive.details.replace(/^Details: /, '') })
+      el('small', { text: drive.about ?? drive.details.replace(/^Details: /, '') })
     );
   }
 
@@ -1125,9 +1126,16 @@
   function driveFacts(role, select, facts) {
     const drive = role.rows.find(row => String(row.number) === select.value);
     // When the caution already names the drive's state, the state is not said again before it.
-    const said = drive?.state && drive.caution?.includes(drive.state) ? '' : drive?.state;
+    const said = drive && stateInCaution(drive) ? '' : drive?.state;
     facts.textContent = drive ? [said, drive.caution].filter(Boolean).join(' · ') : '';
     if (drive) facts.append(driveDetails(drive));
+  }
+
+  /* Whether a drive's caution says how it stands already (setup says so; a setup of
+     2.0.0-rc.14 or earlier does not, and its words are compared). */
+  function stateInCaution(drive) {
+    if (typeof drive.state_in_caution === 'boolean') return drive.state_in_caution;
+    return !!(drive.state && drive.caution?.includes(drive.state));
   }
 
   /* The drives no line of the storage page can use, each with why and how to make it
@@ -1168,7 +1176,7 @@
           drive.number +
           ' · ' +
           drive.what +
-          (drive.why ? ' (not this one: ' + drive.why.split('. ')[0] + ')' : '') +
+          (drive.why ? ' (not this one: ' + (drive.why_short ?? drive.why.split('. ')[0]) + ')' : '') +
           (String(drive.number) === role.recommended ? recommendedWord(role) : ''),
         off: drive.why
       }));
@@ -1243,12 +1251,13 @@
     }
   }
 
-  // Each drive chosen for a role, by its number: the role's name ("the apps drive").
+  // Each drive chosen for a role, by its number: the role as a sentence names it ("the apps
+  // drive"). A setup of 2.0.0-rc.14 or earlier sends only the title, said in small letters.
   function takenDrives(page) {
     const taken = {};
     for (const role of page.roles) {
       const value = pageInputs[role.key]?.value;
-      if (value && !taken[value]) taken[value] = role.title.toLowerCase();
+      if (value && !taken[value]) taken[value] = role.in_sentence ?? 'the ' + role.title.toLowerCase();
     }
     return taken;
   }
@@ -1260,7 +1269,7 @@
     const role = taken[value.slice('drive:'.length)];
     option.base ??= option.textContent;
     option.disabled = !!role;
-    option.textContent = role ? option.base + ' (already the ' + role + ')' : option.base;
+    option.textContent = role ? option.base + ' (already ' + role + ')' : option.base;
   }
 
   /* A role without a drive is said before anything is sent, and so is the offline backup on

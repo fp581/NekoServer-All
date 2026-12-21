@@ -536,13 +536,17 @@ class WindowFormTests(DriveListCase):
                 'what': 'Samsung SSD 870, 466 GB SSD, named "apps"',
                 'state': 'ready to use',
                 'details': 'Details: sda1 on sda; ext4, UUID ssd-0001; not open; about 1 % full',
+                'about': 'sda1 on sda; ext4, UUID ssd-0001; not open; about 1 % full',
                 'role': '',
                 'why': '',
+                'why_short': '',
                 'caution': '',
+                'state_in_caution': False,
             },
         )
         # The disk Linux runs from can be chosen, and says what that means before it is.
         self.assertEqual((choose['rows'][0]['why'], choose['rows'][0]['caution']), ('', drive_table.SYSTEM_DISK))
+        self.assertTrue(choose['rows'][0]['state_in_caution'])
         self.assertEqual(len(talk.pages), 2)  # two questions, no confirmation between them
         self.assertNotIn('confirm', choose)
         # The media HDD's page: the drive just chosen says its role, and may hold both.
