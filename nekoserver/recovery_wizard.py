@@ -38,6 +38,8 @@ import backup_origin
 import nfs_exports
 import setup_progress
 from neko_restore import read_at_most
+from translatable import counted, filled, technical
+from translatable import listed as listing  # this file's own listed() reads integrity sections
 from neko_common import typed_folder as typed_folder_named
 
 # tar's messages ("Not found in archive") are read in English whatever language the PC is
@@ -432,7 +434,7 @@ def folder_offered(path, prompt, output):
     say(
         output,
         '\nWhere should the restored files go?',
-        'They go into a NEW folder, so nothing you have now is overwritten:',
+        'They go into a new folder, so none of your current files is overwritten:',
         f'  {path}' + (f'  (free space on that drive: {room})' if room else ''),
     )
     return choose('Restore into this folder?', FOLDER_CHOICES, prompt, output)
@@ -484,6 +486,41 @@ def original_date(name, folder, changed):
     if changed is not None:
         with contextlib.suppress(OSError, OverflowError):
             os.utime(name, ns=(changed, changed), dir_fd=folder, follow_symlinks=False)
+
+
+# The words of a restore's checked copies (Checked), each a whole sentence.
+KEPT_OFF = {
+    'one': (
+        "{count} file ({examples}) is not on this USB drive, because its filesystem (exFAT) can't store its "
+        "name. The media drive's weekly copy holds it: restore it from there."
+    ),
+    'other': (
+        "{count} files (for example {examples}) are not on this USB drive, because its filesystem (exFAT) "
+        "can't store their names. The media drive's weekly copy holds them: restore them from there."
+    ),
+}
+UNVERIFIED = {
+    'one': (
+        '{count} file had no recorded checksum yet, so it could not be checked: the backup that copied it did '
+        'not finish, or it was backed up before NekoServer saved checksums.'
+    ),
+    'other': (
+        '{count} files had no recorded checksum yet, so they could not be checked: the backup that copied them '
+        'did not finish, or they were backed up before NekoServer saved checksums.'
+    ),
+}
+ACCEPTED_NOT_RESTORED = {
+    'one': 'Not restored ({count} file): you accepted it as lost when fixing damaged backup copies.',
+    'other': 'Not restored ({count} files): you accepted them as lost when fixing damaged backup copies.',
+}
+LEDGER_UNUSABLE = "This backup's checksum list could not be used ({problem}), so no file was checked."
+OTHER_BACKUP = 'Get them from {other}, if it has them.'
+FIX_LISTED = 'They are now listed for {fix}, which replaces them with a copy that still matches.'
+FIX_OFFERED = '{fix} replaces damaged or missing copies with a copy that still matches.'
+DAMAGED_KEPT = (
+    'NekoServer saved the damaged copies as they are in {folder}. Some may still partly open; none of them '
+    'was checked.'
+)
 
 
 class Checked:
@@ -627,52 +664,39 @@ class Checked:
         kept_off = self.kept_off
         if not kept_off:
             return None
-        return (
-            f'{file_count(len(kept_off))} (for example {", ".join(kept_off[:3])}) {"is" if len(kept_off) == 1 else "are"} '
-            'not on this USB drive, because its filesystem (exFAT) can\'t store their names. They are safe on the '
-            'media drive. Restore them from the media drive\'s weekly copy.'
-        )
+        return counted(len(kept_off), KEPT_OFF, examples=listing(kept_off[:3]))
 
     def where_else(self):
         """What to do about files this backup can't give back."""
-        if self.reported:
-            fix = f'They are now listed for {FIX_COPIES}, which fixes them from a copy that still matches.'
-        else:
-            fix = f'{FIX_COPIES} fixes damaged or missing ones from a copy that still matches.'
-        return (f'Get them from {self.other}, if it has them. ' if self.other else '') + fix
+        fix = filled(FIX_LISTED if self.reported else FIX_OFFERED, fix=FIX_COPIES)
+        return filled(OTHER_BACKUP, other=self.other) + ' ' + fix if self.other else fix
 
     def summary(self, destination=None):
-        text = f'Checksums matched for {file_count(self.verified)}'
+        said = [filled('Checksums matched for {files}.', files=file_count(self.verified))]
         if self.unverified:
-            it, it_was = ('it', 'it was') if self.unverified == 1 else ('them', 'they were')
-            text += (
-                f'; {file_count(self.unverified)} had no recorded checksum yet (the backup that copied {it} did '
-                f'not finish, or {it_was} backed up before NekoServer saved checksums) and could not be checked'
-            )
-        text += '.'
+            said.append(counted(self.unverified, UNVERIFIED))
         if self.ledger_problem:
-            text += f' This backup\'s checksum list could not be used ({self.ledger_problem}), so no file was checked.'
+            said.append(filled(LEDGER_UNUSABLE, problem=self.ledger_problem))
         if self.uncertain:
-            text += f' Left out ({file_count(len(self.uncertain))}): {UNCERTAIN_WHY}'
+            said.append(filled('Left out ({files}): {why}', files=file_count(len(self.uncertain)), why=UNCERTAIN_WHY))
         if self.accepted:
-            text += (
-                f' Not restored ({file_count(len(self.accepted))}): you accepted them as lost when fixing damaged '
-                'backup copies.'
-            )
+            said.append(counted(len(self.accepted), ACCEPTED_NOT_RESTORED))
         left = self.damaged + self.missing
         if left:
-            text += (
-                f' NOT restored ({file_count(len(left))}), because this backup has them damaged ({len(self.damaged)}) '
-                f'or no longer has them ({len(self.missing)}). {self.where_else()}'
+            said.append(
+                filled(
+                    'NOT restored ({files}): {damaged} damaged on this backup, {missing} no longer on it. {where}',
+                    files=file_count(len(left)),
+                    damaged=len(self.damaged),
+                    missing=len(self.missing),
+                    where=self.where_else(),
+                )
             )
             if self.damaged and destination is not None:
-                text += (
-                    f' NekoServer saved the damaged copies as they are in {Path(destination) / DAMAGED_AS_IS}. They '
-                    'may still partly open, but nothing checked them.'
-                )
+                said.append(filled(DAMAGED_KEPT, folder=technical(str(Path(destination) / DAMAGED_AS_IS))))
         if (left or self.accepted) and destination is not None and self.write_list():
-            text += f' Their names are in {Path(destination) / NOT_RESTORED}.'
-        return text
+            said.append(filled('Their names are in {file}.', file=technical(str(Path(destination) / NOT_RESTORED))))
+        return ' '.join(said)
 
     def write_list(self):
         """NOT-RESTORED.txt, written into the restore folder through its open folder; False
@@ -1233,6 +1257,16 @@ def lost_note(root, key, why):
     return f'its damaged copy is still on the backup, as it is: {Path(root) / QUARANTINE / aside[1] / key}'
 
 
+# The files a restore leaves out because they were accepted as lost, with the first of them.
+ACCEPTED_NAMED = {
+    'one': 'Not restored, as you accepted it as lost when fixing damaged backup copies: {count} file ({file}: {why}).',
+    'other': (
+        'Not restored, as you accepted them as lost when fixing damaged backup copies: {count} files (for '
+        'example {file}: {why}).'
+    ),
+}
+
+
 def accepted_check(missing, checked, files_listed, output):
     """Take the files accepted as lost in the repair menu out of `missing`: they were
     given up on purpose, so they are named, not asked about as new damage."""
@@ -1246,10 +1280,7 @@ def accepted_check(missing, checked, files_listed, output):
             saved = key.rsplit('/', 1)[0] + '/' + copy
             accepted.append((key, why.removesuffix(ACCEPTED) + '; ' + lost_note(checked.root, saved, why)))
     if accepted:
-        output(
-            f'Not restored, as you accepted them as lost when fixing damaged backup copies: {file_count(len(accepted))} '
-            f'(for example {accepted[0][0]}: {accepted[0][1]}).'
-        )
+        output(counted(len(accepted), ACCEPTED_NAMED, file=technical(accepted[0][0]), why=accepted[0][1]))
     checked.accepted = accepted
     return rest
 
@@ -1258,6 +1289,22 @@ VERSION_CHOICES = [
     ('latest', recommended('Only the newest version of each file')),
     ('all', 'Every version of each file, the older ones too (takes longer and needs more room)'),
 ]
+
+
+# What the review says about files this backup lost, and what to do when it was not approved.
+MISSING_HERE = {
+    'one': (
+        '{count} file that was backed up and checked before is not on this backup any more ({examples}), so it '
+        'cannot come back from it.'
+    ),
+    'other': (
+        '{count} files that were backed up and checked before are not on this backup any more (for example '
+        '{examples}), so they cannot come back from it.'
+    ),
+}
+MISSING_ELSEWHERE = {'one': 'It may still be on {other}.', 'other': 'They may still be on {other}.'}
+NOT_RESTORED_USE_OTHER = 'Nothing was restored. For the missing files, use {other} instead, or choose {fix}.'
+NOT_RESTORED_FIX = 'Nothing was restored. For the missing files, choose {fix}.'
 
 
 class Files:
@@ -1286,8 +1333,14 @@ class Files:
         checked = self.checked
         self.picked, missing, checked.uncertain = listed_versions(self.sources, checked.root, files, checked.sums)
         if checked.uncertain:
-            some = ', '.join(checked.uncertain[:5])
-            self.notes.append(f'Left out ({file_count(len(checked.uncertain))}, for example {some}): {UNCERTAIN_WHY}')
+            self.notes.append(
+                filled(
+                    'Left out ({files}, for example {some}): {why}',
+                    files=file_count(len(checked.uncertain)),
+                    some=listing(checked.uncertain[:5]),
+                    why=UNCERTAIN_WHY,
+                )
+            )
         checked.missing = accepted_check(checked.not_left_out(missing), checked, files, self.notes.append)
         self.lost = missing_copies(checked.missing, files, checked.sums)
         self.notes += [checked.kept_off_note()] if checked.kept_off_note() else []
@@ -1315,30 +1368,29 @@ class Files:
         """The files that come back, in words, for the review."""
         count = file_count(len(self.picked))
         if self.date is not None:
-            return f'the {count} you had at the backup of {self.date}, each as it was then'
+            return filled('the {count} you had at the backup of {date}, each as it was then', count=count, date=self.date)
         if self.latest:
-            return f'everything this backup ever saved, also files you deleted or renamed, in the newest version of each ({count})'
-        return f'everything this backup ever saved, with every older version of each file ({count})'
+            return filled(
+                'everything this backup ever saved, also files you deleted or renamed, in the newest version of each '
+                '({count})',
+                count=count,
+            )
+        return filled('everything this backup ever saved, with every older version of each file ({count})', count=count)
 
     def missing(self):
         """What this backup lost, for the review: said before the approval, never asked apart."""
         missing, other = self.checked.missing, self.checked.other
         if not missing:
             return None
-        also = ''
-        if other:
-            also = f' {other[0].upper() + other[1:]} may still have {"it" if len(missing) == 1 else "them"}.'
-        return (
-            f'{file_count(len(missing))} backed up and checked before {"is" if len(missing) == 1 else "are"} not on '
-            f'this backup any more (for example {", ".join(missing[:5])}), and cannot come back from it.' + also
-        )
+        said = counted(len(missing), MISSING_HERE, examples=listing(missing[:5]))
+        return said + ' ' + counted(len(missing), MISSING_ELSEWHERE, other=other) if other else said
 
     def not_restored(self):
         """What to do next when the review was not approved."""
         if not self.checked.missing:
-            return 'Nothing was restored.'
+            return NOTHING_RESTORED
         other = self.checked.other
-        return f'Nothing was restored. For the missing files: {f"use {other} instead, or " if other else ""}choose {FIX_COPIES}.'
+        return filled(NOT_RESTORED_USE_OTHER if other else NOT_RESTORED_FIX, other=other, fix=FIX_COPIES)
 
     def copy(self, target, output):
         """The copying itself, after the approval. Returns how many files came back whole."""
@@ -1348,7 +1400,14 @@ class Files:
     def copy_all(self, target, output):
         checked = self.checked
         if self.date is not None:
-            output(f'Restoring the {file_count(len(self.picked))} you had at the backup of {self.date}. {COPYING}')
+            output(
+                filled(
+                    'Restoring the {count} you had at the backup of {date}. {copying}',
+                    count=file_count(len(self.picked)),
+                    date=self.date,
+                    copying=COPYING,
+                )
+            )
             count = copy_listed(self.picked, target, checked)
         else:
             output(COPYING)
@@ -1381,7 +1440,8 @@ def choose_files(sources, prompt, output, ledger_root=None, other=None, report=N
     return chosen
 
 
-NOTHING_CHANGED = 'Nothing was restored and nothing was changed.'
+# A restore not approved: nothing was copied (the backup drive opened to look at it is closed again).
+NOTHING_RESTORED = 'Nothing was restored.'
 
 
 def review(rows, prompt, output):
@@ -1395,7 +1455,7 @@ def review(rows, prompt, output):
 
 
 # The review's last lines for a restore that stops no app.
-APPS_KEEP_RUNNING = ('Apps', 'none is stopped. They keep running while this is restored.')
+APPS_KEEP_RUNNING = ('Apps', 'none is stopped. They keep running during the restore.')
 # A USB copy opens with the password of the server that made it: on a rebuilt server that is
 # the old one, not the one its new setup chose.
 USB_COPY_PASSWORD = (
@@ -1433,7 +1493,7 @@ def files_approved(config, what, source, chosen, target, untouched, prompt, outp
 
 VERSIONS_EXPLAINED = (
     'Every version was copied. A file\'s own name is its FIRST backed-up version. '
-    'copies named ".neko-<date>" are LATER edits, saved on the date in the name. '
+    'Copies named ".neko-<date>" are LATER edits, saved on the date in the name. '
     'An edit can be undone later, so the latest date is not always the current '
     'file: "newest only" restores the one the backup last saw.'
 )
@@ -1740,7 +1800,7 @@ def restore_photos(config, prompt, output):
         )
         target = restore_target(config, f'photos-{stamp()}', prompt, output, usb) if chosen else None
         if target is None:
-            output(NOTHING_CHANGED)
+            output(NOTHING_RESTORED)
             return
         untouched = f'Your Immich library ({photo_library(config)}) stays as it is.'
         if not files_approved(config, MENU[0][1], places[where], chosen, target, untouched, prompt, output):
@@ -1971,7 +2031,7 @@ def restore_cloud(config, prompt, output):
         )
         target = restore_target(config, f'nextcloud-{user}-{stamp()}', prompt, output, usb) if chosen else None
         if target is None:
-            output(NOTHING_CHANGED)
+            output(NOTHING_RESTORED)
             return
         source = f'The USB drive: the weekly copy of {user}\'s files in {usb / "nextcloud" / user}'
         untouched = f'The files in Nextcloud now ({cloud_files(config)}) stay as they are.'
@@ -2206,7 +2266,7 @@ def restore_password_list(config, runs, prompt, output):
         unused(PASSWORDS_HOME / f'nekoserver-passwords-{stamp()}'), prompt, output, backup_trees(config)
     )
     if target is None:
-        output(NOTHING_CHANGED)
+        output(NOTHING_RESTORED)
         return
     sealed = (run / SEALED).is_file()
     rows = [
@@ -2225,7 +2285,7 @@ def restore_password_list(config, runs, prompt, output):
         APPS_KEEP_RUNNING,
     ]
     if not review(rows, prompt, output):
-        output(NOTHING_CHANGED)
+        output(NOTHING_RESTORED)
         return
     if not sealed:
         # Only bytes that match the checksum recorded when the snapshot was made are
@@ -2347,7 +2407,7 @@ def restore_night(config, kind, prompt, output, usb):
     sealed = run in dict(on_usb)
     target = restore_target(config, f'{kind}-{stamp()}', prompt, output, usb)
     if target is None:
-        output(NOTHING_CHANGED)
+        output(NOTHING_RESTORED)
         return
     rows = [
         ('Restore', dict(MENU)[kind]),
@@ -2362,7 +2422,7 @@ def restore_night(config, kind, prompt, output, usb):
         APPS_KEEP_RUNNING,
     ]
     if not review(rows, prompt, output):
-        output(NOTHING_CHANGED)
+        output(NOTHING_RESTORED)
         return
     make_home(config, target)
     # With their owners and permissions, so a file copied back works for its app.
@@ -2436,7 +2496,7 @@ def restore_music(config, prompt, output):
         ) from exc
     target = restore_target(config, f'music-{stamp()}', prompt, output)
     if target is None:
-        output(NOTHING_CHANGED)
+        output(NOTHING_RESTORED)
         return
     ensure_room(standing_folder(target), size, RESTORE)
     library = music_library(config)
@@ -2450,7 +2510,7 @@ def restore_music(config, prompt, output):
         APPS_KEEP_RUNNING,
     ]
     if not review(rows, prompt, output):
-        output(NOTHING_CHANGED)
+        output(NOTHING_RESTORED)
         return
     make_home(config, target)
     output(COPYING)
@@ -2500,7 +2560,7 @@ def restore_monthly(config, prompt, output):
         return
     target = restore_target(config, f'monthly-{stamp()}', prompt, output)
     if target is None:
-        output(NOTHING_CHANGED)
+        output(NOTHING_RESTORED)
         return
     images, versions = app_versions(run, prompt, output)
     rows = [
@@ -2521,7 +2581,7 @@ def restore_monthly(config, prompt, output):
         APPS_KEEP_RUNNING,
     ]
     if not review(rows, prompt, output):
-        output(NOTHING_CHANGED)
+        output(NOTHING_RESTORED)
         return
     make_home(config, target)
     args = ['--snapshot', str(run), '--stage', str(target)] + (['--load-images'] if images else [])
@@ -3892,7 +3952,7 @@ def restore_from_cards(config, prompt, output, mounts='/proc/self/mounts'):
     word = (word or '').strip()
     target = restore_target(config, f'card-{stamp()}', prompt, output)
     if target is None:
-        output(NOTHING_CHANGED)
+        output(NOTHING_RESTORED)
         return
     rows = [
         ('Restore', FROM_CARDS),
@@ -3903,7 +3963,7 @@ def restore_from_cards(config, prompt, output, mounts='/proc/self/mounts'):
         APPS_KEEP_RUNNING,
     ]
     if not review(rows, prompt, output):
-        output(NOTHING_CHANGED)
+        output(NOTHING_RESTORED)
         return
     make_home(config, target)
     Path(target).mkdir(parents=True, exist_ok=True)
@@ -3990,10 +4050,10 @@ def restore_section(config, prompt, output):
     backup, date, files and folder, shows the review, and writes only once approved."""
     say(
         output,
-        '\nEvery restore goes into a NEW folder: nothing you have now is overwritten, and no app is stopped.',
-        'You first choose what, from which backup and where to. Then you see all of it together and approve',
-        'it once. Nothing is written before that.',
-        'A restore brings back files, settings and databases. It does not reinstall Linux or the apps.',
+        '\nRestored files go into a new folder. Your current files stay in place and apps keep running.',
+        'First choose what to restore, from which backup and where to. You then see all of it together and',
+        'approve it once. Nothing is written before you approve.',
+        'A restore brings back files, settings and databases. It does not reinstall Linux or your apps.',
     )
     if music_snapshots(config):
         say(output, *NO_FILM_BACKUP)
@@ -4042,13 +4102,23 @@ def went_wrong(exc):
     return str(exc)
 
 
+DID_NOT_FINISH = "That didn't finish: {why}"
+# The menu closed (Ctrl+C, Ctrl+D) after something was approved, or before anything was.
+STOPPED_AFTER_APPROVAL = (
+    'Recovery menu closed. NekoServer makes no further changes, and what was already restored or repaired '
+    'stays as it is. If a drive check or repair was running, the apps may still be stopped: run  sudo bash '
+    'install.sh  to connect the drives again and start them.'
+)
+STOPPED_BEFORE_APPROVAL = 'Recovery menu closed. Nothing was approved, so nothing was restored or repaired.'
+
+
 def menu_loop(config, prompt, output):
     """The recovery menu itself: one restore, check or repair after another, until Quit."""
     say(
         output,
         '\nNekoServer recovery',
-        'Choosing something here changes nothing yet: you are always shown exactly what will happen first,',
-        'and asked. Pressing Enter alone never approves anything.',
+        'Choosing an item changes nothing yet. Before anything is restored or repaired, you see exactly what',
+        'will happen and are asked to approve it. Pressing Enter alone never approves anything.',
     )
     name_incomplete(config, output)
     sections = {'restore': restore_section, 'drive': drive_section}
@@ -4065,17 +4135,10 @@ def menu_loop(config, prompt, output):
             try:
                 sections[pick](config, prompt, output)
             except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
-                output('That did not go through: ' + went_wrong(exc))
+                output(filled(DID_NOT_FINISH, why=went_wrong(exc)))
     except (EOFError, KeyboardInterrupt):
         # Restores and repairs finished before this stay as they are.
         output(
-            '\nStopped. '
-            + (
-                'Nothing more was changed. What was already restored or repaired stays as it is. If a drive '
-                'check or repair was under way, the apps may still be stopped. Run  sudo bash install.sh  to '
-                'connect the drives and start them.'
-                if APPROVALS[0] > before
-                else 'Nothing was changed.'
-            )
+            '\n' + (STOPPED_AFTER_APPROVAL if APPROVALS[0] > before else STOPPED_BEFORE_APPROVAL)
         )
         return 1
