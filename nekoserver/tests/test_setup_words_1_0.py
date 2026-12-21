@@ -109,7 +109,7 @@ class DriveRoleTests(unittest.TestCase):
             storage.INSTALL_HERE,
             storage.PHOTOS_ON_MEDIA,
             storage.MUSIC_ON_MEDIA,
-            *[label for _, label, _ in storage.DRIVES],
+            *[short for _, short in storage.DRIVES],
             *installer.REQUIRED.values(),
             explanations.STEP_EXPLANATIONS['recovery'],
             explanations.STEP_EXPLANATIONS['docker'],

@@ -392,22 +392,16 @@ def empty_disk(dev):
 
 
 # The drives setup asks for: (settings key, what it is for, its short name).
-DRIVES = (
-    ('data_ssd', 'the apps drive (apps, photos and music)', 'the apps drive'),
-    (
-        'media_hdd',
-        'the media and backups drive (movies, shows, Nextcloud files and backups)',
-        'the media and backups drive',
-    ),
-)
+# The two drive roles of the settings, each with its short name.
+DRIVES = (('data_ssd', 'the apps drive'), ('media_hdd', 'the media and backups drive'))
 
 
-def drive_label(config, key, label):
-    """What setup calls a drive when it asks for it: what goes on it on this server."""
+def drive_label(config, key, short):
+    """What setup calls a drive when it asks for it: its short name, and what goes on it
+    on this server (only that)."""
     from neko_common import drive_holds
 
-    # Only what goes on the drive on this server.
-    return label.split(' (')[0] + ' (' + drive_holds(config, key) + ')'
+    return short + ' (' + drive_holds(config, key) + ')'
 
 
 GIB = 1024**3
@@ -547,8 +541,8 @@ def resolve_storage_identity(config, inventory, apply=False, interactive=False, 
     table = drive_table.rows(inventory, config, items) if apply else []
     selected = set()
     selected_disks = set()
-    for key, label, _ in DRIVES:
-        label = drive_label(config, key, label)
+    for key, short in DRIVES:
+        label = drive_label(config, key, short)
         record = configured.setdefault(key, {})
         if shared_folder(record, key):
             # A folder the NAS shares (NFS): no disk to look for here; network_storage
@@ -2486,7 +2480,7 @@ def page_fields(config):
     with no drive yet, a kind of files with no place yet, the offline drive not chosen."""
     storage = config.get('storage', {})
     asked = {}
-    for key, _label, _short in DRIVES:
+    for key, _short in DRIVES:
         record = storage.get(key) if isinstance(storage.get(key), dict) else {}
         if not str(record.get('uuid', '')).strip():
             asked[key] = ''
