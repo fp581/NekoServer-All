@@ -1586,7 +1586,7 @@ def retry_row(number, name, states, ran, plan):
         'answer': str(number),
         'title': title(name),
         'reason': states[name].get('reason', 'no reason recorded'),
-        'fix': known_fixes.fix_for(states[name].get('reason')),
+        'fix': known_fixes.fix_of(states[name]),
         'card': failure_card_of(name, states, ran, plan),
     }
 

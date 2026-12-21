@@ -587,6 +587,12 @@ class FirstCheckupTests(unittest.TestCase):
         with mock.patch('acceptance.inspect', side_effect=self.looks(report)), mock.patch('acceptance.save'):
             self.assertEqual(first_checkup.inspect(self.config), (1, ['Phone alerts (still to set up)']))
 
+    def test_the_retry_list_finds_a_steps_fix_by_its_saved_id(self):
+        states = {'docker': {'status': 'failed', 'reason': 'Docker läuft nicht.', 'reason_id': 'docker_down'}}
+        with mock.patch.object(wizard, 'failure_card_of', return_value=None):
+            row = wizard.retry_row(1, 'docker', states, (), ())
+        self.assertEqual(row['fix']['id'], 'docker_down')
+
     def test_a_blocked_step_waits_for_the_steps_its_record_lists(self):
         # The installer's own list, whatever its reason's words say.
         states = {
