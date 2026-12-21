@@ -1975,16 +1975,19 @@
     $('count').textContent = state.done + ' of ' + state.total + ' steps done';
   }
 
-  function badge(text, kind) {
+  /* The badge at the top: its words, its look, and the fixed name of the state it shows
+     (data-state), which tests read instead of the words. */
+  function badge(text, kind, shows) {
     const node = $('phase-badge');
     node.textContent = text;
     node.className = 'badge' + (kind ? ' ' + kind : '');
+    node.dataset.state = shows;
   }
 
   /* The switches follow setup's server (one switched in the terminal shows here too),
      except one pressed here that is still on its way. */
   function renderChoose(state) {
-    badge('Ready when you are', '');
+    badge('Ready when you are', '', 'choose');
     $('linux').textContent = state.linux;
     if (!built) buildChoices(state.extras);
     for (const extra of state.extras) if (!(extra.id in chosen)) switches[extra.id] = extra.on;
@@ -2000,7 +2003,7 @@
   function renderRunning(state) {
     progress(state);
     const waiting = state.question;
-    badge(waiting ? 'Waiting for you' : 'Working…', waiting ? 'waiting' : '');
+    badge(waiting ? 'Waiting for you' : 'Working…', waiting ? 'waiting' : '', waiting ? 'waiting' : 'working');
     // A menu of its own (the recovery menu, the uninstaller) has a name, no steps.
     const current = state.session ? { title: state.session.title } : state.steps.find(s => s.id === state.current);
     // Asked before anything is installed (the storage page): the page's own title is its heading.
@@ -2277,12 +2280,14 @@
     // Stopped before the steps began (a site that could not be reached, say): not "finished".
     let label = outcome?.label || (ready ? 'FINISHED' : 'NOT FINISHED YET');
     let word = outcome?.badge || (ready ? 'Ready' : 'Needs you');
+    let shows = outcome?.outcome || (ready ? 'ready' : 'pending');
     if (state.stopped) {
       label = 'STOPPED';
       word = 'Stopped';
+      shows = 'stopped';
     }
     $('finish-label').textContent = label;
-    badge(word, ready && !state.stopped ? 'done' : 'waiting');
+    badge(word, ready && !state.stopped ? 'done' : 'waiting', shows);
     // The question setup waits on while the page is open ("Try this step again" answers it).
     finishQuestion = state.question;
     // The finishing page, when setup made one: cards and buttons, no command lines. Made
@@ -2330,13 +2335,13 @@
     if (finishedShown && why !== 'moved') {
       // The finishing screen is what the person needs (addresses, what is left): it stays.
       $('finish-closed').hidden = false;
-      badge('Setup closed', 'off');
+      badge('Setup closed', 'off', 'closed');
       return;
     }
     $('stages').hidden = true;
     const shown = why === 'moved' ? 'moved' : 'gone';
     for (const id of ['choose', 'running', 'finished', 'gone', 'moved']) $(id).hidden = id !== shown;
-    badge(why === 'moved' ? 'Opened elsewhere' : 'Setup ended', 'off');
+    badge(why === 'moved' ? 'Opened elsewhere' : 'Setup ended', 'off', why === 'moved' ? 'moved' : 'ended');
   }
 
   async function poll() {

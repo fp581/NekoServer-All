@@ -415,6 +415,7 @@ class WindowPageTests(unittest.TestCase):
         seen = self.page([self.state('finished', **self.FINISHED), gone, gone, gone, gone, gone])
         self.assertEqual(seen['shown'], ['finished', 'finish-closed'])
         self.assertEqual(seen['badge'], 'Setup closed')
+        self.assertEqual(seen['badgeState'], 'closed')
         self.assertEqual(seen['title'], STOPPED_ONE)
         # Before the end, a setup that went away still says so.
         seen = self.page([self.state('running'), gone, gone, gone, gone, gone])
@@ -424,11 +425,13 @@ class WindowPageTests(unittest.TestCase):
         seen = self.page([self.state('running'), {'fail': 403}])
         self.assertEqual(seen['shown'], ['moved'])
         self.assertEqual(seen['badge'], 'Opened elsewhere')
+        self.assertEqual(seen['badgeState'], 'moved')
 
     def test_a_button_pressed_in_a_window_opened_again_elsewhere_says_so(self):
         seen = self.page([self.state('choose', postFail=403), self.state('choose')], 'start')
         self.assertEqual(seen['shown'], ['moved'])
         self.assertEqual(seen['badge'], 'Opened elsewhere')
+        self.assertEqual(seen['badgeState'], 'moved')
 
     def test_a_state_the_page_cannot_draw_is_not_setup_ending(self):
         # No list of steps: drawing it fails, every time, while setup still answers.
@@ -436,6 +439,7 @@ class WindowPageTests(unittest.TestCase):
         seen = self.page([self.state('running'), broken, broken, broken, broken, broken])
         self.assertNotIn('gone', seen['shown'])
         self.assertNotEqual(seen['badge'], 'Setup ended')
+        self.assertEqual(seen['badgeState'], 'working')
 
     def test_setup_stopped_before_it_began_has_no_step_count(self):
         seen = self.page(
@@ -450,9 +454,11 @@ class WindowPageTests(unittest.TestCase):
         )
         self.assertTrue(seen['progressHidden'])
         self.assertEqual((seen['label'], seen['badge']), ('STOPPED', 'Stopped'))  # stopped, not "finished"
+        self.assertEqual(seen['badgeState'], 'stopped')
         self.assertEqual(seen['title'], setup_gui.STOPPED_TITLE)
         seen = self.page([self.state('finished', **self.FINISHED)])
         self.assertEqual(seen['label'], 'NOT FINISHED YET')  # a step failed: never "finished"
+        self.assertEqual(seen['badgeState'], 'pending')
         seen = self.page([self.state('finished', **{**self.FINISHED, 'complete': True})])
         self.assertEqual(seen['label'], 'FINISHED')
 
@@ -489,6 +495,12 @@ class FinishingScreenTests(unittest.TestCase):
         }
     )
 
+    def outcome(self, states, ran=()):
+        """The run's one outcome (wizard.judge) for these states, as the screen says it."""
+        with tempfile.TemporaryDirectory() as d:
+            config = {'data_mount': d, 'profiles': {'full': [n for n in states if n != 'music_backup']}}
+            return wizard.judge(wizard.step_groups(config, states, ran), None, None)['outcome']
+
     def screen(self, states, ran=()):
         out = []
         with tempfile.TemporaryDirectory() as d:
@@ -524,6 +536,7 @@ class FinishingScreenTests(unittest.TestCase):
         _, text = self.screen(self.STATES, ran=['music_backup', *self.STATES])
         self.assertIn('Done: 4 of 8 steps.', text)
         self.assertIn('Setup needs attention', text)  # half done, one needed step failed
+        self.assertEqual(self.outcome(self.STATES, ran=['music_backup', *self.STATES]), 'attention')
 
     def test_the_window_gets_the_same_title_and_count(self):
         setup_progress.enable()
