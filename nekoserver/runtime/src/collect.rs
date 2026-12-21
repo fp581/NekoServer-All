@@ -1996,11 +1996,14 @@ fn restart_done(saved: &mut Value, booted: f64) {
     }) else {
         return;
     };
-    let left: Vec<Value> = lines
-        .iter()
-        .filter(|l| !crate::system_update::asks_restart(l.as_str().unwrap_or("")))
-        .cloned()
-        .collect();
+    // The lines that ask for the restart: as the report names them, or for a report of
+    // 2.0.0-rc.14 or earlier, which does not, by their words.
+    let asked = saved["restart_lines"].as_array();
+    let asks = |line: &Value| match asked {
+        Some(asked) => asked.contains(line),
+        None => crate::system_update::old_asks_restart(line.as_str().unwrap_or("")),
+    };
+    let left: Vec<Value> = lines.iter().filter(|l| !asks(l)).cloned().collect();
     if left.is_empty() {
         saved["status"] = json!("pass");
         saved["last_success"] = saved["last_partial"].clone();
@@ -2390,8 +2393,16 @@ pub(crate) const USB_FULL: &str = "The USB drive is full. Don't delete anything 
 /// be taken away, so this asks the person to plug it in: a warning, not an urgent failure
 /// that would wake the phone every night while the drive stays away.
 fn usb_was_away(saved: &Value) -> bool {
-    text(&saved["reason"]) == common::sanitize(crate::backup::USB_MISSING)
+    match saved["reason_id"].as_str() {
+        Some(id) => id == "usb_missing",
+        None => text(&saved["reason"]) == common::sanitize(OLD_USB_MISSING),
+    }
 }
+/// The weekly copy's reason for a USB drive not plugged in, as releases up to
+/// 2.0.0-rc.14 saved it in its report with no "reason_id": such a report is still read
+/// as the drive away until the next weekly run writes its own. Never shown, never
+/// reworded.
+const OLD_USB_MISSING: &str = "External drive missing: the USB backup drive you chose at setup is not plugged in. Plug it in. If you replaced it with a new one, remove \"external_backup_uuid\" under \"photos\" in my-config.json, then run setup again to choose it: sudo bash install.sh";
 fn with_full_usb_advice(key: &str, said: String) -> String {
     if key == "external" && said.contains("No space left on device") {
         format!("{said} {USB_FULL}")
@@ -2680,7 +2691,7 @@ fn media(report: Option<&MediaReport>) -> Value {
                 let state = text(&v["result"]);
                 if re.is_match(key) && ["pass", "warning", "fail", "needs_setup"].contains(&state) {
                     r["checks"].as_array_mut().unwrap().push(
-                        json!({"name":key.replace('_'," ").replace(':'," · "),"status":state}),
+                        json!({"key":key,"name":key.replace('_'," ").replace(':'," · "),"status":state}),
                     );
                     let count = r["counts"][state].as_u64().unwrap_or(0) + 1;
                     r["counts"][state] = json!(count);
@@ -3107,7 +3118,7 @@ fn nas_held(s: &Value) -> bool {
 /// The apps that are stopped (exited, never started or dead) while the app SSD or the
 /// media HDD is missing, or while the NAS check holds them: they are stopped on purpose,
 /// and start again by themselves once the drive is back (or takes writes again).
-fn held_apps(s: &Value) -> Vec<&str> {
+fn held_apps(s: &Value) -> Vec<&Value> {
     let away = s["storage"]
         .as_array()
         .into_iter()
@@ -3130,9 +3141,12 @@ fn held_apps(s: &Value) -> Vec<&str> {
                 || (["exited", "created", "dead"].contains(&text(&a["state"]))
                     && (any_stopped || for_shares.contains(&text(&a["id"]))))
         })
-        .map(|a| text(&a["name"]))
-        .filter(|n| !n.is_empty())
+        .filter(|a| !text(&a["name"]).is_empty())
         .collect()
+}
+/// The names of the apps `held` (held_apps), for the words of an alert.
+fn names_of<'a>(held: &[&'a Value]) -> Vec<&'a str> {
+    held.iter().map(|a| text(&a["name"])).collect()
 }
 /// What the check of your shared folders found (shared_folders.rs), from its report on
 /// the app SSD: each folder, the share it is on, whether it answers, and the apps it
@@ -3252,10 +3266,10 @@ fn docker_down_advice(apps: &[&str]) -> String {
 /// instead of one "stopped" per app: decided here, once.
 fn mark_held(s: &mut Value) {
     apps_without_docker(s);
-    let held: Vec<String> = held_apps(s).into_iter().map(String::from).collect();
+    let held: Vec<Value> = held_apps(s).iter().map(|a| a["id"].clone()).collect();
     if let Some(apps) = s["applications"].as_array_mut() {
         for a in apps {
-            let on_hold = held.iter().any(|n| a["name"] == n.as_str());
+            let on_hold = held.contains(&a["id"]);
             a["held"] = json!(on_hold);
         }
     }
@@ -3434,7 +3448,8 @@ pub(crate) fn alerts(s: &Value) -> Value {
     startup_alerts(&mut out, s);
     // Apps stopped on purpose while a drive is missing are named in that drive's alert,
     // not raised one by one (each with advice that can't help): one alert to act on.
-    let held = held_apps(s);
+    let held_rows = held_apps(s);
+    let held = names_of(&held_rows);
     let named = drive_alerts(&mut out, s, &held);
     nas_target_alerts(&mut out, s);
     for a in s["arrays"].as_array().into_iter().flatten() {
@@ -3443,7 +3458,7 @@ pub(crate) fn alerts(s: &Value) -> Value {
     load_alerts(&mut out, s);
     nas_hold_alert(&mut out, s, &held, named);
     for a in s["applications"].as_array().into_iter().flatten() {
-        if !held.contains(&text(&a["name"])) {
+        if !held_rows.iter().any(|h| h["id"] == a["id"]) {
             app_alert(&mut out, a);
         }
     }
@@ -4406,9 +4421,9 @@ fn media_alerts(out: &mut Alerts, s: &Value) {
         .into_iter()
         .flatten()
         .filter(|c| c["status"] == "fail")
-        .map(|c| text(&c["name"]))
+        .map(|c| text(&c["key"]))
         .collect();
-    let only_held = !failed.is_empty() && failed.iter().all(|name| held_ids.contains(name));
+    let only_held = !failed.is_empty() && failed.iter().all(|key| held_ids.contains(key));
     if s["media"]["counts"]["fail"].as_u64().unwrap_or(0) > 0 && !only_held {
         out.add(
             "media-failure".into(),
@@ -5128,6 +5143,15 @@ type LastAdd = (String, &'static str, Option<String>);
 /// card to the add before it (add_apps.py keeps that one as "earlier"). An add a restart cut
 /// off shows "unfinished" while a step of it is cut off in `states` (step_cut_off): its own
 /// step may be done while its address, backup or tile is not.
+/// Whether two of setup's step records (state.json) failed or wait for the same reason:
+/// by their `reason_id` when both have one (setup saves it beside the words), else by
+/// the words, as a record an older setup wrote holds only those.
+fn same_reason(now: &Value, then: &Value) -> bool {
+    match (now["reason_id"].as_str(), then["reason_id"].as_str()) {
+        (Some(id), Some(was)) => id == was,
+        _ => now["reason"] == then["reason"],
+    }
+}
 fn last_add(
     mut report: Value,
     setup_ran: Option<f64>,
@@ -5167,9 +5191,7 @@ fn last_add(
             .into_iter()
             .flatten()
             .map(|step| (&states[text(step)], &before[text(step)]))
-            .filter(|(now, then)| {
-                now["status"] != then["status"] || now["reason"] != then["reason"]
-            })
+            .filter(|(now, then)| now["status"] != then["status"] || !same_reason(now, then))
             .map(|(now, _)| now)
             .find(|r| {
                 matches!(
@@ -5517,6 +5539,18 @@ mod add_apps_tests {
         earlier["before"] = json!({"accounts": {"status": "needs_setup", "reason": "Account setup pending for: seerr"}});
         fs::write(data.join("reports/jobs/add.json"), earlier.to_string()).unwrap();
         assert_eq!(shown(0)["state"], "installed");
+        // The same wait reworded by a later setup (its id kept beside the words) is still
+        // the one from before; another id is another wait.
+        let reworded = |id: &str| {
+            json!({"media": {"status": "success"}, "accounts": {"status": "needs_setup",
+                "reason": "Reworded", "reason_id": id}})
+        };
+        earlier["before"]["accounts"]["reason_id"] = json!("login_waits");
+        fs::write(data.join("reports/jobs/add.json"), earlier.to_string()).unwrap();
+        fs::write(&state_file, reworded("login_waits").to_string()).unwrap();
+        assert_eq!(shown(0)["state"], "installed");
+        fs::write(&state_file, reworded("another_wait").to_string()).unwrap();
+        assert_eq!(shown(0)["state"], "needs_you");
         fs::write(&state_file, r#"{"media": {"status": "success"}}"#).unwrap();
         // A Try again refused (a backup was running) leaves the failed add's state.
         let refused = json!({"format": "neko-add-v1", "item": "media_music", "status": "refused",
@@ -6249,11 +6283,27 @@ mod os_tests {
         let detail = text(&found[0]["detail"]);
         assert!(detail.starts_with("/mnt/tank/films on nas:/tank is not connected. Jellyfin, Radarr are stopped until it is connected again"), "{detail}");
         // Held on purpose: those two; Navidrome, stopped for another reason, is not.
-        assert_eq!(held_apps(&s), ["Jellyfin", "Radarr"]);
+        assert_eq!(names_of(&held_apps(&s)), ["Jellyfin", "Radarr"]);
         // No report: nothing said, nothing held.
         let plain = json!({"storage": s["storage"], "applications": s["applications"]});
         assert!(held_apps(&plain).is_empty());
         assert!(!alerts(&plain).to_string().contains("share:"));
+    }
+    /// Apps are held by their ids: two with the same name (two services NekoServer does
+    /// not know, both "The app", or names in another language) never hold each other.
+    #[test]
+    fn an_app_is_held_by_its_id_not_its_name() {
+        let mut s = json!({"storage": [{"id": "media_hdd", "name": "Media drive", "status": "missing"}],
+            "applications": [{"id": "a", "name": "The app", "state": "exited"},
+                {"id": "b", "name": "The app", "state": "running"}]});
+        mark_held(&mut s);
+        let held: Vec<&Value> = s["applications"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| &a["held"])
+            .collect();
+        assert_eq!(held, [&json!(true), &json!(false)]);
     }
     /// The music's own drive away and its share up says the drive's alert only; the share
     /// away and the drive up says the share's alert only.
@@ -6765,6 +6815,15 @@ mod os_tests {
         let mut saved = report(json!([later]));
         restart_done(&mut saved, 50.0);
         assert_eq!(saved, report(json!([later])));
+        // A report that names its restart lines is read by that, whatever their words.
+        let mut saved = report(json!(["Reworded", down]));
+        saved["restart_lines"] = json!(["Reworded"]);
+        restart_done(&mut saved, 200.0);
+        assert_eq!(saved["missing"], json!([down]));
+        let mut saved = report(json!([later]));
+        saved["restart_lines"] = json!([]);
+        restart_done(&mut saved, 200.0);
+        assert_eq!(saved["missing"], json!([later]));
     }
     #[test]
     fn jobs_of_a_switched_off_app_are_retired_not_overdue() {
@@ -7418,9 +7477,13 @@ mod os_tests {
         let _ = fs::remove_dir_all(&data);
         fs::create_dir_all(data.join("reports/jobs")).unwrap();
         let cfg = json!({"data_mount": data.to_string_lossy(), "photos": {"external_backup_uuid": "0000dead-0000-4000-8000-00000000beef"}, "nextcloud": {"enabled": true}});
-        let usb = |reason: &str| {
-            // As the weekly copy records a failure (backup.rs, finished).
-            let saved = json!({"status": "fail", "stage": "checking the USB drive", "reason": common::sanitize(reason), "started_at": 900.0});
+        let usb_said = |reason: &str, id: Option<&str>| {
+            // As the weekly copy records a failure (backup.rs settled_report); releases up
+            // to rc.14 saved no reason_id.
+            let mut saved = json!({"status": "fail", "stage": "checking the USB drive", "reason": common::sanitize(reason), "started_at": 900.0});
+            if let Some(id) = id {
+                saved["reason_id"] = json!(id);
+            }
             fs::write(data.join("reports/jobs/external.json"), saved.to_string()).unwrap();
             let rows = backups(&cfg, 1000.0, true, None);
             let row = rows
@@ -7433,7 +7496,14 @@ mod os_tests {
             let shown = alerts(&json!({ "backups": [row] }));
             shown[0].clone()
         };
-        let away = usb(crate::backup::USB_MISSING);
+        let usb = |reason: &str| usb_said(reason, None);
+        // A report with the id is known by it, whatever its words.
+        let away = usb_said("Reworded", Some("usb_missing"));
+        assert_eq!(away["level"], "warning");
+        let elsewhere = usb_said(crate::backup::USB_MISSING, Some("drive_missing"));
+        assert_eq!(elsewhere["level"], "critical");
+        // A report an older release saved: known by its frozen words.
+        let away = usb(OLD_USB_MISSING);
         assert_eq!(away["level"], "warning");
         assert_eq!(
             away["title"],
@@ -8311,8 +8381,9 @@ mod user_panel_tests {
             "storage": [{"id": "media_hdd", "name": "Media drive", "status": "mounted"}],
             "startup": [{"unit": "docker.service", "name": "Apps (Docker)", "enabled": true, "active": docker}],
             // The app checks fail too: said by Docker's alert, not as one of their own.
-            "media": {"counts": {"fail": 2}, "checks": [{"name": "jellyfin", "status": "fail"},
-                                                        {"name": "immich", "status": "fail"}]},
+            // Each check row keeps its key: its name is for showing (and may be any words).
+            "media": {"counts": {"fail": 2}, "checks": [{"key": "jellyfin", "name": "Reworded", "status": "fail"},
+                                                        {"key": "immich", "name": "Immich · app", "status": "fail"}]},
             "applications": [
                 {"id": "jellyfin", "name": "Jellyfin", "state": "unknown", "health": "unknown"},
                 {"id": "immich", "name": "Immich", "state": "unknown", "health": "unknown"}
@@ -9177,7 +9248,7 @@ mod behaviour_pins {
             "backup_key": false,
             "integrity": [{"id": "usb", "name": "USB drive", "damaged": 1, "disagree": 2}],
             "updates": [{"app": "immich", "name": "Immich", "available": "v3", "current": "v2"}],
-            "media": {"status": "stale", "counts": {"fail": 1}, "checks": [{"name": "Jellyfin", "status": "fail"}]}
+            "media": {"status": "stale", "counts": {"fail": 1}, "checks": [{"key": "jellyfin", "name": "Jellyfin", "status": "fail"}]}
         })
     }
 

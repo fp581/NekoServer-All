@@ -68,6 +68,14 @@ pub enum ErrorKind {
     /// A program NekoServer ran ended with an error (`failed`): its own words are in
     /// `Error::program_said`.
     ProgramFailed,
+    /// The USB backup drive is not plugged in (backup.rs USB_MISSING).
+    UsbMissing,
+    /// A drive of the settings is not connected: nothing is mounted where it belongs
+    /// (backup.rs `drive_check`).
+    DriveMissing,
+    /// An update or check failed, and putting things back as they were failed too
+    /// (maintenance.rs): the report says so ("way_back_failed").
+    WayBackFailed,
 }
 #[derive(Debug)]
 pub struct Error {

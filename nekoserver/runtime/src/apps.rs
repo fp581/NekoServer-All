@@ -287,14 +287,16 @@ fn blocking_job_with(
     // failure when it writes a new one) fails the same way again (a missing drive, an app
     // switched off): it is not started again on every press, only by Restart of an app
     // the record names, once the owner has put the cause right.
-    let named: Vec<&str> = common::json(journals[1], 64000)["containers"]
+    let record = common::json(journals[1], 64000);
+    let services: Vec<&str> = record["containers"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|row| row["service"].as_str())
-        .map(app_name)
         .collect();
-    let again = restarting.is_some_and(|app| named.contains(&app_name(app)));
+    // Known by their ids; their names are only for the words.
+    let named: Vec<&str> = services.iter().map(|service| app_name(service)).collect();
+    let again = restarting.is_some_and(|app| services.contains(&app));
     let how = if state(resume).trim() == "failed" && !again {
         format!("Starting them again failed too. Once the cause is fixed, press Restart app on {} to try again. To see why it failed: sudo journalctl -u nekoserver-app-resume.service", named.join(" or "))
     } else if start(resume) {

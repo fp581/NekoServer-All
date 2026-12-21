@@ -1319,15 +1319,20 @@ mod tests {
             super::super::shown_version(&image("24.04"), ollama),
             super::super::shown_version(&image("26.04"), ollama),
         );
-        assert_eq!(new, "new build of 2026-12-10");
+        assert_eq!(new.shown, "new build of 2026-12-10");
+        assert!(!new.labelled);
         let mut pending = json!({});
         crate::updates::note_installed(&mut pending, "ollama", &now, 0.0);
-        assert!(!crate::updates::major_jump(&pending, "ollama", &new));
+        assert!(!crate::updates::major_jump(
+            &pending,
+            "ollama",
+            &new.saved()
+        ));
         // rest-server's label is its own version.
         let labelled = part("rest-server").labelled;
         assert_eq!(
             super::super::shown_version(&image("0.15.0"), labelled),
-            "0.15.0"
+            crate::updates::Version::label("0.15.0")
         );
     }
 

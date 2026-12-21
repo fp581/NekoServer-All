@@ -445,7 +445,7 @@ pub fn run(a: &Args) -> Result<()> {
             let e = held
                 .err()
                 .unwrap_or_else(|| Error::of(ErrorKind::Postponed, common::POSTPONED));
-            return backup::execute_with(Some(&data), kind.job(), &cfgpath, || {
+            return recorded(&data, kind, &cfgpath, || {
                 let given_up = lock_given_up(e, next)?;
                 Ok(backup::Outcome {
                     partial: restart_still(given_up.partial, family(&os).map(|f| f.0)),
@@ -456,7 +456,7 @@ pub fn run(a: &Args) -> Result<()> {
     let mut lock = Some(lock);
     common::stage("");
     let restarting = std::cell::Cell::new(false);
-    let result = backup::execute_with(Some(&data), kind.job(), &cfgpath, || {
+    let result = recorded(&data, kind, &cfgpath, || {
         // An upgrade at work, or its record left open for you, is no failure of these
         // updates: they are not installed, and the reason says where to look.
         if let Err(e) = crate::maintenance::no_upgrade() {
@@ -1001,7 +1001,43 @@ fn restart_scheduled(code: i32, said: &str) -> std::result::Result<(), String> {
     } else {
         last_line(said)
     };
-    Err(format!("The restart could not be scheduled: {why}. Restart your server yourself to finish the updates"))
+    Err(format!(
+        "{RESTART_REFUSED} {why}. Restart your server yourself to finish the updates"
+    ))
+}
+/// How restart_scheduled begins what it says when the restart could not be scheduled.
+const RESTART_REFUSED: &str = "The restart could not be scheduled:";
+
+/// `backup::execute_with` for the system updates of `kind`: its report also names the
+/// lines of it that ask for the restart ("restart_lines"), so the dashboard takes them
+/// away once the computer has started again, whatever their words (collect.rs
+/// restart_done).
+fn recorded(
+    data: &Path,
+    kind: Kind,
+    cfgpath: &Path,
+    run: impl FnOnce() -> Result<backup::Outcome>,
+) -> Result<()> {
+    let asked = std::cell::RefCell::new(vec![]);
+    let result = backup::execute_with(Some(data), kind.job(), cfgpath, || {
+        let outcome = run()?;
+        let lines = outcome.partial.as_ref().and_then(Value::as_array);
+        asked.replace(
+            lines
+                .into_iter()
+                .flatten()
+                .filter(|line| asks_restart(line.as_str().unwrap_or("")))
+                .cloned()
+                .collect(),
+        );
+        Ok(outcome)
+    });
+    let asked = asked.take();
+    if !asked.is_empty() {
+        let noted = ("restart_lines", json!(asked));
+        let _ = backup::note_report(cfgpath, data, kind.job(), &["partial"], noted);
+    }
+    result
 }
 
 /// What the job's report says is left (its partial lines, shown on Backups and in Needs
@@ -1073,22 +1109,30 @@ const RESTART_LATER: &str = "Your server needs a restart to finish these updates
 /// needed.
 const RESTART_STILL: &str = "Your server still needs a restart to finish earlier updates. Restart it when nobody is using it. The System tab on the Updates page shows that a restart is needed";
 
-/// Whether a line of a system updates report asks for the restart (RESTART_LATER,
-/// RESTART_STILL, or one restart_scheduled could not schedule): a start of the computer
-/// since has done it.
-pub(crate) fn asks_restart(line: &str) -> bool {
-    [
-        "Your server needs a restart",
-        "Your server still needs a restart",
-        "The restart could not be scheduled:",
-        // The words of reports written before rc.13, still on the drive after an upgrade.
-        "the computer needs a restart",
-        "the computer still needs a restart",
-        "the restart could not be scheduled:",
-    ]
-    .iter()
-    .any(|start| line.starts_with(start))
+/// Whether a line this release put in a system updates report asks for the restart
+/// (RESTART_LATER, RESTART_STILL, or one restart_scheduled could not schedule).
+fn asks_restart(line: &str) -> bool {
+    line == RESTART_LATER || line == RESTART_STILL || line.starts_with(RESTART_REFUSED)
 }
+
+/// Whether a line of a system updates report written by 2.0.0-rc.14 or earlier, which
+/// names no "restart_lines", asks for the restart: by its first words, as those releases
+/// wrote them (OLD_RESTART_LINES).
+pub(crate) fn old_asks_restart(line: &str) -> bool {
+    OLD_RESTART_LINES
+        .iter()
+        .any(|start| line.starts_with(start))
+}
+/// How the lines that ask for the restart began in the reports of 2.0.0-rc.13 and rc.14,
+/// and of the releases before rc.13. Never shown, never reworded.
+const OLD_RESTART_LINES: [&str; 6] = [
+    "Your server needs a restart",
+    "Your server still needs a restart",
+    "The restart could not be scheduled:",
+    "the computer needs a restart",
+    "the computer still needs a restart",
+    "the restart could not be scheduled:",
+];
 
 /// The `partial` lines of a night that installs nothing, with RESTART_STILL while the
 /// restart an earlier run left for later is still needed: said until it happens.
@@ -1188,9 +1232,7 @@ pub fn not_started(kind: Kind, cfgpath: &Path, data: &Path, said: &str) {
     // Its service's failure from an earlier night belongs to that night's report: cleared,
     // so the Backups page shows this report, not "Its service could not run".
     common::probe(&["systemctl", "reset-failed", &kind.unit()], 15);
-    if let Err(e) = backup::execute_with(Some(data), kind.job(), cfgpath, || {
-        Ok(backup::Outcome { partial })
-    }) {
+    if let Err(e) = recorded(data, kind, cfgpath, || Ok(backup::Outcome { partial })) {
         println!("System updates: that could not be recorded ({e})");
     }
 }
@@ -1426,7 +1468,7 @@ mod tests {
         assert!(body.contains(r#"common::json(journal, 2_000_000)["kind"] == "audit""#));
         let record = &source[source.find("pub fn not_started(").unwrap()..];
         let record = &record[..record.find("\n}\n").unwrap()];
-        assert!(record.contains("backup::execute_with(Some(data), kind.job(), cfgpath"));
+        assert!(record.contains("recorded(data, kind, cfgpath"));
         assert!(record.contains(r#"["systemctl", "reset-failed", &kind.unit()]"#));
         // An upgrade record left open (its way back failed) is not a failure every week.
         assert!(source.contains("if let Err(e) = crate::maintenance::no_upgrade() {"));
@@ -1522,7 +1564,7 @@ mod tests {
         let body = &source[source.find("pub fn run(").unwrap()..];
         let body = &body[..body.find("\n}\n").unwrap()];
         let lock = body.find("let lock = ").unwrap();
-        let report = body.find("let result = backup::execute_with(").unwrap();
+        let report = body.find("let result = recorded(").unwrap();
         let scheduled = body.find("restarting.set(scheduled.is_ok());").unwrap();
         let reported = body.find("\n    });\n").unwrap();
         let wait = body
@@ -1961,14 +2003,27 @@ mod tests {
         let unscheduled = restart_scheduled(1, "Access denied").unwrap_err();
         for line in [RESTART_LATER, RESTART_STILL, &unscheduled] {
             assert!(asks_restart(line), "{line}");
+            // ... as a report of rc.14 says it too.
+            assert!(old_asks_restart(line), "{line}");
         }
         assert!(!asks_restart(
             "These apps did not start again after the system updates: jellyfin"
         ));
         // A report written before rc.13 still asks for it.
-        assert!(asks_restart(
+        assert!(old_asks_restart(
             "the computer needs a restart to finish them, but it was not restarted"
         ));
+        // The job's report names those lines, whatever their words: the dashboard reads
+        // that (restart_lines).
+        let source = include_str!("system_update.rs");
+        assert!(source.contains("let noted = (\"restart_lines\", json!(asked));"));
+        assert_eq!(
+            source
+                .matches(&["backup::execute_with", "("].concat())
+                .count(),
+            1,
+            "recorded() only"
+        );
     }
     #[test]
     fn a_restart_still_needed_is_said_when_nothing_is_installed() {

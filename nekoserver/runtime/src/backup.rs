@@ -1486,7 +1486,8 @@ fn archive_birth(source: &Path) -> Option<f64> {
 const USB_ONLY: &str = "usb";
 /// The weekly copy's USB drive (found by its UUID) is not there. The message says how to
 /// choose another drive (STORAGE.md, "Another USB drive"), as a failed USB drive is often
-/// replaced by a new one. Its first words stay: known_fixes.py matches them.
+/// replaced by a new one. A report saves it with its id ("usb_missing", `reason_id`);
+/// known_fixes.py still matches its first words in a reason saved without one.
 pub(crate) const USB_MISSING: &str = "External drive missing: the USB backup drive you chose at setup is not plugged in. Plug it in. If you replaced it with a new one, remove \"external_backup_uuid\" under \"photos\" in my-config.json, then run setup again to choose it: sudo bash install.sh";
 /// Whether the USB ledger records a dated version of `key` (`name.neko-<stamp>.ext` in
 /// the same folder) with this checksum.
@@ -3690,10 +3691,28 @@ fn settled_report(
             row["status"] = json!("fail");
             // Private report: why and at which step, so "inspect logs" is not the only clue.
             row["reason"] = json!(common::sanitize(&e.to_string()));
+            if let Some(id) = reason_id(e) {
+                row["reason_id"] = json!(id);
+            }
+            // Putting things back failed too (the monthly update, an app's update): said
+            // by a flag, so a later run that puts them back can say the update was undone.
+            if e.is(ErrorKind::WayBackFailed) {
+                row["way_back_failed"] = json!(true);
+            }
             row["stage"] = json!(common::current_stage());
         }
     }
     row
+}
+/// The id a failed job's report saves beside its reason ("reason_id") for a failure
+/// other programs act on: the dashboard's alerts (collect.rs) and setup's known fixes
+/// (known_fixes.py), whatever the reason's words. A format, never reworded.
+fn reason_id(e: &Error) -> Option<&'static str> {
+    match e.kind() {
+        ErrorKind::UsbMissing => Some("usb_missing"),
+        ErrorKind::DriveMissing => Some("drive_missing"),
+        _ => None,
+    }
 }
 /// A report that fits in what is read back (common::REPORT_LIMIT): a partial run's list
 /// of what was left out (50 long Nextcloud paths, say) could pass it, and the next run
@@ -3782,14 +3801,37 @@ pub(crate) fn note_failed_report(
     key: &str,
     value: Value,
 ) -> Result<()> {
+    note_report(cfg, data, name, &["fail"], (key, value))
+}
+/// Add `key` to the report of job `name` when it ended as one of `ended` ("fail",
+/// "partial"): what the job knows of its result that the report's own fields do not say.
+pub(crate) fn note_report(
+    cfg: &Path,
+    data: &Path,
+    name: &str,
+    ended: &[&str],
+    (key, value): (&str, Value),
+) -> Result<()> {
     guard_data(cfg, data)?;
     let path = data.join(format!("reports/jobs/{name}.json"));
     let mut row = common::json(&path, common::REPORT_LIMIT);
-    if row["status"] != "fail" {
+    if !ended.iter().any(|status| row["status"] == *status) {
         return Ok(());
     }
     row[key] = value;
     common::atomic_json(&path, &report_that_fits(row))
+}
+/// The flag a failed monthly run's report carries while it is set to try again the next
+/// night (maintenance.rs retry_next_night).
+pub(crate) const RETRYING: &str = "retrying";
+/// Whether a failed run's report says it was set to try again: its flag (RETRYING); for
+/// a report written by 2.0.0-rc.14 or earlier, which has none, the sentence it noted then
+/// ("retry_at") being there.
+pub(crate) fn set_to_retry(report: &Value) -> bool {
+    match report[RETRYING].as_bool() {
+        Some(retrying) => retrying,
+        None => report["retry_at"].is_string(),
+    }
 }
 /// A job's report as it starts. The last success is kept as saved: one saved while the
 /// clock was ahead is still the last success after the clock is put back (the dashboard
@@ -3797,7 +3839,7 @@ pub(crate) fn note_failed_report(
 /// try again, for a run that is cut off.
 fn running_row(name: &str, now: f64, old: &Value) -> Value {
     let mut row = json!({"job":name,"status":"running","started_at":now,"finished_at":null,"last_success":common::kept_time(&old["last_success"])});
-    if old["retry_at"].is_string() {
+    if set_to_retry(old) {
         row["retries"] = old["retries"].clone();
     }
     row
@@ -4277,7 +4319,8 @@ fn identity_mismatch(
     let drive = drive_called(key);
     let seen: Vec<&str> = found.split_whitespace().collect();
     let found = match found.trim() {
-        // known_fixes.py knows this one by "(UUID ...) is not connected".
+        // Saved with its id ("drive_missing", `reason_id`); known_fixes.py also knows
+        // this one by "(UUID ...) is not connected" in a reason saved without one.
         "" => {
             return format!(
                 "Drive check failed: the {drive} (UUID {uuid}, {fstype}) is not connected. Linux shows no drive at {}",
@@ -4445,13 +4488,18 @@ fn drive_check(c: &Value, key: &str, path: &Path, found: &str) -> Result<String>
     let fields = found.split_whitespace().collect::<Vec<_>>();
     if fields.len() < 3 || fields[..2] != [uuid, fstype] {
         let other = fields.first().and_then(|seen| drive_with_uuid(c, seen));
-        return Err(Error::new(&identity_mismatch(
+        let said = identity_mismatch(
             key,
             path,
             (uuid, fstype),
             found,
             other.as_deref().filter(|other| *other != key),
-        )));
+        );
+        let kind = match found.trim() {
+            "" => ErrorKind::DriveMissing,
+            _ => ErrorKind::Other,
+        };
+        return Err(Error::of(kind, &said));
     }
     // A Btrfs drive used with a subvolume must be mounted with that one: the same
     // filesystem mounted with another holds a different tree.
@@ -5999,7 +6047,7 @@ impl UsbRun {
             std::thread::sleep(Duration::from_secs(5));
         }
         if !device.exists() {
-            return Err(Error::new(USB_MISSING));
+            return Err(Error::of(ErrorKind::UsbMissing, USB_MISSING));
         }
         own_disk(&device, &self.data, &self.media)?;
         let (code, s) = common::command(
@@ -6043,7 +6091,7 @@ impl UsbRun {
             return self.mount_shared_folder(export);
         }
         let device = fs::canonicalize(Path::new("/dev/disk/by-uuid").join(&self.uuid))
-            .map_err(|_| Error::new(USB_MISSING))?;
+            .map_err(|_| Error::of(ErrorKind::UsbMissing, USB_MISSING))?;
         let device = device.to_string_lossy().to_string();
         self.same_nas_disk(&device)?;
         let options = usb_mount_options(&self.fstype);
@@ -11805,6 +11853,37 @@ mod tests {
         drop(held);
         assert!(recovery_lock_within(&lock, short, &monthly).is_ok());
         let _ = fs::remove_dir_all(root);
+    }
+    /// A drive that is not there is saved with its id beside the reason, which the
+    /// dashboard and setup's known fixes read whatever the words: the USB drive not
+    /// plugged in ("usb_missing"), a drive of the settings not connected ("drive_missing").
+    #[test]
+    fn a_missing_drive_is_saved_with_its_id() {
+        let old = json!({"job":"external","status":"pass","last_success":160.0});
+        let row = running_row("external", 200.0, &old);
+        let usb = Error::of(ErrorKind::UsbMissing, USB_MISSING);
+        let saved = settled_report(row.clone(), &old, &Err(usb), &gave_way);
+        assert_eq!(saved["reason_id"], "usb_missing");
+        assert!(saved["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("External drive missing"));
+        let c = json!({"storage": {"media_hdd": {"uuid": "cccc", "fstype": "xfs"}}});
+        let media = Path::new("/mnt/nekoserver-media");
+        let gone = drive_check(&c, "media_hdd", media, "").unwrap_err();
+        let saved = settled_report(row.clone(), &old, &Err(gone), &gave_way);
+        assert_eq!(saved["reason_id"], "drive_missing");
+        // Another drive in its place is no missing drive.
+        let other = drive_check(&c, "media_hdd", media, "dddd ext4 /dev/sdb1").unwrap_err();
+        let saved = settled_report(row.clone(), &old, &Err(other), &gave_way);
+        assert!(saved.get("reason_id").is_none(), "{saved}");
+        let plain = settled_report(row.clone(), &old, &Err(Error::new(USB_MISSING)), &gave_way);
+        assert!(plain.get("reason_id").is_none(), "{plain}");
+        // An update whose way back failed too says so by a flag (maintenance.rs).
+        let broken = Error::of(ErrorKind::WayBackFailed, "Reworded");
+        let saved = settled_report(row, &old, &Err(broken), &gave_way);
+        assert_eq!(saved["way_back_failed"], true);
+        assert!(plain.get("way_back_failed").is_none(), "{plain}");
     }
     /// The monthly run tolerates a USB drive it could not check (full, or not mounting),
     /// and must not write that over the weekly job's report as "fail".

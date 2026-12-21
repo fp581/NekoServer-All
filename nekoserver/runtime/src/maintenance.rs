@@ -5239,7 +5239,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
                 return Err(e.reworded(&format!(
                     "{}. {}",
                     common::POSTPONED,
-                    again_next_night(&cfg)
+                    again_next_night(&cfg).words
                 )))
             }
             Err(e) => return reported(e),
@@ -5338,7 +5338,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
             Ok(backup::Outcome {
                 partial: Some(json!([format!(
                     "Not started: the monthly check runs only at night, and the night was over when it could start. {}",
-                    again_next_night(&cfg)
+                    again_next_night(&cfg).words
                 )])),
             })
         });
@@ -5375,7 +5375,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
                     )])),
                 })
             }
-            Err(e) => return Err(Error::new(&format!("{failure}; then: {e}"))),
+            Err(e) => return Err(way_back_failed(&failure, &e)),
         };
         tidy_after_failure(&cfg);
         if let Ok(media) = string(&cfg, "media_mount") {
@@ -5406,7 +5406,7 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
             // What the night left undone is taken up again the next night, not next month.
             again = true;
             return Ok(backup::Outcome {
-                partial: Some(json!([format!("{said}. {}", again_next_night(&cfg))])),
+                partial: Some(json!([format!("{said}. {}", again_next_night(&cfg).words)])),
             });
         }
         // The monthly check installs nothing, so a failure never undid an update.
@@ -5633,12 +5633,17 @@ fn main_service(app: &str) -> &str {
 }
 /// How a version found is shown: an Immich release, a Nextcloud major, the image's own
 /// version label, or the day its image was built.
-fn version_of(app: &str, model: &Value, release: Option<&str>, step: Option<(u64, u64)>) -> String {
+fn version_of(
+    app: &str,
+    model: &Value,
+    release: Option<&str>,
+    step: Option<(u64, u64)>,
+) -> crate::updates::Version {
     if let Some(tag) = release {
-        return tag.to_string();
+        return crate::updates::Version::label(tag);
     }
     if let Some((_, to)) = step {
-        return format!("{to} (a new major version you approved)");
+        return crate::updates::Version::label(&format!("{to} (a new major version you approved)"));
     }
     let image = model["services"][main_service(app)]["image"]
         .as_str()
@@ -5647,24 +5652,30 @@ fn version_of(app: &str, model: &Value, release: Option<&str>, step: Option<(u64
 }
 /// How the image `image` (a tag or an ID) is shown: its version label when that is the
 /// maker's own version (`labelled`), else the day it was built.
-fn image_version(image: &str, labelled: bool) -> String {
+fn image_version(image: &str, labelled: bool) -> crate::updates::Version {
     let inspect = |format: &str| docker(&["image", "inspect", "--format", format, image]).ok();
     shown_version(&inspect, labelled)
 }
 /// `image_version` from the image's fields as `inspect` reads them.
-fn shown_version(inspect: &dyn Fn(&str) -> Option<String>, labelled: bool) -> String {
+fn shown_version(
+    inspect: &dyn Fn(&str) -> Option<String>,
+    labelled: bool,
+) -> crate::updates::Version {
     let label = labelled
         .then(|| inspect("{{index .Config.Labels \"org.opencontainers.image.version\"}}"))
         .flatten()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty() && s != "<no value>");
-    label.unwrap_or_else(|| {
-        let built = inspect("{{.Created}}").unwrap_or_default();
-        format!(
-            "new build of {}",
-            built.trim().get(..10).unwrap_or("an unknown day")
-        )
-    })
+    match label {
+        Some(label) => crate::updates::Version::label(&label),
+        None => {
+            let built = inspect("{{.Created}}").unwrap_or_default();
+            crate::updates::Version::built(&format!(
+                "new build of {}",
+                built.trim().get(..10).unwrap_or("an unknown day")
+            ))
+        }
+    }
 }
 /// `update-check` (daily, while the apps run): look for a new version of each app,
 /// download it, and note it with the day it was first seen. Nothing is stopped or
@@ -5834,12 +5845,12 @@ fn note_found(
     data: &Path,
     pending: &mut Value,
     app: &str,
-    found: (&str, &str),
+    found: (&str, &crate::updates::Version),
     settle: u64,
 ) -> Result<()> {
     let version = found.1;
     if crate::updates::record(data, pending, app, found, common::now(), settle)? {
-        let when = if crate::updates::major_jump(pending, app, version) {
+        let when = if crate::updates::major_jump(pending, app, &version.saved()) {
             "a new major version, it is installed only".to_string()
         } else {
             format!(
@@ -5847,7 +5858,7 @@ fn note_found(
                 common::plural(settle, "day", "days")
             )
         };
-        println!("{app}: {version} found; {when} if you choose \"Install at the next update night\" on the dashboard");
+        println!("{app}: {} found; {when} if you choose \"Install at the next update night\" on the dashboard", version.shown);
     }
     Ok(())
 }
@@ -6316,8 +6327,33 @@ fn left_broken(
     failure: &impl std::fmt::Display,
     then: &impl std::fmt::Display,
 ) -> Error {
-    Error::new(&format!("{app}: {failure}; then: {then}"))
+    Error::of(
+        ErrorKind::WayBackFailed,
+        &format!("{app}: {failure}; then: {then}"),
+    )
 }
+/// A failure after which putting things back failed too (`then`): WayBackFailed, so the
+/// run's report says so (backup.rs settled_report, "way_back_failed").
+fn way_back_failed(failure: &impl std::fmt::Display, then: &impl std::fmt::Display) -> Error {
+    Error::of(
+        ErrorKind::WayBackFailed,
+        &format!("{failure}; then: {then}"),
+    )
+}
+/// Whether a failed run's report says that putting things back failed too: its flag
+/// ("way_back_failed"); for a report written by 2.0.0-rc.14 or earlier, which has none,
+/// the words that joined the two failures in its reason (OLD_THEN).
+fn way_back_failed_in(report: &Value) -> bool {
+    match report["way_back_failed"].as_bool() {
+        Some(failed) => failed,
+        None => report["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains(OLD_THEN)),
+    }
+}
+/// How releases up to 2.0.0-rc.14 joined a failure and the failure of putting things back
+/// in a report's reason, with no flag beside it. Never reworded.
+const OLD_THEN: &str = "; then: ";
 /// The night reads as "undone, everything runs as before" only when every one of its
 /// failures (`failed`) was an update undone (`undone` of them). Made once, from all of
 /// them: made as each ended, it depended on which failed first.
@@ -6676,7 +6712,7 @@ fn whole_failures(failed: &[String]) -> String {
 /// reason, so these would otherwise never reach the dashboard. They come last, after what
 /// an app that did not come back said ("; then: "): a reason is cut at 300 characters.
 fn with_notes(failure: &Error, notes: &Value) -> Error {
-    Error::new(
+    failure.reworded(
         &notes
             .as_array()
             .into_iter()
@@ -6704,14 +6740,14 @@ fn finish_report(
         return Ok(false);
     }
     let mut value = load(report)?;
-    // Putting the earlier version back failed during the run ("; then: ", its journal
+    // Putting the earlier version back failed during the run (way_back_failed_in, its journal
     // kept) and is done now, with every app well: the report says the update was undone
     // after all.
     let reason = value["reason"].as_str().unwrap_or("").to_string();
     if undoes
         && value["status"] == "fail"
         && value["rolled_back"] != true
-        && reason.contains("; then: ")
+        && way_back_failed_in(&value)
         && cut_in.is_some()
         && !installed
         && unwell.is_none()
@@ -6741,6 +6777,9 @@ fn finish_report(
             unwell.map(str::to_string),
         );
         value["reason"] = json!(with_notes(&reason, notes).to_string());
+        if reason.is(ErrorKind::WayBackFailed) {
+            value["way_back_failed"] = json!(true);
+        }
         if undone && undoes {
             value["rolled_back"] = json!(true);
         }
@@ -6756,7 +6795,7 @@ fn retry_next_night(cfg: &Value, cfgpath: &Path, data: &Path, tried: u64) -> Str
         return format!("It failed {RETRY_NIGHTS} nights in a row, so it runs again next month");
     }
     let again = again_next_night(cfg);
-    let said = format!("{again} (night {} of {RETRY_NIGHTS})", tried + 1);
+    let said = format!("{} (night {} of {RETRY_NIGHTS})", again.words, tried + 1);
     // On a line of its own too: a long failure text leaves no room for it in the
     // report's reason (300 characters, in the log's last line as well).
     println!("Monthly update: {said}");
@@ -6764,9 +6803,10 @@ fn retry_next_night(cfg: &Value, cfgpath: &Path, data: &Path, tried: u64) -> Str
         backup::note_failed_report(cfgpath, data, "maintenance", key, value)
     };
     let _ = note("retries", json!(tried + 1));
-    let _ = note("retry_at", json!(again));
+    let _ = note(backup::RETRYING, json!(true));
+    let _ = note("retry_at", json!(again.words));
     // The time itself too, for programs (the dashboard), when it was arranged.
-    let next = again.strip_prefix(TRIES_AGAIN_ON);
+    let next = again.at;
     let _ = note("next_attempt", json!(next));
     said
 }
@@ -6774,9 +6814,10 @@ fn retry_next_night(cfg: &Value, cfgpath: &Path, data: &Path, tried: u64) -> Str
 /// next month.
 const RETRY_NIGHTS: u64 = 3;
 /// How many nights running the last run failed and was set to try again (its report
-/// says, "retries" with "retry_at"); 0 after a success, a partial run or a first failure.
+/// says, "retries" with backup::set_to_retry); 0 after a success, a partial run or a first
+/// failure.
 fn retries_made(report: &Value) -> u64 {
-    if report["status"] == "fail" && report["retry_at"].is_string() {
+    if report["status"] == "fail" && backup::set_to_retry(report) {
         report["retries"].as_u64().unwrap_or(0)
     } else {
         0
@@ -6787,7 +6828,7 @@ fn retries_made(report: &Value) -> u64 {
 /// with every app working again (the report's "rolled_back").
 fn failed_run(failure: Error, phase: Option<&str>, unwell: Option<String>) -> (Error, bool) {
     match unwell {
-        Some(unwell) => (Error::new(&format!("{failure}; then: {unwell}")), false),
+        Some(unwell) => (way_back_failed(&failure, &unwell), false),
         None => (failure, rolled_back(phase)),
     }
 }
@@ -6988,10 +7029,10 @@ const SETUP_WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 /// one-off transient timer would be forgotten by a restart while the report still
 /// promised the retry. Each retry rewrites the same file; one whose night has passed
 /// never fires again. Says what was arranged.
-fn again_next_night(cfg: &Value) -> String {
+fn again_next_night(cfg: &Value) -> NextTry {
     let time = cfg["maintenance"]["time"].as_str().unwrap_or("02:30");
     let Some(day) = next_night(time) else {
-        return "It runs again next month".to_string();
+        return NextTry::next_month("It runs again next month");
     };
     let day = past_update_night(
         &day,
@@ -7001,9 +7042,26 @@ fn again_next_night(cfg: &Value) -> String {
     let zone = std::env::var("TZ").unwrap_or_default();
     let when = format!("{day} {time}:00 {zone}").trim().to_string();
     if retry_timer(Path::new("/etc/systemd/system"), Some(&when), &systemctl) {
-        format!("{TRIES_AGAIN_ON}{when}")
+        NextTry {
+            words: format!("{TRIES_AGAIN_ON}{when}"),
+            at: Some(when),
+        }
     } else {
-        "NekoServer could not arrange a new try tomorrow night, so it runs next month. To run it yourself during a night:  sudo systemctl start nekoserver-maintenance.service".to_string()
+        NextTry::next_month("NekoServer could not arrange a new try tomorrow night, so it runs next month. To run it yourself during a night:  sudo systemctl start nekoserver-maintenance.service")
+    }
+}
+/// When the monthly run tries again: `at`, the calendar time of the next night's timer
+/// (None: next month), and `words`, that said for people.
+struct NextTry {
+    at: Option<String>,
+    words: String,
+}
+impl NextTry {
+    fn next_month(words: &str) -> NextTry {
+        NextTry {
+            at: None,
+            words: words.to_string(),
+        }
     }
 }
 const TRIES_AGAIN_ON: &str = "It tries again on ";
@@ -7773,7 +7831,10 @@ pub(crate) mod tests {
             &data,
             &mut pending,
             "jellyfin",
-            ("abcdef0123456789", "10.11.3"),
+            (
+                "abcdef0123456789",
+                &crate::updates::Version::label("10.11.3"),
+            ),
             1.0,
             7,
         )
@@ -10293,12 +10354,19 @@ pub(crate) mod tests {
             0,
             "a first failure"
         );
+        // A report as 2.0.0-rc.14 and earlier wrote it: its retry_at sentence says so.
         assert_eq!(
             retries_made(
                 &json!({"status": "fail", "retries": 2, "retry_at": "It tries again on 2026-11-03 02:30:00"})
             ),
             2
         );
+        // Now its flag does, whatever the sentence beside it.
+        let flagged =
+            json!({"status": "fail", "retries": 2, "retrying": true, "retry_at": "Reworded"});
+        assert_eq!(retries_made(&flagged), 2);
+        let unset = json!({"status": "fail", "retries": 2, "retrying": false, "retry_at": "x"});
+        assert_eq!(retries_made(&unset), 0);
         assert_eq!(
             retries_made(&json!({"status": "partial", "retries": 2, "retry_at": "x"})),
             0,
@@ -11417,6 +11485,7 @@ pub(crate) mod tests {
             reason.ends_with("; then: Immich did not become healthy; USB copy not checked: the drive would not mount"),
             "{reason}"
         );
+        assert_eq!(load(&report).unwrap()["way_back_failed"], true);
         fs::remove_file(&report).unwrap();
         let source = include_str!("maintenance.rs");
         let resume = &source[source.find("    if recover {\n        let report").unwrap()..];
@@ -11438,9 +11507,24 @@ pub(crate) mod tests {
             said.to_string(),
             "immich was not ready after 5 minutes; then: jellyfin was not ready after 5 minutes"
         );
+        assert!(said.is(ErrorKind::WayBackFailed));
         let (said, undone) = failed_run(Error::new("refused"), Some("updating"), None);
         assert!(undone);
         assert_eq!(said.to_string(), "refused");
+        assert!(!said.is(ErrorKind::WayBackFailed));
+        // A way back that failed is known by the report's flag, whatever its reason says;
+        // a report of 2.0.0-rc.14 or earlier, without one, by its words.
+        for (saved, failed) in [
+            (json!({"reason": "Reworded", "way_back_failed": true}), true),
+            (
+                json!({"reason": "a; then: b", "way_back_failed": false}),
+                false,
+            ),
+            (json!({"reason": "immich: refused; then: not ready"}), true),
+            (json!({"reason": "refused"}), false),
+        ] {
+            assert_eq!(way_back_failed_in(&saved), failed, "{saved}");
+        }
         // The same check cut off, finished at the next start.
         let report =
             crate::testkit::temp_dir().join(format!("neko-unwell-{}.json", std::process::id()));
