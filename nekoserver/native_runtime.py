@@ -218,6 +218,17 @@ RUNTIME_FAILED = 'NekoServer runtime failed: '
 NO_SUCCESS = ' No success recorded.'
 
 
+# How the runtime names a failure's id on a line of its own, before the reason's line
+# (runtime/src/main.rs REASON_ID_LINE). A runtime of 2.0.0-rc.14 or earlier writes none.
+REASON_ID_LINE = 'NekoServer runtime reason id: '
+
+
+def reason_id_of(said):
+    """The id the runtime gave its failure (a known_fixes id, such as 'drive_missing'), or None."""
+    found = [line.strip() for line in (said or '').splitlines() if line.strip().startswith(REASON_ID_LINE)]
+    return found[-1].removeprefix(REASON_ID_LINE) or None if found else None
+
+
 def reason_of(said, fallback):
     """Why one of the runtime's checks refused, from what it said: its last line, without
     the "NekoServer runtime failed:" around it."""

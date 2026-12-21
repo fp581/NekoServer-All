@@ -3066,6 +3066,7 @@ def verify_storage(config, keys=('data_ssd', 'media_hdd'), ask=None, writable=Fa
     files (not turned read-only by Linux after write errors)."""
     import tempfile
 
+    import known_fixes
     import native_runtime
 
     if tuple(keys) == OLD_STORAGE_KEYS:
@@ -3085,7 +3086,11 @@ def verify_storage(config, keys=('data_ssd', 'media_hdd'), ask=None, writable=Fa
         )
         code, said = (ask or native_runtime.ask_runtime)(Path(__file__).resolve().parent, config, args)
     if code != 0:
-        raise RuntimeError(native_runtime.reason_of(said, f'the drive check stopped (exit {code})'))
+        reason = native_runtime.reason_of(said, f'the drive check stopped (exit {code})')
+        found = known_fixes.known(native_runtime.reason_id_of(said))
+        # A drive not connected names its fix by its id (the runtime says it on a line
+        # of its own), so setup finds the fix whatever the words.
+        raise known_fixes.KnownFailure(reason, found) if found else RuntimeError(reason)
 
 
 def compose_image_override(manifest):

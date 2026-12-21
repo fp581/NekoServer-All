@@ -3707,7 +3707,7 @@ fn settled_report(
 /// The id a failed job's report saves beside its reason ("reason_id") for a failure
 /// other programs act on: the dashboard's alerts (collect.rs) and setup's known fixes
 /// (known_fixes.py), whatever the reason's words. A format, never reworded.
-fn reason_id(e: &Error) -> Option<&'static str> {
+pub(crate) fn reason_id(e: &Error) -> Option<&'static str> {
     match e.kind() {
         ErrorKind::UsbMissing => Some("usb_missing"),
         ErrorKind::DriveMissing => Some("drive_missing"),

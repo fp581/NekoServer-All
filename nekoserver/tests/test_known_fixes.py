@@ -98,6 +98,11 @@ class FixTableTests(unittest.TestCase):
                 # A fix never has the person force something that could lose data.
                 for never in ('rm -rf', 'mkfs', '--force', 'kill -9', 'dd if='):
                     self.assertNotIn(never, said)
+                # The dashboard, with no Retry button, leaves that step out by its number.
+                # (A last step that says more than that stays, and has no number.)
+                shown = known_fixes.fix_for(None, fix['id'])
+                last = len(fix['steps']) - 1 if fix['steps'][-1] is known_fixes.RETRY else None
+                self.assertEqual(shown['retry_step'], last)
                 for pattern in fix['matches']:
                     self.assertTrue(isinstance(pattern, str) and len(pattern) >= 6, pattern)
 

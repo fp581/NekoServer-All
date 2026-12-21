@@ -90,6 +90,9 @@ fn main() {
         std::process::exit(1)
     }
 }
+/// How the line that names a failure's id begins (backup::reason_id). A format setup reads,
+/// never reworded.
+const REASON_ID_LINE: &str = "NekoServer runtime reason id: ";
 /// What a failed run says on its error output. Its last line is the reason, framed as
 /// setup reads it (native_runtime.py reason_of): the step it was at, when there is one,
 /// goes on a line of its own before it, so it never ends up inside setup's reason.
@@ -104,6 +107,11 @@ fn failure_lines(stage: &str, e: &Error) -> Vec<String> {
     let mut lines = vec![];
     if !stage.is_empty() {
         lines.push(format!("NekoServer runtime failed while {stage}."));
+    }
+    // The reason's id for setup (native_runtime.py reason_id_of), never on the last line,
+    // which an older setup reads as the reason.
+    if let Some(id) = backup::reason_id(e) {
+        lines.push(format!("{REASON_ID_LINE}{id}"));
     }
     lines.push(format!(
         "NekoServer runtime failed: {reason}{stop} No success recorded."
@@ -294,6 +302,15 @@ mod failure_tests {
         assert_eq!(
             failure_lines("", &Error::new("Run it as root.")),
             ["NekoServer runtime failed: Run it as root. No success recorded."]
+        );
+        // A failure setup knows a fix for names its id, before the reason's own line.
+        let gone = common::Error::of(common::ErrorKind::DriveMissing, "Reworded");
+        assert_eq!(
+            failure_lines("", &gone),
+            [
+                "NekoServer runtime reason id: drive_missing",
+                "NekoServer runtime failed: Reworded. No success recorded."
+            ]
         );
     }
 }
