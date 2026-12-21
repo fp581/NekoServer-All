@@ -530,7 +530,7 @@ class HardwareVideoTests(unittest.TestCase):
 
         def jellyfin(entry, method, node, client, video, ours=False, several=False, was_on=False, replace=False):
             set_to['jellyfin'] = (method, node)
-            return 'on (' + method + ')'
+            return hv.State(hv.Code.ON, method)
 
         client = mock.Mock()
         with (
@@ -544,12 +544,12 @@ class HardwareVideoTests(unittest.TestCase):
             )
         self.assertEqual(probed, [('jellyfin', intel[1]), ('jellyfin', amd[1])])
         self.assertEqual(set_to['jellyfin'], ('vaapi', amd[1]))
-        self.assertEqual(done, {'jellyfin': 'on (vaapi)'})
+        self.assertEqual(done, {'jellyfin': hv.State(hv.Code.ON, 'vaapi')})
         # No chip passes: software, without trying to log in.
         done = hv.apps_on(
             {}, [intel], lambda line: None, client_factory=None, apps=['jellyfin'], check=lambda app, node: None
         )
-        self.assertEqual(done, {'jellyfin': hv.SOFTWARE})
+        self.assertEqual(done, {'jellyfin': hv.State(hv.Code.SOFTWARE)})
 
     def test_render_nodes_read_the_chip_vendor(self):
         import tempfile
@@ -595,7 +595,7 @@ class HardwareVideoTests(unittest.TestCase):
             hv.configure_jellyfin(
                 entry, 'qsv', '/dev/dri/renderD129', fake, {'codecs': ['h264', 'hevc'], 'encode': True}
             ),
-            'on (qsv)',
+            hv.State(hv.Code.ON, 'qsv'),
         )
         # Quick Sync's own device setting, not VA-API's.
         self.assertEqual(fake.saved['jellyfin']['QsvDevice'], '/dev/dri/renderD129')
@@ -608,7 +608,7 @@ class HardwareVideoTests(unittest.TestCase):
             hv.configure_immich(
                 entry, 'vaapi', '/dev/dri/renderD129', fake, {'codecs': ['h264', 'hevc'], 'encode': True}
             ),
-            'on (vaapi)',
+            hv.State(hv.Code.ON, 'vaapi'),
         )
         self.assertEqual(
             fake.saved['immich']['ffmpeg'],
@@ -624,32 +624,35 @@ class HardwareVideoTests(unittest.TestCase):
         )
         self.assertEqual(second.saved['immich']['ffmpeg']['preferredHwDevice'], '/dev/dri/renderD129')
         mine = Fake({'HardwareAccelerationType': 'vaapi'}, {'accel': 'vaapi'})
-        self.assertIn(
-            'kept your setting',
+        self.assertEqual(
             hv.configure_jellyfin(
                 entry, 'qsv', '/dev/dri/renderD128', mine, {'codecs': ['h264', 'hevc'], 'encode': True}
             ),
+            hv.State(hv.Code.KEPT, 'vaapi'),
         )
-        self.assertIn(
-            'kept your setting',
+        self.assertEqual(
             hv.configure_immich(
                 entry, 'qsv', '/dev/dri/renderD128', mine, {'codecs': ['h264', 'hevc'], 'encode': True}
             ),
+            hv.State(hv.Code.KEPT, 'vaapi'),
         )
         self.assertEqual(mine.saved, {})
         # Switched off in the app after NekoServer turned it on: a rerun leaves it off,
         # and that is not a step left to do.
         video = {'codecs': ['h264'], 'encode': True}
         chip = ('intel', '/dev/dri/renderD128', 'qsv', 'qsv')
-        for before in ('on (qsv)', 'kept your setting (vaapi)', hv.SWITCHED_OFF):
+        switched_off = hv.State(hv.Code.SWITCHED_OFF)
+        for before in (hv.State(hv.Code.ON, 'qsv'), hv.State(hv.Code.KEPT, 'vaapi'), switched_off):
             off = Fake({'HardwareAccelerationType': 'none'}, {'accel': 'disabled'})
-            self.assertEqual(hv.configure_app('jellyfin', chip, entry, off, video, before=before), hv.SWITCHED_OFF)
-            self.assertEqual(hv.configure_app('immich', chip, entry, off, video, before=before), hv.SWITCHED_OFF)
+            self.assertEqual(hv.configure_app('jellyfin', chip, entry, off, video, before=before), switched_off)
+            self.assertEqual(hv.configure_app('immich', chip, entry, off, video, before=before), switched_off)
             self.assertEqual(off.saved, {})
         # Never on before (first run, or the chip failed last time): turned on.
-        for before in (None, hv.SOFTWARE, 'needs your login: turn it on in the app (see HARDWARE-VIDEO.md)'):
+        for before in (None, hv.State(hv.Code.SOFTWARE), hv.State(hv.Code.NEEDS_LOGIN)):
             fresh = Fake({'HardwareAccelerationType': 'none'}, {'accel': 'disabled'})
-            self.assertEqual(hv.configure_app('jellyfin', chip, entry, fresh, video, before=before), 'on (qsv)')
+            self.assertEqual(
+                hv.configure_app('jellyfin', chip, entry, fresh, video, before=before), hv.State(hv.Code.ON, 'qsv')
+            )
 
     def test_an_app_you_switched_off_is_not_waited_for(self):
         from modules import hardware_video as hv
@@ -660,7 +663,7 @@ class HardwareVideoTests(unittest.TestCase):
                 ctx,
                 Path(d) / 'r.json',
                 [('intel', '/dev/dri/renderD128', 'qsv', 'qsv')],
-                {'jellyfin': hv.SWITCHED_OFF, 'immich': 'on (qsv)'},
+                {'jellyfin': hv.State(hv.Code.SWITCHED_OFF), 'immich': hv.State(hv.Code.ON, 'qsv')},
             )
             self.assertIsNone(result)
 
@@ -691,10 +694,10 @@ class HardwareVideoTests(unittest.TestCase):
                 entry,
                 fake,
                 {'codecs': ['h264', 'hevc'], 'encode': True},
-                before='on (qsv)',
+                before=hv.State(hv.Code.ON, 'qsv'),
                 several=True,
             ),
-            'on (qsv)',
+            hv.State(hv.Code.ON, 'qsv'),
         )
         self.assertEqual(saved['immich']['ffmpeg']['preferredHwDevice'], '/dev/dri/renderD129')
         saved.clear()
@@ -702,15 +705,15 @@ class HardwareVideoTests(unittest.TestCase):
         result = hv.configure_app(
             'immich', chip, entry, fake, {'codecs': ['h264', 'hevc'], 'encode': True}, before=None, several=True
         )
-        self.assertIn('choose /dev/dri/renderD129', result)
-        self.assertFalse(result.startswith(('on', 'kept')))
+        self.assertEqual(result, hv.State(hv.Code.ASK_DEVICE, 'qsv', '/dev/dri/renderD129'))
+        self.assertIn('choose /dev/dri/renderD129', hv.words('immich', result))
         self.assertEqual(saved, {})
         # One chip only: their setting can't pick a wrong one.
-        self.assertIn(
-            'kept your setting',
+        self.assertEqual(
             hv.configure_app(
                 'immich', chip, entry, fake, {'codecs': ['h264', 'hevc'], 'encode': True}, before=None, several=False
             ),
+            hv.State(hv.Code.KEPT, 'qsv'),
         )
 
     def test_decode_check_runs_inside_jellyfin(self):
@@ -755,10 +758,10 @@ class HardwareVideoTests(unittest.TestCase):
         self.assertIs(video['qsv'], False)
         seen = []
         with mock.patch.object(
-            hv, 'configure_jellyfin', lambda entry, method, *a: seen.append(method) or 'on (' + method + ')'
+            hv, 'configure_jellyfin', lambda entry, method, *a: seen.append(method) or hv.State(hv.Code.ON, method)
         ):
             result = hv.configure_app('jellyfin', ('intel', '/dev/dri/renderD128', 'qsv', 'qsv'), {}, None, video)
-        self.assertEqual((seen, result), (['vaapi'], 'on (vaapi)'))
+        self.assertEqual((seen, result), (['vaapi'], hv.State(hv.Code.ON, 'vaapi')))
 
     def test_quick_sync_an_earlier_release_set_on_such_a_chip_is_replaced(self):
         from modules import hardware_video as hv
@@ -780,11 +783,16 @@ class HardwareVideoTests(unittest.TestCase):
         entry = {'username': 'admin', 'password': 'pw'}
         video = {'codecs': ['h264'], 'encode': True, 'qsv': False}
         chip = ('intel', '/dev/dri/renderD128', 'qsv', 'qsv')
-        self.assertEqual(hv.configure_app('jellyfin', chip, entry, fake, video, before='on (qsv)'), 'on (vaapi)')
+        before = hv.State(hv.Code.ON, 'qsv')
+        self.assertEqual(
+            hv.configure_app('jellyfin', chip, entry, fake, video, before=before), hv.State(hv.Code.ON, 'vaapi')
+        )
         self.assertEqual(saved['HardwareAccelerationType'], 'vaapi')
         saved.clear()
         # Set to Quick Sync by someone else: theirs, left alone.
-        self.assertIn('kept your setting', hv.configure_app('jellyfin', chip, entry, fake, video, before=None))
+        self.assertEqual(
+            hv.configure_app('jellyfin', chip, entry, fake, video, before=None), hv.State(hv.Code.KEPT, 'qsv')
+        )
         self.assertEqual(saved, {})
 
     def test_a_chip_that_only_decodes_gets_decoding_only(self):
@@ -823,7 +831,8 @@ class HardwareVideoTests(unittest.TestCase):
 
         entry = {'username': 'admin', 'password': 'pw'}
         said = hv.configure_jellyfin(entry, 'vaapi', '/dev/dri/renderD128', Fake(), video)
-        self.assertIn('decoding only', said)
+        self.assertEqual(said, hv.State(hv.Code.DECODING_ONLY, 'vaapi'))
+        self.assertIn('decoding only', hv.words('jellyfin', said))
         self.assertFalse(saved['EnableHardwareEncoding'])
         self.assertEqual(saved['HardwareDecodingCodecs'], ['h264', 'hevc', 'vp9', 'av1'])
         # 10-bit HEVC/VP9 is not left on (Jellyfin's default) on chips that list only 8-bit,
@@ -834,7 +843,9 @@ class HardwareVideoTests(unittest.TestCase):
             decode_only + 'VAProfileHEVCMain10 : VAEntrypointVLD\nVAProfileVP9Profile2 : VAEntrypointVLD\n'
         )
         self.assertTrue(ten['hevc_10bit'] and ten['vp9_10bit'])
-        self.assertEqual(hv.configure_immich(entry, 'vaapi', '/dev/dri/renderD128', Fake(), video), hv.NO_ENCODER)
+        self.assertEqual(
+            hv.configure_immich(entry, 'vaapi', '/dev/dri/renderD128', Fake(), video), hv.State(hv.Code.NO_ENCODER)
+        )
 
         # An encoder listed that fails its test encode counts as none.
         def failing(argv, **kw):
@@ -876,7 +887,7 @@ class HardwareVideoAppsTests(unittest.TestCase):
                 done = {}
                 for app in apps:
                     checked.append(app)
-                    done[app] = 'on (qsv)' if chip_works.get(app) else hv.SOFTWARE
+                    done[app] = hv.State(hv.Code.ON, 'qsv') if chip_works.get(app) else hv.State(hv.Code.SOFTWARE)
                     if chip_works.get(app):
                         configured.append(app)
                 return done
