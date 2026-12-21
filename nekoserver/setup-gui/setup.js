@@ -1518,8 +1518,8 @@
 
   /* A step you confirm yourself (the phone, a TV test) can be left for later: the
      window's "Skip for now" does what Ctrl+D in the terminal does. */
-  function canSkip(q) {
-    return q.kind === 'yesno' && q.page?.form === 'confirm_step';
+  function canSkip(q, form) {
+    return form.kind === 'yesno' && q.page?.form === 'confirm_step';
   }
 
   function askNote(q, yesno) {
@@ -1528,53 +1528,54 @@
     return 'If you send it empty, setup uses its suggestion, where it has one.';
   }
 
-  /* What Enter alone keeps, when the question names it: "[admin]", "(Enter for 04:15)". */
-  function defaultOf(text) {
-    const named = /\bEnter (?:for|alone:) ([^)]+)\)/.exec(text);
-    if (named) return named[1].trim();
-    return (bracketedDefault(text) ?? '').trim();
+  /* ---- a question as setup says it: no terminal text in the window.
+     The terminal's words are for typing: how to answer there ("[yes/no]", "Enter alone
+     skips"), its headings, its echo of the window's answers, its numbered lists and Linux's
+     device details. Setup says what a question is (setup_progress.asked_as: its kind, its
+     words for the window, its choices, what an empty answer takes) and the kind of each
+     line before it (setup_progress.lines_as), so the window draws its own buttons and
+     lists and leaves the terminal's own lines out. What setup says nothing about is read
+     from its words, as the window of 2.0.0-rc.14 read them (unsaidForm, unsaidLineKind). */
+
+  // The kinds of line that are about the terminal alone. A numbered choice is one too,
+  // where the window shows it as a button.
+  const TERMINAL_KINDS = ['echo', 'heading', 'rule', 'title', 'details', 'terminal'];
+
+  // The question's form: {kind, text, choices: [{answer, label}], default}.
+  function formOf(q) {
+    return q.window ?? unsaidForm(q);
   }
 
-  /* The value in brackets at the very end of a question ("User name [admin]: "): what
-     /\[([^\]/]+)\]:?\s*$/ found, step by step, so a long line never takes long. The
-     brackets hold at least one character and no "]" or "/". */
-  function bracketedDefault(text) {
-    let end = text.trimEnd();
-    if (end.endsWith(':')) end = end.slice(0, -1);
-    if (!end.endsWith(']')) return null;
-    const close = end.length - 1;
-    const after = Math.max(end.lastIndexOf(']', close - 1), end.lastIndexOf('/', close - 1));
-    const open = end.indexOf('[', after + 1);
-    return open !== -1 && open < close - 1 ? end.slice(open + 1, close) : null;
+  // The lines the terminal printed before the question, each {text, kind}.
+  function linesOf(q) {
+    const lines = Array.isArray(q.lines) ? q.lines : (q.context || []).map(text => ({ text, kind: null }));
+    return lines.map(line => ({ text: String(line.text ?? ''), kind: line.kind || unsaidLineKind(line.text) }));
   }
 
-  /* The numbered lines the terminal printed just before a question that asks for a
-     number ("  1) sdb 256 GB", " 2. Radarr", "[1] ...", "1 = ..."): each can be clicked
-     instead of typed. */
-  function numberedChoices(q) {
-    if (q.secret || !/number|which one|choose|type 1 or 2|\[1\]/i.test(q.text)) return [];
-    const found = [];
-    for (const line of q.context) {
-      const numbered = /^\s*\[?(\d{1,3})\s?[\]).:=]\s+(\S.*)$/.exec(line);
-      if (numbered) found.push({ number: numbered[1], label: numbered[2] });
-    }
-    return found.length >= 2 ? found : [];
+  // The words of the lines a person reads here. `buttons`: the numbered choices are the
+  // window's buttons, so not said again as lines.
+  function plainLines(lines, buttons = false) {
+    return lines
+      .filter(line => !TERMINAL_KINDS.includes(line.kind) && !(buttons && line.kind === 'choice'))
+      .map(line => line.text.trim())
+      .filter(Boolean);
   }
 
-  function showChoices(q) {
+  /* The choices of a question that are pressed instead of typed (the drives, a menu's
+     lines): each puts its answer in the field, ready to send. */
+  function showChoices(choices) {
     const target = $('ask-options');
-    const choices = numberedChoices(q);
     target.hidden = !choices.length;
     target.replaceChildren();
     for (const choice of choices) {
       const button = el(
         'button',
         { type: 'button', class: 'option' },
-        el('b', { text: choice.number }),
+        el('b', { text: choice.answer }),
         el('span', { text: choice.label })
       );
       button.addEventListener('click', () => {
-        $('ask-input').value = choice.number;
+        $('ask-input').value = choice.answer;
         for (const other of target.children) other.className = other === button ? 'option picked' : 'option';
         $('ask-send').focus();
       });
@@ -1602,52 +1603,6 @@
     $('ask-page-again').hidden = page.again !== true;
   }
 
-  const ECHO = /\(from the setup window\)\s*$/;
-
-  /* ---- no terminal text in the window.
-     The terminal's words are for typing: how to answer there ("[yes/no]", "Enter alone
-     skips", "Type 1 or 2, then press Enter"), its headings ("=== ... ==="), its echo of the
-     window's answers, its numbered lists and Linux's device details. The window has its own
-     buttons and lists for all of these, so they are taken out of everything it shows from
-     the terminal: a question's words, the lines above it, and the reply to an answer. */
-  // The parts of a question that only say how to answer in the terminal.
-  const ANSWER_KEYS = /\[(?:yes\/no[^\]]*|[yY]\/[nN]|\d+\/\d+)\]/g; // [yes/no], [yes/no, Enter = no], [1/2]
-  const BRACKET = /\([^()]*\)/g; // taken out only when it names a key: "(Enter for 04:15)", not "(the apps drive)"
-  const KEYS = /\b(?:Enter|press|type)\b/i;
-  const HOW_TO_TYPE = [
-    /,? or (?:press )?Enter(?: alone)? to [^:.;]*/gi, // ", or Enter to go on"
-    /Type (?:yes|no|1 or 2|its number|a number|their numbers|the folder|the number)\b[^.:]*[.:]?/gi // "Type yes to go on"
-  ];
-  // A whole line that is about the terminal alone.
-  const TERMINAL_LINE = [
-    ECHO,
-    /^(?:={3}|-{3}|─{3})/, // a heading or a ruled line
-    /\b(?:press Enter|Enter alone|Enter for|Ctrl\+[A-Z])\b/i,
-    /^Details: /, // Linux's own names for a drive (the window's lists have Details)
-    /^Tip: .*\btype r\b/i,
-    /^\[?\d{1,3} ?[\]).:=] / // a numbered line of a list: the window shows its own buttons
-  ];
-
-  // `whole`: false keeps a sentence such as "Type a number to show that login" when it is the
-  // whole question, less its keys.
-  function plainPrompt(text, whole = true) {
-    let plain = String(text || '')
-      .replace(ANSWER_KEYS, '')
-      .replace(BRACKET, words => (KEYS.test(words) ? '' : words));
-    if (whole) for (const pattern of HOW_TO_TYPE) plain = plain.replace(pattern, '');
-    // "Press Enter when the drive is ready…": the window's button is Send.
-    plain = plain.replace(/\bpress Enter\b/gi, words => (words.startsWith('P') ? 'Press Send' : 'press Send'));
-    plain = plain.replace(/\s+/g, ' ').trim();
-    while (/[:,;]$/.test(plain)) plain = plain.slice(0, -1).trimEnd();
-    if (!plain && whole) return plainPrompt(text, false);
-    return plain || 'Your answer';
-  }
-
-  // `buttons`: the numbered lines are the window's buttons, so not said again as lines.
-  function plainLines(lines, buttons = false) {
-    const rules = buttons ? TERMINAL_LINE : TERMINAL_LINE.slice(0, -1);
-    return lines.map(line => line.trim()).filter(line => line && !rules.some(pattern => pattern.test(line)));
-  }
   const SAID_LINES = 3; // more than this since the last answer is a listing, not a reply to it
 
   /* A question in its own words (an 'ask' page) hides the terminal's text above it. What the
@@ -1655,11 +1610,11 @@
      is not a folder on this PC"), or why the next question comes ("... may read /srv/films
      but not write there"). Only the lines after the window's last answer, and only a few:
      a list is not a reply. */
-  function showSaid(page, context) {
+  function showSaid(page, lines) {
     let said = [];
     if (page?.form === 'ask' && !page.above) {
-      const echoed = context.map(line => ECHO.test(line)).lastIndexOf(true);
-      said = plainLines(context.slice(echoed + 1));
+      const echoed = lines.map(line => line.kind === 'echo').lastIndexOf(true);
+      said = plainLines(lines.slice(echoed + 1));
       if (said.length > SAID_LINES) said = [];
     }
     $('ask-said').textContent = said.join(' ');
@@ -1680,21 +1635,22 @@
     askedSeq = q.seq;
     askedQuestion = q;
     const page = pageOf(q);
-    showContext(q, page);
+    const asked = formOf(q);
+    showContext(page, asked, linesOf(q));
     const label = page?.form === 'storage' ? 'YOUR DRIVES' : 'A QUESTION';
     $('ask-label').textContent = current ? label + ' · ' + current.title : label;
-    $('ask-prompt').textContent = promptOf(q, page);
-    const yesno = q.kind === 'yesno' && !page; // a page has its own buttons
+    $('ask-prompt').textContent = promptOf(q, page, asked);
+    const yesno = asked.kind === 'yesno' && !page; // a page has its own buttons
     $('ask-answer').hidden = yesno || !!page;
     $('ask-yesno').hidden = !yesno;
-    $('ask-skip').hidden = !canSkip(q);
+    $('ask-skip').hidden = !canSkip(q, asked);
     showPage(q, page);
     buildHandoff(q.page);
-    showChoices(page || yesno ? { ...q, context: [] } : q);
+    showChoices(page || yesno ? [] : asked.choices);
     const input = $('ask-input');
     input.type = q.secret ? 'password' : 'text';
     input.value = '';
-    input.placeholder = q.secret || !defaultOf(q.text) ? '' : 'Leave it empty to use: ' + defaultOf(q.text);
+    input.placeholder = q.secret || !asked.default ? '' : 'Leave it empty to use: ' + asked.default;
     input.disabled = false;
     askControls(true);
     $('ask-note').textContent = page ? PAGES[page.form].note(page) : askNote(q, yesno);
@@ -1703,15 +1659,15 @@
     else if (!yesno) input.focus();
   }
 
-  // What the terminal said before the question, in plain words, where it is about the question.
-  function showContext(q, page) {
+  // What the terminal said before the question, where it is about the question.
+  function showContext(page, asked, lines) {
     const context = $('ask-context');
     // The terminal's echo of answers the window gave ("... 03:00  (from the setup window)") is
     // the terminal's record, not news, so it is left out: a page answered all at once would
     // otherwise leave a block of them above the next question.
-    const buttons = !page && q.kind !== 'yesno' && numberedChoices(q).length > 0;
-    const lines = plainLines(q.context, buttons);
-    context.textContent = lines.join('\n');
+    const buttons = !page && asked.kind !== 'yesno' && asked.choices.length > 0;
+    const shown = plainLines(lines, buttons);
+    context.textContent = shown.join('\n');
     // A list to pick from shows every row itself (the terminal's last lines are its tail),
     // and the retry cards say what the terminal said.
     // A question in its own words shows what came before it only when it is about that.
@@ -1719,17 +1675,101 @@
     const alone =
       ['pick', 'retry', 'logins', 'drives', 'part', 'storage', 'backup_times', 'accounts'].includes(page?.form) ||
       (page?.form === 'ask' && !page.above);
-    context.hidden = !lines.length || alone;
-    showSaid(page, q.context);
+    context.hidden = !shown.length || alone;
+    showSaid(page, lines);
     context.scrollTop = context.scrollHeight; // the last lines matter most
   }
 
-  // How the terminal is answered ("[yes/no]:", "(Enter alone skips)") is not the question.
-  // The storage page is a page of choices, so its label says so.
-  function promptOf(q, page) {
+  // The question in the window's words. The storage page is a page of choices, so its label says so.
+  function promptOf(q, page, asked) {
     if (page) return PAGES[page.form].prompt(page);
-    if (q.secret) return plainPrompt(q.text) + ' (hidden while you fill it in, here or in the terminal)';
-    return plainPrompt(q.text);
+    const text = asked.text || 'Your answer';
+    return q.secret ? text + ' (hidden while you fill it in, here or in the terminal)' : text;
+  }
+
+  /* ---- a question setup says nothing about: read from the terminal's words, exactly as
+     the window of 2.0.0-rc.14 read them. Asked by setup of that release or earlier (an
+     upgrade, or its way back), or by a program that does not say its questions' form.
+     Frozen: these follow the terminal's English of that release, never a later wording. */
+  const OLD_ECHO = /\(from the setup window\)\s*$/;
+  // The parts of a question that only say how to answer in the terminal.
+  const OLD_ANSWER_KEYS = /\[(?:yes\/no[^\]]*|[yY]\/[nN]|\d+\/\d+)\]/g; // [yes/no], [yes/no, Enter = no], [1/2]
+  const OLD_BRACKET = /\([^()]*\)/g; // taken out only when it names a key: "(Enter for 04:15)", not "(the apps drive)"
+  const OLD_KEYS = /\b(?:Enter|press|type)\b/i;
+  const OLD_HOW_TO_TYPE = [
+    /,? or (?:press )?Enter(?: alone)? to [^:.;]*/gi, // ", or Enter to go on"
+    /Type (?:yes|no|1 or 2|its number|a number|their numbers|the folder|the number)\b[^.:]*[.:]?/gi // "Type yes to go on"
+  ];
+  // A whole line that is about the terminal alone, and its kind.
+  const OLD_LINE_KINDS = [
+    [OLD_ECHO, 'echo'],
+    [/^(?:={3}|-{3}|─{3})/, 'heading'], // a heading or a ruled line
+    [/\b(?:press Enter|Enter alone|Enter for|Ctrl\+[A-Z])\b/i, 'terminal'],
+    [/^Details: /, 'details'], // Linux's own names for a drive (the window's lists have Details)
+    [/^Tip: .*\btype r\b/i, 'terminal'],
+    [/^\[?\d{1,3} ?[\]).:=] /, 'choice'] // a numbered line of a list: the window shows its own buttons
+  ];
+
+  function unsaidForm(q) {
+    return {
+      kind: q.secret ? 'secret' : q.kind === 'yesno' ? 'yesno' : 'text',
+      text: oldPlainPrompt(q.text),
+      choices: oldNumberedChoices(q),
+      default: oldDefaultOf(q.text)
+    };
+  }
+
+  function unsaidLineKind(text) {
+    const line = String(text ?? '').trim();
+    return OLD_LINE_KINDS.find(([pattern]) => pattern.test(line))?.[1] ?? 'said';
+  }
+
+  // `whole`: false keeps a sentence such as "Type a number to show that login" when it is the
+  // whole question, less its keys.
+  function oldPlainPrompt(text, whole = true) {
+    let plain = String(text || '')
+      .replace(OLD_ANSWER_KEYS, '')
+      .replace(OLD_BRACKET, words => (OLD_KEYS.test(words) ? '' : words));
+    if (whole) for (const pattern of OLD_HOW_TO_TYPE) plain = plain.replace(pattern, '');
+    // "Press Enter when the drive is ready…": the window's button is Send.
+    plain = plain.replace(/\bpress Enter\b/gi, words => (words.startsWith('P') ? 'Press Send' : 'press Send'));
+    plain = plain.replace(/\s+/g, ' ').trim();
+    while (/[:,;]$/.test(plain)) plain = plain.slice(0, -1).trimEnd();
+    if (!plain && whole) return oldPlainPrompt(text, false);
+    return plain || 'Your answer';
+  }
+
+  /* What Enter alone keeps, when the question names it: "[admin]", "(Enter for 04:15)". */
+  function oldDefaultOf(text) {
+    const named = /\bEnter (?:for|alone:) ([^)]+)\)/.exec(text);
+    if (named) return named[1].trim();
+    return (oldBracketedDefault(text) ?? '').trim();
+  }
+
+  /* The value in brackets at the very end of a question ("User name [admin]: "): what
+     /\[([^\]/]+)\]:?\s*$/ found, step by step, so a long line never takes long. The
+     brackets hold at least one character and no "]" or "/". */
+  function oldBracketedDefault(text) {
+    let end = String(text || '').trimEnd();
+    if (end.endsWith(':')) end = end.slice(0, -1);
+    if (!end.endsWith(']')) return null;
+    const close = end.length - 1;
+    const after = Math.max(end.lastIndexOf(']', close - 1), end.lastIndexOf('/', close - 1));
+    const open = end.indexOf('[', after + 1);
+    return open !== -1 && open < close - 1 ? end.slice(open + 1, close) : null;
+  }
+
+  /* The numbered lines the terminal printed just before a question that asks for a
+     number ("  1) sdb 256 GB", " 2. Radarr", "[1] ...", "1 = ..."): each can be clicked
+     instead of typed. */
+  function oldNumberedChoices(q) {
+    if (q.secret || !/number|which one|choose|type 1 or 2|\[1\]/i.test(q.text)) return [];
+    const found = [];
+    for (const line of q.context || []) {
+      const numbered = /^\s*\[?(\d{1,3})\s?[\]).:=]\s+(\S.*)$/.exec(line);
+      if (numbered) found.push({ answer: numbered[1], label: numbered[2] });
+    }
+    return found.length >= 2 ? found : [];
   }
 
   /* ---- while it runs */
@@ -2193,6 +2233,23 @@
     );
   }
 
+  /* The finishing screen's lines, each {text, kind}: the kinds setup says (finish_kinds).
+     From a setup of 2.0.0-rc.14 or earlier, which says none, its ruled lines and its title
+     are read from their words, as that release's window read them. */
+  function finishLines(state, title) {
+    const kinds = state.finish_kinds;
+    if (Array.isArray(kinds) && kinds.length === state.finish.length)
+      return state.finish.map((text, i) => ({ text, kind: kinds[i] || unsaidLineKind(text) }));
+    return state.finish.map(text => ({ text, kind: oldFinishKind(text, title) }));
+  }
+
+  function oldFinishKind(text, title) {
+    const line = text.trim();
+    if (/^=+$/.test(line)) return 'rule';
+    if (line.replace(/!$/, '') === title.replace(/!$/, '')) return 'title';
+    return unsaidLineKind(text);
+  }
+
   function renderFinished(state) {
     progress(state);
     // The run's one outcome (wizard.judge): the terminal's headline, this heading, the
@@ -2226,9 +2283,9 @@
       finishBuilt = built;
     }
     // The terminal's ruled lines and its own title are the card's title here.
-    $('finish-lines').textContent = state.finish
-      .filter(l => !/^=+$/.test(l.trim()) && l.trim().replace(/!$/, '') !== title.replace(/!$/, ''))
-      .filter(l => !l.trim() || plainLines([l]).length)
+    $('finish-lines').textContent = finishLines(state, title)
+      .filter(line => !line.text.trim() || !TERMINAL_KINDS.includes(line.kind))
+      .map(line => line.text)
       .join('\n')
       .trim();
     $('steps-final').hidden = !state.steps.length;

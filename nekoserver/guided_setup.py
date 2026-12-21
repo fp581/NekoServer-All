@@ -50,7 +50,8 @@ def yes_no(question, prompt=None, output=None, how=' [yes/no]: ', others=()):
     output = output or print
     while True:
         try:
-            answer = answer_of(prompt(question + how).strip().lower())
+            with setup_progress.asked_as('yesno', ' '.join(question.split())):
+                answer = answer_of(prompt(question + how).strip().lower())
         except EOFError:
             output('')
             return None
@@ -270,16 +271,19 @@ def launch_quietly(config, argv):
 
 
 KEYS = 'Ctrl+D leaves it for later and setup goes on. Ctrl+C stops setup.'
+BACKUPS_HEADING = '\n=== When the backups run ==='
 
 
 def show_step(output, title, instructions, keys=KEYS, no='No'):
     """The step's instructions. `no`: the label of the setup window's button for no (the
     step's own question names it), said beside the terminal's No when it differs."""
-    output('\n=== ' + title + ' ===')
-    for number, instruction in enumerate(instructions, 1):
-        output(str(number) + '. ' + instruction)
+    setup_progress.say_as(setup_progress.HEADING, output, '\n=== ' + title + ' ===')
+    with setup_progress.lines_as(setup_progress.SAID):
+        for number, instruction in enumerate(instructions, 1):
+            output(str(number) + '. ' + instruction)
     window = '' if no == 'No' else f' (in the setup window: {no})'
-    output(f'Then come back to the terminal. Answer No{window} to see the steps again and try once more. ' + keys)
+    said = f'Then come back to the terminal. Answer No{window} to see the steps again and try once more. ' + keys
+    setup_progress.say_as(setup_progress.TERMINAL, output, said)
 
 
 def prepared_targets(targets, prepare, output):
@@ -829,7 +833,7 @@ def window_step(step, done):
 def part_said(title, intro, steps, confirmed, output):
     """A part as the terminal lists it: its title, what setup found, then every step in
     order with its lines; one confirmed in an earlier run is only named."""
-    output('\n=== ' + title + ' ===')
+    setup_progress.say_as(setup_progress.HEADING, output, '\n=== ' + title + ' ===')
     for line in intro:
         output(line)
     for number, step in enumerate(steps, 1):
@@ -986,7 +990,7 @@ def wanted(ctx, section, question, explain=(), prompt=None, output=None):
         return None
     prompt = prompt or input
     output = output or print
-    output('\n=== Optional: ' + question + ' ===')
+    setup_progress.say_as(setup_progress.HEADING, output, '\n=== Optional: ' + question + ' ===')
     for line in explain:
         output(line)
     answer = yes_no(question, prompt, output)
@@ -1115,7 +1119,7 @@ def asked_media_apps(ctx, prompt=None, output=None):
         return
     prompt = prompt or input
     output = output or print
-    output('\n=== Optional: ' + MEDIA_QUESTION + ' ===')
+    setup_progress.say_as(setup_progress.HEADING, output, '\n=== Optional: ' + MEDIA_QUESTION + ' ===')
     for line in MEDIA_EXPLAINED:
         output(line)
     names = GROUP_NAMES
@@ -1216,7 +1220,7 @@ def ask_on_page(key, question, default, valid, hint, prompt=input, output=print,
         if not value:
             return default  # left empty in the window: what Enter alone is in the terminal
         if valid(value):
-            output(f'{question}{value}  (from the setup window)')
+            setup_progress.say_as(setup_progress.ECHO, output, f'{question}{value}  (from the setup window)')
             value = normalise(value)
             setup_progress.page_set(key, value)
             return value
@@ -1653,7 +1657,7 @@ def one_backup_question(ctx, shown, counts, prompt, output):
     asked = ('daily', 'weekly', 'monthly') if weekly_copy(ctx.config) else ('daily', 'monthly')
     if any(clock_change_misses(ctx.config, which, offered) for which in asked):
         return prompt, output
-    output('\n=== When the backups run ===')
+    setup_progress.say_as(setup_progress.HEADING, output, BACKUPS_HEADING)
     output(backups_as_shown(ctx, shown, counts))
     try:
         first = setup_progress.page_field(
@@ -1686,7 +1690,7 @@ def ask_backup_times(ctx, now, night_end, prompt, output):
     "backup_times" settings. The weekly copy's are asked only on a server that has it."""
     from neko_common import host_timezone
 
-    output('\n=== When the backups run ===')
+    setup_progress.say_as(setup_progress.HEADING, output, BACKUPS_HEADING)
     output(
         f'Times are on this PC\'s clock ({host_timezone(ctx.config)}). Press Enter to keep the time shown. '
         'Choose hours when nobody uses the server. The apps pause for a moment while NekoServer copies them.'

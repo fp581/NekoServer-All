@@ -1436,17 +1436,22 @@ class WindowAddressTests(unittest.TestCase):
 
 
 class NoTerminalWordsTests(unittest.TestCase):
-    """setup.js in Node (skipped without Node): the window says the terminal's questions and
-    lines in its own words, without the keys to press or the lines it shows as buttons."""
+    """setup.js in Node (skipped without Node): a question setup says nothing about (setup
+    2.0.0-rc.14 or earlier, or a program that does not say its form) is read from the
+    terminal's words, as that release's window read them: its questions and lines without
+    the keys to press or the lines it shows as buttons."""
 
     SCRIPT = """
     const src = require('fs').readFileSync(process.argv[1], 'utf8');
-    const words = src.slice(src.indexOf('  const ECHO'), src.indexOf('  function showSaid'));
-    const plain = new Function(words + '; return { plainPrompt, plainLines };')();
+    const part = (from, to) => src.slice(src.indexOf(from), src.indexOf(to));
+    const words =
+      part('  const TERMINAL_KINDS', '  /* The choices of a question') +
+      part('  const OLD_ECHO', '  /* What Enter alone keeps');
+    const plain = new Function(words + '; return { oldPlainPrompt, plainLines, linesOf };')();
     const asked = JSON.parse(process.argv[2]);
     console.log(JSON.stringify({
-      prompts: asked.prompts.map(text => plain.plainPrompt(text)),
-      lines: plain.plainLines(asked.lines, true),
+      prompts: asked.prompts.map(text => plain.oldPlainPrompt(text)),
+      lines: plain.plainLines(plain.linesOf({ context: asked.lines }), true),
     }));
     """
 

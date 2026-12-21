@@ -574,6 +574,8 @@ console.log(
         )
       ),
     contextHidden: elements['ask-context']?.hidden ?? null,
+    context: elements['ask-context']?.textContent ?? '',
+    said: elements['ask-said']?.hidden ? '' : (elements['ask-said']?.textContent ?? ''),
     logins: (elements['ask-page']?.children ?? [])
       .filter(card => card.className === 'retry login')
       .map(card => ({

@@ -102,7 +102,9 @@ class WordsTests(unittest.TestCase):
         setup_progress.enable()
         self.addCleanup(setup_progress.disable)
         with setup_progress._lock:
-            setup_progress._recent.extend(['A list of drives.', 'Is this server connected to Tailscale?'])
+            setup_progress._recent.extend(
+                [(None, 'A list of drives.'), (None, 'Is this server connected to Tailscale?')]
+            )
         record = setup_progress.question(questions.terminal('tailscale_connected'))
         setup_progress.answered()
         self.assertEqual(record['context'], ['A list of drives.'])
