@@ -9437,6 +9437,9 @@ function tally(rows) {
   }
   return out;
 }
+/* The support report's value for lights the control service has not reported on: a value
+ * read by whoever helps, kept as it is in reports already sent, never translated. */
+const LIGHTS_NOT_CHECKED = 'not checked';
 function hardwareCounts() {
   const live = state.live;
   if (!live) {
@@ -9446,7 +9449,7 @@ function hardwareCounts() {
     sensors: list(live.sensors).length,
     gpus: list(live.gpus).length,
     npus: list(live.npus).length,
-    lights: text(state.control?.lights?.status, 'not checked')
+    lights: text(state.control?.lights?.status, LIGHTS_NOT_CHECKED)
   };
 }
 function diagnostics() {

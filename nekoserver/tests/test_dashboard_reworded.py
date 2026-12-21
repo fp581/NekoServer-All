@@ -232,6 +232,10 @@ class FrozenMarkerTests(unittest.TestCase):
         self.assertEqual(self.constant('POLICY_PLACEHOLDER'), 'family-member@example.com')
         self.assertIn('"family-member@example.com"', host)
 
+    def test_the_support_report_s_lights_value_is_fixed(self):
+        self.assertEqual(self.constant('LIGHTS_NOT_CHECKED'), 'not checked')
+        self.assertIn('lights: text(state.control?.lights?.status, LIGHTS_NOT_CHECKED)', self.APP)
+
     def test_tailscale_s_own_state_word_is_read_as_tailscale_writes_it(self):
         # The collector passes Tailscale's BackendState on unchanged (collect.rs login_state).
         collect = (ROOT / 'runtime' / 'src' / 'collect.rs').read_text()
