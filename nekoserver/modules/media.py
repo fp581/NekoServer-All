@@ -2,6 +2,7 @@
 
 from neko_common import compose_image_override
 import bazarr_setup
+from translatable import filled, technical
 import custom_indexers
 import hashlib
 import os
@@ -400,7 +401,7 @@ def app_folders(selected, configs, uid, gid, log):
         if name == 'seerr':
             adopt_seerr_folder(target, uid, gid, log)
         if name == SUBTITLE_APP and bazarr_setup.seed(target, uid, gid):
-            log('Bazarr: its settings file was written with its API key, before its first start')
+            log(SEEDED)
 
 
 def chosen_services(config, settings):
@@ -545,15 +546,24 @@ def subtitles_settled(context, selected, data, run=None):
     if subtitles.remember_languages(context.config):
         context.persist_config()
         languages = subtitles.languages_said(context.config[SUBTITLES]['languages'])
-        context.log(LANGUAGES_SAVED.format(languages=languages))
+        context.log(
+            filled(
+                LANGUAGES_SAVED,
+                languages=languages,
+                setting=technical('subtitles.languages'),
+                guide=technical('SUBTITLES.md'),
+            )
+        )
     bazarr_setup.keep_guard(data, run)
 
 
 # Said once the subtitle languages are chosen and saved in the settings.
 LANGUAGES_SAVED = (
-    'Subtitles: Bazarr looks for {languages} subtitles. To change the languages, set "languages" under '
-    '"subtitles" in the settings file (SUBTITLES.md says how)'
+    'Subtitles: Bazarr looks for {languages} subtitles. To change the languages, change {setting} in the '
+    'settings file; {guide} says how.'
 )
+# Said when Bazarr's settings file is written before its first start.
+SEEDED = 'Bazarr: its settings file was written with its API key before its first start.'
 
 
 def redeploy(context, name, vpn, run=None):

@@ -37,6 +37,7 @@ from neko_common import (
     safe_path,
     write_units,
 )
+from translatable import as_given, counted, filled, listed, number, technical
 
 PORT = app_port(SUBTITLE_APP)
 # Bazarr's settings file, inside its data folder (the container's /config).
@@ -67,21 +68,37 @@ SETTINGS_API = '/api/system/settings'
 PROFILES_API = '/api/system/languages/profiles'
 HEALTH_API = '/api/system/health'
 STATUS_API = '/api/system/status'
-NOT_STARTED = 'Bazarr has not started yet, so its settings file is not there; run setup again once it runs'
+NOT_STARTED = (
+    "Bazarr hasn't written its settings file yet ({path}), so it can't be connected to Sonarr and Radarr. "
+    'Bazarr writes the file when it first starts. Run setup again once Bazarr is running.'
+)
 NO_KEY = (
-    'Bazarr\'s settings file has no API key NekoServer can read (in {path}, "apikey" under "auth"). Run setup '
-    'again; if this stays, open Bazarr (Settings, General) and generate a new API key'
+    "Bazarr's settings file has no API key NekoServer can read ({setting} in {path}), so Bazarr can't be "
+    'connected to Sonarr and Radarr. Run setup again. If this keeps happening, open Bazarr, go to Settings, '
+    'General, generate a new API key, then run setup again.'
 )
 NOT_KEPT = (
-    'Bazarr did not keep the settings NekoServer sent ({what} differs when read back). Open Bazarr from the '
-    'dashboard, Settings, Sonarr and Radarr, then run setup again'
+    "Bazarr didn't keep a setting NekoServer sent ({setting} was different when read back), so it may not find "
+    'subtitles for new films and shows. Open Bazarr on the server, check Settings, Sonarr and Settings, Radarr, '
+    'then run setup again.'
 )
-# Said once Bazarr is linked: what it does now, and where more sources are added.
+# Said once Bazarr is connected: what it does now, and where more sources are added.
 FINDS = (
     'Bazarr finds {languages} subtitles for your films and shows by itself, from sources that need no account. '
-    'To add more sources, open Bazarr from the dashboard (SUBTITLES.md says how).'
+    'To add more sources, open Bazarr from Apps on the dashboard; {guide} says how.'
 )
-ODD_ANSWER = 'Bazarr answered {endpoint} in a form NekoServer does not know; check that Bazarr is up to date'
+ODD_ANSWER = (
+    "Bazarr's answer at {endpoint} isn't in a form NekoServer recognises, so it can't be checked. Run setup "
+    'again. If this keeps happening, update Bazarr on the Apps page, then run setup again.'
+)
+LINK_FAILED = "Couldn't connect Bazarr to Sonarr and Radarr. New subtitles aren't found until it is connected. {reason}"
+PREVIEW = 'Preview: Bazarr would be connected to Sonarr and Radarr.'
+# Bazarr's own list of problems, in its own words (each "<what>: <problem>").
+PROBLEMS = {
+    'one': 'Bazarr reports a problem: {problems}',
+    'other': 'Bazarr reports {count} problems: {problems}',
+}
+PROBLEM = '{what}: {problem}'
 
 
 def yes(value):
@@ -128,11 +145,11 @@ def bazarr_key(root):
     """Bazarr's API key, read from its settings file on the SSD."""
     path = safe_path(Path(root) / 'appdata' / SUBTITLE_APP / SETTINGS_FOLDER / SETTINGS_FILE)
     if not path.is_file() or path.is_symlink():
-        raise SetupRequired(NOT_STARTED)
+        raise SetupRequired(filled(NOT_STARTED, path=technical(str(path))))
     with open(path, encoding='utf-8', errors='replace') as kept:
         key = auth_key(kept.read(SETTINGS_LIMIT))
     if key is None:
-        raise RuntimeError(NO_KEY.format(path=path))
+        raise RuntimeError(filled(NO_KEY, setting=technical('auth.apikey'), path=technical(str(path))))
     return key
 
 
@@ -200,7 +217,7 @@ def checked_profiles(value):
     if not isinstance(value, list) or not all(
         isinstance(p, dict) and type(p.get('profileId')) is int and isinstance(p.get('items'), list) for p in value
     ):
-        raise RuntimeError(ODD_ANSWER.format(endpoint=PROFILES_API))
+        raise RuntimeError(filled(ODD_ANSWER, endpoint=technical(PROFILES_API)))
     return value
 
 
@@ -252,7 +269,7 @@ def settings_now(client):
     """Bazarr's settings as its API gives them: {section: {key: value}}."""
     value = client.call(SETTINGS_API)
     if not isinstance(value, dict) or not all(isinstance(value.get(s), dict) for s in ('general', *SUBTITLE_SOURCES)):
-        raise RuntimeError(ODD_ANSWER.format(endpoint=SETTINGS_API))
+        raise RuntimeError(filled(ODD_ANSWER, endpoint=technical(SETTINGS_API)))
     return value
 
 
@@ -262,14 +279,14 @@ def differs(settings, apps, keys):
     as a number and the API keys unmasked."""
     for app in SUBTITLE_SOURCES:
         if settings['general'].get(f'use_{app}') is not (app in apps):
-            return f'use_{app}'
+            return f'general.use_{app}'
         if app not in apps:
             continue
         section = settings[app]
         wanted = {'ip': app, 'port': app_port(app), 'apikey': keys[app]}
         for name, value in wanted.items():
             if section.get(name) != value:
-                return f'{app} {name}'
+                return f'{app}.{name}'
     return None
 
 
@@ -317,7 +334,7 @@ def connect(client, root, apps, config, key_of):
     saved(client, fields)
     wrong = differs(settings_now(client), apps, keys)
     if wrong:
-        raise RuntimeError(NOT_KEPT.format(what=wrong))
+        raise RuntimeError(filled(NOT_KEPT, setting=technical(wrong)))
     write_record(root, profile_id, languages)
     return languages
 
@@ -334,11 +351,16 @@ def health_rows(client):
     value = client.call(HEALTH_API)
     issues = value.get('data') if isinstance(value, dict) else None
     if not isinstance(issues, list):
-        return [row(HEALTH_CHECK, 'needs_setup', ODD_ANSWER.format(endpoint=HEALTH_API))]
-    said = [f'{item.get("object")}: {item.get("issue")}' for item in issues if isinstance(item, dict)]
+        return [row(HEALTH_CHECK, 'needs_setup', filled(ODD_ANSWER, endpoint=technical(HEALTH_API)))]
+    said = [
+        filled(PROBLEM, what=as_given(str(item.get('object'))), problem=as_given(str(item.get('issue'))))
+        for item in issues
+        if isinstance(item, dict)
+    ]
     if not said:
         return [row(HEALTH_CHECK, 'pass')]
-    return [row(HEALTH_CHECK, 'needs_setup', 'Bazarr lists these problems: ' + '; '.join(said)[:300])]
+    reported = counted(len(said), PROBLEMS, count=number(len(said)), problems=listed(said, 'plain'))
+    return [row(HEALTH_CHECK, 'needs_setup', reported[:600])]
 
 
 # ---- The connecting step (onboard.py) ------------------------------------------------------
@@ -355,15 +377,15 @@ def configure(root, apply, apps, config, factory=None, key_of=None):
     try:
         client = client_for(bazarr_key(root), factory)
         if not apply:
-            return [row(CHECK, 'needs_setup', 'Preview: Bazarr would be linked to Sonarr and Radarr')]
+            return [row(CHECK, 'needs_setup', PREVIEW)]
         languages = connect(client, root, apps, config, key_of or app_key)
-        print(FINDS.format(languages=subtitles.languages_said(languages)))
+        print(filled(FINDS, languages=subtitles.languages_said(languages), guide=technical('SUBTITLES.md')))
         print(SOURCES_ADVICE)
         return [row(CHECK, 'pass'), *health_rows(client)]
     except SetupRequired as exc:
         return [row(CHECK, 'needs_setup', str(exc))]
     except (RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:
-        return [row(CHECK, 'fail', f'Bazarr could not be linked to Sonarr and Radarr: {exc}')]
+        return [row(CHECK, 'fail', filled(LINK_FAILED, reason=str(exc)))]
     finally:
         if client is not None:
             client.close()
@@ -379,6 +401,10 @@ def configure(root, apply, apps, config, factory=None, key_of=None):
 # stops Bazarr. At any other stop (a shutdown, a restart) the record does not say so, and
 # Bazarr is left alone.
 GUARD = 'nekoserver-subtitles-guard.service'
+NOT_PLAIN = (
+    "The apps drive's folder ({folder}) has characters the subtitles guard can't use, so it isn't set up. "
+    'Use a folder name made of letters, numbers, dots, dashes and underscores, then run setup again.'
+)
 UPGRADE_RECORD = RECOVERY['upgrade'][0]
 PLAIN_PATH = re.compile(r'/[A-Za-z0-9/._-]+')
 
@@ -387,7 +413,7 @@ def guard_unit(data):
     """The guard's unit file, for the app SSD at `data`."""
     compose = Path(data) / 'compose' / SUBTITLE_APP / 'compose.yaml'
     if not PLAIN_PATH.fullmatch(str(compose)) or not PLAIN_PATH.fullmatch(str(UPGRADE_RECORD)):
-        raise RuntimeError(f'The app SSD\'s folder must be a plain path for the subtitles guard: {data}')
+        raise RuntimeError(filled(NOT_PLAIN, folder=technical(str(data))))
     stop = (
         f"grep -qsE 'phase.: *.going_back' {UPGRADE_RECORD} && "
         f'exec docker compose -f {compose} -p neko-{SUBTITLE_APP} down'

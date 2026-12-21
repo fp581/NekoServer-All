@@ -144,7 +144,7 @@ class LanguageTests(unittest.TestCase):
 
     def test_a_wrong_saved_list_is_said_plainly(self):
         for wrong in ('he', [], ['he', 'he'], ['hebrew'], ['he'] * 2 + ['en', 'fr', 'de', 'it']):
-            with self.subTest(wrong=wrong), self.assertRaisesRegex(RuntimeError, 'must be a list of one to 5'):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(RuntimeError, 'not a list NekoServer can use'):
                 config_checks.check_subtitles({'subtitles': {'languages': wrong}})
 
 
@@ -173,7 +173,7 @@ class SeedTests(unittest.TestCase):
         self.assertIsNone(bazarr_setup.auth_key('sonarr:\n  apikey: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n'))
         self.assertIsNone(bazarr_setup.auth_key('auth:\n  apikey: not-a-key\n'))
         with tempfile.TemporaryDirectory() as root:
-            with self.assertRaisesRegex(SetupRequired, 'has not started yet'):
+            with self.assertRaisesRegex(SetupRequired, "hasn't written its settings file yet"):
                 bazarr_setup.bazarr_key(root)
             path = Path(root) / 'appdata' / 'bazarr' / 'config' / 'config.yaml'
             path.parent.mkdir(parents=True)
@@ -299,9 +299,8 @@ class ConnectTests(unittest.TestCase):
             self.assertEqual(form[f'settings-general-{kind}_default_profile'], '1')
         record = json.loads((self.root / 'appdata' / 'bazarr' / 'nekoserver-connected.json').read_text())
         self.assertEqual(record, {'format': 'neko-bazarr-connected-v1', 'profile': 1, 'languages': ['he', 'en']})
-        self.assertEqual(
-            self.said, [bazarr_setup.FINDS.format(languages='Hebrew and English'), neko_common.SOURCES_ADVICE]
-        )
+        self.assertIn('Bazarr finds Hebrew and English subtitles', self.said[0])
+        self.assertEqual(self.said[1], neko_common.SOURCES_ADVICE)
 
     def test_a_later_run_sends_only_the_link_and_keeps_the_persons_changes(self):
         bazarr = FakeBazarr()
@@ -339,10 +338,11 @@ class ConnectTests(unittest.TestCase):
         lost.keeps = False
         (row,) = self.configure(lost)
         self.assertEqual(row['status'], 'fail')
-        self.assertIn('did not keep the settings', row['reason'])
+        self.assertIn("didn't keep a setting", row['reason'])
         (self.root / 'appdata' / 'bazarr' / 'config' / 'config.yaml').unlink()
         (row,) = self.configure(FakeBazarr())
-        self.assertEqual((row['status'], row['reason']), ('needs_setup', bazarr_setup.NOT_STARTED))
+        self.assertEqual(row['status'], 'needs_setup')
+        self.assertIn("hasn't written its settings file yet", row['reason'])
         self.assertEqual(self.configure(FakeBazarr(), apps=('jellyfin', 'sonarr')), [])
 
     def test_a_preview_sends_nothing(self):
@@ -360,7 +360,7 @@ class ConnectTests(unittest.TestCase):
         bazarr.health = {'data': [{'object': 'Wizdom', 'issue': 'Throttled for 1 hour'}]}
         rows = self.configure(bazarr)
         self.assertEqual(rows[1]['status'], 'needs_setup')
-        self.assertIn('Wizdom: Throttled', rows[1]['reason'])
+        self.assertEqual(rows[1]['reason'], 'Bazarr reports a problem: Wizdom: Throttled for 1 hour')
         self.assertIn(bazarr_setup.HEALTH_CHECK, media_readiness.REPORTED_ONLY)
         self.assertIn('jellyfin:subtitles', media_readiness.REPORTED_ONLY)
 
@@ -449,7 +449,7 @@ class GuardTests(unittest.TestCase):
             record.unlink()
             subprocess.run(['/bin/sh', '-c', test_command], env=env, check=False)  # no upgrade at all
             self.assertFalse(stopped.exists())
-        with self.assertRaisesRegex(RuntimeError, 'plain path'):
+        with self.assertRaisesRegex(RuntimeError, 'characters the subtitles guard'):
             bazarr_setup.guard_unit('/srv/neko server')
 
     def test_the_way_back_switches_the_guard_off_as_a_service_the_newer_release_added(self):

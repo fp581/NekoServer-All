@@ -418,9 +418,9 @@ BAZARR_NO_SIGN_IN = (None, '', 'None')
 BAZARR_SIGN_INS = ('form', 'basic')
 BAZARR_LOGIN = '/api/system/account'
 BAZARR_LET_IN = (
-    'not tried: Bazarr lets this computer in without a password, so the saved password could not be tried. The '
-    'saved login stays saved. In Bazarr, choose Settings, General, Security, Authentication "Form" for NekoServer '
-    'to check this login'
+    "not tried: Bazarr lets this computer in without a password, so the saved password couldn't be tried. The "
+    'saved login stays saved. In Bazarr, go to Settings, General, Security and choose Form under Authentication, '
+    'so NekoServer can check this login'
 )
 
 

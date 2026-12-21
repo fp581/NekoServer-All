@@ -2,6 +2,7 @@
 
 import re
 from neko_common import DASHBOARD_DEFAULT_PORT, host_timezone, valid_time, whole_number
+from translatable import filled, technical
 from modules import (
     app_backup,
     dashboard,
@@ -137,8 +138,12 @@ def check_media(config):
 
 # Said when the hidden switch of the automatic subtitles is not true or false.
 SUBTITLES_SWITCH = (
-    'The subtitles switch in the settings file ("wanted" under "subtitles") must be true or false. Take it '
-    'out to keep the automatic subtitles, or set it to false to leave Bazarr out'
+    'The subtitles switch in the settings file ({setting}) must be true or false, so setup stops here. Take the '
+    'line out to keep automatic subtitles, or set it to false to leave Bazarr out.'
+)
+SUBTITLES_GROUP = (
+    '{group} in the settings file must be a group of settings, such as {example}, so setup stops here. Fix the '
+    'line, or take it out.'
 )
 
 
@@ -147,10 +152,10 @@ def check_subtitles(config):
     section = config.get('subtitles', {})
     if not isinstance(section, dict):
         raise RuntimeError(
-            '"subtitles" in the settings file must be a group of settings, like {"languages": ["he", "en"]}'
+            filled(SUBTITLES_GROUP, group=technical('subtitles'), example=technical('{"languages": ["he", "en"]}'))
         )
     if 'wanted' in section and type(section['wanted']) is not bool:
-        raise RuntimeError(SUBTITLES_SWITCH)
+        raise RuntimeError(filled(SUBTITLES_SWITCH, setting=technical('subtitles.wanted')))
     import subtitles
 
     subtitles.saved_languages(config)
