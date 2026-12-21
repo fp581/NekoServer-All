@@ -85,6 +85,10 @@ class Refusal(RuntimeError):
     """A change that is not made, with why in the person's words. Nothing was changed."""
 
 
+class PageBusy(Refusal):
+    """Another change of this page is at work (one_at_a_time): that run writes the answer."""
+
+
 class SwitchWaits(Refusal):
     """The extra-room timer's switch held back by a job left unfinished, which can last for
     days: said on the page, and so in an alert, though nobody pressed for it."""
@@ -1266,7 +1270,7 @@ def one_at_a_time(folder):
         try:
             fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise Refusal(BUSY) from None
+            raise PageBusy(BUSY) from None
         yield
 
 
@@ -1480,7 +1484,7 @@ def refusal_said(refused, out, quiet, settings_path, available):
     last answer stays shown)."""
     waits = isinstance(refused, SwitchWaits)
     out.update(state='partial' if waits else 'refused', message=str(refused))
-    if str(refused) == BUSY or (quiet and not waits):
+    if isinstance(refused, PageBusy) or (quiet and not waits):
         print(f'Media folders: refused: {refused}')
         return False
     with contextlib.suppress(RuntimeError, OSError):

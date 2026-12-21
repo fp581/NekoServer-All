@@ -1026,6 +1026,18 @@ class MediaFoldersTests(unittest.TestCase):
         # Closed to new files meanwhile: nothing more is saved in a folder taken away.
         self.assertIn([self.pc.point(), 'remount,bind,ro'], self.pc.load_state()['remounts'])
 
+    def test_only_the_page_lock_held_leaves_the_answer_to_the_run_at_work(self):
+        """Known by the refusal's kind, not its words: any words of the page lock's refusal leave
+        the answer alone, and another refusal that happens to say the same is written."""
+        out = {'log': []}
+        nowhere = self.pc.top / 'nowhere.json'
+        self.assertFalse(
+            media_locations.refusal_said(media_locations.PageBusy('Other words.'), out, False, nowhere, ())
+        )
+        said_alike = media_locations.Refusal(media_locations.BUSY)
+        self.assertTrue(media_locations.refusal_said(said_alike, out, False, nowhere, ()))
+        self.assertEqual((out['state'], out['message']), ('refused', media_locations.BUSY))
+
     def test_a_second_change_while_one_is_at_work_is_already_working_on_it(self):
         with open(self.pc.control / 'lock', 'a') as held:
             fcntl.flock(held, fcntl.LOCK_EX)
