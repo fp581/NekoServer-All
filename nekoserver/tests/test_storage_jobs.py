@@ -392,7 +392,7 @@ class BackAndDeleteTests(Jobs):
         held = {'old': 60 * GB, 'now': 200 * GB}
         with mock.patch.object(storage_jobs, 'du', lambda found: held['old' if 'old' in str(found[0]) else 'now']):
             self.assertEqual(self.run_job('back', kind='photos', copy=ID), 1)
-        self.assertIn('Not enough room on', last_result(self.root)['message'])
+        self.assertIn('There is not enough room on', last_result(self.root)['message'])
         self.assertTrue((self.root / f'ssd/nekoserver-old-photos-{ID}/photos/immich-library/x.jpg').exists())
         self.assertEqual(self.saved()['locations'], {'photos': 'media'})
 
@@ -514,7 +514,7 @@ class DriveTests(Jobs):
         self.assertEqual(len(self.setups), 1)
         # Nothing is mounted in this test: as with a disk unplugged while setup ran, the
         # job says so, not "ready to use".
-        self.assertIn('Plug it in again and run  sudo bash install.sh', last_result(self.root)['message'])
+        self.assertIn('Plug it in again, then run setup again on your server', last_result(self.root)['message'])
 
     def test_an_added_drive_whose_setup_fails_on_another_step_is_added(self):
         log = self.root / 'state' / f'setup-{ID}.log'
@@ -531,7 +531,7 @@ class DriveTests(Jobs):
         with mounted, mock.patch.object(storage_jobs, 'setup_again', failed(True)):
             self.assertEqual(self.run_job('use', how='take_over', disk=self.asked()), 1)
         self.assertEqual(last_result(self.root)['state'], 'problem')
-        self.assertIn('is added and mounted', last_result(self.root)['message'])
+        self.assertIn('is added and ready to use', last_result(self.root)['message'])
         self.assertIsNone(saved_journal(self.root))
         self.assertIn('d4', self.saved()['storage'])
         # A drive step that failed keeps the job for the next start.
@@ -613,7 +613,7 @@ class DriveTests(Jobs):
         job.journal('mount', True, drive='d4', change=[['storage', 'd4', {'uuid': 'u4', 'added': True}]])
         with mock.patch.object(storage_jobs.os.path, 'ismount', return_value=False):
             self.assertEqual(storage_jobs.finish(self.config, self.settings, self.root / 'state', self.root / 'run'), 0)
-        self.assertIn('Extra drive d4 was set up, but it is not connected now', last_result(self.root)['message'])
+        self.assertIn('Extra drive d4 is set up, but it is not connected now', last_result(self.root)['message'])
 
     def test_an_extra_drive_with_nothing_on_it_is_given_up(self):
         fstab = self.root / 'fstab'
@@ -650,7 +650,7 @@ class DriveTests(Jobs):
             self.assertEqual(last_result(self.root)['state'], 'problem')
             said = last_result(self.root)['message']
             self.assertIn(
-                'is no longer used. NekoServer has forgotten it; nothing on the drive was changed. Setup could not be run again',
+                'is no longer used. NekoServer has forgotten it. Nothing on the drive was changed. NekoServer could not run setup again',
                 said,
             )  # not connected here
             self.assertIn('sudo bash install.sh', last_result(self.root)['advice'])
@@ -691,7 +691,7 @@ class DriveTests(Jobs):
     def test_a_drive_with_data_on_it_is_never_given_up(self):
         self.config['locations']['music'] = 'd3'
         self.assertEqual(self.run_job('release', drive='d3'), 1)
-        self.assertIn('Your music is on it. Move it first', last_result(self.root)['message'])
+        self.assertIn('Your music is on it. Move it to another drive first', last_result(self.root)['message'])
 
     def test_a_drive_with_a_media_folder_of_the_person_on_it_is_never_given_up(self):
         self.config['placement'] = {'movies': {'extra': [{'path': str(self.root / 'drives/d3/My films')}]}}

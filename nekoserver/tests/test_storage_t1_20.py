@@ -192,7 +192,7 @@ class MirrorGiveUpTests(Jobs):
         said = last_result(self.root)['message']
         self.assertIn('RECOVERY.md', said)
         self.assertIn('A drive of a Btrfs pool failed', said)
-        self.assertNotIn('Run setup again', said)
+        self.assertNotIn('run setup again', said)
         # Coordinator: what it leaves and what to do next. The replace was started (the
         # journal is committed only then), so it goes on in the kernel by itself.
         self.assertNotIn('not made part', said)

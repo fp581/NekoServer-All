@@ -255,7 +255,7 @@ class UndoOwnedTests(Owned):
         self.cut_by_an_earlier_release()
         self.assertEqual(self.resume(), 0)
         self.assertEqual(
-            last_result(self.root)['message'], 'The power went off during the job. Everything is as it was before.'
+            last_result(self.root)['message'], 'The power went off during the change. Everything is as it was before.'
         )
         self.assertFalse((self.d3 / 'library/tv').exists())
         self.assertFalse((self.d3 / 'library/downloads').exists())
@@ -291,7 +291,7 @@ class UndoOwnedTests(Owned):
         with mock.patch.object(storage_jobs.Job, 'commit', side_effect=OSError('Read-only file system')):
             self.assertEqual(self.run_job('move', kind='movies', to='d3'), 1)
         self.assertEqual(
-            last_result(self.root)['message'], 'The job stopped: Read-only file system. Nothing was changed.'
+            last_result(self.root)['message'], 'The change stopped: Read-only file system. Nothing was changed.'
         )
         self.assertEqual(sorted(p.name for p in self.d3.iterdir()), [], 'the library folder it made goes too')
         self.assert_films_still_on_media()
@@ -350,7 +350,9 @@ class UndoOwnedTests(Owned):
             storage_jobs.run_request(request, self.config, self.settings, self.root / 'state', self.root / 'run')
         # Its copies went into the old copy before it stopped: that is said, not "Nothing was changed".
         message = last_result(self.root)['message']
-        self.assertTrue(message.startswith('The job stopped: Read-only file system. The settings were not changed.'))
+        self.assertTrue(
+            message.startswith('The change stopped: Read-only file system. Your settings were not changed.')
+        )
         self.assertIn('The old copy on Media and backups drive was being brought up to date', message)
         self.assertEqual((old / 'library/tv/show.mkv').read_text(), 'show')
         self.assertEqual((old / 'library/downloads/a.part').read_text(), 'dl')

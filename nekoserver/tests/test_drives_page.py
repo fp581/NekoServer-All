@@ -35,7 +35,7 @@ class DrivesPageTests(unittest.TestCase):
                     'working': False,
                     'result': {
                         'state': 'resumed',
-                        'message': 'The power went off during the job; it was finished at the start.',
+                        'message': 'The power went off during the change. NekoServer finished it when your server started again.',
                         'power_cut': True,
                     },
                 },
@@ -58,7 +58,7 @@ class DrivesPageTests(unittest.TestCase):
                 [
                     'pass',
                     'Finished after a restart',
-                    'The power went off during the job; it was finished at the start.',
+                    'The power went off during the change. NekoServer finished it when your server started again.',
                 ],
                 [
                     'warning',
@@ -643,7 +643,7 @@ class DrivesNewWordsTests(unittest.TestCase):
         self.assertIn(row['path'], untucked['window'])
 
     def test_kept_files_that_may_not_be_deleted_now_say_why_and_offer_no_delete(self):
-        why = 'It changed since NekoServer kept it, so NekoServer no longer offers to delete it.'
+        why = 'These files changed after NekoServer set them aside, so NekoServer no longer offers to delete it.'
         said = drives(look={'kept': [kept_row(delete_why_not=why)]})
         self.assertIn([KEPT_DELETE, True], said['buttons'])
         self.assertIn(why, said['page'])

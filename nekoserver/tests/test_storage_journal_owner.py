@@ -77,7 +77,7 @@ class IncompleteJournal(Jobs):
         self.assertEqual(storage_jobs.finish(self.config, self.settings, self.root / 'state', self.root / 'run'), 1)
         result = last_result(self.root)
         self.assertEqual(result['state'], 'problem')
-        self.assertIn('Your photos are on Media and backups drive, as the settings say', result['message'])
+        self.assertIn('Your photos are on Media and backups drive, where your settings keep them', result['message'])
         self.assertIn(['nekoserver-immich.service'], self.started)
         self.assertIsNone(saved_journal(self.root), 'the same error would come at every start')
 

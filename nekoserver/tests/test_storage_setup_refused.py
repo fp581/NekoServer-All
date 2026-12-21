@@ -196,7 +196,7 @@ class UnswitchTests(Jobs):
         result = last_result(self.root)
         self.assertEqual(result['state'], 'problem')
         self.assertIn('gateway_lan: no address', result['message'])
-        self.assertIn('Run setup again', result['advice'])
+        self.assertIn('run setup again', result['advice'])
         self.assertIsNone(saved_journal(self.root))
         self.assertEqual(self.started, [['nekoserver-immich.service']])
 

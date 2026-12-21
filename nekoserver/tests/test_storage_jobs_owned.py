@@ -39,7 +39,7 @@ class OwnedTests(Jobs):
             self.assertEqual(self.run_job('move', kind='movies', to='d3'), 1)
         self.sentinel.assert_untouched()
         message = last_result(self.root)['message']
-        self.assertIn('is in the way', message)
+        self.assertIn('already has the name NekoServer gives the new copy', message)
         foreign_files.assert_unchanged_when_said(self, message, before, foreign_files.tree_hash(self.d3))
         self.assertEqual(self.started, [])
 
@@ -52,7 +52,7 @@ class OwnedTests(Jobs):
         theirs = self.root / f'media/nekoserver-new-movies-{ID}'
         theirs.mkdir()  # empty: Linux would rename the old copy over it
         self.assertEqual(self.run_job('back', kind='movies', copy='f' * 16), 1)
-        self.assertIn('is in the way', last_result(self.root)['message'])
+        self.assertIn('already has the name NekoServer gives the new copy', last_result(self.root)['message'])
         self.assertTrue(theirs.is_dir() and old.is_dir())
         self.assertEqual(self.started, [])
 
@@ -69,7 +69,7 @@ class OwnedTests(Jobs):
         self.assertEqual(self.run_job('back', kind='movies', copy='f' * 16), 1)
         result = last_result(self.root)
         self.assertEqual(result['state'], 'failed')
-        self.assertIn('the drive your films and shows are on now', result['message'])
+        self.assertIn('your films and shows are on that drive now', result['message'])
         foreign_files.assert_unchanged_when_said(
             self, result['message'], before, foreign_files.tree_hash(self.root / 'media')
         )
@@ -114,8 +114,8 @@ class OwnedTests(Jobs):
         self.assertEqual(self.release_away(old_copy_ok=True), 0)
         self.assertNotIn('d3', self.saved()['storage'])
         said = last_result(self.root)['message']
-        self.assertIn('nothing on the drive was changed', said)
-        self.assertIn('What waited for it', said)
+        self.assertIn('Nothing on the drive was changed', said)
+        self.assertIn('The tidying up that waited for this drive', said)
         # Its waiting work is dropped (a new disk given the name d3 never gets it); others' stays.
         self.assertEqual([e['here'] for e in storage_jobs.waiting(self.root / 'state')], ['d4'])
 
@@ -136,7 +136,7 @@ class OwnedTests(Jobs):
         self.assertEqual(self.run_job('retry'), 0)
         result = last_result(self.root)
         self.assertEqual(result['state'], 'undone')
-        self.assertIn('Everything is as it was before the job', result['message'])
+        self.assertIn('Everything is as it was before', result['message'])
         self.assertFalse(result['power_cut'])
         self.assertFalse((self.d3 / f'nekoserver-new-movies-{ID}').exists())
         self.assertEqual((self.root / 'media/library/tv/show.mkv').read_text(), 'show')

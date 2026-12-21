@@ -140,7 +140,7 @@ class JournalWriteFailsAtRetire(AfterCommit):
 
         with mock.patch.object(storage_jobs.Job, 'journal', journal):
             self.run_job('move', kind='movies', to='d3')
-        self.assertIn('finished at the next start', last_result(self.root)['advice'])
+        self.assertIn('finishes it at the next start', last_result(self.root)['advice'])
         self.files(self.d3, **{'library/tv/recorded-this-week.mkv': 'family video'})
         (self.d3 / 'library/tv/show.mkv').unlink()
         self.assertEqual(self.resume(), 0)
@@ -187,7 +187,7 @@ class MoveBackToACopyThatMayBeNewer(AfterCommit):
         self.assertIn(found['path'], storage_jobs.newer_copies(self.root / 'state'))
         words = storage_jobs.newer_words(storage_jobs.newer_why(self.root / 'state').get(found['path']))
         self.assertIn('may be in no other place', words)
-        self.assertIn('while it was away', words)
+        self.assertIn('while it was not connected', words)
 
     def test_move_back_to_it_is_refused_with_the_way_that_is_open(self):
         found = self.returned_copy()
@@ -195,7 +195,7 @@ class MoveBackToACopyThatMayBeNewer(AfterCommit):
         self.assertEqual(self.job_with(self.C, 'back', kind='movies', copy=found['copy'], beside_ok=True), 1)
         message = last_result(self.root)['message']
         self.assertIn('Move back is not offered for this old copy', message)
-        self.assertIn('what the apps wrote on this drive before it went away', message)
+        self.assertIn('what the apps saved on this drive before it went', message)
         self.assertIn('press Move to… and choose Extra drive d3', message)
         self.assertIn('Nothing was changed', message)
         self.assertEqual(sorted(p.relative_to(found['path']) for p in Path(found['path']).rglob('*')), before)
@@ -249,7 +249,7 @@ class OldCopyWithoutARecord(AfterCommit):
         self.files(old, **{'library/tv/show.mkv': 'from an earlier release', 'library/tv/only-here.mkv': 'only here'})
         self.assertEqual(self.run_job('back', kind='movies', copy=ID), 1)
         message = last_result(self.root)['message']
-        self.assertIn('no record of exactly what it held', message)
+        self.assertIn('no list of exactly what it held', message)
         self.assertIn('Nothing was changed', message)
         self.assertEqual((old / 'library/tv/show.mkv').read_text(), 'from an earlier release')
         [found] = storage_jobs.old_copies(self.config, measure=lambda _p: 0)
@@ -299,7 +299,7 @@ class UndoBeforeTheCommit(AfterCommit):
             self.assertEqual(self.run_job('move', kind='movies', to='d3'), 1)
         found = [p.read_text() for p in self.d3.rglob('show.mkv')]
         self.assertEqual(found, ['written into it while it was put back'])
-        self.assertIn('was not deleted', last_result(self.root)['message'])
+        self.assertIn('did not delete the copy it made', last_result(self.root)['message'])
 
 
 class ChangedEntriesAreListed(AfterCommit):
@@ -352,7 +352,7 @@ class UndoWithTheNewDriveAway(AfterCommit):
         result = self.refused_with_d3_gone()
         self.assertEqual(self.saved()['locations']['movies'], 'media')
         self.assertNotIn('Nothing was changed', result['message'])
-        self.assertIn('What the apps wrote there after the switch stays on Extra drive d3', result['message'])
+        self.assertIn('What the apps saved there after the switch stays on Extra drive d3', result['message'])
         self.assertIsNone(saved_journal(self.root))
 
     def test_what_the_apps_wrote_comes_back_when_the_drive_does(self):
@@ -493,7 +493,7 @@ class TrueWordsAndWaysOut(AfterCommit):
         message = last_result(self.root)['message']
         self.assertNotIn('Nothing was changed', message)
         self.assertIn('The old copy on Media and backups drive was being brought up to date', message)
-        self.assertIn('The settings were not changed', message)
+        self.assertIn('Your settings were not changed', message)
 
     def test_a_move_back_refused_before_it_began_still_promises_nothing_changed(self):
         self.assertEqual(self.run_job('move', kind='movies', to='d3'), 0)
@@ -510,8 +510,8 @@ class TrueWordsAndWaysOut(AfterCommit):
         (self.d3 / 'nekoserver-new-movies-1111111111111111/library').mkdir(parents=True)
         self.assertEqual(self.run_job('move', kind='movies', to='d3'), 1)
         message = last_result(self.root)['message']
-        self.assertIn(f'{self.d3}/library/tv holds files already (left-there.mkv)', message)
-        self.assertIn('look in that folder', message)
+        self.assertIn(f'{self.d3}/library/tv already holds files (left-there.mkv)', message)
+        self.assertIn('Look in that folder', message)
         self.assertIn(f'{self.d3}/nekoserver-new-movies-1111111111111111', message)
         self.assertIn('Nothing was changed', message)
 

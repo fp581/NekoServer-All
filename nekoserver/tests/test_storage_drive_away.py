@@ -125,7 +125,7 @@ class BeforeTheStartTests(Jobs):
         self.assertEqual(result['state'], 'failed')
         self.assertIn('Extra drive d3 is not connected', result['message'])
         self.assertIn('Nothing was changed', result['message'])
-        self.assertIn('Plug Extra drive d3 in', result['advice'])
+        self.assertIn('Plug Extra drive d3 back in', result['advice'])
         self.assertEqual(listing(self.root / 'drives/d3'), [])
         self.assertIsNone(saved_journal(self.root))
         self.assertEqual(self.started, [])
@@ -135,7 +135,7 @@ class BeforeTheStartTests(Jobs):
         self.files(self.root / 'drives/d3/photos/immich-library', **{'x.jpg': 'one'})
         self.unplug('d3', 'other')
         self.assertEqual(self.run_job('move', kind='photos', to='media'), 1)
-        self.assertIn('another disk is mounted', last_result(self.root)['message'])
+        self.assertIn('another disk is in its place', last_result(self.root)['message'])
         self.assertEqual(listing(self.root / 'media'), [])
 
     def test_a_drive_that_is_away_is_not_offered_as_a_place(self):
@@ -183,7 +183,7 @@ class BeforeTheStartTests(Jobs):
         self.assertIn('Media and backups drive is not connected', result['message'])
         self.assertIn('only copy of them you can reach', result['message'])
         self.assertIn('Nothing was deleted.', result['message'])
-        self.assertIn('Plug Media and backups drive in', result['advice'])
+        self.assertIn('Plug Media and backups drive back in', result['advice'])
         self.assertTrue((self.root / f'ssd/nekoserver-old-photos-{ID}/photos/immich-library/x.jpg').exists())
         # The page is told before anyone presses the button, and a Move back says what it can
         # not bring (storage_jobs.back: the old copy as it is).
@@ -212,7 +212,7 @@ class BeforeTheStartTests(Jobs):
                 ),
                 1,
             )
-        self.assertIn('cannot be read now', last_result(self.root)['message'])
+        self.assertIn('cannot read your photos', last_result(self.root)['message'])
         self.assertIn('Check that drive', last_result(self.root)['advice'])
         self.assertTrue((self.root / f'ssd/nekoserver-old-photos-{ID}').exists())
 
@@ -274,7 +274,7 @@ class LostDriveBackTests(Jobs):
         result = last_result(self.root)
         self.assertEqual(result['state'], 'done')
         self.assertIn('as the old copy had them', result['message'])
-        self.assertIn('is not in it', result['message'])
+        self.assertIn('is not in the old copy', result['message'])
         self.assertEqual((films / 'old.mkv').read_text(), 'from before')
         self.assertFalse((films / 'new.mkv').exists())
         self.assertEqual(self.saved()['locations']['movies'], 'media')
@@ -412,7 +412,7 @@ class AtTheStartTests(Jobs):
         self.unplug('d3')
         storage_jobs.resume(self.config, self.settings, self.root / 'state', self.root / 'run', out=print)
         self.assertIsNone(saved_journal(self.root))
-        self.assertIn('deleted when it is back', last_result(self.root)['message'])
+        self.assertIn('deletes the old copy once that drive is connected again', last_result(self.root)['message'])
         self.assertTrue(gone.exists())
         self.plug_in('d3')
         storage_jobs.resume(self.config, self.settings, self.root / 'state', self.root / 'run', out=print)

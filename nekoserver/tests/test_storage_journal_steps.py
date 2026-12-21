@@ -191,7 +191,7 @@ class InTheWayTests(Marked):
         self.files(self.root / 'media/photos/immich-library', **{'mine.jpg': 'theirs'})
         self.assertEqual(self.run_job('move', kind='photos', to='media'), 1)
         message = last_result(self.root)['message']
-        self.assertIn('holds files already (mine.jpg)', message)
+        self.assertIn('already holds files (mine.jpg)', message)
         self.assertTrue(message.endswith('Nothing was changed.'))
         self.assertEqual((self.copies, self.journals()), ([], []))
 
@@ -243,7 +243,7 @@ class StoppedTests(Marked):
             self.assertEqual(self.run_job('move', kind='photos', to='media'), 1)
         self.assertEqual(last_result(self.root)['state'], 'failed')
         self.assertEqual(
-            last_result(self.root)['message'], 'The job stopped: No space left on device. Nothing was changed.'
+            last_result(self.root)['message'], 'The change stopped: No space left on device. Nothing was changed.'
         )
         self.assertIsNone(saved_journal(self.root))
         self.assertEqual(self.started, [None])
@@ -253,8 +253,10 @@ class StoppedTests(Marked):
         with mock.patch.object(storage_jobs.Job, 'save_settings', side_effect=OSError('Read-only file system')):
             self.assertEqual(self.run_job('move', kind='photos', to='media'), 1)
         self.assertEqual(last_result(self.root)['state'], 'failed')
-        self.assertEqual(last_result(self.root)['message'], 'The job stopped after the switch: Read-only file system')
-        self.assertEqual(last_result(self.root)['advice'], 'It is finished at the next start.')
+        self.assertEqual(
+            last_result(self.root)['message'], 'The change stopped after the switch: Read-only file system'
+        )
+        self.assertEqual(last_result(self.root)['advice'], 'NekoServer finishes it at the next start.')
         self.assertTrue(saved_journal(self.root)['committed'])
         # Never undone: the settings may name the new place already.
         self.assertEqual((self.root / 'media/photos/immich-library/x.jpg').read_text(), 'one')
@@ -270,13 +272,13 @@ class StoppedTests(Marked):
         self.assertEqual(last_result(self.root)['state'], 'problem')
         self.assertEqual(
             last_result(self.root)['message'],
-            'Your photos were moved, but the server check after it says: Immich does not answer',
+            'Your photos were moved, but the check of your server afterwards found a problem: Immich does not answer',
         )
         self.assertIsNone(saved_journal(self.root))
 
     def test_a_disk_refused_at_the_erase_is_said_and_nothing_changes(self):
         self.disk = disk('sdc', serial='S-AAAA')
-        refused = storage_jobs.Refused('busy', 'Linux is using the disk right now: nothing was erased.')
+        refused = storage_jobs.Refused('busy', 'Linux is using the disk right now. Nothing was erased.')
         with (
             mock.patch.object(storage_jobs, 'world_now', self.world_now),
             mock.patch.object(storage_jobs, 'erase', side_effect=refused),
@@ -287,7 +289,7 @@ class StoppedTests(Marked):
         self.assertEqual(last_result(self.root)['state'], 'failed')
         self.assertEqual(
             last_result(self.root)['message'],
-            'Linux is using the disk right now: nothing was erased. Nothing was changed.',
+            'Linux is using the disk right now. Nothing was erased. Nothing was changed.',
         )
         self.assertIsNone(saved_journal(self.root))
         self.assertFalse(self.settings[0].exists())
@@ -307,7 +309,7 @@ class StoppedTests(Marked):
             asked = {k: shown[k] for k in ('by_id', 'serial', 'size_bytes')}
             self.assertEqual(self.run_job('use', how='erase', disk=asked, confirm='4 TB AAAA'), 1)
         said = last_result(self.root)['message']
-        self.assertIn('The disk was erased already', said)
+        self.assertIn('The disk was already erased', said)
         self.assertNotIn('Nothing was changed', said)
 
 
@@ -450,7 +452,7 @@ class FinishedAtTheStartTests(Marked):
         job.journal('partition', False, drive='d4', erased={'phase': 'partition', 'uuid': 'u-made', 'partuuid': 'p'})
         self.assertEqual(self.resume(), 0)
         self.assertEqual(last_result(self.root)['message'], storage_jobs.UNDONE_WORDS['use'])
-        self.assertIn('erase it again from the Drives page', last_result(self.root)['message'])
+        self.assertIn('erase it again on the Drives page', last_result(self.root)['message'])
 
     def test_a_filesystem_is_there_only_when_blkid_finds_its_id(self):
         calls = []
@@ -569,8 +571,8 @@ class FinishedAtTheStartTests(Marked):
         self.assertEqual(self.started, [[UNIT]])
         self.assertEqual(saved_journal(self.root)['undo']['stopped'], [])
         result = last_result(self.root)
-        self.assertIn('the apps could not be stopped for it', result['message'])
-        self.assertIn('The apps it had stopped run again.', result['message'])
+        self.assertIn('your apps could not be stopped for it', result['message'])
+        self.assertIn('The apps it had stopped are running again.', result['message'])
         # Every drive it needs is here: Try again is the way, never "Finish without that drive".
         self.assertNotIn('Finish without that drive', result['advice'])
         with mock.patch.object(migrate, 'stop_writers', stop_writers):
@@ -619,7 +621,7 @@ class FinishedAtTheStartTests(Marked):
         with mock.patch.object(storage_jobs, 'setup_again', side_effect=RuntimeError('setup failed')):
             self.assertEqual(self.finish(), 1)
         self.assertEqual(last_result(self.root)['state'], 'failed')
-        self.assertEqual(last_result(self.root)['message'], 'Finishing the job at the start stopped: setup failed.')
+        self.assertEqual(last_result(self.root)['message'], 'Finishing the change at the start stopped: setup failed.')
         self.assertIn('Try again', last_result(self.root)['advice'])
         self.assertIn('Cancel this change', last_result(self.root)['advice'], 'a change that needs no drive')
         self.assertIsNotNone(saved_journal(self.root))
@@ -694,7 +696,7 @@ class UseAndReleaseTests(Marked):
         self.assertEqual(self.run_job('use', how='take_over', disk=self.asked()), 1)
         self.assertEqual(
             last_result(self.root)['message'],
-            'NekoServer does not use that disk: NekoServer keeps your apps or your media and backups on it. '
+            'NekoServer cannot use that disk. NekoServer stores your apps, or your media and backups, on it. '
             'Nothing was changed.',
         )
         self.assertFalse(self.settings[0].exists())

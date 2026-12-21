@@ -418,7 +418,7 @@ class DeletingWhatWasKept(RealRsync):
         )
         self.assertTrue((Path(row['path']) / 'library/downloads/a [1]/added by the owner').exists())
         [changed] = storage_jobs.kept_rows(self.config, self.root / 'state', measure=lambda _p: 1)
-        self.assertIn('changed since NekoServer kept it', changed['delete_why_not'])
+        self.assertIn('changed after NekoServer set them aside', changed['delete_why_not'])
         self.assertEqual(
             self.job('delete_old', ID4, kind='movies', copy=changed['id'], confirm=row['delete_words'], saved_ok=True),
             1,
