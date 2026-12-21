@@ -11942,7 +11942,8 @@ function addOffer(item, state, busy) {
   // add_apps.items; the collector gives every other part its own way): only they get an
   // Add or Try again button.
   const added = text(item.way) === 'add';
-  const add = again => (added ? { kind: 'add', label: again ? 'Try again' : 'Add', disabled: busy, words: '' } : null);
+  const add = again =>
+    added ? { kind: 'add', again, label: again ? 'Try again' : 'Add', disabled: busy, words: '' } : null;
   const yourApps = { kind: 'open', label: 'Open Your apps', href: '#apps', disabled: false };
   if (state === 'needs_you') {
     lines.push('Still to do: ' + text(item.reason, 'something only you can do') + '.');
@@ -11983,7 +11984,7 @@ function addOffer(item, state, busy) {
  * `job`), so a reload never puts back a tick the person took off. */
 function addChoice(item, action, job) {
   if (action?.kind !== 'add' || !item.choice || typeof item.choice !== 'object') return null;
-  const again = action.label === 'Try again' && text(job?.item) === text(item.id) && typeof job?.choice === 'boolean';
+  const again = action.again === true && text(job?.item) === text(item.id) && typeof job?.choice === 'boolean';
   return { ...item.choice, start: again ? job.choice : item.choice.default !== false };
 }
 /* What the add at work, or the last one, shows: a heading, the step setup is on with a

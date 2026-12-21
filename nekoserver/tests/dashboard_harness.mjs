@@ -1,7 +1,10 @@
 /* Runs functions of dashboard/app.js against a stand-in page. app.js is a plain page
    script, so a copy of it with one export line added is imported as a module (from a
    private temporary folder, removed afterwards). argv[2] is a JSON list of calls,
-   [name, argument]; the answers are printed as a JSON list in the same order. */
+   [name, argument]; the answers are printed as a JSON list in the same order. argv[3],
+   when given, is a JSON object {text: other text}: each of the page's own quoted texts
+   named there is put in the other's place first where the page shows it, as a rewording
+   or a translation would, so a test can show the page still behaves the same. */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -299,7 +302,22 @@ Object.assign(globalThis, {
 });
 Object.defineProperty(globalThis, 'navigator', { value: stub(), configurable: true });
 
-const source = readFileSync(new URL('../dashboard/app.js', import.meta.url), 'utf8');
+/* The page's source with the texts argv[3] names reworded where they are shown. Where the
+   page compares something with the text (=== 'text', .startsWith('text'), case 'text':),
+   the text is left as it is, as a translation of what is shown would leave it. A text the
+   page does not show is a mistake in the test, so it stops here. */
+const COMPARED = String.raw`(?<!(?:===|!==|case|startsWith\(|endsWith\(|includes\(|indexOf\()\s*)`;
+function reworded(source, changes) {
+  return Object.entries(changes).reduce((changed, [was, now]) => {
+    const shown = new RegExp(COMPARED + "'" + was.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + "'", 'g');
+    if (!shown.test(changed)) throw new Error('The page shows no text ' + was + ' to reword');
+    return changed.replace(shown, () => JSON.stringify(now));
+  }, source);
+}
+const source = reworded(
+  readFileSync(new URL('../dashboard/app.js', import.meta.url), 'utf8'),
+  JSON.parse(process.argv[3] ?? '{}')
+);
 const folder = mkdtempSync(join(tmpdir(), 'neko-app-'));
 let app;
 try {
@@ -1073,7 +1091,7 @@ SPECIAL.addRetry = async ({ item, s }) => {
   const sent = server(() => ({ ok: false, error: 'E47', message: 'Not now' }));
   const card = app.addCardNode(item, [item], s, false);
   const tick = find(card, n => n.tag === 'input' && n.type === 'checkbox');
-  const pressed = find(card, n => n.tag === 'button' && ['Add', 'Try again'].includes(n.textContent));
+  const pressed = find(card, n => n.tag === 'button' && n.dataset.focus === 'add:' + item.id);
   await pressed.clicked();
   await buttonNamed(byId('dialog-content'), 'Add ' + item.title).clicked();
   await settle();
