@@ -34,6 +34,28 @@ const LOCAL = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
 const TOUCH = matchMedia('(pointer: coarse)').matches;
 const MENU_HOW = TOUCH ? 'Tap ⋯ next to' : 'Right-click';
 
+/* ---------- commands and settings quoted in sentences ----------
+ * What a person types in a terminal, or writes in a settings file, exactly as it must be
+ * typed. The sentences around them are words for people; these are not, so they are
+ * never reworded or translated. */
+const SETUP_COMMAND = 'sudo bash install.sh';
+const RECOVER_COMMAND = SETUP_COMMAND + ' --recover';
+const TAILSCALE_UP_COMMAND = 'sudo tailscale up';
+const SENSORS_DETECT_COMMAND = 'sudo sensors-detect';
+const ACCEPTANCE_COMMAND = 'sudo python3 acceptance.py --profile full --save';
+const ENABLE_SERVICE_COMMAND = 'sudo systemctl enable --now <name>';
+// Setup's settings file and the settings in it (config_checks.py and setup read them).
+const MY_CONFIG = 'my-config.json';
+const ONBOARDING_KEY = '"onboarding"';
+const STREAMING_OFF = '"streaming": false';
+const RGB_OFF = '"rgb": false';
+const FAN_CONTROL_OFF = '"fan_control": false';
+const SECURITY_UPDATES_KEY = '"security_updates"';
+const SECURITY_UPDATES_OFF = SECURITY_UPDATES_KEY + ': false';
+const MONTHLY_UPDATES_OFF = '"system_updates_monthly": false';
+const MAINTENANCE_KEY = 'maintenance';
+const HEALTH_WAIT_KEY = 'health_wait_seconds';
+
 /* The value of the first rule whose condition holds, else the fallback: a readable
  * replacement for chains of "a ? b : c ? d : e". Rules: [[condition, value], ...]. */
 function firstOf(rules, fallback) {
@@ -910,7 +932,9 @@ function driveIssues(s, add) {
       add(
         'mount:' + disk.id,
         name + ' stopped taking new files',
-        'Linux stopped writing to it after errors. The apps that save files there are stopped. To check the drive, run  sudo bash install.sh --recover  and choose "Check or repair a drive", then "Check a drive that stopped taking new files".',
+        'Linux stopped writing to it after errors. The apps that save files there are stopped. To check the drive, run  ' +
+          RECOVER_COMMAND +
+          '  and choose "Check or repair a drive", then "Check a drive that stopped taking new files".',
         'storage',
         'critical'
       );
@@ -1865,7 +1889,13 @@ function streamingKeyCard(s) {
  * file; the server checks the file and keeps it where only the system can read it. */
 const VPN_FILE_MAX = 32 * 1024; // shared.json "download_vpn" "max_file_bytes"
 const VPN_STREAMING =
-  'Streaming in Jellyfin (the P2P Stream plugin) has its own torrent engine and does not use this VPN. What it streams still comes from your home address. To stop that, switch streaming off. In Jellyfin, open Dashboard, Plugins, P2P Stream and choose Disable. Then set "streaming": false under "onboarding" in my-config.json, so setup leaves it off.';
+  'Streaming in Jellyfin (the P2P Stream plugin) has its own torrent engine and does not use this VPN. What it streams still comes from your home address. To stop that, switch streaming off. In Jellyfin, open Dashboard, Plugins, P2P Stream and choose Disable. Then set ' +
+  STREAMING_OFF +
+  ' under ' +
+  ONBOARDING_KEY +
+  ' in ' +
+  MY_CONFIG +
+  ', so setup leaves it off.';
 const VPN_FREE_PLANS =
   'Free VPN plans usually forbid torrent downloads like these, and they are slow. Use a paid plan that allows them.';
 /* The VPN's state: [badge class, badge word, sentence]. */
@@ -2613,7 +2643,11 @@ const RESTORE_NAMES = {
 /* How a restore test is tried and how it is recorded: a restore done with the recovery
  * menu counts only once it is recorded, until then the page says "Not yet". */
 const RESTORE_HOW =
-  ' To test one, bring files back with the recovery menu and look at what came back. Then mark the test as done. Recovery menu: sudo bash install.sh --recover (see RECOVERY.md). To mark it: in the NekoServer folder, run sudo python3 acceptance.py --profile full --save --manual and answer yes for that test.';
+  ' To test one, bring files back with the recovery menu and look at what came back. Then mark the test as done. Recovery menu: ' +
+  RECOVER_COMMAND +
+  ' (see RECOVERY.md). To mark it: in the NekoServer folder, run ' +
+  ACCEPTANCE_COMMAND +
+  ' --manual and answer yes for that test.';
 /* A restore from a nest counts by itself once it has worked: nothing to record. */
 const NEST_RESTORE_HOW =
   ' For Family Nest, bring back a folder with the Restore files card on the Family Nest page, and look at what came back. It counts as soon as it has worked.';
@@ -2991,7 +3025,9 @@ function oldBackupsGoDialog(shown, origins) {
       el(
         'p',
         '',
-        'Nothing is deleted right away. From now on, each new backup deletes the oldest of them. You can’t undo this, so first bring back anything you need from them. To do that, run sudo bash install.sh --recover. Its lists mark these backups as from before the drive change.'
+        'Nothing is deleted right away. From now on, each new backup deletes the oldest of them. You can’t undo this, so first bring back anything you need from them. To do that, run ' +
+          RECOVER_COMMAND +
+          '. Its lists mark these backups as from before the drive change.'
       )
     ],
     null,
@@ -4840,7 +4876,8 @@ function machineCard(m, w) {
         m.state === 'off'
           ? 'The ' +
               w.short +
-              '’s Tailscale machine did not answer just now. Docker may be busy, or the machine is restarting. Look again in a minute. If this goes on, run setup again: sudo bash install.sh'
+              '’s Tailscale machine did not answer just now. Docker may be busy, or the machine is restarting. Look again in a minute. If this goes on, run setup again: ' +
+              SETUP_COMMAND
           : 'The ' + w.short + '’s Tailscale machine is starting. Look again in a minute.'
       )
     );
@@ -5073,7 +5110,8 @@ function nestHostCard(h) {
           text(h.address_changed) +
           ', not ' +
           text(h.address) +
-          ', so family members can’t reach their backups. Run setup again on your server. It moves the backup service to the new address, and the family members\u2019 servers follow by themselves. The command: sudo bash install.sh'
+          ', so family members can’t reach their backups. Run setup again on your server. It moves the backup service to the new address, and the family members\u2019 servers follow by themselves. The command: ' +
+          SETUP_COMMAND
       )
     );
   }
@@ -7527,7 +7565,7 @@ const LIGHT_STATES = {
   disabled: [
     'neutral',
     'Switched off',
-    'RGB lighting is switched off in setup, so NekoServer leaves your lights alone. (Setting: "rgb": false.)'
+    'RGB lighting is switched off in setup, so NekoServer leaves your lights alone. (Setting: ' + RGB_OFF + '.)'
   ],
   not_running: [
     'warning',
@@ -7574,7 +7612,9 @@ function renderCooling() {
     put('fan-detect', []);
     put('fan-outputs', [
       empty(
-        'Fan control is switched off in setup, so the motherboard runs every fan. To set curves here, switch it on in setup and run setup again. (Setting: "fan_control": false.)'
+        'Fan control is switched off in setup, so the motherboard runs every fan. To set curves here, switch it on in setup and run setup again. (Setting: ' +
+          FAN_CONTROL_OFF +
+          '.)'
       )
     ]);
     cooling.outputsKey = cooling.fansKey = '';
@@ -8160,7 +8200,9 @@ function driveCard(disk, old, arrays) {
     card.append(
       hint(
         'This drive no longer accepts new files: Linux made it read-only after errors. The apps that save files there are stopped. ' +
-          'To check it, run  sudo bash install.sh --recover  and choose "Check or repair a drive", then "Check a drive that stopped taking new files".'
+          'To check it, run  ' +
+          RECOVER_COMMAND +
+          '  and choose "Check or repair a drive", then "Check a drive that stopped taking new files".'
       )
     );
   } else if (disk.waiting === true) {
@@ -8648,7 +8690,9 @@ function nekoserverTab(s) {
       el(
         'p',
         'callout',
-        'The upgrade failed, and putting the previous release back failed too. Nothing fixes this by itself. On the server, run  sudo bash install.sh  in ' +
+        'The upgrade failed, and putting the previous release back failed too. Nothing fixes this by itself. On the server, run  ' +
+          SETUP_COMMAND +
+          '  in ' +
           text(upgrade.previous, 'the previous release’s folder') +
           '. App updates and the monthly check wait until then.'
       )
@@ -8739,7 +8783,9 @@ function nekoserverTab(s) {
     el(
       'p',
       'section-note',
-      'An upgrade never updates Linux’s own packages. On Arch, a release that needs a new package stops and asks you to run  sudo bash install.sh  in a terminal, which updates the system first.'
+      'An upgrade never updates Linux’s own packages. On Arch, a release that needs a new package stops and asks you to run  ' +
+        SETUP_COMMAND +
+        '  in a terminal, which updates the system first.'
     )
   );
   return nodes;
@@ -8775,7 +8821,9 @@ function systemUpdatesNote(sys) {
       : ' OS recovery backup: NekoServer has not made one yet. The nightly host backup saves the system settings NekoServer manages, not the whole system drive.';
   return (
     installs +
-    ' The app snapshots cannot undo a Linux, kernel or Docker upgrade. A move to a new Linux release (a new Ubuntu, say) is a separate step you do yourself. Running  sudo bash install.sh  also installs what NekoServer needs, and on Arch that updates the whole system.' +
+    ' The app snapshots cannot undo a Linux, kernel or Docker upgrade. A move to a new Linux release (a new Ubuntu, say) is a separate step you do yourself. Running  ' +
+    SETUP_COMMAND +
+    '  also installs what NekoServer needs, and on Arch that updates the whole system.' +
     recovery
   );
 }
@@ -8790,24 +8838,44 @@ function rollingUpdatesNote(monthly) {
     );
   return (
     rolling +
-    ' You switched off the monthly system updates in setup, so NekoServer does not install system updates. Update the system yourself. (Setting: "system_updates_monthly": false.)'
+    ' You switched off the monthly system updates in setup, so NekoServer does not install system updates. Update the system yourself. (Setting: ' +
+    MONTHLY_UPDATES_OFF +
+    '.)'
   );
 }
 /* What NekoServer installs of CentOS Stream, which publishes no security notices. */
 function centosUpdatesNote(monthly) {
   if (monthly)
     return 'CentOS Stream publishes no security notices. So NekoServer installs all its system updates, security fixes included, on the monthly night (the 1st), after the rest of that night’s work went well.';
-  return 'CentOS Stream publishes no security notices, so it has no separate security updates for the weekly update night. You switched off the monthly system updates in setup. Update the system yourself. (Setting: "system_updates_monthly": false.)';
+  return (
+    'CentOS Stream publishes no security notices, so it has no separate security updates for the weekly update night. You switched off the monthly system updates in setup. Update the system yourself. (Setting: ' +
+    MONTHLY_UPDATES_OFF +
+    '.)'
+  );
 }
 /* What NekoServer installs on the weekly and monthly update nights of any other Linux. */
 function updateNightsNote(weekly, monthly) {
   if (weekly && monthly)
     return 'NekoServer installs security updates on the weekly update night, and all system updates on the monthly night (the 1st). Each time, it waits until the rest of that night’s work went well.';
   if (weekly)
-    return 'NekoServer installs security updates on the weekly update night, after the rest of that night’s work went well. You switched off the other system updates in setup, so install those yourself. (Setting: "system_updates_monthly": false.)';
+    return (
+      'NekoServer installs security updates on the weekly update night, after the rest of that night’s work went well. You switched off the other system updates in setup, so install those yourself. (Setting: ' +
+      MONTHLY_UPDATES_OFF +
+      '.)'
+    );
   if (monthly)
-    return 'NekoServer installs all system updates on the monthly night (the 1st), after the rest of that night’s work went well. You switched off the weekly security updates in setup. (Setting: "security_updates": false.)';
-  return 'NekoServer does not install system updates, because you switched both kinds off in setup. Update the system yourself. (Settings: "security_updates" and "system_updates_monthly": false.)';
+    return (
+      'NekoServer installs all system updates on the monthly night (the 1st), after the rest of that night’s work went well. You switched off the weekly security updates in setup. (Setting: ' +
+      SECURITY_UPDATES_OFF +
+      '.)'
+    );
+  return (
+    'NekoServer does not install system updates, because you switched both kinds off in setup. Update the system yourself. (Settings: ' +
+    SECURITY_UPDATES_KEY +
+    ' and ' +
+    MONTHLY_UPDATES_OFF +
+    '.)'
+  );
 }
 function systemTab(s) {
   const sys = s.system_updates;
@@ -8987,7 +9055,7 @@ const GUIDES = {
     steps: [
       'Read its log with the commands below. The last lines usually say why.',
       'Run setup again. It switches every NekoServer service back on and starts it.',
-      'Or start just that service with “sudo systemctl enable --now <name>”. Its name is shown under it.'
+      'Or start just that service with “' + ENABLE_SERVICE_COMMAND + '”. Its name is shown under it.'
     ],
     unit: null,
     setup: true
@@ -9070,7 +9138,9 @@ const GUIDES = {
     title: 'Outside heartbeat',
     intro: 'An outside service notices when your whole server goes quiet. This is optional.',
     steps: [
-      'To set it up, run  sudo bash install.sh  on the server and switch on “Warn me if the server stops checking in”. HEARTBEAT.md has the steps. The outside service must run somewhere other than this server.',
+      'To set it up, run  ' +
+        SETUP_COMMAND +
+        '  on the server and switch on “Warn me if the server stops checking in”. HEARTBEAT.md has the steps. The outside service must run somewhere other than this server.',
       'Check the heartbeat service below.',
       'Test it once. You should get an alert when it stops, and another when it is back.'
     ],
@@ -9080,7 +9150,9 @@ const GUIDES = {
     title: 'Phone notifications',
     intro: 'Phone notifications and this page’s browser alerts are two different things.',
     steps: [
-      'To set up phone notifications, run  sudo bash install.sh  on the server and switch on “Send alerts to my phone” on its first page. NOTIFICATIONS.md has the steps for the phone.',
+      'To set up phone notifications, run  ' +
+        SETUP_COMMAND +
+        '  on the server and switch on “Send alerts to my phone” on its first page. NOTIFICATIONS.md has the steps for the phone.',
       'Check the service below. Keep private addresses out of screenshots.',
       'Browser alerts only work while this page is open.'
     ],
@@ -9094,7 +9166,11 @@ const GUIDES = {
       'The Updates page shows each app’s version, what is waiting and when it installs. “Update now” and “Install at the next update night” take the same safe steps: a snapshot, the update, checks, and an undo if it fails.',
       'An app is offline for a few minutes while it updates. If an update fails, NekoServer undoes it. The app then runs its previous version, and NekoServer tries again next week.',
       'If an update stopped half way, NekoServer finishes it by itself. Let it finish before you change anything else.',
-      'If the same app’s update is undone every week, a big update may keep it busy for longer. Setup can give apps more time to start: “health_wait_seconds” under “maintenance”, up to 1800.',
+      'If the same app’s update is undone every week, a big update may keep it busy for longer. Setup can give apps more time to start: “' +
+        HEALTH_WAIT_KEY +
+        '” under “' +
+        MAINTENANCE_KEY +
+        '”, up to 1800.',
       'Big version jumps wait for you to approve them.',
       'The command below shows the log of the update night. The daily check is nekoserver-update-check.service, and the monthly check is nekoserver-maintenance.service.'
     ],
@@ -9106,7 +9182,7 @@ const GUIDES = {
       'Setup stopped before it set up every app. The apps it has not set up yet are not broken. They are just not there yet.',
     steps: [
       'On the server, open a terminal in the NekoServer folder you downloaded.',
-      'Run  sudo bash install.sh  again. It carries on where it stopped and says what still needs you.',
+      'Run  ' + SETUP_COMMAND + '  again. It carries on where it stopped and says what still needs you.',
       'Come back here. Each app appears once setup has set it up.'
     ]
   },
@@ -9116,7 +9192,9 @@ const GUIDES = {
       'NekoServer can only set fans that Linux can control. Laptops and some motherboards control their fans themselves.',
     steps: [
       'Check the control service with the commands below.',
-      'No fan outputs listed? Install your Linux’s sensors package, run “sudo sensors-detect”, accept its suggestions, and restart. The package is “lm_sensors” on Arch, Fedora and RHEL, “lm-sensors” on Debian and Ubuntu, and “sensors” on openSUSE. DASHBOARD.md, “A sensor is missing”, has the command for each.',
+      'No fan outputs listed? Install your Linux’s sensors package, run “' +
+        SENSORS_DETECT_COMMAND +
+        '”, accept its suggestions, and restart. The package is “lm_sensors” on Arch, Fedora and RHEL, “lm-sensors” on Debian and Ubuntu, and “sensors” on openSUSE. DASHBOARD.md, “A sensor is missing”, has the command for each.',
       'Fans plugged into a hub or a case controller may only show up in that device’s own app.'
     ],
     unit: 'nekoserver-control.service'
@@ -9147,7 +9225,9 @@ const GUIDES = {
     title: 'Why a sensor is missing',
     intro: 'The dashboard finds every sensor Linux reports, automatically.',
     steps: [
-      'Some motherboards need a driver. For many boards, install your Linux’s sensors package, run “sudo sensors-detect”, then restart. The package is “lm_sensors” on Arch, Fedora and RHEL, “lm-sensors” on Debian and Ubuntu, and “sensors” on openSUSE. DASHBOARD.md, “A sensor is missing”, has the command for each.',
+      'Some motherboards need a driver. For many boards, install your Linux’s sensors package, run “' +
+        SENSORS_DETECT_COMMAND +
+        '”, then restart. The package is “lm_sensors” on Arch, Fedora and RHEL, “lm-sensors” on Debian and Ubuntu, and “sensors” on openSUSE. DASHBOARD.md, “A sensor is missing”, has the command for each.',
       'Virtual machines usually have no sensors.',
       'NVIDIA graphics need the NVIDIA driver. Their readings update once a minute.'
     ],
@@ -9207,9 +9287,7 @@ function guideCommands(guide, unit) {
   }
   if (guide.recover) {
     const cmd = installer(true);
-    nodes.push(
-      cmd ? commandBox(cmd) : note('In the saved NekoServer folder on the server, run: sudo bash install.sh --recover')
-    );
+    nodes.push(cmd ? commandBox(cmd) : note('In the saved NekoServer folder on the server, run: ' + RECOVER_COMMAND));
   }
   if (guide.acceptance) {
     const script = installedScript('acceptance.py'),
@@ -9221,9 +9299,7 @@ function guideCommands(guide, unit) {
     // The tests you watch yourself (a test restore, say) are recorded with --manual; a
     // test recorded before is kept by later checks.
     nodes.push(
-      run
-        ? commandBox(run)
-        : note('In the saved NekoServer folder, run: sudo python3 acceptance.py --profile full --save'),
+      run ? commandBox(run) : note('In the saved NekoServer folder, run: ' + ACCEPTANCE_COMMAND),
       note(
         'To add a test you did yourself, such as a test of bringing files back, add --manual. It asks you about each one.'
       )
@@ -12033,7 +12109,9 @@ const ADD_BADGES = {
  * unchanged by the collector): Tailscale's format, not NekoServer's words. */
 const TAILSCALE_RUNNING = 'Running';
 const TAILSCALE_SIGN_IN =
-  'Your server is not signed in to Tailscale. To sign it in, run  sudo tailscale up  on the server and open the link it prints.';
+  'Your server is not signed in to Tailscale. To sign it in, run  ' +
+  TAILSCALE_UP_COMMAND +
+  '  on the server and open the link it prints.';
 /* Said on a part's Add while the reading has the "Your server is low on memory" alert (collect.rs
  * memory-pressure): an add on a server already short of memory can stall it for long. */
 const SHORT_OF_MEMORY =
@@ -12095,14 +12173,14 @@ function addOffer(item, state, busy) {
       lines.push('To finish it, use the ' + text(item.title, 'its') + ' card on Your apps.');
       action = yourApps;
     } else {
-      lines.push('To finish it, run setup again in a terminal on the server: sudo bash install.sh');
+      lines.push('To finish it, run setup again in a terminal on the server: ' + SETUP_COMMAND);
     }
   } else if (state === 'not_here') {
     lines.push('You can’t add it on this server: ' + text(item.reason, 'this computer can’t run it') + '.');
   } else if (state === 'terminal') {
     lines.push(
       text(item.why, 'Setup needs something only you can give, so you add it in a terminal.'),
-      'To add it, run  sudo bash install.sh  on the server and switch it on on the first page.'
+      'To add it, run  ' + SETUP_COMMAND + '  on the server and switch it on on the first page.'
     );
   } else if (state === 'card') {
     lines.push(text(item.why));
@@ -12278,7 +12356,8 @@ function renderAddApps() {
   if (!s.add_apps) {
     put('add-apps', [
       empty(
-        'NekoServer cannot show the list right now. Either the apps drive is not connected, or setup has not run since this update. Run setup once on the server: sudo bash install.sh'
+        'NekoServer cannot show the list right now. Either the apps drive is not connected, or setup has not run since this update. Run setup once on the server: ' +
+          SETUP_COMMAND
       )
     ]);
     return;

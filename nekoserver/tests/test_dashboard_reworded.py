@@ -345,5 +345,51 @@ class KeyedControlTests(unittest.TestCase):
         self.assertEqual(sent[-1][1], {'switch': 'off'})
 
 
+class QuotedCommandTests(unittest.TestCase):
+    """Commands and settings the page quotes inside its sentences (A7) are constants the
+    sentences take in, exactly as a person must type them, and the ones setup reads."""
+
+    APP = FrozenMarkerTests.APP
+    COMMANDS = {
+        'SETUP_COMMAND': 'sudo bash install.sh',
+        'TAILSCALE_UP_COMMAND': 'sudo tailscale up',
+        'SENSORS_DETECT_COMMAND': 'sudo sensors-detect',
+        'ACCEPTANCE_COMMAND': 'sudo python3 acceptance.py --profile full --save',
+        'ENABLE_SERVICE_COMMAND': 'sudo systemctl enable --now <name>',
+        'MY_CONFIG': 'my-config.json',
+        'ONBOARDING_KEY': '"onboarding"',
+        'STREAMING_OFF': '"streaming": false',
+        'RGB_OFF': '"rgb": false',
+        'FAN_CONTROL_OFF': '"fan_control": false',
+        'SECURITY_UPDATES_KEY': '"security_updates"',
+        'MONTHLY_UPDATES_OFF': '"system_updates_monthly": false',
+        'MAINTENANCE_KEY': 'maintenance',
+        'HEALTH_WAIT_KEY': 'health_wait_seconds',
+    }
+
+    def test_each_is_pinned_and_quoted_through_its_constant_only(self):
+        for name, wanted in self.COMMANDS.items():
+            self.assertEqual(FrozenMarkerTests().constant(name), wanted, name)
+            self.assertGreaterEqual(len(re.findall(rf'\b{name}\b', self.APP)), 2, name + ' is used')
+        self.assertIn("const RECOVER_COMMAND = SETUP_COMMAND + ' --recover';", self.APP)
+        self.assertIn("const SECURITY_UPDATES_OFF = SECURITY_UPDATES_KEY + ': false';", self.APP)
+        # No sentence holds them in its own words any more (each appears once: its constant).
+        for wanted in ('sudo bash install.sh', 'sudo tailscale up', 'sensors-detect', '"rgb": false', 'my-config.json'):
+            self.assertEqual(self.APP.count(wanted), 1, wanted)
+
+    def test_they_are_what_setup_and_its_tools_take(self):
+        def source(name):
+            return (ROOT / name).read_text()
+
+        self.assertIn('--recover)', source('install.sh'))
+        for flag in ("'--profile'", "'--save'", "'--manual'"):
+            self.assertIn(flag, source('acceptance.py'))
+        self.assertIn("'streaming'", source('config_checks.py'))
+        self.assertIn("for key in ('fan_control', 'rgb'):", source('modules/dashboard.py'))
+        maintenance = source('modules/maintenance.py')
+        self.assertIn("for key in ('security_updates', 'system_updates_monthly'):", maintenance)
+        self.assertIn("('health_wait_seconds', 300, 30, 1800)", maintenance)
+
+
 if __name__ == '__main__':
     unittest.main()
