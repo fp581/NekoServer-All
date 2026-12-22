@@ -248,15 +248,16 @@ class ReviewTests(unittest.TestCase):
         said = []
         with setup_progress.page('backup_times', {}):
             guided_setup.ask_backup_counts([app, host], lambda question='': '', said.append)
-        self.assertIn(app['rule'], said[0])
-        self.assertIn(host['rule'], said[1])
-        self.assertNotIn('exception', said[1])
+        self.assertIn(app['rule'], said[:3])
+        self.assertIn(host['rule'], said[4])
+        self.assertNotIn('exception', said[4])
         for keep in (0, 3):
             self.assertIn('One exception: when the HDD is too full', app_backup.retention(keep))
         self.assertNotIn('automatically', app_backup.retention(0))
-        # The window shows the same sentence, not words of its own.
+        # The window shows the same sentences (count.said, guided_setup.count_said), not words of its own.
+        self.assertIn(app['rule'], guided_setup.count_said(app))
         window = (ROOT / 'setup-gui/setup.js').read_text(encoding='utf-8')
-        self.assertIn('count.rule', window)
+        self.assertIn('count.said', window)
         self.assertNotIn('removed only after', window)
 
     def test_a_change_inside_one_to_seven_is_reviewed_the_same_way(self):

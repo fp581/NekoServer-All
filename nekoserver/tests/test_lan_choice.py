@@ -381,7 +381,7 @@ class SambaPasswordTests(unittest.TestCase):
         chosen = 'chosen-' + 'x' * 9  # made here, not a literal
         done, calls, said = self.password(['one', 'other', chosen, chosen])
         self.assertTrue(done)
-        self.assertEqual(said, ['The two did not match (or were empty). Try again.'])
+        self.assertEqual(said, ["The passwords didn't match, or were empty. Try again."])
         # Given to smbpasswd on its input, twice, never on its command line.
         self.assertEqual(calls, [(['smbpasswd', '-s', '-a', 'neko'], f'{chosen}\n{chosen}\n')])
 

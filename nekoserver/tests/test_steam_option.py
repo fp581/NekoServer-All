@@ -53,7 +53,7 @@ class BigPictureQuestionTests(unittest.TestCase):
             self.assertTrue(tv.big_picture(ctx, prompt, output=lambda line: None))
             self.assertEqual(ctx.config['tv'], {'wanted': True, 'big_picture': True})
             self.assertEqual(ctx.saved, 1)
-            self.assertIn('Start Steam in Big Picture when this PC starts?', asked[0])
+            self.assertIn('Open Steam in Big Picture mode when this PC starts?', asked[0])
             self.assertIn('Enter alone means yes', asked[0])
             # A later run takes the saved answer and asks nothing.
             self.assertTrue(tv.big_picture(ctx, typed(), output=lambda line: None))
@@ -89,7 +89,7 @@ class BigPictureQuestionTests(unittest.TestCase):
 
     def test_the_setup_window_shows_it_with_yes_as_its_main_button(self):
         page = questions.window('tv_big_picture')
-        self.assertEqual(page['title'], 'Start Steam in Big Picture when this PC starts?')
+        self.assertEqual(page['title'], 'Open Steam in Big Picture mode when this PC starts?')
         self.assertIn("Big Picture is Steam's full-screen view", page['hint'])
         self.assertEqual([choice['answer'] for choice in page['choices']], ['yes', 'no'])
         self.assertEqual(page['main'], 'yes')

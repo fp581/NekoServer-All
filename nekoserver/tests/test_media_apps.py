@@ -242,7 +242,7 @@ class NoOnAServerWithTheAppsTests(unittest.TestCase):
         self.assertIs(ctx.config['media_apps']['wanted'], False)
         said = '\n'.join(ctx.logs)
         self.assertIn(
-            'you switched off a group this server already has (Jellyfin, Immich). They are stopped in this run', said
+            'you switched off a group this server already has (Jellyfin and Immich). They are stopped in this run', said
         )
         self.assertIn('Nothing is deleted', said)
         self.assertEqual(self.kept(folder), before)
