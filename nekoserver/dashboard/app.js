@@ -118,6 +118,10 @@ function saveStore(key, value) {
 function joined(parts) {
   return parts.filter(Boolean).join(' · ');
 }
+/* Whole sentences said one after another in one paragraph; empty ones are left out. */
+function sentences(...said) {
+  return said.filter(Boolean).join(' ');
+}
 /* ---------- words for people ----------
  * So that every sentence can be translated as one whole (WRITING.md, "Writing for
  * translation"; plans/wording-overhaul/helpers.md shows each helper with an example). The
@@ -2265,16 +2269,7 @@ function vpnCard(s) {
     [level, word, said, id] = vpnState(v);
   card.append(el('strong', '', 'Downloads through a VPN'), marked(badge(level, word), 'vpn:' + id), el('p', '', said));
   if (text(v.message)) card.append(longText('', text(v.message)));
-  card.append(
-    el(
-      'p',
-      'muted',
-      filled('{file} {free}', {
-        file: VPN_FILES[v.file] || 'No VPN file saved yet.',
-        free: VPN_FREE_PLANS
-      })
-    )
-  );
+  card.append(el('p', 'muted', sentences(VPN_FILES[v.file] || 'No VPN file saved yet.', VPN_FREE_PLANS)));
   if (v.streaming) card.append(el('p', 'muted', VPN_STREAMING));
   if (v.state === 'unknown') return card;
   const on = v.wanted === true,
@@ -2367,12 +2362,12 @@ function renderApps() {
   ]);
   // Only apps that are set up have the restart menu, so the hint is given only then.
   const menu = shown.some(app => !CATALOG[app.id]?.shortcut && appState(app) !== 'not_set_up');
-  $('app-access-note').textContent = filled('{where} {menu}', {
-    where: LOCAL
+  $('app-access-note').textContent = sentences(
+    LOCAL
       ? 'Apps open on this computer. Favourites and settings are saved in this browser.'
       : 'Everyday apps open through Tailscale. Management apps open on your server itself.',
-    menu: menu ? APP_MENU_HOW : ''
-  }).trim();
+    menu ? APP_MENU_HOW : ''
+  );
 }
 
 /* ---------- attention ---------- */
@@ -8182,14 +8177,16 @@ const WORD_COLUMNS = new Set(['process', 'app']);
 function processRow(r) {
   const tr = el('tr');
   const closing = r.kind === 'desktop' && desktopAction(r)?.state === 'running' ? desktopAction(r) : null;
-  const owner = appName(r) || (r.kind === 'desktop' ? text(r.desktop, 'Desktop app') + ' (desktop)' : '—');
+  const owner =
+    appName(r) ||
+    (r.kind === 'desktop' ? filled('{app} (desktop)', { app: asGiven(text(r.desktop, 'Desktop app')) }) : '—');
   // Each cell: its column, the column's name (shown above it on a phone), what it says.
   const cells = [
     ['process', 'Process', text(r.name, '?'), closing ? closing.message : PROCESS_STATES[r.state]],
     ['app', 'App', owner],
-    ['cpu', 'Processor', pct(r.cpu)],
+    ['cpu', 'CPU', pct(r.cpu)],
     ['memory', 'Memory', bytes(r.memory)],
-    ['pid', 'Number', r.pid]
+    ['pid', 'Process ID', r.pid]
   ];
   for (const [column, label, value, sub] of cells) {
     const td = el('td', WORD_COLUMNS.has(column) ? '' : 'num');
@@ -8251,13 +8248,26 @@ function noProcessesRow(query) {
  * beside it, or "Waiting" before the first list came. */
 function processCount(p, rows, query, found) {
   if (state.processError) {
-    return state.processError;
+    return filled('Unavailable ({code})', { code: state.processError });
   }
   if (!state.processes) {
     return 'Waiting';
   }
   const all = counted(numeric(p.count) ? p.count : rows.length, { one: '{count} process', other: '{count} processes' });
-  return query ? joined([counted(found.length, { one: '{count} match', other: '{count} matches' }), all]) : all;
+  const parts = [all, ...processStates(p.by_state)];
+  return query
+    ? joined([counted(found.length, { one: '{count} match', other: '{count} matches' }), ...parts])
+    : joined(parts);
+}
+/* How many of them run and how many are paused right now, from the server's count by state
+ * (live.rs by_state, the kernel's letters, counted before the list is cut off); nothing
+ * from a server that does not send it. */
+function processStates(byState) {
+  const states = object(byState);
+  return [
+    numeric(states.R) ? counted(states.R, { one: '{count} running', other: '{count} running' }) : '',
+    count(states.T) ? counted(states.T, { one: '{count} paused', other: '{count} paused' }) : ''
+  ];
 }
 /* Whether a process row is found by what was typed in the search box: its name, its app's
  * name, its app's id (the same in every language) or its number. */
@@ -8275,15 +8285,15 @@ function renderProcesses() {
   setBadge('process-count', state.processError ? 'warning' : 'neutral', processCount(p, rows, query, shown));
   const page = shown.slice(state.processPage * 50, (state.processPage + 1) * 50);
   put('process-rows', page.length ? page.map(processRow) : [noProcessesRow(query)]);
-  $('process-page').textContent = 'Page ' + (state.processPage + 1) + ' of ' + pages;
+  $('process-page').textContent = filled('Page {page} of {pages}', { page: state.processPage + 1, pages });
   $('process-prev').disabled = state.processPage === 0;
   $('process-next').disabled = state.processPage >= pages - 1;
-  $('process-note').textContent =
-    '100% processor means one full core, so busy programs can go above 100%. ' +
-    MENU_HOW +
-    ' a program to restart its app or close a desktop app.' +
-    (p.truncated ? ' ' + filled('Only the {count} busiest are listed.', { count: listedProcesses(rows) }) : '') +
-    (count(p.skipped) ? ' Some process details were unavailable.' : '');
+  $('process-note').textContent = sentences(
+    '100% CPU means one full core, so busy programs can go above 100%.',
+    PROCESS_MENU_HOW,
+    p.truncated ? filled('Only the {count} busiest are listed.', { count: listedProcesses(rows) }) : '',
+    count(p.skipped) ? 'Some process details were unavailable.' : ''
+  );
 }
 
 /* ---------- app controls ----------
@@ -8321,7 +8331,7 @@ function runningJob() {
 function menuButton(name, items) {
   const b = button('⋯', e => openMenu(items(), e), 'menu-button');
   b.setAttribute('aria-haspopup', 'menu');
-  b.setAttribute('aria-label', 'Actions for ' + name);
+  b.setAttribute('aria-label', filled('Actions for {name}', { name: asGiven(name) }));
   return b;
 }
 function restartItem(id) {
@@ -8330,10 +8340,10 @@ function restartItem(id) {
     action = actionFor('app:' + id);
   const why = firstOf(
     [
-      [!state.control || state.controlError, 'NekoServer can’t reach the app controls right now (the control service)'],
-      [state.control?.apps?.available === false, 'App controls are switched off on this server. Run setup again'],
+      [!state.control || state.controlError, 'Can’t reach the control service right now'],
+      [state.control?.apps?.available === false, 'App controls are off on this server. Run setup again'],
       [action?.state === 'running', 'Restarting now…'],
-      [busy, 'Wait until ' + busy + ' has finished. Restarting now could disturb it.']
+      [busy, filled('Wait until {task} has finished. Restarting now could disturb it.', { task: asGiven(busy) })]
     ],
     ''
   );
@@ -8357,19 +8367,23 @@ function appMenu(app) {
 function desktopMenu(r, name) {
   const label = text(r.desktop, name);
   const inside = startedFromApp(r, name, label);
-  const what = inside ? label + ' and everything started from it' : 'it';
+  const named = { app: asGiven(label), program: asGiven(name) };
   return {
-    title: inside ? name + ' · belongs to ' + label : label,
+    title: inside ? filled('{program} · belongs to {app}', named) : label,
     subtitle: 'Opened on the desktop',
     items: [
       {
-        label: inside ? 'Close ' + label + '…' : 'Close app…',
-        detail: 'Asks ' + what + ' to quit. Save your work in it first',
+        label: inside ? filled('Close {app}…', named) : 'Close app…',
+        detail: inside
+          ? filled('Asks {app} and everything started from it to quit. Save your work first', named)
+          : 'Asks it to quit. Save your work in it first',
         run: () => confirmClose(r, label)
       },
       {
-        label: inside ? 'Force close ' + label + '…' : 'Force close…',
-        detail: 'Stops ' + what + ' at once. Unsaved work is lost',
+        label: inside ? filled('Force close {app}…', named) : 'Force close app…',
+        detail: inside
+          ? filled('Stops {app} and everything started from it at once. Unsaved changes will be lost', named)
+          : 'Stops it at once. Unsaved changes will be lost',
         danger: true,
         run: () => confirmForce(r, label)
       }
@@ -8391,21 +8405,16 @@ function processMenu(r) {
     return desktopMenu(r, name);
   }
   if (r.kind === 'app' || r.kind === 'app_part') {
-    const app = appSpec(r.app)?.name || r.app;
-    const items =
-      r.kind === 'app_part'
-        ? [
-            {
-              label: 'Protected',
-              detail: 'You can’t stop ' + app + '’s ' + (r.service === 'redis' ? 'cache' : 'database') + ' on its own',
-              disabled: true
-            }
-          ]
-        : [];
+    const named = { app: asGiven(appSpec(r.app)?.name || r.app) };
+    const part =
+      r.service === 'redis'
+        ? 'You can’t stop this cache separately. Restart {app} instead.'
+        : 'You can’t stop this database separately. Restart {app} instead.';
+    const items = r.kind === 'app_part' ? [{ label: 'Protected', detail: filled(part, named), disabled: true }] : [];
     return {
       title: name,
-      subtitle: 'Belongs to ' + app,
-      items: [...items, { ...restartItem(r.app), label: 'Restart ' + app }]
+      subtitle: filled('Belongs to {app}', named),
+      items: [...items, { ...restartItem(r.app), label: filled('Restart {app}', named) }]
     };
   }
   return {
@@ -8501,7 +8510,7 @@ function signedIn() {
   return state.control?.access?.signed_in === true;
 }
 const APP_PIN =
-  'To change your apps or NekoServer (a restart, an update, an upgrade), you need your PIN on every device, the server too.';
+  'Restarting, updating or upgrading your apps and NekoServer needs your PIN on every device, including the server.';
 function withPin(then) {
   if (signedIn()) {
     then();
@@ -8551,53 +8560,61 @@ function confirmDialog(eyebrow, title, message, action, run, danger = false) {
   openDialog(eyebrow, title, [...said, row]);
   requestAnimationFrame(() => cancel.focus());
 }
+/* A restart stops each part (giving it a minute to quit) and starts it again (apps.rs
+ * restart_app): usually a minute or two, not a promise. Immich and Nextcloud keep their
+ * database running (restart_plan). */
 function confirmRestart(id, name) {
+  const named = { app: asGiven(name) };
+  const said = [
+    filled(
+      'Anyone using {app} will be disconnected while it restarts, usually for a minute or two. This page shows when it’s back.',
+      named
+    ),
+    ...(['immich', 'nextcloud'].includes(id) ? ['Its database keeps running.'] : [])
+  ];
   withPin(() =>
-    confirmDialog(
-      'RESTART APP',
-      'Restart ' + name + '?',
-      'People using ' +
-        name +
-        ' lose their connection for a minute or so.' +
-        (['immich', 'nextcloud'].includes(id) ? ' Its database keeps running.' : '') +
-        ' This dashboard shows when it is back.',
-      'Restart ' + name,
-      () => appAction('app-restart', { app: id }, 'Restarting ' + name + '…')
+    confirmDialog('', filled('Restart {app}?', named), said, filled('Restart {app}', named), () =>
+      appAction('app-restart', { app: id }, filled('Restarting {app}…', named))
     )
   );
 }
 function closeDesktop(r, force) {
-  const label = text(r.desktop, text(r.name, 'the app'));
+  const named = { app: asGiven(text(r.desktop, text(r.name, 'the app'))) };
   withPin(() =>
     appAction(
       force ? 'desktop-force' : 'desktop-close',
       { pid: r.pid, start: r.start },
-      (force ? 'Force closing ' : 'Closing ') + label + '…'
+      force ? filled('Force closing {app}…', named) : filled('Closing {app}…', named)
     )
   );
 }
 /* Close sends Linux's ordinary "please quit" signal. Many apps save or ask first, but
  * not all of them do, so it is confirmed like Force close. */
 function confirmClose(r, label) {
+  const named = { app: asGiven(label) };
   confirmDialog(
-    'CLOSE APP',
-    'Close ' + label + '?',
-    'NekoServer asks it to quit. Some apps save first or ask you, but others quit straight away. Anything not saved in ' +
-      label +
-      ' may be lost. If you can, save your work in it on the server first.',
-    'Close ' + label,
+    '',
+    filled('Close {app}?', named),
+    filled(
+      'NekoServer asks {app} to quit. Some apps save first or ask you, but others quit straight away, and anything not saved may be lost. If you can, save your work in it on the server first.',
+      named
+    ),
+    filled('Close {app}', named),
     () => closeDesktop(r, false),
     true
   );
 }
+/* Force close, kept apart from Close: it says that unsaved changes will be lost. */
 function confirmForce(r, label) {
+  const named = { app: asGiven(label) };
   confirmDialog(
-    'FORCE CLOSE',
-    'Force close ' + label + '?',
-    'It stops at once, with no chance to save. Anything not saved in ' +
-      label +
-      ' is lost. Try Close app first if you haven’t.',
-    'Force close ' + label,
+    '',
+    filled('Force close {app}?', named),
+    filled(
+      '{app} stops at once, with no chance to save. Unsaved changes will be lost. If you haven’t yet, try closing it normally first.',
+      named
+    ),
+    filled('Force close {app}', named),
     () => closeDesktop(r, true),
     true
   );
@@ -9839,6 +9856,7 @@ function note(message) {
 }
 function openDialog(eyebrow, title, children) {
   $('dialog-eyebrow').textContent = eyebrow;
+  $('dialog-eyebrow').hidden = !eyebrow; // a title that says it all needs no line above it
   $('dialog-title').textContent = title;
   put('dialog-content', children);
   if (!$('dialog').open) {

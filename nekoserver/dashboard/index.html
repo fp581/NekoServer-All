@@ -353,24 +353,22 @@
         <section class="panel" data-page="processes">
           <header class="section-head with-cat" data-cat="processes">
             <div>
-              <span class="eyebrow">WHAT'S RUNNING</span>
               <h2>Processes</h2>
-              <p>Programs running on the server, including inside your apps. This page shows only their names.</p>
             </div>
             <span class="badge neutral" id="process-count">Waiting</span>
           </header>
           <div class="process-controls">
             <label class="search"
               ><span class="sr-only">Find a process</span><span aria-hidden="true">⌕</span
-              ><input type="search" id="process-search" placeholder="Name, app or number…" autocomplete="off"
+              ><input type="search" id="process-search" placeholder="Name, app or process ID…" autocomplete="off"
             /></label>
             <label class="select"
               >Sort by
               <select id="process-sort">
-                <option value="cpu">Processor</option>
+                <option value="cpu">CPU</option>
                 <option value="memory">Memory</option>
                 <option value="name">Name</option>
-                <option value="pid">Number</option>
+                <option value="pid">Process ID</option>
               </select></label
             >
           </div>
@@ -380,9 +378,9 @@
                 <tr>
                   <th scope="col">Process</th>
                   <th scope="col">App</th>
-                  <th scope="col" class="num">Processor</th>
+                  <th scope="col" class="num">CPU</th>
                   <th scope="col" class="num">Memory</th>
-                  <th scope="col" class="num">Number</th>
+                  <th scope="col" class="num">Process ID</th>
                 </tr>
               </thead>
               <tbody id="process-rows"></tbody>

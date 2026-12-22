@@ -116,15 +116,6 @@
   "checkDialog": {
    "spliced value": 1
   },
-  "confirmClose": {
-   "spliced value": 1
-  },
-  "confirmForce": {
-   "spliced value": 1
-  },
-  "confirmRestart": {
-   "spliced value": 1
-  },
   "confirmTakeAway": {
    "spliced value": 1
   },
@@ -141,9 +132,6 @@
    "case change": 1,
    "grammar in code": 1,
    "spliced value": 1
-  },
-  "desktopMenu": {
-   "spliced value": 2
   },
   "driveOffer": {
    "spliced value": 1
@@ -307,12 +295,6 @@
    "spliced value": 1
   },
   "recommendedSourcesCard": {
-   "spliced value": 1
-  },
-  "renderProcesses": {
-   "spliced value": 2
-  },
-  "restartItem": {
    "spliced value": 1
   },
   "restoreTried": {

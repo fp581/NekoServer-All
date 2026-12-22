@@ -117,7 +117,9 @@ class DashboardPageTests(unittest.TestCase):
                 'does not install by itself (you chose another version for the next update night)',
             ],
         )
-        self.assertIn('an update, an upgrade), you need your PIN', (ROOT / 'dashboard/app.js').read_text())
+        self.assertIn(
+            'updating or upgrading your apps and NekoServer needs your PIN', (ROOT / 'dashboard/app.js').read_text()
+        )
         # A new major version never installs by itself: the newest one of the same major does.
         major = {**old, 'version': '11.0.0', 'first_seen': now - 8 * day, 'major': True}
         [said] = page(('waitingWhen', {'waiting': [major, old], 'now': now}))
