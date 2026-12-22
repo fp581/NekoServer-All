@@ -661,24 +661,6 @@
    "English list": 1
   }
  },
- "modules/network_storage.py": {
-  "asked_folders": {
-   "English list": 1
-  },
-  "chosen_targets": {
-   "English list": 1,
-   "spliced value": 1
-  },
-  "described": {
-   "English list": 1
-  },
-  "install_tools": {
-   "English list": 1
-  },
-  "saved_settings": {
-   "English list": 1
-  }
- },
  "modules/nextcloud.py": {
   "finish_install": {
    "spliced value": 1
@@ -730,34 +712,6 @@
    "English list": 1
   },
   "switch_off": {
-   "spliced value": 1
-  }
- },
- "modules/samba.py": {
-  "account_made": {
-   "spliced value": 1
-  },
-  "how_to_open": {
-   "English list": 1,
-   "spliced value": 1
-  },
-  "run": {
-   "English list": 1,
-   "spliced value": 1
-  },
-  "share_config": {
-   "English list": 1,
-   "spliced value": 1
-  }
- },
- "modules/server_os.py": {
-  "hdd_policy_on": {
-   "spliced value": 1
-  },
-  "journal_limits": {
-   "spliced value": 4
-  },
-  "run": {
    "spliced value": 1
   }
  },

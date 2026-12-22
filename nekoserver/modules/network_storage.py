@@ -21,6 +21,7 @@ login if the NAS asks for one), logs in to them for good (again at every start),
 them with their identity, size and filesystem for the drive questions that follow."""
 
 import questions
+from translatable import filled, listed, technical
 import json
 import os
 import re
@@ -328,11 +329,23 @@ def saved_settings(iqn, portal, run=subprocess.run):
     shown = run_tool(['iscsiadm', '-m', 'node', '-T', iqn, '-p', portal], 30, run)
     values = {k: v for k, _, v in (line.partition(' = ') for line in (shown.stdout or '').splitlines()) if _}
     wrong = [name for name, value in KEPT.items() if values.get(name, '').strip() != value]
-    if shown.returncode or wrong:
+    if shown.returncode:
+        raise RuntimeError(filled(SETTINGS_UNREADABLE, target=technical(iqn)))
+    if wrong:
         raise RuntimeError(
-            f'The saved settings of {iqn} do not say what setup wrote ({", ".join(wrong) or "unreadable"}), so the '
-            'drive would not come back as it should after a restart. Nothing was opened. Run setup again.'
+            filled(SETTINGS_NOT_KEPT, target=technical(iqn), settings=listed([technical(name) for name in wrong]))
         )
+
+
+# The NAS target's saved settings, read back after setup wrote them.
+SETTINGS_UNREADABLE = (
+    'Setup could not read back the saved settings of {target}, so the drive might not come back as it should after '
+    'a restart. Nothing was opened. Run setup again.'
+)
+SETTINGS_NOT_KEPT = (
+    'The saved settings of {target} do not say what setup wrote ({settings}), so the drive would not come back as '
+    'it should after a restart. Nothing was opened. Run setup again.'
+)
 
 
 def patient(iqn, sessions=SESSIONS, block=Path('/sys/block'), by_path=BY_PATH):
@@ -428,7 +441,7 @@ def described(disk, row):
     """One LUN as setup lists it: where it comes from, its size, what is on it."""
     filesystems = [r for r in [row, *row.get('children', [])] if r.get('fstype')]
     held = (
-        ', '.join(f"{r.get('fstype')} (UUID {r.get('uuid')})" for r in filesystems)
+        listed([technical(f"{r.get('fstype')} (UUID {r.get('uuid')})") for r in filesystems], 'plain')
         if filesystems
         else 'empty: no filesystem yet'
     )
@@ -457,8 +470,15 @@ def install_tools(log):
     for unit in units:
         done = run_tool(['systemctl', 'enable', '--now', unit], 120)
         if done.returncode:
-            raise RuntimeError(f'Could not start {unit}: {(done.stderr or "").strip()[:200]}')
-    log('iSCSI tools ready (' + ', '.join(units) + ')')
+            raise RuntimeError(
+                filled(
+                    'Setup could not start {unit}, which opens the NAS drive, so the NAS drive is not set up. Run '
+                    'setup again; if this comes back, look at  sudo systemctl status {unit} . systemctl said: {said}',
+                    unit=technical(unit),
+                    said=technical((done.stderr or '').strip()[:200]),
+                )
+            )
+    log(filled('iSCSI tools ready ({units}).', units=listed([technical(unit) for unit in units])))
     return family
 
 
@@ -495,9 +515,12 @@ def chosen_targets(found, saved, input_fn, out_fn):
     if missing:
         # Never saved without them: the drive on it would be forgotten.
         raise RuntimeError(
-            'The NAS does not offer ' + ', '.join(missing) + ' now, which NekoServer uses. Check on the NAS that the '
-            'target is there and allows this PC, then run setup again. To stop using it on purpose, take it out of '
-            '"targets" under "network_storage" in my-config.json first. Nothing was changed.'
+            filled(
+                'The NAS does not offer {targets} now, which NekoServer uses. Check on the NAS that the target is '
+                'there and allows this server, then run setup again. To stop using it on purpose, take it out of '
+                '"targets" under "network_storage" in my-config.json first. Nothing was changed.',
+                targets=listed([technical(iqn) for iqn in missing]),
+            )
         )
     if saved:
         return list(saved)
@@ -908,10 +931,12 @@ def asked_folders(config, saved, found, input_fn, out_fn, left_out=()):
             out_fn(f'  {n}) {folder}  (for: {who})')
     if left_out:
         out_fn(
-            'Not offered: '
-            + ', '.join(printable(folder) for folder in left_out)
-            + f'. {nfs_exports.FOLDER_RULE}. To use one of them, rename it on the NAS (or share another folder), '
-            'then run setup again.'
+            filled(
+                'Not offered: {folders}. {rule}. To use one of them, rename it on the NAS (or share another folder), '
+                'then run setup again.',
+                folders=listed([technical(printable(folder)) for folder in left_out]),
+                rule=nfs_exports.FOLDER_RULE,
+            )
         )
     if not found:
         out_fn(
