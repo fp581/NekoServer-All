@@ -113,7 +113,7 @@ class HardwareVideoMemoryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             report = Path(d) / 'reports/hardware-video.json'
             report.parent.mkdir()
-            report.write_text(json.dumps({'apps': {'jellyfin': hv.SWITCHED_OFF}}))
+            report.write_text(json.dumps({'apps': {'jellyfin': hv.REPORT_FIXED[hv.Code.SWITCHED_OFF]}}))
             ctx = mock.Mock(apply=True, config={'data_mount': d, 'media': {'services': ['jellyfin']}})
             with (
                 mock.patch.object(hv.gpu, 'graphics', return_value=[]),
@@ -179,7 +179,7 @@ class ChipTakenOutTests(unittest.TestCase):
         self.assertEqual(self.with_chip(self.works), self.on_qsv)
         self.assertEqual(self.without_chip(), self.hv.State(self.hv.Code.CHIP_AWAY))
         self.assertEqual(self.jellyfin.accel, 'none')  # Jellyfin converts in software now
-        self.assertTrue(any('switched off in the app' in line for line in self.said), self.said)
+        self.assertTrue(any('Hardware video is off in Jellyfin for now' in line for line in self.said), self.said)
         # A second run without the chip changes nothing and remembers the same.
         self.assertEqual(self.without_chip(), self.hv.State(self.hv.Code.CHIP_AWAY))
         # The chip is back: on again, never taken for "you switched it off".
@@ -227,7 +227,7 @@ class ChipTakenOutTests(unittest.TestCase):
         self.with_chip(self.works)
         self.jellyfin.accel = 'none'  # you switch it off
         self.with_chip(self.works)
-        with mock.patch.object(self.hv, 'SWITCHED_OFF', 'Made-up words for a switched-off app'):
+        with mock.patch.dict(self.hv.STATE_WORDS, {self.hv.Code.SWITCHED_OFF: 'Made-up words for a switched-off app'}):
             self.with_chip(self.works)
         self.assertEqual(self.jellyfin.accel, 'none')
 
@@ -235,7 +235,7 @@ class ChipTakenOutTests(unittest.TestCase):
         """The Quick Sync setup made on a chip that fails it is replaced, whatever its words."""
         self.with_chip(self.works)
         no_qsv = lambda app, node: {'codecs': ['h264'], 'encode': True, 'qsv': False}
-        with mock.patch.object(self.hv, 'ON_WORDS', 'Hardware video in use ({method})'):
+        with mock.patch.dict(self.hv.STATE_WORDS, {self.hv.Code.ON: 'Hardware video in use ({method})'}):
             self.with_chip(no_qsv)
         self.assertEqual(self.jellyfin.accel, 'vaapi')
 

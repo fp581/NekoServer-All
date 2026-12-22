@@ -706,7 +706,7 @@ class HardwareVideoTests(unittest.TestCase):
             'immich', chip, entry, fake, {'codecs': ['h264', 'hevc'], 'encode': True}, before=None, several=True
         )
         self.assertEqual(result, hv.State(hv.Code.ASK_DEVICE, 'qsv', '/dev/dri/renderD129'))
-        self.assertIn('choose /dev/dri/renderD129', hv.words('immich', result))
+        self.assertIn('Choose /dev/dri/renderD129', hv.words('immich', result))
         self.assertEqual(saved, {})
         # One chip only: their setting can't pick a wrong one.
         self.assertEqual(

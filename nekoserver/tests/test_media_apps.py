@@ -348,7 +348,7 @@ class StepTests(unittest.TestCase):
                 onboarding,
                 'Connecting the apps: Movies and shows and the downloads are switched off, so there is nothing to connect',
             ),
-            (hardware_video, 'Hardware video: neither Jellyfin nor Immich runs on this server; nothing to switch over'),
+            (hardware_video, 'Hardware video: neither Jellyfin nor Immich runs on this server, so there is nothing to switch on.'),
         ):
             with self.subTest(step=step.__name__):
                 ctx = context(config)
