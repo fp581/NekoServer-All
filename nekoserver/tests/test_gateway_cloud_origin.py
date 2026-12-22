@@ -309,7 +309,9 @@ class ReadinessTests(unittest.TestCase):
             mock.patch.object(gateway_tools.host, 'snap_docker', return_value=False),
             mock.patch('acceptance.containers', return_value=rows),
         ):
-            with self.assertRaisesRegex(RuntimeError, r'No app address was added: Music / navidrome does not use .*\(sudo docker ps -a'):
+            with self.assertRaisesRegex(
+                RuntimeError, r'No app address was added: Music / navidrome does not use .*\(sudo docker ps -a'
+            ):
                 gateway_tools.readiness(dict(self.CONFIG))
 
     def test_a_container_still_starting_is_waited_for_whatever_its_words(self):

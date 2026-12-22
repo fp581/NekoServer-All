@@ -518,7 +518,10 @@ class PlanTests(unittest.TestCase):
     def test_apps_and_mounts_say_what_they_do(self):
         self.assertEqual(
             self.plan.groups['apps']['notes'],
-            ['Remove the containers of neko-immich and neko-jellyfin', 'Remove the Docker networks neko-jellyfin_default'],
+            [
+                'Remove the containers of neko-immich and neko-jellyfin',
+                'Remove the Docker networks neko-jellyfin_default',
+            ],
         )
         notes = '\n'.join(self.plan.groups['mounts']['notes'])
         self.assertIn('UUID=aaaa-1111 /srv/nekoserver', notes)
