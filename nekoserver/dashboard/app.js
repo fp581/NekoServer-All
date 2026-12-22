@@ -12884,11 +12884,11 @@ function renderDrives() {
 const ADD = { choices: {}, asked: null };
 const ADD_BADGES = {
   installed: ['pass', 'Installed'],
-  needs_you: ['needs_setup', 'Needs you'],
+  needs_you: ['needs_setup', 'Action required'],
   unfinished: ['needs_setup', 'Stopped half way'],
   addable: ['neutral', 'Not added'],
   card: ['neutral', 'Not added'],
-  terminal: ['neutral', 'Added in setup'],
+  terminal: ['neutral', 'Add it in setup'],
   needs_first: ['neutral', 'Not yet available'],
   not_here: ['neutral', 'Not on this server']
 };
@@ -12911,10 +12911,10 @@ function addCard(item, s = {}, busy = false) {
   if (item.id === 'download_vpn' && s.download_vpn?.on === true) {
     state = 'installed';
   }
-  const [badgeState, label] = ADD_BADGES[state] || ['neutral', 'Unknown yet'];
+  const [badgeState, label] = ADD_BADGES[state] || ['neutral', 'Unknown'];
   const lines = [text(item.explanation)];
   if (text(item.small)) lines.push(text(item.small));
-  if (text(item.requires) && state !== 'installed') lines.push('Needs: ' + text(item.requires));
+  if (text(item.requires) && state !== 'installed') lines.push(filled('Needs: {what}', { what: text(item.requires) }));
   const links = [];
   const offer = addOffer(item, state, busy);
   const action = offer.action;
@@ -12943,21 +12943,27 @@ function addOffer(item, state, busy) {
   // Add or Try again button.
   const added = text(item.way) === 'add';
   const add = again =>
-    added ? { kind: 'add', again, label: again ? 'Try again' : 'Add', disabled: busy, words: '' } : null;
-  const yourApps = { kind: 'open', label: 'Open Your apps', href: '#apps', disabled: false };
+    added ? { kind: 'add', again, label: again ? 'Retry' : 'Add', disabled: busy, words: '' } : null;
+  const yourApps = { kind: 'open', label: 'Open Apps', href: '#apps', disabled: false };
   if (state === 'needs_you') {
-    lines.push('Still to do: ' + text(item.reason, 'something only you can do') + '.');
-    // Once that is done, Try again finishes it from here.
+    lines.push(filled('Still to do: {what}.', { what: text(item.reason, 'something only you can do') }));
+    // Once that is done, Retry finishes it from here.
     action = add(true);
   } else if (state === 'unfinished') {
     lines.push(
-      'It is switched on, but its setup stopped half way' + (text(item.reason) ? ': ' + text(item.reason) : '.')
+      text(item.reason)
+        ? filled('It is switched on, but its setup stopped half way: {why}', { why: text(item.reason) })
+        : 'It is switched on, but its setup stopped half way.'
     );
     // Its own way when this page does not add it.
     if (added) {
       action = add(true);
     } else if (text(item.way) === 'card') {
-      lines.push('To finish it, use the ' + text(item.title, 'its') + ' card on Your apps.');
+      lines.push(
+        text(item.title)
+          ? filled('To finish it, use the {app} card on Apps.', { app: asGiven(text(item.title)) })
+          : 'To finish it, use its card on Apps.'
+      );
       action = yourApps;
     } else {
       lines.push(
@@ -12967,7 +12973,9 @@ function addOffer(item, state, busy) {
       );
     }
   } else if (state === 'not_here') {
-    lines.push('You can’t add it on this server: ' + text(item.reason, 'this computer can’t run it') + '.');
+    lines.push(
+      filled('You can’t add it on this server: {why}.', { why: text(item.reason, 'your server can’t run it') })
+    );
   } else if (state === 'terminal') {
     lines.push(
       text(item.why, 'Setup needs something only you can give, so you add it in a terminal.'),
@@ -12979,7 +12987,7 @@ function addOffer(item, state, busy) {
     lines.push(text(item.why));
     action = yourApps;
   } else if (state === 'needs_first') {
-    lines.push('You can add it once this is on: ' + text(item.reason) + '.');
+    lines.push(filled('You can add it once this is on: {what}.', { what: text(item.reason) }));
   } else if (state === 'addable') {
     action = add(false);
   }
@@ -13013,33 +13021,40 @@ function addProgress(job) {
   };
   if (status === 'running') {
     const step = object(job.step);
-    shown.heading = 'Adding ' + title;
+    shown.heading = filled(ADD_HEADINGS.running, { app: asGiven(title) });
     if (numeric(step.index) && numeric(step.count) && step.count > 0) {
       const at = Math.min(step.index, step.count);
-      shown.step = 'Step ' + at + ' of ' + step.count + ': ' + text(step.title, 'setting up');
+      shown.step = filled('Step {at} of {count}: {step}', {
+        at,
+        count: step.count,
+        step: text(step.title, 'setting up')
+      });
       shown.percent = Math.floor((100 * (at - 1)) / step.count);
     } else {
       shown.step = 'Getting setup ready';
       shown.percent = 0;
     }
-  } else if (status === 'pass') {
-    shown.heading = title + ' is added';
-  } else if (status === 'needs_you') {
-    shown.heading = title + ' still needs you';
-  } else if (status === 'fail') {
-    shown.heading = 'Adding ' + title + ' failed';
-  } else if (status === 'refused') {
-    shown.heading = title + ' was not added';
-  } else if (status === 'stopped') {
-    shown.heading = 'Adding ' + title + ' stopped half way';
-    shown.lines = [
-      'The server restarted, or someone stopped the add, while setup was running. Press Try again on its card, and setup carries on where it stopped.'
-    ];
+  } else if (Object.hasOwn(ADD_HEADINGS, status)) {
+    shown.heading = filled(ADD_HEADINGS[status], { app: asGiven(title) });
   } else {
     return null;
   }
+  if (status === 'stopped') {
+    shown.lines = [
+      'Setup stopped before it finished, perhaps because your server restarted. Select Retry on its card, and setup continues where it stopped.'
+    ];
+  }
   return shown;
 }
+/* The heading of the add at work, or of the last one, by its status. */
+const ADD_HEADINGS = {
+  running: 'Adding {app}',
+  pass: '{app} is added',
+  needs_you: 'Finish setting up {app}',
+  fail: 'Couldn’t add {app}',
+  refused: '{app} was not added',
+  stopped: 'Adding {app} stopped half way'
+};
 function addProgressBox(job) {
   const p = addProgress(job);
   if (!p) return null;
@@ -13058,13 +13073,13 @@ function addProgressBox(job) {
       el(
         'p',
         'section-note',
-        'It carries on if you close this page. This page shows how far it is about once a minute.'
+        'It continues if you close this page. This page updates its progress about once a minute.'
       )
     );
   }
   for (const line of p.lines) box.append(el('p', '', line));
   for (const l of p.links) box.append(outsideLink(text(l.label, l.url), l.url));
-  if (p.guide) box.append(outsideLink('The guide', p.guide));
+  if (p.guide) box.append(outsideLink(READ_GUIDE, p.guide));
   if (p.log.length) {
     const log = el('pre', 'add-log');
     log.textContent = p.log.join('\n');
@@ -13072,16 +13087,17 @@ function addProgressBox(job) {
   }
   return box;
 }
+const READ_GUIDE = 'Read the guide';
 function confirmAdd(item, option) {
-  const title = text(item.title, 'it');
+  const named = { app: asGiven(text(item.title, '?')) };
   withPin(() =>
     confirmDialog(
-      'ADD APPS',
-      'Add ' + title + '?',
+      '',
+      filled('Add {app}?', named),
       'Setup installs it with your saved settings and connects it to your other apps, the same way it set up the others. It takes from a few minutes to half an hour, and your apps may restart while it runs. You can close this page in the meantime.',
-      'Add ' + title,
+      filled('Add {app}', named),
       () =>
-        appAction('app-add', { item: item.id, option: !!option }, 'Adding ' + title + '…', () => {
+        appAction('app-add', { item: item.id, option: !!option }, filled('Adding {app}…', named), () => {
           ADD.asked = state.status?.generated_at ?? null;
           render();
         })
@@ -13117,7 +13133,7 @@ function addActionNode(item, card) {
     nodes.push(a);
   }
   for (const l of card.links) nodes.push(outsideLink(text(l.label), l.url));
-  if (text(item.guide)) nodes.push(outsideLink('The guide', item.guide));
+  if (text(item.guide)) nodes.push(outsideLink(READ_GUIDE, item.guide));
   return nodes;
 }
 function addCardNode(item, items, s, busy) {

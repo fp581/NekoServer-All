@@ -58,7 +58,7 @@ class AddAppsTryAgainTests(unittest.TestCase):
             ('addRetry', {'item': self.item('unfinished'), 's': self.reading(True)}),
             ('addRetry', {'item': self.item('addable'), 's': self.reading(False)}),
         )
-        for answers in both(*calls, reword={'Try again': 'Have another go'}):
+        for answers in both(*calls, reword={'Retry': 'Have another go'}):
             unticked, ticked, fresh = answers
             self.assertFalse(unticked['ticked'], 'a tick taken off stays off')
             self.assertEqual(unticked['sent'][0][1]['option'], False)

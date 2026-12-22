@@ -1247,14 +1247,14 @@ class CatCompanionTests(unittest.TestCase):
         self.assertIsNone(terminal['action'])
         self.assertTrue(any('sudo bash install.sh' in line for line in terminal['lines']))
         self.assertEqual(
-            card['action'], {'kind': 'open', 'label': 'Open Your apps', 'href': '#apps', 'disabled': False}
+            card['action'], {'kind': 'open', 'label': 'Open Apps', 'href': '#apps', 'disabled': False}
         )
         self.assertEqual(vpn_on['state'], 'installed')
-        self.assertEqual(needs_you['label'], 'Needs you')
-        self.assertEqual(needs_you['action']['label'], 'Try again')
+        self.assertEqual(needs_you['label'], 'Action required')
+        self.assertEqual(needs_you['action']['label'], 'Retry')
         self.assertEqual((needs_you['state'], needs_you['action']['again']), ('needs_you', True))
         self.assertIn('Still to do: Sign in to Steam on the TV.', needs_you['lines'])
-        self.assertEqual(unfinished['action']['label'], 'Try again')
+        self.assertEqual(unfinished['action']['label'], 'Retry')
         self.assertIs(unfinished['action']['again'], True)
         self.assertTrue(any('sudo tailscale up' in line for line in nest['lines']))
         self.assertEqual(nest['links'][0]['url'], 'https://login.tailscale.com/admin/machines')
@@ -1331,8 +1331,8 @@ class CatCompanionTests(unittest.TestCase):
         self.assertIn(
             'To finish it, run setup again in a terminal on the server: sudo bash install.sh', terminal['lines']
         )
-        self.assertIn('To finish it, use the Downloads through a VPN card on Your apps.', vpn['lines'])
-        self.assertEqual(vpn['action'], {'kind': 'open', 'label': 'Open Your apps', 'href': '#apps', 'disabled': False})
+        self.assertIn('To finish it, use the Downloads through a VPN card on Apps.', vpn['lines'])
+        self.assertEqual(vpn['action'], {'kind': 'open', 'label': 'Open Apps', 'href': '#apps', 'disabled': False})
 
     def test_no_part_outside_the_add_list_can_show_an_add_or_try_again_button(self):
         sys.path.insert(0, str(ROOT))
@@ -1393,11 +1393,11 @@ class CatCompanionTests(unittest.TestCase):
         self.assertEqual(running['log'], ['[..] START media'])
         self.assertEqual(running['links'], [])  # only https links
         self.assertEqual((starting['step'], starting['percent']), ('Getting setup ready', 0))
-        self.assertEqual(needs_you['heading'], 'Steam on your TV still needs you')
+        self.assertEqual(needs_you['heading'], 'Finish setting up Steam on your TV')
         self.assertEqual(needs_you['lines'], ['Steam on your TV: Sign in to Steam on the TV'])
         self.assertTrue(needs_you['guide'].endswith('TV-SETUP.md'))
-        self.assertIn('Press Try again', stopped['lines'][0])
-        self.assertEqual(failed['heading'], 'Adding Nextcloud failed')
+        self.assertIn('Select Retry', stopped['lines'][0])
+        self.assertEqual(failed['heading'], 'Couldn’t add Nextcloud')
         self.assertIsNone(none)
         source = (ROOT / 'dashboard/app.js').read_text()
         self.assertIn("appAction('app-add'", source)
