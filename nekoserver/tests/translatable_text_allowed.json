@@ -85,9 +85,6 @@
   }
  },
  "dashboard/app.js": {
-  "GUIDES": {
-   "spliced value": 1
-  },
   "NEST_MACHINE": {
    "spliced value": 1
   },
@@ -129,9 +126,6 @@
   },
   "extraDriveActions": {
    "spliced value": 1
-  },
-  "guideCommands": {
-   "spliced value": 2
   },
   "infoTip": {
    "spliced value": 1

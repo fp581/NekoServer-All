@@ -9647,13 +9647,13 @@ const GUIDES = {
     steps: [
       'Check whether a backup or the monthly update is running. Apps being down for a short while during those is normal.',
       'Open Server health for missing drives, full storage or stopped apps.',
-      'If readings are old, follow “Readings are old or missing” in Help.'
+      'If the server’s status is out of date, follow “Server status is out of date” in Help.'
     ],
     unit: 'nekoserver-dashboard-collect.service'
   },
   collector: {
-    title: 'Dashboard readings are old or missing',
-    intro: 'This page can still open when the service that takes the readings has stopped.',
+    title: 'Server status is out of date',
+    intro: 'This page can still open when the service that collects your server’s status has stopped.',
     steps: [
       'On the server, open a terminal window.',
       'Check that service and its schedule with the commands below.',
@@ -9675,7 +9675,7 @@ const GUIDES = {
     steps: [
       'Open Backups and look for a task that is running. Let it finish.',
       'Try the app again. On a phone, turn on Tailscale.',
-      'On Your apps, right-click the app (on a phone, tap ⋯ on it) and choose Restart app. Its database keeps running.',
+      'On Apps, right-click the app (on a phone, tap ⋯ on it) and choose Restart app. For Immich and Nextcloud, the database keeps running.',
       'Still stuck? Look at Docker on the server, or run setup again. Setup starts again whatever should be running.'
     ],
     unit: 'docker.service',
@@ -9687,10 +9687,10 @@ const GUIDES = {
     intro:
       'While the VPN is down, qBittorrent sends nothing at all (the kill switch). So nothing downloads from your home address.',
     steps: [
-      'Open Your apps and look at the Downloads through a VPN card. It says what the server knows.',
+      'Open Apps and look at the Downloads through a VPN card. It says what the server knows.',
       'Check that your VPN plan is still active and allows torrents. Free plans usually forbid them.',
       'Servers and keys change, so download a fresh WireGuard or OpenVPN file from your provider and add it on that card.',
-      'To download without the VPN for now, press Switch VPN off on that card.'
+      'To download without the VPN for now, select Switch VPN off on that card.'
     ],
     unit: 'docker.service',
     extra: 'sudo docker logs --tail 50 neko-qbittorrent-gluetun-1'
@@ -9703,14 +9703,15 @@ const GUIDES = {
     steps: [
       'On themoviedb.org, make a free account and sign in.',
       'Open Settings, then API, and copy the API Key (32 letters and digits).',
-      'Open Your apps, paste it in the card “Streaming in Jellyfin needs a TMDB key”, and press Save this key.',
+      'Open Apps, paste it in the card “Streaming in Jellyfin needs a TMDB key”, and select Save this key.',
       'After a minute, search in Jellyfin for a film you don’t have.'
     ],
     unit: 'nekoserver-streaming-key.service'
   },
   startup: {
     title: 'Get a service running again',
-    intro: 'One of your server’s services stopped with an error, or won’t start when the computer is switched on.',
+    intro:
+      'One of your server’s services stopped with an error, or doesn’t start automatically when your server starts.',
     steps: [
       'Read its log with the commands below. The last lines usually say why.',
       'Run setup again. It switches every NekoServer service back on and starts it.',
@@ -9748,7 +9749,10 @@ const GUIDES = {
       'When a backup copy no longer matches its fingerprint (checksum), you need a copy that still matches. Never delete the other copies.',
     steps: [
       'Connect the USB backup drive if you have one, so both copies are checked.',
-      'Start the recovery helper below and choose “' + MENU_DRIVES + '”, then “' + MENU_FIX_COPIES + '”.',
+      filled('Start the recovery helper below and choose “{menu}”, then “{choice}”.', {
+        menu: MENU_DRIVES,
+        choice: MENU_FIX_COPIES
+      }),
       'If no copy matches any more, the helper asks what to do. You can leave it as it is for now, or accept that this saved copy is lost (the helper then moves it to the folder neko-damaged). Until you decide, the monthly snapshot and updates wait.'
     ],
     recover: true
@@ -9778,11 +9782,11 @@ const GUIDES = {
   },
   acceptance: {
     title: 'Check that everything really works',
-    intro: '“Running”, “backed up” and “tested bringing files back” are three different things.',
+    intro: 'An app that runs, a backup that completed and a restore test that passed are three different facts.',
     steps: [
       'Play something in each app, and try your phone if you use one.',
       'Run the checker below. It saves a report.',
-      'Test bringing files back with the recovery helper, then note that you did it with the second command (--manual).'
+      'Test a restore with the recovery helper, then record that you did it with the second command (--manual).'
     ],
     acceptance: true
   },
@@ -9809,31 +9813,31 @@ const GUIDES = {
     unit: 'nekoserver-heartbeat.service'
   },
   notifications: {
-    title: 'Phone notifications',
-    intro: 'Phone notifications and this page’s browser alerts are two different things.',
+    title: 'Phone alerts',
+    intro:
+      'Phone alerts come from your server even when no dashboard page is open. Browser alerts appear only while this page is open in a browser.',
     steps: [
       filled(
-        'To set up phone notifications, run  {command}  on the server and switch on “Send alerts to my phone” on its first page. NOTIFICATIONS.md has the steps for the phone.',
+        'To set up phone alerts, run  {command}  on the server and switch on “Send alerts to my phone” on its first page. NOTIFICATIONS.md has the steps for the phone.',
         { command: technical(SETUP_COMMAND) }
       ),
-      'Check the service below. Keep private addresses out of screenshots.',
-      'Browser alerts only work while this page is open.'
+      'Check the service below. Keep private addresses out of screenshots.'
     ],
     unit: 'nekoserver-notifications.service'
   },
   updates: {
-    title: 'App updates & the monthly check',
+    title: 'App updates and the monthly check',
     intro:
       'Every day, NekoServer looks for new app versions. Each one waits a few days, then installs on the weekly update night, one app at a time, after a snapshot of that app. On the 1st, the monthly check compares every backup copy and tests that a snapshot restores. It updates nothing.',
     steps: [
-      'The Updates page shows each app’s version, what is waiting and when it installs. “Update now” and “Install at the next update night” take the same safe steps: a snapshot, the update, checks, and an undo if it fails.',
-      'An app is offline for a few minutes while it updates. If an update fails, NekoServer undoes it. The app then runs its previous version, and NekoServer tries again next week.',
-      'If an update stopped half way, NekoServer finishes it by itself. Let it finish before you change anything else.',
+      'App updates on the Updates page shows each app’s version, what is waiting and when it installs. Update now and Install at the next update night take the same steps: a snapshot, the update, a check, and an attempt to restore the previous version if the check fails.',
+      'An app is offline for a few minutes while it updates. If an update fails and the previous version is restored, the app runs that version, and NekoServer tries the update again next week.',
+      'If an update stopped half way, NekoServer finishes it automatically. Let it finish before you change anything else.',
       filled(
         'If the same app’s update is undone every week, a big update may keep it busy for longer. Setup can give apps more time to start: “{setting}” under “{section}”, up to 1800.',
         { setting: technical(HEALTH_WAIT_KEY), section: technical(MAINTENANCE_KEY) }
       ),
-      'Big version jumps wait for you to approve them.',
+      'Major version jumps wait for you to approve them.',
       'The command below shows the log of the update night. The daily check is nekoserver-update-check.service, and the monthly check is nekoserver-maintenance.service.'
     ],
     unit: 'nekoserver-updates.service'
@@ -9866,10 +9870,10 @@ const GUIDES = {
   },
   lights: {
     title: 'Lights not found or not changing',
-    intro: 'NekoServer controls lights through OpenRGB, which setup installs and starts by itself.',
+    intro: 'NekoServer controls lights through OpenRGB, which setup installs and starts.',
     steps: [
       'Check the OpenRGB service with the commands below.',
-      'Memory and motherboard lights need the i2c driver, which setup switches on. Restart the computer once after setup.',
+      'Memory and motherboard lights need the i2c driver, which setup switches on. Restart your server once after setup.',
       'OpenRGB doesn’t support every device yet. Its website lists the ones it does.'
     ],
     unit: 'nekoserver-openrgb.service'
@@ -9879,10 +9883,10 @@ const GUIDES = {
     title: 'The server is slow',
     intro: 'Usually one app is busy for a while, and that is normal. Processes shows which one.',
     steps: [
-      'Open Processes and sort by processor, then by memory. The top lines show what keeps the server busy.',
+      'Open Processes and sort by CPU, then by memory. The top lines show what keeps the server busy.',
       'Some things are normal for a while: Immich looking at new photos (its machine learning), Jellyfin converting a video for a device, and the backups and the monthly check at night. Backups shows a task that is running. Let it finish.',
       'Memory nearly full on Hardware? With less than 8 GB, apps slow down, or Linux stops them when they need more. Close desktop apps you don’t use, or add memory.',
-      'One app at the top for hours, with nothing to do? On Processes or Your apps, right-click it (on a phone, tap ⋯) and choose Restart app. Its database keeps running.',
+      'One app at the top for hours, with nothing to do? On Processes or Apps, right-click it (on a phone, tap ⋯) and choose Restart app. For Immich and Nextcloud, the database keeps running.',
       'With the assistant set up, Ask Neko what a reading means.'
     ]
   },
@@ -9926,7 +9930,7 @@ function commandBox(command) {
   box.append(
     el('code', '', command),
     keyed(
-      button('Copy', () => copy(command)),
+      button('Copy command', () => copy(command)),
       'copy'
     )
   );
@@ -9949,7 +9953,11 @@ function guideCommands(guide, unit) {
   const nodes = [];
   if (unit) {
     nodes.push(
-      commandBox('systemctl status ' + unit + ' --no-pager\nsudo journalctl -u ' + unit + ' -n 60 --no-pager')
+      commandBox(
+        filled('systemctl status {unit} --no-pager\nsudo journalctl -u {unit} -n 60 --no-pager', {
+          unit: technical(unit)
+        })
+      )
     );
   }
   if (guide.extra) {
@@ -9972,7 +9980,10 @@ function guideCommands(guide, unit) {
       config = installedScript('config.json');
     const run =
       script && config
-        ? 'sudo python3 ' + shellQuote(script) + ' --config ' + shellQuote(config) + ' --profile full --save'
+        ? filled('sudo python3 {script} --config {config} --profile full --save', {
+            script: technical(shellQuote(script)),
+            config: technical(shellQuote(config))
+          })
         : null;
     // The tests you watch yourself (a test restore, say) are recorded with --manual; a
     // test recorded before is kept by later checks.
@@ -9980,9 +9991,7 @@ function guideCommands(guide, unit) {
       run
         ? commandBox(run)
         : note(filled('In the saved NekoServer folder, run: {command}', { command: technical(ACCEPTANCE_COMMAND) })),
-      note(
-        'To add a test you did yourself, such as a test of bringing files back, add --manual. It asks you about each one.'
-      )
+      note('To record a test you did yourself, such as a restore test, add --manual. It asks you about each one.')
     );
     if (run) {
       nodes.push(commandBox(run + ' --manual'));
@@ -10003,24 +10012,26 @@ function showGuide(id, requestedUnit) {
   const listed = list(state.status?.startup).some(u => u.unit === requestedUnit);
   const job = list(state.status?.backups).some(b => jobUnit(b) === requestedUnit);
   const unit = Object.values(JOB_UNITS).includes(requestedUnit) || listed || job ? requestedUnit : guide.unit;
-  openDialog('GUIDED HELP', guide.title, [
+  openDialog('HELP', guide.title, [
     el('p', '', guide.intro),
     steps,
     ...guideCommands(guide, unit),
-    note('These commands only run when you paste them into a terminal on the server. This page never changes anything.')
+    note(
+      'These commands run only when you paste them into a terminal on the server. Opening this guide changes nothing.'
+    )
   ]);
 }
 const HELP_CARDS = [
-  ['collector', 'Readings are old or missing', 'Check the service that collects them.'],
-  ['dashboard', 'Live readings stopped', 'Restart the dashboard safely.'],
+  ['collector', 'Server status is out of date', 'Check the service that collects it.'],
+  ['dashboard', 'Live hardware data stopped', 'Restart the dashboard safely.'],
   ['recovery', 'Get files back', 'Restore a backup into a separate folder.'],
   ['apps', 'An app needs help', 'Stopped apps, downtime and setup.'],
   ['remote', 'Use it on your phone', 'Tailscale, app links and logins.'],
   ['sensors', 'A sensor is missing', 'Why, and how to add one.'],
   ['fans', 'Fans don’t change', 'Find your fans and check fan control.'],
   ['lights', 'Lights don’t change', 'Check OpenRGB and the i2c driver.'],
-  ['acceptance', 'Check it really works', 'Playback, backups and a test of bringing files back.'],
-  ['updates', 'About updates', 'Weekly app updates, the monthly check, big versions.'],
+  ['acceptance', 'Check it really works', 'Playback, backups and a restore test.'],
+  ['updates', 'Updates', 'Weekly app updates, the monthly check, major versions.'],
   ['slow', 'The server is slow', 'What keeps it busy, and what is normal.']
 ];
 function helpCard([id, title, description]) {
@@ -10029,7 +10040,7 @@ function helpCard([id, title, description]) {
     el('h3', '', title),
     el('p', '', description),
     keyed(
-      button('Show me how →', () => showGuide(id), 'text-button'),
+      button('View guide →', () => showGuide(id), 'text-button'),
       'help-' + id
     )
   );
@@ -10122,7 +10133,7 @@ function hardwareCounts() {
 function diagnostics() {
   const s = state.status;
   if (!s) {
-    toast('Wait for the first reading, then try again.');
+    toast('Wait for your server’s status, then try again.');
     return;
   }
   // A deliberate allowlist: counts and versions, never the whole snapshot.

@@ -1051,7 +1051,7 @@ class CatCompanionTests(unittest.TestCase):
         self.assertEqual(sorted(named), sorted(self.PACKAGE))
         self.assertEqual(named['health'], 'Health checks')
         self.assertEqual(named['updates'], 'Updates')
-        self.assertEqual(named['help'], 'Help when you need it')
+        self.assertEqual(named['help'], 'Help')
         self.assertLessEqual(set(named), set(re.findall(r'data-route="([a-z]+)"', html)))
         app = (ROOT / 'dashboard/app.js').read_text()
         draw = app[app.index('function renderCats()') : app.index('/* ---------- apps ---------- */')]
@@ -2229,7 +2229,7 @@ class StreamingKeyAlertTests(unittest.TestCase):
         self.assertEqual(shown[0]['title'], 'Streaming in Jellyfin needs a free TMDB key')
         source = (ROOT / 'dashboard/app.js').read_text()
         guide = source[source.index('  streaming: {') : source.index('  startup: {')]
-        for said in ('themoviedb.org', 'Settings, then API', 'Your apps', '“Streaming in Jellyfin needs a TMDB key”'):
+        for said in ('themoviedb.org', 'Settings, then API', 'Open Apps', '“Streaming in Jellyfin needs a TMDB key”'):
             self.assertIn(said, guide)
         # The card's own heading is the one the guide names.
         self.assertIn("el('strong', '', 'Streaming in Jellyfin needs a TMDB key')", source)
