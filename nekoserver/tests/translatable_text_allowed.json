@@ -440,11 +440,6 @@
  },
  "gateway_tools.py": {
   "_apply_tailnet": {
-   "English list": 1,
-   "spliced value": 1
-  },
-  "configure": {
-   "English list": 1,
    "spliced value": 1
   },
   "https_answers": {
@@ -453,15 +448,8 @@
   "portal": {
    "spliced value": 2
   },
-  "readiness": {
-   "English list": 1,
-   "spliced value": 1
-  },
   "unit": {
    "spliced value": 1
-  },
-  "unverified_said": {
-   "English list": 2
   }
  },
  "guided_setup.py": {
