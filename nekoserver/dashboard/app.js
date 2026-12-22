@@ -3440,8 +3440,11 @@ function cardsInside(inside, total) {
       other: 'None of your backup cards is plugged in. You have {count} cards.'
     });
   }
-  const one = inside.length === 1;
-  return (one ? 'Card ' : 'Cards ') + inside.join(' and ') + (one ? ' is' : ' are') + ' plugged in.';
+  return counted(
+    inside.length,
+    { one: 'Card {cards} is plugged in.', other: 'Cards {cards} are plugged in.' },
+    { cards: listed(inside.map(String)) }
+  );
 }
 /* What the set is, in a few lines: which card is in, how many files are on the cards and
  * how many wait for one, when a card was last written. The Backups page says the same. */
@@ -3449,24 +3452,34 @@ function cardsSummary(set, here = false) {
   const cards = list(set.cards);
   if (!cards.length) {
     return [
-      'No card is set up yet. Plug in an empty SD card or USB stick, then choose it ' +
-        (here ? 'below, under “Cards and USB sticks plugged in”.' : 'on the Backup cards page.')
+      here
+        ? 'No backup card is set up yet. Plug in an empty SD card or USB stick, then choose it below, under “Cards and USB sticks plugged in”.'
+        : 'No backup card is set up yet. Plug in an empty SD card or USB stick, then choose it on the Backup cards page.'
     ];
   }
   const inside = cards.filter(c => c.plugged === true).map(c => c.number);
   const lines = [cardsInside(inside, cards.length)];
   if (numeric(set.files_on_cards)) {
     lines.push(
-      counted(set.files_on_cards, { one: '{count} file on the cards, ', other: '{count} files on the cards, ' }) +
-        counted(count(set.files_waiting), {
-          one: '{count} file waiting for a card.',
-          other: '{count} files waiting for a card.'
-        })
+      counted(set.files_on_cards, { one: '{count} file is on the cards.', other: '{count} files are on the cards.' }),
+      counted(count(set.files_waiting), {
+        one: '{count} file is waiting for a card.',
+        other: '{count} files are waiting for a card.'
+      })
     );
   }
-  lines.push(numeric(set.last_write_at) ? 'Last written to ' + ago(set.last_write_at) + '.' : 'Not written to yet.');
+  lines.push(
+    numeric(set.last_write_at)
+      ? filled('A card was last written to {ago}.', { ago: ago(set.last_write_at) })
+      : 'No card has been written to yet.'
+  );
   if (numeric(set.full_card)) {
-    lines.push('Card ' + set.full_card + ' is full. Plug in a new card. It becomes card ' + (set.full_card + 1) + '.');
+    lines.push(
+      filled('Card {full} is full. Plug in a new card: it becomes card {next}.', {
+        full: set.full_card,
+        next: set.full_card + 1
+      })
+    );
   }
   return lines;
 }
@@ -3483,7 +3496,7 @@ const CARD_STATES = {
 function cardLine(c) {
   const st = text(c.state);
   return joined([
-    'Card ' + c.number,
+    filled('Card {number}', { number: c.number }),
     c.plugged ? 'plugged in' : 'not plugged in',
     counted(count(c.files), FILES),
     c.full ? 'full' : '',
@@ -3495,20 +3508,22 @@ function cardLine(c) {
 function driveOffer(d, next) {
   const name = joined([text(d.label, 'A drive'), d.size ? bytes(d.size) : '', text(d.fstype)]);
   if (numeric(d.card)) {
-    return { name, said: 'Your backup card ' + d.card + '.', action: null, check: d.card };
+    return { name, said: filled('This is backup card {number}.', { number: d.card }), action: null, check: d.card };
   }
   const older = object(d.older_set);
   if (numeric(older.number)) {
+    const named = { number: older.number, made: numeric(older.made) ? madeOn(older.made) : '' };
     return {
       name,
       // The server's own words say whose set it is and what taking it back does.
       said: text(
         d.why,
-        'Card ' +
-          older.number +
-          ' of your earlier backup cards' +
-          (numeric(older.made) ? ', made on ' + madeOn(older.made) : '') +
-          '. Your server can use it again.'
+        filled(
+          numeric(older.made)
+            ? 'Card {number} of your earlier backup cards, made on {made}. Your server can use it again.'
+            : 'Card {number} of your earlier backup cards. Your server can use it again.',
+          named
+        )
       ),
       action: null,
       older: older.number,
@@ -3518,8 +3533,8 @@ function driveOffer(d, next) {
   if (d.usable === true) {
     return {
       name,
-      said: 'Empty. It can become backup card ' + next + '.',
-      action: 'Use as backup card ' + next
+      said: filled('Empty. It can become backup card {next}.', { next }),
+      action: filled('Use as backup card {next}', { next })
     };
   }
   return { name, said: text(d.why, 'This can’t be used as a backup card.'), action: null };
@@ -3538,20 +3553,52 @@ function cardsTaskLine(task) {
   }
   const check = task.kind === 'check';
   if (task.running === true) {
-    let doing = 'Reading the cards so your server can use them again';
-    if (check) {
-      doing = numeric(task.card) ? 'Checking card ' + task.card : 'Checking card';
-    }
-    const far =
-      numeric(task.total) && task.total > 0 ? ': ' + count(task.done) + ' of ' + counted(task.total, FILES) : '';
-    return { line: doing + far + '…', running: true, failed: false };
+    return { line: cardsTaskRunning(task, check), running: true, failed: false };
   }
   const done = check ? 'The check has finished.' : 'Your server uses these cards again.';
+  const stopped = check ? 'The check stopped before it finished.' : 'Reading the cards stopped before it finished.';
   return {
-    line: text(task.message, task.ok === false ? 'It stopped before the end.' : done),
+    line: text(task.message, task.ok === false ? stopped : done),
     running: false,
     failed: task.ok === false
   };
+}
+/* What a check or a take-back that is running says: which card, and how far it has come
+ * when the task counts its files. */
+function cardsTaskRunning(task, check) {
+  const far = numeric(task.total) && task.total > 0;
+  const named = { card: task.card, done: count(task.done) };
+  if (!check) {
+    return far
+      ? counted(
+          task.total,
+          {
+            one: 'Reading the cards so your server can use them again: {done} of {count} file…',
+            other: 'Reading the cards so your server can use them again: {done} of {count} files…'
+          },
+          named
+        )
+      : 'Reading the cards so your server can use them again…';
+  }
+  if (!numeric(task.card)) {
+    return far
+      ? counted(
+          task.total,
+          { one: 'Checking the card: {done} of {count} file…', other: 'Checking the card: {done} of {count} files…' },
+          named
+        )
+      : 'Checking the card…';
+  }
+  return far
+    ? counted(
+        task.total,
+        {
+          one: 'Checking card {card}: {done} of {count} file…',
+          other: 'Checking card {card}: {done} of {count} files…'
+        },
+        named
+      )
+    : filled('Checking card {card}…', named);
 }
 /* Whether a check or a take-back is running now (as the page last looked). */
 function cardsBusy(look = state.cardsLook) {
@@ -3625,15 +3672,17 @@ function cardsConfirm(title, words, go, run) {
   requestAnimationFrame(() => cancel.focus());
 }
 function checkDialog(d, number) {
+  const named = { number };
   cardsConfirm(
-    'Check card ' + number + '?',
+    filled('Check card {number}?', named),
     [
-      'NekoServer reads every file on card ' +
-        number +
-        ' and compares it with what it saved there. Nothing on the card is changed or erased.',
-      'If a file is damaged, the next copy to the cards saves it again on your newest card. A full card can take a while to check. You can close this page meanwhile, but leave the card plugged in until it has finished.'
+      filled(
+        'NekoServer reads every file on card {number} and compares it with what it saved there. Nothing on the card is changed or erased.',
+        named
+      ),
+      'If a file is damaged, the next copy to the cards saves it again on your newest card. A full card can take a while to check. You can close this page meanwhile, but leave the card plugged in until the check has finished.'
     ],
-    'Check card ' + number,
+    filled('Check card {number}', named),
     () => startCardsTask('cards-check', { mount: d.mount, number })
   );
 }
@@ -3641,13 +3690,18 @@ function checkDialog(d, number) {
  * again. The request names that set and the cards shown (`set`, `numbers`), and the server
  * refuses when the cards plugged in are not those (cards/tasks.rs not_as_shown). */
 function takeBackDialog(set, numbers) {
-  const which = numbers.length === 1 ? 'card ' + numbers[0] : 'cards ' + listed(numbers);
   cardsConfirm(
     'Use these cards again?',
     [
-      'NekoServer reads what is on ' +
-        which +
-        ', so it knows which files are already on a card. Then it keeps adding to them as before. Nothing on the cards is erased.',
+      counted(
+        numbers.length,
+        {
+          one: 'NekoServer reads what is on card {cards}, so it knows which files are already on a card. Then it keeps adding to your cards as before. Nothing on the cards is erased.',
+          other:
+            'NekoServer reads what is on cards {cards}, so it knows which files are already on a card. Then it keeps adding to them as before. Nothing on the cards is erased.'
+        },
+        { cards: listed(numbers.map(String)) }
+      ),
       'Only do this with your own cards. A card from someone else’s server would get mixed into your backups.'
     ],
     'Use these cards again',
@@ -3665,7 +3719,7 @@ function enrolDialog(d, next) {
   );
   label.prepend(tick);
   const go = button(
-    'Use as backup card ' + next,
+    filled('Use as backup card {next}', { next }),
     () => {
       go.disabled = true; // once: a second press would ask for the card twice
       void startCardsTask('cards-enrol', { mount: d.mount, number: next, acknowledged: tick.checked });
@@ -3675,7 +3729,7 @@ function enrolDialog(d, next) {
   const cancel = button('Cancel', () => $('dialog').close(), 'button secondary');
   const row = el('div', 'dialog-actions');
   row.append(keyed(go, DIALOG_GO), cancel);
-  openDialog('BACKUP CARDS', 'Use this as backup card ' + next + '?', [
+  openDialog('BACKUP CARDS', filled('Use this as backup card {next}?', { next }), [
     el(
       'p',
       '',
@@ -3708,7 +3762,7 @@ function useAgain(older, busy) {
   if (sets.size > 1) {
     return [
       hint(
-        'Cards from two different groups of backup cards are plugged in. Leave in only the cards that belong together, then press Look again.'
+        'Cards from two different groups of backup cards are plugged in. Leave in only the cards that belong together, then press Refresh card list.'
       )
     ];
   }
@@ -3782,9 +3836,15 @@ function renderCards() {
       offers.map(([, offer]) => offer).filter(offer => offer.older),
       busy
     ),
-    ...(look && !found.length ? [empty('No card or USB stick is plugged in and ready.')] : found),
+    ...(look && !found.length
+      ? [
+          empty(
+            'No SD card or USB stick is ready for backup. A card or stick is listed here once your server has opened it. Your server’s own drives, such as the USB backup drive, are never listed.'
+          )
+        ]
+      : found),
     keyed(
-      button(look ? 'Look again' : 'Look for cards', () => lookForCards(), 'button small secondary'),
+      button(look ? 'Refresh card list' : 'Look for cards', () => lookForCards(), 'button small secondary'),
       'cards-look'
     )
   ]);
@@ -3798,7 +3858,7 @@ function renderCards() {
  * does it (runtime nest/page.rs); the page looks again every 3 seconds while one runs.
  * It is drawn again only when an answer changed, so a form being typed into stays. */
 const NEST_PIN =
-  'Family Nest shows invites and Recovery Kits, which can open your backups. So it needs your PIN on every device.';
+  'Family Nest shows invites and Recovery Kits, and each of them can open backups. So this page needs your PIN on every device.';
 const NEST = {
   answer: null, // the last nest-state answer
   asked: false,
@@ -3830,14 +3890,20 @@ const NEST = {
   filters: {} // member id: that filter, asked again after a title is changed
 };
 const NEST_STATES = {
-  idle: ['unknown', 'Not backed up yet'],
+  idle: ['unknown', 'No backup yet'],
   scanning: ['running', 'Preparing'],
   uploading: ['running', 'Uploading'],
   waiting_retry: ['warning', 'Waiting to try again'],
-  completed: ['pass', 'Backed up'],
-  completed_unreadable: ['warning', 'Backed up, some files skipped'],
+  completed: ['pass', 'Completed'],
+  completed_unreadable: ['warning', 'Completed, some files skipped'],
   failed: ['fail', 'Failed']
 };
+/* A family member's or a nest's name as it was given, or `fallback` (the page's own words)
+ * when there is none: for a name inside a sentence. A sentence that starts with the name is
+ * written twice instead, with and without it, so no words are capitalised to fit. */
+function nameOr(name, fallback) {
+  return text(name) ? asGiven(text(name)) : fallback;
+}
 function nestOn(s = state.status) {
   return object(s?.nest).enabled === true;
 }
@@ -3889,7 +3955,8 @@ async function lookAtNest(quiet = false) {
     // The unlock ran out while the page looked again by itself: what it showed goes, so a
     // last state ("Uploading 40%") is not left up for good, and the page says why.
     forgetNest();
-    NEST.refused = 'Your PIN is needed again. Press Look again.';
+    NEST.refused =
+      'Your unlock has run out, so this page no longer shows your Family Nest. Press Refresh Family Nest and enter your PIN.';
   } else if (quiet !== true) {
     NEST.refused = controlMessage(answer);
   }
@@ -3923,22 +3990,31 @@ function nestMoreCard() {
   );
   return card;
 }
+/* What stopping the backups to a nest leaves (page.rs forget: this server's pairing with it
+ * and its folder for it are deleted, nothing at the nest, and no other nest or backup). */
+const NEST_FORGET_SAID =
+  'Your backups already at this nest stay there until its owner deletes your space. Your server forgets how to open them, so to restore from them later you need the Recovery Kit you saved for this nest. Your other backups, to other nests or anywhere else, continue as before.';
 /* Stop backing up to one of the nests added after the first. */
 function nestForgetCard(m) {
   const card = el('article', 'card');
-  const who = text(object(m.nest).from, 'this nest');
+  const name = text(object(m.nest).from);
+  const named = { name: asGiven(name) };
   const stop = button(
-    'Stop backing up to ' + who,
+    'Stop sending backups',
     () =>
       confirmDialog(
         'FAMILY NEST',
-        'Stop backing up to ' + who + '?',
-        'Your backups there stay until the nest’s owner deletes your space. Your other nests carry on as before.',
-        'Stop backing up',
+        name ? filled('Stop sending backups to {name}?', named) : 'Stop sending backups to this nest?',
+        NEST_FORGET_SAID,
+        'Stop sending backups',
         () => void askFor(m, 'nest-forget'),
         true
       ),
     'button small secondary'
+  );
+  stop.setAttribute(
+    'aria-label',
+    name ? filled('Stop sending backups to {name}', named) : 'Stop sending backups to this nest'
   );
   // The nest's service refuses it while a restore from this nest runs (page.rs forget).
   stop.disabled = object(m.restore).state === 'running';
@@ -3946,9 +4022,7 @@ function nestForgetCard(m) {
     el(
       'p',
       '',
-      'You can stop backing up to ' +
-        who +
-        '. Your backups there stay until the nest’s owner deletes your space. Your other nests carry on as before.'
+      'Existing backups stay at this nest until its owner deletes your space. Backups to your other nests continue.'
     ),
     stop,
     ...(stop.disabled ? [hint(NEST_RESTORING)] : [])
@@ -3956,7 +4030,7 @@ function nestForgetCard(m) {
   return card;
 }
 /* Why a nest can not be let go or paired again now (the service says the same). */
-const NEST_RESTORING = 'Files are being brought back from this nest. Try again once that has finished.';
+const NEST_RESTORING = 'Files are being restored from this nest. Try again once the restore has finished.';
 /* nestAsk for a card of one nest this home backs up to: the request says which ("" the
    first; docs/family-sharing-design.md idea 5). */
 function askFor(c, op, body = {}, after = null) {
@@ -4055,15 +4129,16 @@ function when(at) {
 function nestPairCard(c = {}) {
   const card = el('article', 'card');
   if (c.paired) {
-    const who = text(object(c.nest).from, 'the nest');
+    const who = nameOr(object(c.nest).from, 'the nest’s owner');
     card.append(
-      el('h3', '', 'Use a new invite from ' + who),
+      el('h3', '', filled('Use a new invite from {name}', { name: who })),
       el(
         'p',
         '',
-        'If ' +
-          who +
-          ' made your space again and sent you a new invite, paste it here. Your backups to this nest then go to the new space.'
+        filled(
+          'If {name} made your space again and sent you a new invite, paste it here. Your backups to this nest then go to the new space.',
+          { name: who }
+        )
       )
     );
   } else {
@@ -4105,26 +4180,40 @@ function nestStatusLines(status) {
   // or a slow connection it reads everything in seconds and would show 100% for the
   // whole upload. Once all is read, the page says the rest is on its way, without a number it does not have.
   if (status.state === 'uploading' && numeric(progress.percent) && progress.percent < 1) {
-    const left = numeric(progress.seconds_remaining)
-      ? ', about ' + Math.ceil(progress.seconds_remaining / 60) + ' min left'
-      : '';
+    const sizes = { done: bytes(progress.bytes_done), total: bytes(progress.total_bytes) };
     lines.push(
       meter(progress.percent * 100),
-      el('p', '', bytes(progress.bytes_done) + ' of ' + bytes(progress.total_bytes) + ' read and on its way' + left)
+      el(
+        'p',
+        '',
+        numeric(progress.seconds_remaining)
+          ? counted(
+              Math.ceil(progress.seconds_remaining / 60),
+              {
+                one: '{done} of {total} read and on its way. About {count} minute left.',
+                other: '{done} of {total} read and on its way. About {count} minutes left.'
+              },
+              sizes
+            )
+          : filled('{done} of {total} read and on its way.', sizes)
+      )
     );
   } else if (status.state === 'uploading' && numeric(progress.percent)) {
     lines.push(
       el(
         'p',
         '',
-        'All ' +
-          bytes(progress.total_bytes) +
-          ' read. Sending the last of it to the nest. With an upload speed limit or a slow connection, this takes a while.'
+        filled(
+          'All {total} read. Sending the last of it to the nest. With an upload speed limit or a slow connection, this can take a while.',
+          { total: bytes(progress.total_bytes) }
+        )
       )
     );
   }
   if (status.state === 'waiting_retry' && numeric(status.next_retry_at)) {
-    lines.push(el('p', '', 'Next try: ' + new Date(status.next_retry_at * 1000).toLocaleTimeString()));
+    lines.push(
+      el('p', '', filled('Next try at {time}.', { time: new Date(status.next_retry_at * 1000).toLocaleTimeString() }))
+    );
   }
   const unreadable = object(status.unreadable);
   if (numeric(unreadable.count) && unreadable.count > 0) {
@@ -4141,26 +4230,48 @@ function nestStatusLines(status) {
       el(
         'p',
         'reason',
-        'Left out because they are missing or empty. Is a drive not connected? ' + listed(missing, 'plain')
+        filled(
+          'Left out because they are missing or empty: {folders}. If a folder is on a drive, check that the drive is connected.',
+          { folders: listed(missing.map(technical)) }
+        )
       )
     );
   }
   return lines;
 }
+/* What a full or nearly full space says: this home's space at its nest (`mine`), else a
+ * family member's space here, which only this server's owner can make bigger. */
+const SPACE_FULL = {
+  mine: 'Your space is full. The last backup did not fit. Ask the nest’s owner for a bigger space, or back up fewer folders.',
+  named:
+    '{name}’s space is full. Their last backup did not fit. Make the space bigger under Change size or delete, and tell them the new size.',
+  unnamed:
+    'This space is full. The last backup did not fit. Make the space bigger under Change size or delete, and tell the family member the new size.'
+};
+const SPACE_NEARLY_FULL = {
+  mine: 'Your space is nearly full ({percent}% or more). Ask the nest’s owner for a bigger space, or back up fewer folders.',
+  named:
+    '{name}’s space is nearly full ({percent}% or more). Make it bigger under Change size or delete, and tell them the new size.',
+  unnamed:
+    'This space is nearly full ({percent}% or more). Make it bigger under Change size or delete, and tell the family member the new size.'
+};
 /* A slot's use. This home measures only what it sent (`at_least`: nearly full from 90%);
  * the nest measures the slot itself (from 95%). `full`: the last backup did not fit, so
- * "Full" is said, never a percentage alone. */
-function nestUsage(usage, words) {
+ * "Full" is said, never a percentage alone. `slot`: a family member's space on this server,
+ * or null for this home's own space at its nest. */
+function nestUsage(usage, words, slot = null) {
   const u = object(usage);
+  const name = text(object(slot).name);
+  const whose = firstOf(
+    [
+      [!slot, 'mine'],
+      [!!name, 'named']
+    ],
+    'unnamed'
+  );
   const nodes = [];
   if (u.full === true) {
-    nodes.push(
-      el(
-        'p',
-        'reason',
-        'Your space is full. The last backup did not fit. Ask for a bigger space, or back up fewer folders.'
-      )
-    );
+    nodes.push(el('p', 'reason', filled(SPACE_FULL[whose], { name: asGiven(name) })));
   }
   if (!numeric(u.percent)) {
     return nodes;
@@ -4168,13 +4279,7 @@ function nestUsage(usage, words) {
   nodes.unshift(meter(u.percent, u.nearly_full || u.full ? 'warning' : ''), el('p', '', words));
   if (u.nearly_full && u.full !== true) {
     nodes.push(
-      el(
-        'p',
-        'reason',
-        'Your space is nearly full (' +
-          (u.at_least ? '90' : '95') +
-          '% or more). Ask for a bigger space, or back up fewer folders.'
-      )
+      el('p', 'reason', filled(SPACE_NEARLY_FULL[whose], { name: asGiven(name), percent: u.at_least ? 90 : 95 }))
     );
   }
   return nodes;
@@ -4195,21 +4300,21 @@ function nestHeldBox(c) {
     return [];
   }
   const found = object(pairing.found);
-  const who = text(object(c.nest).from, 'This nest');
   const box = el('div', 'callout');
+  const said = [
+    numeric(found.count)
+      ? counted(found.count, {
+          one: 'It has {count} backup of your home from before your server was connected to it.',
+          other: 'It has {count} backups of your home from before your server was connected to it.'
+        })
+      : '',
+    text(found.newest) ? filled('The newest is from {date}.', { date: new Date(found.newest).toLocaleString() }) : '',
+    'New backups to this nest are paused: the nest’s clean-up of old backups would then delete those older backups over time.'
+  ];
   box.append(
     el('strong', '', 'This nest has older backups of your home'),
-    el(
-      'p',
-      '',
-      sentenceStart(who) +
-        ' has ' +
-        (numeric(found.count) ? counted(found.count, BACKUPS) : 'backups') +
-        ' of your home from before your server was connected to it' +
-        (text(found.newest) ? ' (the newest from ' + new Date(found.newest).toLocaleString() + ')' : '') +
-        '. New backups to it are paused, because they would push those older backups out at the nest’s clean-up of old backups.'
-    ),
-    el('p', '', 'First bring back anything you need from them. If you don’t need them, press Start new backups.')
+    el('p', '', said.filter(Boolean).join(' ')),
+    el('p', '', 'First restore anything you need from them. If you don’t need them, press Start new backups.')
   );
   const row = el('div', 'dialog-actions');
   row.append(
@@ -4238,16 +4343,16 @@ function nestRestoreFrom(c, found) {
   $(nestCardId('restore', c))?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
 }
 function nestStartNewDialog(c) {
-  const who = text(object(c.nest).from, 'the nest');
+  const named = { name: nameOr(object(c.nest).from, 'the nest') };
   tickDialog(
     'FAMILY NEST',
-    'Start new backups to ' + who + '?',
+    filled('Start new backups to {name}?', named),
     [
-      'New backups of your home go to ' + who + ' again.',
-      'The backups from before your server was connected stay at the nest for now. Over the coming weeks and months, the nest’s clean-up of old backups deletes them, as it does with all old backups. Once deleted, they can’t be brought back.',
-      'First bring back anything you need from them.'
+      filled('New backups of your home go to {name} again.', named),
+      'The backups from before your server was connected stay at the nest for now. Over the coming weeks and months, the nest’s clean-up of old backups deletes them, as it does with all old backups. Once deleted, they can’t be restored.',
+      'First restore anything you need from them.'
     ],
-    'I understand that the backups from before then will be deleted over time and can’t be brought back.',
+    'I understand that the backups from before then will be deleted over time and can’t be restored.',
     'Start new backups',
     () => void askFor(c, 'nest-start-new-backups', { confirm: true })
   );
@@ -4269,7 +4374,7 @@ function nestBackupCard(c) {
   card.id = nestCardId('backups', c);
   card.append(
     cardHeading(
-      'Backups to ' + text(nest.from, 'the family nest'),
+      filled('Backups to {name}', { name: nameOr(nest.from, 'the family nest') }),
       marked(
         held ? badge('warning', 'Waiting for you') : badge(level, words),
         'nest-state:' + (held ? 'held' : text(status.state, 'idle'))
@@ -4277,31 +4382,36 @@ function nestBackupCard(c) {
     )
   );
   card.append(...nestHeldBox(c));
-  card.append(el('p', '', text(status.message, 'No backup has run yet.')));
+  // The job's own words; without them, only a nest never backed up to says so.
+  const said = text(status.message, ['idle', undefined].includes(status.state) ? 'No backup has run yet.' : '');
+  if (said) {
+    card.append(el('p', '', said));
+  }
   card.append(...nestStatusLines(status));
-  card.append(el('p', '', 'Last successful backup: ' + when(object(status.last_success).at)));
+  const lastAt = object(status.last_success).at;
+  card.append(
+    el(
+      'p',
+      '',
+      numeric(lastAt) && lastAt > 0
+        ? filled('Last completed backup: {when}', { when: when(lastAt) })
+        : 'No backup has completed yet.'
+    )
+  );
   const saved = object(status.always_saved);
-  if (numeric(saved.at) && saved.at > (object(status.last_success).at || 0)) {
+  if (numeric(saved.at) && saved.at > (lastAt || 0)) {
     card.append(
       el(
         'p',
         'reason',
-        'Your space was too full for everything. The backup of ' +
-          when(saved.at) +
-          ' saved only what your apps need to come back. See Always included below.'
+        filled(
+          'Your space was too full for everything. The backup of {when} saved only what your apps need to come back. See Always included below.',
+          { when: when(saved.at) }
+        )
       )
     );
   }
-  const used = object(status.usage);
-  const usedWords =
-    (used.at_least ? 'At least ' : '') +
-    bytes(used.bytes) +
-    ' of ' +
-    slotSize(nest.quota_gb ?? used.quota_gb) +
-    ' GB used';
-  card.append(
-    ...nestUsage(used, usedWords + (used.at_least && numeric(used.percent) ? ' (at least ' + used.percent + '%)' : ''))
-  );
+  card.append(...nestUsage(object(status.usage), nestUsedWords(object(status.usage), nest)));
   const run = keyed(
     button('Back up now', () => void askFor(c, 'nest-backup'), 'button small'),
     'nest-backup'
@@ -4325,15 +4435,42 @@ function nestBackupCard(c) {
   if (check.running) {
     card.append(el('p', '', 'Testing the connection…'));
   } else if (check.result) {
-    const how =
-      check.connection === 'direct' ? 'direct' : 'relayed through Tailscale (' + text(check.relay, 'a relay') + ')';
-    const path = check.connection ? ' Connection: ' + how + '.' : '';
-    card.append(
-      el('p', check.result === 'ok' ? '' : 'reason', text(check.message) + path + ' (' + ago(check.at) + ')')
-    );
+    card.append(el('p', check.result === 'ok' ? '' : 'reason', nestCheckWords(check)));
   }
   card.append(nestShareHelp(nest, check), nestVisibleHelp(nest));
   return card;
+}
+/* How much of this home's space at its nest is used, as the last backup measured it. */
+function nestUsedWords(used, nest) {
+  const named = {
+    used: bytes(used.bytes),
+    quota: slotSize(nest.quota_gb ?? used.quota_gb),
+    percent: used.percent
+  };
+  return filled(
+    firstOf(
+      [
+        [used.at_least && numeric(used.percent), 'At least {used} of {quota} GB used (at least {percent}%)'],
+        [used.at_least, 'At least {used} of {quota} GB used']
+      ],
+      '{used} of {quota} GB used'
+    ),
+    named
+  );
+}
+/* The last test of the connection: the test's own words, how the connection went, and when. */
+function nestCheckWords(check) {
+  const named = { message: text(check.message), relay: text(check.relay, 'a relay'), ago: ago(check.at) };
+  return filled(
+    firstOf(
+      [
+        [check.connection === 'direct', '{message} The connection is direct. Tested {ago}.'],
+        [!!check.connection, '{message} The connection is relayed through Tailscale ({relay}). Tested {ago}.']
+      ],
+      '{message} Tested {ago}.'
+    ),
+    named
+  );
 }
 /* What the person keeping the nest can see of this home's backups, said as plainly as the
    guide says it (FAMILY-NEST.md, "Encrypted before it leaves"): their slot card shows sizes
@@ -4341,24 +4478,28 @@ function nestBackupCard(c) {
    and their server's own. The idea is Backup Buddies' "what your buddy sees"
    (docs/family-sharing-design.md). */
 function nestVisibleHelp(nest) {
-  const who = text(nest.from, 'the nest\u2019s owner');
+  const named = { name: nameOr(nest.from, 'the nest’s owner'), size: slotSize(nest.quota_gb) };
   const box = el('details');
   box.append(
-    el('summary', '', 'What ' + who + ' can see'),
+    el('summary', '', filled('What {name} can see', named)),
     el(
       'p',
       '',
-      'On their dashboard, they see how big your space is' +
-        (numeric(nest.quota_gb) ? ' (' + slotSize(nest.quota_gb) + ' GB)' : '') +
-        ', how much of it is used, when your last backup came in, and the time of each backup. If your backups stop for 3 days, their dashboard tells them, so they can ask you.'
+      filled(
+        numeric(nest.quota_gb)
+          ? 'On their dashboard, they see how big your space is ({size} GB), how much of it is used, when your last backup came in, and the time of each backup. If your backups stop for 3 days, their dashboard tells them, so they can ask you.'
+          : 'On their dashboard, they see how big your space is, how much of it is used, when your last backup came in, and the time of each backup. If your backups stop for 3 days, their dashboard tells them, so they can ask you.',
+        named
+      )
     ),
     el('p', '', 'They can’t see your files. Your server encrypts them before sending them.'),
     el(
       'p',
       '',
-      'The key that opens them is in the invite. ' +
-        sentenceStart(who) +
-        ' sees it once, when they send it to you. Their server also stores a key of its own, to delete your old backups. Either key opens your backups, so choose a nest you trust.'
+      filled(
+        'The key that opens your backups is in the invite, which {name} sees once, when they send it to you. Their server also stores a key of its own, to delete your old backups. Either key opens your backups, so choose a nest you trust.',
+        named
+      )
     )
   );
   return box;
@@ -4367,24 +4508,41 @@ function nestVisibleHelp(nest) {
    share in your own Tailscale account, and look for it in Machines. Open while the test
    says the share is missing, or before any backup has come through. */
 function nestShareHelp(nest, check) {
-  const who = text(nest.from, 'the nest\u2019s owner');
-  const server = nest.host_name ? machineName(nest.host_name) : who + '\u2019s server';
+  const named = { name: nameOr(nest.from, 'the nest’s owner'), server: technical(machineName(nest.host_name)) };
   const box = el('details');
   box.open = check.result === 'not_shared' || check.result === 'no_access';
   box.append(
-    el('summary', '', nest.from ? 'Reaching ' + who + ' over Tailscale' : 'Reaching the nest over Tailscale'),
+    el('summary', '', filled(nest.from ? 'Reaching {name} over Tailscale' : 'Reaching the nest over Tailscale', named)),
     el(
       'p',
       '',
-      sentenceStart(who) +
-        ' shares their server with your Tailscale login, and Tailscale emails you a link. Open it and accept the share while signed in to the Tailscale account your server uses. If both servers are in the same Tailscale account, there is nothing to accept.'
+      filled(
+        nest.from
+          ? '{name} shares their server with your Tailscale login, and Tailscale emails you a link. Open it and accept the share while signed in to the Tailscale account your server uses. If both servers are in the same Tailscale account, there is nothing to accept.'
+          : 'The nest’s owner shares their server with your Tailscale login, and Tailscale emails you a link. Open it and accept the share while signed in to the Tailscale account your server uses. If both servers are in the same Tailscale account, there is nothing to accept.',
+        named
+      )
     ),
-    el('p', '', 'Then ' + server + ' is in your Machines list, under the machines shared with you:'),
+    el(
+      'p',
+      '',
+      filled(
+        firstOf(
+          [
+            [!!nest.host_name, 'Then {server} is in your Machines list, under the machines shared with you:'],
+            [!!nest.from, 'Then {name}’s server is in your Machines list, under the machines shared with you:']
+          ],
+          'Then the nest’s server is in your Machines list, under the machines shared with you:'
+        ),
+        named
+      )
+    ),
     outsideLink('Open Machines', TAILSCALE_MACHINES),
     hint(
-      'Test the connection tells you which step is missing. Step 1 is the share, which you accept here. Step 2 is the access rule, which ' +
-        who +
-        ' adds on their side.'
+      filled(
+        'Press Test the connection to see which step is missing: step 1, the share, which you accept in Tailscale, or step 2, the access rule, which {name} adds on their side.',
+        named
+      )
     )
   );
   return box;
@@ -4488,11 +4646,14 @@ function nestRestoreHead(card, c, restore, listed) {
   const [level, heading, done] = firstOf(
     [
       [restore.state === 'running', ['running', 'Restoring', 'running']],
-      [restore.state === 'completed' && words(restore.left_out).length > 0, ['warning', 'Restored in part', 'in_part']],
-      [restore.state === 'completed', ['pass', 'Restored', 'completed']],
+      [
+        restore.state === 'completed' && words(restore.left_out).length > 0,
+        ['warning', 'Restore completed in part', 'in_part']
+      ],
+      [restore.state === 'completed', ['pass', 'Restore completed', 'completed']],
       [restore.state === 'failed', ['fail', 'Restore failed', 'failed']]
     ],
-    ['neutral', 'Restore', 'none']
+    ['neutral', 'No restore yet', 'none']
   );
   card.id = nestCardId('restore', c);
   card.append(cardHeading('Restore files', marked(badge(level, heading), 'restore:' + done)));
@@ -4503,7 +4664,13 @@ function nestRestoreHead(card, c, restore, listed) {
   if (nestAskingForPoints(listed)) {
     card.append(el('p', '', 'Asking the nest for its list of backups…'));
   } else if (text(listed.error) && (listed.error_at || 0) >= (listed.at || 0)) {
-    card.append(el('p', 'reason', 'Could not get the list of backups from the nest. ' + text(listed.error)));
+    card.append(
+      el(
+        'p',
+        'reason',
+        filled('Couldn’t get the list of backups from the nest. {error}', { error: text(listed.error) })
+      )
+    );
   }
 }
 /* The list of restore points to choose from; "Choose a backup" first when the one chosen
@@ -4542,9 +4709,10 @@ function nestGoneSaid(gone) {
     'p',
     'reason',
     gone
-      ? 'The backup you chose, from ' +
-          new Date(gone.time).toLocaleString() +
-          ', is no longer at the nest. The nest’s clean-up of old backups deleted it. Choose another backup.'
+      ? filled(
+          'The backup you chose, from {date}, is no longer at the nest. The nest’s clean-up of old backups deleted it. Choose another backup.',
+          { date: new Date(gone.time).toLocaleString() }
+        )
       : ''
   );
   goneSaid.hidden = !gone;
@@ -4557,7 +4725,7 @@ function nestRestoreCard(c) {
   const points = list(listed.snapshots);
   nestRestoreHead(card, c, restore, listed);
   const look = button(
-    points.length ? 'Look again' : 'Show the backups',
+    points.length ? 'Refresh backup list' : 'Show the backups',
     () => void askFor(c, 'nest-snapshots'),
     'button small secondary'
   );
@@ -4744,7 +4912,7 @@ function nestBrowseEntry(c, chosen, seen, target, entry, into) {
     return row;
   }
   row.append(
-    el('span', '', text(entry.name) + (numeric(entry.size) ? ' · ' + bytes(entry.size) : '')),
+    el('span', '', joined([text(entry.name), numeric(entry.size) ? bytes(entry.size) : ''])),
     keyed(
       button(
         'Bring back a copy',
@@ -4786,7 +4954,7 @@ function nestBrowseBox(c, chosen, target) {
     return box;
   }
   if (seen.running) {
-    box.append(el('p', '', 'Looking inside ' + text(seen.path) + '…'));
+    box.append(el('p', '', filled('Looking inside {folder}…', { folder: technical(text(seen.path)) })));
     return box;
   }
   box.append(nestBrowseCrumbs(seen, tops, into));
@@ -4794,8 +4962,8 @@ function nestBrowseBox(c, chosen, target) {
   // settle_cut_off_jobs), and no list: it never says the folder is empty.
   if (seen.error || seen.message) {
     box.append(
-      el('p', 'reason', 'Could not open this folder. ' + text(seen.error || seen.message)),
-      button('Look again', () => into(seen.path), 'button small secondary')
+      el('p', 'reason', filled('Couldn’t open this folder. {error}', { error: text(seen.error || seen.message) })),
+      button('Refresh folder', () => into(seen.path), 'button small secondary')
     );
     return box;
   }
@@ -4818,32 +4986,43 @@ function nestBrowseBox(c, chosen, target) {
 }
 /* Where the kit is kept (kit.json): [badge level, badge words, the sentence]. */
 const KIT_KEPT = {
-  paper: ['On paper', 'You said you keep it on paper'],
-  password_manager: ['In a password manager', 'You said you keep it in a password manager'],
-  used_to_restore: ['You have it', 'Your server was restored with it, so you have it']
+  paper: ['On paper', 'You said on {when} that you keep it on paper. Keep it away from your server.'],
+  password_manager: [
+    'In a password manager',
+    'You said on {when} that you keep it in a password manager. Keep it away from your server.'
+  ],
+  used_to_restore: [
+    'You have it',
+    'Your server was restored with it on {when}, so you have it. Keep it away from your server.'
+  ]
 };
+const KIT_KEPT_ANYHOW = ['You have it', 'You said on {when} that you keep it. Keep it away from your server.'];
+/* How to save the kit, said while no copy of it is known to be kept. */
+const KIT_HOW =
+  'Save it on a USB key below. Or keep it on paper or in a password manager, and press the button that says so. Until then, an alert reminds you.';
 function nestKitState(kit) {
   if (numeric(kit.saved_at)) {
-    return ['pass', 'Saved on a USB key', 'Saved on a USB key ' + when(kit.saved_at) + '.', 'saved'];
+    return ['pass', 'Saved on a USB key', filled('Saved on a USB key {when}.', { when: when(kit.saved_at) }), 'saved'];
   }
   if (numeric(kit.kept_elsewhere_at)) {
-    const [label, words] = KIT_KEPT[kit.how] || ['You have it', 'You said you keep it'];
-    return ['pass', label, words + ' (' + when(kit.kept_elsewhere_at) + '). Keep it away from your server.', 'kept'];
+    const [label, said] = KIT_KEPT[kit.how] || KIT_KEPT_ANYHOW;
+    return ['pass', label, filled(said, { when: when(kit.kept_elsewhere_at) }), 'kept'];
   }
-  const keep =
-    ' Save it on a USB key below. Or store it on paper or in a password manager, and press the button that says so. Until then, Needs attention reminds you.';
   if (numeric(kit.outdated_at)) {
     return [
       'warning',
-      'Outdated',
-      'The kit you saved (' +
-        when(kit.outdated_at) +
-        ') is from before you connected again, so it opens only your old space. Save a new one.' +
-        keep,
+      'Out of date',
+      [
+        filled(
+          'The Recovery Kit you saved on {when} is from before you connected again, so it opens only your old space. Save a new kit for your current space.',
+          { when: when(kit.outdated_at) }
+        ),
+        KIT_HOW
+      ].join(' '),
       'outdated'
     ];
   }
-  return ['warning', 'Save a copy', 'No copy of the kit is saved yet.' + keep, 'not_saved'];
+  return ['warning', 'Not saved yet', ['No copy of the Recovery Kit is saved yet.', KIT_HOW].join(' '), 'not_saved'];
 }
 function nestKitCard(c) {
   const card = el('article', 'card');
@@ -4855,8 +5034,7 @@ function nestKitCard(c) {
     el(
       'p',
       '',
-      'If your server is ever lost, a new one gets your backups back with this kit. Store it away from your server, ' +
-        'in a password manager, on paper, or encrypted on a USB key.'
+      'If your server is ever lost, a new one gets your backups back with this kit. Anyone who has the kit can open your backups, so keep it away from your server: in a password manager, on paper, or encrypted on a USB key.'
     )
   );
   card.append(el('p', level === 'pass' ? '' : 'reason', said));
@@ -4881,7 +5059,7 @@ function nestKitCard(c) {
   if (NEST.kit?.nest === text(c.id)) {
     card.append(
       ...copyBox(NEST.kit.text),
-      hint('Anyone with this line can read your backups. Do not send it by email.')
+      hint('Anyone who has this Recovery Kit can open your backups. Don’t send it by email.')
     );
   } else {
     card.append(
@@ -4915,9 +5093,9 @@ function nestKitCard(c) {
   }
   if (!keys.length) {
     card.append(
-      empty('No USB key is plugged in. Plug one in, then look again.'),
+      empty('No USB key is plugged in. Plug one in, then press Refresh USB keys.'),
       button(
-        'Look again',
+        'Refresh USB keys',
         () => void nestAsk('nest-kit-drives', {}, a => (NEST.keys = list(a.drives))),
         'button small secondary'
       )
@@ -4929,7 +5107,7 @@ function nestKitCard(c) {
     const option = el(
       'option',
       '',
-      text(k.label, k.path) + ' · ' + bytes(k.size) + (k.has_kit ? ' · has a kit already' : '')
+      joined([text(k.label, k.path), bytes(k.size), k.has_kit ? 'has a Recovery Kit already' : ''])
     );
     option.value = k.path;
     pick.append(option);
@@ -4941,7 +5119,7 @@ function nestKitCard(c) {
     field(
       'Passphrase',
       pass,
-      'At least 12 characters. A few words you will remember work well. Don’t use your PIN. Without the passphrase, the kit can’t be opened.'
+      'At least 12 characters. A few words you will remember work well. Don’t use your dashboard PIN or an app password. Without the passphrase, the kit on the USB key can’t be opened.'
     ),
     field('The same passphrase again', again),
     button(
@@ -4984,8 +5162,12 @@ function nestNewSlotCard(h) {
     field(
       'Size (GB)',
       size,
-      'This much room on the media drive is set aside for them now. You can make their space bigger later.' +
-        (room === null ? '' : ' Up to ' + room + ' GB fits now.')
+      room === null
+        ? 'This much room on the media drive is set aside for them now. You can make their space bigger later.'
+        : filled(
+            'This much room on the media drive is set aside for them now. You can make their space bigger later. Up to {room} GB fits now.',
+            { room }
+          )
     ),
     field('Their Tailscale login (email)', login, 'Used for the Tailscale access rule below. Optional.'),
     field('Your household’s name, as they will see it', household),
@@ -5027,9 +5209,10 @@ function nestPreview(preview, slot = {}) {
   if (!current) {
     return [
       hint(
-        'This list of what the clean-up deletes (from ' +
-          ago(p.at) +
-          ') is out of date. Either the numbers of backups to keep changed since, or it is more than 6 hours old. Press Show what the next clean-up deletes to see a new one.'
+        filled(
+          'This list of what the clean-up deletes, from {ago}, is out of date: the numbers of backups to keep have changed since, or it is more than 6 hours old. Press Show what the next clean-up deletes to see a new one.',
+          { ago: ago(p.at) }
+        )
       )
     ];
   }
@@ -5038,13 +5221,11 @@ function nestPreview(preview, slot = {}) {
     el(
       'p',
       '',
-      'Checked ' +
-        ago(p.at) +
-        '. The next clean-up keeps ' +
-        counted(list(p.keep).length, BACKUPS) +
-        ' and deletes ' +
-        counted(remove.length, BACKUPS) +
-        '.'
+      filled('Checked {ago}. The next clean-up keeps {kept} and deletes {deleted}.', {
+        ago: ago(p.at),
+        kept: counted(list(p.keep).length, BACKUPS),
+        deleted: counted(remove.length, BACKUPS)
+      })
     )
   ];
   if (remove.length) {
@@ -5069,9 +5250,10 @@ function nestPreview(preview, slot = {}) {
       el('p', 'reason', 'Dated in the future'),
       items,
       hint(
-        'While these are here, the clean-up deletes nothing from this space, so that no real backup is deleted in their place. Tell ' +
-          text(slot.name, 'the family member') +
-          ' that their server’s clock may be wrong. FAMILY-NEST.md says how to delete them once you both know which ones they are.'
+        filled(
+          'While these are here, the clean-up deletes nothing from this space, so that no real backup is deleted in their place. Tell {name} that their server’s clock may be wrong. FAMILY-NEST.md says how to delete them once you both know which ones they are.',
+          { name: nameOr(slot.name, 'the family member') }
+        )
       )
     );
   }
@@ -5085,36 +5267,45 @@ function nestSlotCheck(slot) {
     return [];
   }
   const [n, parts] = text(c.part).split('/').map(Number);
-  const far =
-    Number.isFinite(n) && Number.isFinite(parts) && parts > 0
-      ? ' This time, section ' +
-        n +
-        ' of ' +
-        parts +
-        ' was read back. Each week the next section is read, so all of it is read every ' +
-        parts +
-        ' weeks.'
-      : '';
-  const head = 'Last check of these backups (' + when(c.at) + ')';
+  const named = { when: when(c.at), n, parts, message: text(c.message), name: nameOr(slot.name, 'the family member') };
   if (c.result === 'ok') {
-    return [marked(el('p', '', head + ': they read back exactly as they were saved.' + far), 'slot-check:ok')];
+    // Only one section is read back each week: the line says which, never that all of it was.
+    const said =
+      Number.isFinite(n) && Number.isFinite(parts) && parts > 0
+        ? counted(
+            parts,
+            {
+              one: 'Last check of these backups, {when}: section {n} of {count} read back exactly as it was saved. Each week the next section is read, so all of them are read every week.',
+              other:
+                'Last check of these backups, {when}: section {n} of {count} read back exactly as it was saved. Each week the next section is read, so all of them are read every {count} weeks.'
+            },
+            named
+          )
+        : filled('Last check of these backups, {when}: they read back exactly as they were saved.', named);
+    return [marked(el('p', '', said), 'slot-check:ok')];
   }
   if (c.result === 'damaged') {
     const box = marked(el('div', 'callout'), 'slot-check:damaged');
     box.append(
-      el('strong', '', head + ' found damage'),
+      el('strong', '', filled('Last check of these backups, {when}, found damage', named)),
       el('p', 'reason', text(c.message)),
       el(
         'p',
         '',
-        'Tell ' +
-          text(slot.name, 'the family member') +
-          ' today. Their server should make a fresh backup of its important folders somewhere else. Then check your media drive on the Drives page. The same section is checked again next week.'
+        filled(
+          'Tell {name} today. Their server should make a fresh backup of its important folders somewhere else. Then check your media drive on the Drives page. The same section is checked again next week.',
+          named
+        )
       )
     );
     return [box];
   }
-  return [marked(el('p', 'reason', head + ': ' + text(c.message)), 'slot-check:' + text(c.result))];
+  return [
+    marked(
+      el('p', 'reason', filled('Last check of these backups, {when}: {message}', named)),
+      'slot-check:' + text(c.result)
+    )
+  ];
 }
 /* When the slot last received a backup, and a warning once that is longer ago than the
    server's limit (host.rs LATE_AFTER, 3 days): the person keeping the backups hears it too
@@ -5123,21 +5314,25 @@ function nestLastBackup(h, slot) {
   if (object(slot.usage).mounted === false) {
     return [];
   }
-  const who = text(slot.name, 'the family member');
+  const named = { name: nameOr(slot.name, 'the family member'), when: when(slot.last_backup) };
   const last = slot.last_backup;
   const since = numeric(last) ? last : slot.created;
   const limit = numeric(h.late_after) ? h.late_after : 3 * 86400;
   const late = numeric(since) && Date.now() / 1000 - since >= limit;
-  const lines = [el('p', '', 'Last backup received: ' + (numeric(last) ? when(last) : 'none yet'))];
+  const lines = [
+    el('p', '', numeric(last) ? filled('Last backup received: {when}', named) : 'No backup received yet.')
+  ];
   if (late) {
     lines.push(
       el(
         'p',
         'reason',
-        (numeric(last) ? 'No backup from ' + who + ' since ' + when(last) : 'No backup from ' + who + ' yet') +
-          '. Their server may be switched off, or its backups may have stopped. Ask ' +
-          who +
-          '. The Family Nest page on their dashboard says why. The backups stored here are safe.'
+        filled(
+          numeric(last)
+            ? 'No backup from {name} since {when}. Their server may be switched off, or its backups may have stopped. Ask {name}: the Family Nest page on their dashboard says why. The backups already stored here are not affected.'
+            : 'No backup from {name} yet. Their server may be switched off, or its backups may have stopped. Ask {name}: the Family Nest page on their dashboard says why.',
+          named
+        )
       )
     );
   }
@@ -5168,19 +5363,20 @@ function nestSlotCard(h, slot) {
       marked(badge(away || usage.nearly_full ? 'warning' : 'pass', said), 'slot:' + use)
     )
   );
+  const named = { name: nameOr(slot.name, 'the family member'), room: h.room_gb };
   if (away) {
     card.append(
       el(
         'p',
         'reason',
-        'The drive that holds ' +
-          text(slot.name, 'the family member') +
-          '’s space is not connected, so no backup from them can arrive. Restart your server, or check the media drive.'
+        filled(
+          'The drive that holds this space is not connected, so no backup from {name} can arrive. Check the media drive on the Drives page, or restart your server.',
+          named
+        )
       )
     );
   }
   if (slot.copy_on_write) {
-    const who = text(slot.name, 'the family member');
     // A new slot of the same size must fit beside this one (room_gb), or the advice
     // could not be followed.
     const fits = !numeric(h.room_gb) || !numeric(slot.quota_gb) || h.room_gb >= slot.quota_gb;
@@ -5188,22 +5384,18 @@ function nestSlotCard(h, slot) {
       el(
         'p',
         'reason',
-        'An older NekoServer made this space and left it set to copy-on-write on this Btrfs drive. Once other files fill the drive, its backups can fail. ' +
-          (fits
-            ? 'Make a new space for ' +
-              who +
-              ', send them its invite, and delete this one once their backups reach the new one.'
-            : 'A new space of the same size does not fit beside it now (' +
-              h.room_gb +
-              ' GB free). Free up room on the drive, then make a new space for ' +
-              who +
-              '. Or delete this space and make it again, but its backups are then lost. Either way, send ' +
-              who +
-              ' the new space’s invite to paste under Use a new invite. Until then, their backups fail.')
+        filled(
+          fits
+            ? 'An older NekoServer made this space and left it set to copy-on-write on this Btrfs drive. Once other files fill the drive, its backups can fail. Make a new space for {name}, send them its invite, and delete this one once their backups reach the new one.'
+            : 'An older NekoServer made this space and left it set to copy-on-write on this Btrfs drive. Once other files fill the drive, its backups can fail. A new space of the same size does not fit beside it now ({room} GB free). Free up room on the drive, then make a new space for {name}. Or delete this space and make it again, but its backups are then lost. Either way, send {name} the new space’s invite to paste under Use a new invite. Until then, their backups fail.',
+          named
+        )
       )
     );
   }
-  card.append(...nestUsage(usage, bytes(usage.used) + ' of ' + bytes(usage.total) + ' used'));
+  card.append(
+    ...nestUsage(usage, filled('{used} of {total} used', { used: bytes(usage.used), total: bytes(usage.total) }), slot)
+  );
   card.append(...nestLastBackup(h, slot));
   if (slot.invite_waiting) {
     card.append(
@@ -5219,9 +5411,10 @@ function nestSlotCard(h, slot) {
     card.append(
       ...copyBox(NEST.invite.text),
       hint(
-        'Send it to ' +
-          text(slot.name, 'them') +
-          ' through a private message (Signal, WhatsApp), not email. It opens their backups.'
+        filled(
+          'Send it to {name} through a private message (Signal, WhatsApp), not email. The invite opens their backups.',
+          named
+        )
       )
     );
   }
@@ -5260,7 +5453,11 @@ function nestSlotCard(h, slot) {
     // Removed nothing because of restore points dated in the future: said as a warning.
     const stopped = done.result === 'failed' || numeric(object(done.future).count);
     card.append(
-      el('p', stopped ? 'reason' : '', 'Last clean-up of old backups ' + ago(done.at) + ': ' + text(done.message))
+      el(
+        'p',
+        stopped ? 'reason' : '',
+        filled('Last clean-up of old backups ({ago}): {message}', { ago: ago(done.at), message: text(done.message) })
+      )
     );
   }
   card.append(...nestSlotCheck(slot));
@@ -5277,7 +5474,10 @@ function machineCard(m, w) {
   card.append(cardHeading(w.title, badge(on ? 'pass' : 'warning', on ? 'Signed in' : 'Not signed in')));
   if (on) {
     card.append(
-      el('p', '', w.on(text(m.name, 'its own Tailscale machine') + (m.address ? ' (' + text(m.address) + ')' : ''))),
+      el('p', '', filled(w.on, { machine: text(m.name) ? technical(text(m.name)) : 'its own Tailscale machine' })),
+      ...(m.address
+        ? [hint(filled('Its Tailscale address is {address}.', { address: technical(text(m.address)) }))]
+        : []),
       hint(
         'In the Tailscale admin console, under Machines, open its menu and choose Disable key expiry, so it stays signed in.'
       )
@@ -5285,42 +5485,29 @@ function machineCard(m, w) {
     return card;
   }
   if (m.state === 'off' || m.state === 'starting') {
-    card.append(
-      el(
-        'p',
-        '',
-        m.state === 'off'
-          ? 'The ' +
-              w.short +
-              '’s Tailscale machine did not answer just now. Docker may be busy, or the machine is restarting. Look again in a minute. If this goes on, run setup again: ' +
-              SETUP_COMMAND
-          : 'The ' + w.short + '’s Tailscale machine is starting. Look again in a minute.'
-      )
-    );
+    card.append(el('p', '', m.state === 'off' ? filled(w.off, { command: technical(SETUP_COMMAND) }) : w.starting));
     return card;
   }
   card.append(el('p', '', w.why));
-  const label = 'Sign the ' + w.short + ' in to Tailscale';
   if (m.link) {
     card.append(
       hint('Open the link, sign in with the Tailscale account your server uses, and press Connect.'),
-      outsideLink(label, text(m.link))
+      outsideLink(w.signIn, text(m.link))
     );
   } else {
-    card.append(keyed(button(label, w.ask, 'button small'), w.op));
+    card.append(keyed(button(w.signIn, w.ask, 'button small'), w.op));
   }
   return card;
 }
 const NEST_MACHINE = {
   title: 'The nest on Tailscale',
-  short: 'nest',
+  signIn: 'Sign the nest in to Tailscale',
   op: 'nest-machine-sign-in',
   ask: () => void nestAsk('nest-machine-sign-in'),
-  on: name =>
-    'Family members reach this nest at ' +
-    name +
-    ', a Tailscale machine of its own that runs only the backup service. New invites name it. Share it with each family member. Their space below says how.',
-  why: 'Give the nest its own Tailscale machine. You only do this once. Family members then get that machine, which runs only the backup service. Nothing else on your server is shared, and no access rule is needed.'
+  on: 'Family members reach this nest at {machine}, a Tailscale machine of its own that runs only the backup service. New invites name it. Share it with each family member: their space below says how.',
+  why: 'Give the nest its own Tailscale machine. You only do this once. Family members then get that machine, which runs only the backup service. Nothing else on your server is shared, and no access rule is needed.',
+  off: 'The nest’s Tailscale machine did not answer just now. Reload this page in a minute. If it still does not answer, run setup again on your server: {command}',
+  starting: 'The nest’s Tailscale machine is starting. Reload this page in a minute.'
 };
 function nestMachineCard(h) {
   return machineCard(object(h.machine), NEST_MACHINE);
@@ -5337,8 +5524,11 @@ function machineName(name) {
    Tailscale policy (only your own devices by default), one rule is still needed: it is
    folded away below, with its Copy button. */
 function nestMachineShareHelp(slot, machine) {
-  const who = text(slot.name, 'the family member');
-  const name = text(machine.name, 'the nest machine');
+  const named = {
+    name: nameOr(slot.name, 'the family member'),
+    machine: text(machine.name) ? technical(text(machine.name)) : 'the nest machine',
+    login: technical(text(slot.login))
+  };
   const box = marked(el('details'), 'reach:nest-machine');
   // The help stays open until backups have come in; no usage counts as none.
   box.open = (Number(object(slot.usage).used) || 0) <= 64e6;
@@ -5352,23 +5542,16 @@ function nestMachineShareHelp(slot, machine) {
     outsideLink('Open Access controls', TAILSCALE_ACCESS)
   );
   box.append(
-    el('summary', '', 'Let ' + who + ' reach this nest (Tailscale)'),
+    el('summary', '', filled('Let {name} reach this nest (Tailscale)', named)),
     el(
       'p',
       '',
-      'Share ' +
-        name +
-        ' with ' +
-        who +
-        '. In Machines, find ' +
-        name +
-        ', open its \u22ef menu, choose Share\u2026, and send the share to ' +
-        (text(slot.login) || who + '\u2019s Tailscale login (their email)') +
-        '. ' +
-        sentenceStart(who) +
-        ' must accept it in their own Tailscale account. ' +
-        name +
-        ' runs only the backup service, so nothing else on your server is shared.'
+      filled(
+        text(slot.login)
+          ? 'Share {machine} with {name}: in Machines, find {machine}, open its ⋯ menu, choose Share…, and send the share to {login}. They must accept it in their own Tailscale account. The nest machine runs only the backup service, so nothing else on your server is shared.'
+          : 'Share {machine} with {name}: in Machines, find {machine}, open its ⋯ menu, choose Share…, and send the share to their Tailscale login (their email address). They must accept it in their own Tailscale account. The nest machine runs only the backup service, so nothing else on your server is shared.',
+        named
+      )
     ),
     outsideLink('Open Machines', TAILSCALE_MACHINES),
     // The rule names the machine's address, known only while it is on.
@@ -5402,30 +5585,33 @@ function nestReachHelp(h, slot) {
   if (slot.own_machine === true) {
     return nestMachineShareHelp(slot, machine);
   }
-  const who = text(slot.name, 'the family member');
   const login = text(slot.login);
+  const named = {
+    name: nameOr(slot.name, 'the family member'),
+    server: h.host_name ? technical(machineName(h.host_name)) : 'your server',
+    login: technical(login),
+    placeholder: technical(POLICY_PLACEHOLDER)
+  };
   const box = marked(el('details'), 'reach:server');
   // An empty slot shows some 18 MB (its file system): open until backups have come in.
   box.open = (Number(object(slot.usage).used) || 0) <= 64e6;
   box.append(
-    el('summary', '', 'Let ' + who + ' reach your server (Tailscale)'),
+    el('summary', '', filled('Let {name} reach your server (Tailscale)', named)),
     hint(
-      'Two steps in Tailscale\u2019s admin console. You only do this once. If ' +
-        who +
-        ' uses your own Tailscale account, skip step 1.'
+      filled(
+        'Two steps in Tailscale’s admin console. You only do this once. If {name} uses your own Tailscale account, skip step 1.',
+        named
+      )
     ),
     el(
       'p',
       '',
-      '1. Share your server with ' +
-        who +
-        '. In Machines, find ' +
-        (h.host_name ? machineName(h.host_name) : 'your server') +
-        ', open its \u22ef menu, choose Share\u2026, and send the share to ' +
-        (login || who + '\u2019s Tailscale login (their email)') +
-        '. ' +
-        sentenceStart(who) +
-        ' must accept it in their own Tailscale account, or their server can’t see yours.'
+      filled(
+        login
+          ? '1. Share your server with {name}: in Machines, find {server}, open its ⋯ menu, choose Share…, and send the share to {login}. They must accept it in their own Tailscale account, or their server can’t see yours.'
+          : '1. Share your server with {name}: in Machines, find {server}, open its ⋯ menu, choose Share…, and send the share to their Tailscale login (their email address). They must accept it in their own Tailscale account, or their server can’t see yours.',
+        named
+      )
     ),
     outsideLink('Open Machines', TAILSCALE_MACHINES),
     el(
@@ -5438,11 +5624,10 @@ function nestReachHelp(h, slot) {
     el(
       'p',
       'reason',
-      'The rule limits ' +
-        who +
-        ' to the backup service only if your Tailscale policy is strict. A new Tailscale account lets everyone you share your server with reach all of it, including the dashboard and every app’s sign-in page. To share only the backup service, make a new space for ' +
-        who +
-        '. Its invite names the nest’s own machine. Send them that invite, and delete this space once their backups reach the new one.'
+      filled(
+        'The rule limits {name} to the backup service only if your Tailscale policy is strict. A new Tailscale account lets everyone you share your server with reach all of it, including the dashboard and every app’s sign-in page. To share only the backup service, make a new space for {name}. Its invite names the nest’s own machine. Send them that invite, and delete this space once their backups reach the new one.',
+        named
+      )
     )
   );
   if (!login) {
@@ -5450,11 +5635,10 @@ function nestReachHelp(h, slot) {
       el(
         'p',
         'reason',
-        'You didn’t give a Tailscale login for ' +
-          who +
-          '. In the rule, put their Tailscale email in place of ' +
-          POLICY_PLACEHOLDER +
-          '.'
+        filled(
+          'You didn’t give a Tailscale login for {name}. In the rule, put their Tailscale email address in place of {placeholder}.',
+          named
+        )
       )
     );
   }
@@ -5470,15 +5654,18 @@ function nestSlotChange(slot, room) {
     step: 1
   });
   const confirm = inputOf('text', '', { maxLength: 40, placeholder: text(slot.name) });
+  const named = { name: nameOr(slot.name, 'the family member'), size: slotSize(slot.quota_gb), room };
   box.append(
     el('summary', '', 'Change size or delete'),
     field(
-      'New size (GB), now ' + slotSize(slot.quota_gb) + ' GB',
+      filled('New size (GB), now {size} GB', named),
       grown,
-      'A space can only grow. Tell ' +
-        text(slot.name, 'them') +
-        ' the new size, so they can enter it in their own settings.' +
-        (numeric(room) ? ' Up to ' + room + ' GB more fits now.' : '')
+      filled(
+        numeric(room)
+          ? 'A space can only grow. Tell {name} the new size, so they can enter it in their own settings. Up to {room} GB more fits now.'
+          : 'A space can only grow. Tell {name} the new size, so they can enter it in their own settings.',
+        named
+      )
     ),
     button(
       'Make it bigger',
@@ -5491,7 +5678,7 @@ function nestSlotChange(slot, room) {
       'This deletes every backup in it, and their login stops working. You can’t undo this.'
     ),
     button(
-      'Delete ' + text(slot.name, slot.id) + '’s space and backups',
+      text(slot.name) ? filled('Delete {name}’s space and backups', named) : 'Delete this space and its backups',
       () => void nestAsk('nest-slot-change', { slot: slot.id, change: 'remove', confirm: confirm.value.trim() }),
       'button small danger'
     )
@@ -5517,30 +5704,34 @@ function nestHostCard(h) {
     button('Delete old backups now', () => void nestAsk('nest-maintain'), 'button small secondary'),
     hint('Deletes the backups beyond the numbers to keep, in every space.')
   );
+  const named = {
+    now: technical(text(h.address_changed)),
+    was: technical(text(h.address)),
+    command: technical(SETUP_COMMAND),
+    host: technical(text(h.host_name)),
+    port: technical(String(h.port))
+  };
   if (text(h.address_changed)) {
     card.append(
       el(
         'p',
         'reason',
-        'Your server’s Tailscale address is now ' +
-          text(h.address_changed) +
-          ', not ' +
-          text(h.address) +
-          ', so family members can’t reach their backups. Run setup again on your server. It moves the backup service to the new address, and the family members\u2019 servers follow by themselves. The command: ' +
-          SETUP_COMMAND
+        filled(
+          'Your server’s Tailscale address is now {now}, not {was}, so family members can’t reach their backups. Run setup again on your server: it moves the backup service to the new address, and the family members’ servers follow by themselves. The command: {command}',
+          named
+        )
       )
     );
   }
   if (h.address) {
     card.append(
       hint(
-        'Family members reach your server at ' +
-          h.address +
-          ' (' +
-          text(h.host_name, 'Tailscale') +
-          '), port ' +
-          h.port +
-          ', over Tailscale only.'
+        filled(
+          h.host_name
+            ? 'Family members reach your server at {was} ({host}), port {port}, over Tailscale only.'
+            : 'Family members reach your server at {was}, port {port}, over Tailscale only.',
+          named
+        )
       )
     );
   }
@@ -5587,19 +5778,19 @@ function libraryMachineCard(lib) {
   const names = listed(offered);
   return machineCard(object(lib.machine), {
     title: 'The library on Tailscale',
-    short: 'library',
+    signIn: 'Sign the library in to Tailscale',
     op: 'nest-library-sign-in',
     ask: () => void libraryAsk('nest-library-sign-in'),
-    on: name =>
-      'Family members stream from ' +
-      name +
-      ', a Tailscale machine of its own that offers only ' +
-      names +
-      '. Share it with each family member. Their card says how.',
-    why:
-      'Give the library its own Tailscale machine. You only do this once. Family members then get that machine, which offers only ' +
-      names +
-      '. Nothing else on your server is shared.'
+    on: filled(
+      'Family members stream from {machine}, a Tailscale machine of its own that offers only {apps}. Share it with each family member: their card says how.',
+      { apps: names }
+    ),
+    why: filled(
+      'Give the library its own Tailscale machine. You only do this once. Family members then get that machine, which offers only {apps}. Nothing else on your server is shared.',
+      { apps: names }
+    ),
+    off: 'The library’s Tailscale machine did not answer just now. Reload this page in a minute. If it still does not answer, run setup again on your server: {command}',
+    starting: 'The library’s Tailscale machine is starting. Reload this page in a minute.'
   });
 }
 /* The libraries to tick, Jellyfin's and Navidrome's, with the member's own (`mine`)
@@ -5671,7 +5862,7 @@ function libraryAddCard(lib) {
     el(
       'p',
       '',
-      'They get their own login, in their own Jellyfin and music apps, with their own history and favourites. Nothing is copied to them. They stream, and you can stop sharing at any time.'
+      'They’ll stream from your server using their own login, in Jellyfin and in their music app. Their history and favourites stay separate from yours. Nothing is copied to them, and you can stop sharing at any time. This is separate from storing their backups.'
     ),
     field('Their name', keyed(name, 'library-add-name'), 'Their login is made from it.'),
     field(
@@ -5701,17 +5892,22 @@ function libraryAddCard(lib) {
 /* A new family member's login and password: shown once, never kept by NekoServer. */
 function libraryAddedCard(added) {
   const card = el('article', 'card');
-  const who = text(added.name, 'the family member');
+  const named = {
+    name: nameOr(added.name, 'the family member'),
+    login: technical(text(added.login)),
+    password: technical(text(added.password))
+  };
   card.append(
-    cardHeading(who + '’s login', badge('warning', 'Shown once')),
+    cardHeading(text(added.name) ? filled('{name}’s login', named) : 'Their login', badge('warning', 'Shown once')),
     el(
       'p',
       '',
-      'Send these to ' +
-        who +
-        ' now, or write them down. NekoServer does not store the password and won’t show it again.'
+      filled(
+        'Send these to {name} now, or write them down. NekoServer does not store this password and won’t show it again.',
+        named
+      )
     ),
-    ...copyBox('Login: ' + text(added.login) + '\nPassword: ' + text(added.password)),
+    ...copyBox(filled('Login: {login}\nPassword: {password}', named)),
     ...words(added.notes).map(note => el('p', 'reason', text(note))),
     button('Done, I have them', () => {
       NEST.added = null;
@@ -5722,11 +5918,18 @@ function libraryAddedCard(added) {
 }
 /* The films and shows shared with a family member, by the way they are shared. */
 function filmsShared(way, films, marked) {
+  const named = { libraries: films };
   if (way === 'all') {
-    return 'Everything in ' + films;
+    return filled('Everything in {libraries}', named);
   }
   if (way === 'except') {
-    return films + (marked ? ', except ' + marked : ', nothing hidden yet');
+    return marked
+      ? counted(
+          marked,
+          { one: '{libraries}, except {count} hidden title', other: '{libraries}, except {count} hidden titles' },
+          named
+        )
+      : filled('{libraries}, nothing hidden yet', named);
   }
   return marked
     ? counted(marked, { one: '{count} title chosen', other: '{count} titles chosen' })
@@ -5737,54 +5940,71 @@ function libraryShares(m) {
   const names = app =>
     list(m.libraries)
       .filter(l => l.app === app)
-      .map(l => text(l.name));
-  const films = names('jellyfin').join(' and ');
-  const marked = words(m.marked).length;
-  const parts = [];
-  if (films) {
-    parts.push(filmsShared(m.way, films, marked));
-  }
-  if (names('navidrome').length) {
-    parts.push('Music: ' + names('navidrome').join(' and '));
-  }
-  return parts.join(' · ');
+      .map(l => asGiven(text(l.name)));
+  const films = names('jellyfin');
+  const music = names('navidrome');
+  return joined([
+    films.length ? filmsShared(m.way, listed(films), words(m.marked).length) : '',
+    music.length ? filled('Music: {libraries}', { libraries: listed(music) }) : ''
+  ]);
 }
 /* How the family member gets in, in their own names: the share, accepting it, and the
    addresses to type in their apps. */
 function libraryHelp(lib, m) {
   const machine = object(lib.machine);
   const name = machine.state === 'on' ? text(machine.name) : '';
-  const who = text(m.name, 'the family member');
   // Plain http on purpose: these addresses work only inside Tailscale, which encrypts every
   // connection, and the apps' own ports there have no HTTPS.
-  const address = port => (name ? 'http://' + name + ':' + port : 'the library machine’s address (sign it in first)'); // NOSONAR
+  const address = port => technical('http://' + name + ':' + port); // NOSONAR
+  const named = {
+    name: nameOr(m.name, 'the family member'),
+    machine: technical(name),
+    email: technical(text(m.email)),
+    login: technical(text(m.login)),
+    films: address(8096),
+    music: address(4533),
+    requests: address(5055)
+  };
   const box = el('details');
   box.append(
-    el('summary', '', 'Let ' + who + ' in (Tailscale)'),
+    el('summary', '', filled('Let {name} in (Tailscale)', named)),
     el(
       'p',
       '',
-      '1. In Tailscale’s Machines page, find ' +
-        (name || 'the library machine (sign it in above first)') +
-        ', open its ⋯ menu, choose Share…, and send the share to ' +
-        (text(m.email) || who + '’s Tailscale login (their email)') +
-        '.'
+      filled(
+        firstOf(
+          [
+            [
+              !name,
+              '1. Sign the library in to Tailscale above first. Then, in Tailscale’s Machines page, find the library machine, open its ⋯ menu, choose Share…, and send the share to {name}’s Tailscale login (their email address).'
+            ],
+            [
+              !!text(m.email),
+              '1. In Tailscale’s Machines page, find {machine}, open its ⋯ menu, choose Share…, and send the share to {email}.'
+            ]
+          ],
+          '1. In Tailscale’s Machines page, find {machine}, open its ⋯ menu, choose Share…, and send the share to {name}’s Tailscale login (their email address).'
+        ),
+        named
+      )
     ),
     outsideLink('Open Machines', TAILSCALE_MACHINES),
-    el('p', '', '2. ' + sentenceStart(who) + ' accepts the share in their own Tailscale account.')
+    el('p', '', '2. They accept the share in their own Tailscale account.')
   );
+  // The addresses to type are known only once the library machine is signed in.
+  if (!name) {
+    box.append(hint('Once the library is signed in to Tailscale, this shows the addresses they type in their apps.'));
+    return box;
+  }
   if (m.jellyfin) {
     box.append(
       el(
         'p',
         '',
-        '3. In the Jellyfin app, ' +
-          who +
-          ' adds the server ' +
-          address(8096) +
-          ' and signs in as ' +
-          text(m.login) +
-          ', with the password you were shown when you added them.'
+        filled(
+          '3. In the Jellyfin app, {name} adds the server {films} and signs in as {login}, with the password you were shown when you added them.',
+          named
+        )
       )
     );
   }
@@ -5793,9 +6013,10 @@ function libraryHelp(lib, m) {
       el(
         'p',
         '',
-        'For music, in a music app that speaks Subsonic (Amperfy, Symfonium, Feishin), the server is ' +
-          address(4533) +
-          ', with the same login.'
+        filled(
+          'For music, in a music app that speaks Subsonic (Amperfy, Symfonium, Feishin), the server is {music}, with the same login.',
+          named
+        )
       )
     );
   }
@@ -5804,9 +6025,10 @@ function libraryHelp(lib, m) {
       el(
         'p',
         '',
-        'To ask for films and shows, they use Seerr at ' +
-          address(5055) +
-          ' and sign in with the Jellyfin login, or they use Jellyfin’s search. You approve every request.'
+        filled(
+          'To ask for films and shows, they use Seerr at {requests} and sign in with the Jellyfin login, or they use Jellyfin’s search. You approve every request.',
+          named
+        )
       )
     );
   }
@@ -5887,9 +6109,15 @@ function libraryPickerResults(items, found, picked, mark) {
   }
   return [
     hint(
-      (items.length >= (found.most || 200) ? 'The first ' : '') +
-        counted(items.length, { one: '{count} title shown. ', other: '{count} titles shown. ' }) +
-        (picked ? 'Ticked: shared with them.' : 'Unticked: hidden from them.')
+      [
+        counted(
+          items.length,
+          items.length >= (found.most || 200)
+            ? { one: 'The first {count} title is shown.', other: 'The first {count} titles are shown.' }
+            : { one: '{count} title shown.', other: '{count} titles shown.' }
+        ),
+        picked ? 'Ticked: shared with them.' : 'Unticked: hidden from them.'
+      ].join(' ')
     ),
     keyed(
       button(picked ? 'Share all shown' : 'Let them see all shown', () => mark(ids, picked)),
@@ -5924,18 +6152,24 @@ function qualityLimit(lib, m) {
   }
   // The cap holds only once Jellyfin counts the library machine as outside the home.
   const waiting = m.quality_mbps && lib.quality_cap !== true;
-  return quality[1] + (waiting ? ' (not active yet)' : '');
+  return waiting ? filled('{quality} (not active yet)', { quality: quality[1] }) : quality[1];
 }
 function libraryMemberCard(lib, m) {
   const card = el('article', 'card');
-  const who = text(m.name, 'Family member');
+  const named = { name: nameOr(m.name, 'this family member') };
+  // What is shared, in a line of its own: it is too long for a badge on a phone.
+  const shares = libraryShares(m);
   card.append(
-    cardHeading(asGiven(who), badge('neutral', libraryShares(m) || 'Nothing shared')),
+    cardHeading(
+      text(m.name) ? asGiven(text(m.name)) : 'Family member',
+      badge('neutral', shares ? 'Sharing' : 'Nothing shared')
+    ),
+    ...(shares ? [el('p', '', shares)] : []),
     el(
       'p',
       '',
       joined([
-        'Login: ' + text(m.login),
+        filled('Login: {login}', { login: technical(text(m.login)) }),
         counted(numeric(m.streams) ? m.streams : 1, {
           one: '{count} device signed in at once',
           other: '{count} devices signed in at once'
@@ -5949,11 +6183,10 @@ function libraryMemberCard(lib, m) {
       el(
         'p',
         '',
-        'Can ask in Seerr for ' +
-          counted(m.movies_week, { one: '{count} film', other: '{count} films' }) +
-          ' and ' +
-          counted(m.seasons_week, { one: '{count} season', other: '{count} seasons' }) +
-          ' a week. You approve each request.'
+        filled('Can ask in Seerr for {films} and {seasons} a week. You approve each request.', {
+          films: counted(m.movies_week, { one: '{count} film', other: '{count} films' }),
+          seasons: counted(m.seasons_week, { one: '{count} season', other: '{count} seasons' })
+        })
       )
     );
   }
@@ -5966,7 +6199,7 @@ function libraryMemberCard(lib, m) {
     const change = marked(el('details'), 'library-change');
     const form = libraryChoices(lib, m);
     change.append(
-      el('summary', '', 'Change what ' + who + ' gets'),
+      el('summary', '', filled('Change what {name} gets', named)),
       ...form.nodes,
       hint(
         'If you switch to another way of choosing films and shows, it starts with any titles you picked or hid that way before.'
@@ -5978,13 +6211,13 @@ function libraryMemberCard(lib, m) {
   card.append(
     keyed(
       button(
-        'Remove ' + who,
+        filled('Remove {name}', named),
         () =>
           confirmDialog(
             'FAMILY NEST',
-            'Remove ' + who + '?',
+            filled('Remove {name}?', named),
             'Their logins in Jellyfin, Navidrome and Seerr are deleted, with their history there. You can’t undo this. Also stop sharing the library machine with them in Tailscale.',
-            'Remove ' + who,
+            filled('Remove {name}', named),
             () => void libraryAsk('nest-library-remove', { member: text(m.id) }),
             true
           ),
@@ -6004,7 +6237,7 @@ function libraryCards() {
   }
   const nodes = [el('h3', '', 'Share your library')];
   if (lib.refused) {
-    return [...nodes, el('p', 'reason', text(lib.refused)), button('Look again', () => void lookAtLibrary())];
+    return [...nodes, el('p', 'reason', text(lib.refused)), button('Refresh library', () => void lookAtLibrary())];
   }
   nodes.push(
     hint(
@@ -6048,7 +6281,7 @@ function nestClientNodes(c) {
   const more = list(NEST.answer.more_nests);
   for (const m of more.filter(m => m.paired)) {
     nodes.push(
-      el('h3', '', 'Also backing up to ' + text(object(m.nest).from, 'another nest')),
+      el('h3', '', filled('Also backing up to {name}', { name: nameOr(object(m.nest).from, 'another nest') })),
       nestBackupCard(m),
       nestSettingsCard(m),
       nestRestoreCard(m),
@@ -6103,7 +6336,7 @@ function renderNest() {
   if (!NEST.answer) {
     put('nest-page', [
       NEST.refused ? el('p', 'reason', NEST.refused) : empty('Asking your server…'),
-      button('Look again', () => void lookAtNest(), 'button small secondary')
+      button('Refresh Family Nest', () => void lookAtNest(), 'button small secondary')
     ]);
     return;
   }
