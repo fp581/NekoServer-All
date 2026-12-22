@@ -2699,6 +2699,15 @@ fn started_at(out: &str) -> Vec<(String, f64)> {
         })
         .collect()
 }
+/// The app check's row of Bazarr's link (media.rs subtitles_link), by its key.
+const SUBTITLES_LINK: &str = "bazarr";
+/// The apps Bazarr's link row says it does not reach ("<app>_reached": false).
+fn unreached(row: &Value) -> Vec<&'static str> {
+    ["sonarr", "radarr"]
+        .into_iter()
+        .filter(|app| row[format!("{app}_reached")] == false)
+        .collect()
+}
 fn media(report: Option<&MediaReport>) -> Value {
     let Some(MediaReport {
         saved,
@@ -2716,9 +2725,11 @@ fn media(report: Option<&MediaReport>) -> Value {
             for (key, v) in rows.iter().take(50) {
                 let state = text(&v["result"]);
                 if re.is_match(key) && ["pass", "warning", "fail", "needs_setup"].contains(&state) {
-                    r["checks"].as_array_mut().unwrap().push(
-                        json!({"key":key,"name":key.replace('_'," ").replace(':'," · "),"status":state}),
-                    );
+                    let mut check = json!({"key":key,"name":key.replace('_'," ").replace(':'," · "),"status":state});
+                    if group == "integrations" && key == SUBTITLES_LINK {
+                        check["unreached"] = json!(unreached(v));
+                    }
+                    r["checks"].as_array_mut().unwrap().push(check);
                     let count = r["counts"][state].as_u64().unwrap_or(0) + 1;
                     r["counts"][state] = json!(count);
                 }
@@ -4491,6 +4502,7 @@ fn media_alerts(out: &mut Alerts, s: &Value) {
         .map(|c| text(&c["key"]))
         .collect();
     let only_held = !failed.is_empty() && failed.iter().all(|key| held_ids.contains(key));
+    subtitle_alerts(out, s);
     if s["media"]["counts"]["fail"].as_u64().unwrap_or(0) > 0 && !only_held {
         out.add(
             "media-failure".into(),
@@ -4500,6 +4512,49 @@ fn media_alerts(out: &mut Alerts, s: &Value) {
         );
     }
 }
+/// Bazarr cannot reach Sonarr, Radarr or both (the app check's link row, `unreached`):
+/// one whole message for each case, chosen by the apps the row names, never by its words.
+/// A subtitle not found is never an alert.
+fn subtitle_alerts(out: &mut Alerts, s: &Value) {
+    let Some(row) = s["media"]["checks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|c| c["key"] == SUBTITLES_LINK && c["unreached"].is_array())
+    else {
+        return;
+    };
+    let apps: Vec<&str> = row["unreached"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let (title, detail) = match apps.as_slice() {
+        ["sonarr"] => SUBTITLES_NO_SONARR,
+        ["radarr"] => SUBTITLES_NO_RADARR,
+        ["sonarr", "radarr"] => SUBTITLES_NO_BOTH,
+        _ => return,
+    };
+    out.add(
+        "subtitles:unreached".into(),
+        "warning",
+        title.into(),
+        detail,
+    );
+}
+const SUBTITLES_NO_SONARR: (&str, &str) = (
+    "Bazarr can't reach Sonarr",
+    "New subtitles for your shows aren't found until it can. On the Apps page, choose Restart app on Sonarr. If it keeps happening, run setup again in the NekoServer folder: sudo bash install.sh",
+);
+const SUBTITLES_NO_RADARR: (&str, &str) = (
+    "Bazarr can't reach Radarr",
+    "New subtitles for your films aren't found until it can. On the Apps page, choose Restart app on Radarr. If it keeps happening, run setup again in the NekoServer folder: sudo bash install.sh",
+);
+const SUBTITLES_NO_BOTH: (&str, &str) = (
+    "Bazarr can't reach Sonarr and Radarr",
+    "New subtitles for your films and shows aren't found until it can. On the Apps page, choose Restart app on Sonarr and on Radarr. If it keeps happening, run setup again in the NekoServer folder: sudo bash install.sh",
+);
 /// Downloads through a VPN is on but the VPN is not connected: gluetun's firewall lets
 /// none of qBittorrent's traffic out (the kill switch), so downloads wait. Only while
 /// qBittorrent runs or waits for its VPN (running, restarting, created): with its whole
@@ -9663,6 +9718,31 @@ mod job_pins {
 #[cfg(test)]
 mod split_tests {
     use super::*;
+
+    /// Bazarr's link row names the apps it does not reach, and the alert is chosen by
+    /// them: one whole message per case. A row that reaches both, or no row, says nothing.
+    #[test]
+    fn bazarr_not_reaching_sonarr_or_radarr_is_one_whole_alert() {
+        let row = json!({"result": "needs_setup", "sonarr_reached": false, "radarr_reached": true});
+        assert_eq!(unreached(&row), ["sonarr"]);
+        assert!(unreached(&json!({"result": "pass"})).is_empty());
+        let said = |apps: Value| {
+            let mut out = Alerts(vec![]);
+            let s = json!({"media": {"checks": [
+                {"key": "bazarr", "status": "pass"},
+                {"key": "bazarr", "status": "needs_setup", "unreached": apps}]}});
+            subtitle_alerts(&mut out, &s);
+            out.0
+                .iter()
+                .map(|a| text(&a["title"]).to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(said(json!(["sonarr"])), [SUBTITLES_NO_SONARR.0]);
+        assert_eq!(said(json!(["radarr"])), [SUBTITLES_NO_RADARR.0]);
+        assert_eq!(said(json!(["sonarr", "radarr"])), [SUBTITLES_NO_BOTH.0]);
+        assert!(said(json!([])).is_empty());
+        assert!(crate::notify::label_of("subtitles:unreached").is_some());
+    }
 
     fn folder(name: &str) -> PathBuf {
         let dir = crate::testkit::temp_dir()

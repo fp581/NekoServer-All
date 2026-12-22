@@ -29,6 +29,11 @@ fn label(id: &str) -> Option<String> {
             return Some("The checks of your media apps' connections stopped running".into())
         }
         "media-failure" => return Some("The check of your media apps' connections failed".into()),
+        "subtitles:unreached" => {
+            return Some(
+                "Bazarr can't reach Sonarr or Radarr, so no new subtitles are found".into(),
+            )
+        }
         "backup-key" => return Some("Your monthly backups store app passwords unencrypted".into()),
         // One id for a sign-in that ran out and one never made (collect.rs, alerts), so
         // the label must not say "signed out" to a server that was never signed in.
@@ -450,6 +455,7 @@ fn not_known_yet(s: &Value, unknown: &mut BTreeSet<String>) {
     connections_not_known(s, unknown);
     if s["media"]["status"] != "current" {
         unknown.insert("media-failure".into());
+        unknown.insert("subtitles:unreached".into());
     }
     // The home-network address: back only once the connections could be listed.
     if s["home_network"]["status"] == "unknown" {

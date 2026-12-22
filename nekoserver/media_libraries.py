@@ -3,6 +3,7 @@
 import getpass
 from http import HTTPStatus
 import account_store
+from translatable import as_given, filled
 import json
 import os
 import time
@@ -308,6 +309,11 @@ def watch_library(client, library, log=print, on_share=False):
 
 # The report's row of the libraries whose subtitles Bazarr finds (reported only).
 SUBTITLES_ROW = 'jellyfin:subtitles'
+LEFT_TO_BAZARR = 'jellyfin: the library "{library}" leaves its subtitles to Bazarr, so Jellyfin downloads none there.'
+NOT_LEFT_TO_BAZARR = (
+    "Jellyfin's subtitle downloads couldn't be checked, so Jellyfin and Bazarr may both look for subtitles for "
+    'the same films. Run setup again. {reason}'
+)
 
 
 def subtitles_left_to_bazarr(client, log=print):
@@ -326,9 +332,9 @@ def subtitles_left_to_bazarr(client, log=print):
                 continue
             payload = {'Id': library['ItemId'], 'LibraryOptions': {**options, 'SubtitleDownloadLanguages': []}}
             client.call('/Library/VirtualFolders/LibraryOptions', 'POST', payload)
-            log(f'jellyfin: the library "{name}" leaves its subtitles to Bazarr, so Jellyfin downloads none there')
+            log(filled(LEFT_TO_BAZARR, library=as_given(name)))
     except (RuntimeError, ValueError, TypeError, KeyError) as exc:
-        return [row(SUBTITLES_ROW, 'needs_setup', f'Jellyfin\'s subtitle downloads could not be checked: {exc}')]
+        return [row(SUBTITLES_ROW, 'needs_setup', filled(NOT_LEFT_TO_BAZARR, reason=str(exc)))]
     return [row(SUBTITLES_ROW, 'pass')]
 
 
