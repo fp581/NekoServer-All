@@ -1048,19 +1048,25 @@ fn auth_key(text: &str) -> Option<String> {
 }
 /// Bazarr's link to Sonarr and Radarr (bazarr_setup.py), through its API with its key:
 /// "fail" when Bazarr does not answer, "needs_setup" when it does not reach one of them.
-/// Bazarr asks each one for its version, and gives "unknown" or nothing when it cannot
-/// (an assumption about Bazarr 1.6.3's /api/system/status that the real-apps run checks).
-/// A subtitle not found is never a row here: only the link is checked.
+/// Bazarr asks each one for its version: Bazarr 1.6.3's /api/system/status gives
+/// {"data": {"sonarr_version": "<a version>"}} when it reaches Sonarr (seen in the
+/// real-apps run); anything but a version number counts as not reached. Its key goes in X-Api-Key, which Bazarr reads as it reads
+/// X-API-KEY (header names are not case-sensitive). A subtitle not found is never a row
+/// here: only the link is checked.
 fn subtitles_link(data: &Path, selected: &[&str]) -> Value {
     let Some(key) = bazarr_key(data) else {
         return json!({"result":"needs_setup","reason":"Application API key unavailable"});
     };
-    let Ok(status) = get("bazarr", "/api/system/status", Some(("X-API-KEY", &key))) else {
-        return json!({"result":"fail"});
+    let status = match get("bazarr", "/api/system/status", Some(("X-Api-Key", &key))) {
+        Ok(status) => status,
+        Err(e) => return json!({"result":"fail","reason":e.to_string()}),
     };
     let version = regex::Regex::new(r"^[0-9]+(\.[0-9]+)+").unwrap();
     let mut row = json!({"result":"pass"});
-    for (app, name) in [("sonarr", "Sonarr"), ("radarr", "Radarr")] {
+    for (app, unreached) in [
+        ("sonarr", "Bazarr can't reach Sonarr"),
+        ("radarr", "Bazarr can't reach Radarr"),
+    ] {
         if !selected.contains(&app) {
             continue;
         }
@@ -1068,7 +1074,7 @@ fn subtitles_link(data: &Path, selected: &[&str]) -> Value {
         row[format!("{app}_reached")] = json!(reached);
         if !reached {
             row["result"] = json!("needs_setup");
-            row["reason"] = json!(format!("Bazarr cannot reach {name}"));
+            row["reason"] = json!(unreached);
         }
     }
     row

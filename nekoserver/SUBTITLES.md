@@ -43,7 +43,7 @@ codes, the first one first, one to five of them: `"he"` Hebrew, `"en"` English, 
 `"fr"` French, `"es"` Spanish, `"de"` German. Setup lists every code it knows when one is wrong. It then gives
 Bazarr the new list, and keeps any language profiles you made in Bazarr yourself.
 
-You can also change the languages in Bazarr itself (open **Bazarr** from **Your apps** on the dashboard, then
+You can also change the languages in Bazarr itself (open **Bazarr** from **Apps** on the dashboard, then
 **Settings**, **Languages**). Setup leaves the changes you make there as they are, until you change the list in
 your settings file.
 
@@ -56,7 +56,7 @@ More sources find more subtitles. They need a free account of your own, which Ne
 
 1. Make an account on the source's website. Good ones for Hebrew: **Ktuvit** (ktuvit.me). For many languages:
    **OpenSubtitles.com** (20 subtitles a day with a free account), **SubDL** or **Subsource** (a free API key).
-2. On the server, open **Bazarr** from **Your apps** on the dashboard and sign in. To see its login, run
+2. On the server, open **Bazarr** from **Apps** on the dashboard and sign in. To see its login, run
    `account-setup.py show bazarr` as [Seeing an app's password](GUIDED-SETUP.md#seeing-an-apps-password) says.
 3. In Bazarr, open **Settings**, **Providers**, add the source, type your account's details, and press
    **Save**.
@@ -73,6 +73,13 @@ source has it.
 
 When a source has too many requests or does not answer, Bazarr pauses it for a while (from 20 minutes to
 12 hours, depending on the problem) and goes on with the others.
+
+## When Bazarr can't reach Sonarr or Radarr
+
+The app check looks every hour whether Bazarr reaches Sonarr and Radarr. When it doesn't, the dashboard shows
+the alert **Bazarr can't reach Sonarr** (or Radarr, or both): new subtitles aren't found until it can. On the
+**Apps** page, choose **Restart app** on the app it names. If it keeps happening, run setup again
+(`sudo bash install.sh`).
 
 ## Hebrew depends on one source
 

@@ -12,7 +12,8 @@ import json
 import re
 from pathlib import Path
 
-from neko_common import SUBTITLES, host_timezone, listed
+from neko_common import SUBTITLES, host_timezone
+from translatable import filled, listed, number, technical
 
 ENGLISH = 'en'
 # The languages NekoServer can choose and the language of each time zone's country: a
@@ -26,9 +27,13 @@ def language_table(path=TABLE_FILE):
     table = json.loads(path.read_text(encoding='utf-8'))
     names, zones = table['names'], table['zones']
     if not all(CODE.fullmatch(code) and isinstance(name, str) for code, name in names.items()):
-        raise RuntimeError(f'{path.name}: every language needs a two-letter code and a name')
+        raise RuntimeError(
+            filled('{file}: every language needs a two-letter code and a name.', file=technical(path.name))
+        )
     if not set(zones.values()) <= set(names):
-        raise RuntimeError(f'{path.name}: a time zone names a language the table does not have')
+        raise RuntimeError(
+            filled('{file}: a time zone names a language the table does not have.', file=technical(path.name))
+        )
     return names, zones
 
 
@@ -41,9 +46,10 @@ LANG_LINE = re.compile(r'LANG=["\']?([a-z]{2,3})(?:[_.@][^"\'\s]*)?["\']?')
 # The most languages one profile is given (each one is searched for separately).
 MOST_LANGUAGES = 5
 WRONG_SETTING = (
-    'The subtitle languages in the settings file ("languages" under "subtitles") must be a list of one to '
-    '{most} language codes that NekoServer knows, such as ["he", "en"]. It is now: {value}. Fix that line, '
-    "or take it out to use the server's own language and English. The codes NekoServer knows: {known}."
+    'The subtitle languages in the settings file ({setting}) are not a list NekoServer can use: {value}. '
+    'Setup stops here until the line is fixed. Write one to {most} language codes NekoServer knows, such as '
+    '{example}, or take the line out to use the server\'s own language and English. The codes NekoServer '
+    'knows: {known}.'
 )
 
 
@@ -89,7 +95,14 @@ def saved_languages(config):
         or any(code not in LANGUAGE_NAMES for code in value)
     ):
         raise RuntimeError(
-            WRONG_SETTING.format(most=MOST_LANGUAGES, value=repr(value)[:200], known=', '.join(LANGUAGE_NAMES))
+            filled(
+                WRONG_SETTING,
+                setting=technical('subtitles.languages'),
+                value=technical(repr(value)[:200]),
+                most=number(MOST_LANGUAGES),
+                example=technical('["he", "en"]'),
+                known=listed([technical(code) for code in LANGUAGE_NAMES], 'plain'),
+            )
         )
     return list(value)
 
