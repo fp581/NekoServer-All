@@ -1246,9 +1246,7 @@ class CatCompanionTests(unittest.TestCase):
         self.assertIn('No desktop on this PC', not_here['lines'][-1])
         self.assertIsNone(terminal['action'])
         self.assertTrue(any('sudo bash install.sh' in line for line in terminal['lines']))
-        self.assertEqual(
-            card['action'], {'kind': 'open', 'label': 'Open Apps', 'href': '#apps', 'disabled': False}
-        )
+        self.assertEqual(card['action'], {'kind': 'open', 'label': 'Open Apps', 'href': '#apps', 'disabled': False})
         self.assertEqual(vpn_on['state'], 'installed')
         self.assertEqual(needs_you['label'], 'Action required')
         self.assertEqual(needs_you['action']['label'], 'Retry')
