@@ -1535,7 +1535,7 @@ function driveState(disk) {
   }
   return firstOf(
     [
-      [disk.read_only === true, ['fail', 'Read-only']],
+      [disk.read_only === true, ['fail', 'Not taking new files']],
       [disk.waiting === true, ['warning', 'Waiting for the NAS']]
     ],
     ['pass', 'Connected']
@@ -1546,6 +1546,7 @@ const DRIVE_AWAY = {
   unavailable: ['fail', 'Drive not responding'],
   missing: ['fail', 'Not connected']
 };
+const FREE = '{size} free';
 /* A drive's free space, or what keeps it from being known. A row from before drives had a
  * status is taken as it is. */
 function freeSpace(disk) {
@@ -1553,7 +1554,9 @@ function freeSpace(disk) {
   if (level !== 'pass') {
     return words;
   }
-  return disk && numeric(disk.total) && numeric(disk.used) ? bytes(disk.total - disk.used) + ' free' : '—';
+  return disk && numeric(disk.total) && numeric(disk.used)
+    ? filled(FREE, { size: bytes(disk.total - disk.used) })
+    : '—';
 }
 /* Home's Storage tile: [the drive it is about, its free space]. The media drive, else the
  * first one listed: its own space, not the whole server's. */
@@ -8647,10 +8650,11 @@ function driveBadge(disk, old) {
 }
 /* How this PC's connection to the network storage box is (status.network_storage). */
 const NAS_STATES = {
-  connected: 'connected',
-  reconnecting: 'reconnecting',
-  lost: 'lost: the NAS does not answer',
-  not_connected: 'not connected'
+  connected: '{target}: connected',
+  reconnecting: '{target}: reconnecting',
+  lost: '{target}: lost, the NAS does not answer',
+  not_connected: '{target}: not connected',
+  unknown: '{target}: unknown'
 };
 function nasLine() {
   const nas = object(state.status?.network_storage);
@@ -8660,9 +8664,16 @@ function nasLine() {
   }
   const down = targets.filter(t => t.state !== 'connected');
   const said = down.length
-    ? down.map(t => text(t.target) + ' ' + (NAS_STATES[t.state] || 'unknown')).join('; ')
+    ? listed(
+        down.map(t => filled(NAS_STATES[t.state] || NAS_STATES.unknown, { target: technical(text(t.target)) })),
+        'plain'
+      )
     : 'connected';
-  return el('p', down.length ? 'reason' : '', 'On the network storage box (' + text(nas.portal, 'NAS') + '): ' + said);
+  return el(
+    'p',
+    down.length ? 'reason' : '',
+    filled('Network storage ({portal}): {said}', { portal: technical(text(nas.portal, 'NAS')), said })
+  );
 }
 function fullness(percent) {
   return firstOf(
@@ -8674,22 +8685,30 @@ function fullness(percent) {
   );
 }
 function smartLine(smart) {
-  const temperature = numeric(smart.temperature) ? ' · ' + smart.temperature + ' °C' : '';
-  const checked = smart.checked_at ? ' · checked ' + ago(smart.checked_at) : '';
   if (smart.status === 'nas') {
-    return el('p', '', 'Health: the network storage box watches this (keep its own alerts on)');
+    return el('p', '', 'Health: watched by your NAS. Keep its own alerts on.');
   }
   const fine = smart.status === 'pass' || smart.status === 'unknown';
   return el(
     'p',
     fine ? '' : 'reason',
-    'Health: ' + (LABELS[smart.status] || 'Not checked yet') + temperature + checked
+    joined([
+      filled('Health: {state}', { state: LABELS[smart.status] || LABELS.unknown }),
+      numeric(smart.temperature) ? degrees(smart.temperature) : '',
+      smart.checked_at ? filled('checked {time}', { time: ago(smart.checked_at) }) : ''
+    ])
   );
 }
 function arrayLine(a) {
   const [, label] = ARRAY_BADGES[a.status] || ARRAY_BADGES.unknown;
-  const progress = a.status === 'rebuilding' && numeric(a.progress) ? ' (' + a.progress + ' % done)' : '';
-  return el('p', a.status === 'healthy' ? '' : 'reason', text(a.name, 'Drive array') + ': ' + label + progress);
+  const named = { array: asGiven(text(a.name, 'Drive array')), state: label, progress: a.progress };
+  return el(
+    'p',
+    a.status === 'healthy' ? '' : 'reason',
+    a.status === 'rebuilding' && numeric(a.progress)
+      ? filled('{array}: {state} ({progress} % done)', named)
+      : filled('{array}: {state}', named)
+  );
 }
 /* md's own word, in a member's state, for a drive it marks failed (the kernel's format,
  * one word in a list such as "faulty,write_mostly"). */
@@ -8703,14 +8722,17 @@ function memberFaulty(m) {
     .some(word => word.trim() === MD_FAULTY);
 }
 function memberRow(m) {
-  const errors = count(m.errors) > 0 ? ' · ' + m.errors + ' read errors fixed' : '';
+  const errors =
+    count(m.errors) > 0
+      ? counted(m.errors, { one: '{count} read error fixed', other: '{count} read errors fixed' })
+      : '';
   const smart = object(m.smart);
   const health = ['fail', 'warning'].includes(smart.status)
-    ? ' · ' + text(smart.reason, 'its health needs a look')
+    ? text(smart.reason, 'Its health check found a problem')
     : '';
   const row = el('div', 'row');
   row.append(
-    el('span', 'mono', text(m.device, 'drive') + errors + health),
+    el('span', 'mono', joined([text(m.device, 'drive'), errors, health])),
     badge(smart.status === 'fail' || memberFaulty(m) ? 'fail' : 'pass', text(m.state, 'state unknown'))
   );
   return row;
@@ -8740,10 +8762,12 @@ function driveCard(disk, old, arrays) {
     el(
       'p',
       'big',
-      numeric(disk.total) && numeric(disk.used) ? bytes(disk.total - disk.used) + ' free' : 'Space unknown'
+      numeric(disk.total) && numeric(disk.used)
+        ? filled(FREE, { size: bytes(disk.total - disk.used) })
+        : 'Space unknown'
     ),
     meter(disk.used_percent, fullness(count(disk.used_percent))),
-    el('p', '', bytes(disk.used) + ' used of ' + bytes(disk.total)),
+    el('p', '', filled('{used} used of {total}', { used: bytes(disk.used), total: bytes(disk.total) })),
     smartLine(smart)
   );
   if (smart.reason && !['pass', 'nas'].includes(smart.status)) {
@@ -8759,7 +8783,7 @@ function driveCard(disk, old, arrays) {
     card.append(
       hint(
         filled(
-          'This drive no longer accepts new files: Linux made it read-only after errors. The apps that save files there are stopped. To check it, run  {command}  and choose "{menu}", then "{choice}".',
+          'This drive stopped taking new files after errors, and the apps that save files there are stopped. To check it, run  {command}  and choose “{menu}”, then “{choice}”.',
           { command: technical(RECOVER_COMMAND), menu: MENU_DRIVES, choice: MENU_CHECK_DRIVE }
         )
       )
@@ -8783,16 +8807,16 @@ function staysRunning(unit) {
 /* Starting at boot and working now are separate: a failed or stopped service is never green. */
 function startupBadge(u) {
   if (u.active === 'failed') {
-    return badge('fail', u.enabled ? 'Failed (starts with the server)' : 'Failed');
+    return badge('fail', u.enabled ? 'Failed · starts automatically' : 'Failed');
   }
   // Services that run all the time (collect.rs stays_running): stopped means down.
   if (staysRunning(text(u.unit)) && u.active === 'inactive') {
     return badge('fail', 'Not running');
   }
   if (!u.enabled) {
-    return badge('warning', 'Won’t start after a restart');
+    return badge('warning', 'Doesn’t start automatically');
   }
-  return badge('pass', u.active === 'active' ? 'Starts by itself · on' : 'Starts by itself');
+  return badge('pass', u.active === 'active' ? 'Starts automatically · running now' : 'Starts automatically');
 }
 function startupRow(u) {
   const row = el('div', 'row'),
@@ -8801,7 +8825,7 @@ function startupRow(u) {
   if (u.active === 'failed' || !u.enabled) {
     body.append(
       keyed(
-        button('How to fix', () => showGuide('startup', u.unit), 'text-button'),
+        button('View guide', () => showGuide('startup', u.unit), 'text-button'),
         'startup-' + u.unit
       )
     );
@@ -8810,7 +8834,7 @@ function startupRow(u) {
   return row;
 }
 const MONITOR_RESULTS = {
-  pass: 'The last check-in worked.',
+  pass: 'The last check-in succeeded.',
   fail: 'The last check-in failed.',
   stale: 'No check-in lately.'
 };
@@ -8819,7 +8843,7 @@ function monitorMessage(v) {
   return firstOf(
     [
       [!timer.installed, 'Not set up. This is optional.'],
-      [!timer.active && timer.known !== false, 'It is switched off.']
+      [!timer.active && timer.known !== false, 'Off.']
     ],
     MONITOR_RESULTS[v.status] || 'Set up. Waiting for its first check-in.'
   );
@@ -8844,7 +8868,7 @@ function monitorCard(title, value, guide, old) {
     cardHeading(title, badge(...monitorBadge(v, old))),
     el('p', '', monitorMessage(v)),
     keyed(
-      button('Set up & check', () => showGuide(guide), 'text-button'),
+      button('View setup guide', () => showGuide(guide), 'text-button'),
       'monitor-' + guide
     )
   );
@@ -8854,7 +8878,9 @@ function readinessNote(media) {
   const notes = {
     disabled: () => 'Detailed app checks are switched off. The monthly update still checks your apps.',
     current: () =>
-      'Detailed app checks · ' + (numeric(media.age_seconds) ? ago(nowSeconds() - media.age_seconds) : 'time unknown'),
+      numeric(media.age_seconds)
+        ? filled('Detailed app checks · last run {time}', { time: ago(nowSeconds() - media.age_seconds) })
+        : 'Detailed app checks · last run unknown',
     stale: () => 'The detailed app checks are overdue.'
   };
   return (notes[media.status] || (() => 'No detailed app check has run yet.'))();
@@ -9529,11 +9555,11 @@ function renderHealth() {
   put('drives', driveCards.length ? driveCards : [empty('No drives found.')]);
   put(
     'startup',
-    s.startup.length ? s.startup.map(startupRow) : [empty('The startup check runs with the next reading.')]
+    s.startup.length ? s.startup.map(startupRow) : [empty('The startup check runs with the next status update.')]
   );
   put('monitoring', [
     monitorCard('Outside heartbeat', s.heartbeat, 'heartbeat', old),
-    monitorCard('Phone notifications', s.notifications, 'notifications', old)
+    monitorCard('Phone alerts', s.notifications, 'notifications', old)
   ]);
   put('readiness', [el('p', 'section-note', readinessNote(media)), ...media.checks.map(c => readinessRow(c, trusted))]);
 }

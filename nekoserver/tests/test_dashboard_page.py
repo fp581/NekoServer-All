@@ -1049,7 +1049,7 @@ class CatCompanionTests(unittest.TestCase):
             )
         )
         self.assertEqual(sorted(named), sorted(self.PACKAGE))
-        self.assertEqual(named['health'], 'Checks &amp; monitoring')
+        self.assertEqual(named['health'], 'Health checks')
         self.assertEqual(named['updates'], 'Updates')
         self.assertEqual(named['help'], 'Help when you need it')
         self.assertLessEqual(set(named), set(re.findall(r'data-route="([a-z]+)"', html)))
