@@ -85,7 +85,7 @@ class StreamyfinTests(unittest.TestCase):
             [r['Url'] for r in jellyfin.repositories], ['https://example.org/m.json', streamyfin_plugin.REPOSITORY]
         )
         self.assertIn(('POST', '/System/Restart'), jellyfin.calls)
-        self.assertEqual(self.said, ['jellyfin: Streamyfin installed; Jellyfin starts again for it (a minute)'])
+        self.assertEqual(self.said, ['jellyfin: Streamyfin installed; Jellyfin starts again for it (about a minute).'])
 
     def test_a_check_alone_installs_and_changes_nothing(self):
         jellyfin = Jellyfin(installed=False)
