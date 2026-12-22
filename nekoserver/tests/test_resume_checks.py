@@ -365,7 +365,7 @@ class TheFoundPage(unittest.TestCase):
             wizard.found_said(found),
             [
                 'Setup was cut off while it worked on Movie, TV and music apps (the PC was restarted, or setup was '
-                'closed). Nothing that was done is lost. Continue picks up there; 3 other parts are done, and 2 of '
+                'closed). Finished steps stay finished. Continue picks up there. 3 other steps are finished. 2 of '
                 'them were checked just now.'
             ],
         )
@@ -383,7 +383,7 @@ class TheFoundPage(unittest.TestCase):
         states = {'system': 'success', 'storage': 'needs_setup', 'docker': 'success', 'media': 'success'}
         job = install_state.judge(self.seen(states))['job']
         self.assertEqual((job['step'], job['done']), ('storage', 3))
-        self.assertIn('3 other parts are done', wizard.stopped_said(job)[0])
+        self.assertIn('3 other steps are finished', wizard.stopped_said(job)[0])
 
     def test_it_picks_up_at_the_earliest_step_whose_result_is_gone(self):
         states = {'system': 'success', 'storage': 'success', 'docker': 'success', 'media': 'failed'}
@@ -394,7 +394,7 @@ class TheFoundPage(unittest.TestCase):
         self.assertEqual(
             wizard.found_said({'kind': 'unfinished', 'job': job}),
             [
-                'Setup stopped at Docker. Continue picks up there; 2 other parts are done, and 1 of them was '
+                'Setup stopped at Docker. Continue picks up there. 2 other steps are finished. 1 of them was '
                 'checked just now.',
                 words + ': Continue sets it up again. Your apps and their settings stay as they are.',
             ],
@@ -404,10 +404,10 @@ class TheFoundPage(unittest.TestCase):
         states = {'system': 'success', 'storage': 'success', 'docker': 'failed'}
         job = install_state.judge(self.seen(states))['job']
         self.assertEqual(
-            wizard.stopped_said(job), ['Setup stopped at Docker. Continue picks up there; 2 other parts are done.']
+            wizard.stopped_said(job), ['Setup stopped at Docker. Continue picks up there. 2 other steps are finished.']
         )
         both = install_state.judge(self.seen(states, {'system': (OK, ''), 'storage': (OK, '')}))['job']
-        self.assertIn('2 other parts are done and were checked just now.', wizard.stopped_said(both)[0])
+        self.assertIn('2 other steps are finished and were checked just now.', wizard.stopped_said(both)[0])
 
     def test_the_looks_are_asked_only_for_a_setup_that_was_cut_off(self):
         asked = mock.Mock(return_value={})

@@ -34,7 +34,7 @@ from neko_common import (
     safe_path,
     settings_path,
 )
-from translatable import counted, filled, listed
+from translatable import counted, filled, listed, technical
 
 ROOT = Path(__file__).resolve().parent
 SETTINGS = 'my-config.json'
@@ -1373,7 +1373,10 @@ def found_said(found):
     connected comes first, so a replaced drive is noticed."""
     missing = [MISSING_SAID[key] for key in found.get('missing') or () if key in MISSING_SAID]
     # A drive of a group's own: named by what it holds.
-    missing += [f'The drive for {words} is not connected.' for words in (found.get('missing_groups') or {}).values()]
+    missing += [
+        filled('The drive for {what} is not connected.', what=words)
+        for words in (found.get('missing_groups') or {}).values()
+    ]
     if missing:
         missing.append(MISSING_NEXT)
     return missing + what_found(found)
@@ -1382,15 +1385,29 @@ def found_said(found):
 def installed_found(found):
     """What setup says of a NekoServer that is set up here: its version, where its apps
     and files are (not when the drive mounted there is not connected), what still waits."""
-    version = f" {found['version']}" if found.get('version') else ''
-    shown = found.get('location') and 'data_ssd' not in (found.get('missing') or ())
-    place = f" Its apps and files are on {found['location']}." if shown else ''
-    lines = [f'NekoServer{version} is set up on this PC.{place}']
+    version = found.get('version')
+    said = [filled('NekoServer {version} is set up on this PC.', version=version) if version else SET_UP_HERE]
+    if found.get('location') and 'data_ssd' not in (found.get('missing') or ()):
+        said.append(filled('Its apps and files are on {place}.', place=technical(found['location'])))
+    lines = [' '.join(said)]
     waiting = found.get('waiting') or []
     if waiting:
-        count = '1 thing still waits' if len(waiting) == 1 else f'{len(waiting)} things still wait'
-        lines.append(count + ' for you: ' + ', '.join(title(step) for step in waiting) + '.')
+        lines.append(counted(len(waiting), STEPS_WAIT_FOR_YOU, steps=listed([title(step) for step in waiting])))
     return lines
+
+
+SET_UP_HERE = 'NekoServer is set up on this PC.'
+STEPS_WAIT_FOR_YOU = {
+    'one': 'Action required for {count} step: {steps}.',
+    'other': 'Action required for {count} steps: {steps}.',
+}
+# How many earlier steps are finished, and how many of them were looked at just now.
+OTHERS_DONE = {'one': '{count} other step is finished.', 'other': '{count} other steps are finished.'}
+ALL_CHECKED = {
+    'one': '{count} other step is finished and was checked just now.',
+    'other': '{count} other steps are finished and were checked just now.',
+}
+SOME_CHECKED = {'one': '{count} of them was checked just now.', 'other': '{count} of them were checked just now.'}
 
 
 def done_said(job):
@@ -1398,13 +1415,10 @@ def done_said(job):
     (only those with a look: resume_checks.CHECKS)."""
     done, checked = job.get('done') or 0, job.get('checked') or 0
     if not done:
-        return ''
-    parts = '1 other part is done' if done == 1 else f'{done} other parts are done'
+        return []
     if checked == done:
-        return f'; {parts} and {"was" if done == 1 else "were"} checked just now.'
-    if checked:
-        return f'; {parts}, and {checked} of them {"was" if checked == 1 else "were"} checked just now.'
-    return f'; {parts}.'
+        return [counted(done, ALL_CHECKED)]
+    return [counted(done, OTHERS_DONE)] + ([counted(checked, SOME_CHECKED)] if checked else [])
 
 
 def stopped_said(job):
@@ -1413,18 +1427,23 @@ def stopped_said(job):
     so, and that nothing done is lost. A finished step whose result is gone is said too."""
     if not job.get('step'):
         return ['Setup was started here and stopped before it finished.']
-    step = title(job['step'])
-    if job.get('cut'):
-        head = f'Setup was cut off while it worked on {step} (the PC was restarted, or setup was closed).'
-        lines = [head + ' Nothing that was done is lost. Continue picks up there' + (done_said(job) or '.')]
-    else:
-        lines = [f'Setup stopped at {step}. Continue picks up there' + (done_said(job) or '.')]
+    said = filled(CUT_OFF if job.get('cut') else STOPPED_AT, step=title(job['step']))
+    lines = [' '.join([said, *done_said(job)])]
     import resume_checks
 
     for gone, words in (job.get('gone') or {}).items():
         kept = resume_checks.CHECKS.get(gone, (None, ''))[1]
-        lines.append(f'{words}: Continue sets it up again. {kept}'.rstrip())
+        lines.append(' '.join([filled(SET_UP_AGAIN, what=words), *([kept] if kept else [])]))
     return lines
+
+
+# Where a setup that did not finish stopped (stopped_said).
+CUT_OFF = (
+    'Setup was cut off while it worked on {step} (the PC was restarted, or setup was closed). Finished steps '
+    'stay finished. Continue picks up there.'
+)
+STOPPED_AT = 'Setup stopped at {step}. Continue picks up there.'
+SET_UP_AGAIN = '{what}: Continue sets it up again.'
 
 
 def what_found(found):
@@ -1448,6 +1467,13 @@ def what_found(found):
     ]
 
 
+RUNS_AGAIN = 'Shows your saved answers again first, then runs setup once more. Finished steps stay finished.'
+RUNS_AGAIN_FROM = (
+    'Shows your saved answers again first, then runs setup once more (it stopped at "{step}"). Finished steps '
+    'stay finished.'
+)
+
+
 def choice_said(found, choice):
     """(what a choice is called, the line under it)."""
     job = found.get('job') or {}
@@ -1457,14 +1483,10 @@ def choice_said(found, choice):
         # The usual way (run): the first page, the drives and the review come first, then
         # every step again. The line says so, so it does not read as going straight to the
         # step where it stopped.
-        where = f' (it stopped at "{title(job["step"])}")' if job.get('step') else ''
-        return (
-            'Continue unfinished setup',
-            'Shows your saved answers again first, then runs setup once more' + where + '. What is already '
-            'done stays done.',
-        )
+        said = filled(RUNS_AGAIN_FROM, step=title(job['step'])) if job.get('step') else RUNS_AGAIN
+        return 'Continue unfinished setup', said
     if choice == 'continue':
-        return 'Continue unfinished setup', 'Goes on with what was left; what is already done stays done.'
+        return 'Continue unfinished setup', 'Continues with what was left. Finished steps stay finished.'
     if choice == 'update':
         return (
             'Review this NekoServer update',

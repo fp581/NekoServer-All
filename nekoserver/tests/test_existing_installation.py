@@ -48,11 +48,11 @@ class WordsTests(unittest.TestCase):
             wizard.found_said(here),
             [
                 'NekoServer 0.49.0 is set up on this PC. Its apps and files are on /srv/nekoserver.',
-                '2 things still wait for you: Steam on your TV, Server heartbeat.',
+                'Action required for 2 steps: Steam on your TV and Server heartbeat.',
             ],
         )
         here_one = {**here, 'waiting': ['tv']}
-        self.assertEqual(wizard.found_said(here_one)[1], '1 thing still waits for you: Steam on your TV.')
+        self.assertEqual(wizard.found_said(here_one)[1], 'Action required for 1 step: Steam on your TV.')
         self.assertEqual(wizard.choice_said(here, 'update')[0], 'Review this NekoServer update')
         self.assertIn('From 0.49.0 to 0.50.0.', wizard.choice_said(here, 'update')[1])
         self.assertEqual(wizard.choice_said(here, 'change')[0], 'Change apps or settings')
