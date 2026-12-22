@@ -722,28 +722,6 @@
    "spliced value": 1
   }
  },
- "source_import.py": {
-  "__init__": {
-   "English list": 1
-  },
-  "first_ten": {
-   "English list": 1
-  },
-  "import_one": {
-   "English list": 1,
-   "spliced value": 1
-  },
-  "legacy_left": {
-   "English list": 1,
-   "spliced value": 1
-  },
-  "main": {
-   "spliced value": 2
-  },
-  "with_skipped": {
-   "spliced value": 1
-  }
- },
  "storage_jobs.py": {
   "away_copy_words": {
    "English list": 1
