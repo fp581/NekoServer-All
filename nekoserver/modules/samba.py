@@ -1,6 +1,6 @@
 """Explicit LAN or tailnet Samba shares, no guest access or destructive configuration replacement."""
 
-from translatable import counted, listed
+from translatable import as_given, counted, filled, listed, technical
 import json, os, pwd, re, shutil, subprocess, sys
 import network_access
 from pathlib import Path
@@ -90,8 +90,11 @@ def share_config(settings, media, user, placed=None, apps=None):
         raise RuntimeError('At least one share is required')
     for names in same_names(shares):
         raise RuntimeError(
-            'The shares ' + ' and '.join(f'"{n}"' for n in names) + ' differ only in upper and lower case, which '
-            'Samba takes for one share. Rename one of them under "shares" in my-config.json'
+            filled(
+                'The shares {names} differ only in upper and lower case, which Samba takes for one share, so setup '
+                'stops here. Rename one of them under "shares" in my-config.json, then run setup again.',
+                names=listed([as_given(f'"{name}"') for name in names]),
+            )
         )
     mode = settings.get('share_mode', 'tailnet')
     if mode not in ('lan', 'tailnet'):
@@ -452,7 +455,15 @@ def switch_off_unused(run=subprocess.run):
         ):
             done = run(['systemctl', 'disable', '--now', unit], capture_output=True, text=True, timeout=40, check=False)
             if done.returncode:
-                raise RuntimeError(f'Could not switch off {unit}: ' + (done.stderr or '').strip()[-200:])
+                raise RuntimeError(
+                    filled(
+                        'Setup could not switch off {unit}, which a standalone Samba server never uses, so the shared '
+                        'folders are not set up. Switch it off with  sudo systemctl disable --now {unit} , then run '
+                        'setup again. systemctl said: {said}',
+                        unit=technical(unit),
+                        said=technical((done.stderr or '').strip()[-200:]),
+                    )
+                )
             stopped.append(unit)
     return stopped
 
@@ -465,7 +476,11 @@ def network_chosen(context, settings, mode):
         if not network_access.choose_lan(context):
             return {
                 'status': 'needs_setup',
-                'reason': 'Choose the home-network address: run setup again in a terminal on the server (it asks which network connects to your router), or set gateway.lan_ip and gateway.lan_cidr',
+                'reason': (
+                    'The shared folders wait for the home-network address. Run setup again in a terminal on the '
+                    'server (it asks which network connects to your router), or set gateway.lan_ip and '
+                    'gateway.lan_cidr in my-config.json.'
+                ),
             }
         settings['lan_ip'] = context.config['gateway']['lan_ip']
         settings['lan_cidr'] = context.config['gateway']['lan_cidr']
@@ -493,12 +508,21 @@ def checked_media(config, mode):
     Tailscale signed in."""
     media = Path(config['media_mount'])
     if media.is_symlink() or not media.is_dir():
-        raise RuntimeError('Media mount missing or symlink')
+        raise RuntimeError(
+            'The media drive\'s folder is missing or is a link, so the shared folders are not set up. Check that the '
+            'media drive is connected, then run setup again.'
+        )
     if findmnt('TARGET', media) != str(media):
-        raise RuntimeError('Media HDD is not a dedicated mount')
+        raise RuntimeError(
+            'The media drive is not open as a drive of its own, so the shared folders are not set up. Check that the '
+            'media drive is connected, then run setup again.'
+        )
     if mode == 'tailnet':
         if not shutil.which('tailscale') or not Path('/sys/class/net/tailscale0').exists():
-            raise RuntimeError('Authenticate Tailscale before tailnet Samba setup')
+            raise RuntimeError(
+                'The shared folders are shared through Tailscale, and this server is not signed in to Tailscale yet. '
+                'Sign it in (on the server run  sudo tailscale up  and open the link it prints), then run setup again.'
+            )
     return media
 
 
@@ -509,24 +533,43 @@ def folders_waiting(settings, media, placed):
     for name, rel in settings.get('shares', {}).items():
         path = safe_path(media / validate_share(name, rel))
         if path.is_symlink():
-            raise RuntimeError(f'Share directory is a link, not a folder: {path}')
+            raise RuntimeError(filled(SHARE_IS_LINK, folder=technical(str(path))))
         if not path.is_dir():
             # The library and photo archive are made by the media and photos steps; when
             # those could not run yet, the shares wait for them. A folder you named
             # yourself must exist.
             if rel in MADE_BY_SETUP:
-                waiting.append(f'{name} ({path}, made by the {MADE_BY_SETUP[rel]} step)')
+                waiting.append(waiting_share(name, path, MADE_BY_SETUP[rel]))
                 continue
             raise RuntimeError(
-                f'Share directory missing: {path}. Create it, or take the "{name}" share out of "shares" under "networking" in my-config.json'
+                filled(
+                    'The folder of the share "{name}" is missing, so the shared folders are not set up: {folder}. '
+                    'Create it, or take the "{name}" share out of "shares" under "networking" in my-config.json, then '
+                    'run setup again.',
+                    name=as_given(name),
+                    folder=technical(str(path)),
+                )
             )
     for name, path in placed.items():
         path = safe_path(path)
         if path.is_symlink():
-            raise RuntimeError(f'Share directory is a link, not a folder: {path}')
+            raise RuntimeError(filled(SHARE_IS_LINK, folder=technical(str(path))))
         if not path.is_dir():
-            waiting.append(f'{name} ({path}, made by the media apps step)')
+            waiting.append(waiting_share(name, path, 'media apps'))
     return waiting
+
+
+SHARE_IS_LINK = (
+    'A shared folder is a link, not a folder, so setup does not share it and stops here: {folder}. Replace the link '
+    'with a folder, then run setup again.'
+)
+
+
+def waiting_share(name, path, step):
+    """One share whose folder another step makes, in the step's reason."""
+    return filled(
+        '{name} ({folder}, made by the {step} step)', name=as_given(name), folder=technical(str(path)), step=step
+    )
 
 
 def write_samba_config(context, samba, how, shared):
@@ -577,10 +620,14 @@ def account_made(context, user):
     """Samba's account for `user` made, with the password chosen on the accounts page (or
     typed now); a needs_setup result when there is no one to type it, or none was set."""
     if not sys.stdin.isatty():
-        context.log('Samba service installed; authenticated user setup is still required')
+        context.log('Shared folders: Samba is installed, but its account still needs a password.')
         return {
             'status': 'needs_setup',
-            'reason': 'Run interactively to create the Samba password, or use sudo smbpasswd -a ' + user,
+            'reason': filled(
+                'The shared folders need a password before other computers can open them. Run setup again in a '
+                'terminal on the server to choose it, or run  {command} .',
+                command=technical('sudo smbpasswd -a ' + user),
+            ),
         }
     # The password chosen on the accounts page goes straight to Samba, in no log (the
     # account store keeps it privately, for "Show login").
@@ -588,18 +635,30 @@ def account_made(context, user):
 
     if not account_store.AHEAD.get('others', {}).get('shared_folders'):
         print(
-            '\nShared folders: choose a password for opening the server\'s folders from other '
-            'computers (user: ' + user + '). Type it twice; nothing is shown while you type.'
+            filled(
+                "\nShared folders: choose a password for opening the server's folders from other computers (user: "
+                '{user}). Type it twice; nothing is shown while you type.',
+                user=as_given(user),
+            )
         )
     if not samba_password(user):
         return {
             'status': 'needs_setup',
-            'reason': 'No Samba password was set (the two did not match three times, or Samba refused it). Run setup again, or use  sudo smbpasswd -a '
-            + user,
+            'reason': filled(
+                'No password was set for the shared folders (the two did not match three times, or Samba refused '
+                'it), so other computers cannot open them yet. Run setup again, or run  {command} .',
+                command=technical('sudo smbpasswd -a ' + user),
+            ),
         }
     account = subprocess.run(['pdbedit', '-L', '-u', user], capture_output=True, text=True, timeout=15, check=False)
     if account.returncode or not any(line.startswith(user + ':') for line in account.stdout.splitlines()):
-        raise RuntimeError('Samba user was not retained; inspect local authentication setup')
+        raise RuntimeError(
+            filled(
+                'Samba took the password, but its account for {user} is not there afterwards, so other computers '
+                'cannot open the shared folders. Check Samba\'s accounts with  sudo pdbedit -L , then run setup again.',
+                user=as_given(user),
+            )
+        )
     # Made by NekoServer: the uninstaller removes it again. One that was there before
     # (shares of your own use it) is never on this list, and stays.
     remember_account(user)
@@ -608,7 +667,7 @@ def account_made(context, user):
 
 def run(context):
     if not context.apply:
-        context.log('Samba setup deferred; run --module samba --apply')
+        context.log('Shared folders: set up only with --apply (sudo python3 installer.py --module samba --apply).')
         return
     # The nightly settings backup stops and starts Samba while it copies Samba's accounts:
     # Samba is changed and restarted only under the lock that backup holds.
@@ -626,8 +685,8 @@ def run(context):
         with lock(context.config, changes_apps=False):
             stop_sharing(service, context.log)
         context.log(
-            'Shared folders: nothing to share (the Media and Photos folders come with the media apps, which are '
-            'left out); add a share of your own under "shares" in my-config.json to have one'
+            'Shared folders: nothing to share, because the Media and Photos folders come with the media apps, which '
+            'are left out. To share a folder of your own, add it under "shares" in my-config.json.'
         )
         return None
     mode = settings.get('share_mode', 'tailnet')
@@ -642,7 +701,10 @@ def run(context):
     if waiting:
         return {
             'status': 'needs_setup',
-            'reason': 'Shared folders wait for ' + ', '.join(waiting) + ': finish those steps, then run setup again',
+            'reason': filled(
+                'The shared folders wait for {folders}. Finish those steps, then run setup again.',
+                folders=listed(waiting),
+            ),
         }
     with lock(context.config, changes_apps=False):
         write_samba_config(context, (family, service), (settings, mode), (media, user, placed))
@@ -650,8 +712,11 @@ def run(context):
         call(['systemctl', 'daemon-reload'])
         for unused in switch_off_unused(subprocess.run):
             context.log(
-                f'Shared folders: switched off {unused}, which a standalone Samba server never uses '
-                '(it would also stop the nightly settings backup)'
+                filled(
+                    'Shared folders: switched off {unit}, which a standalone Samba server never uses (it would also '
+                    'stop the nightly settings backup).',
+                    unit=technical(unused),
+                )
             )
         call(['systemctl', 'enable', '--now', service], timeout=40)
         call(['systemctl', 'restart', service], timeout=40)
@@ -659,9 +724,27 @@ def run(context):
         no_password = account_made(context, user)
         if no_password:
             return no_password
-    context.log(f'Samba configured for {mode}, authenticated user {user}; existing password preserved')
+    context.log(filled(SHARED_ON[mode], user=as_given(user)))
     for line in how_to_open(mode, settings.get('lan_ip'), user, {**settings['shares'], **placed}):
         context.log(line)
+
+
+# The first line of how_to_open, by how the folders are shared.
+HOW_TO_OPEN = {
+    'lan': (
+        'Shared folders: to open them from another computer, type their address; they may not show up by '
+        'themselves under "Network". Shares: {shares}.'
+    ),
+    'tailnet': (
+        'Shared folders: to open them from another computer, type their address; they may not show up by '
+        'themselves under "Network". Tailscale must be on there. Shares: {shares}.'
+    ),
+}
+# Said once the shares are set up, by how they are shared.
+SHARED_ON = {
+    'lan': 'Shared folders: shared on your home network, opened as {user}; an existing password stays as it was.',
+    'tailnet': 'Shared folders: shared through Tailscale, opened as {user}; an existing password stays as it was.',
+}
 
 
 def how_to_open(mode, ip, user, shares):
@@ -672,12 +755,7 @@ def how_to_open(mode, ip, user, shares):
     where = ip if mode == 'lan' else '100.x.y.z'
     first = next(iter(shares))
     lines = [
-        'Shared folders: to open them from another computer, type their address; they may not show up '
-        'by themselves under "Network". '
-        + ('' if mode == 'lan' else 'Tailscale must be on there. ')
-        + 'Shares: '
-        + ', '.join(shares)
-        + '.',
+        filled(HOW_TO_OPEN[mode], shares=listed([as_given(name) for name in shares])),
         f'  Windows: in File Explorer\'s address bar type  \\\\{where}\\{first}  (to keep it, right-click '
         '"This PC", "Map network drive").',
         f'  Mac: in Finder choose Go, "Connect to Server", type  smb://{where}/{first}  and choose "Registered User".',

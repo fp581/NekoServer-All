@@ -275,7 +275,7 @@ class SambaWaitsForItsFoldersTests(unittest.TestCase):
         self.assertIn('made by the photos (Immich) step', result['reason'])
 
     def test_a_folder_you_named_must_exist(self):
-        with self.assertRaisesRegex(RuntimeError, 'Share directory missing: .*Scans'):
+        with self.assertRaisesRegex(RuntimeError, 'The folder of the share "Scans" is missing'):
             self.run_with({'Media': 'library', 'Scans': 'scans'}, made=['library'])
 
 
@@ -651,7 +651,7 @@ class SambaHowToOpenTests(unittest.TestCase):
         """Through the whole step: the music on the SSD (the default)."""
         said = self.run_to_the_end(media_apps={'movies': True, 'music': True})
         self.assertIn('[Music]\n   path = <tmp>/ssd/library/music\n', self.written)
-        self.assertIn('Shares: Media, Music.', said)
+        self.assertIn('Shares: Media and Music.', said)
         self.assertIn('RequiresMountsFor=<tmp>/media <tmp>/ssd/library/music\n', self.guard)
         # The music on the media drive: it is in the Media share already.
         said = self.run_to_the_end(media_apps={'music': True}, locations={'music': 'media'})
