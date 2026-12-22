@@ -13,6 +13,7 @@ import subprocess
 from guided_setup import PAGE_ROOT
 import host
 from neko_common import VERSION, atomic_write, navidrome_login
+from translatable import filled
 
 PAGE = PAGE_ROOT / 'phone-setup.html'
 SHOW_TOOL = 'account-setup.py'
@@ -237,8 +238,8 @@ def instructions(config, app, url, asks=True):
     info = APPS[app]
     steps = with_address(steps_of(config, app), ADDRESS_HERE + url)
     lines = [
-        'Phone app: iPhone: ' + info['iphone'] + '. Android: ' + info['android'] + '.',
-        'Make sure Tailscale is ON on the phone.',
+        filled(PHONE_APPS, iphone=info['iphone'], android=info['android']),
+        'On the phone, make sure Tailscale is on.',
         *with_login(steps, login_lines(config, app), app),
     ]
     return lines + (['Return here and answer yes once it works on the phone.'] if asks else [])
@@ -258,6 +259,8 @@ def window_step(config, app, url):
 
 
 PHONES = (('iphone', 'iPhone'), ('android', 'Android'))
+# Which app each kind of phone uses, said before an app's steps.
+PHONE_APPS = 'Phone app: iPhone: {iphone}. Android: {android}.'
 
 
 def install_line(info):
@@ -266,8 +269,12 @@ def install_line(info):
     stores = info.get('stores') or {}
     names = {stores[phone][0] for phone, _ in PHONES if phone in stores}
     if len(names) == 1 and len(stores) == 2:
-        return 'Install ' + names.pop() + ' on the phone (iPhone or Android): scan the code for your phone below.'
-    return 'Install on the phone: ' + info['iphone'] + ' (iPhone), ' + info['android'] + ' (Android).'
+        return filled(
+            'Install {app} on the phone (iPhone or Android): scan the code for your phone below.', app=names.pop()
+        )
+    return filled(
+        'Install on the phone: {iphone} (iPhone), {android} (Android).', iphone=info['iphone'], android=info['android']
+    )
 
 
 def stores_shown(stores):
@@ -309,26 +316,45 @@ def ensure_qrencode():
         pass
 
 
+# Each QR code on the page says what scanning it does (the setup window's say the same).
+STORE_CAPTIONS = {'iphone': 'Install {app} on an iPhone', 'android': 'Install {app} on an Android phone'}
+ADDRESS_CODE = 'Scan to open the server address'
+
+
 def store_codes(stores, qr):
-    """The app in each phone store, as a link and a QR code to scan with that phone."""
+    """The app in each phone store, as a link and a QR code to scan with that phone, each
+    labelled by what it does."""
     tiles = ''
     for store in stores_shown(stores):
         code = qr(store['url'])
+        caption = filled(STORE_CAPTIONS[store['phone_id']], app=store['app'])
         tiles += (
             '<a class="store" href="'
             + html.escape(store['url'])
             + '">'
             + ('<span class="qr">' + code + '</span>' if code else '')
             + '<span>'
-            + html.escape(store['phone'] + ': ' + store['app'])
+            + html.escape(caption)
             + '</span></a>'
         )
     return ('<div class="stores">' + tiles + '</div>') if tiles else ''
 
 
-def card(title, url, lines, qr, intro='', stores=''):
+def card(title, url, lines, qr, intro='', stores='', scan=ADDRESS_CODE):
+    """One step of the page: its title, its address, its lines, and the QR code of its
+    address labelled by what scanning it does (`scan`)."""
     items = ''.join('<li>' + html.escape(line) + '</li>' for line in lines)
-    code = ('<div class="qr" aria-label="QR code for ' + html.escape(url) + '">' + qr + '</div>') if qr else ''
+    code = (
+        (
+            '<figure class="qr-code"><div class="qr">'
+            + qr
+            + '</div><figcaption>'
+            + html.escape(scan)
+            + '</figcaption></figure>'
+        )
+        if qr
+        else ''
+    )
     lead = (('<p>' + html.escape(intro) + '</p>') if intro else '') + stores
     return (
         '<section><div class="text"><h2>' + html.escape(title) + '</h2>'
@@ -353,19 +379,20 @@ def page_html(config, links, qr=qr_svg):
             '1. Tailscale: connect your phone to your server',
             TAILSCALE_DOWNLOAD,
             [
-                'Scan this code with the phone camera, or search "Tailscale" in the app store.',
+                'Scan the code for your phone with its camera, or search for "Tailscale" in the app store.',
                 'Open Tailscale, allow the VPN, and sign in with the same account as this server.',
                 'Turn Tailscale on. Leave it on whenever you want to use your apps.',
             ],
             qr(TAILSCALE_DOWNLOAD),
             stores=store_codes(TAILSCALE_STORES, qr),
+            scan='Scan to open the Tailscale download page',
         )
     ]
     for number, (app, url) in enumerate(((a, links[a]) for a in APPS if a in links), 2):
         info = APPS[app]
         steps = with_address(steps_of(config, app), ADDRESS_ABOVE)
         lines = with_login(steps, login_lines(config, app, page=True), app)
-        intro = 'Phone app: iPhone: ' + info['iphone'] + '. Android: ' + info['android'] + '.'
+        intro = filled(PHONE_APPS, iphone=info['iphone'], android=info['android'])
         cards.append(
             card(str(number) + '. ' + info['title'], url, lines, qr(url), intro, store_codes(info.get('stores'), qr))
         )
@@ -376,6 +403,7 @@ def page_html(config, links, qr=qr_svg):
         'border-radius:14px;padding:18px;margin:16px 0}.text{flex:1;min-width:0}'
         'h2{margin:0 0 6px;font-size:1.15em}.url a{color:#b9a7ff;word-break:break-all}'
         '.qr{flex:0 0 170px;background:#fff;border-radius:10px;padding:8px}'
+        '.qr-code{margin:0;flex:0 0 170px;display:grid;gap:6px;font-size:.85em;color:#b9a7ff;text-align:center}'
         '.qr svg{width:100%;height:auto;display:block}code{word-break:break-all}'
         '.stores{display:flex;flex-wrap:wrap;gap:16px;margin:8px 0}'
         '.store{display:grid;gap:4px;justify-items:center;color:#b9a7ff;font-size:.85em;text-decoration:none}'
@@ -386,8 +414,8 @@ def page_html(config, links, qr=qr_svg):
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         '<title>Phone setup</title><style>' + style + '</style></head><body><main>'
-        '<h1>Set up your phone</h1><p>Do these in order. Scan each code with your '
-        'phone camera to open the address. Each app\'s card says how to see its password: '
+        '<h1>Set up your phone</h1><p>Do these in order. Each code says what scanning it with your '
+        'phone camera does. Each app\'s card says how to see its password: '
         'a command you run in a terminal on this PC shows it on the PC\'s screen, one app at '
         'a time, with a QR code. Passwords are never on this page.</p>' + ''.join(cards) + '</main></body></html>\n'
     )

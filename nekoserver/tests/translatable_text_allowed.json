@@ -79,9 +79,6 @@
   "firewall_hint": {
    "English list": 1,
    "spliced value": 1
-  },
-  "require": {
-   "English list": 1
   }
  },
  "dashboard/app.js": {
@@ -1061,17 +1058,11 @@
   "card": {
    "spliced value": 1
   },
-  "install_line": {
-   "spliced value": 2
-  },
-  "instructions": {
-   "spliced value": 1
-  },
   "login_lines": {
    "spliced value": 1
   },
   "page_html": {
-   "spliced value": 2
+   "spliced value": 1
   },
   "show_command": {
    "spliced value": 1

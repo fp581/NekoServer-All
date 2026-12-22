@@ -168,8 +168,8 @@ class RetryQuestionTests(unittest.TestCase):
         self.assertEqual(answer, '2')
         self.assertEqual(said[0], "  1) Couldn't finish Docker: Docker is not running")
         self.assertIn("  2) Couldn't finish Docker: something NekoServer has no fix for", said)
-        self.assertIn('Retry one now? Type its number (Enter alone: finish): ', said)
-        self.assertIn('Type one of the numbers above, or press Enter alone to finish.', said)
+        self.assertIn('Retry one now? Type its number (Enter alone: finish setup): ', said)
+        self.assertIn('Type one of the numbers above, or press Enter alone to finish setup.', said)
         self.assertEqual(self.asked(rows, [''])[0], '')  # Enter alone: finish
 
     def test_ctrl_d_or_three_wrong_answers_leave_it(self):
