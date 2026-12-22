@@ -1,19 +1,4 @@
 {
- "acceptance.py": {
-  "checked_modules": {
-   "English list": 1
-  },
-  "host_finding": {
-   "English list": 1
-  },
-  "log_rotation_finding": {
-   "English list": 1,
-   "spliced value": 1
-  },
-  "media_checks": {
-   "spliced value": 1
-  }
- },
  "account-setup.py": {
   "pass_on_qbittorrent": {
    "English list": 1
