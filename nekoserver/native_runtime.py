@@ -1,6 +1,7 @@
 """Verify the native runtime built for this release (by install.sh on this PC, or the
 static release build) and deploy it without compiling as root."""
 
+from translatable import filled, listed, technical
 import hashlib, json, os, platform, re, subprocess, sys, time
 from pathlib import Path
 import selinux_policy
@@ -425,7 +426,12 @@ def retire_old(data, log=print, lib=Path('/usr/local/lib'), units=SYSTEMD_UNITS,
     for folder in old:
         shutil.rmtree(folder, ignore_errors=True)
     if old:
-        log('Removed the files of earlier releases no longer in use: ' + ', '.join(str(p) for p in old))
+        log(
+            filled(
+                'Removed the files of earlier releases that are no longer in use: {folders}',
+                folders=listed([technical(str(p)) for p in old]),
+            )
+        )
     return old
 
 

@@ -504,20 +504,6 @@
    "English list": 1
   }
  },
- "media_locations.py": {
-  "look": {
-   "case change": 1
-  },
-  "one_answer": {
-   "case change": 1
-  },
-  "root_folders": {
-   "English list": 1
-  },
-  "save": {
-   "English list": 1
-  }
- },
  "migrate.py": {
   "copy_to_new": {
    "grammar in code": 1
@@ -559,11 +545,6 @@
    "spliced value": 1
   }
  },
- "native_runtime.py": {
-  "retire_old": {
-   "English list": 1
-  }
- },
  "neko_restore.py": {
   "cmd_list": {
    "grammar in code": 1
@@ -582,11 +563,6 @@
  },
  "onboard.py": {
   "wait_for_apps": {
-   "English list": 1
-  }
- },
- "p2p_stream.py": {
-  "given_once": {
    "English list": 1
   }
  },

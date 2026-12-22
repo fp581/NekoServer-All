@@ -20,7 +20,7 @@ The answer goes to result.json beside the request, which the page shows: what wa
 what each app said, and the next step when something needs the person.
 """
 
-from translatable import filled, technical
+from translatable import counted, filled, listed, technical
 import argparse
 import contextlib
 import copy
@@ -80,6 +80,8 @@ CHANGES, HOW = (tuple(FACTS[key]) for key in ('changes', 'how'))
 LIBRARY, IN_PLACE, NEW = 'library', existing_media.IN_PLACE, existing_media.NEW
 LONGEST_REQUEST = 8192
 WORDS = {kind: words for kind, _, words in existing_page.KINDS}  # films, shows, music
+# The same kinds at the start of a line ("Films: ...").
+HEADINGS = {'movies': 'Films', 'tv': 'Shows', 'music': 'Music'}
 GROUP = {kind: group for kind, group, _ in existing_page.KINDS}  # the group whose apps play it
 
 
@@ -136,10 +138,16 @@ OTHER_KIND = (
     'and add that one.'
 )
 NOT_SAVED = 'The settings could not be saved ({why}), so nothing was changed.'
-HALF_SAVED = (
-    'The settings could not be saved ({why}), and NekoServer could not put {paths} back as it was, so it has '
-    'the new choice. Run setup again to make the folders match it.'
-)
+HALF_SAVED = {
+    'one': (
+        'The settings could not be saved ({why}), and NekoServer could not put {paths} back as it was, so it has '
+        'the new choice. Run setup again to make the folders match it.'
+    ),
+    'other': (
+        'The settings could not be saved ({why}), and NekoServer could not put {paths} back as they were, so they '
+        'have the new choice. Run setup again to make the folders match it.'
+    ),
+}
 # "A folder on this Extra drive": <drive>/media/<kind>, made by NekoServer.
 MADE_IN = 'media'
 NOT_EXTRA = '{drive} is not an Extra drive of this server. Reload the page and try again.'
@@ -826,14 +834,16 @@ def one_answer(answers):
     """One answer for a timer run that switched several kinds ([(kind, its answer)]): each
     run wrote the one answer the page reads over the one before, so a kind that ended badly
     would never be said. The worst state, and each kind's own words."""
-    words = {kind: said.capitalize() for kind, _group, said in existing_page.KINDS}
     worst = min((a for _, a in answers), key=lambda a: STATES.index(a['state']) if a.get('state') in STATES else 0)
     return {
         **answers[-1][1],  # the page's view of the folders, as the last run left it
         'id': worst.get('id'),
         'asked': worst.get('asked'),
         'state': worst.get('state'),
-        'message': ' '.join(f'{words.get(kind, kind)}: {a.get("message", "")}' for kind, a in answers),
+        'message': ' '.join(
+            filled('{kind}: {message}', kind=HEADINGS.get(kind, kind), message=a.get('message', ''))
+            for kind, a in answers
+        ),
         'notes': [note for _, a in answers for note in a.get('notes') or []],
         'failed': sorted({step for _, a in answers for step in a.get('failed') or []}),
         'log': [line for _, a in answers for line in a.get('log') or []][-40:],
@@ -1059,7 +1069,7 @@ def root_folders(config, settings, out, run=subprocess.run):
             return
         said = problems_said(problems)
     if done.returncode:
-        failed(out, ROOT_FOLDERS, '; '.join(said[-3:]) or 'see the service log')
+        failed(out, ROOT_FOLDERS, listed(said[-3:], 'plain') or 'see the service log')
 
 
 def problems_said(path):
@@ -1336,7 +1346,8 @@ class Settings:
         except (OSError, RuntimeError) as exc:
             changed = put_back(before)
             if changed:
-                raise Refusal(HALF_SAVED.format(why=exc, paths=', '.join(map(str, changed)))) from None
+                paths = listed([technical(str(path)) for path in changed])
+                raise Refusal(counted(len(changed), HALF_SAVED, why=exc, paths=paths)) from None
             raise Refusal(NOT_SAVED.format(why=exc)) from None
 
 
@@ -1522,7 +1533,13 @@ def refusal_said(refused, out, quiet, settings_path, available):
 def look(settings_path):
     """The page's view, in a terminal."""
     for kind in page_state(read_settings(settings_path)):
-        print(f'{kind["words"].capitalize()}: the NekoServer library, {kind["library"]}')
+        print(
+            filled(
+                '{kind}: the NekoServer library, {library}',
+                kind=HEADINGS[kind['kind']],
+                library=technical(kind['library']),
+            )
+        )
         for folder in kind['folders']:
             role = 'used where it is' if folder['use'] == IN_PLACE else 'for new downloads only'
             print(f'  {folder["path"]} ({role}): ' + ('ready' if folder['ready'] else folder['reason']))
