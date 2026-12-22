@@ -1271,7 +1271,7 @@ class UnavailableTvTest(unittest.TestCase):
             )
         text = '\n'.join(out)
         self.assertTrue(complete)
-        self.assertIn('Done: 1 of 1 steps.', text)
+        self.assertIn('Done: 1 of 1 step.', text)
         self.assertIn('Not available on this system:\n  - Steam on your TV: Not on this Linux', text)
 
     def test_acceptance_leaves_it_out(self):
@@ -1379,13 +1379,17 @@ class CapabilitiesTest(unittest.TestCase):
             [said] = capabilities.missing(rows)
             # What happened, that setup's own installs can be the cause, and what to do, in
             # that order, and no "found:" list or an earlier update blamed.
-            self.assertTrue(said.startswith('a restart is needed first. '), said)
+            self.assertTrue(said.startswith('A restart is needed first. '), said)
             self.assertIn('setup itself has just installed', said)
             self.assertIn('sudo reboot', said)
             self.assertTrue(said.endswith('setup carries on where it stopped.'), said)
             self.assertNotIn('earlier update', said)
             self.assertNotIn('found:', said)
             self.assertFalse(capabilities.value(rows, 'restart') == 'none')
+            # install.sh, which stops before Python runs on Debian, says the same words.
+            install = (Path(capabilities.__file__).parent / 'install.sh').read_text()
+            self.assertIn("echo '" + capabilities.CANNOT_RUN + "' >&2", install)
+            self.assertIn("echo '" + capabilities.RESTART_FIRST + "' >&2", install)
 
     def test_switched_on_firewall_is_a_note(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1425,7 +1429,7 @@ class CapabilitiesTest(unittest.TestCase):
             problems = ' '.join(capabilities.missing(rows))
             for words in ('x86-64', 'Python 3.11', 'systemd 247', 'Supported Linux family'):
                 self.assertIn(words, problems)
-            with self.assertRaisesRegex(RuntimeError, 'cannot run NekoServer setup'):
+            with self.assertRaisesRegex(RuntimeError, 'NekoServer setup cannot run on this computer yet'):
                 capabilities.require(rows)
 
     def test_security_modules_and_desktop_are_reported(self):
