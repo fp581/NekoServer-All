@@ -1369,7 +1369,7 @@ class DashboardPortTests(unittest.TestCase):
             dashboard.options(clash)
         import config_checks
 
-        with self.assertRaisesRegex(RuntimeError, 'is the dashboard port'):
+        with self.assertRaisesRegex(RuntimeError, "which is the dashboard's port"):
             config_checks.validate(clash, ['media'])
         self.assertEqual(dashboard.options({'dashboard': {'port': 9999}, 'media': {'torrent_port': 50000}})[0], 9999)
         # One list for both checks: everything the apps use is also kept away from imports.

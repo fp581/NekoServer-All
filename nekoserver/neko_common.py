@@ -606,8 +606,16 @@ def whole_number(opts, group, key, default, low, high):
     value = opts.get(key, default)
     if type(value) is not int or not low <= value <= high:
         raise RuntimeError(
-            f'"{key}" under "{group}" in my-config.json is {value!r}: write a whole number from {low} to '
-            f'{high} there (or take the line out to use {default}), then run setup again'
+            filled(
+                '"{key}" under "{group}" in my-config.json is {value}, so setup stops here. Write a whole number from '
+                '{low} to {high} there (or take the line out to use {default}), then run setup again.',
+                key=technical(key),
+                group=technical(group),
+                value=technical(repr(value)),
+                low=low,
+                high=high,
+                default=default,
+            )
         )
     return value
 
@@ -1710,8 +1718,20 @@ def location(config, what):
     chosen = (config.get('locations') or {}).get(what, default)
     if chosen not in DRIVE_KEYS and chosen not in extra_drives(config):
         if isinstance(chosen, str) and isinstance((config.get('storage') or {}).get(chosen), dict):
-            raise RuntimeError(f'locations.{what}: ' + not_a_drive(config, chosen))
-        raise RuntimeError(f'locations.{what} must be "ssd", "media" or a drive under "storage"')
+            raise RuntimeError(
+                filled(
+                    '"{key}" under "locations" in my-config.json: {why}',
+                    key=technical(what),
+                    why=not_a_drive(config, chosen),
+                )
+            )
+        raise RuntimeError(
+            filled(
+                '"{key}" under "locations" in my-config.json must be "ssd", "media" or a drive under "storage". Setup '
+                'stops until it is fixed.',
+                key=technical(what),
+            )
+        )
     return chosen
 
 
