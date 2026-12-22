@@ -116,24 +116,24 @@ class ProwlarrLinkTests(unittest.TestCase):
     def test_a_link_prowlarr_refuses_is_named_and_the_others_are_still_made(self):
         apps = FakeApps(refuse_post=('radarr',))
         said, stopped = link_apps(apps, apply=True)
-        self.assertEqual(stopped, 'Prowlarr application connections incomplete: radarr')
+        self.assertEqual(stopped, "Prowlarr couldn't connect to every app: radarr.")
         self.assertIn('radarr: could not link (prowlarr: HTTP 400); check Prowlarr UI', said.splitlines())
         self.assertEqual([p['name'] for p in apps.posted], ['neko-sonarr', 'neko-lidarr'])
 
     def test_an_app_that_does_not_answer_is_said_not_ready(self):
         said, stopped = link_apps(FakeApps(down=('lidarr',)), apply=True)
-        self.assertEqual(stopped, 'Prowlarr application connections incomplete: lidarr')
+        self.assertEqual(stopped, "Prowlarr couldn't connect to every app: lidarr.")
         self.assertIn('lidarr: not ready (lidarr: connection refused)', said.splitlines())
 
     def test_an_app_prowlarr_has_no_definition_for_needs_a_person(self):
         said, stopped = link_apps(FakeApps(definitions=DEFINITIONS[:2]), apply=True)
-        self.assertEqual(stopped, 'Prowlarr application connections incomplete: lidarr')
+        self.assertEqual(stopped, "Prowlarr couldn't connect to every app: lidarr.")
         self.assertIn('lidarr: no matching Prowlarr application definition; manual setup needed', said.splitlines())
 
     def test_a_definition_without_a_key_field_needs_a_person(self):
         keyless = dict(definition('Lidarr'), fields=[{'name': 'prowlarrUrl'}, {'name': 'baseUrl'}])
         said, stopped = link_apps(FakeApps(definitions=DEFINITIONS[:2] + [keyless]), apply=True)
-        self.assertEqual(stopped, 'Prowlarr application connections incomplete: lidarr')
+        self.assertEqual(stopped, "Prowlarr couldn't connect to every app: lidarr.")
         self.assertIn('lidarr: missing provider field apiKey; manual setup needed', said.splitlines())
 
     def test_links_made_before_are_checked_and_kept(self):
@@ -147,7 +147,7 @@ class ProwlarrLinkTests(unittest.TestCase):
     def test_a_link_pointed_elsewhere_by_hand_is_left_for_a_person(self):
         apps = FakeApps(existing=[link('sonarr', base='http://192.168.1.5:8989'), link('radarr'), link('lidarr')])
         said, stopped = link_apps(apps, apply=True)
-        self.assertEqual(stopped, 'Prowlarr application connections incomplete: sonarr')
+        self.assertEqual(stopped, "Prowlarr couldn't connect to every app: sonarr.")
         self.assertIn('sonarr: existing connection differs; review in Prowlarr', said.splitlines())
         self.assertEqual(apps.posted, [])
 

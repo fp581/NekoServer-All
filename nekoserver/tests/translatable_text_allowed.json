@@ -611,39 +611,11 @@
   }
  },
  "media-connect.py": {
-  "clear_ban": {
-   "English list": 1
-  },
-  "configure_applications": {
-   "English list": 1
-  },
-  "configure_download_clients": {
-   "English list": 1
-  },
   "configure_indexers": {
-   "English list": 4,
-   "spliced value": 1
-  },
-  "configure_root_folders": {
-   "English list": 1
-  },
-  "indexer_note": {
-   "English list": 1
-  },
-  "pass_on_login": {
-   "English list": 1
+   "English list": 2
   },
   "recommended_added": {
    "spliced value": 1
-  },
-  "remove_stale": {
-   "English list": 1
-  },
-  "sources_kept": {
-   "English list": 1
-  },
-  "stale_download_clients": {
-   "English list": 1
   }
  },
  "media_locations.py": {

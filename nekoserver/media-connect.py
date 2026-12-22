@@ -222,9 +222,10 @@ def indexer_note(schema):
         return own
     privacy = {'public': 'public', 'semiPrivate': 'needs a free account', 'private': 'private: needs an account'}
     words = [privacy.get(schema.get('privacy')), schema.get('language'), schema.get('protocol')]
-    said = ', '.join(str(word) for word in words if word)
+    said = translatable.listed([str(word) for word in words if word], 'plain')
     described = str(schema.get('description') or '').strip()
-    return (said + ('. ' if said and described else '') + described)[:200]
+    both = filled('{facts}. {about}', facts=said, about=described) if said and described else said or described
+    return both[:200]
 
 
 def recommended_names(path=RECOMMENDED_FILE):
@@ -718,10 +719,11 @@ def already_there(existing, selected):
 
 def sources_kept(existing):
     """The line said instead of the picker when Prowlarr has download sources already."""
-    names = ', '.join(str(row.get('name') or '(unnamed)') for row in existing)
-    return (
-        f'Your download sources are kept ({names}). To add more, open Prowlarr from the dashboard: '
-        'Indexers, then Add Indexer.'
+    names = translatable.listed([str(row.get('name') or '(unnamed)') for row in existing])
+    return filled(
+        'Your download sources are kept ({sources}). To add more, open Prowlarr from the dashboard: '
+        'Indexers, then Add Indexer.',
+        sources=names,
     )
 
 
@@ -769,9 +771,16 @@ def configure_indexers(root, apply, config=None, picker=True, answer=None):
             print(indexer_name(selected) + ': not added (' + said + ')')
     remember_answer(root, 'indexers', ', '.join(added) if added else 'none chosen')
     if added:
-        print(f'Added {len(added)}: ' + ', '.join(added))
+        print(translatable.counted(len(added), SOURCES_ADDED, sources=translatable.listed(added)))
     if rejected:
-        raise RuntimeError('Prowlarr refused ' + ', '.join(rejected) + '; the others were added')
+        raise RuntimeError(filled(REFUSED, sources=translatable.listed(rejected)))
+
+
+SOURCES_ADDED = {
+    'one': 'Added {count} download source: {sources}.',
+    'other': 'Added {count} download sources: {sources}.',
+}
+REFUSED = 'Prowlarr refused {sources}. The others were added.'
 
 
 # The recommended sources setup offered to a Prowlarr that had sources already, so each
@@ -916,7 +925,9 @@ def configure_applications(root, apply, apps=('sonarr', 'radarr', 'lidarr')):
     existing = listed('prowlarr', pro_key, APPLICATIONS)
     failures = [app for app in apps if not link_application(app, root, apply, pro_key, schemas, existing)]
     if failures:
-        raise RuntimeError('Prowlarr application connections incomplete: ' + ', '.join(failures))
+        raise RuntimeError(
+            filled("Prowlarr couldn't connect to every app: {failures}.", failures=translatable.listed(failures))
+        )
 
 
 def signs_in(app, pro_key, found, key, apply):
@@ -1080,7 +1091,12 @@ def clear_ban(root, login, refused, client_factory=None):
     except (RuntimeError, OSError) as exc:
         print(f'qBittorrent was not restarted ({exc})')
         return still_refused(refused)
-    print('qBittorrent was restarted to end the ban it put on ' + ', '.join(app for app, _, _ in refused))
+    print(
+        filled(
+            'qBittorrent was restarted to end the ban it put on {apps}.',
+            apps=translatable.listed([app for app, _, _ in refused]),
+        )
+    )
     if not answers_again(login, client_factory):
         print('qBittorrent did not answer after its restart; run  sudo bash install.sh  again once it runs')
         return [app for app, _, _ in refused]
@@ -1150,7 +1166,11 @@ def pass_on_login(root, apps, client_factory=None):
             failures.append(app)
     failures += clear_ban(root, (stored['username'], stored['password']), refused, client_factory)
     if failures:
-        raise RuntimeError('The new qBittorrent login is not in every app yet: ' + ', '.join(failures))
+        raise RuntimeError(
+            filled(
+                'The new qBittorrent login is not in every app yet: {failures}.', failures=translatable.listed(failures)
+            )
+        )
 
 
 # The connections setup makes, recognised by name and by where they point: one a person
@@ -1201,7 +1221,7 @@ def stale_download_clients(root, selected, apply):
             problem(f'{app}: skipped ({exc})')
             failures.append(app)
     if failures:
-        raise RuntimeError('Could not check: ' + ', '.join(failures))
+        raise RuntimeError(filled("Couldn't check {failures}.", failures=translatable.listed(failures)))
 
 
 def stale_client(app, key, apply):
@@ -1245,7 +1265,11 @@ def remove_stale(root, selected, apply):
         if result['status'] != 'pass':
             failures.append('Seerr')
     if failures:
-        raise RuntimeError('Some connections to removed apps were not checked: ' + ', '.join(failures))
+        raise RuntimeError(
+            filled(
+                "Some connections to removed apps weren't checked: {failures}.", failures=translatable.listed(failures)
+            )
+        )
 
 
 def qbittorrent_login(root):
@@ -1323,7 +1347,12 @@ def configure_download_clients(root, apply, apps=('sonarr', 'radarr', 'lidarr'),
     ]
     failures += clear_ban(root, login, refused)
     if failures:
-        raise RuntimeError('Download-client setup incomplete: ' + ', '.join(failures))
+        raise RuntimeError(
+            filled(
+                "The download app couldn't be connected to every app: {failures}.",
+                failures=translatable.listed(failures),
+            )
+        )
 
 
 ROOT_CATEGORY = {'sonarr': 'tv', 'radarr': 'movies', 'lidarr': 'music'}
@@ -1465,7 +1494,9 @@ def configure_root_folders(root, media, apply, apps=('sonarr', 'radarr', 'lidarr
             problem(f'{app}: root folder incomplete ({exc})')
             failures.append(f'{app} ({exc})')
     if failures:
-        raise RuntimeError('Root folder setup incomplete: ' + ', '.join(failures))
+        raise RuntimeError(
+            filled("Not every app's library folder could be set: {failures}.", failures=translatable.listed(failures))
+        )
 
 
 def chosen_actions(args, root, config, apps, selected):

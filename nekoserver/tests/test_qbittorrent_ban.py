@@ -158,7 +158,7 @@ class BannedDownloadClientTests(unittest.TestCase):
             rig = Rig(torrents=[('Some.Show.S01E01', 'downloading'), ('Some.Film', state)])
             said, error = self.connected(rig)
             self.assertEqual(rig.restarts, [], state)
-            self.assertIn('sonarr, radarr', error)
+            self.assertIn('sonarr and radarr', error)
             self.assertIn('qBittorrent was not restarted', said)
             self.assertIn('1 download is being moved or checked', said)
             # What works: waiting (the ban ends by itself) or setup again; never the app's
@@ -197,7 +197,7 @@ class BannedDownloadClientTests(unittest.TestCase):
         rig.run = lambda argv, timeout, what=None: rig.restarts.append(argv)  # the restart does not clear it
         said, error = self.connected(rig)
         self.assertEqual(len(rig.restarts), 1)
-        self.assertIn('sonarr, radarr', error)
+        self.assertIn('sonarr and radarr', error)
         self.assertIn('ends by itself within an hour', said)
         self.assertNotIn('Settings, Download Clients', said)
 
@@ -223,7 +223,7 @@ class BannedDownloadClientTests(unittest.TestCase):
         with mock.patch('time.monotonic', side_effect=lambda: next(clock)):
             said, error = self.connected(rig)
         self.assertEqual(len(made), 1)
-        self.assertIn('sonarr, radarr', error)
+        self.assertIn('sonarr and radarr', error)
         self.assertIn('qBittorrent did not answer after its restart', said)
         self.assertIn('sudo bash install.sh  again once it runs', said)
         self.assertNotIn('ends by itself within an hour', said)
