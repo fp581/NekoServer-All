@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import native_runtime
+from translatable import counted, filled, technical
 from modules.photo_preservation import resume_command, resume_unit
 from neko_common import (
     nextcloud_enabled,
@@ -131,7 +132,11 @@ def no_backup_drive(config, inventory):
     rows, busy_disks, _ = disk_layout(config, inventory)
     external = {row.get('name') for row, _ in rows if row.get('type') == 'disk' and plugged_in(row)}
     wrong = [
-        f"/dev/{row.get('name')} is formatted {UNSUITABLE[row['fstype']]}"
+        filled(
+            '{drive} is formatted {format}',
+            drive=technical('/dev/' + str(row.get('name'))),
+            format=UNSUITABLE[row['fstype']],
+        )
         for row, physical in rows
         if row.get('type') in ('disk', 'part')
         and row.get('fstype') in UNSUITABLE
@@ -139,15 +144,27 @@ def no_backup_drive(config, inventory):
         and physical not in busy_disks
     ]
     if wrong:
-        return (
-            'No drive can hold the USB backup yet: ' + '; '.join(wrong) + '. A backup drive must be exFAT or ext4 '
-            '(FAT32 cannot hold files over 4 GB, such as videos). Copy off anything you need from it, then format it '
-            'as exFAT or ext4 (this erases it) with the Disks app (GNOME) or KDE Partition Manager, and run setup again'
-        )
-    return (
-        'No drive connected now can be the offline backup: it must be a formatted drive of its own (a USB drive, '
-        'say), not the system drive, the apps drive or the media and backups drive. Plug one in first'
-    )
+        return counted(len(wrong), WRONG_FORMAT, drives=listed(wrong))
+    return NO_FITTING_DRIVE
+
+
+# Plugged-in drives whose filesystem cannot hold the USB backup, by their number.
+WRONG_FORMAT = {
+    'one': (
+        'No drive can hold the USB backup yet: {drives}. A backup drive must be exFAT or ext4 (FAT32 cannot hold '
+        'files over 4 GB, such as videos). Copy off anything you need from it, then format it as exFAT or ext4 '
+        '(this erases it) with the Disks app (GNOME) or KDE Partition Manager, and run setup again.'
+    ),
+    'other': (
+        'No drive can hold the USB backup yet: {drives}. A backup drive must be exFAT or ext4 (FAT32 cannot hold '
+        'files over 4 GB, such as videos). Copy off anything you need from the one you want to use, then format it '
+        'as exFAT or ext4 (this erases it) with the Disks app (GNOME) or KDE Partition Manager, and run setup again.'
+    ),
+}
+NO_FITTING_DRIVE = (
+    'No drive connected now can be the offline backup: it must be a formatted drive of its own (a USB drive, for '
+    'example), not the system drive, the apps drive or the media and backups drive. Plug one in first.'
+)
 
 
 def select_external(config, inventory, input_fn=None, out_fn=print):
@@ -271,14 +288,14 @@ def left_out_by_choice(ctx):
     """The weekly copy left out: no removable drive was chosen for it."""
     switch_off(ctx.log)
     ctx.log('Offline backup: left out by choice (no removable drive was chosen)')
-    return {'status': 'unavailable', 'reason': 'Left out by choice: no removable drive for the weekly copy'}
+    return {'status': 'unavailable', 'reason': 'Left out by choice: no removable drive for the weekly copy.'}
 
 
 NO_DRIVE_YET = {
     'status': 'needs_setup',
     'later': True,  # optional, and nothing else waits for it (installer.outcome)
-    'reason': 'No USB backup drive is chosen yet, so the weekly copy of {} waits for one. '
-    'Connect it and run  sudo bash install.sh  again to choose it',
+    'reason': 'No USB backup drive is chosen yet, so the weekly copy of {what} waits for one. Connect it and run  '
+    'sudo bash install.sh  again to choose it.',
 }
 
 
@@ -299,7 +316,7 @@ def the_drive(ctx, opts):
     if again:
         opts['external_backup_wanted'] = False
         return None, left_out_by_choice(ctx)
-    return None, {**NO_DRIVE_YET, 'reason': NO_DRIVE_YET['reason'].format(what_is_copied(*copies(ctx.config)))}
+    return None, {**NO_DRIVE_YET, 'reason': filled(NO_DRIVE_YET['reason'], what=what_is_copied(*copies(ctx.config)))}
 
 
 def chosen_drive(ctx, opts):
@@ -317,7 +334,11 @@ def chosen_drive(ctx, opts):
         # No drive connected that could be one: nothing to choose, so nothing is asked and
         # nothing has failed. The page before has told the owner that no drive connected now
         # can be the offline backup, so the step must not stop setup with "did not finish".
-        ctx.log('Offline backup drive: ' + no_backup_drive(ctx.config, inventory) + '. The weekly copy waits for it.')
+        ctx.log(
+            filled(
+                'Offline backup drive: {why} The weekly copy waits for it.', why=no_backup_drive(ctx.config, inventory)
+            )
+        )
         return None
     if select_external(ctx.config, inventory, out_fn=ctx.log) is None:
         return None
@@ -470,9 +491,11 @@ def run(ctx):
     install_units(ctx.config, cmd, photos, day, when)
     seal_passwords(binary, native_runtime.backup_guard(ctx.config), ctx.log)
     ctx.log(
-        'Enabled weekly USB copy of '
-        + what_is_copied(photos, cloud)
-        + '; when the USB drive is absent the run fails visibly instead of writing to the system drive'
+        filled(
+            'The weekly copy to the USB drive is on. It copies {what}. When the USB drive is not connected, the copy '
+            'fails and says so, instead of writing to the system drive.',
+            what=what_is_copied(photos, cloud),
+        )
     )
 
 
@@ -516,7 +539,7 @@ def switch_off(log):
 def what_is_copied(photos, cloud):
     """Always the password list and the app settings: the USB drive is their only copy
     that leaves the house."""
-    names = [name for name, on in (('Immich photos/videos', photos), ('Nextcloud files', cloud)) if on]
+    names = [name for name, on in (("Immich's photos and videos", photos), ("Nextcloud's files", cloud)) if on]
     return listed(names + ['the password list', 'the app settings'])
 
 
