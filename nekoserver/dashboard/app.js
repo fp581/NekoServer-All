@@ -1352,7 +1352,7 @@ function overall(code, s) {
 function connection(code, s) {
   return firstOf(
     [
-      [code, ['warning', code]],
+      [code, ['warning', filled('Error {code}', { code: technical(code) })]],
       [!s, ['unknown', 'Connecting']]
     ],
     ['pass', 'Connected']
@@ -2455,7 +2455,11 @@ function issueRow(issue) {
     );
   }
   body.append(el('h3', '', issue.title), longText('', issue.detail), actions);
-  row.append(el('span', 'issue-icon', issue.level === 'critical' ? '!' : '◇'), body, badge(issue.level));
+  row.append(
+    el('span', 'issue-icon', issue.level === 'critical' ? '!' : '◇'),
+    body,
+    badge(issue.level, issue.level === 'critical' ? 'Urgent' : 'Warning')
+  );
   return row;
 }
 function renderAttention() {
