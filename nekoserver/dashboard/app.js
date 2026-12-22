@@ -6488,9 +6488,9 @@ const PRESETS = {
   }
 };
 const FAN_MODES = [
-  ['auto', 'Motherboard'],
-  ['curve', 'Curve'],
-  ['fixed', 'Fixed']
+  ['auto', 'Motherboard control'],
+  ['curve', 'Automatic by temperature'],
+  ['fixed', 'Fixed speed']
 ];
 // The most temperatures one curve follows (fans.rs MAX_SENSORS).
 const MAX_CURVE_SENSORS = 4;
@@ -6807,7 +6807,11 @@ function placeHandle(handle, i, [t, d], selected) {
   handle.setAttribute('class', 'handle' + (selected ? ' selected' : ''));
   handle.setAttribute(
     'aria-label',
-    'Point ' + (i + 1) + ': ' + t + ' °C, ' + d + '% (arrow keys move it, Delete removes it)'
+    filled('Point {number}: {temperature} °C, {speed}% (arrow keys move it, Delete removes it)', {
+      number: i + 1,
+      temperature: t,
+      speed: d
+    })
   );
 }
 function curveHandle(editor, i) {
@@ -6902,7 +6906,7 @@ function curveEditor(points, enabled, changed) {
   editor.remove = i => {
     const next = withoutPoint(points(), i);
     if (!next) {
-      toast(points().length <= 2 ? 'A curve needs at least 2 points.' : 'Pick a point on the curve first.');
+      toast(points().length <= 2 ? 'A curve needs at least 2 points.' : 'Select a point on the curve first.');
       return;
     }
     replace(next);
@@ -6937,7 +6941,7 @@ function curveEditor(points, enabled, changed) {
 /* The picked point's temperature and speed as numbers to type, and Remove. */
 function pointFields(card) {
   const box = el('div', 'curve-point'),
-    said = el('p', 'hint', 'Click the chart to add a point, or pick a point to type its values or remove it.');
+    said = el('p', 'hint', 'Click the chart to add a point, or select a point to type its values or remove it.');
   const field = (label, unit) => {
     const wrap = el('label', 'field number', label),
       input = el('input');
@@ -6979,7 +6983,7 @@ function pointFields(card) {
     if (document.activeElement !== dInput) {
       dInput.value = p[i][1];
     }
-    tWrap.firstChild.textContent = 'Point ' + (i + 1) + ': temperature';
+    tWrap.firstChild.textContent = filled('Point {number}: temperature', { number: i + 1 });
     remove.disabled = p.length <= 2 || !canChange();
   };
   return box;
@@ -6990,13 +6994,20 @@ function fanNames() {
   return object(state.control?.fans?.fan_names);
 }
 function outputName(out, setting) {
-  return text(setting?.name) || 'Output ' + text(out.label).replace(/^pwm/, '') + ' · ' + text(out.chip);
+  return (
+    text(setting?.name) ||
+    filled('Output {number} · {chip}', {
+      number: technical(text(out.label).replace(/^pwm/, '')),
+      chip: technical(text(out.chip))
+    })
+  );
 }
 function fanName(fan, names = fanNames()) {
   return text(names[fan.id]) || text(fan.label).replace(/^fan/, 'Fan ');
 }
 function temperatureName(t) {
-  return text(t.label) + ' · ' + text(t.chip) + (numeric(t.value) ? '' : ' (no reading)');
+  const named = { label: text(t.label), chip: technical(text(t.chip)) };
+  return numeric(t.value) ? filled('{label} · {chip}', named) : filled('{label} · {chip} (no reading)', named);
 }
 /* How far a curve's temperature must fall before its fan slows down: the saved curve's
    own, or 2 °C for a new curve. */
@@ -7101,7 +7112,7 @@ function raiseFixed(field, draft) {
 function modeChips(card) {
   const chips = el('div', 'chips');
   chips.setAttribute('role', 'group');
-  chips.setAttribute('aria-label', 'Who sets the speed');
+  chips.setAttribute('aria-label', 'How this fan is controlled');
   for (const [mode, label] of FAN_MODES) {
     const b = button(label, () => {
       card.draft.mode = mode;
@@ -7145,7 +7156,7 @@ function sensorPicker(card, temps) {
       row.append(wrap);
       if (i) {
         row.append(
-          button('Remove', () => {
+          button('Remove temperature', () => {
             card.draft.sensors.splice(i, 1);
             card.edited();
           })
@@ -7154,7 +7165,7 @@ function sensorPicker(card, temps) {
       return row;
     });
     const unused = temps.filter(t => !card.draft.sensors.includes(t.id));
-    const add = button('+ Temperature', () => {
+    const add = button('+ Add temperature', () => {
       card.draft.sensors.push((unused.find(t => numeric(t.value)) || unused[0]).id);
       card.edited();
     });
@@ -7178,7 +7189,7 @@ function presetRow(card) {
     );
     row.append(keyed(preset, 'preset:' + id));
   }
-  row.append(button('+ Point', () => addPoint(card), 'button small secondary'));
+  row.append(button('+ Add point', () => addPoint(card), 'button small secondary'));
   return row;
 }
 /* A new point halfway along the widest gap (a click on the chart puts one where it is). */
@@ -7264,7 +7275,7 @@ async function saveOutput(card) {
       card.target.kind === 'group' ? 'Saved. Every fan in the group follows it now.' : 'Saved. The fan follows it now.'
     );
   } else if (ok) {
-    toast('Saved, but you changed it while it was saving. Press Save again to keep your latest change.');
+    toast('Saved, but you changed it while it was saving. Select Save setting again to keep your latest change.');
   }
   card.refreshButtons();
 }
@@ -7325,7 +7336,7 @@ function groupDialog(groupId = null) {
   );
   const said = dialogError();
   const save = button(
-    groupId ? 'Save group' : 'Make group',
+    groupId ? 'Save group' : 'Create group',
     async () => {
       const members = choices.chosen();
       if (!name.value.trim()) {
@@ -7343,7 +7354,7 @@ function groupDialog(groupId = null) {
         outputs: members,
         setting: { ...setting, name: '' }
       };
-      const done = groupId ? 'Group saved.' : 'Group made. Its fans share one setting now.';
+      const done = groupId ? 'Group saved.' : 'Group created. Its fans share one setting now.';
       save.disabled = true;
       const answer = await postControl('fan-group', request);
       save.disabled = false;
@@ -7366,7 +7377,7 @@ function groupDialog(groupId = null) {
       'p',
       '',
       groupId
-        ? 'An output you take out keeps its current speed, and you can then set it on its own.'
+        ? 'An output you take out keeps its current speed. You can then give it a setting of its own.'
         : 'Fans in a group share one setting: one curve or speed for all of them. The group starts with the setting of the first output you choose that has one. You can change it afterwards.'
     ),
     label,
@@ -7378,7 +7389,7 @@ function groupDialog(groupId = null) {
 }
 async function ungroup(groupId) {
   if (await change('fan-group', { group: groupId, delete: true })) {
-    toast('Group removed. Each fan keeps its current speed, and you can set it on its own again.');
+    toast('Group removed. Each fan keeps its current speed, and each can have its own setting again.');
   }
 }
 /* Where a card's setting can be copied: every other output not in a group, and every
@@ -7389,7 +7400,7 @@ function copyTargets(fans, from) {
     .map(o => ['output:' + o.id, outputName(o, fans.settings?.[o.id])]);
   const groups = Object.entries(object(fans.groups))
     .filter(([id]) => !(from.kind === 'group' && from.id === id))
-    .map(([id, g]) => ['group:' + id, 'Group: ' + text(g.name)]);
+    .map(([id, g]) => ['group:' + id, filled('Group: {name}', { name: asGiven(text(g.name)) })]);
   return [...outputs, ...groups];
 }
 /* The requests that copy a setting to the chosen outputs and groups; each keeps its own
@@ -7419,7 +7430,7 @@ function copyDialog(card) {
   const choices = choiceList(targets),
     said = dialogError();
   const go = button(
-    'Copy',
+    'Copy setting',
     async () => {
       const chosen = choices.chosen();
       if (!chosen.length) {
@@ -7446,7 +7457,7 @@ function copyDialog(card) {
     },
     'button'
   );
-  openDialog('FANS', 'Copy to…', [
+  openDialog('FANS', 'Copy setting to…', [
     el(
       'p',
       '',
@@ -7488,7 +7499,7 @@ function renameDialog(kind, id, current, fallback) {
     void load('control');
   });
   openDialog('FANS', kind === 'fan' ? 'Name this fan' : 'Name this output', [
-    el('p', '', 'Leave it empty to use the motherboard’s own name for it (' + fallback + ').'),
+    el('p', '', filled('Leave it empty to use the hardware name ({name}).', { name: technical(fallback) })),
     form,
     said
   ]);
@@ -7557,19 +7568,19 @@ function outputCard(target, c) {
     raiseFixed(fixed, card.draft);
     card.touch();
   });
-  const save = button('Save', () => saveOutput(card), 'button small');
+  const save = button('Save setting', () => saveOutput(card), 'button small');
   const undo = button('Undo changes', () => {
     card.draft = draftFrom(card.acknowledged, temps);
     card.dirty = false;
     card.editor.selected = -1;
     card.rebuild();
   });
-  const copy = button('Copy to…', () => copyDialog(card));
+  const copy = button('Copy setting to…', () => copyDialog(card));
   const actions = el('div', 'fan-actions');
   actions.append(save, undo, copy);
   const extra = [copy];
   if (isGroup) {
-    const edit = button('Members…', () => groupDialog(target.id)),
+    const edit = button('Edit members…', () => groupDialog(target.id)),
       split = button('Ungroup', () => ungroup(target.id));
     actions.append(edit, split);
     extra.push(edit, split);
@@ -7577,7 +7588,7 @@ function outputCard(target, c) {
   const naming = el('details', 'more');
   naming.append(
     el('summary', '', isGroup ? 'Rename this group' : 'Name this output'),
-    nameField(card, isGroup ? 'Group name' : 'Name (optional)', isGroup ? 'e.g. Case fans' : 'e.g. Processor fan')
+    nameField(card, isGroup ? 'Group name' : 'Name (optional)', isGroup ? 'e.g. Case fans' : 'e.g. CPU fan')
   );
   card.root.append(head, now, note);
   if (isGroup) {
@@ -7635,9 +7646,9 @@ function outputCard(target, c) {
   return card;
 }
 const OUTPUT_STATES = {
-  controlled: ['running', 'NekoServer'],
-  auto: ['neutral', 'Motherboard'],
-  stuck: ['warning', 'Motherboard won’t take it back']
+  controlled: ['running', 'Controlled by NekoServer'],
+  auto: ['neutral', 'Motherboard control'],
+  stuck: ['warning', 'Couldn’t return fan control to the motherboard']
 };
 /* A group's badge: the most serious of its outputs' states. */
 function groupState(modes) {
@@ -7652,7 +7663,9 @@ function memberLine(out, fans, inventory, names) {
     live = object(fans.state?.[out.id]);
   return joined([
     pct(firstOf([[numeric(live.percent), live.percent]], out.value)),
-    ...linkedFans(saved, inventory).map(f => fanName(f, names) + ' ' + rpm(f.value))
+    ...linkedFans(saved, inventory).map(f =>
+      filled('{fan} {speed}', { fan: asGiven(fanName(f, names)), speed: rpm(f.value) })
+    )
   ]);
 }
 function updateOutput(card, c, parts) {
@@ -7694,7 +7707,7 @@ function updateGroupCard(card, fans, inventory, names, parts) {
   parts.badgeNode.className = 'badge ' + look;
   parts.badgeNode.textContent = label;
   parts.now.textContent = counted(outs.length, {
-    one: '{count} fan output share this setting',
+    one: '{count} fan output uses this setting',
     other: '{count} fan outputs share this setting'
   });
   const notes = [...new Set(outs.map(o => text(object(fans.state?.[o.id]).note)).filter(Boolean))];
@@ -7733,7 +7746,7 @@ function updateOutputCard(card, fans, inventory, names, parts, saved) {
   parts.badgeNode.className = 'badge ' + look;
   parts.badgeNode.textContent = label;
   const linked = linkedFans(saved, inventory);
-  parts.now.textContent = 'Now ' + memberLine(out, fans, inventory, names);
+  parts.now.textContent = filled('Now {reading}', { reading: memberLine(out, fans, inventory, names) });
   parts.note.textContent = text(
     live.note,
     linked.length ? '' : 'NekoServer doesn’t know yet which fan this drives. Use Detect fans to find out.'
@@ -7751,10 +7764,10 @@ function startDetect() {
     el(
       'p',
       '',
-      'It stops by itself if anything gets hot, and you can stop it at any time. Afterwards, the motherboard takes over again.'
+      'It stops automatically if anything gets hot, and you can select Stop detection at any time. Afterwards, the motherboard controls the fans again.'
     ),
     button(
-      'Start detecting',
+      'Start detection',
       async () => {
         $('dialog').close();
         await change('detect', {});
@@ -7770,7 +7783,7 @@ function detectRow(fans) {
     row.append(
       el('strong', '', text(d.step, 'Detecting fans…')),
       meter((count(d.done) / Math.max(1, count(d.total))) * 100),
-      button('Stop', () => change('detect-cancel', {}))
+      button('Stop detection', () => change('detect-cancel', {}))
     );
     return [row];
   }
@@ -7794,13 +7807,13 @@ function detectRow(fans) {
 }
 function outputsBadge(c) {
   if (state.controlError) {
-    return ['warning', state.controlError + (c ? ' · old readings' : '')];
+    return ['warning', filled('Unavailable ({code})', { code: state.controlError })];
   }
   if (!c) {
     return ['unknown', 'Waiting'];
   }
   if (c.fans?.enabled === false) {
-    return ['neutral', 'Switched off'];
+    return ['neutral', 'Off'];
   }
   const outputs = list(c.fans?.inventory?.outputs);
   return outputs.length
@@ -7862,8 +7875,8 @@ function fanRows(c) {
       board: fanName(f, {}),
       speed: rpm(f.value),
       on: output
-        ? 'On ' + outputName(output, fans.settings?.[output.id])
-        : 'Not linked to an output yet. Use Detect fans'
+        ? filled('On {output}', { output: asGiven(outputName(output, fans.settings?.[output.id])) })
+        : 'Not linked to an output yet. Use Detect fans to find it.'
     };
   });
 }
@@ -7950,6 +7963,8 @@ function showIfIdle(input, value, heldUntil) {
     input.value = value;
   }
 }
+const LIGHT_ON = 'Turn light on';
+const LIGHT_OFF = 'Turn light off';
 function lightCard(d) {
   const key = text(d.key),
     chosen = lightChosen(d),
@@ -7978,7 +7993,7 @@ function lightCard(d) {
   });
   const effect = effectSelect(d, chosen, key);
   effect.addEventListener('change', hold);
-  const power = button(chosen.off ? 'Turn on' : 'Turn off', () => {
+  const power = button(chosen.off ? LIGHT_ON : LIGHT_OFF, () => {
     card.cancelQueued();
     void sendLight(key, { off: !lightChosen(cooling.lights.get(key).data).off });
   });
@@ -8011,7 +8026,7 @@ function lightCard(d) {
     const now = lightChosen(next);
     swatch.style.setProperty('--swatch', now.color);
     swatch.classList.toggle('off', now.off);
-    power.textContent = now.off ? 'Turn on' : 'Turn off';
+    power.textContent = now.off ? LIGHT_ON : LIGHT_OFF;
     // After "Apply to all" or a change on another device, the controls follow.
     showIfIdle(color, now.color, held);
     const level = brightness.querySelector('input');
@@ -8057,8 +8072,8 @@ function allLightsRow() {
     rangeField('Brightness', 0, 100, level, v => {
       level = v;
     }),
-    button('Apply to all', () => applyAll(color.value, level), 'button small'),
-    button('All off', allOff)
+    button('Apply to all lights', () => applyAll(color.value, level), 'button small'),
+    button('Turn all lights off', allOff)
   );
   return row;
 }
@@ -8071,14 +8086,14 @@ const LIGHT_STATES = {
   ],
   disabled: [
     'neutral',
-    'Switched off',
+    'Off',
     filled('RGB lighting is switched off in setup, so NekoServer leaves your lights alone. (Setting: {setting}.)', {
       setting: technical(RGB_OFF)
     })
   ],
   not_running: [
     'warning',
-    'OpenRGB off',
+    'OpenRGB not running',
     'OpenRGB is not running, so you can’t change the lights. Help shows the command to check it.'
   ]
 };
@@ -8086,7 +8101,7 @@ function renderLights(c) {
   const lights = object(c.lights),
     devices = list(lights.devices);
   const [look, label, message] = LIGHT_STATES[lights.status] || LIGHT_STATES.not_running;
-  setBadge('light-state', look, label || devices.length + ' found');
+  setBadge('light-state', look, label || counted(devices.length, { one: '{count} device', other: '{count} devices' }));
   $('light-all').hidden = devices.length < 2;
   const key = devices.map(d => d.key).join('|');
   if (key !== cooling.lightsKey || !devices.length) {

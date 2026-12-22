@@ -670,7 +670,7 @@ class DashboardPageTests(unittest.TestCase):
         rows = page(('fanRows', {'fans': self.fans()}))[0]
         self.assertEqual([r['name'] for r in rows], ['Fan 1', 'Rear exhaust'])
         self.assertEqual(rows[0]['on'], 'On Front')
-        self.assertEqual(rows[1]['on'], 'Not linked to an output yet. Use Detect fans')
+        self.assertEqual(rows[1]['on'], 'Not linked to an output yet. Use Detect fans to find it.')
         self.assertEqual((rows[1]['own'], rows[1]['board']), ('Rear exhaust', 'Fan 2'))
 
 

@@ -318,11 +318,9 @@
         <section class="panel" data-page="cooling">
           <header class="section-head with-cat" data-cat="cooling">
             <div>
-              <span class="eyebrow">COOL AND QUIET</span>
               <h2>Fan control</h2>
               <p>
-                Choose how fast each fan output spins: by temperature (a curve), at a fixed speed, or left to the
-                motherboard.
+                Choose how to control each fan output: Automatic by temperature, Fixed speed or Motherboard control.
               </p>
             </div>
             <span class="badge unknown" id="fan-state">Waiting</span>
@@ -332,19 +330,17 @@
           <div id="fan-outputs" class="card-grid fans-grid"></div>
           <div id="fan-loose"></div>
           <p class="section-note">
-            Safety first: every fan goes to full speed after five minutes above 95 °C, at once at 105 °C or near a
-            sensor’s own limit, and if its temperature can’t be read. While NekoServer controls a fan it never goes
-            below 20%. If NekoServer stops, the motherboard takes over again.
+            Safety limits: every fan goes to full speed after five minutes above 95 °C, at once at 105 °C or near a
+            sensor’s own limit, and if its temperature can’t be read. While NekoServer controls a fan, it never runs
+            below 20%. If NekoServer stops, the motherboard controls the fans again.
           </p>
         </section>
         <section class="panel" data-page="cooling">
           <header class="section-head">
             <div>
-              <span class="eyebrow">A LITTLE PERSONALITY</span>
               <h2>RGB lighting</h2>
               <p>
-                Colours and effects for the lighting OpenRGB finds on this computer. Your choice comes back after a
-                restart.
+                Choose a colour or effect for each device OpenRGB detects. Your choice is applied again after a restart.
               </p>
             </div>
             <span class="badge unknown" id="light-state">Waiting</span>
