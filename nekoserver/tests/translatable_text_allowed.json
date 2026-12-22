@@ -85,177 +85,7 @@
   }
  },
  "dashboard/app.js": {
-  "NEST_MACHINE": {
-   "spliced value": 1
-  },
-  "besideDialog": {
-   "case change": 2
-  },
-  "cardsInside": {
-   "English list": 1,
-   "grammar in code": 2
-  },
-  "cardsSummary": {
-   "spliced value": 1
-  },
-  "checkDialog": {
-   "spliced value": 1
-  },
-  "deleteKept": {
-   "spliced value": 1
-  },
-  "deleteOld": {
-   "case change": 1,
-   "grammar in code": 1,
-   "spliced value": 1
-  },
-  "driveOffer": {
-   "spliced value": 1
-  },
-  "extraDriveActions": {
-   "spliced value": 1
-  },
-  "insteadLabel": {
-   "case change": 1,
-   "spliced value": 1
-  },
-  "integrityRow": {
-   "spliced value": 1
-  },
-  "isOrAre": {
-   "grammar in code": 1
-  },
-  "kindCard": {
-   "case change": 1,
-   "spliced value": 1
-  },
-  "libraryAddedCard": {
-   "spliced value": 2
-  },
-  "libraryHelp": {
-   "case change": 1,
-   "spliced value": 6
-  },
-  "libraryMachineCard": {
-   "spliced value": 2
-  },
-  "libraryMemberCard": {
-   "spliced value": 2
-  },
-  "libraryShares": {
-   "English list": 2
-  },
-  "machineCard": {
-   "spliced value": 3
-  },
-  "mirrorCard": {
-   "spliced value": 2
-  },
-  "moveBack": {
-   "case change": 2,
-   "spliced value": 2
-  },
-  "moveBackLabel": {
-   "case change": 1,
-   "spliced value": 1
-  },
-  "moveBackWords": {
-   "spliced value": 1
-  },
-  "moveDialog": {
-   "case change": 2,
-   "spliced value": 1
-  },
-  "moveInstead": {
-   "case change": 1,
-   "spliced value": 1
-  },
   "moveWords": {
-   "spliced value": 1
-  },
-  "nestBackupCard": {
-   "spliced value": 2
-  },
-  "nestForgetCard": {
-   "spliced value": 1
-  },
-  "nestHeldBox": {
-   "case change": 1,
-   "spliced value": 1
-  },
-  "nestHostCard": {
-   "spliced value": 2
-  },
-  "nestKitState": {
-   "spliced value": 1
-  },
-  "nestLastBackup": {
-   "spliced value": 3
-  },
-  "nestMachineShareHelp": {
-   "case change": 1,
-   "spliced value": 4
-  },
-  "nestNewSlotCard": {
-   "spliced value": 1
-  },
-  "nestPairCard": {
-   "spliced value": 1
-  },
-  "nestPreview": {
-   "spliced value": 3
-  },
-  "nestReachHelp": {
-   "case change": 1,
-   "spliced value": 5
-  },
-  "nestRestoreWords": {
-   "spliced value": 1
-  },
-  "nestShareHelp": {
-   "case change": 1,
-   "spliced value": 3
-  },
-  "nestSlotCard": {
-   "spliced value": 6
-  },
-  "nestSlotChange": {
-   "spliced value": 4
-  },
-  "nestSlotCheck": {
-   "spliced value": 3
-  },
-  "nestStartNewDialog": {
-   "spliced value": 1
-  },
-  "nestStatusLines": {
-   "spliced value": 3
-  },
-  "nestUsage": {
-   "spliced value": 1
-  },
-  "nestVisibleHelp": {
-   "case change": 1,
-   "spliced value": 3
-  },
-  "oldCopyWhere": {
-   "grammar in code": 2,
-   "spliced value": 1
-  },
-  "restoreTried": {
-   "spliced value": 2
-  },
-  "sentenceStart": {
-   "case change": 2
-  },
-  "stuckBox": {
-   "English list": 1,
-   "spliced value": 1
-  },
-  "takeBackDialog": {
-   "spliced value": 1
-  },
-  "typedDialog": {
    "spliced value": 1
   }
  },
@@ -560,34 +390,6 @@
    "English list": 1
   },
   "save": {
-   "English list": 1
-  }
- },
- "migrate.py": {
-  "copy_to_new": {
-   "grammar in code": 1
-  },
-  "jobs_at_work": {
-   "English list": 1,
-   "spliced value": 1
-  },
-  "move_target": {
-   "English list": 1
-  },
-  "started_and_checked": {
-   "English list": 1,
-   "spliced value": 1
-  },
-  "stop_writers": {
-   "English list": 3
-  },
-  "stopped_safely": {
-   "English list": 1
-  },
-  "unmounted_and_switched": {
-   "English list": 1
-  },
-  "why_not": {
    "English list": 1
   }
  },
@@ -1197,39 +999,10 @@
   }
  },
  "storage_jobs.py": {
-  "away_copy_words": {
-   "English list": 1
-  },
-  "beside_words": {
-   "English list": 1
-  },
   "finish_cut_move": {
    "case change": 1
   },
-  "finish_stopped": {
-   "English list": 1
-  },
-  "journal_incomplete": {
-   "English list": 1
-  },
-  "listed": {
-   "English list": 1
-  },
-  "lost_words": {
-   "case change": 1
-  },
   "member_table": {
-   "English list": 1
-  },
-  "move_given_up": {
-   "English list": 1
-  },
-  "on_it": {
-   "English list": 1,
-   "case change": 1,
-   "grammar in code": 1
-  },
-  "only_here_check": {
    "English list": 1
   },
   "trouble": {

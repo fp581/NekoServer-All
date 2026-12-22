@@ -212,6 +212,33 @@ class CheckAgainTests(Erase):
             self.assertEqual(self.refused(), ('busy', 'Linux is using the disk right now. Nothing was erased.'))
         self.assertEqual(flags, [(self.device, os.O_RDONLY | os.O_EXCL)])
 
+    def test_a_refusal_before_any_write_promises_nothing_was_erased_by_its_code(self):
+        with self.assertRaises(storage_jobs.Refused) as raised:
+            self.erase(serial='S-BBBB')
+        self.assertEqual(raised.exception.promise, 'nothing_erased')
+        self.assertFalse(raised.exception.begun)
+
+    def test_a_refusal_after_the_erase_began_never_promises_nothing_was_erased(self):
+        """The disk is checked again before each write: a check that refuses it after a write has
+        been made must not say that nothing was erased (data layout and a mirror's alike)."""
+        for layout, named in (('data', {}), ('mirror_member', {'like': '/dev/sdb'})):
+            with self.subTest(layout=layout):
+                self.events.clear()
+                self.shown = {'path': '/dev/sdb', 'type': 'part', 'pkname': 'sdb', 'partn': 2}
+
+                def held_after_a_write(config):
+                    if any(argv[0] == 'wipefs' for argv, _ in self.writes()):
+                        return world(self.loop('loop7', children=[part('loop7p1', mountpoints=['/media/x'])]))
+                    return self.look(config)
+
+                with self.assertRaises(storage_jobs.Refused) as raised:
+                    self.erase(layout=layout, look=held_after_a_write, **named)
+                self.assertTrue(self.writes(), 'the erase had begun')
+                self.assertTrue(raised.exception.begun)
+                self.assertIsNone(raised.exception.promise)
+                self.assertNotIn('Nothing was erased', str(raised.exception))
+                self.assertIn('already begun to erase it', str(raised.exception))
+
     def test_the_disk_found_again_is_returned(self):
         row = storage_jobs.recheck(BY_ID, SERIAL, SIZE, 0, {}, self.by_id, self.look)
         self.assertEqual((row['by_id'], row['path'], row['dev']), (BY_ID, self.device, 'loop7'))
@@ -279,6 +306,7 @@ class MirrorLayoutTests(Erase):
         with self.assertRaises(storage_jobs.Refused) as refused:
             self.erase(layout='mirror_member', like='/dev/sdb2', journal=self.tell)
         self.assertIn('Nothing was erased', str(refused.exception))
+        self.assertEqual(refused.exception.promise, 'nothing_erased', 'by its code too')
         tools = [event[0][0] for event in self.events if isinstance(event[0], tuple)]
         self.assertEqual(tools, ['lsblk'])  # read only: no wipefs, no sfdisk
 

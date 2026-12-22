@@ -278,13 +278,13 @@ class StoppedTests(Marked):
         self.assertEqual(last_result(self.root)['state'], 'problem')
         self.assertEqual(
             last_result(self.root)['message'],
-            'Your photos were moved, but the check of your server afterwards found a problem: Immich does not answer',
+            'The move of Photos is done, but the check of your server afterwards found a problem: Immich does not answer',
         )
         self.assertIsNone(saved_journal(self.root))
 
-    def test_a_disk_refused_at_the_erase_is_said_and_nothing_changes(self):
+    def refused_at_the_erase(self, refused):
+        """A "use" whose erase raises `refused`: its result."""
         self.disk = disk('sdc', serial='S-AAAA')
-        refused = storage_jobs.Refused('busy', 'Linux is using the disk right now. Nothing was erased.')
         with (
             mock.patch.object(storage_jobs, 'world_now', self.world_now),
             mock.patch.object(storage_jobs, 'erase', side_effect=refused),
@@ -294,12 +294,24 @@ class StoppedTests(Marked):
             self.page_showed(self.disk)
             self.assertEqual(self.run_job('use', how='erase', disk=asked, confirm='4 TB AAAA'), 1)
         self.assertEqual(last_result(self.root)['state'], 'failed')
-        self.assertEqual(
-            last_result(self.root)['message'],
-            'Linux is using the disk right now. Nothing was erased. Nothing was changed.',
-        )
         self.assertIsNone(saved_journal(self.root))
         self.assertFalse(self.settings[0].exists())
+        return last_result(self.root)
+
+    def test_a_disk_refused_at_the_erase_is_said_and_nothing_changes(self):
+        refused = storage_jobs.Refused('busy', 'Linux is using the disk right now.' + storage_jobs.AND_NOTHING_ERASED)
+        result = self.refused_at_the_erase(refused)
+        # Nothing written to the disk and no setting changed: the whole promise, said once.
+        self.assertEqual(result['message'], 'Linux is using the disk right now. Nothing was changed.')
+        self.assertTrue(promises_nothing_changed(result))
+
+    def test_a_disk_refused_after_its_erase_began_promises_nothing(self):
+        begun = storage_jobs.Refused(
+            'busy', 'Linux is using the disk right now.' + storage_jobs.ERASE_BEGUN, begun=True
+        )
+        result = self.refused_at_the_erase(begun)
+        self.assertIsNone(result['promise'])
+        self.assertIn('already begun to erase it', result['message'])
 
     def test_an_erase_that_stops_part_way_says_the_disk_is_wiped(self):
         self.disk = disk('sdc', serial='S-AAAA')
@@ -630,7 +642,7 @@ class FinishedAtTheStartTests(Marked):
             self.assertEqual(self.finish(), 1)
         self.assertEqual(last_result(self.root)['state'], 'failed')
         self.assertEqual(last_result(self.root)['message'], 'Finishing the change at the start stopped. Setup failed.')
-        self.assertIn('Try again', last_result(self.root)['advice'])
+        self.assertIn('press Retry', last_result(self.root)['advice'])
         self.assertIn('Cancel this change', last_result(self.root)['advice'], 'a change that needs no drive')
         self.assertIsNotNone(saved_journal(self.root))
 

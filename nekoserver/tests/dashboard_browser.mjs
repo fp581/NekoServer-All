@@ -112,7 +112,7 @@ const CHECKS = {
     return { picked, steps };
   },
   /* The Drives page in `look` at `width`: each kind card's badge and words, then the
-     music moved onto the backups' drive: the move window's tick before "Move here", and
+     music moved onto the backups' drive: the move window's tick before its Move button, and
      whether the page and the window fit. */
   async drivesBeside(browser, { width, look }) {
     const page = await open(browser, 'drives', width, [], look);
@@ -135,20 +135,18 @@ const CHECKS = {
       }))
     );
     const pageWide = await fits();
-    await page.click('[aria-label="Move music to another drive"]');
-    await page.click('[aria-label="Move to Media and backups drive"]');
+    await page.click('[aria-label="Move Music to another drive"]');
+    await page.click('[data-focus="move-to:media"]');
     await page.waitForSelector('#drive-ack');
-    const go = '#dialog button:text-is("Move here")';
+    const go = '#dialog [data-focus="dialog-go"]';
     const before = await page.evaluate(() => ({
       words: document.querySelector('#dialog p').textContent,
       tick: document.querySelector('#drive-ack').closest('label').textContent.trim(),
-      off: [...document.querySelectorAll('#dialog button')].find(b => b.textContent === 'Move here').disabled
+      off: document.querySelector('#dialog [data-focus="dialog-go"]').disabled
     }));
     const dialogWide = await fits();
     await page.check('#drive-ack');
-    const on = await page.evaluate(
-      () => ![...document.querySelectorAll('#dialog button')].find(b => b.textContent === 'Move here').disabled
-    );
+    const on = await page.evaluate(() => !document.querySelector('#dialog [data-focus="dialog-go"]').disabled);
     await page.click(go);
     await page.waitForTimeout(500);
     return { cards, before, on, wide: [...pageWide, ...dialogWide], errors: page.errorsSeen };
@@ -196,8 +194,8 @@ const CHECKS = {
     return { shown, dialog, after, errors: page.errorsSeen };
   },
   /* Every button of the Drives page pressed in turn in a real browser: Use this drive,
-     Erase and prepare (its typed words and PIN), Stop using this drive, Move back, Delete
-     the old copy, and an Extra drive's "Use for films, shows or music", which must land on
+     Erase and prepare (its typed words and PIN), Stop using this drive, Switch back, Delete
+     old copy, and an Extra drive's "Use for films, shows or music", which must land on
      the Media folders form for that drive. What each dialog said and whether its button
      waited for the words. */
   async drivesButtons(browser, { width, look }) {
@@ -249,10 +247,10 @@ const CHECKS = {
     await press('Stop using this drive');
     seen.release = await said();
     await confirm('Stop using this drive');
-    await press('Move music back to Media and backups drive');
+    await press('Switch Music back to Media and backups drive');
     seen.back = await said();
-    await confirm('Move music back to Media and backups drive');
-    await press('Delete the old copy');
+    await confirm('Switch Music back to Media and backups drive');
+    await press('Delete old copy');
     seen.remove = await said();
     await page.fill('#drive-confirm', 'delete music');
     await page.fill('#drive-pin', '2468');

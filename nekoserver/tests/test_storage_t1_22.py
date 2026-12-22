@@ -171,7 +171,7 @@ class StoppedWordsTests(Jobs):
     def test_a_real_power_cut_still_says_so(self):
         use_journal(self.root, 'd5')
         self.assertEqual(self.finish(), 0)
-        self.assertIn('The power went off', last_result(self.root)['message'])
+        self.assertIn('stopped half way, perhaps because your server restarted', last_result(self.root)['message'])
         self.assertTrue(last_result(self.root)['power_cut_said'], 'said by its flag too')
         self.assertTrue(last_result(self.root)['power_cut'])
 

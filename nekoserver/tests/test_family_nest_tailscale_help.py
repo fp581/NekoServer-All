@@ -37,7 +37,7 @@ class TailscaleHelpTests(unittest.TestCase):
         self.assertIn('find nest-box,', words)
         self.assertNotIn('ts.net', words)
         self.assertIn('amy@example.org', words)
-        self.assertIn('Amy must accept it', words)
+        self.assertIn('They must accept it in their own Tailscale account', words)
         self.assertIn(RULE, words)
         self.assertIn('Copy', words)
         reach = {
@@ -56,7 +56,7 @@ class TailscaleHelpTests(unittest.TestCase):
 
     def test_a_slot_without_a_login_says_what_to_put_in_the_rule(self):
         [help_] = page(('nestReach', {'host': {}, 'slot': {'name': 'Amy', 'policy': '{}', 'usage': {'used': 5e9}}}))
-        self.assertIn('put their Tailscale email in place of family-member@example.com', help_['words'])
+        self.assertIn('put their Tailscale email address in place of family-member@example.com', help_['words'])
         # Folded away once backups have come in.
         self.assertFalse(help_['open'])
 
@@ -82,7 +82,8 @@ class TailscaleHelpTests(unittest.TestCase):
         self.assertIn('Reaching the nest over Tailscale', help_['words'])
         self.assertIn('The nest’s owner shares their server', help_['words'])
         [slot] = page(('nestReach', {'host': {}, 'slot': {'policy': '{}', 'usage': {}}}))
-        self.assertIn('The family member must accept it', slot['words'])
+        self.assertIn('Share your server with the family member', slot['words'])
+        self.assertIn('They must accept it', slot['words'])
 
 
 if __name__ == '__main__':
@@ -108,7 +109,7 @@ class LastBackupTests(unittest.TestCase):
             ('nestLast', {'host': {'late_after': 259200}, 'slot': {'name': 'Amy', 'last_backup': now - 4 * 86400}})
         )
         self.assertIn('No backup from Amy since', lines[1])
-        self.assertIn('The backups stored here are safe', lines[1])
+        self.assertIn('The backups already stored here are not affected', lines[1])
 
     def test_a_slot_never_used_is_late_after_the_limit_since_it_was_made(self):
         now = time.time()
@@ -116,7 +117,7 @@ class LastBackupTests(unittest.TestCase):
             ('nestLast', {'host': {}, 'slot': {'name': 'Amy', 'created': now - 3600}}),
             ('nestLast', {'host': {}, 'slot': {'name': '', 'created': now - 5 * 86400}}),
         )
-        self.assertEqual(fresh, ['Last backup received: none yet'])
+        self.assertEqual(fresh, ['No backup received yet.'])
         self.assertIn('No backup from the family member yet', old[1])
 
     def test_a_slot_not_mounted_says_nothing_here(self):
@@ -133,7 +134,7 @@ class LastBackupTests(unittest.TestCase):
         slot = {'id': 's1', 'name': 'Amy', 'usage': {'mounted': False}, 'created': 1}
         self.assertIn('slot:away', marks('nestSlot', {'host': {}, 'slot': slot}))
         self.assertNotIn('slot:in_use', marks('nestSlot', {'host': {}, 'slot': slot}))
-        self.assertIn('no backup from them can arrive', card)
+        self.assertIn('no backup from Amy can arrive', card)
 
     def test_a_slot_left_copy_on_write_says_to_make_a_new_one(self):
         slot = {'id': 's1', 'name': 'Amy', 'usage': {'mounted': True}, 'created': 1}
@@ -183,7 +184,7 @@ class WhatTheNestSeesTests(unittest.TestCase):
         self.assertIn('They can’t see your files', words)
         # The invite holds the key, and the person keeping the nest sees it when they send it.
         self.assertNotIn('can’t browse or open them', words)
-        self.assertIn('is in the invite. The Levi house sees it once', words)
+        self.assertIn('is in the invite, which The Levi house sees once', words)
         self.assertIn('choose a nest you trust', words)
 
     def test_the_page_and_the_guide_say_the_same_about_the_key(self):
@@ -214,7 +215,8 @@ class NestMachineTests(unittest.TestCase):
 
     def test_a_signed_in_nest_names_the_machine_tailscale_gave_it(self):
         [card] = page(('nestMachine', {'machine': self.ON}))
-        self.assertIn('nekotest-nest-1 (100.110.79.102)', card['words'])
+        self.assertIn('reach this nest at nekotest-nest-1,', card['words'])
+        self.assertIn('Its Tailscale address is 100.110.79.102.', card['words'])
         self.assertIn('runs only the backup service', card['words'])
 
     def test_a_slot_invited_at_the_nest_machine_needs_one_step(self):
@@ -222,7 +224,7 @@ class NestMachineTests(unittest.TestCase):
         [help_] = page(('nestReach', {'host': {'machine': self.ON, 'host_name': 'nekotest'}, 'slot': slot}))
         words = help_['words']
         self.assertIn('Share nekotest-nest-1 with Amy', words)
-        self.assertIn('Amy must accept it', words)
+        self.assertIn('They must accept it in their own Tailscale account', words)
         self.assertIn('nothing else on your server is shared', words)
         self.assertNotIn('2. ', words)  # no second step
         self.assertIn('Only if your Tailscale policy is strict', words)
@@ -326,7 +328,9 @@ class BringBackOneFileTests(unittest.TestCase):
             'state': 'failed',
             'message': 'This stopped half way, perhaps because your server restarted. Try again.',
         }
-        [answer] = page(('nestBrowse', {'browse': cut, 'point': self.POINT, 'target': '/srv/r', 'click': 'Look again'}))
+        [answer] = page(
+            ('nestBrowse', {'browse': cut, 'point': self.POINT, 'target': '/srv/r', 'click': 'Refresh folder'})
+        )
         self.assertNotIn('Nothing in this folder', answer['words'])
         self.assertIn('This stopped half way', answer['words'])
         self.assertEqual(self.sent(answer)[0][1]['path'], '/srv/photos')
@@ -409,8 +413,8 @@ class EachNestTests(unittest.TestCase):
             return {'id': '', 'restore': {'state': 'completed', 'message': 'Restored into /srv.', 'left_out': left_out}}
 
         part, whole = page(('nestRestore', card(['/home/anna/Documents'])), ('nestRestore', card([])))
-        self.assertIn('Restored in part', part)
-        self.assertNotIn('Restored in part', whole)
+        self.assertIn('Restore completed in part', part)
+        self.assertNotIn('Restore completed in part', whole)
         self.assertIn('restore:in_part', marks('nestRestore', card(['/home/anna/Documents'])))
         self.assertIn('restore:completed', marks('nestRestore', card([])))
 
@@ -534,7 +538,7 @@ class NestWhileRestoringTests(unittest.TestCase):
             ('nestPair', {'c': {'paired': True, 'id': '', 'nest': {'from': 'Gran'}}, 'invite': 'NEST1-x'}),
         )
         self.assertEqual(pair['sent'], [])
-        self.assertIn('Files are being brought back from this nest', pair['words'])
+        self.assertIn('Files are being restored from this nest', pair['words'])
         self.assertEqual(len(idle['sent']), 1)
         app = (Path(__file__).resolve().parents[1] / 'dashboard' / 'app.js').read_text()
         forget = app[app.index('function nestForgetCard(') :]

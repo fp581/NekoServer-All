@@ -264,7 +264,7 @@ class DashboardPageTests(unittest.TestCase):
         self.assertEqual(
             answers,
             [
-                ['unknown', 'No check yet'],
+                ['unknown', 'Not checked yet'],
                 ['pass', 'All checked files match'],
                 ['fail', '3 files failed the check'],
                 ['unknown', 'No full file check yet'],
@@ -747,7 +747,7 @@ class UserPanelFindingsTests(unittest.TestCase):
         self.assertEqual(intact, ['warning', 'Connect the drive to check its files'])
         self.assertEqual((archive['state'], archive['label']), ('warning', 'Drive not connected'))
         self.assertEqual(archive['words'], scene['integrity'][0]['blocked'], 'the warning is the missing drive')
-        self.assertEqual(usb['label'], 'Matches', 'the USB copy is on its own drive')
+        self.assertEqual(usb['label'], 'Passed', 'the USB copy is on its own drive')
         self.assertEqual([i['id'] for i in issues], ['mount:media_hdd'], issues)
         # With the drive back, a stopped app is an item again.
         back = hdd_missing()
@@ -921,7 +921,7 @@ class RoundTwoTests(unittest.TestCase):
             ('backupSummary', status(backups=jobs)),
         )
         self.assertEqual(intact, ['fail', '1 file failed the check'])
-        self.assertEqual(result['words'], '1 damaged or missing file.')
+        self.assertEqual(result['words'], '1 file is damaged or missing. The repair guide says what to do.')
         self.assertEqual(recent, ['fail', '1 backup failed'])
         self.assertEqual(summary, '1 backup failed')
         [two] = page(('filesIntact', [{**one, 'damaged': 2}]))

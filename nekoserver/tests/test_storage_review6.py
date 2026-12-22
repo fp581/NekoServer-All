@@ -73,6 +73,7 @@ class Review6(Review5):
         result = last_result(self.root)
         self.assertEqual(code, 1, result)
         self.assertIn('deleted nothing', result['message'].replace('Nothing was deleted', 'deleted nothing'))
+        self.assertEqual(result['promise'], 'nothing_deleted', 'by its code too')
         self.assertEqual(self.drives_now(), before)
         self.assertIsNone(saved_journal(self.root))
 
@@ -111,7 +112,11 @@ class OutsideTheKindsFolders(Review6):
         before = self.drives_now()
         self.nothing_deleted(before, self.delete(row))
         message = last_result(self.root)['message']
-        self.assertIn('9 files in this old copy are not in your films and shows now, for example', message)
+        self.assertIn(
+            '9 files in this old copy are missing from Films and shows now, or differ from the versions there, for '
+            'example',
+            message,
+        )
         self.assertIn('only_here', json.dumps(storage_jobs.newer_why(self.state)))
 
     def test_each_outside_entry_alone_stops_the_delete(self):
@@ -192,7 +197,8 @@ class NotProvenIsNeverAllThere(Review6):
         before = self.drives_now()
         self.nothing_deleted(before, self.delete(self.row()))
         self.assertIn(
-            '1 file in this old copy is not in your films and shows now: library/movies/Up (2009)/Up.mkv.',
+            '1 file in this old copy is missing from Films and shows now, or differs from the version there: '
+            'library/movies/Up (2009)/Up.mkv.',
             last_result(self.root)['message'],
         )
 
@@ -325,7 +331,8 @@ class KeptCopyThatFailedItsCheck(Review6):
         before = self.drives_now()
         self.nothing_deleted(before, self.job('delete_old', ID3, kind='movies', copy=row['id'], confirm=KEPT_WORDS))
         self.assertIn(
-            '1 file in this copy is not in your films and shows now: library/movies/Old (1990)/o.mkv.',
+            '1 file in this copy is missing from Films and shows now, or differs from the version there: '
+            'library/movies/Old (1990)/o.mkv.',
             last_result(self.root)['message'],
         )
         row = self.kept_row(row['path'])
@@ -706,7 +713,7 @@ class Words(Review6):
         with mock.patch.object(storage_jobs, 'run', mock.Mock()):
             self.assertEqual(self.job('retry', ID3), 0, last_result(self.root))
         message = last_result(self.root)['message']
-        self.assertIn('NekoServer finished it when you pressed Try again.', message)
+        self.assertIn('NekoServer finished it when you pressed Retry.', message)
         self.assertNotIn('started again', message)
 
     def test_own_notes_on_the_system_drive(self):

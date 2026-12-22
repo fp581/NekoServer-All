@@ -49,8 +49,8 @@ class BesideTests(Jobs):
         found = {t['to']: t for t in storage_jobs.targets(self.config, 'photos', 0)}
         self.assertEqual(found['d3']['beside'], ['photos'])
         words = found['d3']['beside_words']
-        self.assertIn('backup of your photos would then be on the drive they are on', words)
-        self.assertIn('weekly copy on a USB drive', words)
+        self.assertIn('The backup of Photos would then be on the same drive as the files it backs up', words)
+        self.assertIn('weekly copy of Photos on a USB drive', words)
         self.assertEqual(found['media']['beside'], [])
         music = {t['to']: t for t in storage_jobs.targets(self.config, 'music', 0)}['d3']['beside_words']
         self.assertIn('Music is not in the weekly USB copy', music)
@@ -58,15 +58,15 @@ class BesideTests(Jobs):
     def test_music_alone_is_one_thing_in_the_words(self):
         # "it is on", never "they are on", for music alone.
         music = {t['to']: t for t in storage_jobs.targets(self.config, 'music', 0)}['d3']['beside_words']
-        self.assertIn('The backup of your music would then be on the drive it is on.', music)
+        self.assertIn('The backup of Music would then be on the same drive as the files it backs up.', music)
         both = storage_jobs.beside_words(self.config, ['photos', 'music'])
-        self.assertIn('The backup of your photos and music would then be on the drive they are on.', both)
+        self.assertIn('The backup of Photos and Music would then be on the same drive as the files it backs up.', both)
         self.assertEqual(self.run_job('move', kind='music', to='d3'), 1)
-        self.assertIn('To move it anyway', last_result(self.root)['message'])
+        self.assertIn('To move Music anyway', last_result(self.root)['message'])
 
     def test_the_move_is_refused_without_the_tick_and_made_with_it(self):
         self.assertEqual(self.run_job('move', kind='photos', to='d3'), 1)
-        self.assertIn('tick that you understand', last_result(self.root)['message'])
+        self.assertIn('tick the box that says you understand', last_result(self.root)['message'])
         self.assertIn('Nothing was changed', last_result(self.root)['message'])
         self.assertTrue(promises_nothing_changed(last_result(self.root)), 'by its code too')
         self.assertEqual(self.saved()['locations'] if self.settings[-1].exists() else {}, {})
@@ -88,8 +88,8 @@ class BesideTests(Jobs):
         self.photos_moved_off_the_backups_drive()
         self.assertEqual(self.run_job('back', kind='photos', copy=ID), 1)
         message = last_result(self.root)['message']
-        self.assertIn('backup of your photos would then be on the drive they are on', message)
-        self.assertIn('tick that you understand in the move back window', message)
+        self.assertIn('The backup of Photos would then be on the same drive as the files it backs up', message)
+        self.assertIn('To switch Photos back anyway, tick the box that says you understand', message)
         self.assertIn('Nothing was changed', message)
         self.assertTrue(promises_nothing_changed(last_result(self.root)), 'by its code too')
         old = self.root / f'drives/d3/nekoserver-old-photos-{ID}/photos/immich-library/x.jpg'
@@ -102,7 +102,7 @@ class BesideTests(Jobs):
         self.photos_moved_off_the_backups_drive()
         [copy] = LOOK(self.config, world=world(), measure=lambda _: 0, arrays=[])['old_copies']
         self.assertEqual(copy['beside'], ['photos'])
-        self.assertIn('on the drive they are on', copy['beside_words'])
+        self.assertIn('on the same drive as the files it backs up', copy['beside_words'])
 
     def test_the_look_names_each_kind_on_its_backups_drive(self):
         self.config['locations'] = {'backups': 'd3', 'photos': 'd3', 'music': 'media'}

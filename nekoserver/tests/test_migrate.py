@@ -595,7 +595,7 @@ class MoveTests(unittest.TestCase):
         with mock.patch.object(migrate, 'differences', return_value=['films/a.mkv']):
             self.move()
         said = '\n'.join(map(str, self.said))
-        self.assertIn('after the copy, 1 file is not the same on both drives (the first: films/a.mkv)', said)
+        self.assertIn('after the copy, 1 file is not the same on both drives (films/a.mkv)', said)
 
     def test_a_good_copy_switches_to_the_new_drive_and_keeps_the_old_one(self):
         with mock.patch.object(migrate, 'differences', return_value=[]):

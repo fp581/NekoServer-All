@@ -74,7 +74,7 @@ class RestoreTriedTests(unittest.TestCase):
         self.assertIn('Nextcloud files', result['words'])
         self.assertNotIn('photos', result['words'])
         self.assertEqual(result['tests'], {'tested': [], 'failed': [], 'untested': ['cloud_restore']})
-        self.assertEqual(restore_tried(backups, ['cloud_restore'])['result'], ['pass', 'Yes'])
+        self.assertEqual(restore_tried(backups, ['cloud_restore'])['result'], ['pass', 'Passed'])
 
     def test_not_yet_says_how_to_try_a_restore_and_record_it(self):
         # The words say how to try a restore, and that one done with the recovery menu counts
@@ -97,17 +97,17 @@ class RestoreTriedTests(unittest.TestCase):
             row('database', ['independent_restore']),
         ]
         partly = restore_tried(backups, ['independent_restore'])
-        self.assertEqual(partly['result'], ['warning', '1 of 2'])
+        self.assertEqual(partly['result'], ['warning', '1 of 2 tests passed'])
         self.assertIn('Not tested yet: Nextcloud files', partly['words'])
         self.assertEqual(partly['tests']['untested'], ['cloud_restore'])
-        self.assertEqual(restore_tried(backups, ['independent_restore', 'cloud_restore'])['result'], ['pass', 'Yes'])
+        self.assertEqual(restore_tried(backups, ['independent_restore', 'cloud_restore'])['result'], ['pass', 'Passed'])
 
     def test_a_restore_that_did_not_work_shows_as_failed_and_says_so(self):
         backups = [row('archive', ['independent_restore']), row('applications', ['app_restore'])]
         result = restore_tried(backups, ['independent_restore'], {'app_restore': 'not_working'})
         self.assertEqual(result['result'][0], 'fail')
-        self.assertIn('did not work: apps', result['words'])
-        self.assertIn('Tested: photos', result['words'])
+        self.assertIn('A restore test failed: app settings and databases.', result['words'])
+        self.assertIn('Passed: photos', result['words'])
         self.assertEqual(
             result['tests'], {'tested': ['independent_restore'], 'failed': ['app_restore'], 'untested': []}
         )
@@ -121,20 +121,20 @@ class RestoreTriedTests(unittest.TestCase):
     def test_a_paired_family_nest_is_a_restore_to_try_of_its_own(self):
         backups = [row('archive', ['independent_restore'])]
         # Not paired: nothing to try at a nest.
-        self.assertEqual(restore_tried(backups, ['independent_restore'])['result'], ['pass', 'Yes'])
+        self.assertEqual(restore_tried(backups, ['independent_restore'])['result'], ['pass', 'Passed'])
         waiting = restore_tried(backups, ['independent_restore'], nests=['first'])
-        self.assertEqual(waiting['result'], ['warning', '1 of 2'])
+        self.assertEqual(waiting['result'], ['warning', '1 of 2 tests passed'])
         self.assertIn('Not tested yet: Family Nest', waiting['words'])
         self.assertEqual(waiting['tests']['untested'], ['nest_restore'])
-        self.assertIn('Restore files card on the Family Nest page', waiting['words'])
+        self.assertIn('Restore card on the Family Nest page', waiting['words'])
         tried = restore_tried(backups, ['independent_restore', 'nest_restore'], nests=['first'])
-        self.assertEqual(tried['result'], ['pass', 'Yes'])
+        self.assertEqual(tried['result'], ['pass', 'Passed'])
         # A nest's restore is recorded by the software when it completes: not "confirmed by you".
         self.assertEqual(tried['words'], 'Confirmed by you: photos. Latest Family Nest restore completed.')
         self.assertIn('nest_restore', tried['tests']['tested'])
         failed = restore_tried(backups, ['independent_restore'], {'nest_restore': 'not_working'}, nests=['first'])
         self.assertEqual(failed['result'][0], 'fail')
-        self.assertIn('did not work: Family Nest', failed['words'])
+        self.assertIn('A restore test failed: Family Nest.', failed['words'])
         # Only a nest paired, no other backup: still something to try.
         self.assertEqual(restore_tried([], [], nests=['first'])['result'][0], 'needs_setup')
 
@@ -147,13 +147,14 @@ class RestoreTriedTests(unittest.TestCase):
         untried = {'id': 'n3', 'from': "Gran's house", 'restore': None}
         cases = (
             # (the nests, the collector's answer for Family Nest, the badge, the nest words)
-            ([parents, brother], 'not_working', 'fail', 'from 1 of 2 nests. Did not work: Parents\' server.'),
-            ([brother, untried], None, 'warning', "from 1 of 2 nests. Not tested yet: Gran's house."),
+            ([parents, brother], 'not_working', 'fail', "from 1 of 2 nests. Restoring failed from Parents' server."),
+            ([brother, untried], None, 'warning', "from 1 of 2 nests. Restoring was not tested yet from Gran's house."),
             (
                 [parents, untried],
                 'not_working',
                 'fail',
-                "from 0 of 2 nests. Did not work: Parents' server. Not tested yet: Gran's house.",
+                "from 0 of 2 nests. Restoring failed from Parents' server. Restoring was not tested yet from Gran's "
+                'house.',
             ),
         )
         for nests, said, badge, words in cases:
@@ -164,7 +165,7 @@ class RestoreTriedTests(unittest.TestCase):
         both = restore_tried(
             backups, ['independent_restore', 'nest_restore'], nests=[brother, {**parents, 'restore': 'seen'}]
         )
-        self.assertEqual(both['result'], ['pass', 'Yes'])
+        self.assertEqual(both['result'], ['pass', 'Passed'])
         self.assertEqual(
             both['words'], 'Confirmed by you: photos. Latest Family Nest restore completed from each of the 2 nests.'
         )
@@ -175,13 +176,13 @@ class RestoreTriedTests(unittest.TestCase):
         backups = [row('archive', ['independent_restore'])]
         parents = {'id': '', 'from': "Parents' server", 'restore': 'not_working'}
         result = restore_tried(backups, ['independent_restore'], {'nest_restore': 'not_working'}, nests=[parents])
-        self.assertIn('did not work: Family Nest.', result['words'])
+        self.assertIn('A restore test failed: Family Nest.', result['words'])
         self.assertNotIn("Parents' server", result['words'])
 
     def test_a_nest_with_no_name_is_named_as_the_family_nest_page_names_it(self):
         nests = [{'id': '', 'restore': 'seen'}, {'id': 'n2', 'from': '', 'restore': None}]
         result = restore_tried([], [], nests=nests)
-        self.assertIn('Not tested yet: the family nest.', result['words'])
+        self.assertIn('Restoring was not tested yet from the family nest.', result['words'])
 
     def test_every_restore_test_is_on_the_checklist(self):
         import acceptance
@@ -301,7 +302,7 @@ class UsbAwayCardTests(unittest.TestCase):
 
     def test_the_card_says_the_usb_drive_was_not_plugged_in(self):
         away = {'id': 'external', 'status': 'fail', 'usb_away': True, 'timer': {'installed': True}}
-        self.assertEqual(backup_badge(away), ['warning', 'USB drive not plugged in'])
+        self.assertEqual(backup_badge(away), ['warning', 'USB drive not connected'])
         other = {'id': 'external', 'status': 'fail', 'timer': {'installed': True}}
         self.assertEqual(backup_badge(other), ['fail', 'Failed'])
 

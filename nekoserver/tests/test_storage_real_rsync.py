@@ -332,6 +332,7 @@ class UndoAfterTheSwitch(RealRsync):
             self.job('delete_old', ID2, kind='movies', copy=row['id'], confirm=row['delete_words'], saved_ok=True), 1
         )
         self.assertIn('Nothing was deleted', last_result(self.root)['message'])
+        self.assertEqual(last_result(self.root)['promise'], 'nothing_deleted', 'by its code too')
         self.assertTrue(kept.is_dir())
 
     def test_what_the_apps_wrote_on_a_drive_that_went_away_comes_back_with_it(self):
@@ -344,7 +345,8 @@ class UndoAfterTheSwitch(RealRsync):
         self.assertEqual(storage_jobs.waiting(self.root / 'state'), [])
         [found] = [c for c in storage_jobs.old_copies(self.config, measure=lambda _p: 0) if c['place'] == 'd3']
         self.assertIn(
-            'copied back', storage_jobs.newer_words(storage_jobs.newer_why(self.root / 'state').get(found['path']))
+            'back to your files',
+            storage_jobs.newer_words(storage_jobs.newer_why(self.root / 'state').get(found['path'])),
         )
 
 
@@ -365,7 +367,7 @@ class OldCopiesThatMayHoldMore(RealRsync):
         with mock.patch.object(migrate, 'differences', differs_once):
             self.assertEqual(self.job('back', ID2, kind='movies', copy=ID), 1)
         self.assertEqual(self.job('back', ID3, kind='movies', copy=ID), 1)
-        self.assertIn('Move back is not offered', last_result(self.root)['message'])
+        self.assertIn('Switching back to this old copy is not offered', last_result(self.root)['message'])
         self.assertEqual(self.job('move', ID4, kind='movies', to='media'), 0, last_result(self.root))
         self.assertEqual((self.root / 'media/library/movies/Up (2009)/Up.en.srt').read_text(), 'subtitles added since')
 

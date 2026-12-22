@@ -445,7 +445,7 @@ class MoreUndoWordsTests(Owned):
         self.unplug('d3')
         self.assertEqual(self.resume(), 0)
         message = last_result(self.root)['message']
-        self.assertIn(f'may already be in {self.d3 / "library/tv"}, {self.d3 / "library/downloads"}.', message)
+        self.assertIn(f'may already be in {self.d3 / "library/tv"} and {self.d3 / "library/downloads"}.', message)
         self.assertFalse(promises_nothing_changed(last_result(self.root)))
         self.assert_films_still_on_media()
 
