@@ -22,6 +22,7 @@ from neko_common import (
 from source_import import source_list
 import setup_progress
 from neko_common import mounted_here
+from translatable import as_given, filled, listed
 
 KINDS = ('movies', 'tv', 'music')
 # What the folder to give holds, per category: its folders are copied into the library as
@@ -129,18 +130,17 @@ def level_warning(folder, category):
     seasons = [n for n in names if SEASON.fullmatch(n.strip())]
     loose = [n for n in names if n.lower().endswith(VIDEO)] if category in ('tv', 'movies') else []
     if seasons:
-        return (
-            'This folder holds seasons (' + ', '.join(sorted(seasons)[:3]) + '): it looks like one show. '
-            'Give the folder that contains your shows instead (the one above it), or each season would '
-            'become a show of its own.'
+        return filled(
+            'This folder holds seasons ({names}): it looks like one show. Give the folder that contains your '
+            'shows instead (the one above it), or each season would become a show of its own.',
+            names=listed([as_given(name) for name in sorted(seasons)[:3]], 'plain'),
         )
     if loose:
-        return (
-            'This folder holds video files directly ('
-            + ', '.join(sorted(loose)[:3])
-            + '). The library expects '
-            + HOLDS.get(category, 'one folder per item')
-            + '; loose files may not be recognised.'
+        return filled(
+            'This folder holds video files directly ({names}). The library expects {holds}; loose files may not '
+            'be recognised.',
+            names=listed([as_given(name) for name in sorted(loose)[:3]], 'plain'),
+            holds=HOLDS.get(category, 'one folder per item'),
         )
     return None
 
@@ -159,7 +159,7 @@ def one_source(reader):
         print('Invalid name; try again')
         return None
     field = 'path' if kind == 'local' else 'uri'
-    where = 'Folder that contains ' + HOLDS.get(category, 'your media') + ', as an absolute path'
+    where = filled('Folder that contains {holds}, as an absolute path', holds=HOLDS.get(category, 'your media'))
     candidate = {
         'category': category,
         'type': kind,

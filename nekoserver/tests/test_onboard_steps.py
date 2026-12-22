@@ -281,7 +281,10 @@ class PrintedTests(unittest.TestCase):
             contextlib.redirect_stdout(said),
         ):
             onboard.wait_for_apps(args, APPS)
-        self.assertEqual(said.getvalue().splitlines(), ['Startup wait ended; still unavailable: radarr, sonarr'])
+        self.assertEqual(
+            said.getvalue().splitlines(),
+            ['Stopped waiting for the apps to start. Still not answering: radarr and sonarr.'],
+        )
 
 
 if __name__ == '__main__':

@@ -215,11 +215,14 @@
      caption always says yes or no, in a fixed width, so nothing moves. */
   let moreSummary = null; // the heading of the first page's folded "More options"
   // What is under "More options", by the names its cards have (explanations.EXTRAS).
+  // The terminal lists the same (wizard.show_first_page).
   const MORE_OPTIONS = [
     'Steam on your TV',
     'phone alerts',
+    'an outage warning',
     'an AI assistant',
     'downloads through a VPN',
+    'a Family Nest',
     'a NAS',
     'backup cards'
   ];

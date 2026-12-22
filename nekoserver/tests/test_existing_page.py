@@ -396,8 +396,8 @@ class CopyTests(unittest.TestCase):
         self.assertEqual(
             ctx.logs[0],
             'Copying /mnt/tank/films to /mnt/media/library/movies: 12 files, 12.3 GB; 80.0 GB free. Your folder is '
-            'not changed. 1 files are already in the library with other content and are left as they are: '
-            'Old Film (1999).mkv',
+            'not changed. 1 file is already in the library with other content and is left as it is: '
+            'Old Film (1999).mkv.',
         )
         self.assertEqual(ctx.logs[1], 'Copied into the library: 11 files from /mnt/tank/films')
         self.assertNotIn(existing_page.COPIES, ctx.config)

@@ -352,8 +352,7 @@ class QuestionTests(DriveListCase):
         )
         # The choice is said back in words; no name is typed (choosing changes nothing on a drive).
         self.assertIn(
-            'Drive 2 (Samsung SSD 870, 466 GB SSD, named "apps") is the apps drive. '
-            'Choosing it changes nothing on it.',
+            'Drive 2 (Samsung SSD 870, 466 GB SSD, named "apps") is the apps drive. Choosing it changes nothing on it.',
             said,
         )
         self.assertFalse([line for line in talk.lines if 'to confirm' in line])
@@ -563,7 +562,8 @@ class QuestionTests(DriveListCase):
         talk = Conversation([''])
         self.assertIsNone(photo_backup.select_external(config, INVENTORY, talk.ask, talk.out))
         self.assertTrue(
-            talk.lines[-1].endswith('(the offline backup drive) (Enter alone leaves it out for now): []'), talk.lines[-1]
+            talk.lines[-1].endswith('(the offline backup drive) (Enter alone leaves it out for now): []'),
+            talk.lines[-1],
         )
 
 
@@ -782,8 +782,7 @@ class StoragePageTests(DriveListCase):
             self.assertEqual(ctx.config['photos']['external_backup_uuid'], 'USB0-0001')
         self.assertIsNone(setup_progress.page_shown())
         self.assertIn(
-            'Drive 2 (Samsung SSD 870, 466 GB SSD, named "apps") is the apps drive. '
-            'Choosing it changes nothing on it.',
+            'Drive 2 (Samsung SSD 870, 466 GB SSD, named "apps") is the apps drive. Choosing it changes nothing on it.',
             said,
         )
 

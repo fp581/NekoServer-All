@@ -9,9 +9,21 @@
   'use strict';
   const KEY = 'neko-theme'; // the dashboard's names and format (a JSON string)
   const LOOK_KEY = 'neko-look';
-  const LOOKS = {
-    professional: { dark: 'Dark', light: 'Light', name: 'Professional' },
-    neko: { dark: 'Neko night', light: 'Lamplight', name: 'Moonlit Neko' }
+  // The two buttons' words, whole, for each look and the theme they switch to (the
+  // dark or light theme of the look shown, and the other look).
+  const THEME_BUTTON = {
+    professional: {
+      light: { title: 'Switch to Light', label: 'Switch to the light theme (Light)' },
+      dark: { title: 'Switch to Dark', label: 'Switch to the dark theme (Dark)' }
+    },
+    neko: {
+      light: { title: 'Switch to Lamplight', label: 'Switch to the light theme (Lamplight)' },
+      dark: { title: 'Switch to Neko night', label: 'Switch to the dark theme (Neko night)' }
+    }
+  };
+  const LOOK_BUTTON = {
+    professional: 'Switch to the Moonlit Neko look',
+    neko: 'Switch to the Professional look'
   };
   const root = document.documentElement;
 
@@ -45,18 +57,16 @@
     root.dataset.nekoLook = look;
     // On the root itself too: no stylesheet outranks it.
     root.style.colorScheme = theme;
-    const names = LOOKS[look];
     const button = document.getElementById('theme-toggle');
     if (button) {
-      const to = theme === 'dark' ? 'light' : 'dark';
-      button.title = 'Switch to ' + names[to];
-      button.setAttribute('aria-label', 'Switch to the ' + to + ' theme (' + names[to] + ')');
+      const words = THEME_BUTTON[look][theme === 'dark' ? 'light' : 'dark'];
+      button.title = words.title;
+      button.setAttribute('aria-label', words.label);
     }
     const other = document.getElementById('look-toggle');
     if (other) {
-      const next = LOOKS[look === 'neko' ? 'professional' : 'neko'].name;
-      other.title = 'Switch to the ' + next + ' look';
-      other.setAttribute('aria-label', 'Switch to the ' + next + ' look');
+      other.title = LOOK_BUTTON[look];
+      other.setAttribute('aria-label', LOOK_BUTTON[look]);
     }
   }
 

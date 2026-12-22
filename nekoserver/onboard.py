@@ -18,6 +18,7 @@ import media_libraries
 import media_readiness
 import seerr_providers
 from setup_progress import run_program
+from translatable import filled, listed
 from neko_common import (
     read_settings,
     LOCATIONS,
@@ -353,7 +354,7 @@ def wait_for_apps(a, apps):
     if not a.skip_http and a.wait:
         pending = wait_ready(apps, a.wait)
         if pending:
-            print('Startup wait ended; still unavailable:', ', '.join(pending))
+            print(filled('Stopped waiting for the apps to start. Still not answering: {apps}.', apps=listed(pending)))
 
 
 def first_report(a, config, root, media, apps):

@@ -21,13 +21,6 @@
   }
  },
  "account-setup.py": {
-  "pass_on_qbittorrent": {
-   "English list": 1
-  },
-  "show": {
-   "English list": 1,
-   "spliced value": 2
-  },
   "show_refused": {
    "spliced value": 1
   }
@@ -407,11 +400,6 @@
   },
   "new_files_note": {
    "grammar in code": 1
-  }
- },
- "existing_page.py": {
-  "copy_said": {
-   "English list": 1
   }
  },
  "explanations.py": {
@@ -994,11 +982,6 @@
    "English list": 1
   }
  },
- "onboard.py": {
-  "wait_for_apps": {
-   "English list": 1
-  }
- },
  "p2p_stream.py": {
   "given_once": {
    "English list": 1
@@ -1148,11 +1131,6 @@
    "spliced value": 1
   }
  },
- "setup-gui/theme.js": {
-  "apply": {
-   "spliced value": 3
-  }
- },
  "setup_gui.py": {
   "_steps": {
    "case change": 1
@@ -1163,15 +1141,6 @@
  },
  "snapshot_restore.py": {
   "main": {
-   "spliced value": 1
-  }
- },
- "source-wizard.py": {
-  "level_warning": {
-   "English list": 2,
-   "spliced value": 2
-  },
-  "one_source": {
    "spliced value": 1
   }
  },
@@ -1397,9 +1366,6 @@
   },
   "show_end": {
    "spliced value": 2
-  },
-  "show_first_page": {
-   "English list": 1
   },
   "switched": {
    "English list": 1

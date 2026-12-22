@@ -153,7 +153,7 @@ Three things to know about this list:
 
 What setup tells you as you choose:
 
-- **Choosing changes nothing on a drive.** Setup says the choice back in words, for example `Drive 2 (Samsung SSD 870, 466 GB SSD, named "apps") is the apps drive. Nothing on it is changed by choosing it.`
+- **Choosing changes nothing on a drive.** Setup says the choice back in words, for example `Drive 2 (Samsung SSD 870, 466 GB SSD, named "apps") is the apps drive. Choosing it changes nothing on it.`
 - **A drive that cannot have a role is still in the list, with the reason** ("not this one: it is too small ..."). In the terminal, choosing it anyway says why and asks again. In the window it cannot be chosen.
 - **The system drive can be chosen** (a PC with one drive). Setup then stores that part in a folder on it, and says what that means. If that drive fails, Linux and your files go together, and a full drive stops Linux too. On a PC that takes snapshots of that drive (Linux on Btrfs with snapper, as CachyOS has it, or Timeshift in its Btrfs mode), it says that too. The snapshots would hold what NekoServer stores there. So files you delete later go on taking room until those snapshots are removed, and going back to a snapshot takes the apps and their files back to that day as well. A drive of its own has neither problem.
 - **Photos or music stored on the backups' drive**: setup tells you that their backup copy is then on the same drive. That protects against a mistake, not against losing that drive.

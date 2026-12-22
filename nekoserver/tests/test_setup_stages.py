@@ -273,7 +273,7 @@ class FailureCardTests(unittest.TestCase):
         )
         self.assertEqual(
             self.lines(alone)[failure_card.SAFE_TO_RETRY],
-            'Yes. Trying again runs only this step. What is done stays done.',
+            'Yes. Trying again runs only this step. Finished steps stay finished.',
         )
 
     def test_a_step_tried_three_times_says_so(self):
@@ -330,7 +330,7 @@ class FailureCardTests(unittest.TestCase):
         rows = [{**row, 'answer': '1'}, {**row, 'answer': '2'}]
         guided_setup.retry_question(rows, '', lambda prompt: '', said.append)
         self.assertTrue(said[0].startswith("  1) What failed: Couldn't finish Docker"))
-        self.assertIn('  2) What failed: Docker did not finish: Docker is not running.', said)
+        self.assertIn("  2) What failed: Couldn't finish Docker: Docker is not running.", said)
 
     def test_the_installer_gives_the_card_and_says_when_a_step_is_tried_out(self):
         setup_progress.enable()
@@ -419,7 +419,7 @@ class WindowStateTests(unittest.TestCase):
         steps = {s['id']: s for s in state['steps']}
         card = dict(steps['docker']['card']['lines'])
         self.assertIn('The one step already finished is not affected', card['What still works'])
-        self.assertIn('Waiting for this one: Movie, TV and music apps and AI assistant', card['What still works'])
+        self.assertIn('Waiting for this step: Movie, TV and music apps and AI assistant', card['What still works'])
         self.assertEqual(steps['docker']['card']['log'], '/srv/neko/installer/state/install.log')
         self.assertEqual(state['log'], '/srv/neko/installer/state/install.log')
         self.assertTrue(steps['assistant']['optional'])
@@ -474,7 +474,7 @@ class WindowPageTests(unittest.TestCase):
             ['What failed', 'Docker did not finish: Docker is not running.'],
             ['What still works', 'The one part already set up is not affected.'],
             ['What you can do', 'What usually fixes it: Docker is not running. Do the steps below, then try again.'],
-            ['Is it safe to try again', 'Yes. Trying again runs only this step. What is done stays done.'],
+            ['Is it safe to try again', 'Yes. Trying again runs only this step. Finished steps stay finished.'],
         ],
         'fix': {'id': 'docker_down', 'title': 'Docker is not running', 'steps': ['Start it.', 'Then retry.']},
         'reason': 'Docker is not running',

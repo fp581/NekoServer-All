@@ -138,7 +138,7 @@ WELCOME = [
     'system drive (the drive Linux runs from), with about 70 GB free is enough; a USB drive of',
     '16 GB or more for an offline copy is optional), your phone, and about an hour.',
     'It pauses whenever it needs you and explains what to do.',
-    'Nothing is formatted or deleted. You can stop with Ctrl+C and run it again later;',
+    'Setup never formats a drive or deletes your files. You can stop with Ctrl+C and run it again later;',
     'it continues where it stopped.',
 ]
 
@@ -399,10 +399,14 @@ def show_first_page(config, output, more=False):
         output('')
         chosen = [extra['title'] for _, extra, on in folded if on]
         output(
-            f'More options ({folded[0][0]} to {folded[-1][0]}): Steam on your TV, phone alerts, an outage warning, an AI '
-            'assistant, downloads through a VPN, a Family Nest, a NAS, backup cards. Type m to see them.'
+            filled(
+                'More options ({first} to {last}): Steam on your TV, phone alerts, an outage warning, an AI '
+                'assistant, downloads through a VPN, a Family Nest, a NAS, backup cards. Type m to see them.',
+                first=folded[0][0],
+                last=folded[-1][0],
+            )
         )
-        output('  Switched on: ' + (', '.join(chosen) if chosen else 'none') + '.')
+        output(filled('  Switched on: {extras}.', extras=listed(chosen)) if chosen else '  Switched on: none.')
     return explanations.shown()
 
 
