@@ -399,14 +399,8 @@
   }
  },
  "gateway_tools.py": {
-  "_apply_tailnet": {
-   "spliced value": 1
-  },
-  "https_answers": {
-   "spliced value": 1
-  },
   "portal": {
-   "spliced value": 2
+   "spliced value": 1
   },
   "unit": {
    "spliced value": 1

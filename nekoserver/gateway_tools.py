@@ -470,23 +470,21 @@ PORTAL_STYLE = (
 def portal(config, host):
     apps = selected(config)
     ports = lan_ports(config)
-    cards = ''.join(
-        '<a href="https://' + host + ':' + str(ports[a]) + '/">' + html.escape(APPS[a][0]) + ' <span>↗</span></a>'
-        for a in apps
-    )
+    cards = ''.join(f'<a href="https://{host}:{ports[a]}/">{html.escape(APPS[a][0])} <span>↗</span></a>' for a in apps)
     logo = (ROOT / 'dashboard/logo.svg').read_text()
     # The dashboard's own colours (dashboard/theme.css, written once), following the
     # device's light or dark setting, so this page matches the dashboard.
     theme = (ROOT / 'dashboard/theme.css').read_text()
     return (
-        '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NekoServer · Your apps</title><style>'
+        '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NekoServer · Apps</title><style>'
         + theme
         + PORTAL_STYLE
         + '</style><main>'
         + logo
-        + '<h1>Your world, under one roof.</h1><p>Welcome home. Pick an app and sign in with its account.</p><nav aria-label="Your applications">'
+        + '<h1>Apps</h1><p>Welcome home. Choose an app and sign in with its own account.</p><nav aria-label="Apps">'
         + cards
-        + '</nav><small>NekoServer · selected apps only · management panels stay local</small></main></html>'
+        + '</nav><small>Only the apps you chose are shown here; management pages are not offered through this '
+        'page.</small></main></html>'
     )
 
 
@@ -924,7 +922,7 @@ def https_answers(name, port, address=None, timeout=CERT_TRY):
     """True when https://name:port/ answers HTTP over TLS with a certificate this PC trusts
     (the system's trust store, the name checked), whatever the HTTP status. It connects to
     this PC's Tailscale address when one is given, so its own DNS settings do not matter."""
-    request = 'HEAD / HTTP/1.1\r\nHost: ' + name + ':' + str(port) + '\r\nConnection: close\r\n\r\n'
+    request = f'HEAD / HTTP/1.1\r\nHost: {name}:{port}\r\nConnection: close\r\n\r\n'
     try:
         context = ssl.create_default_context()
         with (
@@ -1175,7 +1173,7 @@ def _apply_tailnet(config):
                 len(needed),
                 PORT_TAKEN,
                 ports=listing(needed),
-                command=technical('sudo tailscale serve --https=' + needed[0] + ' off'),
+                command=technical(f'sudo tailscale serve --https={needed[0]} off'),
             )
         )
     configure_cloud_origin(config, host, 8447)

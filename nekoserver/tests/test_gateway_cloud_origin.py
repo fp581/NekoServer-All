@@ -289,7 +289,7 @@ class ReadinessTests(unittest.TestCase):
             mock.patch.object(gateway_tools.host, 'snap_docker', return_value=True),
             mock.patch('acceptance.containers') as containers,
         ):
-            with self.assertRaisesRegex(RuntimeError, 'Docker is installed here as a snap'):
+            with self.assertRaisesRegex(RuntimeError, 'Docker is installed on this server as a snap'):
                 gateway_tools.readiness(dict(self.CONFIG))
         containers.assert_not_called()
 
