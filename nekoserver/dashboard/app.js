@@ -2904,7 +2904,7 @@ function filesIntact(checks) {
       ],
       [checks.length, ['pass', 'All checked files match']]
     ],
-    ['unknown', 'No check yet']
+    ['unknown', 'Not checked yet']
   );
 }
 /* Each backup row names the witnessed restore tests of what it holds (collect.rs
@@ -2913,21 +2913,21 @@ const RESTORE_NAMES = {
   independent_restore: 'photos',
   cloud_restore: 'Nextcloud files',
   music_restore: 'music',
-  app_restore: 'apps',
-  host_restore: 'host & user files',
+  app_restore: 'app settings and databases',
+  host_restore: 'server settings and user files',
   // Not a backup row's: asked for whenever a nest is paired, each nest counted by its own
   // last restore (collect.rs nest_restore_said; nestRestoreWords names them).
   nest_restore: 'Family Nest'
 };
 /* How a restore test is tried and how it is recorded: a restore done with the recovery
- * menu counts only once it is recorded, until then the page says "Not yet". */
+ * menu counts only once a person records it, until then the page says "Not tested yet". */
 const RESTORE_HOW = filled(
-  ' To test one, bring files back with the recovery menu and look at what came back. Then mark the test as done. Recovery menu: {command} (see RECOVERY.md). To mark it: in the NekoServer folder, run {mark} and answer yes for that test.',
+  ' To test one: on the server, open the recovery menu with {command}, restore a file into a new folder, and open it. Then record the result: in the NekoServer folder, run {mark} and confirm only the tests you did. RECOVERY.md has the steps.',
   { command: technical(RECOVER_COMMAND), mark: technical(ACCEPTANCE_COMMAND + ' --manual') }
 );
-/* A restore from a nest counts by itself once it has worked: nothing to record. */
+/* A restore from a nest counts by itself once the software completes it: nothing to record. */
 const NEST_RESTORE_HOW =
-  ' For Family Nest, bring back a folder with the Restore files card on the Family Nest page, and look at what came back. It counts as soon as it has worked.';
+  ' For Family Nest, restore a folder with the Restore card on the Family Nest page, and look at what came back. It counts as soon as the restore completes.';
 /* With more than one nest, which of them a restore was tried from (collect.rs nest_backup
  * `restore`): from how many it worked, and the names the Family Nest page shows for the
  * nests where it did not work or was not tested yet. With one nest the other words say it all. */
@@ -2936,21 +2936,17 @@ function nestRestoreWords(s) {
   if (nests.length < 2) {
     return '';
   }
-  const names = found =>
-    listed(
-      found.map(n => text(n.from, 'the family nest')),
-      'plain'
-    );
+  const names = found => listed(found.map(n => (text(n.from) ? asGiven(n.from) : 'the family nest')));
   const failed = nests.filter(n => n.restore === 'not_working'),
     untested = nests.filter(n => !['seen', 'not_working'].includes(n.restore));
   return (
-    ' Family Nest: restoring worked from ' +
-    (nests.length - failed.length - untested.length) +
-    ' of ' +
-    nests.length +
-    ' nests.' +
-    (failed.length ? ' Did not work: ' + names(failed) + '.' : '') +
-    (untested.length ? ' Not tested yet: ' + names(untested) + '.' : '')
+    ' ' +
+    filled('Family Nest: restoring worked from {worked} of {total} nests.', {
+      worked: nests.length - failed.length - untested.length,
+      total: nests.length
+    }) +
+    (failed.length ? ' ' + filled('Restoring failed from {nests}.', { nests: names(failed) }) : '') +
+    (untested.length ? ' ' + filled('Restoring was not tested yet from {nests}.', { nests: names(untested) }) : '')
   );
 }
 /* Every restore test passed: the ones a person confirmed, and Family Nest's, which the
@@ -2998,78 +2994,98 @@ function restoreTried(s) {
     untested = needed.filter(id => !['seen', 'not_working'].includes(said[id]));
   // Which tests are in which state, by their ids (what the words below name).
   const tests = { tested, failed, untested };
-  const names = ids =>
-    listed(
-      ids.map(id => RESTORE_NAMES[id]),
-      'plain'
-    );
+  const names = ids => listed(ids.map(id => RESTORE_NAMES[id]));
   const others = [...failed, ...untested].filter(id => id !== 'nest_restore');
   const nestLeft = [...failed, ...untested].includes('nest_restore');
   const how =
     (nestLeft ? nestRestoreWords(s) : '') + (others.length ? RESTORE_HOW : '') + (nestLeft ? NEST_RESTORE_HOW : '');
+  const passedWords = tested.length ? ' ' + filled('Passed: {tests}.', { tests: names(tested) }) : '';
+  const untestedWords = untested.length ? filled('Not tested yet: {tests}.', { tests: names(untested) }) : '';
   if (failed.length) {
     return {
-      result: ['fail', 'Did not work'],
+      result: ['fail', 'Failed'],
       words:
-        'A test of bringing files back did not work: ' +
-        names(failed) +
-        '. Find out why before you rely on those backups. The guide helps. Then try the test again.' +
-        (tested.length ? ' Tested: ' + names(tested) + '.' : '') +
-        (untested.length ? ' Not tested yet: ' + names(untested) + '.' : '') +
+        filled(
+          'A restore test failed: {tests}. Find out why before you rely on those backups (the recovery guide helps), then test again.',
+          { tests: names(failed) }
+        ) +
+        passedWords +
+        (untestedWords ? ' ' + untestedWords : '') +
         how,
       tests
     };
   }
   if (!untested.length) {
-    return { result: ['pass', 'Yes'], words: restoresWorked(s, tested), tests };
+    return { result: ['pass', 'Passed'], words: restoresWorked(s, tested), tests };
   }
   if (!tested.length) {
-    return {
-      result: ['needs_setup', 'Not yet'],
-      words: 'Not tested yet: ' + names(untested) + '.' + how,
-      tests
-    };
+    return { result: ['needs_setup', 'Not tested yet'], words: untestedWords + how, tests };
   }
   return {
-    result: ['warning', tested.length + ' of ' + needed.length],
-    words: 'Tested: ' + names(tested) + '. Not tested yet: ' + names(untested) + '.' + how,
+    result: [
+      'warning',
+      counted(
+        needed.length,
+        { one: '{passed} of {count} test passed', other: '{passed} of {count} tests passed' },
+        {
+          passed: tested.length
+        }
+      )
+    ],
+    words: filled('Passed: {tests}.', { tests: names(tested) }) + ' ' + untestedWords + how,
     tests
   };
 }
+/* A status that is out of date: never shown as current, its last known result said apart with its age. */
+const STATUS_UNAVAILABLE = ['unknown', 'Status unavailable'];
+function lastKnown(s, [, result], detail) {
+  return (
+    filled('Last checked {when}. Last known result: {result}.', { when: ago(s.generated_at), result }) + ' ' + detail
+  );
+}
 function renderProtection(s, fresh) {
-  const old = ['unknown', 'Old reading'],
-    restore = restoreTried(s);
+  const restore = restoreTried(s),
+    latest = recentCopies(s.backups, s.backups_listed),
+    files = filesIntact(s.integrity);
+  const latestWords = 'Whether the last run of each scheduled backup completed. Each backup has its own card below.',
+    filesWords =
+      'Once a month, NekoServer checks that every backed-up file still matches its fingerprint (SHA-256 checksum).';
   put('protection', [
     protectionItem(
-      'RECENT BACKUPS',
-      fresh ? recentCopies(s.backups, s.backups_listed) : old,
-      'Each scheduled backup and whether its last run worked.'
+      'Latest backup',
+      fresh ? latest : STATUS_UNAVAILABLE,
+      fresh ? latestWords : lastKnown(s, latest, latestWords)
     ),
     protectionItem(
-      'FILES INTACT',
-      fresh ? filesIntact(s.integrity) : old,
-      'Once a month, every backed-up file is compared with its fingerprint (SHA-256 checksum).'
+      'File check',
+      fresh ? files : STATUS_UNAVAILABLE,
+      fresh ? filesWords : lastKnown(s, files, filesWords)
     ),
-    protectionItem('RESTORE TRIED', fresh ? restore.result : old, restore.words)
+    protectionItem(
+      'Restore test',
+      fresh ? restore.result : STATUS_UNAVAILABLE,
+      fresh ? restore.words : lastKnown(s, restore.result, restore.words)
+    )
   ]);
 }
 function backupBadge(job, fresh) {
   if (!fresh) {
-    return badge('unknown', 'Old reading');
+    return badge(...STATUS_UNAVAILABLE);
   }
   // Only a job that has never run says so: a first upgrade running or failed shows that.
   const notSetUp =
     job.status === 'unknown' && job.timer?.known !== false && !job.timer?.installed && !numeric(job.last_success);
   if (job.status === 'disabled') {
-    return badge('disabled', 'Switched off');
+    return badge('disabled', 'Off');
   }
+  // Waiting for a drive that is not connected (blockedNext says when it runs again).
   if (job.blocked) {
-    return badge('warning', 'Can’t run now');
+    return badge('warning', 'Drive not connected');
   }
   // The weekly copy found the USB drive away (collect.rs usb_was_away): its alert is a
   // warning saying so, and the card agrees instead of an urgent "Failed".
   if (job.usb_away === true) {
-    return badge('warning', 'USB drive not plugged in');
+    return badge('warning', 'USB drive not connected');
   }
   return badge(job.status, notSetUp ? 'Not set up' : jobLabel(job));
 }
@@ -3086,12 +3102,15 @@ function localTime(at) {
 function nextRun(timer) {
   return firstOf(
     [
-      [numeric(timer.next_run_at) && timer.next_run_at > 0, 'Next run: ' + localTime(timer.next_run_at)],
-      [timer.next_run, 'Next run: ' + text(timer.next_run)],
+      [
+        numeric(timer.next_run_at) && timer.next_run_at > 0,
+        filled('Next run: {when}', { when: localTime(timer.next_run_at) })
+      ],
+      [timer.next_run, filled('Next run: {when}', { when: text(timer.next_run) })],
       [timer.known === false, 'Next run: not known right now'],
       [timer.installed, 'No next run scheduled']
     ],
-    'No schedule'
+    'Not scheduled'
   );
 }
 /* When a job that waits for a missing drive comes back: one you start yourself (the
@@ -3118,7 +3137,7 @@ function backupCard(job, fresh) {
     timer = object(job.timer);
   card.append(
     cardHeading(text(job.name, 'Backup'), backupBadge(job, fresh)),
-    el('p', '', (COPIES_NOTHING.has(job.id) ? 'Last good run: ' : 'Last good backup: ') + ago(job.last_success)),
+    el('p', '', lastCompleted(job)),
     el('p', '', job.blocked ? blockedNext(job) : nextRun(timer))
   );
   card.append(...backupHolds(job).map(line => el('p', '', line)));
@@ -3126,7 +3145,7 @@ function backupCard(job, fresh) {
     card.append(el('p', 'reason', text(job.blocked)));
   }
   if (timer.installed && timer.known !== false && !timer.active && job.status !== 'disabled') {
-    card.append(el('p', 'reason', 'The schedule is turned off.'));
+    card.append(el('p', 'reason', 'The schedule is off, so this does not run by itself.'));
   }
   if (job.reason) {
     card.append(longText('reason', text(job.reason)));
@@ -3154,6 +3173,15 @@ function backupCard(job, fresh) {
   );
   return card;
 }
+/* When this job last completed: a backup, or a task that copies nothing (the checks). */
+function lastCompleted(job) {
+  const when = { when: ago(job.last_success) },
+    run = COPIES_NOTHING.has(job.id);
+  if (!numeric(job.last_success) || job.last_success <= 0) {
+    return run ? 'No run has completed yet.' : 'No backup has completed yet.';
+  }
+  return run ? filled('Last completed run: {when}', when) : filled('Last completed backup: {when}', when);
+}
 /* When to have the USB drive plugged in for its full check: the monthly check runs early
  * on the 1st (02:30 unless chosen otherwise). The time is named, because "the night of the
  * 1st" reads as the evening of the 1st, after the check has run. */
@@ -3161,12 +3189,12 @@ function usbCheckWhen(check, monthlyAt) {
   if (!String(check.id).startsWith('usb_')) {
     return '';
   }
-  return (
-    ' For the USB backup, have the drive plugged in when the monthly check runs. ' +
-    (numeric(monthlyAt) && monthlyAt > 0
-      ? 'The next one is on ' + localTime(monthlyAt) + '.'
-      : 'It runs early on the 1st of each month.')
-  );
+  return numeric(monthlyAt) && monthlyAt > 0
+    ? ' ' +
+        filled('For the USB backup, have the drive connected when the monthly check runs. The next one is on {when}.', {
+          when: localTime(monthlyAt)
+        })
+    : ' For the USB backup, have the drive connected when the monthly check runs, early on the 1st of each month.';
 }
 /* The next run of the monthly check, from its timer on the Backups page. */
 function monthlyNext(s) {
@@ -3183,10 +3211,10 @@ function integrityResult(check, monthlyAt) {
         damaged,
         {
           state: 'fail',
-          label: 'Needs repair',
+          label: 'Failed',
           words: counted(damaged, {
-            one: '{count} damaged or missing file.',
-            other: '{count} damaged or missing files.'
+            one: '{count} file is damaged or missing. The repair guide says what to do.',
+            other: '{count} files are damaged or missing. The repair guide says what to do.'
           })
         }
       ],
@@ -3195,9 +3223,9 @@ function integrityResult(check, monthlyAt) {
         !checkDated(check),
         {
           state: 'unknown',
-          label: 'Not fully checked',
+          label: 'Not checked yet',
           words:
-            'The monthly check compares every file with its fingerprint. A USB drive is checked only if it is plugged in then. That hasn’t happened yet.' +
+            'No monthly check has compared every file of this backup with its fingerprint yet. A USB drive is checked only if it is connected then.' +
             when
         }
       ],
@@ -3213,53 +3241,59 @@ function integrityResult(check, monthlyAt) {
         unverified,
         {
           state: 'warning',
-          label: 'Partly checked',
+          label: 'Some files unchecked',
           words: counted(unverified, { one: '{count} file not checked yet.', other: '{count} files not checked yet.' })
         }
       ]
     ],
-    { state: 'pass', label: 'Matches', words: 'Every file on the list matched.' }
+    { state: 'pass', label: 'Passed', words: 'Every file matched its fingerprint.' }
   );
 }
 function integrityRow(check, fresh, monthlyAt) {
   const row = el('div', 'row'),
     body = el('div'),
     result = integrityResult(check, monthlyAt);
-  const repaired = count(check.repaired) ? ' · ' + count(check.repaired) + ' repaired' : '';
+  const repaired = count(check.repaired)
+    ? ' ' + counted(count(check.repaired), { one: '{count} file was repaired.', other: '{count} files were repaired.' })
+    : '';
   body.append(
-    el('h3', '', text(check.name, 'Checksum check')),
+    el('h3', '', text(check.name, 'File check')),
     el(
       'p',
       '',
-      result.words + ' Last full check: ' + ago(check.full_at) + ' · last backup: ' + ago(check.at) + repaired + '.'
+      filled('{result} Last full check: {checked}. Last backup: {backed_up}.', {
+        result: result.words,
+        checked: ago(check.full_at),
+        backed_up: ago(check.at)
+      }) + repaired
     )
   );
   if (integrityBad(check)) {
     body.append(
       keyed(
-        button('Repair guide', () => showGuide('integrity'), 'text-button'),
+        button('Open repair guide', () => showGuide('integrity'), 'text-button'),
         'repair-' + check.id
       )
     );
   }
-  row.append(body, fresh ? badge(result.state, result.label) : badge('unknown', 'Old reading'));
+  row.append(body, fresh ? badge(result.state, result.label) : badge(...STATUS_UNAVAILABLE));
   return row;
 }
 function restoreBox(s) {
   const box = el('div', 'callout');
   const shown = s.acceptance.status === 'stale' ? 'All checked' : LABELS[s.acceptance.status];
   box.append(
-    el('strong', '', 'Server check: ' + (shown || 'not run yet')),
+    el('strong', '', filled('Server check: {result}', { result: shown || 'Not run yet' })),
     el(
       'p',
       '',
       s.acceptance.profile
-        ? 'Last run ' + ago(s.acceptance.generated_at) + '.'
-        : 'The checklist proves that your apps and backups work, and that you can bring files back.'
+        ? filled('Last run {when}.', { when: ago(s.acceptance.generated_at) })
+        : 'The checklist tests that your apps and backups work, and that files can be brought back.'
     )
   );
   if (s.recovery?.latest_rehearsal) {
-    box.append(el('p', '', 'Last test restore: ' + ago(s.recovery.latest_rehearsal.at) + '.'));
+    box.append(el('p', '', filled('Last restore test: {when}.', { when: ago(s.recovery.latest_rehearsal.at) })));
   }
   box.append(button('Open the checklist guide', () => showGuide('acceptance'), 'text-button'));
   return box;
@@ -3310,7 +3344,17 @@ function oldBackupsBox(s) {
   const box = el('div', 'callout');
   const rows = el('ul', 'plain-list');
   for (const k of shown) {
-    rows.append(el('li', '', OLD_BACKUP_KINDS[k.kind] + ': ' + counted(k.count, BACKUPS) + ', ' + bytes(k.bytes)));
+    rows.append(
+      el(
+        'li',
+        '',
+        filled('{kind}: {backups}, {size}', {
+          kind: OLD_BACKUP_KINDS[k.kind],
+          backups: counted(k.count, BACKUPS),
+          size: bytes(k.bytes)
+        })
+      )
+    );
   }
   box.append(el('strong', '', 'Backups from before the drive change'), el('p', '', text(held.words)), rows);
   const origins = Object.fromEntries(shown.map(k => [k.kind, k.origins]));
@@ -3339,7 +3383,11 @@ function oldBackupsBox(s) {
  * page reads the server again, so a list that changed meanwhile is shown as it is now. */
 function oldBackupsGoDialog(shown, origins) {
   const kinds = el('ul', 'plain-list');
-  kinds.append(...shown.map(k => el('li', '', OLD_BACKUP_KINDS[k.kind] + ': ' + counted(k.count, BACKUPS))));
+  kinds.append(
+    ...shown.map(k =>
+      el('li', '', filled('{kind}: {backups}', { kind: OLD_BACKUP_KINDS[k.kind], backups: counted(k.count, BACKUPS) }))
+    )
+  );
   typedDialog(
     'OLD BACKUPS',
     'Delete the old backups?',
@@ -11403,6 +11451,9 @@ const OLD_POWER_CUT_WORDS = 'The power went off';
 function powerCutSaid(r) {
   return typeof r.power_cut_said === 'boolean' ? r.power_cut_said : text(r.message).includes(OLD_POWER_CUT_WORDS);
 }
+/* What a result says when the job was cut off and its own words do not say so (power_cut_said):
+ * the cause is not known, so never "the power went off". */
+const DRIVE_CUT_OFF = ' It stopped half way, perhaps because your server restarted.';
 /* What the last job's end says, as the page shows it: [badge state, title, words] or null. */
 function driveOutcome(job) {
   const j = object(job),
@@ -11419,25 +11470,32 @@ function driveOutcome(job) {
       'Stopped half way',
       text(
         r.message,
-        'A change to your drives stopped half way. NekoServer finishes it, or puts things back, when the server next starts. You can also press Try again now.'
+        'A change to your drives stopped half way. NekoServer finishes it, or undoes it, when your server next starts. You can also press Retry now.'
       )
     ];
   }
-  // Said once: the job's own words name the power cut for most ends, so it is added only
+  // Said once: the job's own words say it was cut off for most ends, so it is added only
   // when they do not.
-  const cut = r.power_cut === true && !powerCutSaid(r) ? ' The power went off while it ran.' : '';
+  const cut = r.power_cut === true && !powerCutSaid(r) ? DRIVE_CUT_OFF : '';
   return firstOf(
     [
       [!j.result, null],
       [r.state === 'done', ['pass', 'Done', text(r.message)]],
-      [r.state === 'problem', ['warning', 'Done, but with a problem', text(r.message)]],
-      [r.state === 'resumed', ['pass', 'Finished after a restart', text(r.message) + cut]],
-      [r.state === 'undone', ['warning', 'Put back as it was', text(r.message) + cut]],
-      [r.state === 'failed', ['fail', 'Not done', text(r.message)]],
+      [r.state === 'problem', ['warning', 'Done, with a problem', text(r.message)]],
+      [r.state === 'resumed', ['pass', 'Finished after stopping half way', text(r.message) + cut]],
+      [r.state === 'undone', ['warning', 'Undone', text(r.message) + cut]],
+      [r.state === 'failed', ['fail', 'Failed', text(r.message)]],
       // Its result file is damaged or too big (storage.rs): the server's words say where it is.
       [r.state === 'unreadable', ['warning', 'Result unknown', text(r.message)]],
-      // A run that ended without saying how: never "working" for ever.
-      [r.state === 'working', ['fail', 'Not done', 'It stopped before it finished. Nothing else changed.']]
+      // A run that ended without saying how: never "working" for ever, and nothing promised.
+      [
+        r.state === 'working',
+        [
+          'warning',
+          'Result unknown',
+          'The change ended without saying how. Press Scan for drives to see your drives as they are now.'
+        ]
+      ]
     ],
     null
   );
@@ -11583,25 +11641,27 @@ function eraseDialog(row, title, action, send, said = [], tick = null) {
     ? joined([
         text(fs.type),
         fs.label ? filled('“{label}”', { label: asGiven(fs.label) }) : '',
-        numeric(fs.used_bytes) ? bytes(fs.used_bytes) + ' used' : ''
+        numeric(fs.used_bytes) ? filled('{size} used', { size: bytes(fs.used_bytes) }) : ''
       ])
-    : 'None this server can read';
+    : 'None that your server can read';
   for (const [term, value] of [
     ['Model', text(row.model) ? asGiven(row.model) : 'Not known'],
-    ['Serial', text(row.serial) ? technical(row.serial) : 'Not known'],
     ['Size', bytes(row.size_bytes)],
-    ['What is on it', text(row.on_it, 'Nothing')],
+    ['Serial number', text(row.serial) ? technical(row.serial) : 'Not known'],
+    ['What is on it now', text(row.on_it, 'Nothing')],
     ['Filesystem', fsWords]
   ]) {
     facts.append(el('dt', '', term), el('dd', '', value));
   }
+  // The disk's model, size and serial number right above the confirmation, after any warning.
   typedDialog(
     'ERASE A DRIVE',
     title,
     [
-      el('p', '', 'This erases everything on this disk, and you cannot undo it. Check that this is the right disk:'),
-      facts,
-      ...said.map(line => el('p', '', line))
+      el('p', '', 'This permanently erases everything on this disk. You cannot undo it.'),
+      ...said.map(line => el('p', '', line)),
+      el('p', '', 'Check that this is the right disk:'),
+      facts
     ],
     text(row.confirm_words),
     action,
@@ -11610,7 +11670,7 @@ function eraseDialog(row, title, action, send, said = [], tick = null) {
   );
 }
 /* A dialog that needs words typed and the PIN again before its button works. */
-/* With `wanted` null only the PIN is asked (Try again, Finish without that drive); with `tick` (its words)
+/* With `wanted` null only the PIN is asked (Retry, Finish without that drive); with `tick` (its words)
  * the button also waits for that tick. `look` is the button's class, `unlock` the unlock dialog's
  * eyebrow and PIN kind. */
 function typedDialog(
@@ -11628,9 +11688,9 @@ function typedDialog(
   Object.assign(typed, { type: 'text', id: 'drive-confirm', autocomplete: 'off', spellcheck: false });
   Object.assign(pin, { type: 'password', id: 'drive-pin', inputMode: 'numeric', autocomplete: 'off', maxLength: 8 });
   pin.pattern = '[0-9]{4,8}';
-  const typedField = el('label', 'field', 'Type ' + wanted + ' to confirm'),
+  const typedField = el('label', 'field'),
     pinField = el('label', 'field', 'Your PIN');
-  typedField.append(typed);
+  typedField.append(...filledNodes('Type {words} to confirm', { words: technical(wanted) }), typed);
   pinField.append(pin);
   const go = keyed(el('button', look, action), DIALOG_GO);
   go.type = 'submit';
@@ -11694,8 +11754,8 @@ function useDisk(row) {
   if (row.offer === 'take_over') {
     confirmDialog(
       'DRIVES',
-      'Use ' + text(row.model, 'this disk') + '?',
-      'NekoServer adds it as an Extra drive and connects it every time the server starts. Nothing on it is erased, and its files stay as they are.',
+      text(row.model) ? filled('Use {model}?', { model: asGiven(row.model) }) : 'Use this disk?',
+      'NekoServer adds this disk as an Extra drive and connects it each time your server starts. Nothing on it is erased, and its files stay as they are.',
       'Use this drive',
       () => void drivesChange('drive-use', { ...body, how: 'take_over' }, 'Connecting the drive…')
     );
@@ -11709,7 +11769,9 @@ function useDisk(row) {
   );
   eraseDialog(
     row,
-    'Erase ' + text(row.model, 'this disk') + '?',
+    text(row.model)
+      ? filled('Permanently erase {model}?', { model: asGiven(row.model) })
+      : 'Permanently erase this disk?',
     'Erase and prepare',
     (confirm, pin) =>
       drivesSent(
@@ -11736,8 +11798,11 @@ function useDriveForMedia(drive) {
   location.hash = '#media';
 }
 function releaseDisk(d) {
-  const question = 'Stop using ' + text(d.drive_words, 'this drive') + '?',
-    said = 'NekoServer disconnects it and no longer connects it when the server starts. Nothing on it is erased.',
+  const question = text(d.drive_words)
+      ? filled('Stop using {drive}?', { drive: d.drive_words })
+      : 'Stop using this drive?',
+    said =
+      'NekoServer disconnects it and no longer connects it when your server starts. Nothing on the drive is erased.',
     send = ticked => void drivesChange('drive-release', { drive: d.drive, ...ticked }, 'Disconnecting the drive…');
   // An old copy on a drive that is away (the look's old_copy_words): the server goes on
   // only with the tick that it then forgets that old copy (storage_jobs.py release).
@@ -11759,7 +11824,10 @@ function releaseDisk(d) {
 function extraDriveActions(d, row, busy, actions, nodes) {
   if (d.drive) {
     const media = button('Use for films, shows or music', () => useDriveForMedia(d.drive), 'button small secondary');
-    media.setAttribute('aria-label', 'Use ' + text(d.drive_words, d.drive) + ' for films, shows or music');
+    media.setAttribute(
+      'aria-label',
+      filled('Use {drive} for films, shows or music', { drive: text(d.drive_words, d.drive) })
+    );
     media.disabled = busy; // as every other change of the drives, while one is at work
     actions.append(media);
   }
@@ -11785,7 +11853,7 @@ function awayDriveCard(row, busy) {
     el(
       'p',
       '',
-      'This drive is not connected. Plug it in and press Look again, and NekoServer uses it as before. If you no longer have it, press Stop using this drive. NekoServer then forgets it and changes nothing on the drive.'
+      'This drive is not connected. Plug it in and press Scan for drives, and NekoServer uses it as before. If you no longer have it, press Stop using this drive: NekoServer then stops using it and changes nothing on the drive.'
     )
   );
   if (row.can_release) {
@@ -11795,7 +11863,7 @@ function awayDriveCard(row, busy) {
       ),
       'release:' + row.drive
     );
-    stop.setAttribute('aria-label', 'Stop using ' + name);
+    stop.setAttribute('aria-label', filled('Stop using {drive}', { drive: name }));
     stop.disabled = busy;
     const actions = el('div', 'update-actions');
     actions.append(stop);
@@ -11810,7 +11878,7 @@ function diskActions(d, row, busy) {
   const nodes = [],
     actions = el('div', 'update-actions');
   if (!row) {
-    nodes.push(hint('NekoServer has not looked at this disk yet. Press Look again to see how you can use it.'));
+    nodes.push(hint('NekoServer has not scanned this disk yet. Press Scan for drives to see how you can use it.'));
     return nodes;
   }
   if (row.offer === 'take_over' || row.offer === 'erase') {
@@ -11819,16 +11887,22 @@ function diskActions(d, row, busy) {
       () => useDisk(row),
       row.offer === 'erase' ? 'button small danger' : 'button small'
     );
-    go.setAttribute('aria-label', go.textContent + ': ' + diskLine(d));
+    go.setAttribute(
+      'aria-label',
+      filled(row.offer === 'erase' ? 'Erase and prepare: {disk}' : 'Use this drive: {disk}', { disk: diskLine(d) })
+    );
     go.disabled = busy;
     actions.append(go);
     if (row.offer === 'erase') {
-      // A blank disk read "NekoServer cannot use it as it is (Nothing: the disk is blank.)."
+      // A blank disk is said as blank (its `blank`), never by what is on it.
       nodes.push(
         hint(
           lookedBlank(row)
-            ? 'This disk is blank. NekoServer prepares it before using it.'
-            : 'NekoServer cannot use this disk as it is (' + text(row.on_it, 'nothing readable on it') + ').'
+            ? 'This disk is blank. Erase and prepare makes it ready for NekoServer.'
+            : filled(
+                'NekoServer can use this disk only after erasing it, which permanently deletes what is on it: {on_it}.',
+                { on_it: text(row.on_it, 'nothing NekoServer can read') }
+              )
         )
       );
     }
@@ -11855,15 +11929,20 @@ function driveDiskCard(d, look, busy, signed) {
   );
   card.append(el('p', '', diskLine(d)));
   if (d.serial) {
-    card.append(el('p', 'drive-serial', 'Serial ' + d.serial));
+    const serial = el('p', 'drive-serial');
+    serial.append(...filledNodes('Serial number {serial}', { serial: technical(d.serial) }));
+    card.append(serial);
   }
   if (numeric(d.used_bytes) && numeric(d.free_bytes) && d.used_bytes + d.free_bytes > 0) {
     const total = d.used_bytes + d.free_bytes;
-    card.append(meter((d.used_bytes / total) * 100), el('p', '', bytes(d.free_bytes) + ' free of ' + bytes(total)));
+    card.append(
+      meter((d.used_bytes / total) * 100),
+      el('p', '', filled('{free} free of {total}', { free: bytes(d.free_bytes), total: bytes(total) }))
+    );
   }
   const array = list(state.status?.arrays).find(a => a.id === d.array);
   if (array) {
-    card.append(el('p', '', 'One of the drives in ' + arrayShown(array)));
+    card.append(el('p', '', filled('One of the drives in {array}', { array: arrayShown(array) })));
   }
   if (signed && look) {
     card.append(
@@ -11876,13 +11955,50 @@ function driveDiskCard(d, look, busy, signed) {
   }
   return card;
 }
-/* "Your music is", "your photos are": the verb agrees with the kind. */
-function isOrAre(words) {
-  return words === 'music' ? 'is' : 'are';
+/* A kind as its card names it ("Photos", "Films and shows"): sentences say it as a name, so no
+ * sentence changes its grammar for it. */
+function kindName(k) {
+  return text(object(k).words, text(object(k).kind, 'Files'));
 }
-/* What a move does to the apps, said before it starts: all of them pause for its last step
- * (the last copy, the compare and the switch; storage_jobs.py), with how long that took the
- * last time when the last job's result says (paused_seconds). */
+/* A drive named as the person sees it on this page: its name, and the model and size of the one
+ * disk that is it (with the end of its serial number when another disk has the same model and
+ * size). `place`: "ssd", "media" or an Extra drive's name; `name`: its name as the server says it. */
+const PLACE_DRIVES = { ssd: 'data_ssd', media: 'media_hdd' };
+function driveSeen(place, name) {
+  const disks = list(state.status?.disks),
+    mine = disks.filter(d => d.drive === (PLACE_DRIVES[place] || place));
+  if (mine.length !== 1 || !text(mine[0].model)) {
+    return name;
+  }
+  const d = mine[0],
+    named = { name, model: asGiven(d.model), size: bytes(d.size_bytes) };
+  const twin = disks.some(o => o !== d && text(o.model) === text(d.model) && o.size_bytes === d.size_bytes);
+  return twin && text(d.serial)
+    ? filled('{name} ({model}, {size}, serial number ending {serial})', {
+        ...named,
+        serial: technical(text(d.serial).slice(-4))
+      })
+    : filled('{name} ({model}, {size})', named);
+}
+/* What a move or a switch back does to the apps, said before it starts: all of them stop for its
+ * last step (the last copy, the compare and the switch; storage_jobs.py), with how long that took
+ * the last time when the last job's result says (paused_seconds). */
+function pauseWords(result) {
+  const n = object(result).paused_seconds;
+  const said =
+    'All your apps stop for the last copy and the switch, then start again by themselves. Nobody can use them during that pause, which can take a long time for a large folder.';
+  return Number.isInteger(n) && n >= 0
+    ? said +
+        ' ' +
+        counted(n, {
+          one: 'Last time, the pause took {count} second.',
+          other: 'Last time, the pause took {count} seconds.'
+        })
+    : said;
+}
+/* What a move does to the apps, as the Media folders page's "Replace the old drive" says it
+ * (mediaReplace, that page's own): kept as it was for that page, whose words are rewritten
+ * with it. The Drives page says pauseWords. */
 function moveWords(words, result) {
   const n = object(result).paused_seconds;
   const said =
@@ -11898,23 +12014,38 @@ function moveWords(words, result) {
         })
     : said;
 }
+// What a move says of a failure, before it starts (storage_jobs.py: undone before the switch, finished after).
+const MOVE_FAILS =
+  'If the move stops before the switch, your apps keep using the files where they are now. If it stops after the switch, NekoServer finishes it the next time your server starts.';
 function moveDialog(k, busy) {
-  const targets = list(k.targets);
+  const targets = list(k.targets),
+    kind = kindName(k),
+    from = driveSeen(k.place, text(k.place_words, 'its drive'));
   const nodes = [
     el(
       'p',
       '',
-      moveWords(text(k.words, 'data').toLowerCase(), storageJob().result) +
-        ' The old copy on the ' +
-        text(k.place_words, 'drive') +
-        ' stays there until you delete it.'
-    )
+      filled(
+        'NekoServer copies everything in {kind} from {from} to the drive you choose below, while your apps keep running.',
+        { kind, from }
+      )
+    ),
+    el('p', '', pauseWords(storageJob().result)),
+    el(
+      'p',
+      '',
+      filled(
+        'Nothing is deleted: the old copy stays on {from} until you delete it on this page. After the move, new files are saved only on the new drive.',
+        { from: text(k.place_words, 'its drive') }
+      )
+    ),
+    el('p', '', MOVE_FAILS)
   ];
   const choices = el('div', 'row-list');
   for (const t of targets) {
     const row = el('div', 'row');
     const info = el('div');
-    info.append(el('h3', '', text(t.words, t.to)));
+    info.append(el('h3', '', driveSeen(t.to, text(t.words, t.to))));
     if (!t.ok) {
       info.append(el('p', 'reason', text(t.why_not, 'This drive cannot take them.')));
     }
@@ -11923,68 +12054,76 @@ function moveDialog(k, busy) {
     }
     row.append(info);
     if (t.ok) {
+      const label = filled('Move to {drive}', { drive: text(t.words, t.to) });
       const go = button(
-        'Move here',
+        label,
         () => {
           if (besideTick(t)) {
             besideDialog(k, t);
             return;
           }
           $('dialog').close();
-          void drivesChange(
-            'data-move',
-            { kind: k.kind, to: t.to },
-            'Moving your ' + text(k.words).toLowerCase() + '…'
-          );
+          void drivesChange('data-move', { kind: k.kind, to: t.to }, filled('Moving {kind}…', { kind }));
         },
         'button small'
       );
-      go.setAttribute('aria-label', 'Move to ' + text(t.words, t.to));
+      go.setAttribute('aria-label', label);
       go.disabled = busy;
-      row.append(go);
+      row.append(keyed(go, 'move-to:' + t.to));
     }
     choices.append(row);
   }
   if (!targets.length) {
     nodes.push(hint('No other drive is connected. Add one above first.'));
   }
-  openDialog('MOVE ' + text(k.words, 'data').toUpperCase(), 'Move to…', [...nodes, choices]);
+  openDialog('DRIVES', filled('Move {kind} to another drive', { kind }), [...nodes, choices]);
 }
-/* What a move back does, said before it is pressed. With the drive the kind is on now
- * away, it can not copy over what changed since: the old copy is used as it is, and what
- * was added after the move stays on that drive (storage_jobs.py back, from the last look). */
+/* What a switch back does, said before it is pressed. With the drive the kind is on now away,
+ * it can not copy over what changed since: the older copy is used as it is, and what was added
+ * after the move stays on that drive (storage_jobs.py back, from the last look). */
 function moveBackWords(k, copy) {
-  const kind = text(object(k).words).toLowerCase(),
+  const kind = kindName(k),
+    now = text(object(k).place_words, 'the drive it is on now'),
+    old = driveSeen(object(copy).place, text(object(copy).place_words, 'the old drive')),
     away = text(object(copy).here_away);
   if (away) {
-    return (
-      away +
-      ' So NekoServer uses the old copy as it is. Anything added or changed in your ' +
-      kind +
-      ' since the move is not in it. Those changes stay on the ' +
-      text(object(k).place_words, 'drive') +
-      ', in case it is plugged in again.'
-    );
+    return [
+      away,
+      filled(
+        'NekoServer switches {kind} back to the older copy on {old}, as it is. Files added to {kind} or changed since the move are not in that copy: they stay on {now}, in case it is connected again.',
+        { kind, old, now }
+      ),
+      'All your apps stop for the switch, then start again by themselves. Nothing is deleted.'
+    ];
   }
-  return (
-    'NekoServer first copies over what changed since the move, then uses the old copy again. The copy where your ' +
-    kind +
-    ' ' +
-    isOrAre(kind) +
-    ' now stays there until you delete it.'
-  );
+  return [
+    filled(
+      'NekoServer copies what changed in {kind} since the move, from {now} into the old copy on {old}, while your apps keep running. Then your apps use that copy again.',
+      { kind, now, old }
+    ),
+    pauseWords(storageJob().result),
+    filled(
+      'Nothing is deleted. Files in the old copy that this replaces or removes are set aside, and the copy on {now} stays there until you delete it on this page.',
+      { now }
+    ),
+    'If the switch stops before it is finished, your apps keep using the files where they are now. If it stops after, NekoServer finishes it the next time your server starts.'
+  ];
 }
 function moveBack(k, copy) {
-  const question = 'Move your ' + text(k.words).toLowerCase() + ' back to the ' + text(copy.place_words, 'drive') + '?';
+  const kind = kindName(k),
+    old = text(copy.place_words, 'the old drive');
+  const question = text(copy.here_away)
+    ? filled('Use the older copy on {old}?', { old })
+    : filled('Switch {kind} back to {old}?', { kind, old });
   const go = ticked =>
     void drivesChange(
       'data-move-back',
       { kind: k.kind, copy: copy.copy, ...ticked },
-      'Moving your ' + text(k.words).toLowerCase() + ' back…'
+      filled('Switching {kind} back…', { kind })
     );
   // What the old copy holds that may be nowhere else (storage_jobs.py newer_words): said
   // before it is pressed.
-  const said = [moveBackWords(k, copy), text(copy.newer_words)].filter(Boolean);
+  const said = [...moveBackWords(k, copy), text(copy.newer_words)].filter(Boolean);
   // Back onto the drive of its own backup: the same warning and tick as a move there.
   if (besideTick(copy)) {
     besideTickDialog('DRIVES', question, [...said, text(copy.beside_words)], moveBackLabel(k, copy), () =>
@@ -11994,11 +12133,15 @@ function moveBack(k, copy) {
   }
   confirmDialog('DRIVES', question, said, moveBackLabel(k, copy), () => go({}));
 }
-/* "Move photos back to Extra drive d3": the button says what moves, and where to. */
+/* "Switch Photos back to Extra drive d3": the button says what goes where; with the drive the
+ * files are on now not connected, "Use the older copy on Extra drive d3". */
 function moveBackLabel(k, copy) {
-  return 'Move ' + text(k.words, 'them').toLowerCase() + ' back to ' + text(copy.place_words, 'the old drive');
+  const old = text(copy.place_words, 'the old drive');
+  return text(copy.here_away)
+    ? filled('Use the older copy on {old}', { old })
+    : filled('Switch {kind} back to {old}', { kind: kindName(k), old });
 }
-/* An old copy Move back may not go into (it may hold files that are in no other place,
+/* An old copy a switch back may not go into (it may hold files that are in no other place,
  * storage_jobs.py unproven): the ordinary move to its drive instead, which copies into a new
  * folder of its own there. `t`: that drive among the kind's targets. */
 function moveInstead(k, t) {
@@ -12006,47 +12149,54 @@ function moveInstead(k, t) {
     besideDialog(k, t);
     return;
   }
-  const kind = text(k.words, 'data').toLowerCase();
+  const kind = kindName(k),
+    drive = text(t.words, t.to);
   confirmDialog(
-    'MOVE ' + text(k.words, 'data').toUpperCase(),
-    'Move your ' + kind + ' to the ' + text(t.words, t.to) + '?',
+    'DRIVES',
+    filled('Move {kind} to {drive}?', { kind, drive }),
     [
-      moveWords(kind, storageJob().result),
-      'NekoServer copies them into a new folder there. The old copy on that drive stays as it is.'
+      filled(
+        'NekoServer copies everything in {kind} into a new folder on {drive}, while your apps keep running. The old copy already on {drive} stays as it is.',
+        { kind, drive: driveSeen(t.to, drive) }
+      ),
+      pauseWords(storageJob().result),
+      filled('Nothing is deleted: the copy on {now} stays there until you delete it on this page.', {
+        now: text(k.place_words, 'its drive')
+      }),
+      MOVE_FAILS
     ],
     insteadLabel(k, t),
-    () => void drivesChange('data-move', { kind: k.kind, to: t.to }, 'Moving your ' + kind + '…')
+    () => void drivesChange('data-move', { kind: k.kind, to: t.to }, filled('Moving {kind}…', { kind }))
   );
 }
 function insteadLabel(k, t) {
-  return 'Move ' + text(k.words, 'them').toLowerCase() + ' to ' + text(t.words, t.to);
+  return filled('Move {kind} to {drive}', { kind: kindName(k), drive: text(t.words, t.to) });
 }
 function deleteOld(k, copy) {
+  const kind = kindName(k),
+    old = text(copy.place_words, 'its drive');
   typedDialog(
-    'DELETE THE OLD COPY',
-    'Delete the old copy of your ' + text(k.words).toLowerCase() + '?',
+    'DELETE OLD COPY',
+    filled('Permanently delete the old copy of {kind} on {old}?', { kind, old }),
     [
       el(
         'p',
         '',
-        'This deletes the old copy on the ' +
-          text(copy.place_words, 'drive') +
-          ' (' +
-          bytes(copy.bytes) +
-          '), and you cannot undo it. Your ' +
-          text(k.words).toLowerCase() +
-          ' on the ' +
-          text(k.place_words, 'drive') +
-          (isOrAre(text(k.words).toLowerCase()) === 'is' ? ' stays' : ' stay') +
-          ' as ' +
-          (isOrAre(text(k.words).toLowerCase()) === 'is' ? 'it is.' : 'they are.')
+        filled('This permanently deletes {size} from {old}. You cannot undo it.', {
+          size: bytes(copy.bytes),
+          old: driveSeen(copy.place, old)
+        })
       ),
-      // Files the apps wrote after a move back that a power cut undid (storage_jobs.py
-      // NEWER_WORDS): they may be nowhere else, so a tick first.
+      el(
+        'p',
+        '',
+        filled('The files your apps use now, on {now}, do not change.', { now: text(k.place_words, 'their drive') })
+      ),
+      // Files that may be nowhere else (storage_jobs.py NEWER_WORDS): said, and a tick first.
       ...(copy.newer_words ? [el('p', 'reason', text(copy.newer_words))] : [])
     ],
     text(copy.delete_words),
-    'Delete the old copy',
+    'Delete old copy',
     (confirm, pin) =>
       drivesSent(
         'data-delete-old',
@@ -12066,25 +12216,20 @@ function oldCopyWhyNot(copy) {
 function oldCopyRow(k, copy, busy, signed) {
   const row = el('div', 'drive-old'),
     whyNot = oldCopyWhyNot(copy),
-    // Why a move back would be refused (on the drive the files are on now, or on a drive
+    // Why a switch back would be refused (on the drive the files are on now, or on a drive
     // that is away): not offered then (storage_jobs.py back_problem, copy_away).
     backWhyNot = text(copy.back_why_not) || null,
-    kindWords = text(k.words).toLowerCase();
+    named = { drive: text(copy.place_words, 'its drive'), size: bytes(copy.bytes), when: ago(copy.at) };
   row.append(
     el(
       'p',
       '',
-      'Old copy on the ' +
-        text(copy.place_words, 'drive') +
-        (copy.drive_away === true ? ' (not connected now)' : '') +
-        ': ' +
-        bytes(copy.bytes) +
-        ', from ' +
-        ago(copy.at) +
-        '.'
+      copy.drive_away === true
+        ? filled('Old copy on {drive}, which is not connected now: {size}, last changed {when}.', named)
+        : filled('Old copy on {drive}: {size}, last changed {when}.', named)
     )
   );
-  row.append(hint(oldCopyWhere(kindWords, backWhyNot)));
+  row.append(hint(oldCopyWhere(kindName(k), backWhyNot)));
   // Files in it that may be in no other place (storage_jobs.py newer_words), said before
   // either button is pressed.
   if (copy.newer_words) {
@@ -12095,19 +12240,16 @@ function oldCopyRow(k, copy, busy, signed) {
   }
   return row;
 }
-/* Where the old copy came from, and that it can be moved back unless that is refused. */
-function oldCopyWhere(kindWords, backWhyNot) {
-  const music = kindWords === 'music';
-  const canMoveBack = ', so you can move ' + (music ? 'it' : 'them') + ' back.';
-  return (
-    'This is where your ' +
-    kindWords +
-    (music ? ' was' : ' were') +
-    ' before the last move. NekoServer leaves it there until you delete it' +
-    (backWhyNot ? '.' : canMoveBack)
-  );
+/* Where the old copy came from, and that it can be switched back to unless that is refused. */
+function oldCopyWhere(kind, backWhyNot) {
+  return backWhyNot
+    ? filled('This is the copy of {kind} from before the last move. NekoServer keeps it until you delete it.', { kind })
+    : filled(
+        'This is the copy of {kind} from before the last move. NekoServer keeps it until you delete it, so you can switch back to it.',
+        { kind }
+      );
 }
-/* The old copy's buttons (Move back, the ordinary move instead, Delete), each with why it can
+/* The old copy's buttons (Switch back, the ordinary move instead, Delete), each with why it can
  * not be pressed now. */
 function oldCopyActions(row, k, copy, busy, whyNot, backWhyNot) {
   const actions = el('div', 'update-actions');
@@ -12116,7 +12258,7 @@ function oldCopyActions(row, k, copy, busy, whyNot, backWhyNot) {
     back.disabled = busy;
     actions.append(back);
   }
-  // Move back may not go into this old copy: the ordinary move to its drive is the way.
+  // A switch back may not go into this old copy: the ordinary move to its drive is the way.
   const t = copy.instead ? list(k.targets).find(t => object(t).to === copy.instead) : null;
   if (t) {
     const instead = button(insteadLabel(k, t), () => moveInstead(k, t), 'button small');
@@ -12124,7 +12266,7 @@ function oldCopyActions(row, k, copy, busy, whyNot, backWhyNot) {
     actions.append(instead);
   }
   const gone = keyed(
-    button('Delete the old copy', () => deleteOld(k, copy), 'button small danger'),
+    button('Delete old copy', () => deleteOld(k, copy), 'button small danger'),
     'delete-old:' + text(copy.id)
   );
   gone.disabled = busy || !!whyNot;
@@ -12141,12 +12283,15 @@ function oldCopyActions(row, k, copy, busy, whyNot, backWhyNot) {
 function keptCard(row, busy) {
   const card = el('article', 'card drive-kept');
   card.append(
-    cardHeading('Set aside on the ' + text(row.place_words, 'drive'), badge('warning', 'Set aside')),
+    cardHeading(
+      filled('Set aside on {drive}', { drive: text(row.place_words, 'a drive') }),
+      badge('warning', 'Set aside')
+    ),
     el('p', '', text(row.words)),
     el('p', '', bytes(row.bytes))
   );
   if (words(row.names).length) {
-    card.append(el('p', '', 'What is in it: ' + listed(words(row.names), 'plain')));
+    card.append(el('p', '', filled('What is in it: {names}', { names: listed(words(row.names), 'plain') })));
   }
   card.append(hint(text(row.where_words)));
   const gone = keyed(
@@ -12167,22 +12312,31 @@ const KEPT_DELETE = 'Delete set-aside files';
 function foundCard(row) {
   const card = el('article', 'card drive-kept');
   card.append(
-    cardHeading('On the ' + text(row.place_words, 'drive'), badge('neutral', 'Not used')),
+    cardHeading(filled('On {drive}', { drive: text(row.place_words, 'a drive') }), badge('neutral', 'Not used')),
     el('p', '', text(row.words))
   );
   if (words(row.names).length) {
-    card.append(el('p', '', 'What is in it: ' + listed(words(row.names).slice(0, 10), 'plain')));
+    card.append(
+      el('p', '', filled('What is in it: {names}', { names: listed(words(row.names).slice(0, 10), 'plain') }))
+    );
   }
   return card;
 }
 function deleteKept(row) {
   typedDialog(
     'DELETE SET-ASIDE FILES',
-    'Delete the set-aside files on the ' + text(row.place_words, 'drive') + '?',
+    filled('Permanently delete the set-aside files on {drive}?', { drive: text(row.place_words, 'this drive') }),
     [
       el('p', '', text(row.words)),
       el('p', '', text(row.where_words)),
-      el('p', '', 'This deletes ' + bytes(row.bytes) + ', and you cannot undo it.')
+      el(
+        'p',
+        '',
+        filled('This permanently deletes {size} from {drive}. You cannot undo it.', {
+          size: bytes(row.bytes),
+          drive: driveSeen(row.place, text(row.place_words, 'this drive'))
+        })
+      )
     ],
     text(row.delete_words),
     KEPT_DELETE,
@@ -12217,17 +12371,15 @@ function besideTick(t) {
   return words(object(t).beside).length > 0;
 }
 function besideDialog(k, t) {
+  const kind = kindName(k),
+    drive = text(t.words, t.to);
   besideTickDialog(
-    'MOVE ' + text(k.words, 'data').toUpperCase(),
-    'Move to ' + text(t.words, t.to) + '?',
+    'DRIVES',
+    filled('Move {kind} to {drive}?', { kind, drive }),
     [text(t.beside_words)],
-    'Move here',
+    filled('Move {kind} to {drive}', { kind, drive }),
     () =>
-      void drivesChange(
-        'data-move',
-        { kind: k.kind, to: t.to, beside_ok: true },
-        'Moving your ' + text(k.words).toLowerCase() + '…'
-      )
+      void drivesChange('data-move', { kind: k.kind, to: t.to, beside_ok: true }, filled('Moving {kind}…', { kind }))
   );
 }
 /* A window whose button works only once the tick under its words says the backup on the
@@ -12260,7 +12412,7 @@ function tickDialog(title, heading, said, tickWords, label, go) {
 function kindCard(k, busy, signed, outcome) {
   const card = el('article', 'card drive-kind');
   const [placeState, placeLabel, placeWords] = kindPlace(k);
-  card.append(cardHeading(text(k.words, k.kind), badge(placeState, placeLabel)));
+  card.append(cardHeading(kindName(k), badge(placeState, placeLabel)));
   if (placeWords) {
     card.append(hint(placeWords));
   }
@@ -12269,15 +12421,17 @@ function kindCard(k, busy, signed, outcome) {
       'p',
       '',
       numeric(k.bytes)
-        ? bytes(k.bytes) + ', measured ' + ago(k.measured_at)
-        : 'Size: measured the next time NekoServer looks'
+        ? filled('{size}, measured {when}', { size: bytes(k.bytes), when: ago(k.measured_at) })
+        : 'Size not measured yet. NekoServer measures it at the next scan.'
     )
   );
   if (ONE_PLACE[k.kind]) {
     card.append(hint(ONE_PLACE[k.kind]));
   }
   if (outcome) {
-    card.append(el('p', outcome[0] === 'fail' ? 'reason' : 'drive-last', 'Last change: ' + outcome[1]));
+    card.append(
+      el('p', outcome[0] === 'fail' ? 'reason' : 'drive-last', filled('Last change: {result}', { result: outcome[1] }))
+    );
   }
   // Every old copy of the kind, the newest first (storage.rs data_kinds), each with its own buttons.
   for (const copy of list(k.old_copies)) {
@@ -12285,7 +12439,7 @@ function kindCard(k, busy, signed, outcome) {
   }
   if (signed) {
     const move = button('Move to…', () => moveDialog(k, busy), 'button small');
-    move.setAttribute('aria-label', 'Move ' + text(k.words, k.kind).toLowerCase() + ' to another drive');
+    move.setAttribute('aria-label', filled('Move {kind} to another drive', { kind: kindName(k) }));
     move.disabled = busy || !list(k.targets).some(t => t.ok);
     const actions = el('div', 'update-actions');
     actions.append(move);
@@ -12293,7 +12447,9 @@ function kindCard(k, busy, signed, outcome) {
     if (move.disabled && !busy) {
       card.append(
         hint(
-          list(k.targets).length ? 'No other drive has room for them now.' : 'There is no other drive to move them to.'
+          list(k.targets).length
+            ? filled('No other drive has room for {kind} now.', { kind: kindName(k) })
+            : 'There is no other drive to move these files to.'
         )
       );
     }
@@ -12309,9 +12465,11 @@ function mirrorCard(a, look, busy) {
     card.append(
       numeric(a.progress) ? meter(a.progress) : el('span'),
       hint(
-        'Rebuilding' +
-          (numeric(a.progress) ? ': ' + a.progress + ' % done' : '') +
-          '. Keep the server on and every drive connected until it finishes.'
+        numeric(a.progress)
+          ? filled('Rebuilding: {percent} % done. Keep your server on and every drive connected until it finishes.', {
+              percent: a.progress
+            })
+          : 'Rebuilding. Keep your server on and every drive connected until it finishes.'
       )
     );
     return card;
@@ -12339,8 +12497,10 @@ function mirrorCard(a, look, busy) {
         () =>
           eraseDialog(
             row,
-            'Erase ' + text(row.model, 'this disk') + ' for the mirror?',
-            'Erase and add',
+            text(row.model)
+              ? filled('Permanently erase {model} and add it to the mirror?', { model: asGiven(row.model) })
+              : 'Permanently erase this disk and add it to the mirror?',
+            'Erase and add to mirror',
             (confirm, pin) =>
               drivesSent(
                 'mirror-add',
@@ -12350,18 +12510,18 @@ function mirrorCard(a, look, busy) {
           ),
         'button small danger'
       );
-      go.setAttribute('aria-label', 'Use ' + diskLine(row) + ' as the replacement');
+      go.setAttribute('aria-label', filled('Erase and use {disk} as the replacement', { disk: diskLine(row) }));
       go.disabled = busy;
       line.append(go);
     }
     card.append(line);
   }
   if (!usable.length) {
-    card.append(hint('Plug in a drive at least as big as the lost one, then press Look again.'));
+    card.append(hint('Plug in a drive at least as big as the lost one, then press Scan for drives.'));
   }
   return card;
 }
-/* A change that could not be finished: "Try again" and "Finish without that drive". */
+/* A change that could not be finished: "Retry" and "Finish without that drive". */
 function stuckActions(job) {
   const j = object(job);
   return j.unfinished === true && j.working !== true;
@@ -12393,14 +12553,20 @@ function drivesOutcomeBox(job) {
   }
   return [box];
 }
-/* A job a journal waits with: the drives it needs, "Try again" once they are all
+/* A job a journal waits with: the drives it needs, "Retry" once they are all
  * there, and "Finish without that drive" when one is away (storage.rs `stuck`). */
-const AWAY_SAID = { missing: 'not connected', other: 'another disk is in its place' };
+const AWAY_SAID = {
+  missing: '{drive}: not connected',
+  other: '{drive}: a different drive is connected in its place',
+  here: '{drive}: connected'
+};
 function stuckNeeds(stuck) {
   const needs = list(object(stuck).needs);
   return {
-    lines: needs.map(
-      n => text(n.words, n.place) + ': ' + (n.away ? text(AWAY_SAID[n.away], 'not connected') : 'connected')
+    lines: needs.map(n =>
+      filled(AWAY_SAID[n.away ? text(n.away, 'missing') : 'here'] || AWAY_SAID.missing, {
+        drive: text(n.words, n.place)
+      })
     ),
     away: needs.filter(n => n.away).map(n => text(n.words, n.place)),
     named: needs.length > 0
@@ -12416,12 +12582,12 @@ function stuckBox(job) {
   }
   const actions = el('div', 'update-actions');
   const again = keyed(
-    button('Try again', () => finishStuck('data-retry'), 'button small'),
+    button(FINISH['data-retry'][2], () => finishStuck('data-retry'), 'button small'),
     'data-retry'
   );
   again.disabled = needs.away.length > 0;
   actions.append(again);
-  // Cancel this change also once a Try again could not finish it with every drive there
+  // Cancel this change also once a Retry could not finish it with every drive there
   // (storage_jobs.py give_up, stuck_advice).
   const tried = object(job.stuck).tried_again === true;
   if (needs.away.length || !needs.named || tried) {
@@ -12439,9 +12605,15 @@ function stuckBox(job) {
   if (needs.away.length) {
     nodes.push(
       hint(
-        'Plug ' +
-          needs.away.join(' and ') +
-          ' back in (the same drive), then press Try again. Use Finish without that drive only if you have lost that drive for good. What is done so far stays, and NekoServer tells you what is left.'
+        counted(
+          needs.away.length,
+          {
+            one: 'Plug {drives} back in (the same drive), then press Retry. Press Finish without that drive only if you have lost that drive for good. What is done so far stays done, and NekoServer then says what is left.',
+            other:
+              'Plug {drives} back in (the same drives), then press Retry. Press Finish without that drive only if you have lost one of them for good. What is done so far stays done, and NekoServer then says what is left.'
+          },
+          { drives: listed(needs.away) }
+        )
       )
     );
   }
@@ -12449,15 +12621,15 @@ function stuckBox(job) {
 }
 const FINISH = {
   'data-retry': [
-    'Try the change again?',
-    'NekoServer finishes the change now, the same way it does when the server starts. All apps pause while it runs and start again by themselves.',
-    'Try again',
+    'Retry the change?',
+    'NekoServer finishes the change now, the same way it does when your server starts. All your apps stop while it runs, then start again by themselves.',
+    'Retry',
     'button',
-    'Trying again…'
+    'Retrying the change…'
   ],
   'data-give-up': [
     'Finish without that drive?',
-    'Do this only if you have lost that drive for good. NekoServer ends the change without the missing drive. If the change stopped before its last step, NekoServer undoes it. If it got past that step, your settings stay as the change left them, and whatever needs the missing drive happens when it is plugged in again.',
+    'Do this only if you have lost that drive for good. NekoServer ends the change without the missing drive. If the change stopped before its last step, NekoServer undoes it. If it got past that step, your settings stay as the change left them, and whatever needs the missing drive happens when it is connected again.',
     'Finish without that drive',
     'button danger',
     'Finishing without that drive…'
@@ -12466,7 +12638,7 @@ const FINISH = {
 /* The same request for a job that names no drive (a mirror added, a drive used or let go):
  * nothing is away, so neither the button nor the words are about a lost drive. */
 const LET_GO =
-  'NekoServer stops trying to finish this change. If it stopped before its last step, NekoServer undoes it and everything is as it was before. If it got further, NekoServer tidies up what it can. Either way, this page then says what happened and what is left to do.';
+  'NekoServer stops trying to finish this change. If it stopped before its last step, NekoServer undoes it. If it got further, NekoServer tidies up what it can. Either way, this page then says what happened and what is left to do.';
 const LET_GO_LABEL = 'Cancel this change';
 function stuckWords(op, named) {
   return op === 'data-give-up' && !named ? LET_GO : FINISH[op][1];
@@ -12487,12 +12659,25 @@ function drivesProgress(p) {
     bar.max = p.bytes_total;
     bar.value = Math.min(p.bytes_done, p.bytes_total);
     bar.setAttribute('aria-label', 'Done so far');
-    const files =
-      numeric(p.files_total) && p.files_total > 0 ? p.files_done + ' of ' + counted(p.files_total, FILES) + ', ' : '';
-    return [bar, el('p', 'media-progress-said', files + bytes(p.bytes_done) + ' of ' + bytes(p.bytes_total))];
+    const sizes = { done: bytes(p.bytes_done), total: bytes(p.bytes_total) };
+    const said =
+      numeric(p.files_total) && p.files_total > 0
+        ? counted(
+            p.files_total,
+            {
+              one: '{files} of {count} file, {done} of {total}',
+              other: '{files} of {count} files, {done} of {total}'
+            },
+            { ...sizes, files: p.files_done }
+          )
+        : filled('{done} of {total}', sizes);
+    return [bar, el('p', 'media-progress-said', said)];
   }
   if (numeric(p.percent)) {
-    return [meter(p.percent), el('p', 'media-progress-said', Math.round(p.percent) + ' % done')];
+    return [
+      meter(p.percent),
+      el('p', 'media-progress-said', filled('{percent} % done', { percent: Math.round(p.percent) }))
+    ];
   }
   return [];
 }
@@ -12541,9 +12726,14 @@ function drivesTop(signed, look, job) {
   }
   const nodes = drivesOutcomeBox(job);
   if (DRIVES.refused) {
-    nodes.push(longText('reason', 'NekoServer cannot look at your disks right now. ' + controlMessage(DRIVES.refused)));
+    nodes.push(
+      longText(
+        'reason',
+        filled('NekoServer cannot scan your disks right now. {why}', { why: controlMessage(DRIVES.refused) })
+      )
+    );
   } else if (!look || DRIVES.looking) {
-    nodes.push(hint(DRIVES.answer ? 'Looking at your disks…' : 'Asking the server…'));
+    nodes.push(hint(DRIVES.answer ? 'Scanning your disks…' : 'Asking your server…'));
   }
   return nodes;
 }
@@ -12596,7 +12786,10 @@ function renderDrives() {
     nodes.push(drivesGrid(found, foundCard, 'Files NekoServer does not use', ''));
   }
   if (signed) {
-    const again = button('Look again', () => void drivesLookNow(), 'button small secondary');
+    const again = keyed(
+      button('Scan for drives', () => void drivesLookNow(), 'button small secondary'),
+      'drives-scan'
+    );
     again.disabled = busy || !!DRIVES.looking;
     nodes.push(again);
   }

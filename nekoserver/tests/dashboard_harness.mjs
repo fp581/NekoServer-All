@@ -75,6 +75,7 @@ const CALLS = new Set([
   'themesRemembered',
   'mediaWays',
   'moveWords',
+  'pauseWords',
   'kindPlace',
   'besideTick',
   'oldCopyWhyNot',
@@ -84,7 +85,6 @@ const CALLS = new Set([
   'stuckNeeds',
   'stuckWords',
   'drivesReach',
-  'isOrAre',
   // Fans & lights: curve points, several temperatures, groups, Copy to…, names.
   'insertPoint',
   'withoutPoint',
@@ -402,6 +402,7 @@ const SPECIAL = {
     return [said, form];
   },
   moveWords: ([words, result]) => app.moveWords(words, result),
+  pauseWords: ([result]) => app.pauseWords(result),
   // The Themes page: what the server keeps for this person is taken, and who it is
   // remembered for is said. [whether anything changed, the sentence].
   themesKept: ([answer]) => [app.takePreferences(answer), app.themesRemembered()],
