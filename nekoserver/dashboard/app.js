@@ -8276,10 +8276,14 @@ function processCount(p, rows, query, found) {
  * (live.rs by_state, the kernel's letters, counted before the list is cut off); nothing
  * from a server that does not send it. */
 function processStates(byState) {
-  const states = object(byState);
+  if (!byState || typeof byState !== 'object' || Array.isArray(byState)) {
+    return [];
+  }
+  const running = count(byState.R),
+    paused = count(byState.T);
   return [
-    numeric(states.R) ? counted(states.R, { one: '{count} running', other: '{count} running' }) : '',
-    count(states.T) ? counted(states.T, { one: '{count} paused', other: '{count} paused' }) : ''
+    counted(running, { one: '{count} running', other: '{count} running' }),
+    paused ? counted(paused, { one: '{count} paused', other: '{count} paused' }) : ''
   ];
 }
 /* Whether a process row is found by what was typed in the search box: its name, its app's

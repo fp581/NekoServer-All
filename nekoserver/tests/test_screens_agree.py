@@ -231,6 +231,17 @@ class ProcessesTests(unittest.TestCase):
         badge, _ = self.said({'rows': self.ROWS[:1], 'count': 1})
         self.assertEqual(badge, '1 process')
 
+    def test_running_and_paused_are_counted_from_the_servers_count_by_state(self):
+        """The server counts each state before the list is cut (live.rs by_state): the badge says
+        how many run and how many are paused beside the total, and nothing more without it."""
+        counts = {'R': 1, 'S': 1, 'T': 1, 'Z': 1}
+        badge, _ = self.said({'rows': self.ROWS, 'count': 4, 'by_state': counts})
+        self.assertEqual(badge, '4 processes · 1 running · 1 paused')
+        badge, _ = self.said({'rows': self.ROWS, 'count': 3, 'by_state': {'S': 3}})
+        self.assertEqual(badge, '3 processes · 0 running')
+        badge, _ = self.said({'rows': self.ROWS, 'count': 3, 'by_state': {'R': 2}}, query='busy')
+        self.assertEqual(badge, '1 match · 3 processes · 2 running')
+
     def test_a_search_shows_its_matches_beside_the_total(self):
         badge, _ = self.said({'rows': self.ROWS, 'count': 3}, query='pause')
         self.assertEqual(badge, '1 match · 3 processes')
