@@ -1686,7 +1686,7 @@ def confirm(plan, chosen, ask=input, out=print):
     out(LAST_CHECK)
     # The window says the phrase with single spaces, as the terminal's words read there.
     with setup_progress.asked_as('text', f'Type exactly {phrase} to go on'):
-        return ask(filled('Type exactly  {phrase}  to go on: ', phrase=technical(phrase))).strip() == phrase
+        return ask(f'Type exactly  {technical(phrase)}  to go on: ').strip() == phrase
 
 
 def system_file(root, path):

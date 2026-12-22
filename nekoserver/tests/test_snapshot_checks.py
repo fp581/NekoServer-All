@@ -349,9 +349,12 @@ class RehearsalPreviewTests(unittest.TestCase):
         for workspace, message in (
             (
                 self.ssd / 'elsewhere' / 'try-1',
-                'Use a new named directory directly inside recovery-tests on the SSD or HDD',
+                'Use a new folder directly inside recovery-tests on the apps drive or the media drive',
             ),
-            (self.ssd / 'recovery-tests', 'Use a new named directory directly inside recovery-tests on the SSD or HDD'),
+            (
+                self.ssd / 'recovery-tests',
+                'Use a new folder directly inside recovery-tests on the apps drive or the media drive',
+            ),
         ):
             with self.subTest(workspace=workspace), self.assertRaises(RuntimeError) as caught:
                 recovery_tools.restore_test(self.config, self.snapshot.path, workspace)

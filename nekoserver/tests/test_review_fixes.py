@@ -1633,7 +1633,7 @@ class GatewayConfirmationTests(unittest.TestCase):
         for interactive in (False, True):
             self.assertEqual(self.configure(verified=False, interactive=interactive), (False, None))
             self.assertIn(
-                'No app address is added (the addresses made before stay as they were): the login of Jellyfin, '
+                'No app address is added (the addresses made before stay as they were): the login of Jellyfin and '
                 'Immich could not be verified',
                 self.said[-1],
             )

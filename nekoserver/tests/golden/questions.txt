@@ -1,5 +1,5 @@
 acceptance.py
-    Type PASS {check['id']}, FAIL {check['id']}, or Enter to leave pending:
+    {asked}, or Enter to leave it not tested yet:
 account-setup.py
     Press Enter to hide it (the screen is cleared).
     Type a number to show that login (press Enter to stop):
@@ -94,4 +94,4 @@ source-wizard.py
 uninstaller.py
     Numbers to switch, "all" for everything, or Enter to go on:
     Remove everything listed above? Type yes to go on, anything else to stop:
-    Type exactly {phrase} to go on:
+    Type exactly {technical(phrase)} to go on:
