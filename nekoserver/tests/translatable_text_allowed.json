@@ -100,9 +100,6 @@
   "addProgress": {
    "spliced value": 3
   },
-  "appsTab": {
-   "spliced value": 1
-  },
   "besideDialog": {
    "case change": 2
   },
@@ -117,12 +114,6 @@
    "spliced value": 1
   },
   "confirmTakeAway": {
-   "spliced value": 1
-  },
-  "confirmUpdateNow": {
-   "spliced value": 2
-  },
-  "confirmUpgrade": {
    "spliced value": 1
   },
   "deleteKept": {
@@ -219,12 +210,6 @@
   "moveWords": {
    "spliced value": 1
   },
-  "nasLine": {
-   "English list": 1
-  },
-  "nekoserverTab": {
-   "spliced value": 1
-  },
   "nestBackupCard": {
    "spliced value": 2
   },
@@ -294,9 +279,6 @@
    "grammar in code": 2,
    "spliced value": 1
   },
-  "recommendedSourcesCard": {
-   "spliced value": 1
-  },
   "restoreTried": {
    "spliced value": 2
   },
@@ -307,9 +289,6 @@
    "English list": 1,
    "spliced value": 1
   },
-  "systemTab": {
-   "English list": 1
-  },
   "takeBackDialog": {
    "spliced value": 1
   },
@@ -317,12 +296,6 @@
    "spliced value": 1
   },
   "typedDialog": {
-   "spliced value": 1
-  },
-  "upgradeProgress": {
-   "spliced value": 1
-  },
-  "upgradeStage": {
    "spliced value": 1
   }
  },

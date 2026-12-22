@@ -8892,11 +8892,21 @@ function readinessRow(check, trusted) {
 }
 function updatesBox(updates) {
   const box = el('div', 'callout');
-  box.append(el('strong', '', 'Bigger updates waiting for you'));
+  box.append(el('strong', '', 'Updates that wait for you'));
   for (const u of updates) {
-    box.append(el('p', '', text(u.name, u.app) + ': ' + text(u.current) + ' → ' + text(u.available)));
+    box.append(
+      el(
+        'p',
+        '',
+        filled('{app}: {current} → {available}', {
+          app: asGiven(text(u.name, u.app)),
+          current: technical(text(u.current)),
+          available: technical(text(u.available))
+        })
+      )
+    );
   }
-  box.append(button('About updates', () => showGuide('updates'), 'text-button'));
+  box.append(button(UPDATE_GUIDE, () => showGuide('updates'), 'text-button'));
   return box;
 }
 /* ---------- updates ---------- */
@@ -8945,18 +8955,19 @@ function releaseNotes(app, version) {
 function day(at) {
   return numeric(at) ? new Date(at * 1000).toLocaleDateString([], { day: 'numeric', month: 'short' }) : '—';
 }
+const UPDATE_GUIDE = 'View update guide';
 function confirmUpdateNow(app, name, version, sig) {
+  const named = { app: asGiven(name), version: technical(version) };
   withPin(() =>
     confirmDialog(
-      'UPDATE NOW',
-      'Update ' + name + ' to ' + version + ' now?',
-      'NekoServer first takes a snapshot of ' +
-        name +
-        ', then updates it and checks that it works, signing in included. If anything fails, NekoServer undoes the update. ' +
-        name +
-        ' is offline for a few minutes. The update carries on if you close this page.',
-      'Update ' + name,
-      () => appAction('update-run', { app, sig }, 'Updating ' + name + '…')
+      '',
+      filled('Update {app} to {version} now?', named),
+      filled(
+        'NekoServer first takes a snapshot of {app}, then updates it and checks that it works, including signing in. If the check fails, NekoServer tries to restore the previous version. {app} is offline for a few minutes. The update continues if you close this page.',
+        named
+      ),
+      filled('Update {app}', named),
+      () => appAction('update-run', { app, sig }, filled('Updating {app}…', named))
     )
   );
 }
@@ -8968,13 +8979,13 @@ function waitingWhen(w, waiting, now = nowSeconds()) {
     return 'installs at the next update night (you chose it)';
   }
   if (waiting.some(o => o.approved)) {
-    return 'does not install by itself (you chose another version for the next update night)';
+    return 'won’t install automatically (you chose another version for the next update night)';
   }
   if (w.major) {
     return 'a new major version: it installs only when you choose it (read What changed first)';
   }
   if (!(numeric(w.installs_from) && w.installs_from <= now)) {
-    return 'installs from ' + day(w.installs_from);
+    return filled('installs from {day}', { day: day(w.installs_from) });
   }
   const settled = waiting.filter(o => !o.major && numeric(o.installs_from) && o.installs_from <= now);
   const newest = settled.reduce((a, o) => (numeric(o.first_seen) && o.first_seen > a.first_seen ? o : a), settled[0]);
@@ -8985,7 +8996,9 @@ function waitingWhen(w, waiting, now = nowSeconds()) {
 function waitingRow(app, name, w, waiting = [w]) {
   const row = el('div', 'row');
   const when = waitingWhen(w, waiting);
-  row.append(el('span', '', text(w.version, 'new version') + ' · found ' + day(w.first_seen) + ' · ' + when));
+  row.append(
+    el('span', '', joined([text(w.version, 'new version'), filled('found {day}', { day: day(w.first_seen) }), when]))
+  );
   const actions = el('div', 'update-actions');
   if (!(app in PART_NAMES)) {
     actions.append(
@@ -8999,7 +9012,11 @@ function waitingRow(app, name, w, waiting = [w]) {
     actions.append(
       button('Install at the next update night', () =>
         withPin(() =>
-          appAction('update-now', { app, sig: text(w.sig) }, name + ' will install at the next update night')
+          appAction(
+            'update-now',
+            { app, sig: text(w.sig) },
+            filled('{app} will install at the next update night', { app: asGiven(name) })
+          )
         )
       )
     );
@@ -9016,13 +9033,13 @@ function waitingRow(app, name, w, waiting = [w]) {
   return row;
 }
 /* How the app's last update ended: installed, or undone (its previous version runs). */
+const LAST_UPDATE = {
+  installed: 'Last update installed {time}',
+  undone: 'Last update undone {time}',
+  unfinished: 'Last update stopped half way, started {time}'
+};
 function lastUpdate(last) {
-  const said = {
-    installed: 'last update installed ',
-    undone: 'last update undone ',
-    unfinished: 'last update stopped half way, started '
-  }[last.result];
-  return said ? said + ago(last.at) : '';
+  return Object.hasOwn(LAST_UPDATE, last.result) ? filled(LAST_UPDATE[last.result], { time: ago(last.at) }) : '';
 }
 /* "Update night: passed", in the words the Backups page uses for the same job (it said
  * the report's own: "pass", "partial", "unknown (No recorded successful run)"). */
@@ -9031,17 +9048,25 @@ function jobLine(label, job) {
     return '';
   }
   if (!numeric(job.last_success) && !['running', 'fail', 'partial', 'stale'].includes(job.status)) {
-    return label + ': has not run yet';
+    return filled('{job}: not run yet', { job: label });
   }
-  const why = job.reason ? ' (' + text(job.reason) + ')' : '';
-  return label + ': ' + text(jobLabel(job), LABELS.unknown).toLowerCase() + why;
+  const named = { job: label, state: text(jobLabel(job), LABELS.unknown), why: text(job.reason) };
+  return job.reason ? filled('{job}: {state} ({why})', named) : filled('{job}: {state}', named);
 }
 function updateCard(u) {
   const app = text(u.app),
     name = APP_NAMES[app] || PART_NAMES[app] || app;
   const card = el('div', 'card');
   card.append(el('strong', '', name));
-  card.append(el('p', '', 'Installed: ' + text(u.installed, 'not checked yet')));
+  card.append(
+    el(
+      'p',
+      '',
+      text(u.installed)
+        ? filled('Installed: {version}', { version: technical(u.installed) })
+        : 'Installed: not checked yet'
+    )
+  );
   const history = object(u.history),
     last = object(history.last_update);
   if (!(app in PART_NAMES)) {
@@ -9051,7 +9076,9 @@ function updateCard(u) {
           'p',
           'section-note',
           joined([
-            'Last snapshot: ' + (numeric(history.last_snapshot) ? ago(history.last_snapshot) : 'none yet'),
+            numeric(history.last_snapshot)
+              ? filled('Last snapshot {time}', { time: ago(history.last_snapshot) })
+              : 'No snapshot yet',
             lastUpdate(last)
           ])
         ),
@@ -9072,38 +9099,42 @@ function appsTab(s) {
   const intro = el(
     'p',
     'section-note',
-    'NekoServer looks for new versions every day. Each one waits ' +
-      (numeric(found.settle_days) ? found.settle_days : 7) +
-      ' days, so there is time for a bad release to be reported. Then it installs on the weekly update night, one app at a time. To skip the wait, press Update now or Install at the next update night beside a version below. NekoServer takes a snapshot first, checks the app afterwards, and undoes the update if it fails. Bigger version jumps wait for you.'
+    counted(numeric(found.settle_days) ? found.settle_days : 7, {
+      one: 'NekoServer looks for new app versions every day. Each one waits {count} day, so there is time for a bad release to be reported. Then it installs on the weekly update night, one app at a time. To skip the wait, select Update now or Install at the next update night beside a version below. Before updating an app, NekoServer takes a snapshot. If the app fails its check afterwards, NekoServer tries to restore the previous version. Major version jumps wait for you.',
+      other:
+        'NekoServer looks for new app versions every day. Each one waits {count} days, so there is time for a bad release to be reported. Then it installs on the weekly update night, one app at a time. To skip the wait, select Update now or Install at the next update night beside a version below. Before updating an app, NekoServer takes a snapshot. If the app fails its check afterwards, NekoServer tries to restore the previous version. Major version jumps wait for you.'
+    })
   );
   const actions = el('div', 'update-actions');
   actions.append(
     button('Check for updates', () => withPin(() => appAction('update-check', {}, 'Looking for new versions…'))),
-    button('View log', () => showGuide('updates'))
+    button(UPDATE_GUIDE, () => showGuide('updates'))
   );
   const status = el(
     'p',
     'section-note',
-    joined([jobLine('Update night', job), check ? 'last check ' + ago(check.last_success) : ''])
+    joined([jobLine('Update night', job), check ? filled('Last check {time}', { time: ago(check.last_success) }) : ''])
   );
   const cards = found.apps.length
     ? found.apps.map(updateCard)
-    : [empty('No app versions are listed yet. Press Check for updates to look now.')];
+    : [empty('No app versions are listed yet. Select Check for updates to look now.')];
   const grid = el('div', 'card-grid two');
   grid.append(...cards);
   return [intro, actions, status, ...(s.updates.length ? [updatesBox(s.updates)] : []), grid];
 }
 function confirmUpgrade(tag) {
+  const named = { tag: technical(tag) };
   withPin(() =>
     confirmDialog(
-      'UPGRADE NEKOSERVER',
-      'Upgrade NekoServer to ' + tag + '?',
-      'NekoServer downloads ' +
-        tag +
-        ' and runs setup with your saved settings. It uses the checked, ready-made background program when there is one, or builds it on your server. Your apps may restart. Linux’s own package updates are not part of this. If the check afterwards fails, NekoServer tries to put your previous release back. You can close this page while it runs.',
+      '',
+      filled('Upgrade NekoServer to {tag}?', named),
+      filled(
+        'NekoServer downloads {tag} and runs setup with your saved settings. It uses the checked, ready-made background program when there is one, or builds it on your server. Your apps may restart. Linux updates are not part of this. If the check afterwards fails, NekoServer tries to restore your previous release. You can close this page while it runs.',
+        named
+      ),
       'Upgrade NekoServer',
       () =>
-        appAction('upgrade-nekoserver', { tag }, 'Upgrading NekoServer to ' + tag + '…', () => {
+        appAction('upgrade-nekoserver', { tag }, filled('Upgrading NekoServer to {tag}…', named), () => {
           state.upgradeAsked = state.status?.generated_at ?? null;
         })
     )
@@ -9127,7 +9158,10 @@ function upgradeStage(p) {
     const done = Math.min(runtime.crates_done, runtime.crates_total);
     return {
       step: 2,
-      words: 'Building the background program: ' + done + ' of ' + runtime.crates_total + ' crates compiled',
+      words: filled('Building the background program: {done} of {total} parts built', {
+        done,
+        total: runtime.crates_total
+      }),
       percent: 5 + Math.floor((65 * done) / Math.max(runtime.crates_total, 1))
     };
   }
@@ -9144,9 +9178,17 @@ function upgradeProgress(p) {
   bar.setAttribute('aria-valuenow', String(stage.percent));
   bar.setAttribute('aria-label', 'Upgrade progress');
   box.append(
-    el('p', '', 'Upgrading to ' + text(p.to, 'the new release') + ': step ' + stage.step + ' of ' + UPGRADE_STAGES),
+    el(
+      'p',
+      '',
+      filled('Upgrading to {release}: step {step} of {steps}', {
+        release: technical(text(p.to, '?')),
+        step: stage.step,
+        steps: UPGRADE_STAGES
+      })
+    ),
     bar,
-    el('p', 'section-note', stage.words + '. This page updates about once a minute.')
+    el('p', 'section-note', filled('{stage}. This page updates about once a minute.', { stage: stage.words }))
   );
   return box;
 }
@@ -9169,9 +9211,10 @@ function recommendedSourcesCard(s) {
     el(
       'p',
       '',
-      'This version of NekoServer recommends ' +
-        said +
-        '. Prowlarr does not have them yet. Do you want to add them? Sites that Cloudflare guards open through Byparr. Your own sources stay as they are.'
+      filled(
+        'This version of NekoServer recommends {sources}. Prowlarr does not have them yet. Do you want to add them? Sites that Cloudflare guards open through Byparr. Your own sources stay as they are.',
+        { sources: said }
+      )
     )
   );
   const answered = () => {
@@ -9181,11 +9224,11 @@ function recommendedSourcesCard(s) {
   const actions = el('div', 'update-actions');
   actions.append(
     button(
-      'Add the sources',
+      'Add these sources',
       () => withPin(() => appAction('update-sources', { answer: 'yes' }, 'Adding them to Prowlarr…', answered)),
       'button small'
     ),
-    button('No thanks', () =>
+    button('Don’t add them', () =>
       withPin(() => appAction('update-sources', { answer: 'no' }, 'Prowlarr stays as it is.', answered))
     )
   );
@@ -9212,17 +9255,15 @@ function betaChoice(r) {
   const onBeta = text(r.channel) === 'beta';
   const join = () =>
     confirmDialog(
-      'NEKOSERVER UPDATES',
+      'NEKOSERVER UPGRADE',
       'Join the beta?',
-      "Betas get new features first (2.0.0 brings Family Nest: backups at a family member's server), and they will have bugs. " +
-        'This page then offers you each beta as well as the stable releases. When automatic upgrades are on, the update night installs a beta like any other release. ' +
-        'You can leave the beta here at any time.',
+      'Betas get new features first, and they will have bugs. This page then offers you each beta as well as the stable releases. When automatic upgrades are on, the update night installs a beta like any other release. You can leave the beta here at any time.',
       'Join the beta',
       () => withPin(() => chooseChannel('beta'))
     );
   const leave = () =>
     confirmDialog(
-      'NEKOSERVER UPDATES',
+      'NEKOSERVER UPGRADE',
       'Leave the beta?',
       'From now on, you are offered only stable releases. Your server stays on the release it runs now until a newer stable release comes out.',
       'Leave the beta',
@@ -9240,12 +9281,12 @@ function betaChoice(r) {
  * long a release has waited; '' when the reading does not say. */
 function autoUpgradeWords(r) {
   if (r.auto_upgrade === false) {
-    return 'upgrades by itself: off';
+    return 'Automatic upgrades: off';
   }
   return r.auto_upgrade === true && numeric(r.settle_days)
     ? counted(r.settle_days, {
-        one: 'upgrades by itself after {count} day of waiting',
-        other: 'upgrades by itself after {count} days of waiting'
+        one: 'Upgrades automatically after a release has waited {count} day',
+        other: 'Upgrades automatically after a release has waited {count} days'
       })
     : '';
 }
@@ -9254,15 +9295,15 @@ function nekoserverTab(s) {
     job = s.backups.find(b => b.id === 'upgrade'),
     next = object(r.available);
   const nodes = [
-    el('p', '', 'This server runs NekoServer ' + s.version + '.'),
+    el('p', '', filled('This server runs NekoServer {version}.', { version: technical(s.version) })),
     el(
       'p',
       'section-note',
       joined([
-        'Channel: ' + text(r.channel, 'stable'),
-        numeric(r.checked_at) ? 'checked ' + ago(r.checked_at) : 'not checked yet',
+        filled('Channel: {channel}', { channel: technical(text(r.channel, 'stable')) }),
+        numeric(r.checked_at) ? filled('Checked {time}', { time: ago(r.checked_at) }) : 'Not checked yet',
         autoUpgradeWords(r),
-        jobLine('last upgrade', job)
+        jobLine('Last upgrade', job)
       ])
     )
   ];
@@ -9281,25 +9322,34 @@ function nekoserverTab(s) {
   if (sources) nodes.push(sources);
   const upgrade = object(r.upgrade_progress);
   if (text(upgrade.phase) === 'back_failed') {
-    // The upgrade's record stays until a person runs setup: nothing is at work.
+    // The upgrade's record stays until a person runs setup: nothing is at work. Only here
+    // is setup's command given: the way back itself failed, so a person must run it.
     nodes.push(
       el(
         'p',
         'callout',
         filled(
-          'The upgrade failed, and putting the previous release back failed too. Nothing fixes this by itself. On the server, run  {command}  in {folder}. App updates and the monthly check wait until then.',
-          { command: technical(SETUP_COMMAND), folder: text(upgrade.previous, 'the previous release’s folder') }
+          'The upgrade failed, and restoring the previous version failed too. App updates and the monthly check are paused. On the server, open {folder} and run  {command}  there.',
+          {
+            command: technical(SETUP_COMMAND),
+            folder: upgrade.previous ? technical(text(upgrade.previous)) : 'the previous release’s folder'
+          }
         )
       )
     );
   } else if (text(upgrade.phase) === 'back_waits') {
-    // Putting the previous release back waits for a restart or for a person: nothing is at work.
+    // Restoring the previous release waits for a restart or for a person: nothing is at
+    // work. The upgrade's own reason says which (a restart a system update asked for, or
+    // services to stop first), so the page never says to run the installation again.
     nodes.push(
       el(
         'p',
         'callout',
-        'The upgrade failed, and putting the previous release back is waiting for you: ' +
-          text(job?.reason, 'the last upgrade above says what to do.')
+        text(job?.reason)
+          ? filled('The upgrade failed. Restoring the previous version needs another step: {reason}', {
+              reason: text(job.reason)
+            })
+          : 'The upgrade failed. Restoring the previous version needs another step, which the last upgrade above names.'
       )
     );
   } else if (upgradeAtWork(r, s, state.upgradeAsked)) {
@@ -9322,9 +9372,10 @@ function nekoserverTab(s) {
       el(
         'p',
         '',
-        'Available: ' +
-          text(next.tag) +
-          (next.published_at ? ' · published ' + text(next.published_at).slice(0, 10) : '')
+        joined([
+          filled('Available: {tag}', { tag: technical(text(next.tag)) }),
+          next.published_at ? filled('published {date}', { date: text(next.published_at).slice(0, 10) }) : ''
+        ])
       )
     );
     if (r.put_back) {
@@ -9332,7 +9383,7 @@ function nekoserverTab(s) {
         el(
           'p',
           'section-note',
-          'The last try at this release failed, so it does not install by itself. The last upgrade above says why. Press Upgrade NekoServer to try again.'
+          'The last attempt at this release failed, so it won’t install automatically. The last upgrade above says why. Select Upgrade NekoServer to try again.'
         )
       );
     } else if (r.auto_upgrade && numeric(next.first_seen) && numeric(r.settle_days)) {
@@ -9343,9 +9394,10 @@ function nekoserverTab(s) {
           el(
             'p',
             'section-note',
-            'Installs by itself on the first update night from ' +
-              from.toLocaleDateString() +
-              '. Press Upgrade NekoServer to install it now.'
+            filled(
+              'Installs automatically on the first update night from {date}. Select Upgrade NekoServer to install it now.',
+              { date: from.toLocaleDateString() }
+            )
           ),
           'installs-by-itself'
         )
@@ -9385,7 +9437,7 @@ function nekoserverTab(s) {
       'p',
       'section-note',
       filled(
-        'An upgrade never updates Linux’s own packages. On Arch, a release that needs a new package stops and asks you to run  {command}  in a terminal, which updates the system first.',
+        'A NekoServer upgrade doesn’t install Linux updates. On Arch, a release that needs a new package stops and asks you to run  {command}  in a terminal, which updates the system first.',
         { command: technical(SETUP_COMMAND) }
       )
     )
@@ -9396,11 +9448,12 @@ function systemUpdateRow(u) {
   const row = el('div', 'row');
   const notes = [
     u.security ? 'security fix' : '',
-    u.reboot ? 'needs the computer to restart' : '',
-    ...words(u.restarts).map(r => 'restarts ' + text(r))
+    u.reboot ? 'needs your server to restart' : '',
+    ...words(u.restarts).map(r => filled('restarts {service}', { service: technical(text(r)) }))
   ];
+  const named = { name: technical(text(u.name)), from: technical(text(u.from)), to: technical(text(u.to)) };
   row.append(
-    el('span', '', text(u.name) + ' ' + (u.from ? text(u.from) + ' → ' : '') + text(u.to)),
+    el('span', '', u.from ? filled('{name} {from} → {to}', named) : filled('{name} {to}', named)),
     el('span', 'section-note', joined(notes))
   );
   return row;
@@ -9419,14 +9472,14 @@ function systemUpdatesNote(sys) {
   else installs = updateNightsNote(weekly, monthly);
   const recovery =
     sys?.rolling && monthly && sys?.boot_snapshots
-      ? ' OS recovery backup: that snapshot, taken before each monthly system update. After a bad update, start the computer from it in the boot menu.'
-      : ' OS recovery backup: NekoServer has not made one yet. The nightly host backup saves the system settings NekoServer manages, not the whole system drive.';
-  return (
-    installs +
+      ? 'OS recovery backup: that snapshot, taken before each monthly system update. After a bad update, start your server from it in the boot menu.'
+      : 'OS recovery backup: NekoServer has not made one yet. The nightly host backup saves the system settings NekoServer manages, not the whole system drive.';
+  return sentences(
+    installs,
     filled(
-      ' The app snapshots cannot undo a Linux, kernel or Docker upgrade. A move to a new Linux release (a new Ubuntu, say) is a separate step you do yourself. Running  {command}  also installs what NekoServer needs, and on Arch that updates the whole system.',
+      'The app snapshots cannot undo a Linux, kernel or Docker upgrade. A move to a new Linux release (a new Ubuntu, say) is a separate step you do yourself. Running  {command}  also installs what NekoServer needs, and on Arch that updates the whole system.',
       { command: technical(SETUP_COMMAND) }
-    ) +
+    ),
     recovery
   );
 }
@@ -9435,14 +9488,14 @@ function rollingUpdatesNote(monthly) {
   const rolling =
     'This Linux only updates as a whole, so it has no separate security updates for the weekly update night.';
   if (monthly)
-    return (
-      rolling +
-      ' NekoServer installs all system updates on the monthly night (the 1st), after the rest of that night’s work went well. It does so only after taking a snapshot of the system drive that the boot menu can start. Without such a snapshot, it leaves the updates to you. (The snapshot needs snapper with grub-btrfs and its grub-btrfsd service on, limine-snapper-sync and its service on, or openSUSE’s own.)'
+    return sentences(
+      rolling,
+      'NekoServer installs all system updates on the monthly night (the 1st), after the rest of that night’s work went well. It does so only after taking a snapshot of the system drive that the boot menu can start. Without such a snapshot, it leaves the updates to you. (The snapshot needs snapper with grub-btrfs and its grub-btrfsd service on, limine-snapper-sync and its service on, or openSUSE’s own.)'
     );
-  return (
-    rolling +
+  return sentences(
+    rolling,
     filled(
-      ' You switched off the monthly system updates in setup, so NekoServer does not install system updates. Update the system yourself. (Setting: {setting}.)',
+      'You switched off the monthly system updates in setup, so NekoServer does not install system updates. Update the system yourself. (Setting: {setting}.)',
       { setting: technical(MONTHLY_UPDATES_OFF) }
     )
   );
@@ -9483,27 +9536,27 @@ function systemTab(s) {
       'section-note',
       joined([
         text(sys.system, 'This system'),
-        numeric(sys.checked_at) ? 'checked ' + ago(sys.checked_at) : 'not checked yet'
+        numeric(sys.checked_at) ? filled('Checked {time}', { time: ago(sys.checked_at) }) : 'Not checked yet'
       ])
     )
   ];
-  const reasons = words(sys.restart_reasons)
-    .map(r => text(r))
-    .join('; ');
+  const reasons = { reasons: listed(words(sys.restart_reasons), 'plain') };
   if (sys.restart === 'required') {
-    nodes.push(el('p', 'callout', 'The computer needs a restart: ' + reasons + '.'));
+    nodes.push(el('p', 'callout', filled('Your server needs a restart: {reasons}.', reasons)));
   } else if (sys.restart === 'unknown' && numeric(sys.checked_at)) {
     nodes.push(
-      el('p', 'section-note', 'NekoServer cannot tell whether the computer needs a restart: ' + reasons + '.')
+      el('p', 'section-note', filled('NekoServer cannot tell whether your server needs a restart: {reasons}.', reasons))
     );
-  } else if (sys.restart === 'not_required' && reasons) {
-    nodes.push(el('p', 'section-note', 'No restart needed, as far as NekoServer can tell: ' + reasons + '.'));
+  } else if (sys.restart === 'not_required' && reasons.reasons) {
+    nodes.push(
+      el('p', 'section-note', filled('No restart needed, as far as NekoServer can tell: {reasons}.', reasons))
+    );
   }
   if (sys.unsupported) {
-    nodes.push(el('p', 'callout', text(sys.unsupported) + '.'));
+    nodes.push(el('p', 'callout', filled('{said}.', { said: text(sys.unsupported) })));
   }
   if (sys.security_note) {
-    nodes.push(el('p', 'section-note', text(sys.security_note) + '.'));
+    nodes.push(el('p', 'section-note', filled('{said}.', { said: text(sys.security_note) })));
   }
   if (numeric(sys.count)) {
     nodes.push(
@@ -9519,7 +9572,9 @@ function systemTab(s) {
     rows.append(...list(sys.updates).map(systemUpdateRow));
     nodes.push(rows);
   } else if (sys.note) {
-    nodes.push(el('p', '', 'NekoServer cannot tell which updates are waiting: ' + text(sys.note) + '.'));
+    nodes.push(
+      el('p', '', filled('NekoServer cannot tell which updates are waiting: {why}.', { why: text(sys.note) }))
+    );
   }
   nodes.push(el('p', 'section-note', systemUpdatesNote(sys)));
   return nodes;

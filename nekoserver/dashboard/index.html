@@ -429,20 +429,17 @@
         <section class="panel" data-page="updates">
           <header class="section-head with-cat" data-cat="updates">
             <div>
-              <span class="eyebrow">A SNAPSHOT BEFORE EVERY CHANGE</span>
               <h2>Updates</h2>
-              <p>
-                Before every app update, NekoServer takes a snapshot. It checks the app afterwards and undoes the update
-                if it fails.
-              </p>
             </div>
           </header>
           <div class="update-tabs" role="tablist" aria-label="What to update">
-            <button type="button" role="tab" id="tab-apps" data-tab="apps" aria-selected="true">Apps</button>
+            <button type="button" role="tab" id="tab-apps" data-tab="apps" aria-selected="true">App updates</button>
             <button type="button" role="tab" id="tab-nekoserver" data-tab="nekoserver" aria-selected="false">
-              NekoServer
+              NekoServer upgrade
             </button>
-            <button type="button" role="tab" id="tab-system" data-tab="system" aria-selected="false">System</button>
+            <button type="button" role="tab" id="tab-system" data-tab="system" aria-selected="false">
+              Linux updates
+            </button>
           </div>
           <div id="updates-tab" role="tabpanel"></div>
         </section>

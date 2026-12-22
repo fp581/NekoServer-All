@@ -114,7 +114,7 @@ class DashboardPageTests(unittest.TestCase):
             said[1],
             [
                 'installs at the next update night (you chose it)',
-                'does not install by itself (you chose another version for the next update night)',
+                'won’t install automatically (you chose another version for the next update night)',
             ],
         )
         self.assertIn(
@@ -144,7 +144,7 @@ class DashboardPageTests(unittest.TestCase):
         self.assertNotIn('Update now', part)
         self.assertNotIn('snapshot', part)
         self.assertIn('Update now', app)
-        self.assertIn('Last snapshot', app)
+        self.assertIn('No snapshot yet', app)
         # The same by the button's key and the line's part, whatever their words.
         tailscale = {'app': 'tailscale', 'installed': '1.104.7', 'waiting': [waiting], 'history': {}}
         jellyfin = {'app': 'jellyfin', 'installed': '10.11.2', 'waiting': [waiting], 'history': {}}
@@ -389,7 +389,7 @@ class DashboardPageTests(unittest.TestCase):
         """An update its journal still names (left broken, tried again each hour) is the
         card's last one, not the older update before it."""
         said = page(('lastUpdate', {'result': 'unfinished', 'at': 1000.0}), ('lastUpdate', {}))
-        self.assertTrue(said[0].startswith('last update stopped half way, started '), said[0])
+        self.assertTrue(said[0].startswith('Last update stopped half way, started '), said[0])
         self.assertEqual(said[1], '')
 
     def test_the_updates_page_says_a_jobs_state_in_the_pages_words(self):
@@ -400,21 +400,21 @@ class DashboardPageTests(unittest.TestCase):
                 'jobLine',
                 ['Update night', {'id': 'updates', 'status': 'unknown', 'reason': 'No recorded successful run'}],
             ),
-            ('jobLine', ['last upgrade', {'id': 'upgrade', 'status': 'pass', 'last_success': 1000.0}]),
+            ('jobLine', ['Last upgrade', {'id': 'upgrade', 'status': 'pass', 'last_success': 1000.0}]),
             (
                 'jobLine',
-                ['last upgrade', {'id': 'upgrade', 'status': 'partial', 'last_success': 1.0, 'reason': 'Put back'}],
+                ['Last upgrade', {'id': 'upgrade', 'status': 'partial', 'last_success': 1.0, 'reason': 'Put back'}],
             ),
             ('jobLine', ['Update night', {'id': 'updates', 'status': 'fail', 'reason': 'Docker is not running'}]),
-            ('jobLine', ['last upgrade', None]),
+            ('jobLine', ['Last upgrade', None]),
         )
         self.assertEqual(
             said,
             [
-                'Update night: has not run yet',
-                'last upgrade: passed',
-                'last upgrade: incomplete (Put back)',
-                'Update night: failed (Docker is not running)',
+                'Update night: not run yet',
+                'Last upgrade: Passed',
+                'Last upgrade: Incomplete (Put back)',
+                'Update night: Failed (Docker is not running)',
                 '',
             ],
         )
@@ -1184,7 +1184,7 @@ class CatCompanionTests(unittest.TestCase):
             ('upgradeStage', None),
         )
         self.assertEqual([s['step'] for s in (downloading, preparing, compiling, set_up, checking)], [1, 2, 2, 3, 4])
-        self.assertIn('20 of 40 crates compiled', compiling['words'])
+        self.assertIn('20 of 40 parts built', compiling['words'])
         self.assertEqual(compiling['percent'], 5 + 65 // 2)
         self.assertIn('40 of 40', too_many['words'])  # never past the whole
         self.assertEqual(too_many['percent'], 70)
@@ -1425,11 +1425,11 @@ class CatCompanionTests(unittest.TestCase):
             return status(nekoserver_release=release, backups=[])
 
         due, skipped = page(('nekoserverWords', reading(False)), ('nekoserverWords', reading(True)))
-        self.assertIn('Installs by itself', due)
-        self.assertNotIn('Installs by itself', skipped)
+        self.assertIn('Installs automatically', due)
+        self.assertNotIn('Installs automatically', skipped)
         self.assertIn('installs-by-itself', marks('nekoserverWords', reading(False)))
         self.assertNotIn('installs-by-itself', marks('nekoserverWords', reading(True)))
-        self.assertIn('failed, so it does not install by itself', skipped)
+        self.assertIn('failed, so it won’t install automatically', skipped)
         self.assertIn('shown["put_back"]', (ROOT / 'runtime/src/collect.rs').read_text())
 
     def test_a_way_back_that_failed_says_what_to_run_not_that_an_upgrade_is_at_work(self):
@@ -1446,7 +1446,9 @@ class CatCompanionTests(unittest.TestCase):
         )
         self.assertIn('An upgrade is running', going_back)
         self.assertNotIn('An upgrade is running', back_failed)
-        self.assertIn('sudo bash install.sh  in /srv/nekoserver/v8.0.0.', back_failed)
+        # Both failed: what is paused, then the real folder and the command, nothing else to do.
+        self.assertIn('App updates and the monthly check are paused', back_failed)
+        self.assertIn('open /srv/nekoserver/v8.0.0 and run  sudo bash install.sh  there.', back_failed)
         # Waiting for a restart (or for stuck services to be stopped): what to do, not "at work".
         self.assertNotIn('An upgrade is running', back_waits)
         at_work = [
@@ -1454,7 +1456,11 @@ class CatCompanionTests(unittest.TestCase):
             for phase in ('going_back', 'back_failed', 'back_waits')
         ]
         self.assertEqual(at_work, [True, False, False])
-        self.assertIn('back is waiting for you: restart the computer, and the way back finishes', back_waits)
+        # Waiting: the upgrade's own reason (here a restart), never setup's command.
+        self.assertIn('needs another step: restart the computer, and the way back finishes', back_waits)
+        self.assertNotIn('run  sudo bash install.sh  there', back_waits)
+        # The general update error keeps the command out.
+        self.assertNotIn('sudo bash install.sh  there', going_back)
 
     def test_the_nekoserver_tab_distinguishes_first_check_from_no_release_listed(self):
         unchecked, checked = page(
@@ -2276,10 +2282,10 @@ class UpdatesSettingsTests(unittest.TestCase):
             return status(nekoserver_release=release, backups=[])
 
         off, on = page(('nekoserverWords', reading(False)), ('nekoserverWords', reading(True)))
-        self.assertIn('upgrades by itself: off', off)
-        self.assertNotIn('Installs by itself', off)
-        self.assertIn('upgrades by itself after 14 days', on)
-        self.assertIn('Installs by itself', on)
+        self.assertIn('Automatic upgrades: off', off)
+        self.assertNotIn('Installs automatically', off)
+        self.assertIn('Upgrades automatically after a release has waited 14 days', on)
+        self.assertIn('Installs automatically', on)
         self.assertNotIn('installs-by-itself', marks('nekoserverWords', reading(False)))
         self.assertIn('installs-by-itself', marks('nekoserverWords', reading(True)))
 
