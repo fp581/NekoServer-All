@@ -13242,7 +13242,7 @@ function route() {
   keepTargetOf(state.route);
   state.routed = true; // the other pages are hidden from here on: only this page's cats load
   $('page-title').textContent = ROUTES[state.route];
-  document.title = 'NekoServer · ' + ROUTES[state.route];
+  document.title = filled('NekoServer · {page}', { page: ROUTES[state.route] });
   markActive();
   if (errors) {
     requestAnimationFrame(() => $('help-errors').scrollIntoView());
