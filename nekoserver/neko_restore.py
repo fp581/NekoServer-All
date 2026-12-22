@@ -76,6 +76,15 @@ SKIPPED_HINT = (
 # (or be the card this tool runs from).
 CARD_ROOTS = ('/media/', '/run/media/', '/mnt/')
 UNUSABLE = 'unusable %s: %s'
+# A number of files, as a whole phrase for each plural form (English: "one" and "other").
+FILES = {'one': '%d file', 'other': '%d files'}
+
+
+def plural_form(n):
+    """The plural form of `n` (CLDR names; English: "one" for exactly 1, else "other")."""
+    return 'one' if n == 1 else 'other'
+
+
 PROGRESS_FORMAT = 'neko-restore-progress'
 PROGRESS_LIMIT = 1 << 30
 PROGRESS_LINE = 65536
@@ -1319,12 +1328,15 @@ def version_said(raw, text, labels):
     if not holds_text(path, text):
         return None
     copies = line.get('copies') if isinstance(line.get('copies'), list) else []
-    held = ', '.join(
-        '%s: %s' % (labels.get(c.get('volume_id'), 'an unknown card'), show(str(c.get('state'))))
+    held = [
+        '  %s: %s' % (labels.get(c.get('volume_id'), 'a card this inventory does not name'), show(str(c.get('state'))))
         for c in copies
         if isinstance(c, dict)
-    )
-    return '%s (%s bytes): %s' % (show(path), line.get('byte_size'), held or 'no copy known')
+    ]
+    if not held:
+        return '%s (%s bytes): no card is known to hold a copy' % (show(path), line.get('byte_size'))
+    # Each card that holds a copy on its own line, under the file.
+    return '\n'.join(['%s (%s bytes), on these cards:' % (show(path), line.get('byte_size')), *held])
 
 
 # ---- the commands ---------------------------------------------------------------------
@@ -1391,7 +1403,7 @@ def cmd_list(card, args, say):
     for where_, why in unusable:
         say(UNUSABLE % (where_, why))
     # In words: "0 file(s)" read like a fault in the tool, not like a count.
-    say('%d %s' % (len(records), 'file' if len(records) == 1 else 'files'))
+    say(FILES[plural_form(len(records))] % len(records))
     return 1 if unusable else 0
 
 
@@ -1429,7 +1441,9 @@ def cmd_restore(card, args, say):
     counts = {}
     for row in report:
         counts[row['outcome']] = counts.get(row['outcome'], 0) + 1
-    say(', '.join('%s %d' % kv for kv in sorted(counts.items())))
+    # One line for each outcome ("restored 2"), in the order of their names.
+    for outcome, count in sorted(counts.items()):
+        say('%s %d' % (outcome, count))
     if counts.get('skipped') and not args.rename:
         say(SKIPPED_HINT)
     for where_, why in unusable:

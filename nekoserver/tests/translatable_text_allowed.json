@@ -545,17 +545,6 @@
    "spliced value": 1
   }
  },
- "neko_restore.py": {
-  "cmd_list": {
-   "grammar in code": 1
-  },
-  "cmd_restore": {
-   "English list": 1
-  },
-  "version_said": {
-   "English list": 1
-  }
- },
  "network_access.py": {
   "keep_saved": {
    "spliced value": 1
