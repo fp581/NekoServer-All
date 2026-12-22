@@ -4,6 +4,8 @@ the optional parts a person can switch on or off before setup starts.
 The step titles themselves live in wizard.STEPS (the terminal shows them too); this
 module adds the one-line explanation under each."""
 
+from translatable import filled
+
 # What each step does, in one line a person who never ran a server can follow.
 STEP_EXPLANATIONS = {
     'system': 'Checks this PC: processor, memory, Python, Docker, firewall and the Linux it runs. Where SELinux is on, adds NekoServer\'s rules to it.',
@@ -422,16 +424,23 @@ def offered(config, extra):
     return not extra.get('needs') or any(counts(now, other) for other in extra['needs'])
 
 
-# ---- the review before anything is installed ("Ready to install NekoServer")
-REVIEW_TITLE = 'Ready to install NekoServer'
+# ---- the review before anything is installed ("Review your installation")
+REVIEW_TITLE = 'Review your installation'
 REVIEW_TITLE_AGAIN = 'Review your changes'
-# Under the review's title, and beside Continue on the page before it. On a server that is
-# set up already its apps are there: what holds is that nothing changes before the button.
-REVIEW_INTRO = 'The programs setup needs are installed. Setup installs the apps you chose after you approve. Check your choices first.'
-REVIEW_INTRO_AGAIN = 'Check your choices. Setup makes these changes after you approve.'
-CHOOSE_NOTE = 'The programs setup needs are installed. Setup installs the apps you chose after you approve. Next, you choose where to store your apps and files.'
+# Under the review's title. A first install's says what is installed already and what is
+# not (said once on each page: here, and beside Continue on the page before). On a server
+# that is set up already its apps are there: what holds is that nothing changes before the button.
+REVIEW_INTRO = 'Your selected apps are installed when you press Install selected apps. Check your choices first.'
+REVIEW_INTRO_AGAIN = 'Check your choices. Setup makes these changes when you press Apply these changes.'
+# Said once, on the first page of a first install (and of setup started again from saved
+# answers): setup has installed its own tools by then, and none of the apps.
+SETUP_TOOLS_READY = "Setup tools installed. Your selected apps haven't been installed yet."
+CHOOSE_NOTE = (
+    SETUP_TOOLS_READY
+    + " Next, choose where to store your apps and files. You'll review your choices before installation."
+)
 CHOOSE_NOTE_AGAIN = (
-    'Setup makes your changes after you approve. Press Continue to check your drives and other settings.'
+    'Setup makes your changes after you approve them. Press Continue to check your drives and other settings.'
 )
 STORAGE_HEADING = 'Where your apps and files are stored'
 INSTALL = 'Install selected apps'
@@ -447,20 +456,22 @@ ALWAYS = (
 # gets there (this list shrinks as each gets a page of its own).
 # The drives are not among them any more: the storage page comes before the review.
 ASKED_DURING = {
-    'notifications': 'your ntfy notification address: the address your phone subscribes to for server alerts',
-    'heartbeat': 'the check-in address of your outage service',
-    'assistant': 'which AI model to use',
-    'download_vpn': "where your VPN provider's file is, if none is saved yet (and its login, if it needs one)",
-    'phone': 'signing in to Tailscale, and setting up your phone',
+    'notifications': 'Your ntfy notification address: the address your phone subscribes to for server alerts',
+    'heartbeat': 'The check-in address of your outage service',
+    'assistant': 'Which AI model to use',
+    'download_vpn': "Where your VPN provider's file is, if none is saved yet (and its login, if it needs one)",
+    'phone': 'Signing in to Tailscale, and setting up your phone',
     # Asked right after Tailscale and the drives: a new home answers "No, this is a new home".
-    'family_nest': 'whether to restore your folders from a Family Nest (with its Recovery Kit and passphrase)',
+    'family_nest': 'Whether to restore your folders from a Family Nest (with its Recovery Kit and passphrase)',
 }
+# The phone's line on a server already signed in to Tailscale: only the phone is asked.
+PHONE_ONLY = 'Setting up your phone'
 
 
-SOURCES_ASKED = 'which download sources to add (the recommended ones are ticked), once Prowlarr runs'
+SOURCES_ASKED = 'Which download sources to add (the recommended ones are selected), once Prowlarr runs'
 # The monthly-backup step asks for it on a first install (modules/maintenance.py), unless
 # it was chosen on the accounts page before the review (account_store.ask_ahead).
-BACKUP_PASSWORD_ASKED = 'choose a password to encrypt your saved app logins. Enter it twice'
+BACKUP_PASSWORD_ASKED = 'A password to encrypt your saved app logins, entered twice'
 
 
 def apps_to_install(config, now):
@@ -499,7 +510,7 @@ def review(config):
         if extra['part'] in ('extras', 'storage') and now[extra['id']] and offered(config, extra)
     ]
     left_out = left_out_titles(now)
-    asked = [words for key, words in ASKED_DURING.items() if key not in now or counts(now, key)]
+    asked = [asked_words(key) for key in ASKED_DURING if key not in now or counts(now, key)]
     if neko_common.media_group(config, 'downloads'):
         # Only with the download apps: asking for sources needs Prowlarr running.
         asked.append(SOURCES_ASKED)
@@ -509,12 +520,46 @@ def review(config):
     if extras:
         sections.append(('Extras', extras))
     if left_out:
-        sections.append(
-            ('Left out', [title + ' (if this server has it, it stops and its data stays saved)' for title in left_out])
-        )
+        sections.append(('Left out', [filled(LEFT_OUT, app=title) for title in left_out]))
     sections += kept_or_made(again)
-    sections.append(('Setup stops to ask you', [words[0].upper() + words[1:] for words in asked]))
+    sections.append(('Setup stops to ask you', asked))
     return sections
+
+
+LEFT_OUT = '{app} (if this server has it, it stops and its data stays saved)'
+
+
+def asked_words(key):
+    """What setup stops to ask for this part: the phone's line names Tailscale's sign-in only
+    while this server is not signed in to Tailscale."""
+    if key == 'phone' and tailscale_signed_in():
+        return PHONE_ONLY
+    return ASKED_DURING[key]
+
+
+# How long an answer of tailscale_signed_in is used again: the setup window asks for the
+# review every second while its first pages are open.
+SIGNED_IN_SECONDS = 30
+_signed_in = {'at': None, 'value': False}
+
+
+def tailscale_signed_in(now=None):
+    """This server is signed in to Tailscale now (tailscale status says Running). False when
+    Tailscale is not installed yet or cannot be asked."""
+    import shutil
+    import time
+
+    now = time.monotonic() if now is None else now
+    if _signed_in['at'] is not None and now - _signed_in['at'] < SIGNED_IN_SECONDS:
+        return _signed_in['value']
+    value = False
+    if shutil.which('tailscale'):
+        import phone_status
+
+        status = phone_status.read_status()
+        value = status is not None and status['BackendState'] == 'Running'
+    _signed_in.update(at=now, value=value)
+    return value
 
 
 def backup_chosen_ahead():
@@ -547,7 +592,7 @@ def kept_or_made(again):
     happens = UPDATE_HAPPENS if again else FIRST_HAPPENS
     return [
         ('Always set up', always),
-        ('What happens next', [happens, 'It never formats a drive and never deletes your files.']),
+        ('What happens next', [happens, 'Setup never formats a drive and never deletes your files.']),
     ]
 
 

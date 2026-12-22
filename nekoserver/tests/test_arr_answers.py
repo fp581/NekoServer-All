@@ -55,7 +55,9 @@ class OddArrAnswers(unittest.TestCase):
                 mock.patch.object(connect.account_store, 'get', return_value={'username': 'u', 'password': 'p'}),
                 redirect_stdout(StringIO()) as said,
             ):
-                with self.assertRaisesRegex(RuntimeError, 'Download-client setup incomplete: sonarr'):
+                with self.assertRaisesRegex(
+                    RuntimeError, "The download app couldn't be connected to every app: sonarr"
+                ):
                     connect.configure_download_clients(root, False, apps=('sonarr',), verify_qbit=False)
                 self.assertIn('not what its API gives', said.getvalue())
 

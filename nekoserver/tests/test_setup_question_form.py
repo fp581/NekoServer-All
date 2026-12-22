@@ -247,7 +247,7 @@ class WindowTests(unittest.TestCase):
         seen = self.page([self.asked(question, choose=2)])
         self.assertEqual(seen['prompt'], 'Which one?')
         self.assertEqual([option[:2] for option in seen['options']], [['1', 'First'], ['2', 'Second']])
-        self.assertEqual(seen['placeholder'], 'Leave it empty to use: 1')
+        self.assertEqual(seen['placeholder'], 'Leave it empty to use 1')
         self.assertEqual(seen['context'], 'Zuerst dies.')  # the numbered lines are the buttons
         self.assertEqual(seen['posts'], [['api/answer', {'seq': 9, 'text': '2'}]])
 
@@ -296,7 +296,7 @@ class WindowTests(unittest.TestCase):
         seen = self.page([self.asked(question)])
         self.assertEqual(seen['prompt'], 'Number of the SSD')
         self.assertEqual([option[:2] for option in seen['options']], [['1', 'sdb'], ['2', 'sdc']])
-        self.assertEqual(seen['placeholder'], 'Leave it empty to use: 2, the recommended one')
+        self.assertEqual(seen['placeholder'], 'Leave it empty to use 2, the recommended one')
         self.assertEqual(seen['context'], 'Now choose.')
 
     def test_the_finishing_lines_leave_out_the_rules_and_title_by_their_kind(self):

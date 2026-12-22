@@ -25,6 +25,7 @@ import guided_setup
 import host
 import known_fixes
 import resume_checks
+from translatable import filled, listed
 from neko_common import (
     atomic_json,
     mount_path,
@@ -1094,7 +1095,7 @@ def blocked(held):
     return {
         'status': 'blocked',
         'waiting_for': held,
-        'reason': 'Waits for ' + ', '.join(title(n) for n in held) + ' to finish first',
+        'reason': filled('Waiting for {steps} to finish first', steps=listed([title(n) for n in held])),
     }
 
 

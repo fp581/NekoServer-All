@@ -1884,14 +1884,14 @@ class OnboardingCompletionTests(unittest.TestCase):
             config = {'data_mount': d, 'profiles': {'full': ['onboarding']}, 'media': {'services': ['jellyfin']}}
             wizard.finishing_screen(config, states, output=out.append)
             text = '\n'.join(out)
-            self.assertIn('NekoServer is ready!', text)
-            self.assertIn('Playback verification pending', text)
-            self.assertIn('Play a film or show in Jellyfin once to be sure', text)
+            self.assertIn('  Setup complete\n', text)
+            self.assertIn('Playback not tested yet', text)
+            self.assertIn('Play a film or show in Jellyfin once.', text)
             # "It worked" on the finishing page ends it, as a yes given during an earlier run does.
             finish_states.record_test(config, 'play_video', finish_states.SEEN)
             out = []
             wizard.finishing_screen(config, states, output=out.append)
-            self.assertNotIn('Playback verification pending', '\n'.join(out))
+            self.assertNotIn('Playback not tested yet', '\n'.join(out))
 
 
 class DashboardFingerprintTests(unittest.TestCase):
@@ -2682,7 +2682,7 @@ class SonarRefactorTests(unittest.TestCase):
         ):
             failed = first_checkup.run_jobs({}, lines.append, None)
         self.assertEqual(failed, ['b', 'c'])
-        self.assertIn('    done in part: one folder skipped', lines)
+        self.assertIn('    finished, but left something out: one folder skipped', lines)
         self.assertTrue(any('journalctl -u c.service' in line for line in lines))
 
 

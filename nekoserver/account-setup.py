@@ -12,6 +12,7 @@ import account_store
 import account_setup
 import setup_progress
 from guided_setup import terminal_qr
+from translatable import filled, listed, technical
 from modules.accounts import finish_pending, where_saved
 from types import SimpleNamespace
 from neko_common import (
@@ -67,10 +68,9 @@ def show_refused(screen):
     they come from is root's alone) and only on a terminal screen: never into a pipe, a
     file or a log, where a password would stay behind."""
     if os.geteuid() != 0:
-        return (
-            'Run it with sudo (only the administrator may see the passwords):  sudo python3 '
-            + str(Path(__file__).resolve())
-            + ' show'
+        return filled(
+            'Run it with sudo (only the administrator may see the passwords):  {command}',
+            command=technical('sudo python3 ' + str(Path(__file__).resolve()) + ' show'),
         )
     if not screen.isatty():
         return (
@@ -152,11 +152,16 @@ def show(settings, app=None, prompt=input, output=print, qr=terminal_qr, screen=
     try:
         logins = saved_logins(settings)
     except RuntimeError as exc:
-        output('The saved logins could not be read: ' + str(exc) + '. Check that the SSD is connected, then try again.')
+        output(
+            filled(
+                "The saved logins couldn't be read: {why}. Check that the apps drive is connected, then try again.",
+                why=str(exc),
+            )
+        )
         return 2
     except (OSError, ValueError, KeyError, TypeError):
         output(
-            'The saved logins could not be read. Check that the SSD is connected and that the settings file '
+            "The saved logins couldn't be read. Check that the apps drive is connected and that the settings file "
             'is the one setup uses (add  --config /path/to/my-config.json), then try again.'
         )
         return 2
@@ -170,11 +175,11 @@ def show(settings, app=None, prompt=input, output=print, qr=terminal_qr, screen=
     key = app.strip().lower().replace('-', '_')
     if key not in logins:
         output(
-            'There is no saved login called "'
-            + app
-            + '". Saved: '
-            + ', '.join(name for name in account_store.APPS if name in logins)
-            + '.'
+            filled(
+                'There is no saved login called "{app}". Saved logins: {saved}.',
+                app=app,
+                saved=listed([name for name in account_store.APPS if name in logins], 'plain'),
+            )
         )
         return 2
     show_entry(key, logins[key], prompt, output, qr, hints)
@@ -326,7 +331,12 @@ def pass_on_qbittorrent(settings, config, apps, before, run=subprocess.run):
     managers = [app for app in ('sonarr', 'radarr', 'lidarr') if app in media_services(config)]
     if not managers:
         return True
-    print('qBittorrent: its login changed; passing it on to the download client in ' + ', '.join(managers))
+    print(
+        filled(
+            'qBittorrent: its login changed; passing it on to the download client in {apps}.',
+            apps=listed(managers),
+        )
+    )
     script = Path(__file__).with_name('media-connect.py')
     # It writes to the apps and may restart qBittorrent: never in the middle of a backup,
     # an app update or a drive job, which hold this lock.

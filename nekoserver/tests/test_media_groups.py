@@ -281,7 +281,7 @@ class TurnedOffLaterTests(unittest.TestCase):
         before = sorted(str(p.relative_to(folder)) for p in folder.rglob('*') if p.is_file())
         self.assertEqual(guided_setup.settle_no_with_apps(ctx), ['navidrome', 'lidarr'])
         said = '\n'.join(ctx.logs)
-        self.assertIn('a group this server already has (Navidrome, Lidarr). They are stopped in this run', said)
+        self.assertIn('a group this server already has (Navidrome and Lidarr). They are stopped in this run', said)
         self.assertIn('Nothing is deleted', said)
         # The media step then stops exactly those, and never removes a volume or a file.
         run = mock.Mock()

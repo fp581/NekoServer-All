@@ -248,13 +248,12 @@ button:disabled {
 .notice strong {
   color: var(--amber);
 }
-/* One line each, so the strip's height never depends on the words (a long program name
-   is cut short here; the notice's title has it whole). */
+/* The words wrap on a narrow screen (a phone, a longer translation): both notices share
+   one cell of the strip (.notices), so it is as tall as the longer one and does not jump
+   when the other is shown. */
 .notice > span:last-child {
   min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 .notice.calm {
   background: var(--surface);
@@ -693,6 +692,21 @@ main > section {
   display: block;
   color: var(--muted);
   font-size: 12px;
+}
+/* A step's status after its title, on the same line while it fits, wrapping after it on a
+   narrow screen. */
+.steps .step-status {
+  margin-inline-start: 0.6em;
+  color: var(--muted);
+}
+.steps .step-status:empty {
+  display: none;
+}
+.steps .needs_setup .step-status {
+  color: var(--amber);
+}
+.steps .failed .step-status {
+  color: var(--red);
 }
 /* a question, answered here or in the terminal */
 .ask {

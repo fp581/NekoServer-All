@@ -28,7 +28,7 @@ from modules import capacity, notifications, storage  # noqa: E402
 
 GIB = 1024**3
 
-PREREQUISITES = 'The programs setup needs are installed. Setup installs the apps you chose after you approve.'
+PREREQUISITES = "Setup tools installed. Your selected apps haven't been installed yet."
 WINDOW = (ROOT / 'setup-gui' / 'index.html').read_text(encoding='utf-8')
 
 
@@ -46,7 +46,7 @@ class UpdatesStepTests(unittest.TestCase):
         self.assertNotIn('monthly checkup', said)
         self.assertIn('weekly app updates and a monthly backup check', ' '.join(wizard.WELCOME))
         self.assertIn(
-            'the weekly app updates and the monthly backup check run on their own', said_as_one(wizard.NEXT_DONE)
+            'the weekly app updates and the monthly backup check are scheduled', said_as_one(wizard.NEXT_DONE)
         )
 
     def test_the_steps_explanation_says_what_each_job_does(self):
@@ -58,10 +58,12 @@ class UpdatesStepTests(unittest.TestCase):
 
 class NothingInstalledYetTests(unittest.TestCase):
     def test_a_first_install_says_the_packages_are_in_and_the_apps_wait_for_the_approval(self):
-        for words in (explanations.REVIEW_INTRO, explanations.CHOOSE_NOTE, wizard.what_found({'kind': 'saved'})[0]):
+        # Said once on a first install's way to the review (not again in the review's intro).
+        for words in (explanations.CHOOSE_NOTE, wizard.what_found({'kind': 'saved'})[0]):
             with self.subTest(words=words):
                 self.assertIn(PREREQUISITES, words)
                 self.assertNotIn('Nothing', words.split(PREREQUISITES)[0])
+        self.assertNotIn(PREREQUISITES, explanations.REVIEW_INTRO)
         # The window's own first words, before setup's answer replaces them, are the same.
         # (Prettier wraps the window's long lines: read them as one.)
         window = ' '.join(WINDOW.split())
@@ -77,7 +79,7 @@ class NothingInstalledYetTests(unittest.TestCase):
 class BackupPasswordTests(unittest.TestCase):
     def test_the_question_says_what_the_password_encrypts(self):
         self.assertEqual(
-            explanations.BACKUP_PASSWORD_ASKED, 'choose a password to encrypt your saved app logins. Enter it twice'
+            explanations.BACKUP_PASSWORD_ASKED, 'A password to encrypt your saved app logins, entered twice'
         )
         said = []
         # No try at all: only the words before the password are said, and no key is made.
@@ -124,13 +126,11 @@ class DriveRoleTests(unittest.TestCase):
 
 class FinishStateTests(unittest.TestCase):
     def test_the_login_state_is_login_verified_and_says_what_that_means(self):
-        self.assertIn(('login', 'Login verified'), wizard.APP_STATES)
+        self.assertIn(('login', 'Login details verified'), wizard.APP_STATES)
         verified = finish_states.login({'logins': {'jellyfin': 'verified'}}, 'jellyfin', True)
-        self.assertEqual(wizard.state_said(verified), 'done (NekoServer used the saved login successfully)')
+        self.assertEqual(wizard.state_said(verified), 'done (NekoServer signed in with the saved login)')
         refused = finish_states.login({'logins': {'jellyfin': 'needs_setup'}}, 'jellyfin', True)
-        self.assertEqual(
-            wizard.state_said(refused), "needs fixing (NekoServer couldn't sign in with the saved credentials)"
-        )
+        self.assertEqual(wizard.state_said(refused), "failed (NekoServer couldn't sign in with the saved login)")
 
 
 class QuestionWordsTests(unittest.TestCase):
@@ -172,7 +172,7 @@ class CardAndAccessWordsTests(unittest.TestCase):
     def test_the_alerts_address_is_the_ntfy_address_the_phone_subscribes_to(self):
         said = 'Your ntfy notification address: the address your phone subscribes to for server alerts'
         self.assertIn(said, Path(notifications.__file__).read_text(encoding='utf-8'))
-        self.assertEqual(explanations.ASKED_DURING['notifications'], said[0].lower() + said[1:])
+        self.assertEqual(explanations.ASKED_DURING['notifications'], said)
 
 
 class QuestionWordsSecondRoundTests(unittest.TestCase):
@@ -204,14 +204,14 @@ class StepInstructionsTests(unittest.TestCase):
             said.append, 'Phone', ['Open the app'], 'Enter: done', guided_setup.no_label('phone_ready')
         )
         self.assertIn(
-            'Then come back to the terminal. Answer No (in the setup window: Not yet) to see the steps again '
-            'and try once more. Enter: done',
+            'Then come back to the terminal. To see the steps again and try once more, answer No (in the setup '
+            'window: Not yet, show the steps again). Enter: done',
             said,
         )
         said = []
         guided_setup.show_step(said.append, 'Phone', ['Open the app'], 'Enter: done', guided_setup.no_label(None))
         self.assertIn(
-            'Then come back to the terminal. Answer No to see the steps again and try once more. Enter: done', said
+            'Then come back to the terminal. To see the steps again and try once more, answer No. Enter: done', said
         )
 
 
@@ -288,27 +288,27 @@ class FinishHeadlineTests(unittest.TestCase):
         heading, more, lines = self.heading(
             a_summary('ready', backups, {'maintenance': 'success', 'app_backup': 'success'})
         )
-        self.assertEqual(heading, 'Installation complete. Your backups and updates now run on their own.')
+        self.assertEqual(heading, 'Setup complete. Backups and updates are scheduled.')
         self.assertEqual(more, 'The checks below show what NekoServer has tested and what you can still try.')
         self.assertEqual(lines[1:3], ['How things stand: ' + heading, more])
 
     def test_ready_without_them_keeps_the_plain_headline(self):
         heading, more, _ = self.heading(a_summary('ready', [], {}))
-        self.assertEqual((heading, more), ('NekoServer is ready.', ''))
+        self.assertEqual((heading, more), ('Setup complete.', ''))
 
     def test_something_waiting_is_setup_is_incomplete(self):
         heading, more, _ = self.heading(a_summary('pending', [], {}))
-        self.assertEqual((heading, more), ('Not finished yet. What is left is listed below.', ''))
+        self.assertEqual((heading, more), ("Setup isn't finished yet. What is left is listed below.", ''))
         self.assertNotIn('Your apps are installed', json.dumps(wizard.OUTCOMES))
 
     def test_something_failed_is_setup_needs_attention(self):
         heading, more, _ = self.heading(a_summary('attention', [], {}))
-        self.assertEqual((heading, more), ('Setup needs attention.', ''))
+        self.assertEqual((heading, more), ("Setup isn't finished yet. Something failed: it is listed below.", ''))
 
     def test_a_failed_maintenance_step_is_not_scheduled(self):
         backups = [{'id': 'applications', 'step': 'app_backup', **DONE}]
         summary = a_summary('ready', backups, {'maintenance': 'failed', 'app_backup': 'success'})
-        self.assertEqual(wizard.finish_heading(summary), ('NekoServer is ready.', ''))
+        self.assertEqual(wizard.finish_heading(summary), ('Setup complete.', ''))
 
 
 class InitialBackupsTests(unittest.TestCase):
@@ -348,7 +348,7 @@ class LastLinesTests(unittest.TestCase):
     def test_scheduled_says_installation_complete(self):
         text = self.screen({'maintenance': {'status': 'success'}, 'app_backup': {'status': 'success'}})
         self.assertIn(said_as_one(wizard.NEXT_DONE), text)
-        self.assertIn('Installation complete. The nightly backups', text)
+        self.assertIn('Setup complete. The nightly backups', text)
 
     def test_done_without_the_schedules_does_not_claim_them(self):
         text = self.screen({'storage': {'status': 'success'}})

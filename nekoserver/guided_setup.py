@@ -15,7 +15,7 @@ import host
 import setup_progress
 from neko_common import VERSION, find_program, safe_path
 from neko_common import mounted_here
-from translatable import filled, listed
+from translatable import filled, listed, technical
 
 
 # When a nightly job that a backup time moved runs first (the backups page's review).
@@ -272,7 +272,17 @@ def launch_quietly(config, argv):
 
 
 KEYS = 'Ctrl+D leaves it for later and setup goes on. Ctrl+C stops setup.'
-BACKUPS_HEADING = '\n=== When the backups run ==='
+BACKUPS_HEADING = '\n=== When should backups run? ==='
+# The backup times page's skip button, which keeps every time and number as the page
+# opened with them (any edit on the page is left out): the times setup suggests on a
+# first run, the ones the server has on a later run. The window's note says which.
+KEEP_SUGGESTED = 'Keep suggested times'
+KEEP_CURRENT = 'Keep current times'
+
+
+# How to see a step's instructions again: No in the terminal, and the window's own button for it.
+STEP_AGAIN = 'Then come back to the terminal. To see the steps again and try once more, answer No.'
+STEP_AGAIN_WINDOW = 'Then come back to the terminal. To see the steps again and try once more, answer No (in the setup window: {button}).'
 
 
 def show_step(output, title, instructions, keys=KEYS, no='No'):
@@ -282,8 +292,8 @@ def show_step(output, title, instructions, keys=KEYS, no='No'):
     with setup_progress.lines_as(setup_progress.SAID):
         for number, instruction in enumerate(instructions, 1):
             output(str(number) + '. ' + instruction)
-    window = '' if no == 'No' else f' (in the setup window: {no})'
-    said = f'Then come back to the terminal. Answer No{window} to see the steps again and try once more. ' + keys
+    said = STEP_AGAIN if no == 'No' else filled(STEP_AGAIN_WINDOW, button=no)
+    said += ' ' + keys
     setup_progress.say_as(setup_progress.TERMINAL, output, said)
 
 
@@ -310,9 +320,14 @@ def open_targets(ctx, targets, output):
             launched.append((kind, target))
         if kind in ('url', 'page'):
             # Print only to the user's console, not the durable installer logger.
-            output(('Opened: ' if opened else 'Open this address yourself: ') + target)
+            output(
+                filled(
+                    'Opened: {address}' if opened else 'Open this address yourself: {address}',
+                    address=technical(target),
+                )
+            )
         elif not opened:
-            output('Setup could not open ' + kind + '. Open it from your desktop menu.')
+            output(filled("Setup couldn't open {what}. Open it from your desktop menu.", what=target))
     return launched
 
 
@@ -468,11 +483,7 @@ def check_passed(verify, output):
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
         passed, why = False, str(exc)
     if not passed:
-        output(
-            'Setup checked this step, and it is not done yet'
-            + (': ' + why if why else '')
-            + '. Look at the step again, then try once more.'
-        )
+        output(filled(NOT_DONE_WHY, why=why) if why else NOT_DONE)
     return passed
 
 
@@ -654,6 +665,9 @@ def checkpoint(
         return False
 
 
+# A step's own check did not pass (check_passed), with what it found when it says.
+NOT_DONE = 'Setup checked this step, and it is not done yet. Look at the step again, then try once more.'
+NOT_DONE_WHY = 'Setup checked this step, and it is not done yet: {why}. Look at the step again, then try once more.'
 CHECKED = 'checked'  # step_answer: "Check again" ran the step's check, and it passed
 
 
@@ -679,15 +693,14 @@ def step_answer(ctx, step, targets, verify, logins, prompt, output):
 
 def asked(step, shown, others, prompt, output):
     """The step's own question, asked once in the terminal and the window."""
+    import questions
 
     extra = {'handoff': shown} if shown else {}
     if step['ask']:
         # The step's own question, in the words of questions.py: the window may
-        # leave it for later ("Skip for now", as Ctrl+D here).
-        import questions
-
+        # leave it for later ("Finish this step later", as Ctrl+D here).
         return questions.yes_no(step['ask'], prompt, output, leave=True, others=others, extra=extra, **step['values'])
-    with setup_progress.page(CONFIRM_STEP, {'answer': ''}, **extra):
+    with setup_progress.page(CONFIRM_STEP, {'answer': ''}, skip_label=questions.FINISH_LATER, **extra):
         setup_progress.page_asks('answer')
         return yes_no(step['question'] or f"Is this done: {step['title']}?", prompt, output, others=others)
 
@@ -714,14 +727,21 @@ def say_handoff(targets, others, output):
     """In the terminal, under the step: its addresses, and the words it takes besides yes and no."""
     for kind, target in targets:
         if kind == 'url':
-            output('The page for this step: ' + target)
-    said = []
-    if OPEN_AGAIN in others:
-        said.append('type open to open it again')
-    if CHECK_AGAIN in others:
-        said.append('type check to check again without opening anything')
+            output(filled('The page for this step: {url}', url=technical(target)))
+    said = HANDOFF_WORDS.get((OPEN_AGAIN in others, CHECK_AGAIN in others))
     if said:
-        output('Besides yes and no: ' + ', or '.join(said) + '.')
+        output(said)
+
+
+# What a step's question takes besides yes and no, by (it opens a page, it has a check).
+HANDOFF_WORDS = {
+    (
+        True,
+        True,
+    ): 'Besides yes and no: type open to open the page again, or check to check again without opening anything.',
+    (True, False): 'Besides yes and no: type open to open the page again.',
+    (False, True): 'Besides yes and no: type check to check again without opening anything.',
+}
 
 
 # The page a step's own yes/no is asked on (the window: a question that can be left).
@@ -789,7 +809,7 @@ def part(ctx, title, steps, question, done=(), intro=(), targets=(), prompt=None
             if sent is not None and sent[0] == 'skip':
                 raise EOFError
         except EOFError:
-            # Ctrl+D (or the window's Skip for now) at "Show a login now?" leaves the part
+            # Ctrl+D at "Show a login now?" leaves the part
             # for the next run, as at its own question. It must not escape: the step would
             # fail ("Stopped at a question") and hold up every step after it.
             output('')
@@ -810,7 +830,7 @@ def left_for_later(steps, confirmed, output):
     """Says which steps of a part are kept for the next run of setup (none: nothing said)."""
     left = [step['title'] for step in steps if step['id'] not in confirmed]
     if left:
-        output('Saved for the next run of setup. Still to do: ' + '; '.join(left) + '.')
+        output(filled('Left for the next run of setup: {steps}.', steps=listed(left)))
 
 
 def window_step(step, done):
@@ -904,14 +924,16 @@ def say_unfinished(rows, one, output):
             for line in failure_card.lines(row['card'], first=number or None):
                 output(line)
             continue
-        output(number + f"{row['title']} did not finish: {row['reason']}")
+        output(number + filled("Couldn't finish {step}: {reason}", step=row['title'], reason=row['reason']))
         for line in known_fixes.lines(row['fix']) if row.get('fix') else ():
             output(line)
 
 
 def retry_chosen(rows, one, leave, ask, output):
     """The answer to retry_question, asked up to three times; `leave` when none is given."""
-    question = 'Retry this step now? [yes/no]: ' if one else 'Retry one now? Type its number (Enter alone: finish): '
+    question = (
+        'Retry this step now? [yes/no]: ' if one else 'Retry one now? Type its number (Enter alone: finish setup): '
+    )
     answers = {row['answer'] for row in rows}
     for _ in range(3):
         answer = typed_or_left(ask, question)
@@ -920,7 +942,7 @@ def retry_chosen(rows, one, leave, ask, output):
         chosen = retry_answer(answer, one, answers, leave)
         if chosen is not None:
             return chosen
-        output('Type yes or no.' if one else 'Type one of the numbers above, or press Enter alone to finish.')
+        output('Type yes or no.' if one else 'Type one of the numbers above, or press Enter alone to finish setup.')
     return leave
 
 
@@ -936,13 +958,13 @@ def new_password(what, ask=None, output=print, tries=3):
         for attempt in range(tries):
             try:
                 first = setup_progress.page_field('password', ask, f'{what}: ')
-                again = setup_progress.page_field('again', ask, 'The same password again: ')
+                again = setup_progress.page_field('again', ask, 'Confirm password: ')
             except EOFError:
                 return None
             if first and first == again:
                 return first
             if attempt < tries - 1:
-                output('The two did not match (or were empty). Try again.')
+                output("The passwords didn't match, or were empty. Try again.")
     return None
 
 
@@ -1001,9 +1023,11 @@ def wanted(ctx, section, question, explain=(), prompt=None, output=None):
     save_settings(ctx)
     if not options['wanted']:
         output(
-            'Skipped. To set it up later, change "wanted" to true under "'
-            + section
-            + '" in my-config.json and run  sudo bash install.sh  again.'
+            filled(
+                'Skipped. To set it up later, change "wanted" to true under "{section}" in my-config.json and run  '
+                'sudo bash install.sh  again.',
+                section=technical(section),
+            )
         )
     return options['wanted']
 
@@ -1085,11 +1109,13 @@ def settle_no_with_apps(ctx):
     installed = [app for app in media_apps_installed(ctx.config) if not app_wanted(ctx.config, app)]
     if not installed:
         return []
-    names = ', '.join(APPS[app][0] for app in installed)
     ctx.log(
-        f'Media apps: you switched off a group this server already has ({names}). They are stopped in '
-        'this run; their settings, your photos, music and films and every backup stay where they are. '
-        'Nothing is deleted, and answering yes at a later run brings them back.'
+        filled(
+            'Media apps: you switched off a group this server already has ({apps}). They are stopped in '
+            'this run; their settings, your photos, music and films and every backup stay where they are. '
+            'Nothing is deleted, and answering yes at a later run brings them back.',
+            apps=listed([APPS[app][0] for app in installed]),
+        )
     )
     return installed
 
@@ -1286,21 +1312,26 @@ def choose_backup_times(ctx, prompt=None, output=None):
     counts = backup_counts(ctx.config)
     shown = {**own, 'monthly': monthly_offered(now['monthly'], night_end)}
     shown.update({KEEP_FIELD + field['group']: count_offered(field) for field in counts})
+    kept = 'suggested' if remembered is None and own == suggested_times() else 'current'
+    keep = KEEP_SUGGESTED if kept == 'suggested' else KEEP_CURRENT
     page = setup_progress.page(
         BACKUP_TIMES,
         shown,
         weekdays=list(WEEKDAYS),
         night_end=night_end,
-        counts=counts,
+        counts=[{**field, 'said': count_said(field)} for field in counts],
         table=backup_rows(ctx.config),
-        daily_words=daily_words(ctx.config),
+        daily_said=daily_said(ctx.config),
         weekly_copy=weekly_copy(ctx.config),
-        weekly_words=weekly_words(ctx.config),
+        weekly_said=weekly_said(ctx.config),
+        monthly_said=filled(MONTHLY_SAID, end=f'{night_end:02d}:00'),
+        skip_label=keep,
+        kept=kept,
     )
     with page:
         # The questions only: what is said once they are answered (the counts kept, the
         # times settled and how to change them later) is said with the real output.
-        asking, saying = one_backup_question(ctx, shown, counts, prompt, output)
+        asking, saying = one_backup_question(ctx, shown, counts, prompt, output, keep)
         chosen = ask_backup_times(ctx, now, night_end, asking, saying)
         kept = ask_backup_counts(counts, asking, saying)
     keep_counts(ctx, kept, output)
@@ -1313,7 +1344,7 @@ def choose_backup_times(ctx, prompt=None, output=None):
         times_settled(ctx, output, 'kept as they were')
         return
     if moved:
-        output('With these times ' + ', '.join(moved) + '.')
+        output(filled('With these times, {moved}.', moved=listed(moved)))
     ctx.config[BACKUP_TIMES] = chosen
     save_settings(ctx)
     times_settled(ctx, output, 'chosen')
@@ -1351,16 +1382,41 @@ def count_offered(field):
     return '' if field['earlier'] else str(field['value'])
 
 
+def suggested_times():
+    """The backup times setup suggests (neko_common's defaults), as the page's fields."""
+    from neko_common import DAILY_DEFAULT, MONTHLY_DEFAULT, WEEKLY_DAY_DEFAULT, WEEKLY_DEFAULT
+
+    return {
+        'daily': DAILY_DEFAULT,
+        'weekly_day': WEEKLY_DAY_DEFAULT,
+        'weekly': WEEKLY_DEFAULT,
+        'monthly': MONTHLY_DEFAULT,
+    }
+
+
+# What a "keep the newest" number does, said beside it in the terminal and the window.
+COUNT_KEEPS = 'Every night, NekoServer keeps the newest {what}.'
+COUNT_RANGE = 'Choose from {least} to {most}. This never deletes your photos, films or music.'
+
+
+def count_said(field):
+    """A count's sentences: what it keeps, when an older backup is deleted (backup_plan.rule)
+    and its limits."""
+    return [
+        filled(COUNT_KEEPS, what=field['what']),
+        field['rule'],
+        filled(COUNT_RANGE, least=field['least'], most=field['most']),
+    ]
+
+
 def ask_backup_counts(counts, prompt, output):
     """One question for each count, on the backups page: {group: the number typed, '' for
     Enter on a count that stays as it is}."""
     chosen = {}
     for field in counts:
         least, most = field['least'], field['most']
-        output(
-            f"Every night, NekoServer keeps the newest {field['what']}. {field['rule']} "
-            f'From {least} to {most}. This never deletes your photos, films or music.'
-        )
+        for line in count_said(field):
+            output(line)
         if field['review']:
             output(field['review'])
         offered = count_offered(field)
@@ -1457,6 +1513,25 @@ def monthly_offered(current, night_end):
     return f'{max(night_end - 1, 0):02d}:{current[3:]}'
 
 
+# What runs at each time, said beside it in the terminal and the window.
+DAILY_SAID = 'Every night: {what}.'
+WEEKLY_SAID = 'Every week, onto the USB drive: {what}.'
+MONTHLY_SAID = (
+    'On the 1st of each month, NekoServer checks every backup, takes a snapshot of every app and runs a restore '
+    'test. The weekly app updates start at this time too. It must start at night, before {end}.'
+)
+
+
+def daily_said(config):
+    """DAILY_SAID for this server."""
+    return filled(DAILY_SAID, what=daily_words(config))
+
+
+def weekly_said(config):
+    """WEEKLY_SAID for this server."""
+    return filled(WEEKLY_SAID, what=weekly_words(config))
+
+
 def daily_words(config):
     """What runs at the daily time, for this server only (the music copy only with Music on,
     say)."""
@@ -1500,13 +1575,13 @@ def ask_weekly(now, prompt, output):
     """The weekly USB copy's day and time."""
     from neko_common import WEEKDAYS
 
-    days = ', '.join(WEEKDAYS)
+    days = listed(WEEKDAYS, 'plain')
     weekday = ask_on_page(
         'weekly_day',
         f'On which day should the weekly USB copy run? ({days}; Enter for {now["usb_day"]}): ',
         now['usb_day'],
         lambda answer: answer.capitalize() in WEEKDAYS,
-        'Type the day as one of ' + days + '.',
+        filled('Type the day as one of {days}.', days=days),
         prompt,
         output,
         str.capitalize,
@@ -1595,13 +1670,17 @@ def ask_past_clock_change(ctx, which, chosen, valid, hint, prompt, output):
     misses = clock_change_misses(ctx.config, which, chosen)
     if not misses:
         return chosen[which]
-    what, time, date, next_run = misses[0]
-    others = [miss[0] for miss in misses[1:]]
-    if others:
-        what += ' (and ' + ', '.join(others) + ')'
+    _, time, date, next_run = misses[0]
     output(
-        f"On this PC's clock ({host_timezone(ctx.config)}) the clocks go forward on {date:%a %d %b %Y}, and that "
-        f'night has no {time}: {what} would be skipped that night and run again {next_run}. This happens every year.'
+        filled(
+            "On your server's clock ({zone}) the clocks go forward on {date}, and that night has no {time}: {jobs} "
+            'would be skipped that night and run again {next_run}. This happens every year.',
+            zone=technical(host_timezone(ctx.config)),
+            date=f'{date:%a %d %b %Y}',
+            time=time,
+            jobs=listed([miss[0] for miss in misses]),
+            next_run=next_run,
+        )
     )
     better = time_past_clock_change(ctx.config, which, chosen, valid)
     offer = f'Type another time (for example {better})' if better else 'Type another time'
@@ -1618,23 +1697,33 @@ def ask_past_clock_change(ctx, which, chosen, valid, hint, prompt, output):
 
 
 CHANGE_TIMES = ('change', 'c')  # typed at the one backups question to choose every time and count
+KEEP_OR_CHANGE = '{keep}: press Enter. To choose your own times, type change: '
 
 
 def backups_as_shown(ctx, shown, counts):
     """The times and counts the backups page offers, in one sentence."""
-    said = [f'every night at {shown["daily"]}']
-    if weekly_copy(ctx.config):
-        said.append(f'the weekly USB copy on {shown["weekly_day"]} at {shown["weekly"]}')
-    said.append(f'the monthly check on the 1st at {shown["monthly"]}')
-    kept = [f'the newest {count_offered(field)} {field["what"]}' for field in counts if count_offered(field)]
-    return 'The backups run ' + ', '.join(said) + '.' + (' Kept: ' + listed(kept) + '.' if kept else '')
+    times = filled(RUN_WITH_WEEKLY if weekly_copy(ctx.config) else RUN_WITHOUT_WEEKLY, **shown)
+    kept = [
+        filled('the newest {count} {what}', count=count_offered(field), what=field['what'])
+        for field in counts
+        if count_offered(field)
+    ]
+    return ' '.join([times, *([filled('Kept: {kept}.', kept=listed(kept))] if kept else [])])
 
 
-def one_backup_question(ctx, shown, counts, prompt, output):
+# The times the backups page offers, in the terminal's one question (backups_as_shown).
+RUN_WITH_WEEKLY = (
+    'The backups run every night at {daily}, the weekly USB copy on {weekly_day} at {weekly}, and the monthly '
+    'check on the 1st at {monthly}.'
+)
+RUN_WITHOUT_WEEKLY = 'The backups run every night at {daily}, and the monthly check on the 1st at {monthly}.'
+
+
+def one_backup_question(ctx, shown, counts, prompt, output, keep=KEEP_CURRENT):
     """One question in the terminal instead of five (the daily time, the weekly day, its
     time, the monthly time and how many backups to keep, where Enter is the usual answer
-    to each). It says the times and counts offered and asks once: Enter keeps them all,
-    "change" asks each one. Returns the
+    to each). It says the times and counts offered and asks once: Enter keeps them all
+    (`keep`: what the window's button for that says), "change" asks each one. Returns the
     (prompt, output) the questions after it are asked with: for "keep them all" a prompt
     that answers Enter and an output that says nothing.
 
@@ -1654,11 +1743,9 @@ def one_backup_question(ctx, shown, counts, prompt, output):
     setup_progress.say_as(setup_progress.HEADING, output, BACKUPS_HEADING)
     output(backups_as_shown(ctx, shown, counts))
     try:
-        first = setup_progress.page_field(
-            'daily', prompt, 'Press Enter to keep these (recommended), or type change to choose your own: '
-        )
+        first = setup_progress.page_field('daily', prompt, filled(KEEP_OR_CHANGE, keep=keep))
     except EOFError:
-        first = ''  # Ctrl+D, or the window's "Skip for now": what is shown is kept
+        first = ''  # Ctrl+D, or the window's keep button: what is shown is kept
     typed = (first or '').strip()
     if not typed:
         return (lambda _question='': ''), (lambda _line='': None)
@@ -1686,10 +1773,13 @@ def ask_backup_times(ctx, now, night_end, prompt, output):
 
     setup_progress.say_as(setup_progress.HEADING, output, BACKUPS_HEADING)
     output(
-        f'Times are on this PC\'s clock ({host_timezone(ctx.config)}). Press Enter to keep the time shown. '
-        'Choose hours when nobody uses the server. The apps pause for a moment while NekoServer copies them.'
+        filled(
+            "Times use your server's clock ({zone}). Press Enter to keep the time shown. Choose hours when nobody "
+            'uses the server: the apps pause for a moment while NekoServer copies them.',
+            zone=technical(host_timezone(ctx.config)),
+        )
     )
-    output('Every night: ' + daily_words(ctx.config) + '.')
+    output(daily_said(ctx.config))
     daily_hint = 'Type a time of day as HH:MM, for example 04:15.'
     daily = ask_on_page(
         'daily',
@@ -1704,14 +1794,11 @@ def ask_backup_times(ctx, now, night_end, prompt, output):
     chosen = {'daily': daily, 'weekly_day': now['usb_day'], 'weekly': now['usb'], 'monthly': now['monthly']}
     chosen['daily'] = ask_past_clock_change(ctx, 'daily', chosen, a_time, daily_hint, prompt, output)
     if weekly_copy(ctx.config):
-        output('Every week: the USB copy of ' + weekly_words(ctx.config) + '.')
+        output(weekly_said(ctx.config))
         chosen['weekly_day'], chosen['weekly'] = ask_weekly(now, prompt, output)
         chosen['weekly'] = ask_past_clock_change(ctx, 'weekly', chosen, a_time, WEEKLY_HINT, prompt, output)
     # else no weekly copy on this server: its day and time stay as they are, unasked.
-    output(
-        'On the 1st of each month, NekoServer checks every backup, takes a snapshot of every app and tests bringing '
-        f'files back. The weekly app updates start at this time too. It must start at night, before {night_end:02d}:00.'
-    )
+    output(filled(MONTHLY_SAID, end=f'{night_end:02d}:00'))
     offered = monthly_offered(now['monthly'], night_end)
     why = '' if offered == now['monthly'] else f'; {now["monthly"]} is not before {night_end:02d}:00'
     at_night = lambda answer: a_time(answer) and int(typed_time(answer)[:2]) < night_end  # noqa: E731

@@ -26,8 +26,8 @@
           class="icon-button theme-toggle"
           id="theme-toggle"
           type="button"
-          title="Switch to Lamplight"
-          aria-label="Switch to the light theme (Lamplight)"
+          title="Switch to Light"
+          aria-label="Switch to the light theme (Light)"
         >
           <span class="moon" aria-hidden="true">☾</span><span class="sun" aria-hidden="true">☀</span>
         </button>
@@ -35,7 +35,7 @@
           class="icon-button look-toggle"
           id="look-toggle"
           type="button"
-          title="Switch to the cat's colours (Moonlit Neko)"
+          title="Switch to the Moonlit Neko look"
           aria-label="Switch to the Moonlit Neko look"
         >
           <span aria-hidden="true">◐</span>
@@ -51,15 +51,13 @@
       <output id="working" class="notice calm">
         <span class="dot" aria-hidden="true"></span>
         <span
-          ><strong>Setup is working.</strong> <span class="muted">It stops here and asks when it needs you.</span></span
+          ><strong>Setup is working.</strong>
+          <span class="muted">If it needs an answer, the question appears here.</span></span
         >
       </output>
       <output id="question" class="notice" hidden>
         <span class="pulse" aria-hidden="true"></span>
-        <span
-          ><strong>Setup needs an answer.</strong>
-          <span class="muted">Answer here or in the terminal, whichever you like.</span></span
-        >
+        <span><strong>Action required.</strong> <span class="muted">Answer here or in the terminal.</span></span>
       </output>
     </div>
 
@@ -80,17 +78,16 @@
           <div class="actions">
             <button class="primary" id="continue" type="button">Continue</button>
             <span class="muted" id="choose-hint"
-              >The programs setup needs are installed. Setup installs the apps you chose after you approve. Next, you
-              choose where to store your apps and files.</span
+              >Setup tools installed. Your selected apps haven't been installed yet. Next, choose where to store your
+              apps and files. You'll review your choices before installation.</span
             >
           </div>
         </div>
         <div class="choose-page" id="review" hidden>
           <div class="intro">
-            <h1 id="review-title">Ready to install NekoServer</h1>
+            <h1 id="review-title">Review your installation</h1>
             <p id="review-intro">
-              The programs setup needs are installed. Setup installs the apps you chose after you approve. Check your
-              choices first.
+              Your selected apps are installed when you press Install selected apps. Check your choices first.
             </p>
           </div>
           <div class="review" id="review-sections"></div>
@@ -134,16 +131,16 @@
           <div class="answer" id="ask-yesno" hidden>
             <button class="primary" type="button" data-answer="yes">Yes</button>
             <button class="secondary" type="button" data-answer="no">No</button>
-            <button class="secondary" type="button" id="ask-skip" hidden>Skip for now</button>
+            <button class="secondary" type="button" id="ask-skip" hidden>Finish this step later</button>
           </div>
           <!-- Related questions asked as one page (the backup times, a password typed twice, a long
                list to pick from): rows built by setup.js -->
           <div class="rows" id="ask-page" hidden></div>
           <div class="answer" id="ask-page-actions" hidden>
-            <button class="primary" type="submit" id="ask-page-send">Save these times</button>
+            <button class="primary" type="submit" id="ask-page-send">Save schedule</button>
             <button class="secondary" type="button" id="ask-page-skip">Skip for now</button>
             <!-- The storage page: the drives looked at again (one formatted or plugged in just now) -->
-            <button class="secondary" type="button" id="ask-page-again" hidden>Look again</button>
+            <button class="secondary" type="button" id="ask-page-again" hidden>Scan for drives</button>
           </div>
           <p class="muted small" id="ask-note"></p>
         </form>
@@ -154,7 +151,7 @@
       <section id="finished" class="running" hidden>
         <div class="now">
           <div class="eyebrow" id="finish-label">FINISHED</div>
-          <h1 id="finish-title">NekoServer is ready</h1>
+          <h1 id="finish-title">Setup complete</h1>
           <div class="finish-page" id="finish-page" hidden></div>
           <pre class="finish" id="finish-lines"></pre>
           <p class="muted">This stays here until you close the window.</p>
@@ -169,10 +166,10 @@
       </section>
 
       <section id="moved" hidden>
-        <h1>This setup page is open in another window</h1>
+        <h1>Setup is open in another window</h1>
         <p class="muted">
-          The setup window works in one place at a time. You just opened its address in another browser window, so use
-          that one. To use this window instead, reload the page here.
+          The setup window works in one place at a time, and its address was opened in another browser window. Use that
+          window, or reload this page to use this one instead.
         </p>
       </section>
     </main>

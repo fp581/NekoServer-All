@@ -177,7 +177,7 @@ class ShowLoginTests(unittest.TestCase):
             said = []
             code = setup.show('/c.json', 'jellyfin', output=said.append, screen=Screen())
         self.assertEqual(code, 2)
-        self.assertIn('Check that the SSD is connected', said[0])
+        self.assertIn('Check that the apps drive is connected', said[0])
 
 
 if __name__ == '__main__':

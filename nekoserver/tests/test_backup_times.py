@@ -18,9 +18,16 @@ import guided_setup  # noqa: E402
 import neko_common  # noqa: E402
 from modules import app_backup, host_backup, maintenance, music_backup, photo_backup, photo_preservation, storage  # noqa: E402
 from neko_common import job_times, minutes_later  # noqa: E402
+import translatable  # noqa: E402
 
 BIN = '/usr/local/lib/nekoserver-runtime/v1/nekoserver-runtime'
-KEEP_OR_CHANGE = 'Press Enter to keep these'  # the one question before the times and counts
+
+
+def keep_or_change(question):
+    """The one question before the times and counts (guided_setup.KEEP_OR_CHANGE), with the
+    label of the window's keep button it names: known by the constant, not by its words."""
+    labels = (guided_setup.KEEP_SUGGESTED, guided_setup.KEEP_CURRENT)
+    return question in {translatable.filled(guided_setup.KEEP_OR_CHANGE, keep=label) for label in labels}
 
 
 def changing(prompt):
@@ -28,7 +35,7 @@ def changing(prompt):
     that each of them is asked as these tests expect (and that question is not passed on)."""
 
     def asked(question=''):
-        return 'change' if question.startswith(KEEP_OR_CHANGE) else prompt(question)
+        return 'change' if keep_or_change(question) else prompt(question)
 
     return asked
 
@@ -310,7 +317,7 @@ class SetupQuestionTests(unittest.TestCase):
         each = answers(*typed)
 
         def prompt(question=''):
-            return first if question.startswith(KEEP_OR_CHANGE) else each(question)
+            return first if keep_or_change(question) else each(question)
 
         guided_setup.choose_backup_times(ctx, prompt=prompt, output=printed.append)
         return printed
@@ -328,7 +335,7 @@ class SetupQuestionTests(unittest.TestCase):
         printed = []
         guided_setup.choose_backup_times(ctx, prompt=prompt, output=printed.append)
         self.assertEqual(len(asked), 1)
-        self.assertTrue(asked[0].startswith(KEEP_OR_CHANGE))
+        self.assertTrue(keep_or_change(asked[0]))
         self.assertEqual(
             ctx.config['backup_times'], {'daily': '04:15', 'weekly_day': 'Sun', 'weekly': '03:00', 'monthly': '02:30'}
         )
@@ -359,7 +366,7 @@ class SetupQuestionTests(unittest.TestCase):
             return ''
 
         guided_setup.choose_backup_times(ctx, prompt=prompt, output=printed.append)
-        self.assertFalse(any(question.startswith(KEEP_OR_CHANGE) for question in asked), asked)
+        self.assertFalse(any(keep_or_change(question) for question in asked), asked)
         self.assertTrue(any('that night has no 02:30: the weekly USB copy' in line for line in printed), printed)
 
     def test_a_time_typed_at_the_one_question_is_the_daily_time_and_the_rest_is_asked(self):
@@ -712,8 +719,8 @@ class SetupQuestionTests(unittest.TestCase):
         )
         self.assertEqual(ctx.saved, 1)
         self.assertIn(
-            "With these times the music copy moves from 03:45 to 22:00, the copy of this PC's own settings moves "
-            "from 02:00 to 23:30, Immich's database copy moves from Fri 21:00 to Fri 21:15.",
+            "With these times, the music copy moves from 03:45 to 22:00, the copy of this PC's own settings moves "
+            "from 02:00 to 23:30 and Immich's database copy moves from Fri 21:00 to Fri 21:15.",
             printed,
         )
         # From the setup window the same: here only the weekly time changed, yet three jobs move.
@@ -723,8 +730,8 @@ class SetupQuestionTests(unittest.TestCase):
         guided_setup.choose_backup_times(ctx, prompt=self.window_prompt('23:00', page), output=printed.append)
         self.assertEqual(ctx.config['backup_times'], page)
         self.assertIn(
-            "With these times the music copy moves from 03:45 to 22:30, the copy of this PC's own settings moves "
-            "from 02:00 to 00:00, Immich's database copy moves from Fri 21:00 to Fri 19:15.",
+            "With these times, the music copy moves from 03:45 to 22:30, the copy of this PC's own settings moves "
+            "from 02:00 to 00:00 and Immich's database copy moves from Fri 21:00 to Fri 19:15.",
             printed,
         )
         # A server whose settings have backup_times has no times of its own to lose: nothing to say

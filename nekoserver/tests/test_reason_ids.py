@@ -79,7 +79,7 @@ class RecordedIdTests(unittest.TestCase):
     def test_lets_encrypts_limit_is_not_called_safe_to_retry_now_whatever_the_words(self):
         record = {'status': 'failed', 'reason': REWORDED, 'reason_id': known_fixes.RATE_LIMITED}
         card = failure_card.card('gateway_tailnet', record, {'gateway_tailnet': record}, str)
-        self.assertIn('cannot work before the time named', lines(card)['Is it safe to try again'])
+        self.assertIn("can't work before the time named", lines(card)['Is it safe to try again'])
         self.assertEqual(card['fix']['id'], 'tailscale_certificate')
 
     def test_a_command_that_ran_too_long_is_a_download_timeout(self):
@@ -157,7 +157,7 @@ class OldRecordTests(unittest.TestCase):
 
     def test_the_weekly_limit_words_say_not_before_the_time(self):
         card = self.card(RATE_LIMIT_OLD)
-        self.assertIn('cannot work before the time named', lines(card)['Is it safe to try again'])
+        self.assertIn("can't work before the time named", lines(card)['Is it safe to try again'])
         self.assertEqual(card['fix']['id'], 'tailscale_certificate')
 
     def test_own_reasons_of_earlier_releases_still_find_their_fix(self):
@@ -181,13 +181,13 @@ class ShortTests(unittest.TestCase):
         self.assertEqual(record['short'], 'Docker stopped')
         record['short'] = 'It stopped, for example. See above'
         said = lines(failure_card.card('docker', record, {'docker': record}, str))
-        self.assertEqual(said['What failed'], 'docker did not finish: It stopped, for example. See above.')
+        self.assertEqual(said['What failed'], "Couldn't finish docker: It stopped, for example. See above.")
 
     def test_the_visible_line_is_as_before(self):
         record = failed('docker', KeyError('data_ssd'))
         before = failure_card.short(record['reason'])
         said = lines(failure_card.card('docker', record, {'docker': record}, str))
-        self.assertEqual(said['What failed'], f'docker did not finish: {before}.')
+        self.assertEqual(said['What failed'], f"Couldn't finish docker: {before}.")
         down = mock.Mock(return_value=SimpleNamespace(returncode=1, stdout='', stderr=''))
         with self.assertRaises(RuntimeError) as stopped:
             onboarding.docker_running(down)

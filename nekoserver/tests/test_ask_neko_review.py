@@ -64,11 +64,11 @@ class OptionalAssistantTests(unittest.TestCase):
         self.assertEqual(checkups, 1, 'the first checkup and backup run')
         self.assertEqual(code, 0)
         # Ready, and the optional extra left is counted in the same headline.
-        self.assertIn('NekoServer is ready, with 1 optional thing left', text)
+        self.assertIn('Setup complete. You can finish these steps later.', text)
         # Still listed, with its reason, under a heading of its own.
-        self.assertIn('Needs a look (optional: everything else works without it):', text)
+        self.assertIn('Optional, to finish later (everything else works without it):', text)
         self.assertIn('The model download was cut off; run setup again to finish it.', text)
-        self.assertNotIn('What needs you', text)
+        self.assertNotIn('Action required (fix these first', text)
 
     def test_a_failed_assistant_step_is_optional_too(self):
         code, text, checkups = self.after({'status': 'failed', 'reason': 'Docker could not start it'})
@@ -79,7 +79,7 @@ class OptionalAssistantTests(unittest.TestCase):
         code, text, checkups = self.after(self.NEEDS_A_LOOK, others='failed')
         self.assertEqual((code, checkups), (1, 0))
         self.assertNotIn('NekoServer is ready!', text)
-        self.assertIn('What needs you', text)
+        self.assertIn('Action required (fix these first', text)
 
     def test_everything_done_is_as_before(self):
         code, text, checkups = self.after({'status': 'success'})

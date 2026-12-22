@@ -19,6 +19,8 @@ out is "could not reach a site")."""
 import re
 from types import MappingProxyType
 
+from translatable import filled
+
 RETRY = 'Then press Retry this step (or answer yes to "Retry this step now?" in the terminal).'
 
 # How a person finds the drive in setup's list (drive_table.py): by its name and size on
@@ -132,8 +134,10 @@ FIXES = (
         'matches': (),
         'title': "Tailscale is still getting this server's HTTPS certificate",
         'steps': (
-            'Nothing is wrong on this PC: the certificate comes from Let\'s Encrypt through Tailscale, and the '
-            'first one can take a few minutes.',
+            'Check that "HTTPS Certificates" is switched on, on the DNS page of your Tailscale account: without it, '
+            'Tailscale gives no certificate at all.',
+            'If it is on, wait: the certificate comes from Let\'s Encrypt through Tailscale, and the first one can '
+            'take a few minutes.',
             'If the message above names a time ("it allows the next one after ..."), no retry works before then: '
             'Let\'s Encrypt limits how many certificates one machine name gets in a week. Run setup again after '
             'that time, or give this server another name in Tailscale.',
@@ -256,6 +260,6 @@ def fix_of(record):
 
 def lines(fix):
     """A fix as the terminal shows it."""
-    return ['  What usually fixes it: ' + fix['title'] + '.'] + [
+    return [filled('  What usually fixes it: {fix}.', fix=fix['title'])] + [
         f'    {number}. {step}' for number, step in enumerate(fix['steps'], 1)
     ]

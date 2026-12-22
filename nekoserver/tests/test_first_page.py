@@ -142,7 +142,8 @@ class PageTests(Base):
 
     def test_the_review_lists_what_will_be_installed(self):
         config = settings(media_apps={'photos': False}, assistant={'wanted': True})
-        review = dict(explanations.review(config))
+        with mock.patch.object(explanations, 'tailscale_signed_in', return_value=False):
+            review = dict(explanations.review(config))
         self.assertEqual(
             review['Apps to install'],
             [
@@ -163,12 +164,17 @@ class PageTests(Base):
             review['Left out'],
             ['Photos and phone backup - Immich (if this server has it, it stops and its data stays saved)'],
         )
-        self.assertIn('It never formats a drive and never deletes your files.', review['What happens next'])
+        self.assertIn('Setup never formats a drive and never deletes your files.', review['What happens next'])
         # What it still stops for is said, and only for the parts chosen.
         asks = review['Setup stops to ask you']
         self.assertIn('Which AI model to use', asks)
         self.assertNotIn('The address of your alerts topic', asks)
         self.assertIn('Signing in to Tailscale, and setting up your phone', asks)
+        # A server signed in to Tailscale already is asked only about the phone.
+        with mock.patch.object(explanations, 'tailscale_signed_in', return_value=True):
+            asks = dict(explanations.review(config))['Setup stops to ask you']
+        self.assertIn('Setting up your phone', asks)
+        self.assertNotIn('Signing in to Tailscale, and setting up your phone', asks)
         # Nothing chosen is a server like any other.
         none = settings(media_apps={'photos': False, 'movies': False, 'music': False}, nextcloud={'enabled': False})
         self.assertEqual(dict(explanations.review(none))['Apps to install'], ['None: only what is always set up'])
@@ -278,7 +284,7 @@ class TerminalTests(Base):
             any(line.startswith('More options (7 to 14): Steam on your TV, phone alerts') for line in said), said
         )
         self.assertIn('  Switched on: none.', said)
-        self.assertIn('=== Ready to install NekoServer ===', said)
+        self.assertIn('=== Review your installation ===', said)
         self.assertIn('  - Jellyfin: movies & shows', said)
         # Yes saved every part with its answer.
         self.assertEqual(
@@ -308,7 +314,7 @@ class TerminalTests(Base):
         started, asked, said, saved = self.run_page('15', 'no')
         self.assertFalse(started)
         self.assertIn('Type the number of a line (1 to 14), press Enter to go on, or type no to stop.', said)
-        self.assertNotIn('=== Ready to install NekoServer ===', said)
+        self.assertNotIn('=== Review your installation ===', said)
         self.assertEqual(saved, settings())  # nothing was saved
         # On the review, Enter alone approves nothing, and no stops with nothing saved.
         started, asked, said, saved = self.run_page('', '', 'no')
@@ -355,7 +361,7 @@ class TerminalTests(Base):
         answers, said = iter(['', 'yes', '', 'yes']), []
 
         def prompt(question):
-            if 'Type yes to go on' in question and said.count('=== Ready to install NekoServer ===') == 1:
+            if 'Type yes to go on' in question and said.count('=== Review your installation ===') == 1:
                 # A switch is saved while the review's question waits.
                 changed = json.loads(self.path.read_text())
                 changed.setdefault('assistant', {})['wanted'] = True
@@ -366,20 +372,20 @@ class TerminalTests(Base):
         self.assertIn('A choice was changed in the setup window meanwhile. Here they are as they stand now.', said)
         # It is under "More options", folded: its line there names what is switched on.
         self.assertIn('  Switched on: Add a local AI assistant.', said)
-        self.assertEqual(said.count('=== Ready to install NekoServer ==='), 2)
+        self.assertEqual(said.count('=== Review your installation ==='), 2)
 
     def test_back_on_the_review_shows_the_first_page_again(self):
         started, asked, said, saved = self.run_page('', 'back', '8', '', 'yes')
         self.assertTrue(started)
         self.assertEqual(said.count('=== What would you like this server to do? ==='), 3)
-        self.assertEqual(said.count('=== Ready to install NekoServer ==='), 2)
+        self.assertEqual(said.count('=== Review your installation ==='), 2)
         self.assertEqual(saved['notifications'], {'wanted': True})
 
     def test_back_pressed_in_the_window_on_the_review_shows_the_first_page_again(self):
         # The window's Back reaches the review as a button, never as typed text.
         started, asked, said, saved = self.run_page('', wizard.BACK, '', 'yes')
         self.assertTrue(started)
-        self.assertEqual(said.count('=== Ready to install NekoServer ==='), 2)
+        self.assertEqual(said.count('=== Review your installation ==='), 2)
 
     def test_the_drives_are_chosen_between_the_page_and_the_review(self):
         """The storage page comes after the first page and before the approval; what it
@@ -420,7 +426,7 @@ class TerminalTests(Base):
         self.assertFalse(
             wizard.wait_to_start(self.path, lambda question: '', said.append, None, storage=lambda path, output: None)
         )
-        self.assertNotIn('=== Ready to install NekoServer ===', said)
+        self.assertNotIn('=== Review your installation ===', said)
 
     def test_an_existing_server_is_asked_to_apply_changes(self):
         with mock.patch.object(neko_common, 'server_exists', return_value=True):
