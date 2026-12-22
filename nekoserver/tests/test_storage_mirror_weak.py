@@ -79,11 +79,11 @@ class MoveTests(base.Jobs):
         self.assertEqual(self.run_job('move', kind='photos', to='media'), 0)
         said = last_result(self.root)['message']
         self.assertIn('Media and backups drive is a mirror that is being rebuilt', said)
-        self.assertIn('made its rebuild slower', said)
+        self.assertIn('made the rebuild slower', said)
 
     def test_the_look_names_the_mirror_before_a_move_onto_or_off_it(self):
         weak = storage_jobs.weak_mirrors(self.config, [pool(self.root / 'media')])
-        self.assertEqual(weak, {'media': 'has lost a drive'})
+        self.assertEqual(weak, {'media': 'lost'})
         self.config['locations'] = {'music': 'media'}
         targets = {t['to']: t for t in storage_jobs.targets(self.config, 'music', 0, weak)}
         self.assertIn('is a mirror that has lost a drive', targets['d3']['mirror_words'])  # off it

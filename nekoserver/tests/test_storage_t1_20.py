@@ -99,7 +99,7 @@ class StuckAddTests(Jobs):
             )
         self.assertEqual(code, 1)
         result = last_result(self.root)
-        self.assertIn('Try again', result['advice'])
+        self.assertIn('press Retry', result['advice'])
         self.assertIn('Cancel this change', result['advice'])
 
     def test_giving_up_an_added_drive_takes_it_out_of_the_settings(self):

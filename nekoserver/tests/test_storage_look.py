@@ -98,7 +98,7 @@ class LookTests(unittest.TestCase):
         to = {t['to']: t for t in shown['targets']['photos']}
         self.assertEqual(sorted(to), ['d3', 'media'])
         self.assertTrue(to['media']['ok'])
-        self.assertEqual(to['d3']['why_not'], 'There is not enough room. It needs 433 GB, and 400 GB is free.')
+        self.assertEqual(to['d3']['why_not'], 'Not enough room: this needs 433 GB, and Extra drive d3 has 400 GB free.')
         self.assertEqual(to['d3']['words'], 'Extra drive d3')
 
     def test_backups_never_go_to_the_apps_drive_and_an_unplugged_drive_is_said(self):
@@ -149,7 +149,11 @@ class LookTests(unittest.TestCase):
         self.config['locations']['photos'] = 'd3'
         away = self.look()['away'][0]
         self.assertEqual(
-            (away['can_release'], away['why_not']), (False, 'Your photos are on it. Move them to another drive first.')
+            (away['can_release'], away['why_not']),
+            (
+                False,
+                'Everything in Photos is on this drive. First move it to another drive with Move to… on the Photos card.',
+            ),
         )
         page = (ROOT / 'dashboard/app.js').read_text()
         # The page looks again by itself when a disk's contents are no longer what the look
@@ -169,13 +173,16 @@ class LookTests(unittest.TestCase):
         shown = self.look(d3)['disks'][0]
         self.assertEqual(
             (shown['can_release'], shown['why_not']),
-            (False, 'Your photos are on it. Move them to another drive first.'),
+            (
+                False,
+                'Everything in Photos is on this drive. First move it to another drive with Move to… on the Photos card.',
+            ),
         )
         self.config['locations'] = {}
         (self.root / 'drives/d3' / f'nekoserver-old-music-{COPY}').mkdir()
         self.assertEqual(
             self.look(d3)['disks'][0]['why_not'],
-            'An old copy is on it. Delete the old copy, or move your files back to it, first.',
+            'An old copy is on it. First press Delete old copy, or switch your files back to it.',
         )
 
     def test_an_array_that_lost_a_drive_is_offered_the_disks_big_enough(self):
@@ -202,17 +209,17 @@ class LookTests(unittest.TestCase):
 
 
 class WordsTests(unittest.TestCase):
-    """Music is one thing: "Your music is on Extra drive d3 now", never "are"."""
+    """A kind is said by its name ("everything in Music"), so no sentence changes its grammar for it."""
 
-    def test_a_lost_switch_says_music_is_one_thing_and_photos_many(self):
+    def test_a_lost_switch_names_the_kind_and_never_a_power_cut(self):
         music = storage_jobs.lost_words('music', 'Extra drive d3', 'Apps drive', '', False)
-        self.assertIn('your music was being switched to Extra drive d3', music)
-        self.assertIn('It stays on Apps drive, as before.', music)
+        self.assertIn('The switch of Music to Extra drive d3 stopped half way', music)
+        self.assertIn('Everything in Music stays on Apps drive, as before.', music)
+        self.assertNotIn('power', music)
         photos = storage_jobs.lost_words('photos', 'Extra drive d3', 'Apps drive', '', False)
-        self.assertIn('your photos were being switched', photos)
-        self.assertIn('They stay on Apps drive', photos)
+        self.assertIn('Everything in Photos stays on Apps drive', photos)
         away = storage_jobs.lost_words('music', 'Extra drive d3', 'Apps drive', 'Extra drive d3 is gone.', True)
-        self.assertTrue(away.startswith('Extra drive d3 is gone. So your music stays on Apps drive'), away)
+        self.assertTrue(away.startswith('Extra drive d3 is gone. So everything in Music stays on Apps drive'), away)
 
     def test_no_kind_sentence_keeps_a_plural_verb_for_every_kind(self):
         source = (Path(storage_jobs.__file__)).read_text(encoding='utf-8')

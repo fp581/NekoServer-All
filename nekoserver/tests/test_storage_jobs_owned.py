@@ -73,7 +73,7 @@ class OwnedTests(Jobs):
         self.assertEqual(self.run_job('back', kind='movies', copy='f' * 16), 1)
         result = last_result(self.root)
         self.assertEqual(result['state'], 'failed')
-        self.assertIn('your films and shows are on that drive now', result['message'])
+        self.assertIn('everything in Films and shows is on that drive now', result['message'])
         foreign_files.assert_unchanged_when_said(self, result, before, foreign_files.tree_hash(self.root / 'media'))
         self.assertTrue(old.is_dir(), 'the old copy keeps the name the page shows')
         self.assertEqual(self.started, [], 'no app was stopped')
@@ -109,7 +109,7 @@ class OwnedTests(Jobs):
         storage_jobs.wait_for(self.root / 'state', {'job': 'retire', 'kind': 'music', 'here': 'd4', 'id': 'b' * 16})
         self.assertEqual(self.release_away(), 1)
         said = last_result(self.root)['message']
-        self.assertIn('old copy of your photos', said)
+        self.assertIn('old copy of Photos', said)
         self.assertIn('Nothing was changed', said)
         self.assertTrue(promises_nothing_changed(last_result(self.root)), 'by its code too')
         self.assertIn('d3', self.config['storage'])

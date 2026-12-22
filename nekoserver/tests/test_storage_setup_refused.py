@@ -94,7 +94,7 @@ class UnswitchTests(Jobs):
             self.assertEqual(self.saved(index)['locations'], {})
         result = last_result(self.root)
         self.assertEqual(result['state'], 'failed')
-        self.assertIn('stay on Apps drive', result['message'])
+        self.assertIn('stays on Apps drive', result['message'])
         self.assertIn(REFUSED, result['message'])
         self.assertIn("was copied back to Apps drive", result["message"])
         self.assertIsNone(saved_journal(self.root))

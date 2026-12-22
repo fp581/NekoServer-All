@@ -78,7 +78,8 @@ class ShownTests(Jobs):
         result = last_result(self.root)
         self.assertEqual(result['state'], 'failed')
         self.assertIn('Nothing was erased', result['message'])
-        self.assertEqual(result['advice'], 'Press Look again.')
+        self.assertEqual(result['promise'], 'nothing_erased', 'by its code too')
+        self.assertEqual(result['advice'], 'Press Scan for drives.')
         self.assertEqual(self.erased, [])
 
     def test_a_disk_shown_blank_and_blank_now_is_erased(self):
@@ -124,7 +125,7 @@ class ShownTests(Jobs):
             self.now = FORMATTED
             code = self.run_job('mirror_add', array='md-md0', disk=self.asked(), confirm='4 TB AAAA')
         self.assertEqual(code, 1)
-        self.assertEqual(last_result(self.root)['advice'], 'Press Look again.')
+        self.assertEqual(last_result(self.root)['advice'], 'Press Scan for drives.')
 
     def test_the_look_says_whether_a_disk_is_blank_apart_from_its_words(self):
         blank = storage_jobs.disk_entry(self.config, self.row(BLANK), 0, [])
