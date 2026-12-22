@@ -2388,7 +2388,7 @@ function renderApps() {
 function issuePlace(id) {
   const [kind, what, which = ''] = id.split(':');
   if (id === 'backups:old-kept') {
-    return ['backups', 'old-backups', 'Open Backups'];
+    return ['backups', 'old-backups', 'Open the Backups page'];
   }
   if (kind !== 'nest') {
     return null;
@@ -2401,7 +2401,7 @@ function issuePlace(id) {
     future: 'nest-slot-' + which,
     late: 'nest-slot-' + which
   };
-  return ['nest', cards[what] ?? '', 'Open Family Nest'];
+  return ['nest', cards[what] ?? '', 'Open the Family Nest page'];
 }
 /* A card to bring into view once its page is shown and drawn (an alert's Open button),
  * with the page it is on: { route, card }. */
