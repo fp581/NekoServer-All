@@ -10185,7 +10185,7 @@ const LOOKS = {
     base: 'professional',
     dark: 'Dark',
     light: 'Light',
-    words: 'A calm panel where only the status has colour. The one a new browser starts with.'
+    words: 'A calm panel where only the status has colour. New browsers start with it.'
   },
   neko: {
     name: 'Moonlit Neko (with the cat)',
@@ -10193,7 +10193,7 @@ const LOOKS = {
     base: 'neko',
     dark: 'Neko night',
     light: 'Lamplight',
-    words: 'Purple and peach, the cat on every page, and friendly words.'
+    words: 'Purple and peach, with the cat on every page.'
   },
   // More colours for the Professional layout (the Themes page; theme.css).
   'high-contrast': {
@@ -10275,10 +10275,10 @@ function labelThemeToggle() {
   const toLight = shownTheme() === 'dark';
   const names = LOOKS[look()];
   const button = $('theme-toggle');
-  button.title = 'Switch to ' + (toLight ? names.light : names.dark);
+  button.title = filled('Switch to {theme}', { theme: toLight ? names.light : names.dark });
   button.setAttribute(
     'aria-label',
-    toLight ? 'Switch to the light theme (' + names.light + ')' : 'Switch to the dark theme'
+    toLight ? filled('Switch to the light theme ({theme})', { theme: names.light }) : 'Switch to the dark theme'
   );
 }
 function toggleTheme() {
@@ -10439,7 +10439,9 @@ function themesRemembered() {
     return 'Your theme is saved for the browser on the server itself.';
   }
   if (PREFS.kept && PREFS.who) {
-    return 'Your theme is saved for ' + PREFS.who + ', on every device where you open the dashboard through Tailscale.';
+    return filled('Your theme is saved for {who}, on every device where you open the dashboard through Tailscale.', {
+      who: asGiven(PREFS.who)
+    });
   }
   return 'Your theme is saved in this browser only, because on the home network the dashboard does not know who you are. Open it through Tailscale, and your theme follows you to every device.';
 }
@@ -10493,7 +10495,7 @@ function themePicture(key, scheme, chosen) {
 }
 /* Settings' way to the page that shows every theme. */
 function themesLink() {
-  const link = el('a', 'text-link', 'See every theme →');
+  const link = el('a', 'text-link', 'View all themes →');
   link.href = '#themes';
   link.addEventListener('click', () => $('dialog').close?.());
   return link;
@@ -10533,7 +10535,7 @@ function renderThemes() {
   // As things are when it is pressed, not when the page was drawn: the theme may have been
   // changed in Settings or with the switch at the top since (the page then put the old one back).
   box.addEventListener('change', () => chooseTheme(look(), box.checked ? 'system' : shownTheme(), box.id));
-  follow.append(box, el('span', '', 'Light or dark, the same as this device'));
+  follow.append(box, el('span', '', 'Match this device’s light or dark setting'));
   put('themes-list', cards);
   put('themes-more', [follow, hint(themesRemembered()), hint('Text size and the cat’s motion are in Settings (⚙).')]);
 }
@@ -10573,11 +10575,11 @@ async function toggleAlerts() {
   }
   const permission = await Notification.requestPermission().catch(() => 'denied');
   if (permission !== 'granted') {
-    toast('The browser did not allow alerts. You can allow them in its site settings.');
+    toast('This browser did not allow notifications. Allow them in this site’s browser settings, then try again.');
     return;
   }
   saveStore('notify', true);
-  toast('Alerts are on while this page is open.');
+  toast('Browser alerts are on while this page is open.');
   preferences();
 }
 function alertsOn() {
@@ -10585,8 +10587,8 @@ function alertsOn() {
 }
 function preferences() {
   const names = LOOKS[look()];
-  openDialog('SETTINGS', professional() ? 'Settings' : 'Make yourself at home', [
-    el('p', '', themesRemembered() + ' Nothing else on the server changes.'),
+  openDialog('', 'Settings', [
+    el('p', '', sentences(themesRemembered(), 'These settings change only how the dashboard looks.')),
     themesLink(),
     choice(
       'Theme',
@@ -10629,7 +10631,11 @@ function preferences() {
       ],
       'normal'
     ),
-    el('p', '', 'Browser alerts tell you about urgent problems while this page is open on this device.'),
+    el(
+      'p',
+      '',
+      'This browser can alert you to urgent problems while this page is open. Phone alerts are separate, and you set them up in setup.'
+    ),
     keyed(button(alertsOn() ? 'Turn off browser alerts' : 'Turn on browser alerts', toggleAlerts), 'browser-alerts'),
     el('h3', 'sub-head', 'Use it like an app'),
     installHelp()
@@ -10649,7 +10655,7 @@ function notify() {
   for (const issue of urgent.slice(0, 3).filter(i => !notified.has(i.id))) {
     notified.add(issue.id);
     try {
-      new Notification('NekoServer · ' + issue.title, {
+      new Notification(filled('NekoServer · {alert}', { alert: issue.title }), {
         body: 'Open the dashboard to see what to do.',
         tag: 'neko-' + issue.id
       });
@@ -10687,7 +10693,7 @@ function moreMenu() {
     a.addEventListener('click', () => $('dialog').close());
     nav.append(a);
   }
-  openDialog('NEKOSERVER', 'All pages', [nav, button('Settings', preferences)]);
+  openDialog('', 'All pages', [nav, button('Open settings', preferences)]);
 }
 
 /* ---------- media folders ---------- */
