@@ -649,21 +649,6 @@
    "English list": 1
   }
  },
- "modules/nextcloud.py": {
-  "finish_install": {
-   "spliced value": 1
-  },
-  "folders_made": {
-   "English list": 1,
-   "spliced value": 1
-  },
-  "listed_accounts": {
-   "English list": 1
-  },
-  "settings_changed": {
-   "English list": 1
-  }
- },
  "modules/onboarding.py": {
   "extras_said": {
    "spliced value": 1
