@@ -159,7 +159,7 @@ class ServerCheckIssueTests(unittest.TestCase):
     def test_a_failed_check_asks_to_finish_one_still_to_do_is_getting_started(self):
         # A check not done yet is Home's "Getting
         # started" note (gettingStarted), not an item to review.
-        self.assertEqual(self.issues({'status': 'failed'}), ['Finish checking your server'])
+        self.assertEqual(self.issues({'status': 'failed'}), ['Your server check failed'])
         for status in ('pending', 'unknown', 'outdated'):
             self.assertEqual(self.issues({'status': status}), [], status)
 

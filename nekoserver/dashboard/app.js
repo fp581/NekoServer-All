@@ -930,9 +930,8 @@ function alertIssues(s, add) {
       id || 'alert-' + s.alerts.indexOf(alert),
       text(alert.title, 'Your server needs attention'),
       byJob
-        ? 'A backup, an update, an app being added, or a drive or media folder change is running. ' +
-            'It stops your apps for a while, so this may be expected. They start again by themselves when it ends.'
-        : text(alert.detail, 'Open the guide to see what to do.'),
+        ? 'A backup, an update, an app being added, or a drive or media folder change is running. It pauses your apps for a while, so this may be expected. They start again when it ends.'
+        : text(alert.detail, 'Select View guide to see what to do.'),
       guideFor(id),
       severity(alert.level === 'critical'),
       unit
@@ -955,7 +954,7 @@ function appIssues(s, add) {
     if (!APP_OK.has(st) && !['not_set_up', 'unknown', 'starting'].includes(st) && !heldByDrive(app)) {
       add(
         'app:' + app.id,
-        appSpec(app.id, app).name + ' · ' + (LABELS[st] || 'Status unknown'),
+        filled('{app} · {state}', { app: asGiven(appSpec(app.id, app).name), state: LABELS[st] || 'Status unknown' }),
         'Try opening the app. An app can be running and still not work.',
         'apps',
         severity(['unhealthy', 'exited', 'dead'].includes(st))
@@ -964,15 +963,17 @@ function appIssues(s, add) {
   }
   // Setup stopped before it got to these apps: one item saying so, not one per app.
   if (notSetUp.length) {
-    const names = listed(
-      notSetUp.map(a => appSpec(a.id, a).name),
-      'plain'
-    );
     add(
       'setup-unfinished',
       'Setup isn’t finished yet',
-      (notSetUp.length === 1 ? names + ' is' : names + ' are') +
-        ' not set up yet. Run setup again on your server. It carries on where it stopped.',
+      counted(
+        notSetUp.length,
+        {
+          one: '{apps} is not set up yet. Run setup again on your server. It continues where it stopped.',
+          other: '{apps} are not set up yet. Run setup again on your server. It continues where it stopped.'
+        },
+        { apps: listed(notSetUp.map(a => asGiven(appSpec(a.id, a).name))) }
+      ),
       'setup'
     );
   }
@@ -989,13 +990,17 @@ function arrayShown(a) {
   const names = words(a.holds_names)
     .map(n => text(n))
     .filter(Boolean);
-  return text(a.name, 'Drive array') + (names.length ? ' (' + listed(names, 'plain') + ')' : '');
+  const named = { array: asGiven(text(a.name, 'Drive array')), drives: listed(names, 'plain') };
+  return names.length ? filled('{array} ({drives})', named) : filled('{array}', named);
 }
 // A drive array that lost a drive, and (while it rebuilds) how far the rebuild is.
 function arrayLostIssues(a, shown, reason, add) {
+  const named = { array: shown, progress: a.progress };
   add(
     'array-lost:' + a.id,
-    shown + (a.status === 'rebuilding' ? ' has one copy fewer than usual' : ' has lost a drive'),
+    a.status === 'rebuilding'
+      ? filled('{array} has one copy fewer than usual', named)
+      : filled('{array} has lost a drive', named),
     reason,
     'storage',
     'critical'
@@ -1003,7 +1008,9 @@ function arrayLostIssues(a, shown, reason, add) {
   if (a.status === 'rebuilding') {
     add(
       'array-rebuild:' + a.id,
-      shown + ' is rebuilding' + (numeric(a.progress) ? ' (' + a.progress + ' % done)' : ''),
+      numeric(a.progress)
+        ? filled('{array} is rebuilding ({progress} % done)', named)
+        : filled('{array} is rebuilding', named),
       'Keep your server on and every drive connected until it finishes.',
       'storage'
     );
@@ -1012,13 +1019,15 @@ function arrayLostIssues(a, shown, reason, add) {
 function arrayIssues(s, add) {
   for (const a of list(s.arrays)) {
     const shown = arrayShown(a),
-      reason = text(a.reason, 'Look at Server health → Drives.');
+      reason = text(a.reason, 'See Drive space and health on Server health.');
     if (a.status === 'degraded' || a.status === 'rebuilding') {
       arrayLostIssues(a, shown, reason, add);
     } else if (a.status === 'failing' || a.status === 'warning') {
       add(
         'array-errors:' + a.id,
-        shown + (a.status === 'failing' ? ' has a failing drive' : ' needs a look'),
+        a.status === 'failing'
+          ? filled('{array} has a failing drive', { array: shown })
+          : filled('{array} reported a problem', { array: shown }),
         reason,
         'storage',
         severity(a.status === 'failing')
@@ -1058,9 +1067,9 @@ function driveIssues(s, add) {
     } else if (disk.read_only === true) {
       add(
         'mount:' + disk.id,
-        name + ' stopped taking new files',
+        filled('{drive} stopped taking new files', { drive: asGiven(name) }),
         filled(
-          'Linux stopped writing to it after errors. The apps that save files there are stopped. To check the drive, run  {command}  and choose "{menu}", then "{choice}".',
+          'Linux stopped writing to it after errors. The apps that save files there are stopped. To check the drive, run  {command}  and choose “{menu}”, then “{choice}”.',
           { command: technical(RECOVER_COMMAND), menu: MENU_DRIVES, choice: MENU_CHECK_DRIVE }
         ),
         'storage',
@@ -1069,7 +1078,7 @@ function driveIssues(s, add) {
     } else if (disk.waiting === true) {
       add(
         'mount:' + disk.id,
-        name + ' is waiting for the network storage box',
+        filled('{drive} is waiting for your NAS', { drive: asGiven(name) }),
         'Your NAS does not answer. Check that it is switched on and connected to your network.',
         'storage',
         'warning'
@@ -1077,16 +1086,16 @@ function driveIssues(s, add) {
     } else if (count(disk.used_percent) >= 90) {
       add(
         'space:' + disk.id,
-        name + ' is filling up',
-        pct(disk.used_percent) + ' used. Free some space before the next big copy.',
+        filled('{drive} is filling up', { drive: asGiven(name) }),
+        filled('{percent} used. Free some space before the next big copy.', { percent: pct(disk.used_percent) }),
         'storage'
       );
     }
     if (['fail', 'warning'].includes(smart.status)) {
       add(
         'smart:' + disk.id,
-        name + (smart.status === 'fail' ? ' is failing' : ' may fail'),
-        text(smart.reason, 'Open the drive health report to see what it found.'),
+        filled(smart.status === 'fail' ? '{drive} is failing' : '{drive} may fail', { drive: asGiven(name) }),
+        text(smart.reason, 'Its health check found a problem. Select View guide for what to do.'),
         'health',
         severity(smart.status === 'fail')
       );
@@ -1200,10 +1209,10 @@ function otherIssues(s, add) {
   for (const check of s.integrity.filter(c => integrityBad(c))) {
     add(
       'integrity:' + check.id,
-      text(check.name, 'Backup copy') + ' has damaged or missing files',
+      filled('{copy} has damaged or missing files', { copy: asGiven(text(check.name, 'Backup copy')) }),
       counted(integrityBad(check), {
-        one: '{count} file needs a look. Don’t delete any copy. Follow the repair guide.',
-        other: '{count} files need a look. Don’t delete any copy. Follow the repair guide.'
+        one: '{count} file failed the check. Don’t delete any copy. Follow the repair guide.',
+        other: '{count} files failed the check. Don’t delete any copy. Follow the repair guide.'
       }),
       'integrity',
       'critical'
@@ -1235,9 +1244,9 @@ function acceptanceIssue(acceptance, add) {
       add(
         'acceptance',
         'Time to recheck your server',
-        'Your server check passed ' +
-          ago(acceptance.generated_at) +
-          '. Run it again from time to time, because apps and settings change.',
+        filled('Your server check passed {time}. Run it again from time to time, because apps and settings change.', {
+          time: ago(acceptance.generated_at)
+        }),
         'acceptance'
       );
     }
@@ -1246,10 +1255,11 @@ function acceptanceIssue(acceptance, add) {
   if (CHECK_TO_DO.has(status ?? 'unknown')) {
     return; // still to do, not a problem: Home's "Getting started" says so
   }
+  // Only a check that ran and failed is left here (collect.rs acceptance: "failed").
   add(
     'acceptance',
-    'Finish checking your server',
-    'You only know a backup works once you have tried bringing files back from it. The checklist walks you through it.',
+    'Your server check failed',
+    'At least one test of the server check did not pass. Select View guide to see the checklist, then run the check again.',
     'acceptance'
   );
 }

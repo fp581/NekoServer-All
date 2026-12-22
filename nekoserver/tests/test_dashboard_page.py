@@ -552,7 +552,7 @@ class DashboardPageTests(unittest.TestCase):
             [issues] = page(('collectIssues', status(acceptance={'status': still})))
             self.assertEqual(issues, [], still)
         [issues] = page(('collectIssues', status(acceptance={'status': 'failed'})))
-        self.assertEqual(issues, [{'id': 'acceptance', 'level': 'warning', 'title': 'Finish checking your server'}])
+        self.assertEqual(issues, [{'id': 'acceptance', 'level': 'warning', 'title': 'Your server check failed'}])
 
     def test_the_fixed_speed_slider_starts_at_the_never_slower_than_floor(self):
         # The control service clamps a fixed speed to "Never slower than" (and 20 %), so the
@@ -900,7 +900,7 @@ class UserPanelFindingsTests(unittest.TestCase):
             [(i['id'], i['title'], i['guide']) for i in issues],
             [('setup-unfinished', 'Setup isn’t finished yet', 'setup')],
         )
-        self.assertIn('Jellyfin, Immich are not set up yet', issues[0]['detail'])
+        self.assertIn('Jellyfin and Immich are not set up yet', issues[0]['detail'])
         self.assertNotIn('Try opening the app', issues[0]['detail'])
         self.assertEqual(summary, 'Not set up yet')
         self.assertEqual(partly, '1 of 1 running · 1 not set up yet')
