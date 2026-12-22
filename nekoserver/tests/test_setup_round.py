@@ -77,7 +77,8 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(len(calls), 3)
         self.assertEqual(family.slept, [host.RETRY_PAUSE] * 2)
         self.assertIn(
-            'download.docker.com did not answer (timed out); trying again in 20 seconds (2 of 3)...', family.said
+            'download.docker.com did not answer. Setup tries again in 20 seconds (attempt 2 of 3)... The error: timed out',
+            family.said,
         )
 
     def test_the_message_names_the_site_and_the_likely_causes(self):
@@ -87,13 +88,15 @@ class DownloadTests(unittest.TestCase):
             family.fetch_key(host.DOCKER, 'ubuntu', 'noble')
         message = str(caught.exception)
         self.assertEqual(len(calls), host.RETRIES)
-        self.assertIn("Could not reach download.docker.com (Docker's site)", message)
+        self.assertIn("Setup could not reach download.docker.com (Docker's site)", message)
         self.assertIn('after 3 tries', message)
-        self.assertIn('A proxy, firewall or filter on your network refused it', message)
+        self.assertIn('A proxy, firewall or filter on your network refused the connection', message)
         self.assertIn('Pi-hole', message)
         self.assertIn('https://download.docker.com opens in a browser', message)
         self.assertIn('sudo bash install.sh', message)
-        self.assertTrue(message.endswith('again.'))  # a sentence, with its full stop
+        # The plain sentences first, each with its full stop; the error itself last.
+        self.assertIn('sudo bash install.sh  again. The error: ', message)
+        self.assertTrue(message.endswith(PROXY_403))
         self.assertNotIn('Check that this PC is connected to the internet', message)
 
     def test_no_connection_names_every_likely_cause_not_the_internet_alone(self):
@@ -102,8 +105,8 @@ class DownloadTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as caught:
             family.fetch_key(host.TAILSCALE, 'ubuntu', 'noble')
         message = str(caught.exception)
-        self.assertIn("Could not reach pkgs.tailscale.com (Tailscale's site)", message)
-        for cause in ('blocks that site', 'the site is down', 'offline'):
+        self.assertIn("Setup could not reach pkgs.tailscale.com (Tailscale's site)", message)
+        for cause in ('may block that site', 'the site may be down', 'offline'):
             self.assertIn(cause, message)
 
     def test_not_found_and_a_wrong_clock_are_not_asked_again(self):
@@ -123,8 +126,7 @@ class DownloadTests(unittest.TestCase):
         family = ubuntu(fetch)
         with self.assertRaisesRegex(
             RuntimeError,
-            r"download\.docker\.com \(Docker's site\) answered with an error 3 times "
-            r'\(HTTP 503',
+            r"download\.docker\.com \(Docker's site\) answered with an error 3 times, .*The error: HTTP 503",
         ):
             family.fetch_key(host.DOCKER, 'ubuntu', 'noble')
         self.assertEqual(len(calls), 3)
@@ -134,7 +136,7 @@ class DownloadTests(unittest.TestCase):
         family = quiet(host.Fedora(lambda *a, **k: None, {'ID': 'fedora', 'VERSION_ID': '42'}, fetch=fetch))
         with self.assertRaisesRegex(
             RuntimeError,
-            r"Could not reach download\.docker\.com \(Docker's site\) to download the "
+            r"Setup could not reach download\.docker\.com \(Docker's site\) to download the "
             r"list of Docker's packages, after 3 tries",
         ):
             family.check_release(host.DOCKER_RPM)
