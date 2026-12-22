@@ -87,7 +87,7 @@ class OpenOnceTests(unittest.TestCase):
         self.assertEqual(self.launched, [SIGN_IN])
         self.assertIn('Setup opened this page earlier, so it does not open it again: ' + SIGN_IN, self.said)
         # The terminal says the address and the word that opens it again, with every ask.
-        self.assertEqual(self.said.count('Besides yes and no: type open to open it again.'), 4)
+        self.assertEqual(self.said.count('Besides yes and no: type open to open the page again.'), 4)
         self.assertEqual(self.said.count('The page for this step: ' + SIGN_IN), 4)
 
     def test_a_retry_of_the_step_does_not_open_it_again(self):
@@ -145,7 +145,7 @@ class OpenOnceTests(unittest.TestCase):
             'Setup checked this step, and it is not done yet. Look at the step again, then try once more.', self.said
         )
         self.assertIn(
-            'Besides yes and no: type open to open it again, or type check to check again without opening anything.',
+            'Besides yes and no: type open to open the page again, or check to check again without opening anything.',
             self.said,
         )
 
@@ -287,7 +287,7 @@ class WindowHandoffTests(unittest.TestCase):
         self.assertEqual(tags, ['p', 'ol', 'div', 'div'])
         # The address as text to copy, never a link made from setup's answer.
         self.assertEqual(seen['handoff']['parts'][2][2:], ['', SIGN_IN])
-        self.assertIn('Open again | Check again', seen['handoff']['parts'][3][1])
+        self.assertIn('Open page again | Check again', seen['handoff']['parts'][3][1])
 
     def test_open_again_and_check_again_send_their_words(self):
         seen = self.asked(handoff='open')

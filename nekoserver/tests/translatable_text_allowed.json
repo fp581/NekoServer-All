@@ -456,36 +456,14 @@
   }
  },
  "guided_setup.py": {
-  "ask_past_clock_change": {
-   "English list": 1
-  },
   "ask_weekly": {
-   "English list": 1,
    "case change": 1
   },
   "asked_media_apps": {
    "English list": 1
   },
-  "backups_as_shown": {
-   "English list": 1
-  },
-  "check_passed": {
-   "spliced value": 1
-  },
-  "choose_backup_times": {
-   "English list": 1
-  },
-  "open_targets": {
-   "spliced value": 1
-  },
   "remember_media_apps": {
    "English list": 1
-  },
-  "settle_no_with_apps": {
-   "English list": 1
-  },
-  "wanted": {
-   "spliced value": 1
   }
  },
  "host.py": {

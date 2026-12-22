@@ -320,9 +320,14 @@ def open_targets(ctx, targets, output):
             launched.append((kind, target))
         if kind in ('url', 'page'):
             # Print only to the user's console, not the durable installer logger.
-            output(('Opened: ' if opened else 'Open this address yourself: ') + target)
+            output(
+                filled(
+                    'Opened: {address}' if opened else 'Open this address yourself: {address}',
+                    address=technical(target),
+                )
+            )
         elif not opened:
-            output('Setup could not open ' + kind + '. Open it from your desktop menu.')
+            output(filled("Setup couldn't open {what}. Open it from your desktop menu.", what=target))
     return launched
 
 
@@ -478,11 +483,7 @@ def check_passed(verify, output):
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
         passed, why = False, str(exc)
     if not passed:
-        output(
-            'Setup checked this step, and it is not done yet'
-            + (': ' + why if why else '')
-            + '. Look at the step again, then try once more.'
-        )
+        output(filled(NOT_DONE_WHY, why=why) if why else NOT_DONE)
     return passed
 
 
@@ -664,6 +665,9 @@ def checkpoint(
         return False
 
 
+# A step's own check did not pass (check_passed), with what it found when it says.
+NOT_DONE = 'Setup checked this step, and it is not done yet. Look at the step again, then try once more.'
+NOT_DONE_WHY = 'Setup checked this step, and it is not done yet: {why}. Look at the step again, then try once more.'
 CHECKED = 'checked'  # step_answer: "Check again" ran the step's check, and it passed
 
 
@@ -1019,9 +1023,11 @@ def wanted(ctx, section, question, explain=(), prompt=None, output=None):
     save_settings(ctx)
     if not options['wanted']:
         output(
-            'Skipped. To set it up later, change "wanted" to true under "'
-            + section
-            + '" in my-config.json and run  sudo bash install.sh  again.'
+            filled(
+                'Skipped. To set it up later, change "wanted" to true under "{section}" in my-config.json and run  '
+                'sudo bash install.sh  again.',
+                section=technical(section),
+            )
         )
     return options['wanted']
 
@@ -1103,11 +1109,13 @@ def settle_no_with_apps(ctx):
     installed = [app for app in media_apps_installed(ctx.config) if not app_wanted(ctx.config, app)]
     if not installed:
         return []
-    names = ', '.join(APPS[app][0] for app in installed)
     ctx.log(
-        f'Media apps: you switched off a group this server already has ({names}). They are stopped in '
-        'this run; their settings, your photos, music and films and every backup stay where they are. '
-        'Nothing is deleted, and answering yes at a later run brings them back.'
+        filled(
+            'Media apps: you switched off a group this server already has ({apps}). They are stopped in '
+            'this run; their settings, your photos, music and films and every backup stay where they are. '
+            'Nothing is deleted, and answering yes at a later run brings them back.',
+            apps=listed([APPS[app][0] for app in installed]),
+        )
     )
     return installed
 
@@ -1336,7 +1344,7 @@ def choose_backup_times(ctx, prompt=None, output=None):
         times_settled(ctx, output, 'kept as they were')
         return
     if moved:
-        output('With these times ' + ', '.join(moved) + '.')
+        output(filled('With these times, {moved}.', moved=listed(moved)))
     ctx.config[BACKUP_TIMES] = chosen
     save_settings(ctx)
     times_settled(ctx, output, 'chosen')
@@ -1567,13 +1575,13 @@ def ask_weekly(now, prompt, output):
     """The weekly USB copy's day and time."""
     from neko_common import WEEKDAYS
 
-    days = ', '.join(WEEKDAYS)
+    days = listed(WEEKDAYS, 'plain')
     weekday = ask_on_page(
         'weekly_day',
         f'On which day should the weekly USB copy run? ({days}; Enter for {now["usb_day"]}): ',
         now['usb_day'],
         lambda answer: answer.capitalize() in WEEKDAYS,
-        'Type the day as one of ' + days + '.',
+        filled('Type the day as one of {days}.', days=days),
         prompt,
         output,
         str.capitalize,
@@ -1662,13 +1670,17 @@ def ask_past_clock_change(ctx, which, chosen, valid, hint, prompt, output):
     misses = clock_change_misses(ctx.config, which, chosen)
     if not misses:
         return chosen[which]
-    what, time, date, next_run = misses[0]
-    others = [miss[0] for miss in misses[1:]]
-    if others:
-        what += ' (and ' + ', '.join(others) + ')'
+    _, time, date, next_run = misses[0]
     output(
-        f"On this PC's clock ({host_timezone(ctx.config)}) the clocks go forward on {date:%a %d %b %Y}, and that "
-        f'night has no {time}: {what} would be skipped that night and run again {next_run}. This happens every year.'
+        filled(
+            "On your server's clock ({zone}) the clocks go forward on {date}, and that night has no {time}: {jobs} "
+            'would be skipped that night and run again {next_run}. This happens every year.',
+            zone=technical(host_timezone(ctx.config)),
+            date=f'{date:%a %d %b %Y}',
+            time=time,
+            jobs=listed([miss[0] for miss in misses]),
+            next_run=next_run,
+        )
     )
     better = time_past_clock_change(ctx.config, which, chosen, valid)
     offer = f'Type another time (for example {better})' if better else 'Type another time'
@@ -1690,12 +1702,21 @@ KEEP_OR_CHANGE = '{keep}: press Enter. To choose your own times, type change: '
 
 def backups_as_shown(ctx, shown, counts):
     """The times and counts the backups page offers, in one sentence."""
-    said = [f'every night at {shown["daily"]}']
-    if weekly_copy(ctx.config):
-        said.append(f'the weekly USB copy on {shown["weekly_day"]} at {shown["weekly"]}')
-    said.append(f'the monthly check on the 1st at {shown["monthly"]}')
-    kept = [f'the newest {count_offered(field)} {field["what"]}' for field in counts if count_offered(field)]
-    return 'The backups run ' + ', '.join(said) + '.' + (' Kept: ' + listed(kept) + '.' if kept else '')
+    times = filled(RUN_WITH_WEEKLY if weekly_copy(ctx.config) else RUN_WITHOUT_WEEKLY, **shown)
+    kept = [
+        filled('the newest {count} {what}', count=count_offered(field), what=field['what'])
+        for field in counts
+        if count_offered(field)
+    ]
+    return ' '.join([times, *([filled('Kept: {kept}.', kept=listed(kept))] if kept else [])])
+
+
+# The times the backups page offers, in the terminal's one question (backups_as_shown).
+RUN_WITH_WEEKLY = (
+    'The backups run every night at {daily}, the weekly USB copy on {weekly_day} at {weekly}, and the monthly '
+    'check on the 1st at {monthly}.'
+)
+RUN_WITHOUT_WEEKLY = 'The backups run every night at {daily}, and the monthly check on the 1st at {monthly}.'
 
 
 def one_backup_question(ctx, shown, counts, prompt, output, keep=KEEP_CURRENT):
