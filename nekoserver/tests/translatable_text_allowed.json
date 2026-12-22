@@ -85,34 +85,7 @@
   }
  },
  "dashboard/app.js": {
-  "GUIDES": {
-   "spliced value": 1
-  },
   "NEST_MACHINE": {
-   "spliced value": 1
-  },
-  "acceptanceIssue": {
-   "spliced value": 1
-  },
-  "addOffer": {
-   "spliced value": 1
-  },
-  "addProgress": {
-   "spliced value": 3
-  },
-  "appsSummary": {
-   "spliced value": 1
-  },
-  "appsTab": {
-   "spliced value": 1
-  },
-  "askIntro": {
-   "spliced value": 2
-  },
-  "askItem": {
-   "spliced value": 1
-  },
-  "askTooLong": {
    "spliced value": 1
   },
   "besideDialog": {
@@ -128,28 +101,6 @@
   "checkDialog": {
    "spliced value": 1
   },
-  "companionWords": {
-   "case change": 1,
-   "spliced value": 1
-  },
-  "confirmClose": {
-   "spliced value": 1
-  },
-  "confirmForce": {
-   "spliced value": 1
-  },
-  "confirmRestart": {
-   "spliced value": 1
-  },
-  "confirmTakeAway": {
-   "spliced value": 1
-  },
-  "confirmUpdateNow": {
-   "spliced value": 2
-  },
-  "confirmUpgrade": {
-   "spliced value": 1
-  },
   "deleteKept": {
    "spliced value": 1
   },
@@ -158,28 +109,10 @@
    "grammar in code": 1,
    "spliced value": 1
   },
-  "desktopMenu": {
-   "spliced value": 2
-  },
-  "diskCard": {
-   "spliced value": 1
-  },
   "driveOffer": {
    "spliced value": 1
   },
   "extraDriveActions": {
-   "spliced value": 1
-  },
-  "favoriteButton": {
-   "spliced value": 2
-  },
-  "gettingStarted": {
-   "grammar in code": 1
-  },
-  "guideCommands": {
-   "spliced value": 2
-  },
-  "infoTip": {
    "spliced value": 1
   },
   "insteadLabel": {
@@ -215,22 +148,6 @@
   "machineCard": {
    "spliced value": 3
   },
-  "mediaFolderRow": {
-   "spliced value": 1
-  },
-  "mediaForm": {
-   "spliced value": 3
-  },
-  "mediaKindCard": {
-   "spliced value": 3
-  },
-  "mediaReplace": {
-   "spliced value": 2
-  },
-  "mediaWays": {
-   "grammar in code": 2,
-   "spliced value": 5
-  },
   "mirrorCard": {
    "spliced value": 2
   },
@@ -254,12 +171,6 @@
    "spliced value": 1
   },
   "moveWords": {
-   "spliced value": 1
-  },
-  "nasLine": {
-   "English list": 1
-  },
-  "nekoserverTab": {
    "spliced value": 1
   },
   "nestBackupCard": {
@@ -331,21 +242,6 @@
    "grammar in code": 2,
    "spliced value": 1
   },
-  "pointFields": {
-   "spliced value": 1
-  },
-  "recommendedSourcesCard": {
-   "spliced value": 1
-  },
-  "renderAttention": {
-   "spliced value": 1
-  },
-  "renderProcesses": {
-   "spliced value": 2
-  },
-  "restartItem": {
-   "spliced value": 1
-  },
   "restoreTried": {
    "spliced value": 2
   },
@@ -356,28 +252,10 @@
    "English list": 1,
    "spliced value": 1
   },
-  "systemTab": {
-   "English list": 1
-  },
   "takeBackDialog": {
    "spliced value": 1
   },
-  "themesRemembered": {
-   "spliced value": 1
-  },
   "typedDialog": {
-   "spliced value": 1
-  },
-  "upgradeProgress": {
-   "spliced value": 1
-  },
-  "upgradeStage": {
-   "spliced value": 1
-  },
-  "vpnState": {
-   "spliced value": 1
-  },
-  "waitingWorkCard": {
    "spliced value": 1
   }
  },

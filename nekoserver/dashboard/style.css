@@ -518,6 +518,12 @@ h1 {
   padding-inline: 12px 8px;
   min-width: 0;
 }
+/* The cat look's greeting above the status; the Professional look leaves it out. */
+.hero p.hero-greeting {
+  font-size: 15px;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
 .cat-state {
   display: inline-flex;
   align-items: center;

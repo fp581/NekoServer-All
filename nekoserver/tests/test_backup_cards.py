@@ -313,11 +313,11 @@ class PageTests(unittest.TestCase):
     def test_an_unlock_that_ran_out_while_a_dialog_was_open_asks_the_pin_and_sends_again(self):
         # Use this as card N, and a fan dialog: E43 opens Unlock changes, never a bare code.
         enrol, rename = page(('unlockRanOut', 'enrol'), ('unlockRanOut', 'rename'))
-        self.assertEqual(enrol['asked'], 'Unlock changes')
+        self.assertEqual(enrol['asked'], 'Enter your dashboard PIN')
         self.assertEqual(
             enrol['sent'][:3], ['/api/control/cards-enrol', '/api/control/unlock', '/api/control/cards-enrol']
         )
-        self.assertEqual(rename['asked'], 'Unlock changes')
+        self.assertEqual(rename['asked'], 'Enter your dashboard PIN')
         self.assertEqual(rename['sent'], ['/api/control/fan-name', '/api/control/unlock', '/api/control/fan-name'])
 
 
@@ -660,7 +660,7 @@ class CardTasksInBrowserTests(unittest.TestCase):
         StandInControl.drives = OLDER_CARDS
         StandInControl.start = {'ok': False, 'error': 'E43', 'message': 'Enter your PIN to change this'}
         seen = self.run_task(look='neko', width=1280, start='cards-take-back', go='dialog-go')
-        self.assertEqual(seen['asked'], ['BACKUP CARDS', 'Unlock changes'])
+        self.assertEqual(seen['asked'], ['BACKUP CARDS', 'Enter your dashboard PIN'])
         self.assertEqual(seen['lines'], [])
 
     def test_while_a_task_runs_nothing_else_can_be_started(self):

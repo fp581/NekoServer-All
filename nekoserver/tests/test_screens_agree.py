@@ -207,7 +207,7 @@ class MenuAndHomeTests(unittest.TestCase):
         self.assertNotIn('not running', line)
         # Readings that really are old are said so, first.
         old = self.chrome(route='cooling', failed={'control': 'E21'}, s=status(generated_at=time.time() - 3600))
-        self.assertEqual((old['code'], old['overall'][1]), ('E12', 'Readings out of date'))
+        self.assertEqual((old['code'], old['overall'][1]), ('E12', 'Status out of date'))
         # An alert is not hidden behind the controls.
         alert = self.chrome([{'level': 'critical', 'title': 'B'}], route='cooling', failed={'control': 'E21'})
         self.assertEqual(alert['overall'], ['critical', '1 urgent alert'])
@@ -231,6 +231,17 @@ class ProcessesTests(unittest.TestCase):
         badge, _ = self.said({'rows': self.ROWS[:1], 'count': 1})
         self.assertEqual(badge, '1 process')
 
+    def test_running_and_paused_are_counted_from_the_servers_count_by_state(self):
+        """The server counts each state before the list is cut (live.rs by_state): the badge says
+        how many run and how many are paused beside the total, and nothing more without it."""
+        counts = {'R': 1, 'S': 1, 'T': 1, 'Z': 1}
+        badge, _ = self.said({'rows': self.ROWS, 'count': 4, 'by_state': counts})
+        self.assertEqual(badge, '4 processes · 1 running · 1 paused')
+        badge, _ = self.said({'rows': self.ROWS, 'count': 3, 'by_state': {'S': 3}})
+        self.assertEqual(badge, '3 processes · 0 running')
+        badge, _ = self.said({'rows': self.ROWS, 'count': 3, 'by_state': {'R': 2}}, query='busy')
+        self.assertEqual(badge, '1 match · 3 processes · 2 running')
+
     def test_a_search_shows_its_matches_beside_the_total(self):
         badge, _ = self.said({'rows': self.ROWS, 'count': 3}, query='pause')
         self.assertEqual(badge, '1 match · 3 processes')
@@ -245,7 +256,7 @@ class ProcessesTests(unittest.TestCase):
         _, skipped = self.said({'rows': [], 'count': 0, 'skipped': 1})
         self.assertEqual(skipped, 'No processes to display. Some process details were unavailable.')
         _, failed = self.said({'rows': [], 'count': 0}, error='E01')
-        self.assertTrue(failed.startswith('E01 · '), failed)
+        self.assertTrue(failed.endswith(' (E01)'), failed)
         _, loading = self.said(None)
         self.assertEqual(loading, 'Loading…')
 

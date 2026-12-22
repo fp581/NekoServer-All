@@ -58,7 +58,7 @@ class AddAppsTryAgainTests(unittest.TestCase):
             ('addRetry', {'item': self.item('unfinished'), 's': self.reading(True)}),
             ('addRetry', {'item': self.item('addable'), 's': self.reading(False)}),
         )
-        for answers in both(*calls, reword={'Try again': 'Have another go'}):
+        for answers in both(*calls, reword={'Retry': 'Have another go'}):
             unticked, ticked, fresh = answers
             self.assertFalse(unticked['ticked'], 'a tick taken off stays off')
             self.assertEqual(unticked['sent'][0][1]['option'], False)
@@ -111,7 +111,7 @@ class SensorGroupTests(unittest.TestCase):
             now,
             [
                 {'id': 'drives', 'name': 'Drives', 'labels': ['Composite · nvme', 'Media drive · check']},
-                {'id': 'cpu', 'name': 'Processor', 'labels': ['Tctl']},
+                {'id': 'cpu', 'name': 'CPU', 'labels': ['Tctl']},
                 {'id': 'other', 'name': 'Other', 'labels': ['temp1 · mystery']},
             ],
         )
@@ -119,7 +119,7 @@ class SensorGroupTests(unittest.TestCase):
             before,
             [
                 {'id': 'drives', 'name': 'Drives', 'labels': ['Composite · nvme', 'Media drive · check']},
-                {'id': 'cpu', 'name': 'Processor', 'labels': ['Tctl']},
+                {'id': 'cpu', 'name': 'CPU', 'labels': ['Tctl']},
             ],
         )
 
@@ -160,12 +160,12 @@ class ProcessTableTests(unittest.TestCase):
     words (B3)."""
 
     def test_each_row_keeps_its_menu_with_the_column_words_changed(self):
-        reword = {'Process': 'Program', 'App': 'Application', 'Number': 'PID'}
+        reword = {'Process': 'Program', 'App': 'Application', 'Process ID': 'PID'}
         for (cells,) in both(('processCells', PROCESS), reword=reword):
             self.assertEqual([c['menu'] for c in cells], [True, False, False, False, False])
             self.assertEqual([c['look'] for c in cells], ['', '', 'num', 'num', 'num'])
         (cells,) = page(('processCells', PROCESS))
-        self.assertEqual([c['label'] for c in cells], ['Process', 'App', 'Processor', 'Memory', 'Number'])
+        self.assertEqual([c['label'] for c in cells], ['Process', 'App', 'CPU', 'Memory', 'Process ID'])
 
 
 @unittest.skipUnless(NODE, 'node is not installed')

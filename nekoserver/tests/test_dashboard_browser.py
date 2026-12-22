@@ -642,7 +642,7 @@ class DrivesStuckInBrowserTests(DrivesInBrowserTests):
         dialog gives way to Unlock changes instead of repeating E43."""
         (answer,) = self.browse(('drivesStuck', {'width': 390, 'look': 'neko', 'runOut': True}))
         self.assertEqual(answer['errors'], [])
-        self.assertEqual(answer['after'], 'Unlock changes')
+        self.assertEqual(answer['after'], 'Enter your dashboard PIN')
 
 
 @unittest.skipUnless(BROWSER_WORKS, 'no browser here (Node, Playwright, Chromium or a built runtime missing)')
@@ -744,4 +744,4 @@ class PinInBrowserTests(unittest.TestCase):
         self.control.run_out = True
         clicks = [['button', 'Actions for Sonarr'], ['menuitem', 'Restart app'], ['button', 'Restart Sonarr']]
         (answer,) = self.browse(('pinAsked', {'route': 'apps', 'clicks': clicks}))
-        self.assertEqual(answer['dialog'], ['APP CONTROLS', 'Unlock changes'])
+        self.assertEqual(answer['dialog'], ['APP CONTROLS', 'Enter your dashboard PIN'])
