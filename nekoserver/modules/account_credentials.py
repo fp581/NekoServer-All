@@ -1,5 +1,6 @@
 """Collect account choices once before app deployment; never print passwords."""
 
+from translatable import counted, listed
 import os
 import sys
 import account_store
@@ -71,6 +72,19 @@ def set_up_already(ctx):
     return isinstance(record, dict) and record.get('status') == 'success'
 
 
+# Apps whose data already needs the login it knows, which only a person can give.
+HAS_DATA = {
+    'one': (
+        '{apps} already has data of its own, so setup needs the login it knows. Run  sudo bash install.sh  in a '
+        'terminal window on the server and type it in'
+    ),
+    'other': (
+        '{apps} already have data of their own, so setup needs the logins they know. Run  sudo bash install.sh  in '
+        'a terminal window on the server and type them in'
+    ),
+}
+
+
 def without_you(config, missing, first):
     """Setup runs without a keyboard (an app added from the dashboard's Add apps page) and
     these apps have no login yet: None when each one can be given a strong login made for
@@ -85,12 +99,5 @@ def without_you(config, missing, first):
         }
     known = sorted({account_store.APPS[app][0] for app in missing if not account_store.fresh(config, app)})
     if known:
-        return {
-            'status': 'needs_setup',
-            'reason': ' and '.join(known)
-            + ' already '
-            + ('has' if len(known) == 1 else 'have')
-            + ' data of its own, so setup needs the login it knows. Run  sudo bash install.sh  in a terminal '
-            'window on the server and type it in',
-        }
+        return {'status': 'needs_setup', 'reason': counted(len(known), HAS_DATA, apps=listed(known))}
     return None

@@ -480,7 +480,7 @@ class StepTests(unittest.TestCase):
                 self.assertIn('   hosts deny = ALL\n', now)
                 self.assertEqual(ran, [['systemctl', 'try-restart', 'smb.service']])
                 self.assertIn(
-                    'Shared folders: Media, Mine are no longer shared (nothing is left to share in the settings). '
+                    'Shared folders: Media and Mine are no longer shared (nothing is left to share in the settings). '
                     'Other computers can no longer open them; the folders and every file in them stay on the drive.',
                     ctx.logs,
                 )

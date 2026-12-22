@@ -1,5 +1,6 @@
 """Explicit LAN or tailnet Samba shares, no guest access or destructive configuration replacement."""
 
+from translatable import counted, listed
 import json, os, pwd, re, shutil, subprocess, sys
 import network_access
 from pathlib import Path
@@ -284,10 +285,16 @@ def without_shares(text):
     return '\n'.join(kept).rstrip('\n') + '\n'
 
 
-NO_LONGER_SHARED = (
-    'Shared folders: {names} no longer shared (nothing is left to share in the settings). Other computers can '
-    'no longer open {them}; the {folders} and every file in {them} stay on the drive.'
-)
+NO_LONGER_SHARED = {
+    'one': (
+        'Shared folders: {names} is no longer shared (nothing is left to share in the settings). Other computers can '
+        'no longer open it; the folder and every file in it stay on the drive.'
+    ),
+    'other': (
+        'Shared folders: {names} are no longer shared (nothing is left to share in the settings). Other computers '
+        'can no longer open them; the folders and every file in them stay on the drive.'
+    ),
+}
 
 
 def stop_sharing(service, log, managed=None, run=None):
@@ -307,14 +314,7 @@ def stop_sharing(service, log, managed=None, run=None):
     atomic_write(managed, without_shares(current), 0o644)
     # While it runs it reads the file again; stopped, it reads it when it next starts.
     (run or call)(['systemctl', 'try-restart', service], timeout=40)
-    one = len(names) == 1
-    log(
-        NO_LONGER_SHARED.format(
-            names=', '.join(names) + (' is' if one else ' are'),
-            them='it' if one else 'them',
-            folders='folder' if one else 'folders',
-        )
-    )
+    log(counted(len(names), NO_LONGER_SHARED, names=listed(names)))
     return names
 
 

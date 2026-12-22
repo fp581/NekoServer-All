@@ -532,9 +532,7 @@
    "case change": 1
   },
   "finish_configuring": {
-   "English list": 2,
-   "grammar in code": 1,
-   "spliced value": 2
+   "spliced value": 1
   },
   "install": {
    "spliced value": 1
@@ -689,22 +687,10 @@
    "English list": 1
   }
  },
- "modules/account_credentials.py": {
-  "without_you": {
-   "English list": 1,
-   "grammar in code": 1,
-   "spliced value": 1
-  }
- },
  "modules/accounts.py": {
   "run": {
    "English list": 1,
    "spliced value": 1
-  }
- },
- "modules/app_backup.py": {
-  "run": {
-   "grammar in code": 1
   }
  },
  "modules/assistant.py": {
@@ -900,10 +886,6 @@
   "share_config": {
    "English list": 1,
    "spliced value": 1
-  },
-  "stop_sharing": {
-   "English list": 1,
-   "grammar in code": 3
   }
  },
  "modules/server_os.py": {

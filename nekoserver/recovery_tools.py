@@ -19,7 +19,8 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 import neko_common
-from translatable import filled, listed, technical
+from translatable import filled, technical
+from translatable import listed as listing  # restart_owed has a list of its own named listed
 from neko_common import (
     OWN_FILE_MARK,
     VERSION,
@@ -396,7 +397,7 @@ def differing(saved, config, keys):
     settings with what the SSD keeps, so the person learns what differs (the drives of
     another server, say), not only that something does."""
     words = {'storage': 'the drives (storage)', 'data_mount': 'data_mount', 'media_mount': 'media_mount'}
-    return listed([words.get(key, key) for key in keys if saved.get(key) != config.get(key)])
+    return listing([words.get(key, key) for key in keys if saved.get(key) != config.get(key)])
 
 
 def docker_release(text):
@@ -469,7 +470,7 @@ def install_docker(config, apply=False, family=None):
         raise RuntimeError(
             filled(
                 'Docker is running ({units}). Stop it before reattaching:  {command}',
-                units=listed([technical(unit) for unit in still]),
+                units=listing([technical(unit) for unit in still]),
                 command=technical('sudo systemctl stop ' + ' '.join(DOCKER_UNITS)),
             )
         )
@@ -585,7 +586,7 @@ def reattach(config, bundle, apply=False, confirm=''):
             filled(
                 'Automatic reattachment supports x86_64 {families}. This PC runs something else, so follow the '
                 'steps in RECOVERY.md by hand',
-                families=listed([f.label for f in host.FAMILIES], 'or'),
+                families=listing([f.label for f in host.FAMILIES], 'or'),
             )
         )
     docker_ready(config, saved['docker_version'])
@@ -867,7 +868,7 @@ def restart_owed(config, base=None, sleep=time.sleep):
             filled(
                 'Immich did not start again ({services}). NekoServer tries again at the next start of the server; '
                 'to try now, run:  {command}',
-                services=listed([technical(name) for name in sorted(set(services) - running)]),
+                services=listing([technical(name) for name in sorted(set(services) - running)]),
                 command=technical(
                     f"sudo python3 {Path(config['data_mount']) / 'installer/releases' / ('v' + VERSION) / RECOVER_TOOL} "
                     'resume'

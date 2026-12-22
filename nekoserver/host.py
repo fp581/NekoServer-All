@@ -10,6 +10,7 @@ the apps need, and  python3 host.py repair  to undo repository settings an older
 NekoServer left that stop the package manager working (install.sh runs it first).
 """
 
+from translatable import counted, listed, technical
 import contextlib
 import fcntl
 import hashlib
@@ -166,6 +167,21 @@ INTERRUPTED_UPDATE = (
 def _installing(names):
     """The start of setup's words about installing these packages: "Installing a, b"."""
     return 'Installing ' + ', '.join(names)
+
+
+# Packages an earlier installation left half set up that dpkg could not finish (Debian.finish_configuring).
+UNFINISHED_PACKAGES = {
+    'one': (
+        'dpkg could not finish setting up {chosen} (left unfinished by an earlier installation): {why}. Their '
+        'services stay switched off. Fix the problem and run setup again; or, if you no longer need {ours}, remove '
+        'it ({command}) and run setup again.'
+    ),
+    'other': (
+        'dpkg could not finish setting up {chosen} (left unfinished by an earlier installation): {why}. Their '
+        'services stay switched off. Fix the problem and run setup again; or, if you no longer need {ours}, remove '
+        'them ({command}) and run setup again.'
+    ),
+}
 
 
 def _reason(result):
@@ -1375,15 +1391,14 @@ class Debian(PackageLock, Family):
             # Setup cannot go on past it (apt refuses to install anything while a package
             # is half set up), so it says which, and both ways out.
             raise RuntimeError(
-                'dpkg could not finish setting up ' + ', '.join(chosen) + ' (left unfinished by an '
-                'earlier installation): ' + _reason(result) + '. Their services stay switched off. '
-                'Fix the problem and run setup again; or, if you no longer need '
-                + ', '.join(ours)
-                + ', remove '
-                + ('it' if len(ours) == 1 else 'them')
-                + ' (sudo apt-get remove '
-                + ' '.join(ours)
-                + ') and run setup again.'
+                counted(
+                    len(ours),
+                    UNFINISHED_PACKAGES,
+                    chosen=listed([technical(name) for name in chosen]),
+                    why=_reason(result),
+                    ours=listed([technical(name) for name in ours]),
+                    command=technical('sudo apt-get remove ' + ' '.join(ours)),
+                )
             )
 
     def _with_dependencies(self, names, pending):
