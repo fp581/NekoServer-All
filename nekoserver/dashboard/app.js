@@ -1127,7 +1127,7 @@ function backupJobIssues(job, add) {
     add(
       'job:' + job.id,
       name + ' · ' + jobLabel(job),
-      text(job.reason, 'Open the guide to see what happened in the last backup.'),
+      text(job.reason, 'Select View guide to see what happened in the last backup.'),
       guideFor('job:' + job.id),
       severity(job.status === 'fail' && job.usb_away !== true),
       unit
@@ -8702,6 +8702,8 @@ function fullness(percent) {
     ''
   );
 }
+// A drive's own health check (SMART) in the words of its alert (driveIssues).
+const SMART_WORDS = { pass: 'Passed', fail: 'Failing', warning: 'May fail' };
 function smartLine(smart) {
   if (smart.status === 'nas') {
     return el('p', '', 'Health: watched by your NAS. Keep its own alerts on.');
@@ -8711,7 +8713,7 @@ function smartLine(smart) {
     'p',
     fine ? '' : 'reason',
     joined([
-      filled('Health: {state}', { state: LABELS[smart.status] || LABELS.unknown }),
+      filled('Health: {state}', { state: SMART_WORDS[smart.status] || LABELS.unknown }),
       numeric(smart.temperature) ? degrees(smart.temperature) : '',
       smart.checked_at ? filled('checked {time}', { time: ago(smart.checked_at) }) : ''
     ])
