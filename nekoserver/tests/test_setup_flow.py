@@ -1557,7 +1557,7 @@ class DriveLayoutTests(unittest.TestCase):
 
         mirrored = self.pool_both_ways(profiles={'RAID1'})
         self.assertEqual(storage.size_bytes(mirrored['size']), 32 * 1024**3)
-        self.assertIn('keeping its data as RAID1', mirrored['size_note'])
+        self.assertIn('stores its data as RAID1', mirrored['size_note'])
         self.assertFalse(storage.big_enough(mirrored, storage.sizes('media_hdd')[0]))
         single = self.pool_both_ways(profiles={'SINGLE'})
         self.assertEqual(storage.size_bytes(single['size']), (4 * 1024 + 32) * 1024**3)
@@ -1591,7 +1591,7 @@ class DriveLayoutTests(unittest.TestCase):
         reported = mock.Mock(f_blocks=1000, f_bfree=900, f_bavail=700, f_frsize=1024**3 // 25)
         pool = self.pool_both_ways(statvfs=lambda folder: reported, mountpoint='/run/media/neko/pool')
         self.assertEqual(storage.size_bytes(pool['size']), 800 * (1024**3 // 25))
-        self.assertIn('usable space as the pool itself reports it', pool['size_note'])
+        self.assertIn('the usable space is what the pool itself reports', pool['size_note'])
 
     def test_usable_space_by_data_profile(self):
         from modules import storage
@@ -1736,7 +1736,7 @@ class DriveLayoutTests(unittest.TestCase):
             self.assertIs(storage.whole(device, sys_block=d), device)
             (md / 'degraded').write_text('1\n')
             (md / 'dev-sdb1' / 'state').write_text('faulty\n')
-            with self.assertRaisesRegex(RuntimeError, 'md0 has lost a drive .*sdb1'):
+            with self.assertRaisesRegex(RuntimeError, 'md0 has lost a drive: sdb1 failed'):
                 storage.whole(device, sys_block=d)
             # Not an array: nothing in /sys is read for it.
             self.assertEqual(storage.whole({'name': 'sdc1', 'kind': 'part'}, sys_block=d)['name'], 'sdc1')

@@ -915,8 +915,8 @@ class DriveSizeTests(unittest.TestCase):
         line = storage.disk_line(self.INVENTORY)
         self.assertEqual(
             line,
-            'Drives on this PC: nvme0n1 477 GB WD SN770 (Linux runs from it); sdb 16 GB Cruzer; '
-            'sdc 466 GB Samsung SSD 870; sdd 1.8 TB WDC WD20',
+            'Drives on this server: nvme0n1 477 GB WD SN770 (the system drive), sdb 16 GB Cruzer, '
+            'sdc 466 GB Samsung SSD 870, sdd 1.8 TB WDC WD20',
         )
         self.assertEqual(storage.size_words('9.6M'), '10 MB')
         self.assertIsNone(storage.size_bytes(None))

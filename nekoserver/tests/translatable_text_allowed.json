@@ -31,17 +31,6 @@
    "case change": 1
   }
  },
- "add_apps.py": {
-  "needs_said": {
-   "English list": 1
-  },
-  "outcome": {
-   "English list": 1
-  },
-  "tv_not_here": {
-   "English list": 2
-  }
- },
  "backup_plan.py": {
   "covers": {
    "grammar in code": 1
@@ -656,29 +645,6 @@
    "spliced value": 1
   }
  },
- "modules/hardware_video.py": {
-  "back_to_software": {
-   "case change": 1
-  },
-  "install_drivers": {
-   "English list": 2,
-   "spliced value": 1
-  },
-  "outcome": {
-   "English list": 2,
-   "case change": 1,
-   "spliced value": 2
-  },
-  "run": {
-   "spliced value": 1
-  },
-  "video_line": {
-   "case change": 1
-  },
-  "words": {
-   "case change": 1
-  }
- },
  "modules/maintenance.py": {
   "definitions": {
    "spliced value": 1
@@ -795,60 +761,8 @@
    "spliced value": 1
   }
  },
- "modules/storage.py": {
-  "asked_location": {
-   "case change": 1
-  },
-  "disk_line": {
-   "English list": 1
-  },
-  "installation_drives_connected": {
-   "English list": 1
-  },
-  "place_line": {
-   "case change": 1,
-   "spliced value": 1
-  },
-  "pool_size": {
-   "English list": 1
-  },
-  "raid_lost": {
-   "English list": 1,
-   "spliced value": 1
-  },
-  "same_place": {
-   "case change": 2
-  },
-  "size_bytes": {
-   "case change": 1
-  },
-  "storage_page": {
-   "case change": 1
-  },
-  "taken_place": {
-   "case change": 2
-  },
-  "where_kept": {
-   "case change": 2
-  }
- },
  "modules/system.py": {
   "run": {
-   "spliced value": 1
-  }
- },
- "modules/tv.py": {
-  "packages_installed": {
-   "English list": 2,
-   "spliced value": 2
-  },
-  "remove_autostart": {
-   "spliced value": 1
-  },
-  "run": {
-   "spliced value": 2
-  },
-  "say_no_vulkan": {
    "spliced value": 1
   }
  },

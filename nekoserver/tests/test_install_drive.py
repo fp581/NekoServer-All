@@ -326,7 +326,9 @@ class GivenUpTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as stopped:
             storage.installation_drives_connected(config, str(self.root) + '/no-such-')
         said = str(stopped.exception)
-        self.assertIn('The drive that Immich are installed on is not connected (UUID fast-0003).', said)
+        self.assertIn(
+            'The drive that Immich is installed on is not connected (UUID fast-0003), so setup stops here.', said
+        )
         self.assertIn('If it is lost, run  sudo bash install.sh  in a terminal on the server: it asks', said)
         self.assertNotIn('my-config.json', said)
         self.assertIn('it restores into a new folder, never over an app', said)
@@ -345,7 +347,7 @@ class GivenUpTests(unittest.TestCase):
 
         config = settings(install={'photos': 'd3', 'music': 'd3'})
         storage.installation_drives_connected(config, str(self.root) + '/no-such-', asked=lost)
-        self.assertEqual(asked, [('Immich, Lidarr, Navidrome', 'fast-0003')])
+        self.assertEqual(asked, [('Immich, Lidarr and Navidrome', 'fast-0003')])
         self.assertEqual((config['install'], sorted(config['storage'])), ({}, ['data_ssd', 'media_hdd']))
         # Files of an app still kept there: the drive stays named (its mount says it is missing).
         config = settings(install={'photos': 'd3'}, locations={'movies': 'd3'})

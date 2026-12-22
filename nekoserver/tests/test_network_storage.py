@@ -611,7 +611,7 @@ class DriveStepTests(unittest.TestCase):
 
     def test_the_apps_ssd_is_never_a_nas_disk(self):
         nas_disk = {'name': 'sdc', 'network': True}
-        with self.assertRaisesRegex(RuntimeError, 'apps drive must be connected to this PC'):
+        with self.assertRaisesRegex(RuntimeError, 'apps drive must be connected to this server'):
             storage.local_ssd('data_ssd', nas_disk)
         self.assertIs(storage.local_ssd('media_hdd', nas_disk), nas_disk)
 
@@ -1272,7 +1272,9 @@ class LocationTests(unittest.TestCase):
         """With photos on both drives, setup stops instead of choosing one without a word."""
         for drive in ('srv', 'mnt'):
             (self.root / drive / 'photos/immich-library/upload').mkdir(parents=True)
-        with self.assertRaisesRegex(RuntimeError, 'files on both the apps drive and the media and backups drive'):
+        with self.assertRaisesRegex(
+            RuntimeError, 'on both the apps drive and the media and backups drive, and setup can.t tell'
+        ):
             self.ask(['', ''])
         self.assertNotIn('photos', self.config.get('locations', {}))
         # Once the settings say which one, it is used, and the other is named as left alone.
