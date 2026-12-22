@@ -553,7 +553,7 @@ class FirstCheckupTests(unittest.TestCase):
         self.assertFalse(ok)
         text = '\n'.join(out)
         self.assertIn('journalctl -u nekoserver-host-backup.service', text)
-        self.assertIn('Needs a look: Drive space', text)
+        self.assertIn('Needs attention: Drive space', text)
 
     def test_a_check_that_waits_for_something_to_be_set_up_is_not_a_fault(self):
         # Checks still waiting for something to be set up do not make the server "need attention".
@@ -563,8 +563,8 @@ class FirstCheckupTests(unittest.TestCase):
         ok = first_checkup.run(self.config, out.append, run, checks=lambda config: (80, waits))
         self.assertTrue(ok)
         text = '\n'.join(out)
-        self.assertNotIn('Needs a look', text)
-        self.assertIn('Nothing is wrong with these', text)
+        self.assertNotIn('Needs attention', text)
+        self.assertIn('Not checked yet: NekoServer checks these', text)
         self.assertIn('      Check after a real reboot', text)
         ok = first_checkup.run(self.config, out.append, run, checks=lambda config: (80, [*waits, 'Drive space']))
         self.assertFalse(ok)
@@ -572,7 +572,7 @@ class FirstCheckupTests(unittest.TestCase):
         out.clear()
         alike = [first_checkup.Problem('Phone' + first_checkup.STILL)]
         self.assertFalse(first_checkup.run(self.config, out.append, run, checks=lambda config: (80, alike)))
-        self.assertIn('Needs a look: Phone (still to set up)', '\n'.join(out))
+        self.assertIn('Needs attention: Phone (still to set up)', '\n'.join(out))
 
     def test_a_partial_backup_is_not_called_done(self):
         # systemctl says it finished fine; its own report says part was left out.
@@ -580,7 +580,7 @@ class FirstCheckupTests(unittest.TestCase):
         run, _ = self.systemctl({'nekoserver-host-backup'})
         out = []
         self.assertFalse(first_checkup.run(self.config, out.append, run, checks=lambda config: (3, [])))
-        self.assertIn('    done in part: Steam was open', out)
+        self.assertIn('    finished, but left something out: Steam was open', out)
 
     def test_a_check_still_to_set_up_needs_a_look(self):
         report = {
@@ -699,14 +699,14 @@ class FirstCheckupTests(unittest.TestCase):
         config = {'data_mount': self.tmp.name}
         self.assertFalse(wizard.finishing_screen(config, states, None, out.append, checkup=False))
         text = '\n'.join(out)
-        self.assertIn('Setup needs attention', text)  # a failed checkup is the run's one outcome too
+        self.assertIn(wizard.SOMETHING_FAILED, text)  # a failed checkup is the run's one outcome too
         self.assertNotIn('NekoServer is ready', text)
-        self.assertIn('First checkup and backup: something needs a look', text)
+        self.assertIn('First checkup and backup: something needs attention', text)
         self.assertTrue(wizard.finishing_screen(config, states, None, lambda s: None, checkup=True))
 
     def test_with_every_step_done_the_checkups_findings_are_what_comes_next(self):
         """With every step done and only the first checkup finding something, the screen
-        points at the checkup's findings, not at a "What needs you" list it does not show."""
+        points at the checkup's findings, not at an "Action required" list it does not show."""
         out = []
         config = {'data_mount': self.tmp.name}
         with mock.patch('config_checks.expected_steps', return_value=['storage', 'docker']):
@@ -719,7 +719,7 @@ class FirstCheckupTests(unittest.TestCase):
             out.clear()
             states['docker'] = {'status': 'failed', 'reason': 'Docker missing'}
             wizard.finishing_screen(config, states, None, out.append, checkup=False)
-            self.assertIn('1. Fix the first item under "What needs you"', '\n'.join(out))
+            self.assertIn('1. Fix the first item under "Action required"', '\n'.join(out))
 
 
 class FinishingScreenTests(unittest.TestCase):
@@ -742,7 +742,7 @@ class FinishingScreenTests(unittest.TestCase):
     def test_all_done(self):
         complete, text = self.screen({'storage': {'status': 'success'}, 'media': {'status': 'success'}})
         self.assertTrue(complete)
-        self.assertIn('NekoServer is ready!', text)
+        self.assertIn('  Setup complete\n', text)
         self.assertIn('https://192.168.1.20:8442/', text)
         self.assertIn('https://neko.tail1.ts.net:8443/', text)
         self.assertIn('account-setup.py show', text)
@@ -785,7 +785,7 @@ class FinishingScreenTests(unittest.TestCase):
     def test_missing_or_unreadable_state_is_never_ready(self):
         complete, text = self.screen({})
         self.assertFalse(complete)
-        self.assertNotIn('NekoServer is ready!', text)
+        self.assertNotIn('Setup complete', text)
         self.config['profiles'] = {'full': ['system', 'storage', 'media']}
         complete, text = self.screen({'system': {'status': 'success'}, 'storage': {'status': 'success'}})
         self.assertFalse(complete)
@@ -804,7 +804,7 @@ class FinishingScreenTests(unittest.TestCase):
             }
         )
         self.assertFalse(complete)
-        self.assertIn('Setup stopped: 1 thing needs you', text)  # 1 of 3 steps done is not "almost ready"
+        self.assertIn('Setup stopped: 1 step needs attention', text)  # 1 of 3 steps done is not nearly done
         self.assertIn('Tailscale: Tailscale authorization pending', text)
         self.assertIn('Access from anywhere and phone setup', text)
         self.assertIn('run  sudo bash install.sh  again', text)

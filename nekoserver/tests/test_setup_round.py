@@ -36,8 +36,8 @@ PROXY_403 = 'Tunnel connection failed: 403 Forbidden'
 SSD_FOLDER = '/srv/nekoserver'
 HDD_FOLDER = '/mnt/nekoserver-media'
 DRIVE_FOLDERS = {'data_mount': SSD_FOLDER, 'media_mount': HDD_FOLDER}
-STOPPED_ONE = 'Setup stopped: 1 thing needs you'
-WAITS_FOR_DOCKER = 'Waits for Docker to finish first'
+STOPPED_ONE = 'Setup stopped: 1 step needs attention'
+WAITS_FOR_DOCKER = 'Waiting for Docker to finish first'
 SETTINGS_NAME = 'my-config.json'
 README = 'README.md'
 PYTHON_LIST = re.compile(r"\[\s*'")  # "['docker', 'photos']" in words meant for people
@@ -393,7 +393,7 @@ class WindowPageTests(unittest.TestCase):
                 {'id': 'docker', 'title': 'Docker', 'status': 'failed', 'reason': 'Could not reach x'},
                 {'id': 'media', 'title': 'Movie, TV and music apps', 'status': 'blocked', 'reason': WAITS_FOR_DOCKER},
             ],
-            'finish': ['', '=' * 64, '  Setup stopped: 1 thing needs you', '=' * 64, 'Done: 0 of 2 steps.'],
+            'finish': ['', '=' * 64, '  Setup stopped: 1 step needs attention', '=' * 64, 'Done: 0 of 2 steps.'],
             'title': STOPPED_ONE,
             'done': 0,
             'total': 2,
@@ -404,7 +404,7 @@ class WindowPageTests(unittest.TestCase):
         seen = self.page([self.state('finished', **self.FINISHED)])
         self.assertEqual(
             seen['marks'],
-            [['failed', '✕', 'Docker: failed'], ['blocked', '…', 'Movie, TV and music apps: waiting']],
+            [['failed', '✕', 'Docker: Failed'], ['blocked', '…', 'Movie, TV and music apps: Waiting']],
         )
         self.assertEqual(seen['title'], STOPPED_ONE)
         self.assertNotIn('Setup stopped', seen['lines'])  # the title is not said twice
@@ -453,14 +453,14 @@ class WindowPageTests(unittest.TestCase):
             ]
         )
         self.assertTrue(seen['progressHidden'])
-        self.assertEqual((seen['label'], seen['badge']), ('STOPPED', 'Stopped'))  # stopped, not "finished"
+        self.assertEqual((seen['label'], seen['badge']), ('Stopped', 'Stopped'))  # stopped, not "finished"
         self.assertEqual(seen['badgeState'], 'stopped')
         self.assertEqual(seen['title'], setup_gui.STOPPED_TITLE)
         seen = self.page([self.state('finished', **self.FINISHED)])
-        self.assertEqual(seen['label'], 'NOT FINISHED YET')  # a step failed: never "finished"
+        self.assertEqual(seen['label'], 'Not finished yet')  # a step failed: never "finished"
         self.assertEqual(seen['badgeState'], 'pending')
         seen = self.page([self.state('finished', **{**self.FINISHED, 'complete': True})])
-        self.assertEqual(seen['label'], 'FINISHED')
+        self.assertEqual(seen['label'], 'Setup complete')
 
     def test_every_switch_says_yes_or_no_and_a_press_is_saved_at_once(self):
         extras = [
@@ -514,9 +514,9 @@ class FinishingScreenTests(unittest.TestCase):
         self.assertIsNone(PYTHON_LIST.search(text), text)
         self.assertNotIn('Dependencies not successful', text)
         self.assertNotIn('music_backup', text)
-        needs = text.index('What needs you')
+        needs = text.index(wizard.ACTION_REQUIRED)
         self.assertIn("  - Docker: Could not reach download.docker.com (Docker's site).", text[needs:])
-        self.assertIn('  - After Docker: Recovery checkpoint, Movie, TV and music apps, Music', text)
+        self.assertIn('  - After Docker: Recovery checkpoint, Movie, TV and music apps and Music', text)
         self.assertLess(needs, text.index('After Docker'))
         self.assertIn('Done: 3 of 7 steps.', text)
         self.assertIn(STOPPED_ONE, text)  # fewer than half done
@@ -529,13 +529,13 @@ class FinishingScreenTests(unittest.TestCase):
             'recovery': {'status': 'blocked', 'waiting_for': ['storage']},
         }
         _, text = self.screen(states)
-        self.assertIn('  Setup stopped: 2 things need you', text)
+        self.assertIn('  Setup stopped: 2 steps need attention', text)
 
     def test_the_count_is_the_installers(self):
         # The installer ran music_backup too (the music step needs it): the screen counts it.
         _, text = self.screen(self.STATES, ran=['music_backup', *self.STATES])
         self.assertIn('Done: 4 of 8 steps.', text)
-        self.assertIn('Setup needs attention', text)  # half done, one needed step failed
+        self.assertIn(wizard.SOMETHING_FAILED, text)  # half done, one needed step failed
         self.assertEqual(self.outcome(self.STATES, ran=['music_backup', *self.STATES]), 'attention')
 
     def test_the_window_gets_the_same_title_and_count(self):
@@ -575,9 +575,9 @@ class FinishingScreenTests(unittest.TestCase):
             state = window.state()
         self.assertEqual((state['done'], state['total']), (2, 3))
         self.assertIn('\nDone: 2 of 3 steps.', state['finish'])
-        self.assertEqual(state['title'], 'Setup needs attention')
+        self.assertEqual(state['title'], wizard.SOMETHING_FAILED)
         # The badge and the label say the same outcome as the title.
-        self.assertEqual((state['outcome']['outcome'], state['outcome']['badge']), ('attention', 'Needs fixing'))
+        self.assertEqual((state['outcome']['outcome'], state['outcome']['badge']), ('attention', 'Action required'))
 
 
 class LoginCommandTests(unittest.TestCase):
@@ -663,7 +663,7 @@ class InstallerLogTests(unittest.TestCase):
         )
         self.assertEqual(states['media'], {'status': 'blocked', 'waiting_for': ['docker'], 'reason': WAITS_FOR_DOCKER})
         self.assertEqual(states['music']['waiting_for'], ['docker'])  # not "media": the cause up its chain
-        self.assertIn('BLOCKED music: Waits for Docker to finish first', log)
+        self.assertIn('BLOCKED music: Waiting for Docker to finish first', log)
         self.assertIsNone(PYTHON_LIST.search(log), log)
         self.assertIn('NEEDS SETUP tv: Answer the TV question', log)
         self.assertIn('Finished: 1 of 5 steps done; 4 failed, waiting or unfinished', log)
@@ -788,7 +788,7 @@ class DriveSizeTests(unittest.TestCase):
         self.assertEqual(config['storage']['media_hdd']['uuid'], 'hdd-0001')
         self.assertEqual(out[0], 'Everything connected to this PC:')  # the list comes first
         self.assertIn(
-            'Now choose the drive for your apps, photos and music (the apps drive). It needs at least 20 GB free '
+            'Now choose the drive for your apps, your photos and your music (the apps drive). It needs at least 20 GB free '
             '(a drive of 22 GB or more). 100 GB or more is recommended.',
             out,
         )
@@ -805,7 +805,7 @@ class DriveSizeTests(unittest.TestCase):
             out,
         )
         self.assertIn(
-            'Number of the drive for your apps, photos and music (the apps drive) (Enter for 4, the recommended one): ',
+            'Number of the drive for your apps, your photos and your music (the apps drive) (Enter for 4, the recommended one): ',
             out,
         )
         self.assertIn(
@@ -829,7 +829,9 @@ class DriveSizeTests(unittest.TestCase):
         inventory = {'blockdevices': self.INVENTORY['blockdevices'][:5]}
         with self.assertRaises(RuntimeError) as caught:
             self.resolve([], inventory=inventory)
-        self.assertIn('No drive here can be the apps drive (your apps, photos and music).', str(caught.exception))
+        self.assertIn(
+            'No drive here can be the apps drive (your apps, your photos and your music).', str(caught.exception)
+        )
         self.assertIn(
             'drive 3 (Cruzer, 16 GB drive, named "SSD"): it is too small: the apps drive needs a drive of at '
             'least 22 GB (20 GB free once formatted)',

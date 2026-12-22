@@ -232,7 +232,7 @@
         "needs": null,
         "not_here": null,
         "choice": {
-          "label": "Start Steam in Big Picture when this PC starts",
+          "label": "Open Steam in Big Picture mode when this PC starts",
           "hint": "Big Picture is Steam's full-screen view, made for a TV and a controller.",
           "default": false
         },

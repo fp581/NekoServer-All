@@ -78,30 +78,35 @@ class PageTests(unittest.TestCase):
         self.assertEqual(jellyfin['url'], 'https://neko.example.ts.net:8442')
         self.assertEqual(
             [(s['label'], s['state'], s['words']) for s in jellyfin['states']],
-            [('Installed', 'done', 'done'), ('Opens', 'done', 'done')],
+            [('Installed', 'done', 'done'), ('Opens on the server', 'done', 'done')],
         )
         # The saved login is with the rest of signing in, apart from what the app itself does.
-        self.assertEqual([s['label'] for s in jellyfin['signin']['states']], ['Saved login'])
+        self.assertEqual([s['label'] for s in jellyfin['signin']['states']], ['Login details verified'])
         self.assertEqual(jellyfin['login'], 'jellyfin')  # what Show login fetches
         self.assertEqual(jellyfin['test']['title'], 'Play a video in Jellyfin')
-        self.assertEqual(jellyfin['test']['words'], 'not tried yet (nobody has tried this yet)')
+        self.assertEqual(jellyfin['test']['words'], 'not tested yet (nobody has tested this yet)')
+        # Asked as a question whose answers say what they record.
+        self.assertEqual(
+            (jellyfin['test']['question'], jellyfin['test']['yes'], jellyfin['test']['no']),
+            ('Play a video in Jellyfin. Does it play?', 'Yes, it plays', "No, it doesn't play"),
+        )
         # An app without a saved login or a test has no such button; its address at home is shown.
         self.assertEqual((prowlarr['url'], prowlarr['login'], prowlarr['test']), ('http://127.0.0.1:9696', '', None))
         self.assertEqual(
             prowlarr['signin']['states'][0]['words'],
-            "needs fixing (NekoServer couldn't sign in with the saved credentials)",
+            "failed (NekoServer couldn't sign in with the saved login)",
         )
 
     def test_what_waits_is_named_and_the_rest_is_in_plain_words(self):
         self.assertEqual(
             [item['text'] for item in self.page['waiting']],
             [
-                wizard.title('gateway_tailnet') + ': waiting (waiting for something only you can do)',
-                "Prowlarr: needs fixing (NekoServer couldn't sign in with the saved credentials)",
+                wizard.title('gateway_tailnet') + ': waiting (only you can finish it)',
+                "Prowlarr: failed (NekoServer couldn't sign in with the saved login)",
             ],
         )
         self.assertEqual([test['id'] for test in self.page['tests']], ['tv_picture'])  # no app's card has it
-        self.assertEqual([state['label'] for state in self.page['backups']], ['Backup made', 'Restore tried'])
+        self.assertEqual([state['label'] for state in self.page['backups']], ['Backup', 'Restore test'])
         self.assertEqual(self.page['dashboard']['url'], 'http://127.0.0.1:8787')
         self.assertIn('Your dashboard has a PIN', self.page['dashboard']['pin'])
 
@@ -113,10 +118,10 @@ class PageTests(unittest.TestCase):
         text = json.dumps([{key: value for key, value in page.items() if key != 'later'} for page in both])
         for command in ('sudo ', 'account-setup', 'install.sh', '/tmp/', '--recover'):
             self.assertNotIn(command, text, command)
-        self.assertIn('To choose one, run setup again', text)
+        self.assertIn('To set a PIN, run setup again', text)
         later = ' '.join(self.page['later'])
         self.assertIn('sudo bash install.sh', later)
-        self.assertIn('What is done stays done', later)
+        self.assertIn('Finished steps stay finished', later)
         self.assertIn('Show login on this page', later)
         self.assertIn('account-setup.py show <app>', later)
         self.assertIn('/srv/nekoserver/installer/releases/', later)
@@ -379,15 +384,20 @@ class FinishItemsTests(unittest.TestCase):
         self.assertEqual(
             [(a['label'], a['url'], a['state'], a['words']) for a in jellyfin['addresses']],
             [
-                ('At home', 'https://192.168.1.20:8096/', 'done', 'it answered when this server opened it'),
-                ('Away, with Tailscale', 'https://neko.example.ts.net:8442', 'not_tested', 'not checked from here'),
+                ('At home', 'https://192.168.1.20:8096/', 'done', finish_page.ADDRESS_SAID['answered_here']),
+                ('Away, with Tailscale', 'https://neko.example.ts.net:8442', 'not_tested', 'Not tested yet.'),
             ],
         )
-        self.assertEqual([a['words'] for a in sonarr['addresses']], ['not set up', 'not set up'])
-        self.assertIn('from this server only', self.page['reach_note'])
+        # "Worked" only for an address the server opened and got an answer from.
+        self.assertEqual(
+            finish_page.ADDRESS_SAID['answered_here'],
+            'This address worked on the server. Try opening it on your phone or another computer.',
+        )
+        self.assertEqual([a['words'] for a in sonarr['addresses']], ['Not set up.', 'Not set up.'])
+        self.assertIn('on the server only', self.page['reach_note'])
         self.assertEqual(
             self.page['portal'],
-            {'url': 'https://192.168.1.20:8442/', 'state': 'done', 'words': 'it answered when this server opened it'},
+            {'url': 'https://192.168.1.20:8442/', 'state': 'done', 'words': finish_page.ADDRESS_SAID['answered_here']},
         )
 
     def test_signing_in_is_said_as_far_as_it_was_checked(self):
@@ -395,12 +405,12 @@ class FinishItemsTests(unittest.TestCase):
         self.assertEqual(
             [(s['label'], s['words']) for s in jellyfin['signin']['states']],
             [
-                ('Account', 'its account is made'),
-                ('Saved login', 'done (NekoServer used the saved login successfully)'),
-                ('Firefox on this PC', "this PC's Firefox was signed in by an earlier setup. It was not looked at this time, because Firefox was open"),
+                ('Account available', ''),
+                ('Login details verified', ''),
+                ('Firefox on this PC', "an earlier setup signed this PC's Firefox in. It wasn't checked this time, because Firefox was open"),
             ],
         )  # fmt: skip
-        self.assertIn('Phones and TVs: you sign in there yourself', jellyfin['signin']['devices'])
+        self.assertIn('Sign in separately on each phone or TV', jellyfin['signin']['devices'])
         self.assertEqual(sonarr['signin']['devices'], '')  # no login kept: nothing to show
         self.assertNotIn('p' * 12, json.dumps(self.page))
 
@@ -408,9 +418,9 @@ class FinishItemsTests(unittest.TestCase):
         self.assertEqual(
             [(b['label'], b['words']) for b in self.page['backups']],
             [
-                (wizard.title('app_backup'), 'its last run passed'),
-                (wizard.title('music_backup'), 'it has not run yet, so nothing is tested yet'),
-                ('Restore tried', 'not tried yet (nobody has tried this yet)'),
+                (wizard.title('app_backup'), 'its last run completed'),
+                (wizard.title('music_backup'), "it hasn't run yet"),
+                ('Restore test', 'not tested yet (nobody has tested this yet)'),
             ],
         )
 
@@ -514,11 +524,11 @@ class AnsweredAgainTests(unittest.TestCase):
         self.window.answered_page = lambda: wizard.answered_page(self.config, facts, judged, None)
 
     def shown(self):
-        """Each test on the page with its state, and the page's Restore tried."""
+        """Each test on the page with its state, and the page's Restore test."""
         page = self.window.state()['finish_page']
         tests = {test['id']: test['state'] for test in page['tests']}
         tests.update({app['test']['id']: app['test']['state'] for app in page['apps'] if app['test']})
-        restore = next(row['state'] for row in page['backups'] if row['label'] == 'Restore tried')
+        restore = next(row['state'] for row in page['backups'] if row['label'] == wizard.RESTORE_TEST)
         return tests, restore
 
     def test_a_restore_that_did_not_work_stays_shown_after_a_reload(self):

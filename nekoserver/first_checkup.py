@@ -12,6 +12,8 @@ import os
 import subprocess
 import time
 
+from translatable import counted, filled, technical
+
 # (service, what it is, its job report in reports/jobs/), in the order they run. The
 # health check comes first so a problem with an app is reported before its backup.
 JOBS = (
@@ -123,10 +125,21 @@ def run_jobs(config, output, run):
             continue
         failed.append(unit)
         if status == 'partial':
-            output(f'    done in part: {why}')
+            output(filled('    finished, but left something out: {why}', why=why))
         else:
-            output(f'    did not finish{": " + why if why else ""}. Its log:  journalctl -u {unit}.service -n 50')
+            output(
+                filled(
+                    NOT_FINISHED_WHY if why else NOT_FINISHED,
+                    why=why,
+                    command=technical(f'journalctl -u {unit}.service -n 50'),
+                )
+            )
     return failed
+
+
+NOT_FINISHED = "    didn't finish. Its log:  {command}"
+NOT_FINISHED_WHY = "    didn't finish: {why}. Its log:  {command}"
+CHECKS_PASSED = {'one': '  Checkup: {count} check passed.', 'other': '  Checkup: {count} checks passed.'}
 
 
 def run(config, output=print, run=subprocess.run, checks=inspect):
@@ -136,23 +149,28 @@ def run(config, output=print, run=subprocess.run, checks=inspect):
     counted as one, every new server would end "Setup needs attention" though nothing is
     wrong."""
     output('\nFirst checkup and backup')
-    output('Everything is set up, so the first backups run now instead of tonight, and NekoServer')
+    output('Every step is set up, so the first backups run now instead of tonight, and NekoServer')
     output('checks your whole server once. This takes a few minutes to an hour, depending on')
-    output('how much is on the drives. You can stop it with Ctrl+C. The backups then run at')
+    output('how much is on the drives. You can stop it with Ctrl+C. After that, the backups run at')
     output('their usual times.\n')
     failed = run_jobs(config, output, run)
     try:
         passed, problems = checks(config)
     except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
-        output(f'  The checkup could not finish ({exc}). Run it again later:  sudo python3 acceptance.py --save')
+        output(
+            filled(
+                "  The checkup couldn't finish ({why}). Run it again later:  sudo python3 acceptance.py --save",
+                why=str(exc),
+            )
+        )
         return False
-    output(f'  Checkup: {passed} checks passed.')
+    output(counted(passed, CHECKS_PASSED))
     waiting = [problem.name for problem in problems if waits(problem)]
     wrong = [problem for problem in problems if not waits(problem)]
     for name in wrong:
-        output(f'    Needs a look: {name}')
+        output(filled('    Needs attention: {check}', check=name))
     if waiting:
-        output('    Nothing is wrong with these. NekoServer checks them once they are set up or have happened:')
+        output('    Not checked yet: NekoServer checks these once they are set up or have happened:')
         for name in waiting:
             output(f'      {name}')
     if problems:

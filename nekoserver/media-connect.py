@@ -41,6 +41,7 @@ import account_store
 import setup_progress
 from neko_common import mounted_here
 import translatable
+from translatable import filled
 
 # The most one request to an app may take, its answer read whole: Prowlarr's catalogue,
 # the biggest, comes in a few seconds; an app answering a byte at a time never ends.
@@ -282,13 +283,13 @@ def chosen_indexers(schemas, names, ask=None, attempts=3, existing=()):
     together ("1 4 7", "1-5", "r"); Enter alone takes the ones ticked: the recommended and
     the ones Prowlarr has (`existing`). In the setup window the same list is one page with
     a search box, a tick box on every row with those ticked, a count of the ticked ones,
-    and one button for the recommended ones. Empty when none is chosen (Skip for now,
-    Ctrl+D)."""
+    and one button for the recommended ones. Empty when none is chosen (Continue without
+    sources, Ctrl+D)."""
     ask = ask or input
     query = questions.ask('source_filter', ask).strip().casefold()
     matches = [schema for schema in schemas if query in indexer_name(schema).casefold()]
     if not matches:
-        print('No matching definitions')
+        print('No download source matches that name.')
         return []
     recommended = recommended_among(matches, names)
     ticked = ticked_ones(matches, recommended, existing)
@@ -297,9 +298,10 @@ def chosen_indexers(schemas, names, ask=None, attempts=3, existing=()):
     page = setup_progress.page(
         'pick',
         {'choice': ''},
-        what='Download sources (indexers) to add',
+        what='Choose download sources',
         items=items,
         multiple=True,
+        skip_label='Continue without sources',
         recommended=recommended,
         ticked=ticked,
         advice=INDEXER_ADVICE,
@@ -314,28 +316,49 @@ def show_indexers(items, recommended, ticked):
     for number, item in enumerate(items, 1):
         print(f" {number:3d}. {item['label']}" + (f"  ({item['note']})" if item['note'] else ''))
     if recommended:
-        print('Recommended (r): ' + ', '.join(items[number - 1]['label'] for number in recommended))
+        print(
+            filled(
+                'Recommended (r): {sources}',
+                sources=translatable.listed([items[n - 1]['label'] for n in recommended], 'plain'),
+            )
+        )
     print(INDEXER_ADVICE)
     if ticked:
-        print('Ticked already (Enter alone takes them): ' + ', '.join(items[n - 1]['label'] for n in ticked))
+        print(
+            filled(
+                'Selected already (Enter alone takes them): {sources}',
+                sources=translatable.listed([items[n - 1]['label'] for n in ticked], 'plain'),
+            )
+        )
 
 
 def picked_indexers(matches, recommended, ticked, ask, attempts):
     """The numbers typed for chosen_indexers, as catalogue entries; empty on Ctrl+D."""
-    question = 'Numbers to add, such as 1 4 7 or 1-5' + (', or r for the recommended ones' if recommended else '')
+    question = PICK_QUESTIONS[(bool(recommended), bool(ticked))]
     for _ in range(attempts):
         try:
-            answer = ask(
-                question + (' (Enter alone takes the ticked ones): ' if ticked else ' (Enter alone skips): ')
-            ).strip()
+            answer = ask(question).strip()
         except EOFError:
             print()
             return []
         numbers = ticked if not answer else chosen_numbers(answer, len(matches), recommended)
         if numbers is not None:
             return [matches[number - 1] for number in numbers]
-        print(f'Type numbers from 1 to {len(matches)}, such as 1 4 7 or 1-5, or press Enter to skip.')
+        print(filled('Type numbers from 1 to {last}, such as 1 4 7 or 1-5, or press Enter to skip.', last=len(matches)))
     return []
+
+
+# The terminal's question for the list of sources, by (there are recommended ones, some
+# are selected already): Enter alone takes the selected ones, or skips.
+PICK_QUESTIONS = {
+    (
+        True,
+        True,
+    ): 'Numbers to add, such as 1 4 7 or 1-5, or r for the recommended ones (Enter alone takes the selected ones): ',
+    (True, False): 'Numbers to add, such as 1 4 7 or 1-5, or r for the recommended ones (Enter alone skips): ',
+    (False, True): 'Numbers to add, such as 1 4 7 or 1-5 (Enter alone takes the selected ones): ',
+    (False, False): 'Numbers to add, such as 1 4 7 or 1-5 (Enter alone skips): ',
+}
 
 
 def asked_fields(entry):
@@ -365,13 +388,18 @@ def needs_login(entry):
 def fill_fields(entry):
     """Ask for the indexer's values, each kept only when something was typed. In the setup
     window they are one small form (hidden fields for the login); in the terminal they
-    are asked one after the other. EOFError when the form is left (Skip for now, Ctrl+D):
+    are asked one after the other. EOFError when the form is left (Skip {source}, Ctrl+D):
     this indexer is skipped, the others are not."""
     rows = asked_fields(entry)
     if not rows:
         return
+    name = indexer_name(entry)
     page = setup_progress.page(
-        'fields', {row['key']: '' for row in rows}, what=indexer_name(entry) + ' needs these', rows=rows
+        'fields',
+        {row['key']: '' for row in rows},
+        what=filled('{source} needs these details', source=name),
+        rows=rows,
+        skip_label=filled('Skip {source}', source=name),
     )
     with page:
         for row in rows:

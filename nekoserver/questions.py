@@ -5,8 +5,9 @@ line under it when that helps, and buttons or choices that say what they do) and
 terminal asks: the same question in the same words, then one short line on how to answer.
 
 The window never says "type", "Enter", "number" or "yes/no": a choice is a button, a
-password is a password box, and something that can wait has a "Skip for now" button. The
-terminal's last line says how to answer there.
+password is a password box, and something that can wait has a skip button that says what
+skipping does there ("Continue without a VPN", "Finish this step later"). The terminal's
+last line says how to answer there.
 
 A question is asked through `ask` (or `yes_no`, `confirm`): the calling code reads the
 answer itself ("yes", "2", an address), so nothing about what an answer does is decided
@@ -27,15 +28,18 @@ HOW = {
     'text': 'Type it, then press Enter.',
     'secret': 'Type it, then press Enter. It is not shown while you type.',
 }
-OPTIONAL = ' Press Enter alone to skip this for now.'
-SKIP = 'Skip for now'
+OPTIONAL = ' Press Enter alone to skip this.'
+# The skip button of a step's own question, which leaves the step for the next run of setup
+# (shown with leave=True, as Ctrl+D in the terminal), when the question has no label of its own.
+FINISH_LATER = 'Finish this step later'
 
 # Words several questions share: the screens they come on and their answers.
 NAS = 'A NAS (a storage device on your home network)'
 FIRST_OF_TWO = 'Type 1 or 2, then press Enter. Enter alone takes the first.'
 USE_FOLDER = 'Use this folder'
 LOGINS = 'Logins for your apps'
-NOT_YET = 'Not yet'
+# The no of a step's own question: the step's instructions are shown again (guided_setup.checkpoint).
+NOT_YET = 'Not yet, show the steps again'
 PHONE = 'Reaching the server from your phone'
 CONNECTING = 'Connecting your apps'
 ALERTS = 'Alerts on your phone'
@@ -51,7 +55,8 @@ STEAM = 'Steam on your TV'
 #   yes/no  what the two buttons say (yesno)
 #   choices [(the answer the code reads, what the button says)] for a fixed choice
 #   send    what the button that sends a typed answer says (text, secret)
-#   skip    the answer "Skip for now" gives, when the question can wait ('' is Enter alone)
+#   skip    the answer the skip button gives, when the question can wait ('' is Enter alone)
+#   skip_label  what that button says: what skipping does here
 #   how     the terminal's line on how to answer, when the usual one does not fit
 #   first   Enter alone takes the first choice (FIRST_OF_TWO says so in the terminal)
 #   example values for the {names} in the words, for tests that show the question
@@ -100,8 +105,8 @@ Q = {
         'hint': 'It meets the minimum, so setup can go on. It fills up sooner than a drive of the recommended size.',
         'kind': 'yesno',
         'above': True,
-        'yes': 'Go on',
-        'no': 'Stop, I will change the drive',
+        'yes': 'Continue with this drive',
+        'no': 'Stop setup to change the drive',
         'example': {'which': 'this drive'},
     },
     'install_drive_lost': {
@@ -117,7 +122,7 @@ Q = {
         'main': setup_progress.ANSWER_NO,
         'kind': 'yesno',
         'yes': 'It is lost: set them up again',
-        'no': 'No, I will connect it',
+        'no': "No, I'll connect it",
         'example': {'apps': 'Navidrome, Lidarr', 'uuid': '2ed112dc-0000-4000-8000-000000000000'},
     },
     # ---- a NAS
@@ -254,9 +259,9 @@ Q = {
         'title': 'Looking for a download source by name?',
         'hint': 'A few letters of its name shorten the list.',
         'kind': 'text',
-        'send': 'Show the list',
+        'send': 'Show matching sources',
         'skip': '',
-        'skip_label': 'Show them all',
+        'skip_label': 'Show all sources',
         'how': 'Type part of a name and press Enter. Enter alone shows them all.',
     },
     'source_account_ready': {
@@ -284,7 +289,7 @@ Q = {
         'kind': 'text',
         'send': 'Next',
         'skip': '',
-        'skip_label': 'It is admin',
+        'skip_label': 'Use admin',
         'how': 'Type it and press Enter. Enter alone means admin.',
     },
     'qbit_password': {
@@ -315,20 +320,20 @@ Q = {
         'kind': 'secret',
         'send': 'Save this key',
         'skip': '',
-        'skip_label': 'Later',
+        'skip_label': 'Continue without a TMDB key',
     },
     # ---- downloads through a VPN (download_vpn.py)
     'vpn_file': {
         'screen': VPN,
         'title': 'Where is the file from your VPN provider?',
         'hint': 'On your VPN provider\'s website, download a WireGuard file (.conf) or an OpenVPN file (.ovpn) '
-        'for one server, save it on this PC, and type where it is, for example /home/you/Downloads/vpn.conf. '
-        'Setup saves a copy that only the system can read. If you skip this, the VPN stays off. You can add '
+        'for one server, save it on this PC, and enter where it is, for example /home/you/Downloads/vpn.conf. '
+        'Setup saves a copy that only the system can read. Without a file, the VPN stays off. You can add '
         'the file on the dashboard later.',
         'kind': 'text',
         'send': 'Use this file',
         'skip': '',
-        'skip_label': 'Later',
+        'skip_label': 'Continue without a VPN',
     },
     'vpn_user': {
         'screen': VPN,
@@ -340,7 +345,7 @@ Q = {
     },
     'vpn_password': {
         'screen': VPN,
-        'title': 'And its password?',
+        'title': 'What is the password for this VPN file?',
         'hint': 'Setup saves it with the VPN file, where only the system can read it.',
         'kind': 'secret',
         'send': 'Save password',
@@ -358,11 +363,11 @@ Q = {
     'alerts_token': {
         'screen': ALERTS,
         'title': 'Does your alerts topic have an access token? Paste it here',
-        'hint': 'Only private topics have one. If yours has none, skip this.',
+        'hint': 'Only private topics have one.',
         'kind': 'secret',
         'send': 'Save token',
         'skip': '',
-        'skip_label': 'It has none',
+        'skip_label': 'Continue without a token',
     },
     'alerts_switch': {
         'screen': ALERTS,
@@ -391,7 +396,7 @@ Q = {
         'kind': 'text',
         'send': USE_FOLDER,
         'skip': '',
-        'skip_label': 'I have none',
+        'skip_label': 'I have no {what}',
         'how': 'Type the folder, then press Enter. Enter alone when you have none.',
         'example': {'what': 'films'},
     },
@@ -402,7 +407,7 @@ Q = {
         'kind': 'text',
         'send': USE_FOLDER,
         'skip': '',
-        'skip_label': 'That is all',
+        'skip_label': 'Done adding folders',
         'how': 'Type the folder, then press Enter. Enter alone when there are no more.',
         'example': {'what': 'films', 'cap': 8},
     },
@@ -455,7 +460,7 @@ Q = {
         'kind': 'text',
         'send': USE_FOLDER,
         'skip': '',
-        'skip_label': 'In the NekoServer library instead',
+        'skip_label': 'Save them in the NekoServer library',
         'how': 'Type the folder, then press Enter. Enter alone saves them in the NekoServer library.',
         'example': {'what': 'films'},
     },
@@ -471,11 +476,11 @@ Q = {
     # ---- Steam on your TV
     'tv_big_picture': {
         'screen': STEAM,
-        'title': 'Start Steam in Big Picture when this PC starts?',
+        'title': 'Open Steam in Big Picture mode when this PC starts?',
         'hint': "Big Picture is Steam's full-screen view, made for a TV and a controller.",
         'kind': 'yesno',
-        'yes': 'Yes, start in Big Picture',
-        'no': 'No, I open Steam myself',
+        'yes': 'Open automatically',
+        'no': "I'll open Steam myself",
         'how': 'Type yes or no, then press Enter. Enter alone means yes.',
     },
     'tv_worked': {
@@ -490,7 +495,7 @@ Q = {
     'test_passed': {
         'screen': 'Checking the finished server',
         'title': 'Did this test work: {name}?',
-        'hint': 'Say yes only if you saw it work yourself.',
+        'hint': 'Answer yes only if you saw it work yourself.',
         'kind': 'yesno',
         'yes': 'Yes, I saw it work',
         'no': NOT_YET,
@@ -499,14 +504,14 @@ Q = {
     # ---- Family Nest: restoring this home's folders on a new server (modules/family_nest.py)
     'nest_restore': {
         'screen': NEST,
-        'title': 'Restore your folders from a Family Nest?',
-        'hint': 'Choose this when this server replaces one that was backed up to a family member\'s server. '
-        'You need its Recovery Kit: the USB key it was saved on, or the kit\'s text.',
+        'title': 'Is this server replacing one backed up to Family Nest?',
+        'hint': "Then you can restore its folders from the family member's server. You need the Recovery Kit of "
+        'the server that was backed up: the USB key it was saved on, or the kit\'s text.',
         # Most homes are new: a restore is chosen on purpose.
         'main': setup_progress.ANSWER_NO,
         'kind': 'yesno',
-        'yes': 'Restore from a Family Nest',
-        'no': 'No, this is a new home',
+        'yes': 'Restore from Family Nest',
+        'no': 'Continue without restoring',
     },
     'nest_switch_off': {
         'screen': NEST,
@@ -646,7 +651,7 @@ def window(key, choices=None, **values):
         'send': asked['send'] or 'Save',
         'above': bool(Q[key].get('above')),
         'skip': asked['skip'],
-        'skip_label': asked['skip_label'] or SKIP,
+        'skip_label': asked['skip_label'],
         # Enter alone takes the first in the terminal: the window shows it as the main button.
         'first': Q[key].get('first') is True,
         # The answer shown as the main button: "yes" unless the question names another
@@ -665,9 +670,12 @@ def window(key, choices=None, **values):
 def shown(key, choices=None, leave=False, extra=None, **values):
     """While this is active the setup window shows the question in its own words, whatever
     the terminal is asked with. `leave`: the question may be left for later (a step the
-    person confirms): the window has "Skip for now", which does what Ctrl+D does.
+    person confirms): the window has "Finish this step later", which does what Ctrl+D does.
     `extra`: more the page shows (a step's links and its "Open again": guided_setup.handoff)."""
-    with setup_progress.page('ask', {'answer': ''}, leave=leave, **window(key, choices, **values), **(extra or {})):
+    page = window(key, choices, **values)
+    if leave and not page['skip_label']:
+        page['skip_label'] = FINISH_LATER
+    with setup_progress.page('ask', {'answer': ''}, leave=leave, **page, **(extra or {})):
         setup_progress.page_asks('answer')
         yield
 

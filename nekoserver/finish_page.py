@@ -19,6 +19,7 @@ import guided_setup
 import phone_guide
 import wizard
 from install_state import below, read_object
+from translatable import filled, technical
 
 
 def state_shown(label, found):
@@ -28,20 +29,34 @@ def state_shown(label, found):
 
 
 def test_shown(test):
-    """A test a person can try, with the answers the page offers for it."""
-    title = wizard.test_title(test['id'])
-    return {'id': test['id'], 'title': title, 'state': test.get('state', ''), 'words': wizard.state_said(test)}
+    """A test a person can try: its question and the answers the page offers for it in the
+    test's own words (wizard.test_asked), and how it stands."""
+    return {
+        'id': test['id'],
+        'title': wizard.test_title(test['id']),
+        **wizard.test_asked(test['id']),
+        'state': test.get('state', ''),
+        'words': wizard.state_said(test),
+    }
 
 
 # Each address of an app, apart: (its key in the summary, its state, its label).
 ADDRESSES = tuple((key + '_url', key, label) for key, label in wizard.ADDRESS_STATES)
 # What opening an address from this server can tell, and what it cannot.
 REACH_NOTE = (
-    'NekoServer checked these addresses from this server only. '
-    'It cannot tell from here whether a phone or another computer reaches them.'
+    'NekoServer tests these addresses on the server only. '
+    "It can't tell whether your phone or another computer reaches them."
 )
 # Phones and TVs: the apps there are signed in by the person, with the login on demand.
-DEVICES_SAID = 'Phones and TVs: you sign in there yourself. Show login gives you the login when you need it.'
+DEVICES_SAID = 'Sign in separately on each phone or TV. Select Show login to see the details.'
+# An address's state in words, by its reason (finish_states.answered_here, address_shown).
+# "Worked" only for an address the server itself opened and got an answer from.
+ADDRESS_SAID = {
+    'answered_here': 'This address worked on the server. Try opening it on your phone or another computer.',
+    'no_answer_here': "This address didn't answer when the server opened it.",
+    'not_checked_from_here': 'Not tested yet.',
+    'address_not_set_up': 'Not set up.',
+}
 
 
 def address_shown(app, key, where, label):
@@ -53,20 +68,34 @@ def address_shown(app, key, where, label):
 
 def reach_said(found):
     """An address's state in words: what was checked from here, never more."""
-    return wizard.REASONS.get(found.get('reason')) or wizard.state_said(found)
+    return ADDRESS_SAID.get(found.get('reason')) or wizard.state_said(found)
+
+
+# How signing in to an app stands, part by part: (its key in the summary, its label, its
+# label when it is done). The account is "available" whenever NekoServer signed in to it:
+# setup keeps no record of whether this run created it or found it. Firefox is "signed in"
+# only for a sign-in seen during this setup.
+SIGNIN_PARTS = (
+    ('account', 'Account', 'Account available'),
+    ('login', 'Login details', 'Login details verified'),
+    ('browser', 'Firefox on this PC', 'Signed in to Firefox on this PC'),
+)
+
+
+def signin_part(key, label, done, found):
+    """One part of signing in as the page shows it: its label alone when it is done, else
+    its label and how it stands (the account and the browser by their reason alone)."""
+    if found.get('state') == 'done':
+        return {'label': done, 'state': 'done', 'words': ''}
+    words = wizard.REASONS.get(found.get('reason')) if key != 'login' else None
+    return {**state_shown(label, found), **({'words': words} if words else {})}
 
 
 def signin_shown(app):
     """How signing in to the app stands, each part as far as it was checked: its account,
-    the saved login tried against the app, this PC's Firefox, and phones and TVs. The
-    account and the browser are said by their reason alone ("signed in by an earlier
-    setup; not checked now"), which says more than a word for the state."""
+    the saved login tried against the app, this PC's Firefox, and phones and TVs."""
     states = app['states']
-    shown = [
-        {**state_shown(label, states[key]), **({'words': reach_said(states[key])} if key != 'login' else {})}
-        for key, label in (('account', 'Account'), ('login', 'Saved login'), ('browser', 'Firefox on this PC'))
-        if key in states
-    ]
+    shown = [signin_part(key, label, done, states[key]) for key, label, done in SIGNIN_PARTS if key in states]
     has_login = app['id'] in phone_guide.LOGIN and states.get('login', {}).get('reason') != 'no_login_kept'
     return {'states': shown, 'devices': DEVICES_SAID if has_login else ''}
 
@@ -114,22 +143,24 @@ def app_shown(config, app, tests, elsewhere=False):
 # What is left to do, by the action finish_states names for it, in plain words.
 TODO_SAID = {
     'finish_step': (
-        'This waits for something only you can do. Try it again here, or run setup again later. '
-        'Setup then asks you for what it needs.'
+        'This step needs something only you can do. Try it again now, or run setup again later: '
+        'setup then asks you for what it needs.'
     ),
-    'retry_step': 'Try this step again. If it still does not finish, the reason says what to look at first.',
-    'restart_app': 'Restart the app on the dashboard, then look again in a minute.',
-    'enter_login': "Run setup again: it asks you for this app's login and checks it.",
-    'run_backup': 'It runs by itself at its usual time. To run it now, run setup again. Its first checkup makes a backup.',
-    'open_backups': "The dashboard's Backups page says what went wrong.",
-    'open_again': (
-        "Open the address again in a minute. If it still does not answer, look at the dashboard's Needs attention."
-    ),
+    'retry_step': "Try this step again. If it doesn't finish, its reason says what to check first.",
+    'restart_app': 'Restart the app on the dashboard, then check again in a minute.',
+    'enter_login': "Run setup again: it asks for this app's login and checks it.",
+    'run_backup': 'It runs at its usual time. To run it now, run setup again: its first checkup makes a backup.',
+    'open_backups': "The dashboard's Backups page shows what happened.",
+    'open_again': ("Open the address again in a minute. If it still doesn't answer, open Alerts on the dashboard."),
     'check_again': (
-        'Setup could not check whether the app is running, because Docker (the program that runs the apps) '
-        'did not answer. Wait a few minutes, then run setup again. It checks the apps again, and what is done stays done.'
+        "Setup couldn't check whether the app is running, because Docker (the program that runs the apps) "
+        "didn't answer. Wait a few minutes, then run setup again. It checks the apps again, and finished steps "
+        'stay finished.'
     ),
 }
+# What is left that runs or waits without the person (no action of theirs is needed): the
+# finishing page lists it apart from what the person must do (pending_split).
+RUNS_BY_ITSELF = ('step_waits_for_another', 'still_starting', 'running_now', 'has_not_run_yet')
 
 
 def item_shown(item, names, retryable=()):
@@ -140,7 +171,7 @@ def item_shown(item, names, retryable=()):
     action = item.get('action') or {}
     step = action.get('step') if action.get('do') in ('retry_step', 'finish_step') else None
     return {
-        'text': f'{name}: {wizard.state_said(item)}',
+        'text': filled('{name}: {state}', name=name, state=wizard.state_said(item)),
         'todo': TODO_SAID.get(action.get('do'), ''),
         'retry': step if step in retryable else None,
     }
@@ -148,12 +179,20 @@ def item_shown(item, names, retryable=()):
 
 # What is left, named by its kind (item_name): a step, a backup, the app menu, an app's
 # address; anything else is the app itself ('login:prowlarr').
+# Each backup by its report's name (finish_states.BACKUPS).
+BACKUP_NAMES = {
+    'applications': 'App backup',
+    'host': 'Settings backup',
+    'music': 'Music backup',
+    'database': 'Photo database copy',
+    'external': 'Weekly USB copy',
+}
 ITEM_NAMES = {
     'step': wizard.title,
-    'backup': lambda what: 'Backup: ' + what.replace('_', ' '),
+    'backup': lambda what: BACKUP_NAMES.get(what, what),
     'portal': lambda _: 'The app menu at home',
 }
-ADDRESS_NAMES = {'home': "{}'s home address", 'remote': "{}'s Tailscale address"}
+ADDRESS_NAMES = {'home': "{app}'s home address", 'remote': "{app}'s Tailscale address"}
 
 
 def item_name(item_id, names):
@@ -161,21 +200,24 @@ def item_name(item_id, names):
     kind, _, what = item_id.partition(':')
     if kind in ITEM_NAMES:
         return ITEM_NAMES[kind](what)
-    app = names.get(what, what.capitalize())
-    return ADDRESS_NAMES.get(kind, '{}').format(app)
+    return filled(ADDRESS_NAMES.get(kind, '{app}'), app=names.get(what, what))
 
 
 def later_shown(config):
     """How to come back another day: setup run again, and the passwords seen safely."""
     data = {'data_mount': str(wizard.data_folder(config))}
     return [
-        (
-            f'To run setup again later, open a terminal in the NekoServer folder ({wizard.ROOT}) and type: '
-            'sudo bash install.sh. What is done stays done, and setup goes on with what is left.'
+        filled(
+            'To run setup again later, open a terminal in the NekoServer folder ({folder}) and enter: '
+            'sudo bash install.sh. Finished steps stay finished, and setup continues with what is left.',
+            folder=technical(str(wizard.ROOT)),
         ),
         # Show login first: the command is for when this window is closed.
-        'To see a password, press Show login on this page. After you close this window, type this in a '
-        'terminal on your server, with the app\'s name in place of <app>: ' + guided_setup.login_command(data),
+        filled(
+            'To see a password, press Show login on this page. After you close this window, enter this in a '
+            "terminal on your server, with the app's name in place of <app>: {command}",
+            command=technical(guided_setup.login_command(data)),
+        ),
     ]
 
 
@@ -189,7 +231,8 @@ def dashboard_shown(config, pin_set, elsewhere=False):
     pin = (
         'Your dashboard has a PIN. With it, you can restart apps and change fans and lights from the dashboard.'
         if pin_set
-        else 'Your dashboard has no PIN yet, so phones can only look. To choose one, run setup again.'
+        else "Your dashboard has no PIN yet, so it can only show information: it can't restart apps or change fans "
+        'and lights. To set a PIN, run setup again.'
     )
     if not elsewhere:
         return {'url': f'http://127.0.0.1:{port}', 'where': 'It opens on this PC.', 'pin': pin}
@@ -216,9 +259,9 @@ def backups_shown(summary):
     for item, backup in zip(shown, found):
         item['words'] = wizard.backup_said(backup)
     if not found:
-        shown = [state_shown('Backup made', summary.get('server', {}).get('backup', {}))]
+        shown = [state_shown('Backup', summary.get('server', {}).get('backup', {}))]
     restore = summary.get('server', {}).get('restore', {})
-    return shown + [{**state_shown('Restore tried', restore), 'words': wizard.restore_said(restore)}]
+    return shown + [{**state_shown(wizard.RESTORE_TEST, restore), 'words': wizard.restore_said(restore)}]
 
 
 def page(config, summary, pin_set=False, judged=None, retryable=(), elsewhere=False):
@@ -233,7 +276,7 @@ def page(config, summary, pin_set=False, judged=None, retryable=(), elsewhere=Fa
     in_apps = {app['test']['id'] for app in apps if app['test']}
     names = {app['id']: app['name'] for app in summary.get('apps', [])}
     heading, subheading = wizard.finish_heading(summary, judged)
-    pending = summary.get('pending', [])
+    waiting, running, optional = pending_split(summary.get('pending', []))
     portal = summary.get('portal')
     return {
         'heading': heading,
@@ -246,11 +289,13 @@ def page(config, summary, pin_set=False, judged=None, retryable=(), elsewhere=Fa
         # The tests that belong to no app's card (the TV, a restore).
         'tests': [test for name, test in tests.items() if name not in in_apps],
         'attention': [item_shown(item, names, retryable) for item in summary.get('attention', [])],
-        # And each group set up again with empty settings on the drive that replaced its lost one.
-        'waiting': [item_shown(item, names, retryable) for item in pending if not item.get('optional')]
+        # What waits for the person, and each group set up again with empty settings on the
+        # drive that replaced its lost one; apart from it, what finishes without them.
+        'waiting': [item_shown(item, names, retryable) for item in waiting]
         + [{'text': line, 'todo': '', 'retry': None} for line in wizard.started_empty_lines()],
+        'running': [item_shown(item, names, retryable) for item in running],
         # The optional extras left over: listed below, they hold nothing up.
-        'optional': [item_shown(item, names, retryable) for item in pending if item.get('optional')],
+        'optional': [item_shown(item, names, retryable) for item in optional],
         'dashboard': dashboard_shown(config, pin_set, elsewhere),
         # The server's own secrets chosen on the accounts page, each with Show login.
         'secrets': secrets_shown(config),
@@ -258,11 +303,27 @@ def page(config, summary, pin_set=False, judged=None, retryable=(), elsewhere=Fa
     }
 
 
+def pending_split(pending):
+    """(what waits for the person, what finishes without them, the optional extras left):
+    the pending items in the three lists the page shows them in."""
+    needed = [item for item in pending if not item.get('optional')]
+    return (
+        [item for item in needed if item.get('reason') not in RUNS_BY_ITSELF],
+        [item for item in needed if item.get('reason') in RUNS_BY_ITSELF],
+        [item for item in pending if item.get('optional')],
+    )
+
+
 def retries(shown):
     """The steps the page has a "Try this step again" button for."""
     if not isinstance(shown, dict):
         return set()
-    items = [*shown.get('attention', []), *shown.get('waiting', []), *shown.get('optional', [])]
+    items = [
+        *shown.get('attention', []),
+        *shown.get('waiting', []),
+        *shown.get('running', []),
+        *shown.get('optional', []),
+    ]
     return {item['retry'] for item in items if isinstance(item, dict) and item.get('retry')}
 
 

@@ -99,8 +99,14 @@ def page_opened(form, output):
 
 # ----- the steps under a few headings
 
-# The words for people, by the installer's status of a step.
-WORDS = {
+# The installer's states of a step. The window shows each in its own words (setup.js
+# WORDS): "Action required" when the person must act, "Waiting" when another step must
+# finish first.
+STATES = ('success', 'running', 'needs_setup', 'failed', 'blocked', 'pending', 'unavailable')
+# A group's words as a window of 2.0.0-rc.14 or earlier reads its state from them (that
+# window has no state key): sent beside the state, so such a window still shows the group
+# rightly. Frozen: never reworded or translated with the window's WORDS.
+OLD_STATUS_WORDS = {
     'success': 'completed',
     'running': 'running',
     'needs_setup': 'needs you',
@@ -109,7 +115,7 @@ WORDS = {
     'pending': 'waiting',
     'unavailable': 'not on this PC',
 }
-# A group's state, from its steps' (keys of WORDS; a step that waits for another one is
+# A group's state, from its steps' (STATES; a step that waits for another one is
 # 'pending' here): the first of these that any step has decides it. A step that failed
 # wins over one that runs, so a failure is never hidden by the next step.
 GROUP_ORDER = ('failed', 'needs_setup', 'running', 'pending', 'success', 'unavailable')
@@ -125,7 +131,7 @@ def step_state(step, asking=None):
     """One step's part in its group's state: its status, 'pending' for one that waits,
     'needs_setup' for the step asking a question now (`asking`) and for an optional
     step that failed."""
-    state = step['status'] if step['status'] in WORDS and step['status'] != 'blocked' else 'pending'
+    state = step['status'] if step['status'] in STATES and step['status'] != 'blocked' else 'pending'
     if step['id'] == asking and state in ('running', 'pending'):
         return 'needs_setup'
     # An optional step that failed is not "completed": the terminal lists it under
@@ -137,7 +143,7 @@ def step_state(step, asking=None):
 
 
 def group_status(steps, asking=None):
-    """One state for a group (a key of WORDS): 'failed' when a step that is not optional
+    """One state for a group (one of STATES): 'failed' when a step that is not optional
     failed, 'needs_setup' when one waits for the person (or asks a question now: `asking`
     is that step) or an optional one failed, 'running' while one runs, 'pending' while one
     is still to run, 'success' when every step is done (one this PC cannot have aside),
@@ -170,8 +176,9 @@ def grouped(table, steps, asking=None):
                 'id': ids.get(title, title),
                 'title': title,
                 'state': state,
-                # The words, and by them the state for a window of 2.0.0-rc.14 or earlier.
-                'status': WORDS[state],
+                # The state as a window of 2.0.0-rc.14 or earlier reads it (the window of this
+                # release shows WORDS by `state`).
+                'status': OLD_STATUS_WORDS[state],
                 # A failure is the person's to look at as well.
                 'open': state in OPEN_STATES,
                 'steps': [step['id'] for step in members],

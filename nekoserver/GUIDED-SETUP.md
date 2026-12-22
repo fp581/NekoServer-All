@@ -235,7 +235,7 @@ The dashboard is a page that shows how your server is doing. Its **PIN** (6 to 8
 
 ### 10. Steam on your TV (optional)
 
-Only if you switched on **Steam on your TV** on the first page. Setup installs Steam and asks once: `Start Steam in Big Picture when this PC starts?` Big Picture is Steam's full-screen view for a TV and a controller. Enter alone means yes. Then setup walks you through a few tests on the TV. With the switch off, nothing is asked.
+Only if you switched on **Steam on your TV** on the first page. Setup installs Steam and asks once: `Open Steam in Big Picture mode when this PC starts?` Big Picture is Steam's full-screen view for a TV and a controller. Enter alone means yes. Then setup walks you through a few tests on the TV. With the switch off, nothing is asked.
 
 ### 11. Your phone
 

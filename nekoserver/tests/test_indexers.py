@@ -124,7 +124,7 @@ class ChoosingTests(unittest.TestCase):
         self.assertEqual(pages[0]['title'], 'Looking for a download source by name?')  # the filter
         page = pages[1]
         self.assertEqual((page['form'], page['multiple'], page['asking']), ('pick', True, 'choice'))
-        self.assertEqual(page['what'], 'Download sources (indexers) to add')
+        self.assertEqual((page['what'], page['skip_label']), ('Choose download sources', 'Continue without sources'))
         self.assertEqual(len(page['items']), 5)
         self.assertEqual(page['items'][1], {'label': 'Beta', 'note': 'private: needs an account, en-US, torrent'})
         self.assertEqual(page['recommended'], [])
@@ -136,7 +136,7 @@ class ChoosingTests(unittest.TestCase):
         self.assertEqual(pages[1]['recommended'], [1, 3])
         self.assertIn('Recommended (r): Alpha, Gamma', said)
         self.assertIn(
-            'Numbers to add, such as 1 4 7 or 1-5, or r for the recommended ones (Enter alone takes the ticked ones): ',
+            'Numbers to add, such as 1 4 7 or 1-5, or r for the recommended ones (Enter alone takes the selected ones): ',
             said,
         )
         # Without a list there is no such choice.
@@ -236,7 +236,9 @@ class AddingTests(unittest.TestCase):
         self.assertIsNone(error)
         # Beta's two values, as one page in the window: its address plain, its key hidden.
         page = pages[0]
-        self.assertEqual((page['form'], page['what']), ('fields', 'Beta needs these'))
+        self.assertEqual(
+            (page['form'], page['what'], page['skip_label']), ('fields', 'Beta needs these details', 'Skip Beta')
+        )
         self.assertEqual(
             page['rows'],
             [
@@ -387,7 +389,7 @@ class AfterTheInstallTests(unittest.TestCase):
         names, pages, said = self.chosen(['', ''], names=['alpha', 'gamma', 'not in the catalogue'])
         self.assertEqual(names, ['Alpha', 'Gamma'])
         self.assertEqual(pages[1]['ticked'], [1, 3])
-        self.assertIn('Ticked already (Enter alone takes them): Alpha, Gamma', said)
+        self.assertIn('Selected already (Enter alone takes them): Alpha, Gamma', said)
 
     def test_sources_prowlarr_has_are_shown_ticked(self):
         existing = [{'name': CATALOGUE[1]['name'], 'implementation': CATALOGUE[1].get('implementation')}]

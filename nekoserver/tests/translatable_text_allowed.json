@@ -420,9 +420,6 @@
  "explanations.py": {
   "FINDING_SWITCH": {
    "spliced value": 1
-  },
-  "review": {
-   "case change": 1
   }
  },
  "favourite_shows.py": {
@@ -432,9 +429,6 @@
  },
  "finish_page.py": {
   "backups_shown": {
-   "case change": 1
-  },
-  "item_name": {
    "case change": 1
   }
  },
@@ -484,16 +478,10 @@
   "choose_backup_times": {
    "English list": 1
   },
-  "left_for_later": {
-   "English list": 1
-  },
   "open_targets": {
    "spliced value": 1
   },
   "remember_media_apps": {
-   "English list": 1
-  },
-  "say_handoff": {
    "English list": 1
   },
   "settle_no_with_apps": {
@@ -615,10 +603,6 @@
   }
  },
  "installer.py": {
-  "blocked": {
-   "English list": 1,
-   "spliced value": 1
-  },
   "record_profile": {
    "English list": 1
   },
@@ -657,9 +641,6 @@
   },
   "remove_stale": {
    "English list": 1
-  },
-  "show_indexers": {
-   "English list": 2
   },
   "sources_kept": {
    "English list": 1
@@ -1226,49 +1207,6 @@
    "spliced value": 1
   }
  },
- "setup-gui/setup.js": {
-  "backupTimesProblem": {
-   "spliced value": 1
-  },
-  "buildBackupTimes": {
-   "case change": 1,
-   "spliced value": 2
-  },
-  "buildPick": {
-   "spliced value": 2
-  },
-  "capital": {
-   "case change": 2
-  },
-  "needsSaid": {
-   "English list": 1,
-   "spliced value": 1
-  },
-  "newPasswordProblem": {
-   "spliced value": 1
-  },
-  "passwordHint": {
-   "spliced value": 1
-  },
-  "showAccountRows": {
-   "spliced value": 1
-  },
-  "showCurrent": {
-   "spliced value": 1
-  },
-  "stepExtras": {
-   "spliced value": 1
-  },
-  "storageProblem": {
-   "spliced value": 3
-  },
-  "takenDrives": {
-   "case change": 1
-  },
-  "weeklyRow": {
-   "case change": 1
-  }
- },
  "setup-gui/theme.js": {
   "apply": {
    "spliced value": 3
@@ -1519,29 +1457,17 @@
   "prepare_settings": {
    "spliced value": 1
   },
-  "ready_said": {
-   "grammar in code": 1
-  },
-  "restore_said": {
-   "English list": 2
-  },
   "run": {
    "English list": 1
   },
   "setup_window": {
    "spliced value": 1
   },
-  "show_addresses": {
-   "case change": 1
-  },
   "show_end": {
    "spliced value": 2
   },
   "show_first_page": {
    "English list": 1
-  },
-  "show_waiting": {
-   "English list": 2
   },
   "switched": {
    "English list": 1

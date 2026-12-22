@@ -71,14 +71,14 @@ class GroupStatusTests(unittest.TestCase):
         self.assertEqual(setup_stages.group_status(steps), 'failed')
 
     def test_a_groups_state_is_a_key_and_its_words_are_apart(self):
-        # The window takes the group's mark and colour from `state`, never from the words,
-        # so the words can change (or be translated) and the window still marks it right.
+        # The window takes the group's mark, colour and words from `state`, never from the
+        # words; `status` carries the frozen words a window of 2.0.0-rc.14 reads its state from.
         steps = [{'id': 'a', 'status': 'success'}, {'id': 'b', 'status': 'failed'}]
-        with mock.patch.dict(setup_stages.WORDS, {'failed': 'stopped short'}):
-            groups = setup_stages.grouped((('Ready', ('a', 'b')),), steps)
+        groups = setup_stages.grouped((('Ready', ('a', 'b')),), steps)
         self.assertEqual(
-            [(g['id'], g['state'], g['status'], g['open']) for g in groups], [('a', 'failed', 'stopped short', True)]
+            [(g['id'], g['state'], g['status'], g['open']) for g in groups], [('a', 'failed', 'failed', True)]
         )
+        self.assertEqual(setup_stages.OLD_STATUS_WORDS['needs_setup'], 'needs you')
 
     def test_the_groups_in_order_and_which_is_open(self):
         table = (('Ready', ('system', 'docker')), ('Apps', ('media',)), ('Checks', ('heartbeat',)))
@@ -534,16 +534,16 @@ class WindowPageTests(unittest.TestCase):
                 [
                     'group group-failed',
                     'Getting this PC ready',
-                    'failed',
+                    'Failed',
                     True,
-                    ['System check: completed', 'Docker: failed'],
+                    ['System check: Completed', 'Docker: Failed'],
                 ],
                 [
                     'group group-running',
                     'Your apps',
-                    'running',
+                    'Running',
                     True,
-                    ['Movie apps: running', 'AI assistant (optional): waiting'],
+                    ['Movie apps: Running', 'AI assistant (optional): Waiting'],
                 ],
             ],
         )
@@ -554,7 +554,8 @@ class WindowPageTests(unittest.TestCase):
         self.assertEqual(card['details'], ['Show details', 'Docker is not running', 'The full log: /x/install.log'])
 
     def test_a_groups_mark_comes_from_its_state_and_not_its_words(self):
-        # The words are for people and may change; the mark and colour follow the state key.
+        # The words are for people and may change; the mark, the colour and the words shown
+        # follow the state key (the old words a window of 2.0.0-rc.14 read are not shown).
         state = self.running()
         state['groups'] = [
             {
@@ -577,7 +578,7 @@ class WindowPageTests(unittest.TestCase):
         seen = self.page([state])
         self.assertEqual(
             [group[:3] for group in seen['groups']],
-            [['group group-failed', 'PC', 'stopped short'], ['group group-success', 'Apps', 'all done']],
+            [['group group-failed', 'PC', 'Failed'], ['group group-success', 'Apps', 'Completed']],
         )
 
     def test_a_group_from_an_earlier_setup_is_marked_by_its_words(self):
@@ -613,7 +614,7 @@ class WindowPageTests(unittest.TestCase):
         ]
         renamed = {**state, 'groups': [{**state['groups'][0], 'title': 'This PC'}]}
         seen = self.page([{**state, 'toggleGroup': 1}, renamed])
-        self.assertEqual([group[1:4] for group in seen['groups']], [['This PC', 'completed', True]])
+        self.assertEqual([group[1:4] for group in seen['groups']], [['This PC', 'Completed', True]])
 
     def test_the_raw_lines_are_folded_under_show_details(self):
         seen = self.page([self.running()])

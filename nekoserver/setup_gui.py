@@ -417,7 +417,15 @@ class Window:
         for step in steps:
             if step['status'] in ('failed', 'needs_setup'):
                 step['card'] = self._card(step, states, ran, plan, tried_out.get(step['id'], 0))
+            if step['status'] == 'blocked':
+                step['waiting_for'] = self._waiting_for(states[step['id']])
         return steps
+
+    def _waiting_for(self, record):
+        """The titles of the steps a waiting step waits for (its "Waiting for ..." in the window)."""
+        from wizard import title, waited_for
+
+        return [title(name) for name in waited_for(record)]
 
     def title(self, name):
         return self.titles.get(name) or step_title(name)

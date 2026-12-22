@@ -274,7 +274,7 @@ def stores_shown(stores):
     """[{'phone', 'app', 'url'}] of an app's pages in the phone stores, iPhone first; none
     for an app that needs no phone app (Seerr, the dashboard: the phone's browser)."""
     return [
-        {'phone': title, 'app': stores[phone][0], 'url': stores[phone][1]}
+        {'phone': title, 'phone_id': phone, 'app': stores[phone][0], 'url': stores[phone][1]}
         for phone, title in PHONES
         if stores and phone in stores
     ]

@@ -577,7 +577,7 @@ class WindowFormTests(DriveListCase):
         storage.resolve_storage_identity(config, INVENTORY, True, True, talk.ask, talk.out)
         choose = talk.pages[0]
         self.assertEqual((choose['form'], choose['asking'], choose['skippable']), ('drives', 'choice', False))
-        self.assertEqual(choose['what'], 'Choose the drive for your apps, photos and music (the apps drive).')
+        self.assertEqual(choose['what'], 'Choose the drive for your apps, your photos and your music (the apps drive).')
         self.assertTrue(choose['needs'].startswith('It needs at least 20 GB free'))
         self.assertEqual(choose['names'], drive_table.NAMES_CHANGE)
         self.assertEqual(len(choose['rows']), 9)
@@ -877,3 +877,28 @@ class StoragePageTests(DriveListCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class HoldsTests(unittest.TestCase):
+    """What a drive's line says it holds is where the settings really put the files: a
+    server whose photos and music went to the media drive (its apps drive is small) never
+    reads "your apps, your photos and your music" for the apps drive."""
+
+    BASE = {'media_apps': {'photos': True, 'music': True, 'movies': True}, 'nextcloud': {'enabled': False}}
+
+    def test_the_default_places(self):
+        self.assertEqual(drive_table.holds(self.BASE, 'data_ssd'), 'your apps, your photos and your music')
+        self.assertEqual(drive_table.holds(self.BASE, 'media_hdd'), 'your movies and shows and the backups')
+
+    def test_photos_and_music_on_the_media_drive(self):
+        config = {**self.BASE, 'locations': {'photos': 'media', 'music': 'media'}}
+        self.assertEqual(drive_table.holds(config, 'data_ssd'), 'your apps')
+        self.assertEqual(
+            drive_table.holds(config, 'media_hdd'),
+            'your photos, your music, your movies and shows and the backups',
+        )
+
+    def test_files_this_server_does_not_keep_are_never_named(self):
+        config = {'media_apps': {'photos': False, 'music': False, 'movies': False}, 'nextcloud': {'enabled': False}}
+        self.assertEqual(drive_table.holds(config, 'data_ssd'), 'your apps')
+        self.assertEqual(drive_table.holds(config, 'media_hdd'), 'the backups')

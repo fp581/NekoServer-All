@@ -34,6 +34,7 @@ from neko_common import (
     safe_path,
     settings_path,
 )
+from translatable import counted, filled, listed
 
 ROOT = Path(__file__).resolve().parent
 SETTINGS = 'my-config.json'
@@ -733,6 +734,11 @@ def causes(name, states, seen=()):
     return list(dict.fromkeys(found)) or [name]
 
 
+# The terminal's count of finished steps, and a line of steps that wait for others.
+STEPS_DONE = {'one': '\nDone: {done} of {count} step.', 'other': '\nDone: {done} of {count} steps.'}
+WAITING_LINE = '  - After {steps}: {waiting}'
+
+
 def show_waiting(names, states, output):
     """The blocked steps, by what they wait for: one line for everything Docker holds up,
     say, in the steps' own titles (never a list of step names)."""
@@ -740,35 +746,46 @@ def show_waiting(names, states, output):
     for name in names:
         groups.setdefault(tuple(causes(name, states)), []).append(title(name))
     if groups:
-        output('\nWaiting for those (they run by themselves once those are done):')
+        output('\nWaiting for another step (these run automatically once it is done):')
     for waited, titles in groups.items():
-        output('  - After ' + ' and '.join(title(n) for n in waited) + ': ' + ', '.join(titles))
+        output(filled(WAITING_LINE, steps=listed([title(n) for n in waited]), waiting=listed(titles)))
+
+
+# The finishing screen's titles (headline). "Setup complete" only when every step that is
+# needed finished and nothing checked failed; optional extras left over are named below it.
+SETUP_COMPLETE = 'Setup complete'
+OPTIONAL_LEFT = 'Setup complete. You can finish these steps later.'
+NOT_FINISHED = "Setup isn't finished yet"
+SOMETHING_FAILED = "Setup isn't finished yet: something failed"
+STEPS_STOP_IT = {
+    'one': 'Setup stopped: {count} step needs attention',
+    'other': 'Setup stopped: {count} steps need attention',
+}
 
 
 def headline(judged, done, total, problems):
-    """The finishing screen's title, from the one outcome (judge): ready (with the optional
-    extras left counted), needs attention, almost ready, or (fewer than half the steps done)
-    how many things stop it, so the screen does not call 1 of 30 "almost ready"."""
+    """The finishing screen's title, from the one outcome (judge): complete (with the
+    optional extras left said), something failed, not finished yet, or (fewer than half
+    the steps done) how many steps stop it, so the screen does not call 1 of 30 nearly done."""
     if judged['outcome'] == 'ready':
-        return ready_said(judged['optional']) + ('' if judged['optional'] else '!')
+        return ready_said(judged['optional'])
     if problems and done * 2 < total:
-        return f'Setup stopped: {problems} ' + ('thing needs you' if problems == 1 else 'things need you')
-    return 'Setup needs attention' if judged['outcome'] == 'attention' else 'NekoServer is almost ready'
+        return counted(problems, STEPS_STOP_IT)
+    return SOMETHING_FAILED if judged['outcome'] == 'attention' else NOT_FINISHED
 
 
 def ready_said(optional):
-    """Ready, and the optional extras that did not finish, counted (they stop nothing)."""
-    if not optional:
-        return 'NekoServer is ready'
-    return f'NekoServer is ready, with {optional} optional ' + ('thing' if optional == 1 else 'things') + ' left'
+    """Complete; with optional extras that did not finish, that they can be finished
+    later (they stop nothing, and the page lists them by name)."""
+    return OPTIONAL_LEFT if optional else SETUP_COMPLETE
 
 
 # The window's badge and the small word over its heading, for each outcome: the same
 # outcome as the headline, so the two never say different things.
 OUTCOME_BADGE = {
-    'ready': ('Ready', 'FINISHED'),
-    'pending': ('Needs you', 'NOT FINISHED YET'),
-    'attention': ('Needs fixing', 'NEEDS ATTENTION'),
+    'ready': ('Complete', 'Setup complete'),
+    'pending': ('Not finished', 'Not finished yet'),
+    'attention': ('Action required', 'Something failed'),
 }
 
 
@@ -807,19 +824,20 @@ def show_dashboard(config, output, pin_file=PIN_FILE):
     if port:
         output(f'Dashboard:          http://127.0.0.1:{port}  (on this PC)')
         try:
-            pin = 'set' if pin_file.exists() else None
+            pin = PIN_SET if pin_file.exists() else PIN_NOT_SET
         except OSError:
             # The PIN's folder is root-only; without root the answer is unknown, and
             # the finishing screen is still shown.
-            pin = 'unknown (only root can see it: sudo bash install.sh)'
-        output(
-            'Dashboard PIN:      '
-            + (
-                pin
-                or 'not set: phones can only look, and apps can\'t be restarted from it. '
-                'Run  sudo bash install.sh  again to choose one.'
-            )
-        )
+            pin = PIN_UNKNOWN
+        output(pin)
+
+
+PIN_SET = 'Dashboard PIN:      set'
+PIN_UNKNOWN = 'Dashboard PIN:      unknown (only an administrator can see it: sudo bash install.sh)'
+PIN_NOT_SET = (
+    "Dashboard PIN:      not set. The dashboard can only show information: it can't restart apps or change fans "
+    'and lights. To set a PIN, run  sudo bash install.sh  again.'
+)
 
 
 def show_addresses(data, output):
@@ -833,36 +851,43 @@ def show_addresses(data, output):
     if links:
         output('  Anywhere, with Tailscale on:')
         for app, url in links.items():
-            output(f'    {app.capitalize():<10} {url}')
+            output(f'    {app_name(app):<10} {url}')
+
+
+def app_name(app):
+    """An app's own name ("Jellyfin") from its id, or the id where NekoServer has no app by it."""
+    return neko_common.APPS[app][0] if app in neko_common.APPS else app
 
 
 NEXT_DONE = [
-    '  Installation complete. The nightly backups, the weekly app updates and the monthly backup check',
-    '  run on their own from now on. The dashboard shows how they are doing.',
+    '  Setup complete. The nightly backups, the weekly app updates and the monthly backup check',
+    '  are scheduled. The dashboard shows how they are doing.',
 ]
 # Every step done, but the backups or the updates are not available on this system.
 NEXT_DONE_UNSCHEDULED = [
-    '  Every step is done. The backups or the updates are not available on this system (see',
+    '  Every step finished, but the backups or the updates are not available on this system (see',
     '  "Not available on this system" above).',
 ]
 # The steps that schedule them: the updates, and at least one backup.
 SCHEDULES = 'maintenance'
+# The list of steps that stop setup (show_steps), named by its heading.
+ACTION_REQUIRED = 'Action required (fix these first; the steps that wait for them then run automatically):'
 NEXT_PENDING = [
-    '  1. Fix the first item under "What needs you" (its line says how).',
-    '  2. Then run  sudo bash install.sh  again: it continues where it stopped and keeps everything done.',
+    '  1. Fix the first item under "Action required" (its line says how).',
+    '  2. Then run  sudo bash install.sh  again: it continues where it stopped, and finished steps stay finished.',
 ]
 # Every step done and the checkup passed, but a check of the finished server did not (a
 # saved login an app refused, a backup that has not run yet): "How things stand" says which.
 NEXT_REVIEW = [
     '  1. Look at "How things stand" above: each line that is not done says what is left.',
-    '  2. Run  sudo bash install.sh  again any time: it checks again and keeps everything done.',
+    '  2. Run  sudo bash install.sh  again any time: it checks again, and finished steps stay finished.',
 ]
-# Every step done, but the first checkup and backup found something. There is no "What
-# needs you" list here, so the screen must not point at one.
+# Every step done, but the first checkup and backup found something. There is no "Action
+# required" list here, so the screen must not point at one.
 NEXT_CHECKUP = [
     '  1. Look at the items under "First checkup and backup" above; the checklist on the dashboard explains each one.',
-    '  2. Backups, weekly app updates and the monthly backup check run on their own. Run  sudo bash install.sh  again any '
-    'time to repeat the checkup.',
+    '  2. Backups, weekly app updates and the monthly backup check are scheduled. Run  sudo bash install.sh  again '
+    'any time to repeat the checkup.',
 ]
 
 
@@ -874,7 +899,9 @@ def finished(plan, by_status, checkup):
 
 def show_checkup(checkup, output):
     if checkup is False:
-        output('\nFirst checkup and backup: something needs a look (listed above, under "First checkup and backup").')
+        output(
+            '\nFirst checkup and backup: something needs attention (listed above, under "First checkup and backup").'
+        )
 
 
 # Steps that never count against "every step finished": the optional AI assistant, whose
@@ -933,49 +960,58 @@ def sorted_steps(plan, states):
 # What is so for each app, kept apart: installed, signed in, opens, tried by a person;
 # and for the server: a backup made, a restore tried. Nothing here sums them into one
 # "all done" (finish_states.py judges; these are the words).
-STATE_WORDS = {'done': 'done', 'failed': 'needs fixing', 'not_tested': 'not tried yet', 'waiting': 'waiting'}
-APP_STATES = (('installed', 'Installed'), ('login', 'Login verified'), ('address', 'Opens'), ('tried', 'Tried by you'))
+STATE_WORDS = {'done': 'done', 'failed': 'failed', 'not_tested': 'not tested yet', 'waiting': 'waiting'}
+APP_STATES = (
+    ('installed', 'Installed'),
+    ('login', 'Login details verified'),
+    ('address', 'Opens on the server'),
+    ('tried', 'Tested by you'),
+)
 # An app's home and Tailscale addresses, each with its label (the finishing page's too).
 ADDRESS_STATES = (('home', 'At home'), ('remote', 'Away, with Tailscale'))
 REASONS = {
-    'step_did_not_finish': 'its part of setup did not finish',
-    'step_waits_for_you': 'waiting for something only you can do',
-    'step_waits_for_another': 'it runs by itself once the part before it is done',
-    'container_missing': 'it was not installed',
-    'container_not_running': 'it is installed but not running',
-    'still_starting': 'it is still starting, so look again in a minute',
-    'docker_did_not_answer': 'Docker, the program that runs the apps, did not answer',
-    'saved_login_refused': "NekoServer couldn't sign in with the saved credentials",
-    'saved_login_worked': 'NekoServer used the saved login successfully',
-    'account_step_not_finished': 'its account is not made yet',
+    'step_did_not_finish': "its step of setup didn't finish",
+    'step_waits_for_you': 'only you can finish it',
+    'step_waits_for_another': 'waiting for another step to finish; it then runs automatically',
+    'container_missing': "it wasn't installed",
+    'container_not_running': "it is installed but isn't running",
+    'still_starting': 'it is still starting; check again in a minute',
+    'docker_did_not_answer': "Docker, the program that runs the apps, didn't answer",
+    'saved_login_refused': "NekoServer couldn't sign in with the saved login",
+    'saved_login_worked': 'NekoServer signed in with the saved login',
+    'account_step_not_finished': "its account isn't created yet",
     'no_login_kept': 'NekoServer has no saved login for this app',
-    'not_installed_yet': 'comes after it is installed',
-    'no_answer': 'it did not answer when NekoServer opened it',
-    'not_asked': 'NekoServer has not opened it yet',
-    'nobody_tried_yet': 'nobody has tried this yet',
-    'empty_library': 'your library is empty. Add a video or a song you own, or leave this test for later',
-    'you_chose_later': 'you chose to try this later',
-    'you_said_it_did_not_work': 'you said this did not work',
-    'has_not_run_yet': 'this backup has not run yet',
-    'did_not_finish': 'the last run did not finish',
+    'not_installed_yet': 'tested once it is installed',
+    'no_answer': "it didn't answer when the server opened it",
+    'not_asked': "the server hasn't opened it yet",
+    'nobody_tried_yet': 'nobody has tested this yet',
+    'empty_library': 'your library is empty. Add a video or a song you own, then test it',
+    'you_said_it_did_not_work': "you said it didn't work",
+    'has_not_run_yet': "this backup hasn't run yet",
+    'did_not_finish': "the last run didn't finish",
     'left_something_out': 'the last run left something out',
     'no_backup_set_up': 'no backup is set up',
     'no_backup_to_restore_from': 'there is no backup to restore from yet',
     'running_now': 'it is running now',
     # The home and remote addresses, opened from this server only (finish_states.reached).
     'address_not_set_up': 'not set up',
-    'answered_here': 'it answered when this server opened it',
-    'no_answer_here': 'it did not answer when this server opened it',
-    'not_checked_from_here': 'not checked from here',
+    'answered_here': 'it answered when the server opened it',
+    'no_answer_here': "it didn't answer when the server opened it",
+    'not_checked_from_here': 'not tested on the server',
     # The account and this PC's browser (finish_states.account, finish_states.browser).
-    'account_made': 'its account is made',
-    'account_not_confirmed': 'the app did not take the saved login, so its account is not confirmed',
-    'browser_signed_in_now': "this PC's Firefox is signed in (seen during this setup)",
-    'browser_signed_in_earlier': "this PC's Firefox was signed in by an earlier setup. It was not looked at this time, because Firefox was open",
+    'account_made': 'NekoServer signed in to it',
+    'account_not_confirmed': "the app didn't accept the saved login, so its account isn't confirmed",
+    'browser_signed_in_now': "this PC's Firefox is signed in (checked during this setup)",
+    'browser_signed_in_earlier': (
+        "an earlier setup signed this PC's Firefox in. It wasn't checked this time, because Firefox was open"
+    ),
     'browser_waits_for_firefox_closed': 'Firefox was open. NekoServer signs it in once you close Firefox for a minute',
-    'browser_not_signed_in': "this PC's Firefox is not signed in, so the app asks for its login when you open it",
-    'browser_not_tried_here': "this PC's Firefox was not signed in by setup",
+    'browser_not_signed_in': "this PC's Firefox isn't signed in, so the app asks for its login when you open it",
+    'browser_not_tried_here': "setup didn't sign in this PC's Firefox",
 }
+# A reason whose words say the whole state: a test put off ("Test later") is not tested
+# yet, and nothing implies that anyone is reminded of it.
+WHOLE_STATES = {'you_chose_later': 'not tested yet'}
 TEST_TITLES = {
     'play_video': 'Play a video in Jellyfin',
     'play_song': 'Play a song in Navidrome',
@@ -985,17 +1021,43 @@ TEST_TITLES = {
     'tv_sound': 'Sound comes from the TV',
     'tv_controller': 'The controller works',
     'tv_steam': 'Steam Big Picture opens',
+    'app_restore': 'Restore from the app backup',
+    'host_restore': 'Restore from the settings backup',
+    'music_restore': 'Restore from the music backup',
+    'independent_restore': 'Restore from the photo database copy',
+    'cloud_restore': 'Restore from the weekly USB copy',
 }
+# Each test as the finishing page asks it, with answer buttons that say what they record
+# (yes: it worked; no: it didn't). A test with none of its own is asked by its title.
+TEST_ASKED = {
+    'play_video': ('Play a video in Jellyfin. Does it play?', 'Yes, it plays', "No, it doesn't play"),
+    'play_song': ('Play a song in Navidrome. Does it play?', 'Yes, it plays', "No, it doesn't play"),
+    'phone_photo': ('Take a photo on your phone. Does it appear in Immich?', 'Yes, I see it', "No, it's missing"),
+    'cloud_file': ('Open a file in Nextcloud. Does it open?', 'Yes, it opens', "No, it doesn't open"),
+    'tv_picture': ('Does the TV show the picture?', 'Yes', 'No'),
+    'tv_sound': ('Can you hear sound from the TV?', 'Yes', 'No'),
+    'tv_controller': ('Does the controller work?', 'Yes', 'No'),
+    'tv_steam': ('Does Steam Big Picture open?', 'Yes', 'No'),
+}
+TEST_ASKED_ANY = ('{test}: did it work?', 'Yes, it worked', "No, it didn't work")
+
+
+def test_asked(test):
+    """A test as the finishing page asks it: {'question', 'yes', 'no'}."""
+    question, yes, no = TEST_ASKED.get(test, TEST_ASKED_ANY)
+    return {'question': filled(question, test=test_title(test)), 'yes': yes, 'no': no}
+
+
 # The finishing page's heading (finish_heading): `ready` only when nothing failed or waits
 # and the backups and the updates are scheduled (finish_states.summary's "scheduled");
 # ready without them keeps `ready_unscheduled`.
 OUTCOMES = {
-    'ready': 'Installation complete. Your backups and updates now run on their own.',
-    'ready_unscheduled': 'NekoServer is ready.',
-    # Neutral on purpose: the terminal's headline above it already says "almost ready" or
-    # how many things stop setup, and a second verdict here could contradict it.
-    'pending': 'Not finished yet. What is left is listed below.',
-    'attention': 'Setup needs attention.',
+    'ready': 'Setup complete. Backups and updates are scheduled.',
+    'ready_unscheduled': 'Setup complete.',
+    # Neutral on purpose: the terminal's headline above it already says how many steps stop
+    # setup, and a second verdict here could contradict it.
+    'pending': "Setup isn't finished yet. What is left is listed below.",
+    'attention': "Setup isn't finished yet. Something failed: it is listed below.",
 }
 READY_MORE = 'The checks below show what NekoServer has tested and what you can still try.'
 # The backups on the finishing page: one line when every first backup passed, else each one.
@@ -1009,7 +1071,7 @@ def finish_heading(summary, judged=None):
     judged = judged or {'outcome': summary.get('outcome'), 'optional': summary.get('optional_left', 0)}
     outcome = judged['outcome']
     if outcome == 'ready' and judged.get('optional'):
-        return ready_said(judged['optional']) + '.', READY_MORE
+        return ready_said(judged['optional']), READY_MORE
     if outcome == 'ready':
         if summary.get('scheduled'):
             return OUTCOMES['ready'], READY_MORE
@@ -1025,11 +1087,11 @@ def backup_states(summary):
         return [(BACKUPS_DONE, {'state': 'done', 'reason': None})]
     if backups:
         return [(title(found['step']), found) for found in backups]
-    return [('Backup made', summary.get('server', {}).get('backup', {}))]
+    return [('Backup', summary.get('server', {}).get('backup', {}))]
 
 
 # A backup's state in the window's words: one that has not run is not verified.
-BACKUP_WORDS = {'done': 'its last run passed', 'not_tested': 'it has not run yet, so nothing is tested yet'}
+BACKUP_WORDS = {'done': 'its last run completed', 'not_tested': "it hasn't run yet"}
 
 
 def backup_said(found):
@@ -1042,25 +1104,35 @@ def test_title(test):
     return TEST_TITLES.get(test, str(test).replace('_', ' ').capitalize())
 
 
+# Several restore tests, some not passed yet: how many passed, then each one that failed or
+# is not tested yet, by name (each a sentence of its own).
+TESTS_PASSED = {'one': '{passed} of {count} test passed.', 'other': '{passed} of {count} tests passed.'}
+TESTS_FAILED = 'Failed: {tests}.'
+TESTS_LEFT = 'Not tested yet: {tests}.'
+
+
 def restore_said(found):
-    """The server's Restore tried in words (finish_states.restore_row): as state_said, and
-    when some of several restores are not done yet, how many worked and which are left."""
-    said = state_said(found)
+    """The server's restore test in words (finish_states.restore_row): as state_said, and
+    when some of several restores are not passed yet, how many passed, which failed and
+    which are not tested yet."""
     if found.get('state') == 'done' or found.get('needed', 0) < 2:
-        return said
+        return state_said(found)
     failed, left = found.get('failed') or [], found.get('left') or []
-    return (
-        f"{said}. {found.get('tested', 0)} of {found['needed']} tested"
-        + (f". Did not work: {', '.join(map(test_title, failed))}" if failed else '')
-        + (f". Not tried yet: {', '.join(map(test_title, left))}" if left else '')
-    )
+    said = [counted(found['needed'], TESTS_PASSED, passed=found.get('tested', 0))]
+    if failed:
+        said.append(filled(TESTS_FAILED, tests=listed([test_title(test) for test in failed])))
+    if left:
+        said.append(filled(TESTS_LEFT, tests=listed([test_title(test) for test in left])))
+    return ' '.join(said)
 
 
 def state_said(found):
     """One state in words, with its reason when it has one."""
-    word = STATE_WORDS.get(found.get('state'), 'not known')
+    if found.get('reason') in WHOLE_STATES:
+        return WHOLE_STATES[found['reason']]
+    word = STATE_WORDS.get(found.get('state'), 'unknown')
     reason = REASONS.get(found.get('reason'))
-    return f'{word} ({reason})' if reason else word
+    return filled('{state} ({reason})', state=word, reason=reason) if reason else word
 
 
 def states_lines(summary, judged=None):
@@ -1068,27 +1140,30 @@ def states_lines(summary, judged=None):
     restores, and the tests a person can still try (which never hold anything up).
     `judged`: the run's one outcome, which the first line then says."""
     heading, more = finish_heading(summary, judged)
-    lines = ['', 'How things stand: ' + heading] + ([more] if more else [])
+    lines = ['', filled('How things stand: {heading}', heading=heading)] + ([more] if more else [])
     for app in summary.get('apps', []):
         states = app['states']
-        said = [f'{label}: {state_said(states[key])}' for key, label in APP_STATES if key in states]
+        said = [(label, states[key]) for key, label in APP_STATES if key in states]
         # An address only when it did not answer: one not set up is no news here.
-        said += [
-            f'{label}: {state_said(states[key])}'
-            for key, label in ADDRESS_STATES
-            if states.get(key, {}).get('state') == 'failed'
-        ]
-        lines.append(f"  {app['name']}. " + '. '.join(said) + '.')
+        said += [(label, states[key]) for key, label in ADDRESS_STATES if states.get(key, {}).get('state') == 'failed']
+        lines.append(filled('  {app}:', app=app['name']))
+        lines += [filled(STATE_LINE, label=label, state=state_said(found)) for label, found in said]
     server = summary.get('server', {})
     if server:
-        said = [f'{label}: {state_said(found)}' for label, found in backup_states(summary)]
-        lines.append('  Backups. ' + '. '.join(said) + f". Restore tried: {restore_said(server.get('restore', {}))}.")
+        lines.append('  Backups:')
+        lines += [filled(STATE_LINE, label=label, state=state_said(found)) for label, found in backup_states(summary)]
+        lines.append(filled(STATE_LINE, label=RESTORE_TEST, state=restore_said(server.get('restore', {}))))
     open_tests = [test for test in summary.get('tests', []) if test.get('state') != 'done']
     if open_tests:
-        lines.append('You can try these whenever you like; nothing waits for them:')
+        lines.append(OPEN_TESTS)
         for test in open_tests:
-            lines.append(f"  - {test_title(test['id'])}: {state_said(test)}")
+            lines.append(filled('  - {test}: {state}', test=test_title(test['id']), state=state_said(test)))
     return lines
+
+
+STATE_LINE = '    - {label}: {state}'
+OPEN_TESTS = 'Tests you can try whenever you like (nothing waits for them):'
+RESTORE_TEST = 'Restore test'
 
 
 # Said when the final checks of the apps could not run: the run is "not finished yet".
@@ -1145,16 +1220,12 @@ def finishing_screen(config, states, page=None, output=print, checkup=None, ran=
     said = headline(judged, len(by_status['done']), total, len(by_status['broken']) + len(by_status['waiting']))
     setup_progress.say_as(setup_progress.TITLE, output, '  ' + said)
     setup_progress.say_as(setup_progress.RULE, output, line)
-    output(f'\nDone: {len(by_status["done"])} of {total} steps.')
-    show_steps(
-        'What needs you (fix these first; the steps after them then run by themselves):',
-        by_status['broken'] + by_status['waiting'],
-        states,
-        'stopped before finishing',
-        output,
-    )
+    output(counted(total, STEPS_DONE, done=len(by_status['done'])))
+    show_steps(ACTION_REQUIRED, by_status['broken'] + by_status['waiting'], states, 'stopped before finishing', output)
     show_waiting(blocked, states, output)
-    show_steps('Needs a look (optional: everything else works without it):', optional, states, 'did not finish', output)
+    show_steps(
+        'Optional, to finish later (everything else works without it):', optional, states, "didn't finish", output
+    )
     show_steps('Not available on this system:', by_status['unavailable'], states, 'not available', output)
     show_checkup(checkup, output)
     for said in started_empty_lines():
@@ -1247,9 +1318,9 @@ def show_end(config, data, plan, states, page, output):
         and 'jellyfin' in media_services(config)
         and not played(data)
     ):
-        output('\nPlayback verification pending: the apps are set up and their automatic checks')
-        output('passed, but no real playback was tested yet. Play a film or show in Jellyfin once to be sure;')
-        output('in the setup window, answer "Play a video in Jellyfin" on the finishing page when it has played.')
+        output('\nPlayback not tested yet: the apps are set up and their automatic checks passed, but nobody has')
+        output('played a video yet. Play a film or show in Jellyfin once. Then, in the setup window, answer')
+        output(filled('"{question}" on the finishing page.', question=test_asked('play_video')['question']))
 
 
 def played(data):
@@ -1371,7 +1442,9 @@ def what_found(found):
             'has your settings. Nothing is installed from this copy yet.'
         ]
     return [
-        'Your answers from an earlier start of setup are saved here. The programs setup needs are installed. Setup installs the apps you chose after you approve.'
+        filled(
+            'Your answers from an earlier start of setup are saved here. {tools}', tools=explanations.SETUP_TOOLS_READY
+        )
     ]
 
 

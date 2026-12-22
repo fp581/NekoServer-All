@@ -456,7 +456,9 @@ class RestoreRowTests(unittest.TestCase):
         found = self.restore({'app_restore': SEEN, 'host_restore': LATER})
         self.assertEqual(found['state'], WAITING)
         self.assertEqual((found['tested'], found['needed'], found['left']), (1, 2, ['host_restore']))
-        self.assertEqual(wizard.restore_said(found), 'waiting. 1 of 2 tested. Not tried yet: Host restore')
+        self.assertEqual(
+            wizard.restore_said(found), '1 of 2 tests passed. Not tested yet: Restore from the settings backup.'
+        )
         # Left unanswered instead, it is not tried yet, as before.
         self.assertEqual(self.restore({'app_restore': SEEN})['state'], NOT_TESTED)
 
@@ -465,7 +467,7 @@ class RestoreRowTests(unittest.TestCase):
 
         found = self.restore({'app_restore': SEEN, 'host_restore': NOT_WORKING})
         self.assertEqual(found['state'], FAILED)
-        self.assertEqual(wizard.restore_said(found), 'needs fixing. 1 of 2 tested. Did not work: Host restore')
+        self.assertEqual(wizard.restore_said(found), '1 of 2 tests passed. Failed: Restore from the settings backup.')
 
     def test_every_one_worked_is_done_and_said_as_before(self):
         import wizard
@@ -529,15 +531,15 @@ class FailedAddressTests(unittest.TestCase):
         shown = [finish_page.item_shown(item, names) for item in result['pending']]
         self.assertIn(
             {
-                'text': "Jellyfin's home address: needs fixing (it did not answer when this server opened it)",
-                'todo': "Open the address again in a minute. If it still does not answer, look at the dashboard's Needs attention.",
+                'text': "Jellyfin's home address: failed (it didn't answer when the server opened it)",
+                'todo': "Open the address again in a minute. If it still doesn't answer, open Alerts on the dashboard.",
                 'retry': None,
             },
             shown,
         )
-        self.assertIn('The app menu at home: needs fixing', ' '.join(item['text'] for item in shown))
+        self.assertIn('The app menu at home: failed', ' '.join(item['text'] for item in shown))
         lines = ' '.join(wizard.states_lines(result))
-        self.assertIn('At home: needs fixing (it did not answer when this server opened it)', lines)
+        self.assertIn("At home: failed (it didn't answer when the server opened it)", lines)
 
 
 class OptionalOutcomeTests(unittest.TestCase):
