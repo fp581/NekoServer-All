@@ -9,6 +9,7 @@ import installer, recovery_tools
 import gateway_checks, native_runtime
 import guided_setup
 import setup_progress
+from translatable import filled, technical
 import host
 import permission_checks
 import os_checks
@@ -1445,13 +1446,17 @@ def summarize(report):
     return report
 
 
+# A check confirmed by hand: the typed answers (PASS <id>, FAIL <id>) are formats.
+MANUAL_ASKED = 'Type {passed} if it worked or {failed} if it did not'
+
+
 def record_manual(report, prompt=input):
     for check in report['manual']:
         print('\n' + check['name'] + '\n' + check['detail'])
-        with setup_progress.asked_as('text', 'Type PASS ' + check['id'] + ', FAIL ' + check['id']):
-            value = prompt(
-                'Type PASS ' + check['id'] + ', FAIL ' + check['id'] + ', or Enter to leave pending: '
-            ).strip()
+        passed, failed = technical('PASS ' + check['id']), technical('FAIL ' + check['id'])
+        asked = filled(MANUAL_ASKED, passed=passed, failed=failed)
+        with setup_progress.asked_as('text', asked):
+            value = prompt(asked + ', or Enter to leave it not tested yet: ').strip()
         if value in ('PASS ' + check['id'], 'FAIL ' + check['id']):
             check.update(
                 status='pass' if value.startswith('PASS ') else 'fail',
@@ -1578,9 +1583,10 @@ def main(argv=None):
         return checked_and_said(a, config)
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, installer.InstallerError, KeyboardInterrupt) as exc:
         print(
-            'Acceptance check could not finish: '
-            + installer.failure_reason(exc)
-            + '. No application state was changed.',
+            filled(
+                'The acceptance check could not finish: {why}. No app was changed.',
+                why=installer.failure_reason(exc),
+            ),
             file=sys.stderr,
         )
         return 2

@@ -10,14 +10,8 @@
    "English list": 1,
    "spliced value": 1
   },
-  "main": {
-   "spliced value": 1
-  },
   "media_checks": {
    "spliced value": 1
-  },
-  "record_manual": {
-   "spliced value": 2
   }
  },
  "account-setup.py": {
@@ -46,11 +40,6 @@
   },
   "tv_not_here": {
    "English list": 2
-  }
- },
- "backup_origin.py": {
-  "main": {
-   "grammar in code": 2
   }
  },
  "backup_plan.py": {
@@ -407,9 +396,6 @@
  "existing_media.py": {
   "FSTAB_UNENDED": {
    "spliced value": 1
-  },
-  "new_files_note": {
-   "grammar in code": 1
   }
  },
  "existing_page.py": {
@@ -657,9 +643,6 @@
   }
  },
  "media_locations.py": {
-  "are": {
-   "grammar in code": 1
-  },
   "look": {
    "case change": 1
   },
@@ -828,11 +811,6 @@
  "modules/media.py": {
   "restart_for_own_folders": {
    "English list": 1
-  }
- },
- "modules/music_backup.py": {
-  "run": {
-   "spliced value": 1
   }
  },
  "modules/network_storage.py": {
@@ -1086,29 +1064,6 @@
  "placement.py": {
   "said": {
    "English list": 1
-  }
- },
- "seerr_providers.py": {
-  "check_standard": {
-   "case change": 1
-  },
-  "existing_verified": {
-   "case change": 2
-  },
-  "followed": {
-   "case change": 1
-  },
-  "made_here": {
-   "case change": 1
-  },
-  "new_provider": {
-   "case change": 1
-  },
-  "provider": {
-   "case change": 1
-  },
-  "stale_provider": {
-   "case change": 1
   }
  },
  "selinux_policy.py": {

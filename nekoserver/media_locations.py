@@ -20,6 +20,7 @@ The answer goes to result.json beside the request, which the page shows: what wa
 what each app said, and the next step when something needs the person.
 """
 
+from translatable import filled, technical
 import argparse
 import contextlib
 import copy
@@ -522,9 +523,32 @@ def folder_that_can_be_added(config, kind, asked):
         raise Refusal(str(refused)) from None
 
 
-def are(kind):
-    """ "Your music is", "your films are"."""
-    return 'is' if kind == 'music' else 'are'
+# The page's sentences about one kind of media, whole for each kind (music "is", films "are").
+CONNECTED = {
+    'movies': 'Your films in {path} are connected, used where they are.',
+    'tv': 'Your shows in {path} are connected, used where they are.',
+    'music': 'Your music in {path} is connected, used where it is.',
+}
+SAVED_THERE = {
+    'movies': 'New films are saved there from now on.',
+    'tv': 'New shows are saved there from now on.',
+    'music': 'New music is saved there from now on.',
+}
+COPIED_IN = {
+    'movies': 'Your films in {path} are copied into the library. Your folder is not changed.',
+    'tv': 'Your shows in {path} are copied into the library. Your folder is not changed.',
+    'music': 'Your music in {path} is copied into the library. Your folder is not changed.',
+}
+SAVED_IN_LIBRARY = {
+    'movies': 'New films are saved in the NekoServer library ({folder}) now.',
+    'tv': 'New shows are saved in the NekoServer library ({folder}) now.',
+    'music': 'New music is saved in the NekoServer library ({folder}) now.',
+}
+SAVED_IN = {
+    'movies': 'New films are saved in {path} now.',
+    'tv': 'New shows are saved in {path} now.',
+    'music': 'New music is saved in {path} now.',
+}
 
 
 def made_and_backed_up(entry, found, asked, made, out):
@@ -566,18 +590,15 @@ def add(config, asked, out, made=None):
     if staying:
         out['notes'].append(existing_media.stays_words(staying))
     kept_by_the_app(config, kind, before, out)
-    out['message'] = (
-        f'Your {words} in {entry["path"]} {are(kind)} connected, used where {"it is" if kind == "music" else "they are"}.'
-    )
+    out['message'] = filled(CONNECTED[kind], path=technical(entry['path']))
     if entry['new_files']:
-        out['message'] += f' New {words} {are(kind)} saved there from now on.'
+        out['message'] += ' ' + SAVED_THERE[kind]
     return [kind]
 
 
 def copy_in(config, kind, path, out):
     """ "Copy its files into the library": checked and sized first (copy_preview), then
     put on setup's list of folders to copy, which the copy step works through."""
-    words = WORDS[kind]
     try:
         shown = existing_media.copy_preview(config, kind, path)
     except existing_media.Refused as refused:
@@ -598,9 +619,7 @@ def copy_in(config, kind, path, out):
     config[existing_page.COPIES] = [*listed, wanted]
     answered(config, kind)
     out['copy'] = existing_page.copy_said(shown)
-    out['message'] = (
-        f'Your {words} in {shown["source"]} {are(kind)} copied into the library. Your folder is not changed.'
-    )
+    out['message'] = filled(COPIED_IN[kind], path=technical(shown['source']))
     return [kind]
 
 
@@ -615,9 +634,7 @@ def remove(config, asked, out):
     config.update(existing_media.without_choice(config, kind, asked['slot']))
     out['message'] = f'{entry["path"]} is disconnected from your {words}. ' + KEPT.format(path=entry['path'])
     if entry['new_files']:
-        out['notes'].append(
-            f'New {words} {are(kind)} saved in the NekoServer library ({library_folder(config, kind)}) now.'
-        )
+        out['notes'].append(filled(SAVED_IN_LIBRARY[kind], folder=technical(str(library_folder(config, kind)))))
     return [kind]
 
 
@@ -643,9 +660,7 @@ def target(config, asked, out):
     full = new_files_place(config, kind)
     if wanted == LIBRARY:
         config.update(existing_media.without_new_files(config, kind))
-        out['message'] = (
-            f'New {words} {are(kind)} saved in the NekoServer library ({library_folder(config, kind)}) now.'
-        )
+        out['message'] = filled(SAVED_IN_LIBRARY[kind], folder=technical(str(library_folder(config, kind))))
     else:
         old = entries[wanted]
         answering(old['path'])
@@ -659,7 +674,7 @@ def target(config, asked, out):
         entry = kept_flags(existing_media.entry_for(kind, found, new_files=True), old)
         config['placement'] = existing_media.with_choice(config, entry)['placement']
         mark(config, kind, entry['path'], False)  # it has the new downloads now: no longer waiting for them
-        out['message'] = f'New {words} {are(kind)} saved in {entry["path"]} now.'
+        out['message'] = filled(SAVED_IN[kind], path=technical(entry['path']))
         if asked.get('full'):
             out['message'] = NOW_FULL.format(words=words, gb=FULL_BELOW // 1024**3) + out['message']
             downloads = existing_media.downloads_folder(config, kind)
@@ -712,7 +727,7 @@ def make(config, asked, out):
     else:
         out['message'] = MADE.format(words=words, drive=drive, path=path)
         if any(e['new_files'] and e['path'] == str(path) for e in entries_of(config, kind).values()):
-            out['message'] += f' New {words} {are(kind)} saved there from now on.'
+            out['message'] += ' ' + SAVED_THERE[kind]
     # "Add as extra room" holds for a folder that had files in it too. Dropping the choice
     # there would leave the drive never switched to once the other one is full, silently.
     if asked.get('when_full'):

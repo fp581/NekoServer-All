@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 
 from neko_common import SHARED, atomic_json
+from translatable import counted
 import setup_progress
 
 APPS_RECORD = 'installer/origin.json'  # the apps drive's own id (origin.rs APPS_RECORD)
@@ -175,6 +176,19 @@ def let_go(config, found):
 RELEASE_ASKED = 'Type yes to allow deleting them'  # the question of --release, as the window says it
 
 
+# How many backups from before a drive change are kept, and why.
+KEPT_SAID = {
+    'one': (
+        '{count} backup from before the drive change ({size} GB) is kept until you restore from it or allow '
+        'deleting it.'
+    ),
+    'other': (
+        '{count} backups from before the drive change ({size} GB) are kept until you restore from them or allow '
+        'deleting them.'
+    ),
+}
+
+
 def main(argv=None, ask=input, out=print):
     import argparse
 
@@ -192,10 +206,7 @@ def main(argv=None, ask=input, out=print):
     if not count:
         out('No backups from before a drive change are saved, so there is nothing to delete.')
         return 0
-    out(
-        f'{count} backup{"s" if count != 1 else ""} from before the drive change ({size / 1e9:.1f} GB) '
-        f'{"are" if count != 1 else "is"} saved until you restore from them or allow deleting them.'
-    )
+    out(counted(count, KEPT_SAID, size=f'{size / 1e9:.1f}'))
     if not args.release:
         out('To allow deleting them: sudo python3 backup_origin.py --config my-config.json --release')
         return 0

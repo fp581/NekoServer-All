@@ -374,7 +374,7 @@ class ConvertedQuestionsLookTheSameTests(unittest.TestCase):
         with recording(), contextlib.suppress(EOFError):
             prompt, seen = answering()
             acceptance.record_manual(report, prompt)
-        self.compare(seen[0], 'Type PASS tv_plays, FAIL tv_plays')
+        self.compare(seen[0], 'Type PASS tv_plays if it worked or FAIL tv_plays if it did not')
 
     def test_allowing_old_backups_to_be_deleted(self):
         with (

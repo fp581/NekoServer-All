@@ -15,6 +15,8 @@ SPECS = {'sonarr': (app_port('sonarr'), '/data/tv'), 'radarr': (app_port('radarr
 OUR_NAME = 'NekoServer '
 # What each app's requests are for, as existing_media names the kinds.
 KINDS = {'sonarr': 'tv', 'radarr': 'movies'}
+# Each app's own name, as people and Seerr see it (also inside OUR_NAME's stored names: never changed).
+APP_NAMES = {'sonarr': 'Sonarr', 'radarr': 'Radarr'}
 # A person's own folder, as existing_media.container_path names it (/data/existing/movies,
 # /data/existing/movies-new, /data/existing/movies-2 ...: the slots of shared.json).
 OWN_FOLDER = re.compile(r'/data/existing/[a-z]+' + SHARED['media_folders']['slot_suffix'])
@@ -193,7 +195,7 @@ def existing_verified(app, existing, folders, available, languages):
         # Chosen after the provider was made: its folder is the person's to change.
         raise SetupRequired(
             f'Requests are still saved in {library}. To save them in your own folder, open Seerr, Settings, '
-            f'Services, {app.capitalize()}, and choose the root folder {directory}'
+            f'Services, {APP_NAMES[app]}, and choose the root folder {directory}'
         )
     if has != directory and OWN_FOLDER.fullmatch(has):
         # The other way round: new files were to go to a folder of the person's, and the
@@ -203,7 +205,7 @@ def existing_verified(app, existing, folders, available, languages):
         raise SetupRequired(
             f'Requests are still saved in {has}, the folder of yours that took new files before. The settings no '
             f'longer name it for them, so the apps can no longer save there and a request would not arrive. Open '
-            f'Seerr, Settings, Services, {app.capitalize()}, and choose the root folder {directory}'
+            f'Seerr, Settings, Services, {APP_NAMES[app]}, and choose the root folder {directory}'
         )
     if has != directory or not any(p['id'] == existing.get('activeProfileId') for p in available):
         raise SetupRequired('Existing provider root/quality profile is not valid; settings preserved')
@@ -223,7 +225,7 @@ def followed(seerr, app, existing, folders):
     not know, is theirs and is kept. Returns the provider as it is afterwards."""
     library, directory = folders
     has = str(existing.get('activeDirectory', '')).rstrip('/')
-    ours = existing.get('name') == OUR_NAME + app.capitalize()
+    ours = existing.get('name') == OUR_NAME + APP_NAMES[app]
     if not ours or has == directory or not (has == library or OWN_FOLDER.fullmatch(has)):
         return existing
     if type(existing.get('id')) is not int or existing['id'] < 0:
@@ -242,7 +244,7 @@ def new_provider(app, connection, selected, directory, languages):
     """The provider setup makes for the app, as Seerr's settings take it."""
     payload = dict(
         connection,
-        name=OUR_NAME + app.capitalize(),
+        name=OUR_NAME + APP_NAMES[app],
         activeProfileId=selected['id'],
         activeProfileName=selected['name'],
         activeDirectory=directory,
@@ -294,7 +296,7 @@ def check_standard(standard, app, connection, routing, key):
     default, pointing at this app with its current key. Raises SetupRequired if not."""
     if len(standard) == 1 and connection_matches(standard[0], routing) and standard[0].get('apiKey') != key:
         # Made again in the app: Seerr's requests would fail with the one it keeps.
-        raise SetupRequired(KEY_MADE_AGAIN.format(app=app.capitalize()))
+        raise SetupRequired(KEY_MADE_AGAIN.format(app=APP_NAMES[app]))
     if standard and (
         len(standard) != 1
         or standard[0].get('isDefault') is not True
@@ -341,7 +343,7 @@ def provider(seerr, manager, root, app, apply, verify_only=False, folder=None):
     if standard:
         follow = apply and not verify_only
         return kept_provider(seerr, app, standard[0], (library, directory), available, languages, follow)
-    selected = standard_profile(available, app.capitalize() + ' request quality profile')
+    selected = standard_profile(available, APP_NAMES[app] + ' request quality profile')
     payload = new_provider(app, connection, selected, directory, languages)
     if not apply:
         return row(PROVIDER + app, 'needs_setup', 'Preview: connection tested; default provider would be created')
@@ -395,7 +397,7 @@ def made_here(value, app):
     the app's own container): a provider someone renamed or pointed elsewhere is theirs."""
     port = SPECS[app][0]
     return (
-        value.get('name') == OUR_NAME + app.capitalize()
+        value.get('name') == OUR_NAME + APP_NAMES[app]
         and value.get('hostname') == app
         and value.get('port') == port
         and type(value.get('id')) is int
@@ -431,7 +433,7 @@ def remove_stale(root, apps, apply=False, factory=Client):
 
 
 def stale_provider(client, app, apply):
-    name = app.capitalize()
+    name = APP_NAMES[app]
     providers = records(client.call(settings_of(app)))
     ours = [p for p in providers if made_here(p, app)]
     others = len(providers) - len(ours)
