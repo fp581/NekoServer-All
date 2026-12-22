@@ -811,7 +811,7 @@ class SwitchingOffAndBackupTests(unittest.TestCase):
         ):
             with self.assertRaises(RuntimeError) as err:
                 dashboard.start_services({dashboard.SERVICE: 'unit'}, Path('/unused'), False, lambda *_: None)
-        self.assertIn('could not be switched off', str(err.exception))
+        self.assertIn('Setup could not switch off fan and light control', str(err.exception))
         self.assertNotIn(('restart', dashboard.SERVICE), [c.args for c in ctl.call_args_list])
 
     def test_setup_stops_when_a_fan_was_not_handed_back(self):

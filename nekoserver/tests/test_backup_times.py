@@ -249,7 +249,7 @@ class TimersTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as caught:
             maintenance.options(too_late)
         self.assertIn('must start at night, before 06:00', str(caught.exception))
-        self.assertIn('not at 06:30', str(caught.exception))
+        self.assertIn('and it is set to 06:30', str(caught.exception))
 
     def test_the_system_tabs_daily_look_runs_the_runtime(self):
         """In the runtime: the unit setup writes over the one that ran Python."""

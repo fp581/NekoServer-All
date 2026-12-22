@@ -597,12 +597,6 @@
   "control_units": {
    "spliced value": 1
   },
-  "run": {
-   "spliced value": 1
-  },
-  "stop_control": {
-   "spliced value": 1
-  },
   "units": {
    "spliced value": 2
   }
@@ -648,12 +642,6 @@
  "modules/maintenance.py": {
   "definitions": {
    "spliced value": 1
-  },
-  "options": {
-   "spliced value": 1
-  },
-  "run": {
-   "spliced value": 2
   }
  },
  "modules/media.py": {

@@ -1,6 +1,7 @@
 """Local visual health dashboard with a privileged collector and unprivileged web server."""
 
 import native_runtime
+from translatable import filled, technical
 from acceptance_summary import scope_digest
 import getpass, grp, json, os, platform, re, shutil, socket, subprocess, sys, time
 from pathlib import Path
@@ -1131,14 +1132,19 @@ def stop_control(units):
     )
     if result.returncode:
         raise RuntimeError(
-            'Fan and light control could not be switched off ('
-            + (result.stderr or '').strip()[:200]
-            + '). Check: systemctl status '
-            + ' '.join(units)
+            filled(
+                'Setup could not switch off fan and light control, so it stops here. To see why, run  {command} , '
+                'then run setup again. systemctl said: {said}',
+                command=technical('systemctl status ' + ' '.join(units)),
+                said=technical((result.stderr or '').strip()[:200]),
+            )
         )
     for unit in units:
         if subprocess.run(['systemctl', 'is-active', '--quiet', unit], timeout=30, check=False).returncode == 0:
-            raise RuntimeError(f'{unit} is still running after being switched off. Check: systemctl status {unit}')
+            raise RuntimeError(
+                f'{unit} is still running after setup switched it off, so setup stops here. To see why, run  '
+                f'systemctl status {unit} , then run setup again.'
+            )
     # Fan records are only left over when the fan service itself stopped: while it runs
     # (lighting switched off on its own) they belong to the fans it still controls.
     if CONTROL in units and any(p.exists() for p in CONTROL_JOURNALS):
@@ -1292,6 +1298,11 @@ def asset_payloads(project, code):
     return {code / 'dashboard' / name: (project / 'dashboard' / name).read_bytes() for name in ASSETS}
 
 
+# Where fan curves (and lighting, when it is on) are set.
+FANS_AND_LIGHTS = 'Fans & lights: set fan curves and RGB lighting on the dashboard\'s "Fans & lights" page.'
+FANS_ONLY = 'Fans & lights: set fan curves on the dashboard\'s "Fans & lights" page.'
+
+
 def run(ctx):
     port, interval, smart = options(ctx.config)
     if not ctx.apply:
@@ -1358,11 +1369,7 @@ def run(ctx):
     write_managed(DESKTOP_ENTRY, desktop_entry(code), 0o644, ctx.log)
     ctx.log(f'NekoServer dashboard: http://127.0.0.1:{port}/ · backup history starts after updated jobs run')
     if control:
-        ctx.log(
-            'Fans & lights: set fan curves'
-            + (' and RGB lighting' if lighting else '')
-            + ' on the dashboard\'s "Fans & lights" page'
-        )
+        ctx.log(FANS_AND_LIGHTS if lighting else FANS_ONLY)
     ctx.log(
         'Apps: right-click an app (Your apps) or a program (Processes) on the dashboard to restart or close it; it asks for your PIN'
     )

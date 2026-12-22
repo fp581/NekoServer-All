@@ -9,6 +9,7 @@ import sys
 
 import host
 import native_runtime
+from translatable import counted, filled, technical
 from neko_common import (
     SYSTEMD_UNITS,
     VERSION,
@@ -49,17 +50,30 @@ UPGRADE_JOURNAL = str(RECOVERY['upgrade'][0])
 DAYS = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')
 
 
+# A maintenance switch that is not true or false.
+MUST_BE_BOOLEAN = '"{key}" under "maintenance" in my-config.json must be true or false. Setup stops until it is fixed.'
+
+
 def options(config):
     opts = config.get('maintenance', {})
     if not isinstance(opts, dict):
-        raise RuntimeError('maintenance must be an object')
+        raise RuntimeError(
+            '"maintenance" in my-config.json must be a section in braces ({ ... }). Setup stops until it is fixed.'
+        )
     # The monthly time setup asked for (backup_times), carried in "time" for the runtime,
     # which reads it from this step's settings file (maintenance.rs again_next_night).
     opts = {**opts, 'time': job_times(config)['monthly']}
     time = opts['time']
     zone = host_timezone(config)
     if not (Path('/usr/share/zoneinfo') / zone).is_file():
-        raise RuntimeError('Use an installed IANA maintenance timezone')
+        raise RuntimeError(
+            filled(
+                'The time zone for the monthly check, {zone}, is not one this server knows (it must be a name from '
+                '/usr/share/zoneinfo, such as Europe/London). Set "timezone" in my-config.json to such a name, or to '
+                '"auto" for this server\'s own time zone. Setup stops until it is fixed.',
+                zone=technical(str(zone)),
+            )
+        )
     for key, default, low, high in (
         ('minimum_free_gb', 20, 2, 100000),
         ('health_wait_seconds', 300, 30, 1800),
@@ -74,23 +88,38 @@ def options(config):
         value = opts.get(key, '')
         if not isinstance(value, str) or not re.fullmatch(pattern, value.strip()):
             raise RuntimeError(
-                'Invalid maintenance.' + key + ': leave it empty, or use the version the dashboard shows'
+                filled(
+                    '"{key}" under "maintenance" in my-config.json is not a version: leave it empty, or use the '
+                    'version the dashboard shows. Setup stops until it is fixed.',
+                    key=technical(key),
+                )
             )
     if opts.get('nekoserver_channel', 'stable') not in ('beta', 'stable'):
-        raise RuntimeError('Invalid maintenance.nekoserver_channel: use "beta" or "stable"')
+        raise RuntimeError(
+            '"nekoserver_channel" under "maintenance" in my-config.json must be "beta" or "stable". Setup stops until '
+            'it is fixed.'
+        )
     if not isinstance(opts.get('nekoserver_auto_upgrade', True), bool):
-        raise RuntimeError('Invalid maintenance.nekoserver_auto_upgrade: use true or false')
+        raise RuntimeError(filled(MUST_BE_BOOLEAN, key=technical('nekoserver_auto_upgrade')))
     # The system's own updates (runtime system_update.rs): security updates on the weekly
     # update night, the rest on the monthly night. On unless set to false.
     for key in ('security_updates', 'system_updates_monthly'):
         if not isinstance(opts.get(key, True), bool):
-            raise RuntimeError(f'Invalid maintenance.{key}: use true or false')
+            raise RuntimeError(filled(MUST_BE_BOOLEAN, key=technical(key)))
     if opts.get('update_day', 'Wed') not in DAYS:
-        raise RuntimeError('Invalid maintenance.update_day: use Mon, Tue, Wed, Thu, Fri, Sat or Sun')
+        raise RuntimeError(
+            '"update_day" under "maintenance" in my-config.json must be Mon, Tue, Wed, Thu, Fri, Sat or Sun. Setup '
+            'stops until it is fixed.'
+        )
     if int(time[:2]) >= opts.get('night_end_hour', 6):
         raise RuntimeError(
-            f'The monthly check must start at night, before {opts.get("night_end_hour", 6):02d}:00 '
-            f'(maintenance.night_end_hour), not at {time}: choose an earlier monthly backup time'
+            filled(
+                'The monthly check must start at night, before {end} ("night_end_hour" under "maintenance" in '
+                'my-config.json), and it is set to {time}. Choose an earlier monthly backup time, then run setup '
+                'again.',
+                end=f'{opts.get("night_end_hour", 6):02d}:00',
+                time=time,
+            )
         )
     return opts
 
@@ -337,9 +366,11 @@ def run(ctx):
     options(ctx.config)
     if not ctx.apply:
         ctx.log(
-            'Monthly '
-            + options(ctx.config).get('time', '02:30')
-            + ' backup, isolated restore rehearsal, container updates and rollback; OS packages excluded'
+            filled(
+                'Monthly check at {time}: a backup, a test of bringing files back in a separate place, app updates '
+                'and their undo. Linux updates are not part of it.',
+                time=options(ctx.config).get('time', '02:30'),
+            )
         )
         return
     if os.geteuid() != 0:
@@ -369,15 +400,42 @@ def run(ctx):
     streaming_watch(config)
     opts = options(ctx.config)
     ctx.log(
-        'App updates enabled: a daily check for new versions; on '
-        + opts.get('update_day', 'Wed')
-        + ' nights each app whose new version has waited '
-        + str(opts.get('settle_days', 7))
-        + ' days is updated on its own, after a snapshot of it. On the 1st, NekoServer checks every backup, takes a '
-        'snapshot of every app and tests bringing files back. It keeps the newest '
-        + str(opts.get('keep_snapshots', 3) or 'all')
-        + ' complete monthly snapshots.'
+        filled(
+            '{updates} {monthly}',
+            updates=counted(opts.get('settle_days', 7), APP_UPDATES_ON, day=opts.get('update_day', 'Wed')),
+            monthly=counted(opts.get('keep_snapshots', 3), MONTHLY_KEEPS)
+            if opts.get('keep_snapshots', 3)
+            else MONTHLY_KEEPS_ALL,
+        )
     )
+
+
+# What the step says once app updates are on, by the days a new version waits.
+APP_UPDATES_ON = {
+    'one': (
+        'App updates are on: a daily check for new versions; on {day} nights each app whose new version has waited '
+        '{count} day is updated on its own, after a snapshot of it.'
+    ),
+    'other': (
+        'App updates are on: a daily check for new versions; on {day} nights each app whose new version has waited '
+        '{count} days is updated on its own, after a snapshot of it.'
+    ),
+}
+# The monthly check, by the number of complete monthly snapshots kept (0: all of them).
+MONTHLY_KEEPS = {
+    'one': (
+        'On the 1st, NekoServer checks every backup, takes a snapshot of every app and tests bringing files back. It '
+        'keeps the newest complete monthly snapshot.'
+    ),
+    'other': (
+        'On the 1st, NekoServer checks every backup, takes a snapshot of every app and tests bringing files back. It '
+        'keeps the newest {count} complete monthly snapshots.'
+    ),
+}
+MONTHLY_KEEPS_ALL = (
+    'On the 1st, NekoServer checks every backup, takes a snapshot of every app and tests bringing files back. It '
+    'keeps all complete monthly snapshots.'
+)
 
 
 def restart_check(log, family=None):
