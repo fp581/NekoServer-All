@@ -567,32 +567,6 @@
    "English list": 1
   }
  },
- "modules/_schedules.py": {
-  "remove": {
-   "English list": 1
-  }
- },
- "modules/accounts.py": {
-  "run": {
-   "English list": 1,
-   "spliced value": 1
-  }
- },
- "modules/assistant.py": {
-  "check_space": {
-   "English list": 1
-  }
- },
- "modules/backup_cards.py": {
-  "run": {
-   "spliced value": 2
-  }
- },
- "modules/capacity.py": {
-  "installed_elsewhere": {
-   "English list": 1
-  }
- },
  "modules/dashboard.py": {
   "control_units": {
    "spliced value": 1
@@ -601,95 +575,8 @@
    "spliced value": 2
   }
  },
- "modules/desktop.py": {
-  "run": {
-   "English list": 1
-  },
-  "sign_browser_in": {
-   "English list": 1
-  }
- },
- "modules/docker.py": {
-  "validate_daemon": {
-   "English list": 1,
-   "spliced value": 1
-  }
- },
- "modules/family_library.py": {
-  "run": {
-   "English list": 1
-  }
- },
- "modules/family_nest.py": {
-  "confirmed_stop": {
-   "English list": 1
-  },
-  "offer_restore": {
-   "English list": 1
-  },
-  "planned": {
-   "English list": 1
-  },
-  "restore_point_label": {
-   "English list": 1
-  }
- },
- "modules/gateway_lan.py": {
-  "run": {
-   "spliced value": 1
-  }
- },
  "modules/maintenance.py": {
   "definitions": {
-   "spliced value": 1
-  }
- },
- "modules/media.py": {
-  "restart_for_own_folders": {
-   "English list": 1
-  }
- },
- "modules/onboarding.py": {
-  "extras_said": {
-   "spliced value": 1
-  },
-  "not_connected": {
-   "English list": 1
-  },
-  "remove_stale": {
-   "English list": 1
-  },
-  "run": {
-   "spliced value": 1
-  }
- },
- "modules/photo_backup.py": {
-  "chosen_drive": {
-   "spliced value": 1
-  },
-  "no_backup_drive": {
-   "English list": 1,
-   "spliced value": 1
-  },
-  "run": {
-   "spliced value": 1
-  }
- },
- "modules/photo_preservation.py": {
-  "run": {
-   "spliced value": 1
-  }
- },
- "modules/photos.py": {
-  "immich_folders_back": {
-   "English list": 1
-  },
-  "switch_off": {
-   "spliced value": 1
-  }
- },
- "modules/system.py": {
-  "run": {
    "spliced value": 1
   }
  },

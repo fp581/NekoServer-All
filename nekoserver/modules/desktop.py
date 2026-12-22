@@ -5,6 +5,7 @@ Nothing starts by itself when you log in. A shortcut NekoServer made earlier is 
 up to date; one you made or changed yourself is left alone.
 """
 
+from translatable import filled, listed
 import json
 import os
 import shutil
@@ -326,7 +327,9 @@ def sign_browser_in(ctx, user, home, sign_in_all=None, from_setup=True):
     }
     atomic_json(safe_path(Path(ctx.config['data_mount']) / SIGNIN_REPORT), report)
     if done and not waited:
-        ctx.log('Browser sign-in: signed in on this PC to ' + ', '.join(APPS[app][0] for app in done))
+        ctx.log(
+            filled('Browser sign-in: signed in on this server to {apps}.', apps=listed([APPS[app][0] for app in done]))
+        )
     return report
 
 
@@ -418,6 +421,5 @@ def run(ctx):
         finish_later(ctx.config, report, ctx.log)
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
         ctx.log(f'Browser sign-in: the job that finishes it later could not be set up ({type(exc).__name__})')
-    ctx.log(
-        'Desktop shortcuts: ' + ', '.join(sorted(t.split('\nName=', 1)[1].split('\n', 1)[0] for t in files.values()))
-    )
+    names = sorted(t.split('\nName=', 1)[1].split('\n', 1)[0] for t in files.values())
+    ctx.log(filled('Desktop shortcuts: {names}', names=listed(names, 'plain')))

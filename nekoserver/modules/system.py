@@ -1,5 +1,6 @@
 """Host inventory and prerequisites, and SELinux's rules for NekoServer where SELinux is on."""
 
+from translatable import filled, technical
 import os
 import platform
 import shutil
@@ -42,5 +43,10 @@ def run(context):
     if context.apply:
         selinux_policy.setup(context.config, getattr(context, 'plan', ()), context.log)
     elif selinux_policy.enabled():
-        context.log('SELinux is ' + selinux_policy.mode() + ": setup adds NekoServer's rules to it when it runs")
+        context.log(
+            filled(
+                "SELinux is {mode}: setup adds NekoServer's rules to it when it runs.",
+                mode=technical(selinux_policy.mode()),
+            )
+        )
     context.log('System check complete.')

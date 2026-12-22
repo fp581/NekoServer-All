@@ -1,5 +1,6 @@
 """Retire only recognized NekoServer units, preserving custom administrator units."""
 
+from translatable import filled, listed, technical
 import subprocess
 
 from neko_common import OWN_UNIT_DESCRIPTION, RELEASE_IN_PATH, SYSTEMD_UNITS, safe_path
@@ -60,7 +61,7 @@ def remove(paths, run, log=print):
         path.unlink()
     if removed:
         run(['systemctl', 'daemon-reload'], check=True, capture_output=True, timeout=60)
-        log('Removed schedules: ' + ', '.join(p.name for p in removed))
+        log(filled('Removed schedules: {units}', units=listed([technical(p.name) for p in removed])))
     return [p.name for p in removed]
 
 

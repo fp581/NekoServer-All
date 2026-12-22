@@ -2,7 +2,7 @@
 
 from neko_common import compose_image_override
 import bazarr_setup
-from translatable import filled, technical
+from translatable import filled, listed, technical
 import custom_indexers
 import hashlib
 import os
@@ -725,8 +725,11 @@ def restart_for_own_folders(manifests, failed, log, run=None):
         restarted.append(name)
     if restarted:
         log(
-            'Your own folders changed, so these apps were restarted to see them as they are now (read-only '
-            'unless new files are saved there): ' + ', '.join(restarted)
+            filled(
+                'Your own folders changed, so these apps were restarted to see them as they are now (read-only unless '
+                'new files are saved there): {apps}',
+                apps=listed([technical(app) for app in restarted]),
+            )
         )
     return restarted
 

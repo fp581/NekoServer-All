@@ -1,5 +1,6 @@
 """Check drive space right after the drives are chosen, before anything is installed."""
 
+from translatable import counted, listed
 import datetime as dt
 import fcntl
 import glob
@@ -380,7 +381,6 @@ def assess(
 def usb_pending_words(config):
     """What the next weekly copy still has to add, naming only what this server has."""
     from neko_common import immich_wanted, nextcloud_enabled
-    from translatable import listed
 
     photos = immich_wanted(config)
     cloud = nextcloud_enabled(config)
@@ -389,6 +389,19 @@ def usb_pending_words(config):
         + ['Nextcloud files'] * cloud
         + ['a database copy'] * photos
     )
+
+
+# A drive that apps would be installed on, with too little room, by the number of apps.
+INSTALLED_SHORT = {
+    'one': (
+        'The drive {apps} would be installed on has only {free} free. Its settings and database need at least '
+        '{least} GB there. Free up space on it, or choose another drive for it on the storage page.'
+    ),
+    'other': (
+        'The drive {apps} would be installed on has only {free} free. Their settings and databases need at least '
+        '{least} GB there. Free up space on it, or choose another drive for them on the storage page.'
+    ),
+}
 
 
 def installed_elsewhere(config, free=free_bytes):
@@ -405,9 +418,7 @@ def installed_elsewhere(config, free=free_bytes):
         space = free(drive_folder(config, drive))
         if space < INSTALLED_MIN * GIB:
             problems.append(
-                f'The drive {", ".join(names)} would be installed on has only {gib(space)} free. Their settings and '
-                f'databases need at least {INSTALLED_MIN} GB there. Free up space on it, or choose another drive '
-                'for them on the storage page.'
+                counted(len(names), INSTALLED_SHORT, apps=listed(names), free=gib(space), least=INSTALLED_MIN)
             )
     return problems
 
