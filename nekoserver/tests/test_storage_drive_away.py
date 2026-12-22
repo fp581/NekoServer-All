@@ -276,7 +276,7 @@ class LostDriveBackTests(Jobs):
         result = last_result(self.root)
         self.assertEqual(result['state'], 'done')
         self.assertIn('older copy of Films and shows on Media and backups drive again, as it was', result['message'])
-        self.assertIn('is not in the old copy', result['message'])
+        self.assertIn('are not in that copy', result['message'])
         self.assertEqual((films / 'old.mkv').read_text(), 'from before')
         self.assertFalse((films / 'new.mkv').exists())
         self.assertEqual(self.saved()['locations']['movies'], 'media')

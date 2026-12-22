@@ -5559,10 +5559,6 @@ function nestMachineShareHelp(slot, machine) {
   );
   return box;
 }
-/* A name at the start of a sentence: "the family member" becomes "The family member". */
-function sentenceStart(words) {
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
 function outsideLink(label, address) {
   const a = el('a', 'open-link', label + ' ↗');
   a.href = address;

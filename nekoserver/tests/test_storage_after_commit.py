@@ -188,7 +188,7 @@ class MoveBackToACopyThatMayBeNewer(AfterCommit):
         self.assertIn(found['path'], storage_jobs.newer_copies(self.root / 'state'))
         words = storage_jobs.newer_words(storage_jobs.newer_why(self.root / 'state').get(found['path']))
         self.assertIn('may exist only in this old copy', words)
-        self.assertIn('while it was not connected', words)
+        self.assertIn('was not connected when your files were switched back from it', words)
 
     def test_move_back_to_it_is_refused_with_the_way_that_is_open(self):
         found = self.returned_copy()
@@ -196,7 +196,7 @@ class MoveBackToACopyThatMayBeNewer(AfterCommit):
         self.assertEqual(self.job_with(self.C, 'back', kind='movies', copy=found['copy'], beside_ok=True), 1)
         message = last_result(self.root)['message']
         self.assertIn('Switching back to this old copy is not offered', message)
-        self.assertIn('what the apps saved on this drive before it went', message)
+        self.assertIn('what your apps saved on this drive before the drive was disconnected', message)
         self.assertIn('press Move to… and choose Extra drive d3', message)
         self.assertIn('Nothing was changed', message)
         self.assertTrue(promises_nothing_changed(last_result(self.root)), 'by its code too')
