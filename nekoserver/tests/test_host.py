@@ -122,7 +122,9 @@ class InstallTest(unittest.TestCase):
             said = []
             hardware_video.install_drivers('amd', said.append)
         self.assertIn(['pacman', '-S', '--needed', '--noconfirm', 'mesa', 'libva-utils'], pacman.calls)
-        self.assertEqual(said, ['Video drivers for the AMD graphics chip: libva-mesa-driver, libva-utils'])
+        self.assertEqual(
+            said, ['The video drivers for the AMD graphics chip are installed: libva-mesa-driver and libva-utils.']
+        )
 
     def test_video_drivers_arch_cannot_install_from_the_dashboard_do_not_fail_the_step(self):
         # An add from the dashboard (NEKOSERVER_KEEP_SYSTEM) can't install new packages on
@@ -145,8 +147,8 @@ class InstallTest(unittest.TestCase):
         from modules import hardware_video
 
         for offered, words in (
-            ({'libva-utils'}, 'Video drivers for the INTEL graphics chip: libva-utils; not in this system'),
-            (set(), 'Video drivers for the INTEL graphics chip: none installed; not in this system'),
+            ({'libva-utils'}, 'The video driver for the Intel graphics chip is installed: libva-utils. This system'),
+            (set(), "This system's package sources do not have these video drivers for the Intel graphics chip"),
         ):
             family = mock.Mock(available=lambda p, offered=offered: p in offered)
             family.name = 'fedora'
@@ -154,7 +156,8 @@ class InstallTest(unittest.TestCase):
                 said = []
                 hardware_video.install_drivers('intel', said.append)
             self.assertTrue(said[0].startswith(words), said)
-            self.assertIn("package sources: intel-media-driver", said[0])
+            self.assertIn('intel-media-driver', said[0])
+            self.assertNotIn('built into', said[0])
             self.assertIn('RPM Fusion', said[0])
             self.assertNotIn('built into the system', said[0])
 
@@ -470,7 +473,12 @@ class DebianTest(unittest.TestCase):
                 with mock.patch.object(host, 'current', return_value=family):
                     said = []
                     hardware_video.install_drivers('amd', said.append)
-                    self.assertEqual(said, ['Video drivers for the AMD graphics chip: libva-mesa-driver, libva-utils'])
+                    self.assertEqual(
+                        said,
+                        [
+                            'The video drivers for the AMD graphics chip are installed: libva-mesa-driver and libva-utils.'
+                        ],
+                    )
                     installs = [argv[5:] for argv in apt.calls if argv[:2] == ['apt-get', 'install']]
                     self.assertEqual(installs, [[package, 'vainfo']])
                     # Found installed on the next run: nothing is installed again.
