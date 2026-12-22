@@ -10724,6 +10724,7 @@ const MEDIA_POLL = 2000; // how often the page looks while a change is at work
 const MEDIA_KIND = { movies: 'Films', tv: 'Shows', music: 'Music' };
 const MEDIA_ROLE = { in_place: 'Used where it is', new_files: 'For new downloads only' };
 const MEDIA_KEPT = 'Nothing in the folder is deleted, moved or changed.';
+const MEDIA_LOOK = 'Refresh folders';
 function mediaKinds(answer = MEDIA.answer) {
   return list(object(object(answer).result).kinds).filter(k => Object.hasOwn(MEDIA_KIND, k.kind));
 }
@@ -10740,8 +10741,10 @@ function mediaOutcome(answer) {
       [r.state === 'done', ['pass', 'Done', text(r.message)]],
       // Saved, but a step after it did not finish: What to do next names it (nothing is undone).
       [r.state === 'partial', ['warning', 'Partly done', text(r.message)]],
-      [r.state === 'refused', ['warning', 'Nothing changed', text(r.message)]],
-      [r.state === 'failed', ['fail', 'Something went wrong', text(r.message)]]
+      // A refusal can come after a change that could only be partly put back (its message
+      // says so), so the badge does not promise that nothing changed.
+      [r.state === 'refused', ['warning', 'Not done', text(r.message)]],
+      [r.state === 'failed', ['fail', 'Failed', text(r.message)]]
     ],
     null
   );
@@ -10828,13 +10831,15 @@ function mediaFolderRow(kind, f) {
     info.append(el('p', 'media-target', 'New downloads go here'));
   }
   if (f.made) {
-    info.append(el('p', '', 'NekoServer made this folder on Extra drive ' + f.made));
+    info.append(
+      el('p', '', filled('NekoServer made this folder on Extra drive {drive}', { drive: technical(f.made) }))
+    );
   }
   if (f.when_full) {
     info.append(el('p', 'media-target', 'Extra room: new downloads go here once their current drive is full'));
   }
   if (f.backup_said) {
-    info.append(el('p', '', 'Backup: ' + text(f.backup_said)));
+    info.append(el('p', '', filled('Backup: {said}', { said: text(f.backup_said) })));
   }
   if (!f.ready) {
     info.append(longText('reason', text(f.reason, 'This folder cannot be reached right now.')));
@@ -10846,32 +10851,35 @@ function mediaFolderRow(kind, f) {
         mediaChange(
           // The folder shown goes too: a page left open must not change one added since in its slot.
           { change: 'target', kind: kind.kind, target: f.slot, path: f.path },
-          'Checking that new ' + kind.words + ' can be saved in ' + f.path + '…'
+          filled('Checking that new {kind} can be saved in {path}…', { kind: kind.words, path: technical(f.path) })
         )
       )
     );
   }
   const away = button('Disconnect folder', () => confirmTakeAway(kind, f));
-  away.setAttribute('aria-label', 'Disconnect ' + f.path);
+  away.setAttribute('aria-label', filled('Disconnect {path}', { path: technical(f.path) }));
   actions.append(away);
   info.append(actions);
   row.append(info, badge(f.ready ? 'pass' : 'warning', f.ready ? 'Ready' : 'Not ready'));
   return row;
 }
+/* Disconnecting only takes the folder out of the settings (media_locations.py remove):
+ * its files stay on the drive, untouched. */
 function confirmTakeAway(kind, f) {
+  const named = { path: technical(f.path), kind: kind.words };
   confirmDialog(
     'MEDIA FOLDERS',
-    'Disconnect ' + f.path + '?',
-    'Your apps stop showing the ' +
-      kind.words +
-      ' in this folder. ' +
-      MEDIA_KEPT +
-      ' An app that has a file from it open keeps that file until the app restarts. This page tells you if a restart is needed.',
+    filled('Disconnect {path}?', named),
+    sentences(
+      filled('Your apps stop showing the {kind} in this folder.', named),
+      MEDIA_KEPT,
+      'An app that has a file from it open keeps that file until the app restarts. This page tells you if a restart is needed.'
+    ),
     'Disconnect folder',
     () =>
       void mediaChange(
         { change: 'remove', kind: kind.kind, slot: f.slot, path: f.path },
-        'Disconnecting ' + f.path + '…'
+        filled('Disconnecting {path}…', named)
       )
   );
 }
@@ -10893,10 +10901,10 @@ function mediaKindCard(kind) {
     const back = button('Send new downloads here', () =>
       mediaChange(
         { change: 'target', kind: kind.kind, target: 'library' },
-        'Sending new ' + kind.words + ' to the library from now on…'
+        filled('Sending new {kind} to the library from now on…', { kind: kind.words })
       )
     );
-    back.setAttribute('aria-label', 'Send new ' + kind.words + ' to the NekoServer library');
+    back.setAttribute('aria-label', filled('Send new {kind} to the NekoServer library', { kind: kind.words }));
     const actions = el('div', 'update-actions');
     actions.append(back);
     info.append(actions);
@@ -10908,7 +10916,13 @@ function mediaKindCard(kind) {
     card.append(hint(filled('Waiting to be copied into the library: {path}', { path: technical(path) })));
   }
   if (!kind.downloads) {
-    card.append(hint('This server does not download new ' + kind.words + ', so you have no place to choose for them.'));
+    card.append(
+      hint(
+        filled('This server does not download new {kind}, so there is no download folder to choose.', {
+          kind: kind.words
+        })
+      )
+    );
   }
   return card;
 }
@@ -10965,14 +10979,14 @@ function mediaProgress(p) {
   bar.max = Math.max(p.bytes_total, 1);
   bar.value = Math.min(p.bytes_done, bar.max);
   bar.setAttribute('aria-label', 'Copied so far');
-  const said =
-    p.files_done +
-    ' of ' +
-    counted(p.files_total, { one: '{count} file copied (', other: '{count} files copied (' }) +
-    bytes(p.bytes_done) +
-    ' of ' +
-    bytes(p.bytes_total) +
-    ')';
+  const said = counted(
+    p.files_total,
+    {
+      one: '{done} of {count} file copied ({copied} of {size})',
+      other: '{done} of {count} files copied ({copied} of {size})'
+    },
+    { done: p.files_done, copied: bytes(p.bytes_done), size: bytes(p.bytes_total) }
+  );
   return [bar, el('p', 'media-progress-said', said)];
 }
 /* The Media folders page on a device that is not signed in: nothing of the folders. */
@@ -10992,7 +11006,7 @@ function renderMediaLocked() {
     hint(
       pin === false
         ? 'Your media folders need a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server.'
-        : 'Unlock with your PIN to see and change your media folders. NekoServer asks for it on every device, the server too.'
+        : 'Enter your PIN to view and change your media folders. It is needed on every device, including the server.'
     ),
     pin === false ? el('span') : keyed(button('Unlock media folders', mediaUnlock, 'button small'), 'media-unlock')
   ]);
@@ -11012,11 +11026,11 @@ function renderMedia() {
     const box = marked(el('div', 'callout media-outcome'), 'media-not-looked');
     box.setAttribute('role', 'status');
     box.append(
-      cardHeading('NekoServer cannot look at your folders right now', badge('warning', 'Not looked at')),
+      cardHeading('NekoServer can’t check your folders right now', badge('warning', 'Not checked')),
       longText('', controlMessage(refused))
     );
     if (kinds.length) {
-      box.append(longText('hint', 'What you see below is from the last look, and may have changed since.'));
+      box.append(longText('hint', 'What you see below is from the last check, and may have changed since.'));
     }
     nodes.unshift(box);
   }
@@ -11025,8 +11039,13 @@ function renderMedia() {
       empty(
         firstOf(
           [
-            [refused, 'Your folders appear here once the server can look at them. When it can, press Look again.'],
-            [MEDIA.answer?.working || !MEDIA.answer, 'Looking at your folders…']
+            [
+              refused,
+              filled('Your folders appear here once the server can check them. Then select {button}.', {
+                button: MEDIA_LOOK
+              })
+            ],
+            [MEDIA.answer?.working || !MEDIA.answer, 'Checking your folders…']
           ],
           'This server does not play films, shows or music.'
         )
@@ -11037,7 +11056,7 @@ function renderMedia() {
     grid.append(...kinds.map(mediaKindCard));
     nodes.push(grid);
   }
-  nodes.push(button('Look again', mediaLook, 'button small secondary'));
+  nodes.push(button(MEDIA_LOOK, mediaLook, 'button small secondary'));
   put('media-folders', nodes);
   // The form is drawn again only when what it offers changes: typing in it is never undone.
   // (And again when the look a drive's own button asked for has ended.)
@@ -11067,7 +11086,7 @@ function infoTip(label, words) {
   box.setAttribute('role', 'tooltip');
   box.hidden = true;
   Object.assign(press, { type: 'button' });
-  press.setAttribute('aria-label', 'What “' + label + '” means');
+  press.setAttribute('aria-label', filled('What “{choice}” means', { choice: label }));
   press.setAttribute('aria-describedby', box.id);
   press.setAttribute('aria-expanded', 'false');
   const close = () => {
@@ -11128,50 +11147,45 @@ document.addEventListener('click', e => {
  * downloads none of that kind. [value, the choice, what it means]. `all`: what is moved by
  * "Replace the old drive" (films and shows are kept together, so both go). */
 function mediaWays(kind) {
-  const words = text(kind.words, 'files'),
-    all = kind.kind === 'music' ? 'music' : 'films and shows';
-  const replace = [
-    'replace',
-    'Replace the old drive',
-    'All your ' +
-      all +
-      (all === 'music' ? ' is' : ' are') +
-      ' copied to this drive, and from then on the apps use ' +
-      (all === 'music' ? 'it' : 'them') +
-      ' there. The apps pause for the last step and start again by themselves. The old copy stays on the old drive until you delete it on the Drives page, so you lose nothing if you change your mind.'
-  ];
+  const said = MEDIA_WAYS[kind.kind] || MEDIA_WAYS.movies;
+  const replace = ['replace', 'Replace the old drive', said.replace];
   if (!kind.downloads) {
-    return [
-      [
-        'own',
-        'Keep your own ' + words + ' there',
-        'NekoServer makes a folder for your ' +
-          words +
-          ' on this drive, and the apps play what you put in it. This server does not download new ' +
-          words +
-          ', so nothing new appears there by itself.'
-      ],
-      replace
-    ];
+    return [['own', said.ownLabel, said.own], replace];
   }
-  return [
-    [
-      'room',
-      'Add as extra room',
-      'New ' +
-        words +
-        ' keep going to their current drive until it is nearly full (less than 10 GB free). From then on, they go to this drive by themselves. Nothing is moved: what you have stays where it is and keeps playing.'
-    ],
-    [
-      'continue',
-      'Continue on this drive',
-      'New ' +
-        words +
-        ' are saved on this drive from now on. Everything you already have stays on the old drive and keeps playing. Nothing is copied or moved.'
-    ],
-    replace
-  ];
+  return [['room', 'Add as extra room', said.room], ['continue', 'Continue on this drive', said.continue], replace];
 }
+/* What each way means, a whole sentence for each kind: music is said as one thing, films
+ * and shows as many. "Replace the old drive" moves films and shows together (they share a
+ * drive), so both say so. */
+const MEDIA_WAYS = {
+  movies: {
+    ownLabel: 'Keep your own films there',
+    own: 'NekoServer makes a folder for your films on this drive, and the apps play what you put in it. This server does not download new films, so nothing new appears there unless you add it.',
+    room: 'New films keep going to their current drive until it is nearly full (less than 10 GB free). From then on, they go to this drive automatically. Nothing is moved: what you have stays where it is and keeps playing.',
+    continue:
+      'New films are saved on this drive from now on. Everything you already have stays on the old drive and keeps playing. Nothing is copied or moved.',
+    replace:
+      'All your films and shows are copied to this drive, and from then on the apps use them there. The apps pause for the last step and then start again. The old copy stays on the old drive until you delete it on the Drives page.'
+  },
+  tv: {
+    ownLabel: 'Keep your own shows there',
+    own: 'NekoServer makes a folder for your shows on this drive, and the apps play what you put in it. This server does not download new shows, so nothing new appears there unless you add it.',
+    room: 'New shows keep going to their current drive until it is nearly full (less than 10 GB free). From then on, they go to this drive automatically. Nothing is moved: what you have stays where it is and keeps playing.',
+    continue:
+      'New shows are saved on this drive from now on. Everything you already have stays on the old drive and keeps playing. Nothing is copied or moved.',
+    replace:
+      'All your films and shows are copied to this drive, and from then on the apps use them there. The apps pause for the last step and then start again. The old copy stays on the old drive until you delete it on the Drives page.'
+  },
+  music: {
+    ownLabel: 'Keep your own music there',
+    own: 'NekoServer makes a folder for your music on this drive, and the apps play what you put in it. This server does not download new music, so nothing new appears there unless you add it.',
+    room: 'New music keeps going to its current drive until it is nearly full (less than 10 GB free). From then on, it goes to this drive automatically. Nothing is moved: what you have stays where it is and keeps playing.',
+    continue:
+      'New music is saved on this drive from now on. Everything you already have stays on the old drive and keeps playing. Nothing is copied or moved.',
+    replace:
+      'All your music is copied to this drive, and from then on the apps use it there. The apps pause for the last step and then start again. The old copy stays on the old drive until you delete it on the Drives page.'
+  }
+};
 /* "Replace the old drive": the Drives page's own move of that kind onto the drive, asked
  * for from here. A drive it cannot go to (no room, the backups beside it) is said in the
  * server's words, as "Move to…" says it. */
@@ -11192,21 +11206,27 @@ function mediaReplace(kind, drive) {
     besideDialog(k, t);
     return;
   }
-  const words = text(k.words, 'files').toLowerCase();
+  const words = text(k.words, 'files').toLowerCase(); // the Drives page's moveWords takes them so
+  const said = REPLACE_WORDS[moved],
+    named = { drive: asGiven(text(t.words, drive)), place: text(k.place_words, 'old drive') };
   confirmDialog(
     'REPLACE THE OLD DRIVE',
-    'Move all your ' + words + ' to the ' + text(t.words, drive) + '?',
-    moveWords(words, storageJob().result) +
-      ' The old copy on the ' +
-      text(k.place_words, 'old drive') +
-      ' stays there until you delete it.',
+    filled(said.title, named),
+    sentences(
+      moveWords(words, storageJob().result),
+      filled('The old copy on the {place} stays there until you delete it.', named)
+    ),
     'Move everything',
     () => {
-      void drivesChange('data-move', { kind: k.kind, to: t.to }, 'Moving your ' + words + '…');
+      void drivesChange('data-move', { kind: k.kind, to: t.to }, said.moving);
       location.hash = '#drives'; // where the move is followed
     }
   );
 }
+const REPLACE_WORDS = {
+  movies: { title: 'Move all your films and shows to the {drive}?', moving: 'Moving your films and shows…' },
+  music: { title: 'Move all your music to the {drive}?', moving: 'Moving your music…' }
+};
 function mediaRadio(name, value, label, checked, onChange) {
   const wrap = el('label', 'media-choice'),
     input = el('input');
@@ -11372,13 +11392,17 @@ function mediaForm(kinds) {
     note.textContent = firstOf(
       [
         [copying, 'NekoServer copies its files into the NekoServer library. Your folder stays as it is.'],
-        [!kind.downloads && !made, 'This server does not download new ' + kind.words + '.'],
+        [!kind.downloads && !made, filled('This server does not download new {kind}.', { kind: kind.words })],
         // The server's words (shared.json media_folders.full), as setup says them.
         [!kind.room, text(kind.full)],
-        [replacing, 'Nothing changes until you have seen what moves and pressed Move everything.'],
+        [replacing, 'Nothing changes until you have seen what moves and selected Move everything.'],
         [
           made,
-          'NekoServer makes ' + text(where?.path, 'a folder') + ' for the apps. Nothing else on the drive changes.'
+          where?.path
+            ? filled('NekoServer makes {path} for the apps. Nothing else on the drive changes.', {
+                path: technical(where.path)
+              })
+            : 'NekoServer makes a folder for the apps. Nothing else on the drive changes.'
         ]
       ],
       'Nothing in the folder is copied, moved or changed. The apps read it where it is.'
@@ -11428,7 +11452,13 @@ function mediaForm(kinds) {
       if (!backup.hidden) {
         body.backup = f.backup;
       }
-      void mediaChange(body, 'Making a folder for your ' + kind.words + ' on ' + text(where?.words, f.drive) + '…');
+      void mediaChange(
+        body,
+        filled('Making a folder for your {kind} on {drive}…', {
+          kind: kind.words,
+          drive: asGiven(text(where?.words, f.drive))
+        })
+      );
       return;
     }
     if (!f.path.trim()) {
@@ -11445,7 +11475,7 @@ function mediaForm(kinds) {
     if (!backup.hidden) {
       body.backup = f.backup;
     }
-    void mediaChange(body, 'Checking ' + body.path + ' as the apps would see it…');
+    void mediaChange(body, filled('Checking {path} as the apps would see it…', { path: technical(body.path) }));
   });
   form.append(kindField, pathField, pick, browse, driveField, how, ways, backup, go);
   return form;
@@ -11500,8 +11530,7 @@ function mediaBackupField(asked) {
     el(
       'p',
       'hint',
-      'NekoServer asks this only for music on a NAS, or in a new folder on an Extra drive. It does not back up ' +
-        'other folders on this computer’s drives.'
+      'NekoServer asks this only for music on a NAS, or in a new folder on an Extra drive. It does not back up other folders on your server’s drives.'
     )
   );
   return box;
@@ -11513,7 +11542,7 @@ function browseTop(answer, here, box) {
     return [el('p', 'hint', 'Drives and shared folders connected to this server:')];
   }
   const top = el('div', 'update-actions');
-  const use = button('Use ' + here, () => {
+  const use = button(filled('Use {path}', { path: technical(here) }), () => {
     MEDIA.form.path = here;
     MEDIA.path.value = here;
     box.replaceChildren();
@@ -11527,7 +11556,7 @@ function browseTop(answer, here, box) {
       'media-browse-up'
     )
   );
-  return [el('p', 'hint', 'In ' + here + ':'), top];
+  return [el('p', 'hint', filled('In {path}:', { path: technical(here) })), top];
 }
 /* The mark before a folder's name: a shared folder (⇄), a drive (▣), or none. */
 function folderMark(f) {
@@ -11555,7 +11584,7 @@ function browseFolders(answer, here) {
   for (const f of folders) {
     const item = el('li'),
       open = button(folderMark(f) + text(f.name), () => void mediaBrowse(text(f.path)));
-    open.setAttribute('aria-label', 'Open ' + text(f.path));
+    open.setAttribute('aria-label', filled('Open {path}', { path: technical(text(f.path)) }));
     item.append(open);
     listing.append(item);
   }

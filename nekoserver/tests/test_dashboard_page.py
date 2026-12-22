@@ -1938,7 +1938,7 @@ class MediaFoldersPageTests(unittest.TestCase):
     def test_a_refusal_and_the_next_steps_are_said_in_the_servers_words(self):
         refused = media_result(state='refused', message='No drive or share is open at /mnt/nas now.')
         (flow,) = page(('mediaFlow', {'result': refused}))
-        self.assertIn('Nothing changed', flow['page'])
+        self.assertIn('Not done', flow['page'])
         self.assertIn('media-outcome:refused', marks('mediaFlow', {'result': refused}))
         self.assertIn('No drive or share is open at /mnt/nas now.', flow['page'])
         steps = media_result(next=['Seerr: Open Seerr, Settings, Services, Radarr, and choose /data/existing/movies'])
@@ -1958,7 +1958,7 @@ class MediaFoldersPageTests(unittest.TestCase):
             said,
             [
                 ['starting', 'Working on it…', 'Telling the apps…'],
-                ['fail', 'Something went wrong', 'It stopped.'],
+                ['fail', 'Failed', 'It stopped.'],
                 None,
                 ['warning', 'Partly done', 'Connected. Not every step.'],
             ],
@@ -1977,7 +1977,7 @@ class MediaFoldersPageTests(unittest.TestCase):
         looked = media_result(asked={'change': 'look'}, last_change=failed)
         (flow,) = page(('mediaFlow', {'result': looked}))
         self.assertIn(['/api/control/media-change', {'change': 'look'}], flow['looked'])
-        self.assertIn('Something went wrong', flow['page'])
+        self.assertIn('Failed', flow['page'])
         self.assertIn('Free some room', flow['page'])
         self.assertIn('media-outcome:failed', marks('mediaFlow', {'result': looked}))
         # A change that ended well is not said again after a look.
@@ -2005,11 +2005,11 @@ class MediaFoldersPageTests(unittest.TestCase):
             ('mediaFlow', {'result': media_result(state='working'), 'look': ssd, 'working': True}),
         )
         self.assertIn('apps drive is not connected', first['page'])
-        self.assertIn('Not looked at', first['page'])
+        self.assertIn('Not checked', first['page'])
         self.assertNotIn('plays no films', first['page'])
         self.assertIn('apps drive is not connected', later['page'])
-        self.assertIn('from the last look', later['page'])
-        self.assertNotIn('Not looked at', busy['page'])
+        self.assertIn('from the last check', later['page'])
+        self.assertNotIn('Not checked', busy['page'])
         self.assertIn('Working', busy['page'])
         self.assertIn('media-not-looked', marks('mediaFlow', {'result': None, 'look': ssd}))
         working = marks('mediaFlow', {'result': media_result(state='working'), 'look': ssd, 'working': True})
