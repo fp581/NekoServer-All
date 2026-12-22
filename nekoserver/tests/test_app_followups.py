@@ -421,7 +421,7 @@ class RemovedAppConnectionTests(unittest.TestCase):
             with mock.patch.object(onboarding.subprocess, 'run', return_value=mock.Mock(returncode=0)) as run:
                 onboarding.remove_stale(ctx, Path(d) / 'release', Path(d) / 'config.json')
             self.assertIn('--remove-stale', run.call_args.args[0])
-            ctx.log.assert_any_call('Taking away the connections setup made to apps no longer set up: lidarr')
+            ctx.log.assert_any_call('Removing the connections setup made to apps that are no longer set up: lidarr')
         # media-connect itself (what that command runs) leaves Lidarr out of the apps set up.
         with (
             tempfile.NamedTemporaryFile('w', suffix='.json') as settings,

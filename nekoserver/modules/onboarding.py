@@ -2,6 +2,7 @@
 
 import guided_setup
 import json
+from translatable import counted, filled, listed, technical
 import known_fixes
 import os
 import account_store
@@ -69,11 +70,20 @@ def logins_not_verified(ctx):
 
 def not_connected(apps):
     """The reason for the apps left out because their login is not verified yet."""
-    names = ' and '.join(APPS[app][0] for app in apps)
-    return (
-        f'{names} not connected: the App logins step has not checked the login yet (its row says why). '
-        'Retry App logins, then this step'
-    )
+    return counted(len(apps), NOT_CONNECTED, apps=listed([APPS[app][0] for app in apps]))
+
+
+# Apps left out because their login is not verified yet, by their number.
+NOT_CONNECTED = {
+    'one': (
+        '{apps} is not connected: the App logins step has not checked its login yet (its row says why). Retry App '
+        'logins, then this step.'
+    ),
+    'other': (
+        '{apps} are not connected: the App logins step has not checked their logins yet (its rows say why). Retry '
+        'App logins, then this step.'
+    ),
+}
 
 
 def connecting(ctx, settings, cmd):
@@ -189,15 +199,19 @@ def run(ctx):
         # running server. What is left is finished in the apps; the step's
         # Retry, or setup run again, checks it.
         why = first_problem(ctx.config) if result else sources_left
-        ctx.log('Media deployed; connecting the apps is not finished: ' + why)
+        ctx.log(filled('The media apps are installed, but connecting them is not finished: {why}', why=why))
         return {
             'status': 'needs_setup',
-            'reason': 'Connecting the media apps is not finished: '
-            + why
-            + '. Finish it in the app, then retry this step',
+            'reason': filled(
+                'Connecting the media apps is not finished: {why}. Finish it in the app, then retry this step.', why=why
+            ),
         }
     if waiting:
-        ctx.log('Media deployed; connecting the apps is not finished: ' + not_connected(waiting))
+        ctx.log(
+            filled(
+                'The media apps are installed, but connecting them is not finished. {why}', why=not_connected(waiting)
+            )
+        )
         return {'status': 'needs_setup', 'reason': not_connected(waiting)}
     ctx.log('Onboarding configuration checks complete')
     witness_playback(ctx)
@@ -354,7 +368,12 @@ def remove_stale(ctx, release, config):
             ctx.log(what)
     if not removed:
         return
-    ctx.log('Taking away the connections setup made to apps no longer set up: ' + ', '.join(removed))
+    ctx.log(
+        filled(
+            'Removing the connections setup made to apps that are no longer set up: {apps}',
+            apps=listed([technical(app) for app in removed]),
+        )
+    )
     cmd = [sys.executable, str(release / 'media-connect.py'), '--config', str(config), '--remove-stale', '--apply']
     if subprocess.run(cmd, check=False).returncode:
         ctx.log(
@@ -456,10 +475,11 @@ def extras_said(ctx, rows):
     for row in rows:
         if row.get('status') != 'pass' and row.get('check') in EXTRAS:
             ctx.log(
-                EXTRAS[row['check']]
-                + ' is not on yet: '
-                + str(row.get('reason') or 'setup could not finish it')
-                + '. Run  sudo bash install.sh  again to have setup try once more.'
+                filled(
+                    '{extra} is not on yet: {why}. Run  sudo bash install.sh  again to have setup try once more.',
+                    extra=EXTRAS[row['check']],
+                    why=str(row.get('reason') or 'setup could not finish it').rstrip('.'),
+                )
             )
 
 

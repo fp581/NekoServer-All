@@ -20,6 +20,7 @@ from pathlib import Path
 
 import guided_setup
 import native_runtime
+from translatable import as_given, filled, listed, technical
 import questions
 from neko_common import (
     EXTRA_MOUNTS,
@@ -269,14 +270,21 @@ def unmount_slots(ctx, mounts=None, run=subprocess.run):
                 )
 
 
+# What the step would do (a run without --apply), by what this server does in the nest.
+PLANNED = {
+    (True, True): (
+        "backs this home's chosen folders up to a family member's server, and keeps family members' backups here, "
+        'served on Tailscale addresses only'
+    ),
+    (False, True): "backs this home's chosen folders up to a family member's server",
+    (True, False): "keeps family members' backups here, served on Tailscale addresses only",
+    (False, False): '',
+}
+
+
 def planned(host, client):
     """What the step would do, in words (a run without --apply)."""
-    parts = []
-    if client:
-        parts.append('backs this home\'s chosen folders up to a family member\'s server')
-    if host:
-        parts.append('keeps family members\' backups here, served on Tailscale addresses only')
-    return ', and '.join(parts)
+    return PLANNED[(bool(host), bool(client))]
 
 
 def start_service(ctx, address, manifest, auth):
@@ -327,7 +335,7 @@ def confirmed_stop(ctx, prompt=None):
     slots = slots_kept(ctx.config)
     if not slots or not (SYSTEMD_UNITS / TICK_TIMER).exists():
         return
-    names = ', '.join(f'{slot.get("name") or "a family member"} ({slot.get("quota_gb")} GB)' for slot in slots)
+    names = listed([space_words(slot) for slot in slots])
     keep_on = (
         'Family Nest was not switched off. To keep it on, switch it back on on setup\'s first page (Optional extras); '
         'to switch it off, run  sudo bash install.sh  and type switch off when asked'
@@ -342,6 +350,13 @@ def confirmed_stop(ctx, prompt=None):
         answer = ''
     if answer.strip().lower() != 'switch off':
         raise RuntimeError(keep_on)
+
+
+def space_words(slot):
+    """One family member's space in a list: their name (or "a family member") and its size."""
+    if slot.get('name'):
+        return filled('{name} ({size} GB)', name=as_given(slot['name']), size=slot.get('quota_gb'))
+    return filled('a family member ({size} GB)', size=slot.get('quota_gb'))
 
 
 def switched_off(ctx, prompt=None):
@@ -374,7 +389,13 @@ def run(ctx):
     host, client = wanted_sides(ctx.config)
     definitions(ctx.config, '/placeholder/runtime', SETTINGS)
     if not ctx.apply:
-        ctx.log(f'{TITLE}: ' + planned(host, client) + '; set it up on the dashboard\'s Family Nest page')
+        ctx.log(
+            filled(
+                "{title}: {planned}; set it up on the dashboard's Family Nest page.",
+                title=TITLE,
+                planned=planned(host, client),
+            )
+        )
         return
     verify_storage(ctx.config)
     import host as host_os
@@ -601,7 +622,11 @@ def restore_point_label(point):
     (restic 0.17 notes it), so a nearly empty one made since a rebuild is told from a full
     one, and those made by this server since it was paired say so."""
     when = str(point.get('time', ''))[:16].replace('T', ' ')
-    label = f"{when}: {', '.join(str(path) for path in point.get('paths') or [])}"
+    label = filled(
+        '{when}: {folders}',
+        when=when,
+        folders=listed([technical(str(path)) for path in point.get('paths') or []], 'plain'),
+    )
     if isinstance(point.get('files'), int) and isinstance(point.get('bytes'), int):
         label += f" ({point['files']:,} files, {point['bytes'] / 1e9:.1f} GB)"
     if point.get('since_pairing') is True:
@@ -656,9 +681,13 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
     start_restore(folder, point)
     mark_restore_offered(ctx)
     ctx.log(
-        f'{TITLE}: restoring {", ".join(paths)}. The apps are started once it is done, so '
-        'they find their files in place (a big backup can take hours). Press Ctrl+C to stop '
-        'setup here instead: the restore goes on, and setup run again starts the apps once it is done.'
+        filled(
+            '{title}: restoring {folders}. The apps are started once it is done, so they find their files in place '
+            '(a big backup can take hours). Press Ctrl+C to stop setup here instead: the restore goes on, and setup '
+            'run again starts the apps once it is done.',
+            title=TITLE,
+            folders=listed([technical(path) for path in paths]),
+        )
     )
     said_how_it_ended(ctx, waited_for_restore(ctx, folder))
 

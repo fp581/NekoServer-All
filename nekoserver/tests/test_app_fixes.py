@@ -556,7 +556,7 @@ class OnboardingReasonTests(unittest.TestCase):
         self.assertIn('--leave-out=qbittorrent', made[0])
         self.assertIn('--leave-out=seerr', made[0])
         self.assertEqual(result['status'], 'needs_setup')
-        self.assertIn('qBittorrent and Seerr not connected', result['reason'])
+        self.assertIn('qBittorrent and Seerr are not connected', result['reason'])
 
     def test_without_a_terminal_an_unfinished_step_is_not_passed_on_the_check_alone(self):
         """An upgrade runs setup without a terminal: the step is not passed on the check
