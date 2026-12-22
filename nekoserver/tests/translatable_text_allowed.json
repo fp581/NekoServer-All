@@ -585,33 +585,6 @@
    "English list": 1
   }
  },
- "neko_common.py": {
-  "__init__": {
-   "English list": 1
-  },
-  "backup_times": {
-   "English list": 1
-  },
-  "compose_image_override": {
-   "spliced value": 1
-  },
-  "compose_up": {
-   "English list": 4
-  },
-  "current_places": {
-   "English list": 1
-  },
-  "job_times": {
-   "English list": 1
-  },
-  "port_holder": {
-   "English list": 1
-  },
-  "take_places": {
-   "English list": 1,
-   "case change": 1
-  }
- },
  "neko_restore.py": {
   "cmd_list": {
    "grammar in code": 1

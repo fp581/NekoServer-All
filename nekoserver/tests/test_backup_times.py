@@ -177,10 +177,10 @@ class JobTimesTests(unittest.TestCase):
 
     def test_a_wrong_time_is_refused_in_plain_words(self):
         for bad, words in (
-            ({'daily': '24:00'}, '"daily" under "backup_times" must be a time of day as HH:MM'),
+            ({'daily': '24:00'}, '"daily" under "backup_times" in my-config.json must be a time of day as HH:MM'),
             ({'weekly': '3:00'}, '"weekly" under "backup_times"'),
             ({'monthly': 230}, '"monthly" under "backup_times"'),
-            ({'weekly_day': 'Sunday'}, '"weekly_day" under "backup_times" must be one of Mon, Tue'),
+            ({'weekly_day': 'Sunday'}, '"weekly_day" under "backup_times" in my-config.json must be one of Mon, Tue'),
         ):
             with self.assertRaises(RuntimeError) as caught:
                 job_times({'backup_times': bad})

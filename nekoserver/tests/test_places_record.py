@@ -201,7 +201,7 @@ class ToolTests(Folder):
         with mock.patch.object(neko_common, 'atomic_json', side_effect=OSError('read-only')):
             neko_common.take_places(config, [self.path], out=said.append)
         self.assertEqual(len(said), 1)
-        self.assertIn(f'{self.path} could not be (read-only): the places above are used anyway.', said[0])
+        self.assertIn(f'{self.path} could not be brought up to date (read-only); the places above are used anyway.', said[0])
 
     def test_setup_keeps_the_record_in_step_and_makes_none(self):
         import installer
