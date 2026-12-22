@@ -810,7 +810,7 @@ class DriveSizeTests(unittest.TestCase):
         )
         self.assertIn(
             'Drive 4 (Samsung SSD 870, 466 GB drive, named "Fast") is the apps drive. '
-            'Nothing on it is changed by choosing it.',
+            'Choosing it changes nothing on it.',
             out,
         )
         self.assertTrue(
