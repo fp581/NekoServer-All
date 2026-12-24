@@ -6,6 +6,9 @@
 
 **Turn a Linux PC into a private home server** for your photos, films, music and files. One guided setup installs the apps you choose, makes their accounts, connects them to each other, sets up the backups and gives you one dashboard for all of it. Your server stays yours: nothing is opened to the internet, and you reach it from your own devices only.
 
+**disclaimer** 
+vibe coded project
+
 <p align="center">
   <img src="docs/media/nekoserver-overview.webp" alt="NekoServer: movies and shows, requests and downloads, music, phone photo backup, private files, a live hardware dashboard, backups and recovery, and private remote access." width="760">
 </p>
