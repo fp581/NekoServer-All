@@ -99,7 +99,7 @@ fn openat2(dirfd: RawFd, name: &CString, flags: i32, mode: u32, resolve: u64) ->
         if err.raw_os_error() == Some(libc::ENOSYS) {
             return Err(CardError::new(
                 Kind::Unsupported,
-                "card writes need Linux 5.6 or newer (openat2)",
+                "Writing to a card needs Linux 5.6 or newer (openat2)",
             ));
         }
         return Err(CardError::io(
@@ -292,7 +292,7 @@ impl Dir {
             if err.raw_os_error() == Some(libc::EINVAL) {
                 return Err(CardError::new(
                     Kind::Unsupported,
-                    "this filesystem cannot rename without replacing",
+                    "The card's filesystem can't rename a file without replacing another one",
                 ));
             }
             return Err(CardError::io(&format!("publish {to}"), &err));

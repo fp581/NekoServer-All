@@ -239,14 +239,14 @@ fn check(vol: &Volume, intent: &Intent, opened: &Opened, checksum: &str, size: u
     if again != checksum || n != size {
         return Err(CardError::new(
             Kind::VerifyFailed,
-            "the bytes read back from the card are not the bytes written",
+            "The file read back from the card is not the one that was written",
         ));
     }
     opened.unchanged()?;
     if size != intent.observed_byte_size {
         return Err(CardError::new(
             Kind::SourceChanged,
-            "the source file's size changed while it was copied",
+            "The file's size changed while it was being copied",
         ));
     }
     if intent
@@ -256,7 +256,7 @@ fn check(vol: &Volume, intent: &Intent, opened: &Opened, checksum: &str, size: u
     {
         return Err(CardError::new(
             Kind::VerifyFailed,
-            "the file's content is not the version it should replace",
+            "The file's content is not the version it should replace",
         ));
     }
     Ok(())

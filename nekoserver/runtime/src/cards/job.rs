@@ -20,7 +20,7 @@ use crate::cardset::volume::Volume;
 pub type Space<'a> =
     &'a mut dyn FnMut(&Volume) -> crate::cardset::error::Res<crate::cardset::planner::Space>;
 use crate::common::{self, Error, Result};
-use crate::words::{counted, listed, Forms, How};
+use crate::words::{counted, filled, listed, Forms, How, Technical};
 use crate::Args;
 use serde_json::{json, Value};
 
@@ -32,7 +32,7 @@ pub fn run(a: &Args) -> Result<()> {
         media,
     } = backup::open_job(a, 64000)?;
     if !super::enabled(&cfg) {
-        println!("Backup cards are switched off: nothing to do.");
+        println!("Backup cards are switched off, so nothing was written.");
         return Ok(());
     }
     let place = Place::on(&data);
@@ -41,11 +41,11 @@ pub fn run(a: &Args) -> Result<()> {
         return Ok(());
     }
     let Some(mut store) = place.existing()? else {
-        println!("No backup card is set up yet: choose one on the dashboard's Backup cards page.");
+        println!("No backup card is set up yet. You can choose one on the dashboard's Backup cards page.");
         return Ok(());
     };
     let Some((set_id, _)) = store.backup_set().map_err(super::card_error)? else {
-        println!("No backup card is set up yet: choose one on the dashboard's Backup cards page.");
+        println!("No backup card is set up yet. You can choose one on the dashboard's Backup cards page.");
         return Ok(());
     };
     let cards = drives::cards_of_set(&store, &set_id, &drives::plugged_in()?, &cfg);
@@ -55,7 +55,7 @@ pub fn run(a: &Args) -> Result<()> {
         // Only the status changes: the set's lock is enough (an enrolment holds it too).
         let _set = match SetLock::take(&place.folder, &set_id) {
             Err(e) if e.kind == Kind::Busy => {
-                println!("A card is being set up on the dashboard: nothing to do now.");
+                println!("A card is being set up on the dashboard, so nothing was written now.");
                 return Ok(());
             }
             taken => taken.map_err(super::card_error)?,
@@ -72,8 +72,8 @@ pub fn run(a: &Args) -> Result<()> {
         let said = counted(
             counts.1,
             &Forms::new(
-                "None of your backup cards is plugged in: nothing was written. {count} file waits for the next card.",
-                "None of your backup cards is plugged in: nothing was written. {count} files wait for the next card.",
+                "None of your backup cards is plugged in, so nothing was written. {count} file waits for the next card.",
+                "None of your backup cards is plugged in, so nothing was written. {count} files wait for the next card.",
             ),
             &[],
         );
@@ -134,21 +134,22 @@ impl Written {
 /// Why the run on card `n` stopped, and what to do.
 pub fn stopped_words(n: u64, e: &CardError) -> String {
     match e.kind {
-        Kind::NotMounted | Kind::MountChanged => format!(
-            "Card {n} was unplugged or stopped answering while your server wrote to it. Nothing on it is lost. Plug it in again, and the next copy goes on where this one stopped"
+        Kind::NotMounted | Kind::MountChanged => filled(
+            "Card {n} was unplugged or stopped responding while your server was writing to it. The files already on it are not affected. Plug it in again, and the next copy continues where this one stopped",
+            &[("n", &n)],
         ),
-        Kind::WrongVolume => format!(
-            "Card {n} is not the card your server set up as card {n}, so nothing was written to it ({})",
-            e.what
+        Kind::WrongVolume => filled(
+            "The card in use as card {n} is not the one your server set up as card {n}, so nothing was written to it. The error: {error}",
+            &[("n", &n), ("error", &Technical(&e.what))],
         ),
-        Kind::Unsupported | Kind::Invalid => format!(
-            "Your server could not write to card {n} ({}). Nothing was changed on it. Check the card on another computer, then plug it in again. (Use fsck for ext4, chkdsk for exFAT.)",
-            e.what
+        Kind::Unsupported | Kind::Invalid => filled(
+            "Your server couldn't write to card {n}. The files already on it are not affected. Check the card on another computer (with fsck for ext4, chkdsk for exFAT), then plug it in again. The error: {error}",
+            &[("n", &n), ("error", &Technical(&e.what))],
         ),
-        Kind::Busy => "Your server is already writing to the backup cards. This copy waits until next night".to_string(),
-        _ => format!(
-            "Your server could not write to card {n}: {}. Nothing on it is lost. It tries again at the next copy",
-            e.what
+        Kind::Busy => "Your server is already writing to the backup cards. This copy waits until the next night".to_string(),
+        _ => filled(
+            "Your server couldn't write to card {n}. The files already on it are not affected. The next copy tries again. The error: {error}",
+            &[("n", &n), ("error", &Technical(&e.what))],
         ),
     }
 }
@@ -263,26 +264,26 @@ pub fn left_out(w: &Written, skipped: &Skipped, shown: &Value) -> Vec<String> {
 
 /// What a copy to the cards left out, one whole sentence per cause.
 const DEFERRED: Forms = Forms::new(
-    "{count} file changed while it was copied. Your server tries it again at the next copy",
-    "{count} files changed while they were copied. Your server tries them again at the next copy",
+    "{count} file changed while it was being copied. The next copy tries it again",
+    "{count} files changed while they were being copied. The next copy tries them again",
 );
 const TOO_BIG: Forms = Forms::new(
     "{count} file is too big for a card of this size. Use a bigger card for it",
     "{count} files are too big for a card of this size. Use a bigger card for them",
 );
 const UNSUPPORTED: Forms = Forms::new(
-    "{count} file has a name a backup card can't store, so it is not on the cards. The name is not readable as text, or its folder path is too long",
-    "{count} files have names a backup card can't store, so they are not on the cards. The name is not readable as text, or its folder path is too long",
+    "{count} file is not on the cards, because a backup card can't store its name. The name is not readable as text, or its folder path is too long",
+    "{count} files are not on the cards, because a backup card can't store their names. The names are not readable as text, or their folder paths are too long",
 );
 const OTHER_DRIVE: Forms = Forms::new(
-    "{count} folder is on another drive inside a folder you back up, so your server didn't copy it",
-    "{count} folders are on another drive inside a folder you back up, so your server didn't copy them",
+    "{count} folder was not copied, because it is on another drive inside a folder you back up",
+    "{count} folders were not copied, because they are on another drive inside a folder you back up",
 );
 /// The card full message (and the phone alert's words, collect.rs).
 pub fn full_words(n: u64) -> String {
-    format!(
-        "Card {n} is full. Plug in a new card. It becomes card {}",
-        n + 1
+    filled(
+        "Card {n} is full. Plug in a new card. It becomes card {next}",
+        &[("n", &n), ("next", &(n + 1))],
     )
 }
 
@@ -292,16 +293,16 @@ fn said(w: &Written, (on, waiting): (u64, u64)) -> String {
     let cards: Vec<u64> = w.runs.iter().map(|(n, _)| *n).collect();
     let forms = match cards.len() {
         0 => Forms::new(
-            "Backup cards: {count} file copied; {on} on the cards, {waiting} waiting for a card.",
-            "Backup cards: {count} files copied; {on} on the cards, {waiting} waiting for a card.",
+            "Backup cards: {count} file copied. {on} on the cards, {waiting} waiting for a card.",
+            "Backup cards: {count} files copied. {on} on the cards, {waiting} waiting for a card.",
         ),
         1 => Forms::new(
-            "Backup cards: {count} file copied onto card {cards}; {on} on the cards, {waiting} waiting for a card.",
-            "Backup cards: {count} files copied onto card {cards}; {on} on the cards, {waiting} waiting for a card.",
+            "Backup cards: {count} file copied onto card {cards}. {on} on the cards, {waiting} waiting for a card.",
+            "Backup cards: {count} files copied onto card {cards}. {on} on the cards, {waiting} waiting for a card.",
         ),
         _ => Forms::new(
-            "Backup cards: {count} file copied onto cards {cards}; {on} on the cards, {waiting} waiting for a card.",
-            "Backup cards: {count} files copied onto cards {cards}; {on} on the cards, {waiting} waiting for a card.",
+            "Backup cards: {count} file copied onto cards {cards}. {on} on the cards, {waiting} waiting for a card.",
+            "Backup cards: {count} files copied onto cards {cards}. {on} on the cards, {waiting} waiting for a card.",
         ),
     };
     counted(
@@ -558,11 +559,8 @@ mod tests {
         std::fs::remove_dir_all(&cards[0].mount).unwrap();
         let w = write(&mut store, &cards, &files(&s, 1), &mut room(&cards)).unwrap();
         let e = w.result().unwrap_err().to_string();
-        assert!(
-            e.starts_with("Your server could not write to card 1"),
-            "{e}"
-        );
-        let pulled = CardError::new(Kind::MountChanged, "the card's folder is gone");
+        assert!(e.starts_with("Your server couldn't write to card 1"), "{e}");
+        let pulled = CardError::new(Kind::MountChanged, "The card's folder is gone");
         assert!(stopped_words(2, &pulled).contains("Card 2 was unplugged"));
         assert!(stopped_words(2, &pulled).contains("Plug it in again"));
     }

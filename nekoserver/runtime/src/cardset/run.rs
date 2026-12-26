@@ -15,6 +15,7 @@ use super::planner::{self, Fit, Space};
 use super::reconcile::{self, Report};
 use super::source::{self, Candidate};
 use super::volume::Volume;
+use crate::words::filled;
 
 /// A file whose source keeps changing is tried this many times, then deferred.
 pub const ATTEMPTS: u32 = 3;
@@ -157,13 +158,13 @@ impl Run<'_> {
         if report.needs_filesystem_check {
             return Err(CardError::new(
                 Kind::Unsupported,
-                "check this card on another computer before your server writes to it again",
+                "Check this card on another computer before your server writes to it again",
             ));
         }
         if !reconcile::staging_clear(self.vol, self.cat)? {
             return Err(CardError::new(
                 Kind::Invalid,
-                "the card holds half-copied files that your server cannot explain",
+                "The card holds unfinished files that NekoServer doesn't recognise",
             ));
         }
         let mut roots: Vec<&std::path::Path> =
@@ -176,14 +177,17 @@ impl Run<'_> {
                 .map_err(|e| {
                     CardError::new(
                         Kind::SourceMissing,
-                        &format!("a folder to copy cannot be opened: {e}"),
+                        &filled(
+                            "NekoServer couldn't open a folder to copy: {error}",
+                            &[("error", &e)],
+                        ),
                     )
                 })?
                 .dev;
             if self.vol.overlaps(root, device) {
                 return Err(CardError::new(
                     Kind::Invalid,
-                    "a folder to copy is on the card itself, so nothing is copied",
+                    "A folder to copy is on the card itself, so nothing is copied",
                 ));
             }
         }

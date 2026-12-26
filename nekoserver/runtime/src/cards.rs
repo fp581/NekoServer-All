@@ -4,10 +4,12 @@
 //!
 //! The switch is setup's (explanations.EXTRAS "backup_cards"): while it is off, the
 //! settings the runtime reads carry no "cards" section and nothing here runs.
+use crate::cardset::error::Kind;
 use crate::cardset::source::Source;
 use crate::cardset::store::{SourceRow, Store};
 use crate::cardset::{format, source};
 use crate::common::{self, Error, Result};
+use crate::words::{filled, Technical};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -155,9 +157,14 @@ pub fn candidates(sources: &[Source]) -> Result<(Vec<source::Candidate>, source:
     Ok((all, skipped))
 }
 
-/// An engine error as the runtime's own, with its words.
+/// An engine error as the runtime's own: what it means in plain words, then the engine's.
 pub fn card_error(e: crate::cardset::error::CardError) -> Error {
-    Error::new(&e.what)
+    let sentence = match e.kind {
+        Kind::Busy => "Your server is already writing to the backup cards. Wait until it is done",
+        Kind::NoRoom => "There is not enough free space left for this. The error: {error}",
+        _ => "NekoServer couldn't do this with the backup cards. The error: {error}",
+    };
+    Error::new(&filled(sentence, &[("error", &Technical(&e.what))]))
 }
 
 #[cfg(test)]

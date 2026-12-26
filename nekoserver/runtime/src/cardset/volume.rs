@@ -68,19 +68,19 @@ fn open_root(path: &Path, device: u64, rule: MountRule) -> Res<(Dir, Stat)> {
     let st = root.stat()?;
     if rule == MountRule::MountPoint {
         let parent = path.parent().ok_or_else(|| {
-            CardError::new(Kind::NotMounted, "the card's folder has no parent folder")
+            CardError::new(Kind::NotMounted, "The card's folder has no parent folder")
         })?;
         if Dir::open_path(parent)?.stat()?.dev == st.dev {
             return Err(CardError::new(
                 Kind::NotMounted,
-                "your server cannot open the card in its folder, so nothing is written there",
+                "Your server can't open the card in its folder, so nothing is written there",
             ));
         }
     }
     if st.dev != device {
         return Err(CardError::new(
             Kind::WrongVolume,
-            "the folder is on another drive, not on the card you set up",
+            "The folder is on another drive, not on the card you set up",
         ));
     }
     Ok((root, st))
@@ -90,7 +90,7 @@ fn not_enrolled(err: CardError) -> CardError {
     if err.errno == Some(libc::ENOENT) {
         return CardError::new(
             Kind::WrongVolume,
-            "this card has no NekoBackup folder, so it must be set up as a backup card first",
+            "This card has no NekoBackup folder, so it must be set up as a backup card first",
         );
     }
     err
@@ -100,19 +100,19 @@ fn check_identity(identity: &Identity, expect: &Expect) -> Res<()> {
     if identity.backup_set_id != expect.backup_set_id {
         return Err(CardError::new(
             Kind::WrongVolume,
-            "this card belongs to other backup cards",
+            "This card belongs to other backup cards",
         ));
     }
     if identity.volume_id != expect.volume_id {
         return Err(CardError::new(
             Kind::WrongVolume,
-            "this is a different one of your backup cards",
+            "This is a different one of your backup cards",
         ));
     }
     if identity.filesystem_uuid != expect.filesystem_uuid {
         return Err(CardError::new(
             Kind::WrongVolume,
-            "this card's NekoBackup folder was made on another card",
+            "This card's NekoBackup folder was made on another card",
         ));
     }
     Ok(())
@@ -123,7 +123,7 @@ pub const TOOLS: &str = "tools";
 pub const RESTORE_TOOL: &str = "neko-restore.py";
 
 const README_TEXT: &str = "\
-This folder is a NekoBackup volume: one card of a numbered backup set.
+This folder holds copies made by NekoServer. It is on one of its numbered backup cards.
 
 The files are NOT encrypted. Anyone holding this card can read them.
 
@@ -141,14 +141,14 @@ overwrites a file of yours: one whose place is taken is skipped, or put under
 _renamed/ with --rename, and the tool says where each file went. Of several
 versions of one file, the newest gets its name. Each file is checked against
 its record before it gets its name. 'where' tells, from this card's inventory,
-which card of the set held a file when this card was last written.
+which of the cards held a file when this card was last written.
 
 Without the tool: every file under objects/ is an ordinary copy of one original
 photo, video or document and can be opened or copied directly. Its original name
 and folder are in the file of the same name (ending in .json) under records/,
 with its size and its SHA-256 checksum (sha256sum shows the file's own).
 
-This card holds only its own files; the other cards of the set hold the rest.
+This card holds only its own files; the other backup cards hold the rest.
 These are original media files, not Immich's accounts, albums or sharing.
 An ext4 card needs a computer that reads ext4 (any Linux does).
 ";
@@ -184,19 +184,19 @@ impl Volume {
         if taken {
             return Err(CardError::new(
                 Kind::Exists,
-                "this card already has a NekoBackup folder, so NekoServer does not take it over",
+                "This card already has a NekoBackup folder, so NekoServer leaves it as it is",
             ));
         }
         if e.restore_tool.is_empty() {
             return Err(CardError::new(
                 Kind::Invalid,
-                "the restore tool is missing, and a card is never set up without it",
+                "The restore tool is missing, and NekoServer sets up no card without it",
             ));
         }
         if e.set_display_name.is_empty() || !format::name_fits(&e.set_display_name) {
             return Err(CardError::new(
                 Kind::Invalid,
-                "the set's name is too long for a card, so no card is set up with it",
+                "The name for the backup cards is too long for a card",
             ));
         }
         let identity = Identity {
@@ -232,18 +232,20 @@ impl Volume {
         let changed = |what: &str| CardError::new(Kind::MountChanged, what);
         let now = Dir::open_path(&self.path)
             .and_then(|d| d.stat())
-            .map_err(|_| changed("the card's folder is gone, so the card was unplugged"))?;
+            .map_err(|_| changed("The card's folder is gone, so the card was unplugged"))?;
         if now.dev != self.root_stat.dev || now.ino != self.root_stat.ino {
             return Err(changed(
-                "the card's folder now leads somewhere else, so the card was unplugged",
+                "The card's folder now leads somewhere else, so the card was unplugged",
             ));
         }
         let bytes = self
             .nb
             .read_limited(format::IDENTITY, format::SMALL_FILE)
-            .map_err(|_| changed("identity.json can no longer be read"))?;
+            .map_err(|_| changed("The card's own record (identity.json) can no longer be read"))?;
         if Identity::parse(&bytes).ok().as_ref() != Some(&self.identity) {
-            return Err(changed("identity.json changed while the card was attached"));
+            return Err(changed(
+                "The card's own record (identity.json) changed while the card was connected",
+            ));
         }
         Ok(())
     }
@@ -254,7 +256,7 @@ impl Volume {
         if self.room()?.read_only {
             return Err(CardError::new(
                 Kind::Io,
-                "your server can only read this card, not write to it",
+                "Your server can only read this card, not write to it",
             ));
         }
         Ok(())
