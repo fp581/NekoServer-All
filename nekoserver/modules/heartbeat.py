@@ -11,7 +11,7 @@ import sys
 
 import native_runtime
 import outside_request
-from neko_common import SERVICE_SANDBOX, SHARED, VERSION, atomic_json, safe_path, check_units, write_units
+from neko_common import NEEDS_ROOT, SERVICE_SANDBOX, SHARED, VERSION, atomic_json, safe_path, check_units, write_units
 from translatable import counted
 
 DEPENDENCIES = ['system', 'recovery']
@@ -249,7 +249,7 @@ def run(context):
         context.log('Independent heartbeat available with --apply; configure a monitor outside this PC')
         return
     if os.geteuid() != 0:
-        raise RuntimeError('Heartbeat requires root')
+        raise RuntimeError(NEEDS_ROOT)
     from modules._schedules import installed, switched_off
 
     # Skipping at the question saves "wanted": false too: only a monitor that was set up

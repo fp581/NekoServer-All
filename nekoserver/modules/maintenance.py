@@ -22,7 +22,7 @@ from neko_common import (
     write_units,
     job_times,
 )
-from neko_common import MAINTENANCE_JOURNAL, RECOVERY, SHARED, maintenance_running, whole_number
+from neko_common import MAINTENANCE_JOURNAL, NEEDS_ROOT, RECOVERY, SHARED, maintenance_running, whole_number
 
 # No photo_backup: the monthly snapshot stays on the HDD, so a missing
 # or unconfigured USB drive must not block monthly updates.
@@ -374,7 +374,7 @@ def run(ctx):
         )
         return
     if os.geteuid() != 0:
-        raise RuntimeError('Maintenance requires root')
+        raise RuntimeError(NEEDS_ROOT)
     config = ctx.config
     verify_storage(config)
     binary = native_runtime.deploy_on_ssd(config)

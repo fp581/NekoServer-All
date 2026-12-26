@@ -580,7 +580,10 @@ class ExistingDockerTests(unittest.TestCase):
             with mock.patch.object(
                 docker, 'Path', side_effect=lambda p: default if p == '/var/lib/docker' else Path(p)
             ):
-                with self.assertRaisesRegex(RuntimeError, 'is not empty. Setup does not take over'):
+                with self.assertRaisesRegex(
+                    RuntimeError,
+                    'already holds Docker data that this setup did not make. Setup never takes over or deletes',
+                ):
                     docker.check_existing_docker(ssd / 'docker-engine')
                 (ssd / 'installer').mkdir()
                 (ssd / 'installer/host-checkpoint.json').write_text('{}')

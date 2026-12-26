@@ -14,6 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 from neko_common import (
+    NEEDS_ROOT,
     without_stop,
     Fact,
     APP_PORTS,
@@ -486,7 +487,7 @@ def _run(context):
         context.log('Media is available but inactive: use --module media --apply to deploy.')
         return
     if os.geteuid() != 0:
-        raise RuntimeError('Media deployment requires root (sudo)')
+        raise RuntimeError(NEEDS_ROOT)
     selected = chosen_services(context.config, settings)
     if not selected:
         return left_out(context)

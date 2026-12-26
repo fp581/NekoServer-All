@@ -1,8 +1,8 @@
 {
   "_about": "How well each Linux is supported: SUPPORT.md's Linux table, row for row (tests/test_linux_support.py keeps the two the same). Setup names the first row whose ids hold this system's ID, or whose like words hold one of its ID_LIKE words, and whose version (when the row has one) is its VERSION_ID. meaning: what setup says each level means for the person.",
   "meaning": {
-    "Tested": "every release is tried end to end on a test machine with this Linux (SUPPORT.md says what was run)",
-    "Experimental": "it has the same safety checks and automatic tests but is tried end to end less, so keep a backup you have tried restoring before it holds the only copy of anything (SUPPORT.md says more)"
+    "Tested": "every release is tested from start to end on a machine with this Linux (SUPPORT.md says what was run)",
+    "Experimental": "the same safety checks and automatic tests, but fewer tests from start to end (SUPPORT.md says more). Before it holds the only copy of anything, keep a backup elsewhere and test restoring from it"
   },
   "linux": [
     { "system": "**Ubuntu 24.04**", "level": "Tested", "ids": ["ubuntu"], "version": "24.04" },

@@ -35,6 +35,7 @@ import tempfile
 from pathlib import Path
 
 import host
+from translatable import filled, listed, technical
 from neko_common import atomic_json, json_object
 
 ENFORCE = 'sys/fs/selinux/enforce'  # there while SELinux is on: 1 enforcing, 0 permissive
@@ -174,8 +175,12 @@ def file_labels(config):
     for _, pattern in labels:
         if any(c.isspace() or c in '\'"' for c in pattern):
             raise RuntimeError(
-                'The apps drive\'s folder (' + str(config['data_mount']) + ') has a space or a quote in its name, '
-                'which SELinux\'s file labels cannot take here. Use a folder without one'
+                filled(
+                    'The folder of the apps drive, {folder}, has a space or a quote in its name, which SELinux cannot '
+                    'handle here, so setup stops. Change "data_mount" in my-config.json to a folder without one, then run '
+                    'setup again.',
+                    folder=technical(str(config['data_mount'])),
+                )
             )
     return labels
 
@@ -229,14 +234,22 @@ def _said(result):
     return ((result.stdout or '') + (result.stderr or '')).strip()
 
 
+NOT_ADDED = (
+    'Setup could not read or change the SELinux settings NekoServer needs, and without them SELinux may block it. Run setup '
+    'again. {program} said: {said}'
+)
+
+
 def _run(run, argv, timeout=300):
     """A command's result; RuntimeError in plain words when it can't run or fails."""
     try:
         result = run(argv, capture_output=True, text=True, timeout=timeout, check=False, env=host.environment())
     except (OSError, subprocess.SubprocessError) as exc:
-        raise RuntimeError(f'SELinux: {argv[0]} could not run ({exc})') from None
+        raise RuntimeError(filled(NOT_ADDED, program=technical(argv[0]), said=technical(exc))) from None
     if result.returncode != 0:
-        raise RuntimeError(f'SELinux: {" ".join(argv)} failed: {_said(result)[-400:] or "no reason given"}')
+        raise RuntimeError(
+            filled(NOT_ADDED, program=technical(argv[0]), said=technical(_said(result)[-400:] or 'nothing'))
+        )
     return result
 
 
@@ -284,11 +297,12 @@ def docker_labels(daemon=None, flags=None):
     )
     if not on:
         return None
-    return (
-        'Docker is set to label its containers for SELinux ("selinux-enabled" in ' + str(daemon) + ' or on '
-        "Docker's service command line). NekoServer's apps read your drives through folders that are not labelled "
-        "for that (your media and photos, which Samba shares too), so SELinux would refuse them. Take that "
-        "setting out (Docker CE's own default leaves it off), then run setup again"
+    return filled(
+        'Docker is set to label its containers for SELinux ("selinux-enabled" in {file}, or on the command line of '
+        "Docker's service). NekoServer's apps use folders on your drives that are not labelled for that (your films, "
+        'shows, music and photos, which Samba shares too), so SELinux would block the apps. Setup stops here. Take that '
+        'setting out (Docker itself leaves it off), then run setup again.',
+        file=technical(str(daemon)),
     )
 
 
@@ -335,9 +349,11 @@ def setup(config, plan=(), log=print, run=subprocess.run, family=None, root='/',
     family = family or host.current()
     if not family.selinux_packages:
         # Enforcing, setup stopped before this (capabilities.SELINUX_ENFORCING).
-        log(f'SELinux is {mode(root)}: NekoServer adds its rules only on Fedora, RHEL and openSUSE, so none are added')
+        log(
+            f'SELinux is {mode(root)}. NekoServer has rules for it only on Fedora, RHEL and openSUSE, so none are added here.'
+        )
         return False
-    log(f'SELinux is {mode(root)}: adding NekoServer\'s file labels, ports and rules (once; later runs check them)')
+    log(f'SELinux is {mode(root)}: setup checks the rules NekoServer needs, and adds what is missing.')
     problem = docker_labels()
     if problem:
         raise RuntimeError(problem)
@@ -357,7 +373,7 @@ def setup(config, plan=(), log=print, run=subprocess.run, family=None, root='/',
             _run(run, ['semodule', '-i', str(build_module(run, folder))], timeout=600)
         done.update(module=True, module_sha256=module_sha256())
         atomic_json(record, done)
-        log('SELinux: policy module ' + MODULE + ' installed')
+        log(filled('SELinux: the policy module {module} is installed.', module=technical(MODULE)))
     have = local_file_labels(run)
     file_wanted = [label for label in file_labels(config) if label not in have]
     table = port_table(run)
@@ -368,8 +384,8 @@ def setup(config, plan=(), log=print, run=subprocess.run, family=None, root='/',
             ports_wanted.append((kind, proto, ports))
         elif there != kind:
             log(
-                f'SELinux: port {ports} is labelled {there} already, so it is left as it is (pick another port if '
-                'a NekoServer service is refused there)'
+                f'SELinux: port {ports} already has the label {there}, so setup leaves it as it is. If a part of '
+                'NekoServer cannot use that port, choose another one in my-config.json.'
             )
     # The lighting link's port type is not in every policy (older ones lack it), and a
     # policy without it would refuse the whole import: it goes on its own.
@@ -388,16 +404,16 @@ def setup(config, plan=(), log=print, run=subprocess.run, family=None, root='/',
         # Recorded at once: a later step that fails (restorecon, say) must not leave them
         # added without a record, which uninstall reads to take them away.
         atomic_json(record, done)
-        log('SELinux: added ' + ', '.join(added(file_wanted, ports_wanted, switches_wanted)))
+        log(filled('SELinux: added {rules}.', rules=listed(added(file_wanted, ports_wanted, switches_wanted))))
     for kind, proto, ports in proxy:
         try:
             _run(run, ['semanage', 'port', '-a', '-t', kind, '-p', proto, ports], timeout=600)
         except RuntimeError as exc:
-            log(f'{exc}. The lighting (OpenRGB) may be refused; everything else is set up')
+            log(filled('SELinux may block the RGB lighting (OpenRGB). The other rules are added. {why}', why=str(exc)))
             continue
         done['port_labels'].append([kind, proto, ports])
         atomic_json(record, done)
-        log(f'SELinux: added the label {kind} for port {ports}')
+        log(f'SELinux: added the label {kind} for port {ports}.')
     places = relabelled_places(config, root)
     if places:
         _run(run, ['restorecon', '-R', *places], timeout=900)

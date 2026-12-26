@@ -10,7 +10,7 @@ from recovery_tools import lock
 # The apps run in Docker: with Docker down every account check fails at once, and the
 # manual "finish this app" steps could not succeed either (no app is running).
 DEPENDENCIES = ['storage', 'recovery', 'docker']
-DESCRIPTION = 'Provision and authenticate app accounts from private saved choices'
+DESCRIPTION = 'Set up your account in each app and check that its saved login works'
 
 
 # Apps whose accounts are not set up yet, by their number.
@@ -24,7 +24,7 @@ def run(ctx):
     if not account_store.enabled(ctx.config):
         return
     if not ctx.apply:
-        ctx.log('Accounts: verify/provision only during apply; existing accounts are not reset')
+        ctx.log('This run only looked: no app account was set up or changed.')
         return
     verify_storage(ctx.config)
     apps = account_store.selected(ctx.config, getattr(ctx, 'plan', ('media', 'photos', 'nextcloud')))
@@ -42,7 +42,7 @@ def run(ctx):
             'reason': counted(len(pending), NOT_SET_UP, apps=listed([technical(app) for app in pending])),
             'apps_waiting': sorted(pending),
         }
-    ctx.log('Selected app logins verified and saved.')
+    ctx.log('Your logins for the apps work and are saved.')
     for line in where_saved(ctx.config):
         ctx.log(line)
 
@@ -53,9 +53,9 @@ def where_saved(config):
     login: a beginner cannot open the path alone."""
     command = guided_setup.login_command(config, '').rstrip()
     return [
-        'The logins are saved on the app SSD, in a file only the administrator can read.',
-        f'To see one on this screen, with a QR code for a phone:  {command}  (it lists the apps: choose one by '
-        'its number; add the app, such as jellyfin, to go straight to it).',
+        'The logins are saved on the apps drive, in a file only the administrator (root) can read.',
+        f'To see a login, with a QR code for a phone:  {command}  . It lists the apps, and you choose one by its number. '
+        'To go straight to one, add its name, such as jellyfin.',
     ]
 
 
@@ -95,18 +95,18 @@ def finish_pending(ctx, pending, failures=None):
             ctx,
             'Finish ' + title,
             [
-                'Open the app and complete its remaining first-run or verification steps. '
-                'If data already exists, use its current account; do not reset it.',
-                'Use the saved username/email and password: "Show login" in the setup window, or the question '
-                'below this list in the terminal, shows them.',
-                'For an email verification explicitly requested by the app, open your email app '
-                'and approve the message. Local email-shaped logins usually do not need this.',
+                'Open the app and finish the steps it shows for a first start. If it already has an account of yours, '
+                'sign in with that one. Do not reset the app.',
+                'Use the saved username or email address and password. "Show login" in the setup window shows them, and so '
+                'does the question below this list in the terminal.',
+                'If the app asks you to confirm an email address, open the message it sent and confirm it. An address '
+                'setup made up for this server usually needs no confirming.',
                 # Ctrl+C stops all of setup here (the line under the steps says so); Ctrl+D is
                 # what leaves this one for later. account-setup.py alone named no command.
-                'If the saved login is wrong (the app has an account of its own), leave this step for later with '
-                'Ctrl+D, then run  sudo bash install.sh  again and choose c when it asks about this app, to type '
+                'If the app does not take the saved login (it already had an account), leave this step for later with '
+                'Ctrl+D. Then run  sudo bash install.sh  again and choose c when it asks about this app, to type '
                 'the login the app has now.',
-                'Return here and answer yes. The installer retries the authenticated account check.',
+                'Then come back here and answer yes. Setup tries to sign in to the app again.',
             ],
             [('url', 'http://127.0.0.1:' + str(port) + '/')],
             verify=verify,

@@ -914,7 +914,7 @@ class WithoutAKeyboardTests(unittest.TestCase):
         for previous in ({}, {'dashboard': {'status': 'failed'}}):
             result, made = run(previous)
             self.assertEqual(result['status'], 'needs_setup')
-            self.assertIn('in a terminal window', result['reason'])
+            self.assertIn('in a terminal on the server', result['reason'])
             made.assert_not_called()
 
     def test_the_vpn_without_its_file_stays_off_and_says_where_to_add_it(self):

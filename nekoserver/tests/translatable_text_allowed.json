@@ -174,18 +174,6 @@
    "English list": 1
   }
  },
- "selinux_policy.py": {
-  "docker_labels": {
-   "spliced value": 1
-  },
-  "file_labels": {
-   "spliced value": 1
-  },
-  "setup": {
-   "English list": 1,
-   "spliced value": 1
-  }
- },
  "setup_gui.py": {
   "_steps": {
    "case change": 1

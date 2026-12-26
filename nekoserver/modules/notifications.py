@@ -16,6 +16,7 @@ import sys
 import native_runtime
 import outside_request
 from neko_common import (
+    NEEDS_ROOT,
     SERVICE_SANDBOX,
     SHARED,
     VERSION,
@@ -424,7 +425,7 @@ def run(context):
         context.log('Background notifications available with --apply; configure your own HTTPS ntfy topic')
         return
     if os.geteuid() != 0:
-        raise RuntimeError('Notification installation requires root')
+        raise RuntimeError(NEEDS_ROOT)
     from modules._schedules import switched_off
 
     if switched_off(context.config, 'notifications', 'nekoserver-notifications', context.log):
