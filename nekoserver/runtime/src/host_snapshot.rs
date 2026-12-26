@@ -24,6 +24,9 @@ fn command(args: &[&str]) -> Result<String> {
 }
 /// Samba's service: `smb.service` on Arch, `smbd.service` on Debian and Ubuntu.
 pub(crate) const SAMBA_UNITS: [&str; 2] = ["smb.service", "smbd.service"];
+/// Said when setup's settings for this backup cannot be used.
+const SETTINGS_DAMAGED: &str =
+    "The saved settings of the settings backup are damaged. Run setup again: sudo bash install.sh";
 /// The installed Samba unit ("" when Samba is absent) and whether it runs.
 fn samba_state() -> Result<(&'static str, String)> {
     let text = command(&[
@@ -50,7 +53,7 @@ fn parse_samba(text: &str) -> Result<(&'static str, String)> {
         return match fields.get("ActiveState").copied() {
             Some("active") => Ok((unit, "active".into())),
             Some("inactive" | "failed") => Ok((unit, "inactive".into())),
-            _ => Err(Error::new("Samba, which runs the shared folders, was starting or stopping, so NekoServer could not tell whether it runs")),
+            _ => Err(Error::new("Samba, which runs the shared folders, was starting or stopping, so NekoServer couldn't tell whether it runs")),
         };
     }
     Ok(("", "absent".into()))
@@ -63,7 +66,7 @@ fn resume() -> Result<()> {
     let row = common::json(path, 64000);
     if row["format"] != "neko-host-resume-v1" || !row["smb_was_active"].is_boolean() {
         return Err(Error::new(
-            "NekoServer's note of what to start again after the settings backup is damaged",
+            "NekoServer's record of what to start again after the settings backup is damaged",
         ));
     }
     if row["smb_was_active"] == true {
@@ -104,9 +107,11 @@ fn probe_absent(args: &[&str]) -> Result<()> {
             .filter(|w| w.parse::<u32>().is_err())
             .collect::<Vec<_>>()
             .join(" ");
-        return Err(Error::new(&format!(
-            "A Samba program that NekoServer does not manage is running ({}). The settings backup only works next to NekoServer's own Samba. Stop that program and switch it off, then run setup again. The command to stop it: sudo systemctl disable --now winbind nmbd",
-            if names.is_empty() { args.last().copied().unwrap_or("?") } else { &names }
+        return Err(Error::new(&filled(
+            "A Samba program that NekoServer doesn't manage is running ({programs}). The settings backup works only with NekoServer's own Samba. Stop that program and switch it off, then run setup again. To stop it: sudo systemctl disable --now winbind nmbd",
+            &[
+                ("programs", &Technical(if names.is_empty() { args.last().copied().unwrap_or("?") } else { &names })),
+            ],
         )));
     }
     Ok(())
@@ -118,7 +123,7 @@ fn steam_open(cfg: &Value) -> Result<bool> {
         return Ok(false);
     };
     if !(1000..=u32::MAX as u64 - 1).contains(&uid) {
-        return Err(Error::new("Invalid Steam user"));
+        return Err(Error::new("The Linux user for Steam in your settings is not valid (\"steam_uid\" under \"host_backup\"). Run setup again: sudo bash install.sh"));
     }
     let (code, _) = common::command(
         &[
@@ -133,7 +138,7 @@ fn steam_open(cfg: &Value) -> Result<bool> {
     match code {
         0 => Ok(true),
         1 => Ok(false),
-        _ => Err(Error::new("Process probe failed")),
+        _ => Err(Error::new("NekoServer couldn't tell whether Steam is open")),
     }
 }
 /// Steam's files are in this snapshot: Steam must still be closed.
@@ -163,16 +168,16 @@ fn newest_complete(root: &Path) -> Option<String> {
         })
 }
 /// What the dashboard and the job report say when Steam's files were left out.
-const STEAM_LEFT_OUT: &str = "Steam was open, so its settings and saves were not backed up this time. Everything else was. They are backed up on a night when Steam is closed. NekoServer never closes Steam for you";
+const STEAM_LEFT_OUT: &str = "Steam was open, so its settings and saves were not backed up this time. Everything else was backed up. They are backed up on a night when Steam is closed. NekoServer doesn't close Steam for you";
 /// What they say when Steam's folders and the other settings together hold more than one
 /// snapshot holds, and Steam's are the bigger part.
-const STEAM_TOO_BIG: &str = "Steam's game folders hold too many files for the settings backup (Steam keeps a Windows folder for each Proton game). So Steam's settings and saves were not backed up. Everything else was. Uninstall the games you no longer play. Or add the save folders you care about under \"extra_paths\" in \"host_backup\" in my-config.json";
+const STEAM_TOO_BIG: &str = "Steam's settings and saves were not backed up, because Steam's game folders hold too many files (Steam keeps a Windows folder for each Proton game). Everything else was backed up. Uninstall games you no longer play, or add the save folders you want to keep to \"extra_paths\" under \"host_backup\" in my-config.json";
 /// What they say when the other folders (mostly "extra_paths") are the bigger part.
-const EXTRAS_TOO_BIG: &str = "The extra folders in the settings backup hold so many files that Steam's no longer fit. So Steam's settings and saves were not backed up. Everything else was. Take very big folders out of \"extra_paths\" in \"host_backup\" in my-config.json";
+const EXTRAS_TOO_BIG: &str = "Steam's settings and saves were not backed up, because the extra folders in the settings backup hold too many files. Everything else was backed up. Take very big folders out of \"extra_paths\" under \"host_backup\" in my-config.json";
 /// Most files, folders and links one snapshot holds (snapshot_restore.py refuses more);
 /// small in tests, so a test can pass it.
 const MOST_ENTRIES: usize = if cfg!(test) { 100 } else { 200000 };
-const TOO_MANY: &str = "The folders the settings backup copies hold more files than one backup can hold. Take very big folders out of \"extra_paths\" in \"host_backup\" in my-config.json";
+const TOO_MANY: &str = "The folders of the settings backup hold more files than one backup can hold. Take very big folders out of \"extra_paths\" under \"host_backup\" in my-config.json";
 /// Why Steam's sources are left out tonight, if they are. Too many files comes first,
 /// because it holds on the nights Steam is closed as well; it blames whichever part,
 /// Steam's or the rest, holds more files.
@@ -233,7 +238,7 @@ fn walk(
     common::safe(
         source
             .parent()
-            .ok_or_else(|| Error::new("Invalid source"))?,
+            .ok_or_else(|| Error::new(SETTINGS_DAMAGED))?,
     )?;
     let m = fs::symlink_metadata(source)?;
     let reason = if m.dev() != device && !m.file_type().is_symlink() {
@@ -246,14 +251,14 @@ fn walk(
     if let Some(reason) = reason {
         if relative.components().count() <= 1 {
             return Err(Error::new(
-                "Backup source is not a regular directory or file",
+                "A folder or file of the settings backup is not a normal one, so the backup can't copy it",
             ));
         }
         skipped.push(json!({"path":relative.to_str().unwrap_or("?"),"reason":reason}));
         return Ok(());
     }
     if m.is_file() && m.mode() & 0o6000 != 0 {
-        return Err(Error::new("Privileged file metadata refused"));
+        return Err(Error::new("A file in the settings backup has special rights (setuid or setgid), so the backup doesn't copy it"));
     }
     let kind = if m.is_dir() {
         "directory"
@@ -292,11 +297,11 @@ type Source = (String, PathBuf, bool, bool);
 fn sources(cfg: &Value, media: &Path) -> Result<Vec<Source>> {
     let rows = cfg["host_backup"]["sources"]
         .as_array()
-        .ok_or_else(|| Error::new("Sources required"))?;
+        .ok_or_else(|| Error::new(SETTINGS_DAMAGED))?;
     // Well above what setup lists: every nekoserver-* unit is a source of its own (about 50
     // on a full server), and "extra_paths" adds up to 32.
     if rows.is_empty() || rows.len() > 400 {
-        return Err(Error::new("Invalid source count"));
+        return Err(Error::new(SETTINGS_DAMAGED));
     }
     let mut out = vec![];
     for row in rows {
@@ -305,7 +310,7 @@ fn sources(cfg: &Value, media: &Path) -> Result<Vec<Source>> {
             || !id.bytes().all(|b| b.is_ascii_alphanumeric())
             || out.iter().any(|s: &Source| s.0 == id)
         {
-            return Err(Error::new("Invalid source ID"));
+            return Err(Error::new(SETTINGS_DAMAGED));
         }
         // The source itself may be a link (Debian's /etc/vconsole.conf and
         // /etc/default/locale are): it is kept as a link, like a link inside a source.
@@ -314,13 +319,13 @@ fn sources(cfg: &Value, media: &Path) -> Result<Vec<Source>> {
         common::safe(
             source
                 .parent()
-                .ok_or_else(|| Error::new("Invalid source"))?,
+                .ok_or_else(|| Error::new(SETTINGS_DAMAGED))?,
         )?;
         if source
             .components()
             .any(|c| matches!(c, std::path::Component::ParentDir))
         {
-            return Err(Error::new("Parent traversal refused"));
+            return Err(Error::new(SETTINGS_DAMAGED));
         }
         let backup = media.join("backups");
         if !source.is_absolute()
@@ -328,11 +333,11 @@ fn sources(cfg: &Value, media: &Path) -> Result<Vec<Source>> {
             || source.starts_with(&backup)
             || backup.starts_with(&source)
         {
-            return Err(Error::new("Recursive or invalid source"));
+            return Err(Error::new("A folder of the settings backup is not a full path, or holds the backups themselves. Check \"extra_paths\" under \"host_backup\" in my-config.json"));
         }
         let optional = row["optional"]
             .as_bool()
-            .ok_or_else(|| Error::new("Invalid source policy"))?;
+            .ok_or_else(|| Error::new(SETTINGS_DAMAGED))?;
         let steam = row["steam"].as_bool().unwrap_or(false);
         out.push((id.to_string(), source, optional, steam));
     }
@@ -403,7 +408,9 @@ fn inventory(selected: &[Source]) -> Result<Inventory> {
         }
     }
     if files.is_empty() {
-        return Err(Error::new("No host files to preserve"));
+        return Err(Error::new(
+            "The settings backup found none of its folders and files",
+        ));
     }
     Ok((files, missing, skipped))
 }
@@ -419,11 +426,14 @@ fn short_of_space(drive: &str, have: u128, needed: u128, reserve: u64) -> String
             format!("{g:.0}")
         }
     };
-    format!(
-        "The {drive} is too full for the nightly settings backup. It has {} GB free and needs about {} GB for the settings files, plus the {} GB that always stays free (host_backup.minimum_free_gb). Free up space there",
-        gb(have),
-        gb(needed),
-        reserve >> 30
+    filled(
+        "The {drive} is too full for the nightly settings backup. It has {free} GB free, and about {needed} GB is needed for the settings files, plus {reserve} GB that always stays free (\"minimum_free_gb\" under \"host_backup\"). Free up space there",
+        &[
+            ("drive", &drive),
+            ("free", &gb(have)),
+            ("needed", &gb(needed)),
+            ("reserve", &(reserve >> 30)),
+        ],
     )
 }
 /// The journal's line for a snapshot that was written, so a successful night says more
@@ -435,13 +445,13 @@ fn written(name: &str, files: &[Value], root: &Path, left_out: &[String]) -> Str
     });
     let forms = if left_out.is_empty() {
         Forms::new(
-            "Host snapshot {name} written to {root}: {count} file, {size} MB, each copy's checksum recorded",
-            "Host snapshot {name} written to {root}: {count} files, {size} MB, each copy's checksum recorded",
+            "Settings backup {name} was saved in {root}: {count} file, {size} MB. Each copy's checksum was noted.",
+            "Settings backup {name} was saved in {root}: {count} files, {size} MB. Each copy's checksum was noted.",
         )
     } else {
         Forms::new(
-            "Host snapshot {name} written to {root}: {count} file, {size} MB, each copy's checksum recorded; Steam's files left out: {left_out}",
-            "Host snapshot {name} written to {root}: {count} files, {size} MB, each copy's checksum recorded; Steam's files left out: {left_out}",
+            "Settings backup {name} was saved in {root}: {count} file, {size} MB. Each copy's checksum was noted. Left out of Steam's files: {left_out}",
+            "Settings backup {name} was saved in {root}: {count} files, {size} MB. Each copy's checksum was noted. Left out of Steam's files: {left_out}",
         )
     };
     counted(
@@ -495,13 +505,13 @@ fn managed_samba() -> Result<(bool, &'static str)> {
         let path = common::safe(Path::new(&value))?;
         if !path.starts_with("/etc/samba") && !path.starts_with("/var/lib/samba") {
             return Err(Error::new(
-                "Samba keeps its accounts in a folder the settings backup does not cover",
+                "Samba keeps its accounts in a folder that the settings backup doesn't include",
             ));
         }
     }
     if command(&["testparm", "-s", "--parameter-name=passdb backend"])? != "tdbsam" {
         return Err(Error::new(
-            "Samba stores its passwords in a way the settings backup does not cover",
+            "Samba stores its passwords in a way that the settings backup doesn't support",
         ));
     }
     Ok((state == "active", unit))
@@ -514,13 +524,13 @@ fn never_set_up(state: &str, settings_there: bool) -> bool {
 fn room_for(cfg: &Value, root: &Path, files: &[Value]) -> Result<()> {
     let total = files.iter().try_fold(0u64, |n, r| {
         n.checked_add(r["size"].as_u64().unwrap_or(0))
-            .ok_or_else(|| Error::new("Snapshot too large"))
+            .ok_or_else(|| Error::new("The settings backup is too large"))
     })?;
     let reserve = cfg["host_backup"]["minimum_free_bytes"]
         .as_u64()
-        .ok_or_else(|| Error::new("Free-space reserve required"))?;
+        .ok_or_else(|| Error::new(SETTINGS_DAMAGED))?;
     if !(1024 * 1024 * 1024..=1024 * 1024 * 1024 * 1024).contains(&reserve) {
-        return Err(Error::new("Invalid free-space reserve"));
+        return Err(Error::new(SETTINGS_DAMAGED));
     }
     let have = common::free_bytes(root)?;
     let needed = total as u128 + reserve as u128;
@@ -606,7 +616,7 @@ fn host_root(media: &Path) -> Result<PathBuf> {
     let m = fs::metadata(&root)?;
     if m.uid() != 0 || m.mode() & 0o077 != 0 {
         return Err(Error::new(
-            "The settings backup folder is open to other accounts, so NekoServer does not use it",
+            "Other accounts on this server can read the settings backup folder, so NekoServer does not use it",
         ));
     }
     common::clear_leftovers(&root, true)?;
@@ -640,7 +650,7 @@ fn host_keep(cfg: &Value, root: &Path, left_out: &[String], held: &[String]) -> 
         "host_backup",
     );
     if let Some(why) = refused {
-        println!("Host snapshot: {why}");
+        println!("{}", filled("{why}.", &[("why", &why)]));
     }
     let mut protected = held.to_vec();
     if !left_out.is_empty() {
@@ -661,7 +671,7 @@ fn snapshot(
     let steam_included = selected.iter().any(|s| s.3);
     let samba = cfg["host_backup"]["samba"]
         .as_bool()
-        .ok_or_else(|| Error::new("Samba policy required"))?;
+        .ok_or_else(|| Error::new(SETTINGS_DAMAGED))?;
     let (active, samba_unit) = if samba { managed_samba()? } else { (false, "") };
     common::directory(Path::new("/etc/nekoserver-backups"), 0o700)?;
     common::atomic_json(
@@ -727,11 +737,11 @@ mod tests {
         let said = written("snapshot-1-2", &files, root, &[]);
         assert_eq!(
             said,
-            "Host snapshot snapshot-1-2 written to /mnt/nekoserver-media/backups/host-user: 2 files, 1.1 MB, each copy's checksum recorded"
+            "Settings backup snapshot-1-2 was saved in /mnt/nekoserver-media/backups/host-user: 2 files, 1.1 MB. Each copy's checksum was noted."
         );
         let steam = written("snapshot-1-2", &files, root, &["steam".into()]);
         assert!(
-            steam.ends_with("; Steam's files left out: steam"),
+            steam.ends_with("Left out of Steam's files: steam"),
             "{steam}"
         );
     }
@@ -748,11 +758,13 @@ mod tests {
             "{said}"
         );
         assert!(
-            said.contains("0.1 GB free and needs about 2.0 GB"),
+            said.contains("0.1 GB free, and about 2.0 GB is needed"),
             "{said}"
         );
         assert!(
-            said.contains("2 GB that always stays free (host_backup.minimum_free_gb)"),
+            said.contains(
+                "2 GB that always stays free (\"minimum_free_gb\" under \"host_backup\")"
+            ),
             "{said}"
         );
     }
@@ -1093,20 +1105,17 @@ mod split_helpers {
         ];
         let cfg = |reserve: Value| json!({"host_backup": {"minimum_free_bytes": reserve}, "media_mount": "/mnt/media"});
         let said = |r: Result<()>| r.unwrap_err().to_string();
-        assert_eq!(
-            said(room_for(&json!({}), &root, &files)),
-            "Free-space reserve required"
-        );
+        assert_eq!(said(room_for(&json!({}), &root, &files)), SETTINGS_DAMAGED);
         for reserve in [gib - 1, 1024 * gib + 1] {
             assert_eq!(
                 said(room_for(&cfg(json!(reserve)), &root, &files)),
-                "Invalid free-space reserve"
+                SETTINGS_DAMAGED
             );
         }
         let huge = [json!({"size": u64::MAX}), json!({"size": 1})];
         assert_eq!(
             said(room_for(&cfg(json!(gib)), &root, &huge)),
-            "Snapshot too large"
+            "The settings backup is too large"
         );
         // More than any drive holds: the message names the drive.
         let big = [json!({"size": u64::MAX / 2})];
@@ -1214,17 +1223,13 @@ mod split_tests {
         for refused in [GIB / 2, GIB - 1, 1024 * GIB + 1, 2048 * GIB] {
             assert_eq!(
                 said(refused).as_deref(),
-                Some("Invalid free-space reserve"),
+                Some(SETTINGS_DAMAGED),
                 "{refused}"
             );
         }
         // Taken: whether this computer has that much room is another question.
         for taken in [GIB, 2 * GIB, 1024 * GIB] {
-            assert_ne!(
-                said(taken).as_deref(),
-                Some("Invalid free-space reserve"),
-                "{taken}"
-            );
+            assert_ne!(said(taken).as_deref(), Some(SETTINGS_DAMAGED), "{taken}");
         }
     }
 }

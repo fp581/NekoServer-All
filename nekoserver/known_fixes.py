@@ -168,7 +168,8 @@ OLD_OWN_WORDS = MappingProxyType(
             r'The drive with ID \S+ is not connected',  # modules/storage.py validate_device
             r'Drive UUID \S+ not found',
             r'Drive check failed: .* nothing is mounted there',
-            r'External drive missing',  # the Rust backup's USB_MISSING (backup.rs), still words only
+            r'External drive missing',  # the Rust backup's USB_MISSING (backup.rs) up to 2.0.0-rc.14
+            r'The USB backup drive you chose at setup is not connected',  # the same since: still words only
         ),
         'download_timeout': (r'did not finish within \d+ (seconds|minutes)',),
         'tailscale_certificate': (r'Tailscale has not got the HTTPS certificate',),  # gateway_tools.https_problem

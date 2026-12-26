@@ -61,6 +61,7 @@ REASONS = {
         'Drive check failed: /mnt/nekoserver-media should be the HDD (UUID 5fa5-0000, ext4); nothing is mounted there',
         'Drive check failed: the media drive (UUID 5fa5-0000, ext4) is not connected. Linux shows no drive at /mnt/nekoserver-media',
         'External drive missing',
+        'The USB backup drive you chose at setup is not connected. Connect it.',
     ),
     'download_timeout': (
         'docker compose pull did not finish within 1800 seconds',
