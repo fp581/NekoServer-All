@@ -1102,10 +1102,17 @@ function driveIssues(s, add) {
     }
   }
 }
-/* A monthly update put back as it was (the apps work on their previous version) is "done
- * in part", said as what happened. */
+/* How a job's last run ended. One that ran is "Completed": "Passed" is for a check or a
+ * restore test, and a finished backup is neither. A monthly update put back as it was (the
+ * apps work on their previous version) is "done in part", said as what happened. */
 function jobLabel(job) {
-  return job.rolled_back === true ? 'Update undone' : LABELS[job.status];
+  return firstOf(
+    [
+      [job.rolled_back === true, 'Update undone'],
+      [job.status === 'pass', 'Completed']
+    ],
+    LABELS[job.status]
+  );
 }
 /* A job with no schedule of its own (the NekoServer upgrade runs when you choose it): the
  * server says so, and no schedule of it can be off or missing. */

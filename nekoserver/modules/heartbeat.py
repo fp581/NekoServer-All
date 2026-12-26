@@ -124,7 +124,9 @@ def set_up_later():
 
 
 FORM_TITLE = 'Warn me if the server stops checking in'
-LATER = 'Leave the address empty, or press Skip for now, to set this up later. Nothing else waits for it.'
+# The form's skip button, and its note, which names it.
+LATER_LABEL = 'Set up outage warnings later'
+LATER = 'Leave the address empty, or select Set up outage warnings later, to do this another time. Nothing else waits for it.'
 ADDRESS_HINT = (
     'That is not a check-in address. It starts with https:// and looks like https://hc-ping.com/1a2b3c4d-... '
     "Copy the Ping URL from the check's details, not the web page's address."
@@ -156,7 +158,9 @@ def monitor_form(context, ask=None):
     for line in lines:
         print(line)
     rows = [{'key': 'address', 'label': 'Check-in address (the Ping URL of your check)', 'secret': True}]
-    with setup_progress.page('fields', {'address': ''}, what=FORM_TITLE, rows=rows, lines=lines, note=LATER):
+    with setup_progress.page(
+        'fields', {'address': ''}, what=FORM_TITLE, rows=rows, lines=lines, note=LATER, skip_label=LATER_LABEL
+    ):
         for _ in range(3):
             try:
                 address = setup_progress.page_field(

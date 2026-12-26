@@ -3,7 +3,7 @@
 import getpass
 from http import HTTPStatus
 import account_store
-from translatable import as_given, filled
+from translatable import as_given, counted, filled
 import json
 import os
 import time
@@ -12,6 +12,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 from neko_common import (
+    APPS,
     NETWORK_FILESYSTEMS,
     VERSION,
     app_ports,
@@ -75,7 +76,7 @@ def jellyfin_headers(app, headers):
 # What a call's trouble says (AppHTTPError, AppUnavailable); callers test the kind and
 # the status, never these words.
 HTTP_ERROR = '{app}: HTTP {status}'
-UNAVAILABLE = '{app}: unavailable or incompatible API response'
+UNAVAILABLE = '{app} did not answer, or its answer could not be read'
 
 
 class AppHTTPError(RuntimeError):
@@ -90,7 +91,7 @@ class AppUnavailable(RuntimeError):
     """An app's API did not answer a call in time, or not with JSON."""
 
     def __init__(self, app):
-        super().__init__(UNAVAILABLE.format(app=app))
+        super().__init__(filled(UNAVAILABLE, app=APPS[app][0] if app in APPS else app))
         self.app = app
 
 
@@ -233,35 +234,42 @@ def new_library_options():
 
 # How long Jellyfin may take to add a library while it is busy (below).
 ADDING_WAIT = 120
+NOT_ADDED_IN_TIME = {
+    'one': 'Jellyfin did not finish adding the library "{name}" within {count} minute. Run setup again.',
+    'other': 'Jellyfin did not finish adding the library "{name}" within {count} minutes. Run setup again.',
+}
 
 
-def added(client, category, name, kind):
-    """The library once Jellyfin has added it, else None. Listed while still being added,
-    it has no ID yet."""
+def ask_for_library(client, asked, added):
+    """Jellyfin's "add a library" call (`asked`: its query, "name" among it). A busy
+    Jellyfin (starting again, or scanning the library made just before) can take longer
+    than a call is waited for (12 seconds) and goes on adding it, so `added()` is asked
+    until it finds the library."""
     try:
-        return matching(folders(client), category, name, kind)
+        client.call('/Library/VirtualFolders?' + urllib.parse.urlencode(asked), 'POST', new_library_options())
+    except AppUnavailable:
+        deadline = time.monotonic() + ADDING_WAIT
+        while not found_yet(added):
+            if time.monotonic() >= deadline:
+                raise RuntimeError(
+                    counted(ADDING_WAIT // 60, NOT_ADDED_IN_TIME, name=as_given(asked['name']))
+                ) from None
+            time.sleep(5)
+
+
+def found_yet(added):
+    """added(), or None while Jellyfin is too busy to say. Listed while still being added,
+    a library has no ID yet, which is refused too."""
+    try:
+        return added()
     except RuntimeError:
         return None
 
 
 def add_library(client, category, name, kind):
-    """Add the library and return it as Jellyfin lists it. While Jellyfin scans the
-    library made just before (many films), adding the next one can take longer than a
-    call is waited for (12 seconds).
-    Jellyfin goes on adding it, so its list of libraries is looked at until it has it."""
-    query = urllib.parse.urlencode(
-        {'name': name, 'collectionType': kind, 'paths': '/data/' + category, 'refreshLibrary': 'true'}
-    )
-    try:
-        client.call('/Library/VirtualFolders?' + query, 'POST', new_library_options())
-    except RuntimeError as exc:
-        if not isinstance(exc, AppUnavailable):
-            raise
-        deadline = time.monotonic() + ADDING_WAIT
-        while not added(client, category, name, kind):
-            if time.monotonic() >= deadline:
-                raise RuntimeError('Library creation was not retained') from None
-            time.sleep(5)
+    """Add the library and return it as Jellyfin lists it."""
+    asked = {'name': name, 'collectionType': kind, 'paths': '/data/' + category, 'refreshLibrary': 'true'}
+    ask_for_library(client, asked, lambda: matching(folders(client), category, name, kind))
     existing = matching(folders(client), category, name, kind)
     if not existing:
         raise RuntimeError('Library creation was not retained')

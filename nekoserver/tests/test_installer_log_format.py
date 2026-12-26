@@ -23,7 +23,7 @@ FROZEN = {
     'LOG_NEEDS_SETUP': 'NEEDS SETUP ',
     'LOG_UNAVAILABLE': 'UNAVAILABLE ',
     'LOG_BLOCKED': 'BLOCKED ',
-    'LOG_FINISHED': 'Finished:',  # the line goes on with a space: 'Finished: 3 of 4 steps done; ...'
+    'LOG_FINISHED': 'Finished:',  # the line goes on with a space: 'Finished: 3 of 4 steps done. ...'
 }
 
 
@@ -50,7 +50,7 @@ class LogFormatTests(unittest.TestCase):
         tally = installer.Tally()
         tally.failures = ['a']
         installer.finished(['a', 'b'], tally, mock.Mock(side_effect=said.append, path='/x/install.log'))
-        self.assertEqual(said, ['Finished: 1 of 2 steps done; 1 failed, waiting or unfinished; log=/x/install.log'])
+        self.assertEqual(said, ['Finished: 1 of 2 steps done. Failed, waiting or not finished: 1. Log: /x/install.log'])
 
     def test_a_failed_step_is_started_then_failed(self):
         said = []

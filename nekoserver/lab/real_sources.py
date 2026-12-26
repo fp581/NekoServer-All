@@ -30,7 +30,9 @@ definitions in it (custom_indexers.install, as the media step puts them there). 
 Each part prints PASS or FAIL with what it saw; how every recommended source answered
 a test is printed too (a site may refuse GitHub's computers: that is said). The parts
 that need Torrentio itself to answer ask it directly first: when it does not answer from
-this machine they say NOT JUDGED and do not count. Exit 1 when a part failed."""
+this machine they say NOT JUDGED and do not count. So does streaming when Jellyfin could
+not get P2P Stream and the plugin's list on GitHub does not answer from here either; once
+the list answers, setup's step is run once more, and counts. Exit 1 when a part failed."""
 
 import importlib.util
 import json
@@ -48,8 +50,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import media_libraries  # noqa: E402
 import p2p_stream  # noqa: E402
+from jellyfin_requests import PluginNotInstalled  # noqa: E402
 from real_apps import Failed, check, jellyfin_first_run, section, wait_for  # noqa: E402
-from real_setup import torrentio_silent  # noqa: E402
+from real_setup import silent, torrentio_silent  # noqa: E402
 
 HERE = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('media_connect', HERE / 'media-connect.py')
@@ -171,10 +174,28 @@ def torrentio_test(key, have):
     check(any(f['magnet'] or f['hash'] for f in episodes), 'an episode by IMDb ID, season and number, no category')
 
 
+def streaming_set_up(jellyfin, root):
+    """The rows of setup's own step; None when it is not judged (the plugin's list on
+    GitHub does not answer from this machine)."""
+
+    def connect():
+        return p2p_stream.connect(jellyfin, root, True, ask=lambda prompt: '', log=print)
+
+    try:
+        return connect()
+    except PluginNotInstalled as exc:
+        print('   setup said:', exc)
+    if silent("P2P Stream's plugin list on GitHub", p2p_stream.REPOSITORY):
+        return None
+    return connect()
+
+
 def streaming_test(root):
     section('P2P Stream in Jellyfin: installed by setup\'s step, a public-domain film played')
     jellyfin, _user = jellyfin_first_run()
-    rows = p2p_stream.connect(jellyfin, root, True, ask=lambda prompt: '', log=print)
+    rows = streaming_set_up(jellyfin, root)
+    if rows is None:
+        return
     print('   setup said:', rows)
     settings = jellyfin.call(p2p_stream.settings_endpoint())
     names = [i['Name'] for i in settings.get('Indexers', [])]

@@ -171,24 +171,28 @@ def sources_added(key):
 TORRENTIO = 'https://torrentio.strem.fun/stream/movie/tt0063350.json'
 
 
-def torrentio_silent():
-    """Why Torrentio does not answer from this machine at all (down, or limiting the
-    address GitHub's machines share), asked directly and again after a wait; None when it
-    answers. A check that needs Torrentio itself is then not judged: it says nothing about
-    NekoServer. Every other check still counts."""
+def silent(name, address):
+    """Why an outside service (`name`) does not answer from this machine at all (down, or
+    limiting the address GitHub's machines share), asked directly and again after a wait;
+    None when it answers. A check that needs the service itself is then not judged: it says
+    nothing about NekoServer. Every other check still counts."""
     for wait in (60, 120, 0):
         try:
             with urllib.request.urlopen(
-                urllib.request.Request(TORRENTIO, headers={'User-Agent': 'Mozilla/5.0'}), timeout=60
+                urllib.request.Request(address, headers={'User-Agent': 'Mozilla/5.0'}), timeout=60
             ):
                 return None
         except OSError as exc:  # HTTPError included
             why = str(exc)
         if wait:
-            print(f'   Torrentio does not answer from here ({why}); asking again in {wait} seconds')
+            print(f'   {name} does not answer from here ({why}); asking again in {wait} seconds')
             time.sleep(wait)
-    print(f'NOT JUDGED: Torrentio does not answer from this machine ({why})', flush=True)
+    print(f'NOT JUDGED: {name} does not answer from this machine ({why})', flush=True)
     return why
+
+
+def torrentio_silent():
+    return silent('Torrentio', TORRENTIO)
 
 
 def torrentio_finds(key, torrentio):

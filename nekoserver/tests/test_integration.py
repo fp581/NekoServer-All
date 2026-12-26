@@ -1618,7 +1618,7 @@ class AccountCorrectionTests(unittest.TestCase):
         self.assertEqual(
             (entry['state'], entry['allow_create'], entry['source']), ('planned', False, 'custom-existing')
         )
-        self.assertTrue(any('not changed or reset' in line for line in out))
+        self.assertTrue(any('does not change or reset the account' in line for line in out))
 
     def test_enter_keeps_retrying_the_saved_login(self):
         from unittest import mock

@@ -13,7 +13,7 @@ import subprocess
 from guided_setup import PAGE_ROOT
 import host
 from neko_common import VERSION, atomic_write, navidrome_login
-from translatable import filled
+from translatable import as_given, filled, technical
 
 PAGE = PAGE_ROOT / 'phone-setup.html'
 SHOW_TOOL = 'account-setup.py'
@@ -24,9 +24,10 @@ def show_command(config, app):
     the copy of this release kept on the SSD, so it still works once the downloaded
     folder is gone. Typing a 32-letter password read from a file is where phones fail."""
     tool = Path(config.get('data_mount', '/srv/nekoserver')) / 'installer/releases' / ('v' + VERSION) / SHOW_TOOL
-    return 'sudo python3 ' + shlex.quote(str(tool)) + ' show ' + login_of(config, app)
+    return technical(filled(SHOW_LOGIN, tool=shlex.quote(str(tool)), login=login_of(config, app)))
 
 
+SHOW_LOGIN = 'sudo python3 {tool} show {login}'  # a command: never reworded or translated
 TAILSCALE_DOWNLOAD = 'https://tailscale.com/download'
 
 # Which login each app uses on the phone (account_store keys). Navidrome's is the
@@ -199,19 +200,28 @@ def login_lines(config, app, page=False):
     user = username(config, app)
     command = show_command(config, app)
     if page:
-        return [
-            ('Username: ' + user) if user else 'Username and password: shown by the command below.',
-            (
-                'Password: on the PC, open a terminal (Ctrl+Alt+T) and run  '
-                + command
-                + '  It shows the password on the PC\'s screen, with a QR code to scan.'
-            ),
-        ]
-    who = ('Your login is ' + user + '. ') if user else ''
-    return [
-        who + 'To see the password on the PC\'s screen (with a QR code you can scan), open a second '
-        'terminal on the PC (Ctrl+Alt+T) and run:  ' + command
-    ]
+        named = filled(PAGE_USERNAME, user=as_given(user)) if user else PAGE_NO_USERNAME
+        return [named, filled(PAGE_PASSWORD, command=command)]
+    if user:
+        return [filled(TERMINAL_LOGIN, user=as_given(user), command=command)]
+    return [filled(TERMINAL_PASSWORD, command=command)]
+
+
+# Where an app's login comes from (login_lines): on the phone page, and in the terminal.
+PAGE_USERNAME = 'Username: {user}'
+PAGE_NO_USERNAME = 'Username and password: shown by the command below.'
+PAGE_PASSWORD = (
+    "Password: on the PC, open a terminal (Ctrl+Alt+T) and run  {command}  It shows the password on the PC's "
+    'screen, with a QR code to scan.'
+)
+TERMINAL_LOGIN = (
+    "Your login is {user}. To see the password on the PC's screen (with a QR code you can scan), open a second "
+    'terminal on the PC (Ctrl+Alt+T) and run:  {command}'
+)
+TERMINAL_PASSWORD = (
+    "To see the password on the PC's screen (with a QR code you can scan), open a second terminal on the PC "
+    '(Ctrl+Alt+T) and run:  {command}'
+)
 
 
 def with_login(steps, login, app):
@@ -328,48 +338,47 @@ def store_codes(stores, qr):
     for store in stores_shown(stores):
         code = qr(store['url'])
         caption = filled(STORE_CAPTIONS[store['phone_id']], app=store['app'])
-        tiles += (
-            '<a class="store" href="'
-            + html.escape(store['url'])
-            + '">'
-            + ('<span class="qr">' + code + '</span>' if code else '')
-            + '<span>'
-            + html.escape(caption)
-            + '</span></a>'
+        tiles += filled(
+            STORE_HTML,
+            url=html.escape(store['url']),
+            code=filled(STORE_QR_HTML, qr=code) if code else '',
+            caption=html.escape(caption),
         )
-    return ('<div class="stores">' + tiles + '</div>') if tiles else ''
+    return filled(STORES_HTML, tiles=tiles) if tiles else ''
+
+
+# The page's parts (store_codes, card, page_html): markup, with the values put in escaped.
+STORE_HTML = '<a class="store" href="{url}">{code}<span>{caption}</span></a>'
+STORE_QR_HTML = '<span class="qr">{qr}</span>'
+STORES_HTML = '<div class="stores">{tiles}</div>'
+CODE_HTML = '<figure class="qr-code"><div class="qr">{qr}</div><figcaption>{scan}</figcaption></figure>'
+CARD_HTML = (
+    '<section><div class="text"><h2>{title}</h2><p class="url"><a href="{url}">{url}</a></p>{lead}<ol>{items}'
+    '</ol></div>{code}</section>'
+)
+PAGE_HTML = (
+    '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+    '<meta name="viewport" content="width=device-width,initial-scale=1">'
+    '<title>{title}</title><style>{style}</style></head><body><main><h1>{heading}</h1><p>{intro}</p>{cards}'
+    '</main></body></html>\n'
+)
+PAGE_TITLE = 'Phone setup'
+PAGE_HEADING = 'Set up your phone'
+PAGE_INTRO = (
+    "Do these in order. Each code says what scanning it with your phone camera does. Each app's card says how to "
+    "see its password: a command you run in a terminal on this PC shows it on the PC's screen, one app at a time, "
+    'with a QR code. Passwords are never on this page.'
+)
+CARD_TITLE = '{number}. {title}'
 
 
 def card(title, url, lines, qr, intro='', stores='', scan=ADDRESS_CODE):
     """One step of the page: its title, its address, its lines, and the QR code of its
     address labelled by what scanning it does (`scan`)."""
-    items = ''.join('<li>' + html.escape(line) + '</li>' for line in lines)
-    code = (
-        (
-            '<figure class="qr-code"><div class="qr">'
-            + qr
-            + '</div><figcaption>'
-            + html.escape(scan)
-            + '</figcaption></figure>'
-        )
-        if qr
-        else ''
-    )
-    lead = (('<p>' + html.escape(intro) + '</p>') if intro else '') + stores
-    return (
-        '<section><div class="text"><h2>' + html.escape(title) + '</h2>'
-        '<p class="url"><a href="'
-        + html.escape(url)
-        + '">'
-        + html.escape(url)
-        + '</a></p>'
-        + lead
-        + '<ol>'
-        + items
-        + '</ol></div>'
-        + code
-        + '</section>'
-    )
+    items = ''.join(filled('<li>{line}</li>', line=html.escape(line)) for line in lines)
+    code = filled(CODE_HTML, qr=qr, scan=html.escape(scan)) if qr else ''
+    lead = (filled('<p>{intro}</p>', intro=html.escape(intro)) if intro else '') + stores
+    return filled(CARD_HTML, title=html.escape(title), url=html.escape(url), lead=lead, items=items, code=code)
 
 
 def page_html(config, links, qr=qr_svg):
@@ -394,7 +403,14 @@ def page_html(config, links, qr=qr_svg):
         lines = with_login(steps, login_lines(config, app, page=True), app)
         intro = filled(PHONE_APPS, iphone=info['iphone'], android=info['android'])
         cards.append(
-            card(str(number) + '. ' + info['title'], url, lines, qr(url), intro, store_codes(info.get('stores'), qr))
+            card(
+                filled(CARD_TITLE, number=number, title=info['title']),
+                url,
+                lines,
+                qr(url),
+                intro,
+                store_codes(info.get('stores'), qr),
+            )
         )
     style = (
         'body{margin:0;background:#11101b;color:#f3efff;font:17px/1.5 system-ui,sans-serif}'
@@ -410,14 +426,13 @@ def page_html(config, links, qr=qr_svg):
         '.store .qr{display:block;width:110px;padding:6px}'
         '@media(max-width:600px){section{flex-direction:column}.qr{flex-basis:auto;width:170px}}'
     )
-    return (
-        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        '<title>Phone setup</title><style>' + style + '</style></head><body><main>'
-        '<h1>Set up your phone</h1><p>Do these in order. Each code says what scanning it with your '
-        'phone camera does. Each app\'s card says how to see its password: '
-        'a command you run in a terminal on this PC shows it on the PC\'s screen, one app at '
-        'a time, with a QR code. Passwords are never on this page.</p>' + ''.join(cards) + '</main></body></html>\n'
+    return filled(
+        PAGE_HTML,
+        title=PAGE_TITLE,
+        style=style,
+        heading=PAGE_HEADING,
+        intro=html.escape(PAGE_INTRO),
+        cards=''.join(cards),
     )
 
 

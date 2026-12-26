@@ -9,6 +9,7 @@ import sys
 
 import music_client
 import setup_progress
+from translatable import filled, technical
 from neko_common import (
     SETTINGS_HELP,
     read_settings,
@@ -23,7 +24,16 @@ from neko_common import (
 
 # The listener's login, asked in the setup window's words.
 LISTENER_ASKED = 'Listener username'
-PASSWORD_ASKED = 'Listener password (never saved as plaintext)'
+PASSWORD_ASKED = 'Listener password (this saves only a token made from it, not the password)'
+# The music check's result, in words (main): signed in and working, action required, or failed.
+RESULT_WORDS = {
+    'pass': 'Music check: the listener login works, and the music library answers.',
+    'needs_setup': 'Music check: action required.',
+    'fail': 'Music check: failed.',
+}
+
+
+EMPTY_LIBRARY = 'The music library is empty. Copy your music into {folder}, and Navidrome finds it there.'
 
 
 def main(argv=None):
@@ -41,46 +51,54 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
     if os.geteuid() != 0:
-        parser.error('Run as root to protect the monitor token')
+        parser.error("Run it with sudo: only the administrator may change the music check's saved token.")
     try:
         config = read_settings(args.config)
         verify_storage(config)
     except RuntimeError as exc:  # a drive not connected, or the runtime not built yet
-        print(f'Music setup stopped: {exc}. Nothing was changed.', file=sys.stderr)
+        print(filled('Music setup stopped: {reason}. Nothing was changed.', reason=str(exc)), file=sys.stderr)
         return 2
     if 'navidrome' not in media_services(config):
-        parser.error('Select navidrome in media.services first (and the Music group: "music" under "media_apps")')
+        parser.error(
+            'Navidrome is not part of this server. To add it, switch on Music on the first page of setup '
+            '(sudo bash install.sh).'
+        )
     if args.configure:
         if not sys.stdin.isatty():
-            parser.error('Credential setup requires an interactive local terminal')
+            parser.error('Saving the listener login needs someone at a terminal on this server.')
         print(
             'Open http://127.0.0.1:4533 on the server. Create your administrator, then a separate non-admin listener account.'
         )
         with setup_progress.asked_as('text', LISTENER_ASKED):
-            user = input('Listener username: ').strip()
+            user = input(LISTENER_ASKED + ': ').strip()
         with setup_progress.asked_as('secret', PASSWORD_ASKED):
-            password = getpass.getpass('Listener password (never saved as plaintext): ')
+            password = getpass.getpass(PASSWORD_ASKED + ': ')
         value = music_client.credential(user, password)
         del password
         try:
             result = music_client.save(config, value)
         except RuntimeError as exc:
             # The check's own words say what to change (they hold no secret).
-            print(f'Listener verification failed: {exc}. No credential was saved.')
+            print(filled("The listener login didn't work: {reason}. Nothing was saved.", reason=str(exc)))
             return 2
         except (OSError, ValueError):
-            print('Listener verification failed; no credential was saved. Check the account and local music service.')
+            print(
+                "The listener login didn't work, and nothing was saved. Check the listener account in Navidrome, "
+                'and that Navidrome is running.'
+            )
             return 2
     else:
         result = music_client.check(config)
     atomic_json(Path(config['data_mount']) / 'reports/music-setup.json', result)
-    print('Music setup: ' + result['status'])
+    print(RESULT_WORDS.get(result['status'], RESULT_WORDS['fail']))
+    if result.get('reason'):
+        print(result['reason'])
     if result.get('library_empty'):
-        print(f'The library is empty. Import your music into {music_library(config)}; Navidrome will scan it.')
+        print(filled(EMPTY_LIBRARY, folder=technical(str(music_library(config)))))
     print('Phone: Amperfy (Subsonic/Navidrome). Desktop: Feishin or the built-in browser player.')
     print(
-        'For phone/remote clients use the HTTPS music address setup printed (port 8446 unless another '
-        'program had it; the phone setup page lists it), not localhost.'
+        'On a phone or another computer, use the music address that starts with https:// (port 8446 unless '
+        'another program had it; the phone setup page lists it), not localhost.'
     )
     if result['status'] == 'pass':
         return 0

@@ -352,7 +352,7 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual((reworded[0]['state'], reworded[0]['state_in_caution']), ('Systemlaufwerk', True))
         # Its details without their heading, the terminal's line with it.
         self.assertEqual(cards[1]['details'], 'Details: ' + cards[1]['about'])
-        self.assertTrue(cards[1]['about'].startswith('sdb1 on sdb; ext4'))
+        self.assertTrue(cards[1]['about'].startswith('sdb1 on sdb, ext4'))
         self.assertEqual((cards[1]['caution'], usb[0]['caution']), ('', ''))
         self.assertEqual(sum('takes snapshots of that drive (snapper)' in line for line in lines[:taken]), 1)
         self.assertFalse(any('snapshots' in line for line in lines[taken:]))

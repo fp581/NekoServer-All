@@ -2288,6 +2288,9 @@
     return el('div', { class: 'finish-signin' }, ...parts);
   }
 
+  // The label of the address an app with neither address set up opens at (appCard).
+  const ON_THIS_PC = 'On this PC: ';
+
   /* An app's card: its states, its addresses, how signing in stands, its buttons and its test. */
   function appCard(app) {
     const parts = [
@@ -2300,7 +2303,7 @@
     // An app with neither address set up opens on this PC only. Seen on another computer,
     // the page says how to reach it from there instead (finish_page.opened_here).
     if (app.url && !addresses.some(address => address.url)) {
-      parts.push(el('code', { text: app.url }));
+      parts.push(el('div', { class: 'finish-address' }, el('b', { text: ON_THIS_PC }), el('code', { text: app.url })));
       buttons.push(
         el('a', { class: 'secondary button', href: app.url, target: '_blank', rel: 'noopener', text: 'Open' })
       );

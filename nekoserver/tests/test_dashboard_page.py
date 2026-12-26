@@ -412,7 +412,7 @@ class DashboardPageTests(unittest.TestCase):
             said,
             [
                 'Update night: not run yet',
-                'Last upgrade: Passed',
+                'Last upgrade: Completed',
                 'Last upgrade: Incomplete (Put back)',
                 'Update night: Failed (Docker is not running)',
                 '',

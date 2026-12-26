@@ -306,8 +306,8 @@ class InstallerFlowTests(unittest.TestCase):
         for services, said in (
             (['jellyfin', 'jelyfin'], 'names an app NekoServer does not have: jelyfin'),
             (['sonarr', 'sonarr'], 'names an app twice: sonarr'),
-            (None, '"services" under "media" in the settings file is missing'),
-            ([], 'must be a list of at least one app'),
+            (None, 'The settings file has no "services" line under "media"'),
+            ([], 'must list at least one app'),
         ):
             config['media']['services'] = services
             if services is None:
@@ -461,8 +461,8 @@ class InstallerFlowTests(unittest.TestCase):
             # Marked as the earlier setting, so the jobs keep to it; still to be asked about.
             self.assertIs(saved['app_backup']['keep_snapshots_earlier'], True)
             self.assertNotIn('backup_counts_reviewed', saved)
-        self.assertIn('the newest 14 nightly app backups stay kept', '\n'.join(logged))
-        self.assertIn('the newest 8 weekly Immich database copies stay kept', '\n'.join(logged))
+        self.assertIn('the newest 14 nightly app backups are still kept', '\n'.join(logged))
+        self.assertIn('the newest 8 weekly Immich database copies are still kept', '\n'.join(logged))
 
     def test_the_earlier_defaults_are_asked_about_once_and_the_answer_kept(self):
         config = {

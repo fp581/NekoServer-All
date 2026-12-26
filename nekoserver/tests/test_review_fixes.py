@@ -952,8 +952,10 @@ class AccountSetupReasonTests(unittest.TestCase):
             )
         self.assertEqual(pending, ['jellyfin'])
         # Said as what it is (the app is not ready), with the answer's number kept.
-        self.assertIn('Jellyfin administrator: not verified (it stopped answering part-way through', logged[-1])
-        self.assertIn('(HTTP 503)', logged[-1])
+        self.assertIn(
+            'Jellyfin administrator: login details not verified: it stopped answering part-way through', logged[-1]
+        )
+        self.assertIn('(HTTP 503: it may be starting again', logged[-1])
         self.assertNotIn('hunter2', ' '.join(logged))
 
     def test_an_app_that_restarts_part_way_through_is_waited_for_and_tried_again(self):
@@ -992,8 +994,8 @@ class AccountSetupReasonTests(unittest.TestCase):
                 )
             self.assertEqual(pending, [])
             self.assertEqual(waited, ['jellyfin', 'jellyfin'])  # waited for before each try
-            self.assertIn(f'Jellyfin administrator: {said}; waiting for it and trying again', logged)
-            self.assertEqual(logged[-1], 'Jellyfin administrator: verified')
+            self.assertIn(f'Jellyfin administrator: {said}. Waiting for it, then trying again.', logged)
+            self.assertEqual(logged[-1], 'Jellyfin administrator: login details verified')
 
     def test_an_app_docker_says_is_not_running_while_it_restarts_is_waited_for(self):
         """Jellyfin answered 503 part-way through, then for a moment Docker listed no running
@@ -1036,7 +1038,7 @@ class AccountSetupReasonTests(unittest.TestCase):
             )
         self.assertEqual(pending, [])
         self.assertEqual(looked, [account_setup.RESTART_LOOK])  # looked for again once
-        self.assertEqual(logged[-1], 'Jellyfin administrator: verified')
+        self.assertEqual(logged[-1], 'Jellyfin administrator: login details verified')
 
     def test_an_app_not_running_on_the_first_try_is_said_not_waited_for(self):
         import account_setup
@@ -1125,7 +1127,7 @@ class AccountSetupReasonTests(unittest.TestCase):
             )
         self.assertEqual(pending, ['navidrome'])
         self.assertEqual(updates[-1], {'state': 'needs_setup'})
-        self.assertIn('not verified (the app answered in a form setup does not know)', logged[-1])
+        self.assertIn('login details not verified: the app answered in a form setup does not know', logged[-1])
         self.assertNotIn('hunter2', ' '.join(logged))
 
 

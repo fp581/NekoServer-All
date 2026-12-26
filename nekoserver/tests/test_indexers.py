@@ -609,3 +609,42 @@ class RealAppsTorrentioTests(unittest.TestCase):
         why, said = self.silent([limited, None])
         self.assertIsNone(why)
         self.assertNotIn('NOT JUDGED', said)
+
+
+class RealAppsPluginListTests(unittest.TestCase):
+    """lab/real_sources.py: when setup could not get P2P Stream, streaming is judged only once
+    the plugin's list on GitHub answers this machine directly."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location('real_sources', ROOT / 'lab' / 'real_sources.py')
+        self.lab = importlib.util.module_from_spec(spec)
+        with mock.patch.object(sys, 'path', list(sys.path)):
+            spec.loader.exec_module(self.lab)
+
+    def set_up(self, outcomes, why):
+        with (
+            mock.patch.object(self.lab.p2p_stream, 'connect', side_effect=outcomes) as connect,
+            mock.patch.object(self.lab, 'silent', return_value=why) as asked,
+            mock.patch('builtins.print'),
+        ):
+            try:
+                return self.lab.streaming_set_up(None, '/srv'), connect.call_count, asked.call_count
+            finally:
+                self.asked = asked.call_args
+
+    def not_installed(self):
+        return self.lab.PluginNotInstalled('no list')
+
+    def test_a_list_that_does_not_answer_is_not_judged(self):
+        self.assertEqual(self.set_up([self.not_installed()], 'HTTP Error 503'), (None, 1, 1))
+        self.assertIn(self.lab.p2p_stream.REPOSITORY, self.asked.args)
+
+    def test_a_list_that_answers_again_has_setup_try_once_more(self):
+        self.assertEqual(self.set_up([self.not_installed(), ['row']], None), (['row'], 2, 1))
+
+    def test_a_list_that_answers_without_a_build_counts_as_a_failure(self):
+        with self.assertRaises(self.lab.PluginNotInstalled):
+            self.set_up([self.not_installed(), self.not_installed()], None)
+
+    def test_a_setup_that_works_asks_nothing_more(self):
+        self.assertEqual(self.set_up([['row']], None), (['row'], 1, 0))

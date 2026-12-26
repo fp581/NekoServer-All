@@ -155,15 +155,33 @@ class DriveWordsTests(unittest.TestCase):
             'photos': {'deploy_immich': True},
             'nextcloud': {'enabled': True},
         }
-        self.assertEqual(drive_holds(everything, 'data_ssd'), 'your apps, photos and music')
-        self.assertEqual(drive_holds(everything, 'media_hdd'), 'your movies, shows, Nextcloud files and the backups')
+        self.assertEqual(drive_holds(everything, 'data_ssd'), 'your apps, your photos and your music')
+        self.assertEqual(
+            drive_holds(everything, 'media_hdd'), 'your films and shows, your Nextcloud files and the backups'
+        )
         self.assertEqual(drive_holds(everything, 'usb'), 'the weekly copy of your photos and Nextcloud files')
         films = {'media_apps': {'photos': False, 'movies': True, 'music': False}, 'nextcloud': {'enabled': False}}
         self.assertEqual(drive_holds(films, 'data_ssd'), 'your apps')
-        self.assertEqual(drive_holds(films, 'media_hdd'), 'your movies, shows and the backups')
+        self.assertEqual(drive_holds(films, 'media_hdd'), 'your films and shows and the backups')
         none = {'media_apps': {'photos': False, 'movies': False, 'music': False}, 'nextcloud': {'enabled': False}}
         self.assertEqual(drive_holds(none, 'media_hdd'), 'the backups')
         self.assertEqual(drive_holds(none, 'usb'), 'the weekly copy of your files')
+
+    def test_the_words_follow_where_the_settings_put_the_files(self):
+        """Photos and music placed on the media drive are named there, not on the apps drive
+        (the storage page's saved-drive label and the drive space step read these words)."""
+        from neko_common import drive_holds
+
+        config = {
+            'media_apps': {'photos': True, 'movies': True, 'music': True},
+            'photos': {'deploy_immich': True},
+            'nextcloud': {'enabled': False},
+            'locations': {'photos': 'media', 'music': 'media'},
+        }
+        self.assertEqual(drive_holds(config, 'data_ssd'), 'your apps')
+        self.assertEqual(
+            drive_holds(config, 'media_hdd'), 'your photos, your music, your films and shows and the backups'
+        )
 
 
 class MountedShareTests(unittest.TestCase):

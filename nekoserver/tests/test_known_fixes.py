@@ -111,7 +111,7 @@ class FixTableTests(unittest.TestCase):
             '',
             None,
             'Jellyfin was not ready after 5 minutes (Container not healthy)',
-            'Stopped at a question (end of input); run setup again in a terminal',
+            'Setup stopped at a question that got no answer (end of input, such as Ctrl+D). Run setup again in a terminal.',
             'Filesystem type mismatch for media_hdd',
             'Waits for Docker to finish first',
         ):
@@ -210,8 +210,8 @@ class RetryNowTests(unittest.TestCase):
         yes.reset_mock()
         self.assertFalse(installer.retry_now('docker', 'x', installer.MOST_RETRIES, said.append, True, yes))
         yes.assert_not_called()
-        self.assertIn('tried again 3 times and it still does not finish', said[-1])
-        self.assertIn('run  sudo bash install.sh  again later', said[-1])
+        self.assertIn("retried 3 times and it still doesn't finish", said[-1])
+        self.assertIn('run  sudo bash install.sh  later', said[-1])
 
     def test_a_retry_question_left_unanswered_is_taken_as_no_after_the_hour(self):
         # Setup's lock holds up upgrades, Add apps and drive returns while the question waits.
@@ -401,7 +401,7 @@ class RetryAtTheEndTests(unittest.TestCase):
         busy = RuntimeError('An app update is running right now')
         code, retried, said = self.end([self.FAILED], ['1', ''], refused=busy)
         self.assertEqual((code, retried), (5, ['docker']))
-        self.assertIn('\nDocker: Not tried again: An app update is running right now', said)
+        self.assertIn("\nDocker: Setup didn't retry it: An app update is running right now", said)
         self.assertEqual([row['title'] for row in said[-1]], ['Docker', 'Tailscale'])
         card = setup_progress.last('step')
         self.assertEqual((card['name'], card['status']), ('docker', 'failed'))
@@ -448,7 +448,7 @@ class RetryAtTheEndTests(unittest.TestCase):
         self.assertEqual(retried, ['docker', 'docker', 'docker'])
         self.assertEqual(code, 5)
         self.assertIn(
-            'Docker was tried 3 times and still does not finish', '\n'.join(s for s in said if isinstance(s, str))
+            "Docker was retried 3 times and still doesn't finish", '\n'.join(s for s in said if isinstance(s, str))
         )
         # Docker is no longer offered; Tailscale still is.
         self.assertEqual([row['title'] for row in said[-1]], ['Tailscale'])

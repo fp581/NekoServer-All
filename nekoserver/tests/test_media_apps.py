@@ -190,10 +190,18 @@ class QuestionTests(unittest.TestCase):
         self.assertLess(body.index('mount_all(context, specs)'), body.index('remember_media_apps(context)'))
 
     def test_the_drives_are_described_by_what_goes_on_them(self):
-        self.assertIn('movies', storage.drive_label(settings(), 'media_hdd', storage.DRIVES[1][1]))
+        self.assertIn('films and shows', storage.drive_label(settings(), 'media_hdd', storage.DRIVES[1][1]))
         hdd = storage.drive_label(settings(False), 'media_hdd', storage.DRIVES[1][1])
         self.assertEqual(hdd, 'the media and backups drive (your Nextcloud files and the backups)')
         self.assertNotIn('photos', storage.drive_label(settings(False), 'data_ssd', storage.DRIVES[0][1]))
+
+    def test_downloads_are_named_only_with_their_download_apps_on(self):
+        for switch, kind in (('movies_downloads', 'movies'), ('music_downloads', 'music')):
+            for on in (True, False):
+                with self.subTest(kind=kind, on=on):
+                    config = {'media_apps': {'movies': True, 'music': True, switch: on}}
+                    for words in storage.files_named(config, kind):
+                        self.assertEqual('downloads' in words, on)
 
     def test_only_nextclouds_place_is_asked_without_the_media_apps(self):
         config = settings(False, folder=self.tmp.name)

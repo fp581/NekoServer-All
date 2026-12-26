@@ -104,7 +104,7 @@ class KeptSettingsTests(unittest.TestCase):
             )
         entry = saved['apps']['navidrome']
         self.assertEqual((entry['username'], entry['password'], entry['allow_create']), ('dana', KEPT, False))
-        self.assertIn('  Existing app data: enter the current login; it will not be reset.', said)
+        self.assertIn('  This app already has data. Enter its current login. Setup does not reset it.', said)
 
     def test_the_login_comes_from_a_password_list_the_recovery_menu_restored(self):
         restored = self.top / 'root' / 'nekoserver-passwords-20261112-1200' / 'secrets' / 'accounts'
@@ -121,7 +121,7 @@ class KeptSettingsTests(unittest.TestCase):
         with mock.patch.object(account_store, 'restored_login', return_value=('neko-admin', KEPT)):
             got = account_store.existing_login(self.config, 'navidrome', {}, None, None, said.append)
         self.assertEqual(got, ('neko-admin', KEPT))
-        self.assertTrue(said[0].startswith('  Its login is taken from the list of app passwords you restored'))
+        self.assertTrue(said[0].startswith('  Setup takes its login from the list of app passwords you restored'))
         self.assertFalse([line for line in said if KEPT in line], 'the password is never said')
 
     def test_a_restored_login_the_app_refused_is_not_used_again(self):
@@ -140,7 +140,7 @@ class KeptSettingsTests(unittest.TestCase):
             )
         asked.assert_called_once()
         self.assertEqual((saved['apps']['navidrome']['username'], refused['password']), ('dana', 'typed-' + KEPT))
-        self.assertTrue(any('remove that folder' in line for line in said))
+        self.assertTrue(any('delete that folder' in line for line in said))
 
     def test_without_one_it_says_where_a_backups_list_is_and_asks(self):
         asked = []
@@ -213,7 +213,7 @@ class KeptSettingsTests(unittest.TestCase):
         starts its database: said as an app that stopped answering, never as broken."""
         entry = {'username': 'neko-admin', 'password': 'x', 'state': 'verified', 'allow_create': False}
         for tries, said in (
-            ((0, 503, 500), 'it stopped answering part-way through (it may be starting again'),
+            ((0, 503, 500), 'it stopped answering part-way through (HTTP 500: it may be starting again'),
             ((500, 500, 500), 'answers with a server error (HTTP 500) on every try'),
         ):
             failures = iter(account_setup.HTTPFailure(code) for code in tries)
@@ -279,7 +279,7 @@ class KeptSettingsTests(unittest.TestCase):
             ):
                 account_setup.account_step(self.config, app, client, entry, mock.Mock(), [])
             self.assertFalse(account_setup.answered(raised.exception))
-            self.assertIn('administrator login to be checked first', str(raised.exception))
+            self.assertIn("administrator login is checked", str(raised.exception))
 
     def test_a_listener_navidrome_lacks_is_made_also_on_a_navidrome_with_data(self):
         """Logins switched on for a server whose Navidrome has data: the listener's entry
@@ -338,13 +338,13 @@ class KeptSettingsTests(unittest.TestCase):
         self.assertIn('The list of app passwords', said)
         made = {'username': 'neko-admin', 'allow_create': True}
         fresh = account_setup.what_to_do('jellyfin', made)
-        self.assertIn('setup tries to make its account again', fresh)
+        self.assertIn('setup tries to create its account again', fresh)
         # The retry question says why the made login cannot work.
         saved = self.store({'navidrome': {**made, 'password': 'made-' + secrets.token_hex(8),
                                           'state': 'needs_setup', 'source': 'generate'}})  # fmt: skip
         lines = []
         account_store.collect(self.config, ['navidrome'], prompt=lambda q='': '', output=lines.append)
-        self.assertIn('Choose c only if it already had an account', ' '.join(lines))
+        self.assertIn('Type c only if it already had an account', ' '.join(lines))
         self.assertEqual(saved['apps']['navidrome']['state'], 'needs_setup')  # kept, never replaced unasked
 
 

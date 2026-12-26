@@ -38,11 +38,11 @@ class UpdateWordsTests(unittest.TestCase):
         self.assertIn('The dashboard, with the PIN it has', update['Always set up'])
         self.assertIn('Your accounts, settings and files stay as they are.', update['What happens next'][0])
 
-    def test_the_update_welcome_is_short_and_says_nothing_changes_before_the_approval(self):
+    def test_the_update_welcome_is_short_and_says_no_app_changes_before_the_approval(self):
         import wizard
 
         said = ' '.join(wizard.UPDATE_WELCOME)
-        self.assertIn('nothing changes until you approve', said)
+        self.assertIn('no app is changed until you approve', said)
         self.assertNotIn('Have ready', said)
 
     def test_a_first_install_has_no_settings_yet_and_gets_the_full_welcome(self):

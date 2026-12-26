@@ -433,7 +433,7 @@ class MovedHereTests(unittest.TestCase):
                 self.moving(kind, here, to)
                 said = []
                 kept = storage.kept_location(self.config, kind)
-                storage.same_place(SimpleNamespace(log=said.append, config=self.config), kind, kind, to, kept)
+                storage.same_place(SimpleNamespace(log=said.append, config=self.config), kind, to, kept)
                 self.assertIn('used from', said[0])
 
     def test_the_media_apps_compose_files_are_setups_own_and_written_again_for_the_new_place(self):

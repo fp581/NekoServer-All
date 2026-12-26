@@ -125,8 +125,8 @@ STEP_GROUPS = (
 WELCOME = [
     f'Welcome to NekoServer {VERSION}.',
     '',
-    'The packages the apps need are installed (on Arch the whole system was updated first, as Arch needs).',
-    'Next, this sets up your home media server. It will:',
+    'The setup tools are installed (on Arch, the whole system was updated first, as Arch needs).',
+    'Next, setup will:',
     '  1. Connect this server to Tailscale, so you can use your apps from anywhere, privately.',
     '  2. Ask which drives hold the apps, your media and the backups (one drive is enough), and check the space.',
     '  3. Install the apps you choose below and create an account for each one.',
@@ -134,12 +134,13 @@ WELCOME = [
     '  5. Give each app a private Tailscale address and walk you through it on your phone.',
     '  6. Schedule backups, weekly app updates and a monthly backup check, then run a first checkup and backup.',
     '',
-    'Have ready: the drives you want to use, plugged in and already formatted (one drive, or the',
-    'system drive (the drive Linux runs from), with about 70 GB free is enough; a USB drive of',
-    '16 GB or more for an offline copy is optional), your phone, and about an hour.',
-    'It pauses whenever it needs you and explains what to do.',
-    'Setup never formats a drive or deletes your files. You can stop with Ctrl+C and run it again later;',
-    'it continues where it stopped.',
+    'Have ready:',
+    '  - the drives you want to use, plugged in and already formatted. One drive is enough, or about',
+    '    70 GB free on the system drive (the drive Linux runs from);',
+    '  - a USB drive of 16 GB or more for an offline copy (optional);',
+    '  - your phone, and about an hour.',
+    'Setup pauses whenever it needs you and explains what to do. It never formats a drive or deletes',
+    'your files. You can stop with Ctrl+C and run it again later: it continues where it stopped.',
 ]
 
 
@@ -148,8 +149,8 @@ UPDATE_WELCOME = [
     f'Welcome to NekoServer {VERSION}.',
     '',
     'NekoServer is set up on this PC. Your apps, accounts, settings and files are kept: the pages',
-    'that follow show your saved answers, and nothing changes until you approve. You can stop with',
-    'Ctrl+C and run it again later; it continues where it stopped.',
+    'that follow show your saved answers, and no app is changed until you approve. You can stop with',
+    'Ctrl+C and run it again later: it continues where it stopped.',
 ]
 
 
@@ -170,6 +171,14 @@ def sudo_account():
         return None
 
 
+# Setup started as root, with no account of the template's user ID (prepare_settings).
+WHOSE_ACCOUNT = (
+    "Setup doesn't know whose account this server is for: it was started as root, not with sudo from your own "
+    'account, and this PC has no account with user ID {uid}. Run it from your own account with  sudo bash '
+    'install.sh , or as root name your account:  SUDO_USER=<your account name> bash install.sh'
+)
+
+
 def prepare_settings(root=ROOT, account=None):
     """Use my-config.json, creating it from the template the first time."""
     path = Path(root) / SETTINGS
@@ -187,12 +196,7 @@ def prepare_settings(root=ROOT, account=None):
         try:
             pwd.getpwuid(int(uid))
         except (KeyError, TypeError, ValueError):
-            raise RuntimeError(
-                'Setup does not know whose account this server is for: it was started as root, not with sudo '
-                'from your own account, and this PC has no account with user ID ' + str(uid) + '. Run it from '
-                'your own account with  sudo bash install.sh , or as root name your account:  SUDO_USER=<your '
-                'account name> bash install.sh'
-            ) from None
+            raise RuntimeError(filled(WHOSE_ACCOUNT, uid=technical(str(uid)))) from None
     atomic_json(path, settings)
     if account is not None:
         # Readable and editable by the person who ran sudo, nobody else.
@@ -228,6 +232,9 @@ def earlier_candidates(root=ROOT):
     return [path for _, path in sorted(own, reverse=True)] + [path for _, path in sorted(kept, reverse=True)]
 
 
+UNREADABLE_SETTINGS = "The settings at {path} can't be read (not a settings file, or damaged), so they are not used."
+
+
 def earlier_settings(root=ROOT, output=None):
     """The newest of earlier_candidates that can be read, or None. A newer one that cannot
     be read is named through output rather than passed over silently."""
@@ -235,11 +242,7 @@ def earlier_settings(root=ROOT, output=None):
         if read_json(path):
             return path
         if output is not None:
-            output(
-                'The settings at '
-                + str(path)
-                + ' cannot be read (not a settings file, or damaged), so they are not used.'
-            )
+            output(filled(UNREADABLE_SETTINGS, path=technical(str(path))))
     return None
 
 
@@ -251,13 +254,19 @@ def take_earlier_settings(root=ROOT, account=None, output=print):
     source = earlier_settings(root, output)
     if source is None:
         return False
-    output('The settings of the server on this PC are in ' + str(source) + '.')
+    output(filled('The settings of the server on this PC are in {path}.', path=technical(str(source))))
     path = Path(root) / SETTINGS
     atomic_json(path, read_json(source))
     if account is not None:
         os.chown(path, account.pw_uid, account.pw_gid, follow_symlinks=False)
-    output('Copied them to ' + str(path) + '.')
+    output(filled('Copied them to {path}.', path=technical(str(path))))
     return True
+
+
+WINDOW_OPENED = (
+    '\nA setup window opened in your browser: it explains each step as it happens. Put it where you like.'
+    '\nClosed it by mistake? Open  {url}  again in a browser on this PC, from this account.'
+)
 
 
 def setup_window(path, output):
@@ -272,10 +281,7 @@ def setup_window(path, output):
         return None
     if setup_gui.open_window(config, window.url):
         setup_progress.window_shown()
-        output(
-            '\nA setup window opened in your browser: it explains each step as it happens. Put it where you like.'
-            '\nClosed it by mistake? Open  ' + window.url + '  again in a browser on this PC, from this account.'
-        )
+        output(filled(WINDOW_OPENED, url=technical(window.url)))
     else:
         output(no_window_said(window.url))
     return window
@@ -432,12 +438,19 @@ def switched(config, extras, answer, output):
     now = explanations.states(config)
     for token in answer.replace(',', ' ').split():
         if not token.isdecimal() or not 1 <= int(token) <= len(extras):
-            output(f'Type the number of a line (1 to {len(extras)}), press Enter to go on, or type no to stop.')
+            output(
+                filled(
+                    'Type the number of a line (1 to {last}), press Enter to go on, or type no to stop.',
+                    last=len(extras),
+                )
+            )
             return None
         extra = extras[int(token) - 1]
         if not explanations.offered(config, extra):
-            names = extra.get('needs_said') or ' or '.join(e['title'] for e in extras if e['id'] in extra['needs'])
-            output(f'"{extra["title"]}" needs one of these switched on first: {names}.')
+            names = extra.get('needs_said') or listed([e['title'] for e in extras if e['id'] in extra['needs']], 'or')
+            output(
+                filled('"{extra}" needs one of these switched on first: {names}.', extra=extra['title'], names=names)
+            )
             return None
         changes[extra['id']] = not now[extra['id']]
     return changes
@@ -548,6 +561,13 @@ def review_answer(path, config, question, asking):
     return None
 
 
+# The review's one question in the terminal (review_page), with the window open or not.
+REVIEW_ASKED = '\n{install}? Type yes to go on, back to change your choices, or no to stop: '
+REVIEW_ASKED_WITH_WINDOW = (
+    '\n{install}? Type yes to go on, back to change your choices, or no to stop (or use the setup window): '
+)
+
+
 def review_page(path, chosen, asking):
     """The review and the one approval: yes in the terminal, or Install pressed in the
     setup window. APPROVED, STOPPED or BACK (to the first page)."""
@@ -556,11 +576,8 @@ def review_page(path, chosen, asking):
     show_stage(window, 'review', chosen['lines'], output)
     show_review(config, chosen['lines'], output)
     install = explanations.APPLY if neko_common.server_exists(config) else explanations.INSTALL
-    question = (
-        f'\n{install}? Type yes to go on, back to change your choices, or no to stop'
-        + (' (or use the setup window)' if window is not None and setup_progress.has_window() else '')
-        + ': '
-    )
+    beside = window is not None and setup_progress.has_window()
+    question = filled(REVIEW_ASKED_WITH_WINDOW if beside else REVIEW_ASKED, install=install)
     answer = None
     while answer is None:
         answer = review_answer(path, config, question, asking)
@@ -579,7 +596,7 @@ def show_stage(window, stage, storage_lines=(), output=None):
 def said_stopped(reason, output, title, lines):
     """Setup stopped for `reason`: said in the terminal, and on the setup window's
     stopped page with the reason and what to do."""
-    output(f'\nSetup stopped: {reason}')
+    output(filled('\nSetup stopped: {reason}', reason=reason))
     setup_progress.event('finished', title=title, lines=lines, complete=False, stopped=True)
 
 
@@ -1014,8 +1031,13 @@ REASONS = {
     'browser_not_tried_here': "setup didn't sign in this PC's Firefox",
 }
 # A reason whose words say the whole state: a test put off ("Test later") is not tested
-# yet, and nothing implies that anyone is reminded of it.
-WHOLE_STATES = {'you_chose_later': 'not tested yet'}
+# yet, and nothing implies that anyone is reminded of it; a step that waits for the person
+# is "action required", and one that waits for another step is not called that.
+WHOLE_STATES = {
+    'you_chose_later': 'not tested yet',
+    'step_waits_for_you': 'action required (only you can finish it)',
+    'step_waits_for_another': 'waiting for another step to finish (it then runs automatically)',
+}
 TEST_TITLES = {
     'play_video': 'Play a video in Jellyfin',
     'play_song': 'Play a song in Navidrome',
@@ -1104,8 +1126,9 @@ def backup_said(found):
 
 
 def test_title(test):
-    """A test's name on the finishing page: its title, else its id in words ("App restore")."""
-    return TEST_TITLES.get(test, str(test).replace('_', ' ').capitalize())
+    """A test's name on the finishing page: its title, else its id as it is (a test of a newer
+    release that this one has no title for)."""
+    return TEST_TITLES.get(test, technical(str(test)))
 
 
 # Several restore tests, some not passed yet: how many passed, then each one that failed or
@@ -1295,6 +1318,11 @@ def scheduled(plan, states):
     return SCHEDULES in done and any(step in done for step, _ in finish_states.BACKUPS)
 
 
+# The finishing screen's lines for the logins and the phone page (show_end).
+PASSWORDS_LINE = "\nPasswords:          {command}  (an app's login, with a QR code)"
+PHONE_PAGE_LINE = 'Phone setup page:   {page}  (open it in a browser on this PC)'
+
+
 def show_end(config, data, plan, states, page, output):
     """Where everything is: the apps' addresses, the passwords, the phone page, the dashboard."""
 
@@ -1305,13 +1333,9 @@ def show_end(config, data, plan, states, page, output):
 
     show_addresses(data, output)
     if not waiting('account_credentials'):
-        output(
-            '\nPasswords:          '
-            + guided_setup.login_command({'data_mount': str(data)})
-            + '  (an app\'s login, with a QR code)'
-        )
+        output(filled(PASSWORDS_LINE, command=technical(guided_setup.login_command({'data_mount': str(data)}))))
     if page and Path(page).exists():
-        output('Phone setup page:   ' + str(page) + '  (open it in a browser on this PC)')
+        output(filled(PHONE_PAGE_LINE, page=technical(str(page))))
     if not waiting('dashboard'):
         show_dashboard(config, output)
     # Only where there is a player (modules/onboarding.witness_playback), and never asked
@@ -1342,8 +1366,8 @@ def played(data):
 # what it is, and the choices that apply. Never on a PC with nothing on it.
 EXISTING_TITLE = 'NekoServer was found on this PC. What would you like to do?'
 JOBS_CUT_OFF = {
-    'upgrade': 'An update of NekoServer was cut off part-way. It has to finish before anything else.',
-    'drive_move': 'Moving NekoServer to another drive was cut off part-way. It has to finish before anything else.',
+    'upgrade': 'A NekoServer upgrade stopped half way. It must finish before anything else can change.',
+    'drive_move': 'Moving NekoServer to another drive stopped half way. It must finish before anything else can change.',
 }
 
 
@@ -1460,10 +1484,8 @@ def what_found(found):
     if kind == 'installed':
         return installed_found(found)
     if kind == 'older_folder':
-        return [
-            f"An earlier copy of NekoServer ({found.get('settings_from') or 'an earlier release'}) on this PC still "
-            'has your settings. Nothing is installed from this copy yet.'
-        ]
+        older = found.get('settings_from')
+        return [filled(OLDER_COPY_FROM, release=older) if older else OLDER_COPY]
     return [
         filled(
             'Your answers from an earlier start of setup are saved here. {tools}', tools=explanations.SETUP_TOOLS_READY
@@ -1471,6 +1493,15 @@ def what_found(found):
     ]
 
 
+# A release folder with no settings, beside an earlier one that has them (what_found).
+OLDER_COPY_FROM = (
+    'An earlier copy of NekoServer ({release}) on this PC still has your settings. Nothing is installed from this '
+    'copy yet.'
+)
+OLDER_COPY = (
+    'An earlier copy of NekoServer on this PC still has your settings. Nothing is installed from this copy yet.'
+)
+UPGRADE_FROM_TO = 'From {old} to {new}. You see what changes before anything is installed.'
 RUNS_AGAIN = 'Shows your saved answers again first, then runs setup once more. Finished steps stay finished.'
 RUNS_AGAIN_FROM = (
     'Shows your saved answers again first, then runs setup once more (it stopped at "{step}"). Finished steps '
@@ -1493,17 +1524,16 @@ def choice_said(found, choice):
         return 'Continue unfinished setup', 'Continues with what was left. Finished steps stay finished.'
     if choice == 'update':
         return (
-            'Review this NekoServer update',
-            f"From {found.get('version')} to {found.get('this_version')}. You see what changes before anything "
-            'is installed.',
+            'Review this NekoServer upgrade',
+            filled(UPGRADE_FROM_TO, old=found.get('version'), new=found.get('this_version')),
         )
     if choice == 'change' and found['kind'] in ('settings_only', 'older_folder'):
         return (
             'Use these saved answers',
-            'Shows them first; you can change any of them before anything is installed.',
+            'Shows them first. You can change any of them before anything is installed.',
         )
     if choice == 'change':
-        return 'Change apps or settings', 'Shows your saved answers. You change only what you want; the rest stays.'
+        return 'Change apps or settings', 'Shows your saved answers. You change only what you want, and the rest stays.'
     return (
         'Restore from a backup',
         'Brings files or settings back from a backup. Nothing is restored before you approve it.',
@@ -1511,8 +1541,8 @@ def choice_said(found, choice):
 
 
 # The menu's question in the window, which has a button for each choice (the terminal's
-# words say how to type it there): as the window showed it from those words until rc.14.
-EXISTING_ASKED = 'Type its number, or no to stop'
+# words say how to type it there).
+EXISTING_ASKED = 'Choose what to do'
 TRIES_ON_THE_MENU = 3  # answers not on the list before the menu of a found NekoServer stops setup
 
 
@@ -1533,7 +1563,7 @@ def existing_installation(found, prompt=input, output=print):
         output('       ' + under)
     first = named[0][0]
     menu = [(number, name) for number, (name, _) in enumerate(named, 1)]
-    question = f'Type its number, or no to stop (Enter alone: 1, {first}): '
+    question = filled('Type its number, or no to stop (Enter alone: 1, {first}): ', first=first)
     for _ in range(TRIES_ON_THE_MENU):
         try:
             with setup_progress.asked_as('choice', EXISTING_ASKED, menu, default=f'1, {first}'):
@@ -1547,9 +1577,11 @@ def existing_installation(found, prompt=input, output=print):
             return choices[0]
         if answer.isdecimal() and 1 <= int(answer) <= len(choices):
             return choices[int(answer) - 1]
-        output(f'Type a number from 1 to {len(choices)}, or no.')
-    # Said, so setup does not end after the third typo with only "Nothing was changed".
-    output(f'None of the {TRIES_ON_THE_MENU} answers was a number from the list, so setup stops here.')
+        output(filled('Type a number from 1 to {last}, or no.', last=len(choices)))
+    # Said, so setup does not end after the third typo with only "Your apps and settings were not changed".
+    output(
+        filled('None of the {tries} answers was a number from the list, so setup stops here.', tries=TRIES_ON_THE_MENU)
+    )
     return None
 
 
@@ -1576,7 +1608,7 @@ def settings_for_run(config, root, output):
     if config:
         path = settings_path(config)
         if not path.is_file():
-            output('Settings file not found: ' + str(path))
+            output(filled('Settings file not found: {path}', path=technical(str(path))))
             return None
         return path, False
     copied = not (Path(root) / SETTINGS).exists() and take_earlier_settings(root, sudo_account(), output)
@@ -1665,7 +1697,7 @@ def retried(execute, args, step, output):
     try:
         return execute(argparse.Namespace(**{**vars(args), 'profile': None, 'retry_step': step}))
     except Exception as refused:
-        reason = f'Not tried again: {refused}'
+        reason = filled("Setup didn't retry it: {reason}", reason=str(refused))
         output(f'\n{title(step)}: {reason}')
         states = read_json(state_file(read_json(args.config), args.state_dir))
         setup_progress.step(step, (states.get(step) or {}).get('status', 'failed'), reason)
@@ -1685,16 +1717,19 @@ def retry_row(number, name, states, ran, plan):
     }
 
 
+TRIED_OUT = (
+    "\n{step} was retried {times} times and still doesn't finish. To try it again, run  sudo bash install.sh  "
+    'later. Finished steps stay finished.'
+)
+
+
 def say_if_tried_out(name, states, most, output):
     """A step tried `most` times that still did not finish is said, here and on its card."""
     if (states.get(name) or {}).get('status') == 'success':
         return
     # The window says it on the step's card too, not only the terminal.
     setup_progress.event('tried_out', name=name, times=most)
-    output(
-        f'\n{title(name)} was tried {most} times and still does not finish. Run  sudo bash install.sh  '
-        'again later for it; everything that is done stays done.'
-    )
+    output(filled(TRIED_OUT, step=title(name), times=most))
 
 
 def after_setup(code, path, default_state, output, window, retry=None):
@@ -1824,8 +1859,8 @@ def answered_page(config, facts, judged, run):
 
 # Said under the finishing screen while the window is open for its buttons.
 STAY_SAID = (
-    'The setup window stays open for its buttons for an hour at most; until then upgrades, Add apps '
-    'and drive returns wait for setup. Press Enter here when you are done with it.'
+    'The setup window stays open for its buttons for up to an hour. Until then, upgrades, Add apps and '
+    'reconnecting a drive wait for setup. Press Enter here when you are done with it.'
 )
 
 
@@ -1867,10 +1902,10 @@ def chosen_here(found, prompt, output):
     with setup_progress.waiting_at_most_an_hour(output):
         choice = existing_installation(found, prompt, output)
     if choice is None:
-        output('Nothing was changed. Run  sudo bash install.sh  when you are ready.')
+        output('Setup stopped. Your apps and settings were not changed. Run  sudo bash install.sh  when you are ready.')
     elif choice == 'restore':
         output('To restore from a backup, run:  sudo bash install.sh --recover')
-        output('Nothing was changed.')
+        output('Your apps and settings were not changed.')
     return choice
 
 
@@ -1928,6 +1963,25 @@ def run_steps(execute, path, default_state, straight, asking):
         raise
 
 
+SETTINGS_AT = '\nYour settings are in {path}.'
+SETTINGS_CREATED = "\nYour settings are in {path} (just created for you; you don't need to edit it)."
+GOING_ON = 'Continuing with what was left: {steps}.'
+# Setup stopped before the approval (run): what that changed and what did not.
+STOPPED_JOB_CUT_OFF = (
+    'Setup stopped before installing or changing any app. What was cut off earlier is still not finished, so '
+    'your apps may be stopped. Run  sudo bash install.sh  again to finish it.'
+)
+STOPPED_APPS_DRIVE_AWAY = (
+    'Setup stopped before installing or changing any app. {missing} Connect it, then run  sudo bash install.sh  again.'
+)
+STOPPED_SERVER_KEPT = 'Setup stopped before installing or changing any app. Your apps keep running as they are.'
+# Only Arch updates the whole system first (install.sh); the others only install packages.
+STOPPED_NOTHING_SET_UP = (
+    'No apps were set up. Only the setup tools were installed (on Arch, the whole system was updated first). '
+    'Run  sudo bash install.sh  when you are ready.'
+)
+
+
 def run(execute, default_state, prompt=input, output=print, root=ROOT, config=None):
     """`execute` is installer.execute; injected so this module stays testable.
     `config`: a settings file chosen with --config; otherwise my-config.json here."""
@@ -1945,11 +1999,7 @@ def run(execute, default_state, prompt=input, output=print, root=ROOT, config=No
     path, created = settings
     for line in welcome(read_json(path)):
         output(line)
-    output(
-        '\nYour settings are in '
-        + str(path)
-        + (' (just created for you; you do not need to edit it).' if created else '.')
-    )
+    output(filled(SETTINGS_CREATED if created else SETTINGS_AT, path=technical(str(path))))
     setup_progress.enable()
     setup_stages.begin()
     window = setup_window(path, output) if prompt is builtins.input else None
@@ -1957,7 +2007,7 @@ def run(execute, default_state, prompt=input, output=print, root=ROOT, config=No
     # the drive questions or "Change any of these answers?" again.
     straight = goes_straight_on(found, choice)
     if straight:
-        output('Going on with what was left: ' + ', '.join(title(step) for step in found.get('waiting') or []) + '.')
+        output(filled(GOING_ON, steps=listed([title(step) for step in found.get('waiting') or []])))
     go = False
     try:
         try:
@@ -1981,24 +2031,15 @@ def run(execute, default_state, prompt=input, output=print, root=ROOT, config=No
             # A cut-off update or drive move leaves the apps stopped, and with the apps drive
             # away none can run, so "keep running" would be wrong there.
             if (found.get('job') or {}).get('kind') in JOBS_CUT_OFF:
-                output(
-                    'Nothing was changed. What was cut off is still not finished, so your apps may be stopped. '
-                    'Run  sudo bash install.sh  again to finish it.'
-                )
+                output(STOPPED_JOB_CUT_OFF)
             elif 'data_ssd' in (found.get('missing') or ()):
-                output(
-                    f"Nothing was changed. {MISSING_SAID['data_ssd']} Connect it, then run  sudo bash install.sh  again."
-                )
+                output(filled(STOPPED_APPS_DRIVE_AWAY, missing=MISSING_SAID['data_ssd']))
             elif neko_common.server_exists(read_json(path) or {}):
                 # A server set up before: its apps were not touched and keep running, so
                 # "No apps were set up" would be wrong.
-                output('Nothing was changed. Your apps keep running as they are.')
+                output(STOPPED_SERVER_KEPT)
             else:
-                output(
-                    # Only Arch updates the whole system first (install.sh); the others only install packages.
-                    'No apps were set up. Only the packages NekoServer needs were installed (on Arch the whole '
-                    'system was updated first). Run  sudo bash install.sh  when you are ready.'
-                )
+                output(STOPPED_NOTHING_SET_UP)
             exit_code = 0
     finally:
         if window is not None:

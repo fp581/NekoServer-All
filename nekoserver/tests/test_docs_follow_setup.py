@@ -37,8 +37,14 @@ def joined(text):
 
 
 def asked_titles():
-    """Every question of questions.py as a pattern: its {names} stand for any words."""
-    return [re.compile(re.sub(r'\\\{\w+\\\}', '.+', re.escape(entry['title']))) for entry in questions.Q.values()]
+    """Every question of questions.py as a pattern: its {names} stand for any words. A
+    question written whole for several cases counts once for each."""
+    titles = [
+        {**entry, **case}['title']
+        for entry in questions.Q.values()
+        for case in (entry.get('variants') or {'': {}}).values()
+    ]
+    return [re.compile(re.sub(r'\\\{\w+\\\}', '.+', re.escape(title))) for title in titles]
 
 
 class QuotedQuestionTests(unittest.TestCase):

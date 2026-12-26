@@ -32,6 +32,7 @@ import time
 from pathlib import Path
 
 from setup_gui import peer_uid
+from translatable import filled
 
 # Firefox's Marionette port (its own default; it is not open outside this step).
 PORT = 2828
@@ -234,7 +235,7 @@ def type_once(browser, app, username, password):
     if app != 'seerr':
         return type_login(browser, username, password)
     if browser.script(SEERR, username, password) is not True:
-        raise Refused('the app did not take the saved login from the browser')
+        raise Refused("the app didn't accept the saved login from the browser")
     return True
 
 
@@ -257,8 +258,8 @@ def sign_in(browser, app, port, username, password, seconds=45, clock=time.monot
                 end = min(end, clock() + 25)
         sleep(0.5)
     if typed:
-        raise Refused('the app did not sign the browser in with the saved login')
-    raise Refused('the app showed no sign-in page in time')
+        raise Refused("the app didn't sign the browser in with the saved login")
+    raise Refused("the app didn't show a sign-in page in time")
 
 
 def find_firefox(which=shutil.which):
@@ -283,7 +284,7 @@ CLOSING_SECONDS = 4  # Firefox writes its settings as it closes
 ASKED_STAMP = 'reports/browser-signin-asked'
 ASK_EVERY = 24 * 3600  # the person is asked to close Firefox once a day at most
 # What is true afterwards: Firefox on this PC is signed in to these apps. Another browser,
-# a phone or a TV signs in by itself, and an app may ask again later (its sign-in ends).
+# a phone or a TV signs in separately, and an app may ask again later (its sign-in ends).
 WAITING_SAID = (
     'Close Firefox for a minute',
     'Then NekoServer signs Firefox on this PC in to your apps. It notices when Firefox is closed, signs in, '
@@ -291,8 +292,8 @@ WAITING_SAID = (
 )
 DONE_SAID = (
     'Firefox is signed in to your apps',
-    'NekoServer signed Firefox on this PC in to your apps. You can open Firefox again. An app may ask for its '
-    'login again later; phones and TVs sign in by themselves.',
+    'NekoServer signed Firefox on this PC in to your apps and checked each one. You can open Firefox again. An '
+    'app may ask for its login again later. Phones, TVs and other browsers sign in separately.',
 )
 
 
@@ -400,8 +401,14 @@ def connect(port, owner, seconds=60, clock=time.monotonic, sleep=time.sleep):
             return Marionette(port, owner)
         except (OSError, Refused):
             if clock() >= end:
-                raise Refused('the browser did not start in time') from None
+                raise Refused("Firefox didn't start in time") from None
             sleep(0.5)
+
+
+# Each app's line (sign_in_all): what was checked in Firefox on this PC.
+ALREADY_SIGNED_IN = '{app}: Firefox on this PC was already signed in (checked just now)'
+NOW_SIGNED_IN = '{app}: Firefox on this PC is now signed in (checked just now)'
+NOT_SIGNED_IN = '{app}: Firefox on this PC is not signed in ({reason})'
 
 
 def sign_in_all(logins, user, home, firefox=None, profile=None, output=print, port=PORT):
@@ -430,14 +437,10 @@ def sign_in_all(logins, user, home, firefox=None, profile=None, output=print, po
         for app, title, app_port, username, password in logins:
             try:
                 results[app] = sign_in(browser, app, app_port, username, password)
-                output(
-                    f'{title}: '
-                    + ('already signed in' if results[app] == 'already' else 'signed in')
-                    + ' in the browser'
-                )
+                output(filled(ALREADY_SIGNED_IN if results[app] == 'already' else NOW_SIGNED_IN, app=title))
             except Refused as exc:
                 results[app] = str(exc)
-                output(f'{title}: not signed in in the browser ({exc})')
+                output(filled(NOT_SIGNED_IN, app=title, reason=str(exc)))
         try:
             # Firefox's own way out: it writes what it keeps (cookies, saved sign-ins) first.
             browser.send('Marionette:Quit', flags=['eAttemptQuit'])
@@ -471,14 +474,14 @@ def main(argv=None):
     parser.add_argument('--config', required=True)
     args = parser.parse_args(argv)
     if os.geteuid() != 0:
-        print('Run it with sudo: the saved logins are the administrator\'s alone.')
+        print('Run it with sudo: only the administrator can read the saved logins.')
         return 2
     config = read_settings(args.config)
     ctx = SimpleNamespace(config=config, log=print)
     try:
         user, home = tv.desktop_user(config)
     except (KeyError, RuntimeError) as exc:
-        print(f'Browser sign-in: no desktop user on this server ({exc})')
+        print(filled('Browser sign-in: this server has no desktop user ({reason})', reason=str(exc)))
         desktop.finish_later(config, None, print, own_job=True)
         return 0
     if in_use(user):

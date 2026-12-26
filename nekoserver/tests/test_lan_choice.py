@@ -419,7 +419,7 @@ class SambaPasswordTests(unittest.TestCase):
                 self.assertEqual(calls, [])
                 self.assertIn('too long', said[-1])
         # The accounts page refuses it at once (128 letters, but 256 bytes).
-        with self.assertRaisesRegex(ValueError, 'too long for Samba'):
+        with self.assertRaisesRegex(ValueError, 'too long for the shared folders'):
             account_store.validate_other('shared_folders', 'é' * 128)
         account_store.validate_other('shared_folders', 'é' * 127)
 

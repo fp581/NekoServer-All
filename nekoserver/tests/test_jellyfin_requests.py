@@ -42,6 +42,8 @@ class Jellyfin:
         self.changes = []
         self.available = True  # the plugin's repository has a build for this Jellyfin
         self.download_fails = 0  # how many tries of the download GitHub turns away (HTTP 500)
+        self.list_fails = 0  # how many tries GitHub does not give the plugin list (HTTP 404)
+        self.slow = False  # the install takes longer than one call is waited for
         self.keeps_settings = True
         self.comes_back = True
         self.down = False
@@ -67,12 +69,15 @@ class Jellyfin:
             asked = dict(urllib.parse.parse_qsl(query))
             assert asked == {'assemblyGuid': jellyfin_requests.GUID, 'repositoryUrl': jellyfin_requests.REPOSITORY}
             assert any(r['Url'] == jellyfin_requests.REPOSITORY for r in self.repositories), 'repository first'
-            if not self.available:
+            if not self.available or self.list_fails:
+                self.list_fails = max(0, self.list_fails - 1)
                 raise media_libraries.AppHTTPError('jellyfin', 404)
             if self.download_fails:
                 self.download_fails -= 1
                 raise media_libraries.AppHTTPError('jellyfin', 500)
             self.plugin = 'Restart'
+            if self.slow:
+                raise media_libraries.AppUnavailable('jellyfin')
             return {}
         if path == '/System/Restart':
             if self.comes_back:
@@ -231,11 +236,26 @@ class SearchAndRequestTests(unittest.TestCase):
         jellyfin.available = False
         (only,) = self.rows(jellyfin)
         self.assertEqual(only['status'], 'needs_setup')
-        self.assertIn('found no Jellyfin Enhanced for this Jellyfin version', only['reason'])
+        # Jellyfin answers the same for both, so neither is claimed.
+        self.assertIn('could not be read just now, or it has no version for this Jellyfin yet', only['reason'])
         self.assertIn('Seerr itself works as before', only['reason'])
         # Reported, never holding setup up: Seerr works without it.
         self.assertEqual(onboard.readiness_exit([only, {'check': 'jellyfin:current_libraries', 'status': 'pass'}]), 0)
         self.assertIn('jellyfin:search_and_request', media_readiness.REPORTED_ONLY)
+
+    def test_a_plugin_list_github_does_not_give_is_asked_for_again(self):
+        # GitHub answered "503 Backend.max_conn reached" once on 2026-12-26; Jellyfin says
+        # 404 for it, as for a plugin with no build for this Jellyfin.
+        jellyfin = Jellyfin()
+        jellyfin.list_fails = 2
+        self.assertEqual([r['status'] for r in self.rows(jellyfin)], ['pass'])
+        self.assertEqual(jellyfin.plugin, 'Active')
+
+    def test_an_install_slower_than_one_call_is_waited_for(self):
+        jellyfin = Jellyfin()
+        jellyfin.slow = True
+        self.assertEqual([r['status'] for r in self.rows(jellyfin)], ['pass'])
+        self.assertEqual(jellyfin.changes.count(('POST', '/Packages/Installed/Jellyfin%20Enhanced')), 1)
 
     def test_a_download_github_turns_away_is_tried_again(self):
         # GitHub sometimes refuses the download for a while, and Jellyfin answers 500.
@@ -247,7 +267,7 @@ class SearchAndRequestTests(unittest.TestCase):
 
     def test_a_download_that_keeps_failing_is_left_for_the_next_run_and_said(self):
         jellyfin = Jellyfin()
-        jellyfin.download_fails = jellyfin_requests.DOWNLOAD_TRIES
+        jellyfin.download_fails = jellyfin_requests.INSTALL_TRIES
         (only,) = self.rows(jellyfin)
         self.assertEqual(only['status'], 'needs_setup')
         self.assertIn('could not download Jellyfin Enhanced from GitHub just now', only['reason'])
@@ -311,7 +331,7 @@ class ClientErrorTests(unittest.TestCase):
             jellyfin.repositories if endpoint == '/Repositories' else client.call(endpoint, method, payload)
         )
         with mock.patch.object(media_libraries, 'HTTP_ERROR', 'Jellyfin answered with status {status}'):
-            with self.assertRaisesRegex(media_libraries.SetupRequired, 'found no Jellyfin Enhanced'):
+            with self.assertRaises(jellyfin_requests.PluginNotInstalled):
                 jellyfin_requests.install(jellyfin, lambda line: None, Clock(), Clock().sleep)
 
     def test_a_revoked_key_is_known_whatever_the_words(self):
@@ -322,8 +342,7 @@ class ClientErrorTests(unittest.TestCase):
     def test_a_slow_library_add_is_waited_for_whatever_the_words(self):
         client = self.client()
         with (
-            mock.patch.object(media_libraries, 'UNAVAILABLE', 'Jellyfin did not answer in time'),
-            mock.patch.object(media_libraries, 'added', return_value=True),
+            mock.patch.object(media_libraries, 'UNAVAILABLE', 'Reworded'),
             mock.patch.object(media_libraries, 'folders', return_value=[]),
             mock.patch.object(media_libraries, 'matching', return_value={'Name': 'Movies'}),
         ):

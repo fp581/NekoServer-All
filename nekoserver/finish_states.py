@@ -941,11 +941,14 @@ def record_test(config, test, word, now=None):
     """Keep what a person said about a test: SEEN, NOT_WORKING or LATER (answered). Only a
     test this page has, and only one of the three words; anything else is refused."""
     if test not in known_tests() or word not in (SEEN, NOT_WORKING, LATER):
-        raise ValueError('Not a test of this page, or not an answer to one')
+        raise ValueError('That is not a test on this page, or not an answer to one, so nothing was saved.')
     data = app_drive(config)
     path = below(data, *TESTS_FILE)
     if path is None or not data.is_dir():
-        raise RuntimeError('The app drive is not where the settings say, so the answer was not kept')
+        raise RuntimeError(
+            'The apps drive is not where the settings say, so your answer was not saved. Check that the apps drive '
+            'is connected, then answer again.'
+        )
     saved = read_object(path)
     tests = saved.get('tests') if isinstance(saved.get('tests'), dict) else {}
     tests[test] = answered(tests.get(test), word, time.time() if now is None else now)

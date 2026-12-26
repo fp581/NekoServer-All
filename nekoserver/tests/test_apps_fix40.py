@@ -199,7 +199,7 @@ class NextcloudTwoFactorTests(unittest.TestCase):
                 self.CONFIG, ['nextcloud'], output=logged.append, client_factory=lambda app: FakeNextcloud()
             )
         self.assertEqual(pending, [])
-        self.assertIn('two-factor sign-in is on', logged[-1])
+        self.assertIn('Two-factor sign-in is on', logged[-1])
 
 
 def make_tree(base, names):

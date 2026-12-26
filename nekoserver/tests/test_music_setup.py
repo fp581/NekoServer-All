@@ -73,8 +73,8 @@ class ListenerReasonTests(unittest.TestCase):
             self.configure_said(refused),
             (
                 2,
-                'Listener verification failed: Create a non-administrator listener account for clients and '
-                'checks. No credential was saved.',
+                "The listener login didn't work: Create a non-administrator listener account for clients and "
+                'checks. Nothing was saved.',
             ),
         )
 

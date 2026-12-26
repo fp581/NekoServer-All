@@ -113,13 +113,23 @@ FINDING_SWITCH = {
         'on_default': True,
         'step': 'media',
         'title': 'Also find and download new ones',
-        'explanation': 'Finds and downloads ' + what + ' you are entitled to, and adds them to your library. '
-        'You choose where it searches later.',
+        'explanation': explanation,
         'requires': 'Room for what is downloaded. You choose the download sources in Prowlarr.',
         'dashboard': 'add',
         'installs': (),
     }
-    for group, what in (('movies', 'films and shows'), ('music', 'music'))
+    for group, explanation in (
+        (
+            'movies',
+            'Finds and downloads films and shows you are entitled to, and adds them to your library. You choose '
+            'where it searches later.',
+        ),
+        (
+            'music',
+            'Finds and downloads music you are entitled to, and adds it to your library. You choose where it '
+            'searches later.',
+        ),
+    )
 }
 EXTRAS = (
     # The media apps (neko_common.MEDIA_GROUPS): each a switch of its own, saved under

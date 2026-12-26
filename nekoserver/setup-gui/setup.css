@@ -926,6 +926,10 @@ main > section {
 .finish-address.failed b {
   color: var(--red);
 }
+.finish-page ul {
+  margin: 0;
+  padding: 0;
+}
 .finish-signin,
 .finish-later,
 .finish-page li {

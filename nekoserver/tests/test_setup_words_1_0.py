@@ -143,17 +143,17 @@ class QuestionWordsTests(unittest.TestCase):
 
     def test_the_nas_button_and_the_other_folder_question(self):
         self.assertEqual(questions.words('nas_address')['send'], 'Find my NAS')
-        for what in ('films', 'shows', 'music'):
+        for variant, what in (('movies', 'films'), ('tv', 'shows'), ('music', 'music')):
             with self.subTest(what=what):
                 self.assertEqual(
-                    questions.words('existing_more_folder', what=what, cap=8)['title'],
+                    questions.words('existing_more_folder', variant=variant, cap=8)['title'],
                     f'Do you have {what} in another folder?',
                 )
 
     def test_a_refused_login_says_nekoserver_could_not_sign_in(self):
         self.assertEqual(
             questions.words('login_retry', app='Jellyfin')['title'],
-            "NekoServer couldn't sign in to Jellyfin with the saved credentials. What now?",
+            "NekoServer couldn't sign in to Jellyfin with its saved login. What now?",
         )
 
 

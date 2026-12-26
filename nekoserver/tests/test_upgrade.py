@@ -26,7 +26,7 @@ import upgrade  # noqa: E402
 from neko_common import VERSION, Fact, hold_operation, release_name, release_rank  # noqa: E402
 
 NEWER = 'v{}.{}.{}Beta'.format(*[n + (1 if i == 1 else 0) for i, n in enumerate(release_rank(VERSION)[:3])])
-FINISHED = 'Finished: 2 of 3 steps done; 1 failed, waiting or unfinished'  # the installer's last line
+FINISHED = 'Finished: 2 of 3 steps done. Failed, waiting or not finished: 1.'  # the installer's last line
 
 
 def release(tag, version=None, extra=None):

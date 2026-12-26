@@ -65,7 +65,9 @@ class AlertsFormTests(unittest.TestCase):
         # The steps name the app and offer a topic name nobody could guess.
         self.assertIn('install the free app "ntfy"', page['lines'][0])
         self.assertTrue(page['lines'][2].strip().startswith('https://ntfy.sh/neko-'))
-        self.assertIn('set this up later', page['note'])
+        # The skip button says what skipping does, and the note names it.
+        self.assertEqual(page['skip_label'], 'Set up phone alerts later')
+        self.assertIn(page['skip_label'], page['note'])
         # Nothing of what was typed is in the page the window is sent.
         self.assertEqual(page['fields'], {'address': '', 'token': ''})
         self.assertIsNone(setup_progress.page_shown())

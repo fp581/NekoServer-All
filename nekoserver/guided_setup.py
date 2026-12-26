@@ -1158,8 +1158,13 @@ def asked_media_apps(ctx, prompt=None, output=None):
     if all(isinstance(options.get(group), bool) for group in MEDIA_GROUPS):
         options.pop('wanted', None)  # every group has its own answer: the one yes/no decides nothing more
     save_settings(ctx)
-    said = ', '.join(f"{names[group]}: {'yes' if on else 'no, left out'}" for group, on in answered.items())
-    ctx.log('Media apps: ' + said)
+    said = [filled(GROUP_ON if on else GROUP_LEFT_OUT, group=names[group]) for group, on in answered.items()]
+    ctx.log(filled('Media apps: {groups}', groups=listed(said, 'plain')))
+
+
+# Each media group's answer in the log (asked_media_apps).
+GROUP_ON = '{group}: yes'
+GROUP_LEFT_OUT = '{group}: no, left out'
 
 
 def checked_media_options(config):
@@ -1571,20 +1576,24 @@ def weekly_words(config):
 WEEKLY_HINT = 'Type a time of day as HH:MM, for example 03:00.'
 
 
+WEEKLY_DAY_ASKED = 'On which day should the weekly USB copy run? ({days}; Enter for {now}): '
+
+
 def ask_weekly(now, prompt, output):
     """The weekly USB copy's day and time."""
     from neko_common import WEEKDAYS
 
     days = listed(WEEKDAYS, 'plain')
+    typed_days = {day.casefold(): day for day in WEEKDAYS}
     weekday = ask_on_page(
         'weekly_day',
-        f'On which day should the weekly USB copy run? ({days}; Enter for {now["usb_day"]}): ',
+        filled(WEEKLY_DAY_ASKED, days=days, now=now['usb_day']),
         now['usb_day'],
-        lambda answer: answer.capitalize() in WEEKDAYS,
+        lambda answer: answer.casefold() in typed_days,
         filled('Type the day as one of {days}.', days=days),
         prompt,
         output,
-        str.capitalize,
+        lambda answer: typed_days.get(answer.casefold(), answer),
     )
     weekly = ask_on_page(
         'weekly',

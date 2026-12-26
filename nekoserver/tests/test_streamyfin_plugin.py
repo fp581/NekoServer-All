@@ -123,7 +123,7 @@ class StreamyfinTests(unittest.TestCase):
                 Jellyfin(installed=False, builds=False), self.root, True, True, True
             )
         self.assertEqual(row['status'], 'needs_setup')
-        self.assertIn('found no Streamyfin for this Jellyfin version', row['reason'])
+        self.assertIn('could not find Streamyfin in the plugin list on GitHub', row['reason'])
         [row] = media_libraries.streamyfin_rows(Jellyfin(status='NotSupported'), self.root, True, True, True)
         self.assertEqual(row['status'], 'needs_setup')
         self.assertIn('The Streamyfin plugin is NotSupported', row['reason'])

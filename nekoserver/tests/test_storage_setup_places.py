@@ -102,7 +102,7 @@ class MovedKindTests(unittest.TestCase):
             (Path(tmp) / 'ssd/nekoserver-old-photos-0123456789abcdef/photos/immich-library/x.jpg').mkdir(parents=True)
             kept = storage.kept_location(config, 'photos')
             self.assertEqual(kept, ['media'])
-            storage.same_place(mock.Mock(), 'photos', 'your photos', 'media', kept)
+            storage.same_place(mock.Mock(), 'photos', 'media', kept)
 
 
 if __name__ == '__main__':

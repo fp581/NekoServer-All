@@ -236,7 +236,7 @@ after, `docker image ls`, the app's version page, the dashboard's alert.
 **J08 Upgrade NekoServer from an older installation.** The previous release installed with
 test data (the VM's checkpoint of it; 0.52.3 for 1.0.0), then the new release's
 `sudo bash install.sh` (or the dashboard's upgrade) to the release under test. Expected: the
-first page reads `Review this NekoServer update` and `From <old> to <new>`; the saved
+first page reads `Review this NekoServer upgrade` and `From <old> to <new>`; the saved
 answers are kept; the older release's kept copy stays in its own folder under
 `/srv/nekoserver/installer/releases/`; the upgrade runs the profile the server was set up
 with; every installed service runs the new release; the dashboard answers with the new

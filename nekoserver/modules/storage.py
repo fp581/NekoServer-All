@@ -12,6 +12,7 @@ import subprocess
 import sys
 import types
 from pathlib import Path
+from typing import NamedTuple
 
 import known_fixes
 from translatable import counted, filled, listed, technical
@@ -2175,14 +2176,14 @@ def wished_places(context, inventory):
         if (role := drive_table.role_of(row, config)) in WINDOW_ROLES
     }
     places = {}
-    for what, words, threshold in WHERE:
+    for what, threshold in WHERE:
         if what not in asked:
             continue
         if kept_location(config, what):
             setup_progress.page_answer(what)  # not a choice: said once the drives are mounted
             continue
         best = recommended(room['ssd'], threshold)
-        places[what] = asked_location(context, words, best, room, on_nas, key=what, others=others, taken=taken)
+        places[what] = asked_location(context, what, best, room, on_nas, others=others, taken=taken)
     return places
 
 
@@ -2262,7 +2263,7 @@ def installs_asked(config):
         return []
     asked = page_fields(config)
     named = config.get('install') if isinstance(config.get('install'), dict) else {}
-    return [what for what, _words, _threshold in WHERE if what in asked and what not in named]
+    return [what for what, _threshold in WHERE if what in asked and what not in named]
 
 
 def settle_installs(context):
@@ -2312,7 +2313,7 @@ PLACE_SAID = {'ssd': 'on the apps drive', 'media': 'on the media and backups dri
 ONE_PLACE_SAID = 'on the one drive of this server, with the apps and the backups'
 
 
-def place_line(config, what, words, place):
+def place_line(config, what, place):
     """Where one kind of files is kept, as the review says it."""
     import drive_table
 
@@ -2327,7 +2328,7 @@ def place_line(config, what, words, place):
         said = filled('on {drive}, a drive of their own', drive=drive_table.brief(place))
     if (place == 'media' or one) and what in backed_up_beside(config):
         said = filled('{where}. {note}', where=said, note=SAME_DRIVE_AS_BACKUP)
-    return filled('{files}: {where}', files=HEADINGS.get(what, words), where=said)
+    return filled('{files}: {where}', files=files_named(config, what).heading, where=said)
 
 
 def own_folder_lines(config):
@@ -2386,7 +2387,7 @@ def ahead_lines(config, inventory, places, installs=None):
         folder = system_folder(record, key)
         where = 'the system drive' if folder and not on_one_drive(folder) else named(record.get('uuid'))
         lines.append(f'{PAGE_ROLES[key]}: {where}')
-    lines += [place_line(config, what, words, places[what]) for what, words, _ in WHERE if what in places]
+    lines += [place_line(config, what, places[what]) for what, _threshold in WHERE if what in places]
     for what, row in (installs or {}).items():
         lines.append(f'{INSTALLED_NAMES[what]}: installed on {drive_table.brief(row)}, a drive of its own')
     return lines + offline_line(config, named) + own_folder_lines(config)
@@ -2549,7 +2550,7 @@ def storage_page(context, inventory, again=False):
     places = [
         {
             'key': what,
-            'title': HEADINGS[what],
+            'title': files_named(config, what).heading,
             'options': place_options(recommended(ssd_room, threshold), others),
             # Chosen already when the page opens, and named: nothing is left for setup to decide unseen.
             'recommended': window_place_before(what, data_drives(config, inventory))
@@ -2562,7 +2563,7 @@ def storage_page(context, inventory, again=False):
                 else {}
             ),
         }
-        for what, words, threshold in WHERE
+        for what, threshold in WHERE
         if what in asked
     ]
     asked = {**asked, **{'install_' + what: '' for what in installs}}
@@ -2590,7 +2591,7 @@ def page_fields(config):
         if not str(record.get('uuid', '')).strip():
             asked[key] = ''
     places = config.get('locations') if isinstance(config.get('locations'), dict) else {}
-    for what, _words, _threshold in WHERE:
+    for what, _threshold in WHERE:
         if what == 'movies' and set_up_before(config):
             continue  # a server that is set up keeps its films where they are, unasked
         if (
@@ -2807,20 +2808,41 @@ def mount_and_check(uuid, target, subvolume, fstype='btrfs', log=None, folder=No
     return found
 
 
-# The three places setup asks about (neko_common.LOCATIONS), in the words it asks them.
-WHERE = (
-    ('photos', "Immich's photos and videos", 500),
-    ('movies', 'the films and shows (and their downloads)', None),
-    ('music', 'the music library (and its downloads)', 400),
-    ('cloud', "Nextcloud's files", None),
-)
-# The same files named at the start of a line ("The films and shows ...: on the apps drive").
-HEADINGS = {
-    'photos': "Immich's photos and videos",
-    'movies': 'The films and shows (and their downloads)',
-    'music': 'The music library (and its downloads)',
-    'cloud': "Nextcloud's files",
+# The four kinds of files setup asks a place for (neko_common.LOCATIONS), each with the room, in
+# GB, that makes the apps drive the better one for it (recommended()).
+WHERE = (('photos', 500), ('movies', None), ('music', 400), ('cloud', None))
+
+
+class FilesNamed(NamedTuple):
+    """The name of one kind of files, whole in both places it is read."""
+
+    in_sentence: str
+    heading: str  # at the start of a line ("The music library: on the apps drive")
+
+
+FILES_NAMED = {
+    'photos': FilesNamed("Immich's photos and videos", "Immich's photos and videos"),
+    'movies': FilesNamed('the films and shows', 'The films and shows'),
+    'music': FilesNamed('the music library', 'The music library'),
+    'cloud': FilesNamed("Nextcloud's files", "Nextcloud's files"),
 }
+# The same when its apps also find and download new ones: the downloads go with it.
+WITH_DOWNLOADS = {
+    'movies': FilesNamed(
+        'the films and shows (and their downloads)',
+        'The films and shows (and their downloads)',
+    ),
+    'music': FilesNamed('the music library (and its downloads)', 'The music library (and its downloads)'),
+}
+
+
+def files_named(config, what):
+    """The name of a kind of files on this server: its downloads are part of it only when its
+    download apps are part of this server (neko_common.FINDING)."""
+    from neko_common import FINDING, media_group
+
+    finds = what in FINDING and media_group(config, what) and media_group(config, FINDING[what])
+    return (WITH_DOWNLOADS if finds else FILES_NAMED)[what]
 
 
 def asked_where(config, what):
@@ -2889,12 +2911,11 @@ WINDOW_ROLES = {'data_ssd': 'ssd', 'media_hdd': 'media'}
 def taken_place(context, what, place):
     """The place chosen for a kind of files (`what`), as "locations" names it: "ssd",
     "media", or the name of a drive of their own, which is then listed under "storage"."""
+    files = files_named(context.config, what).heading
     if isinstance(place, dict):
-        context.log(
-            filled('{files}: on {drive}, a drive of their own', files=HEADINGS[what], drive=drive_table_said(place))
-        )
+        context.log(filled('{files}: on {drive}, a drive of their own', files=files, drive=drive_table_said(place)))
         return placed_on(context.config, place)
-    context.log(filled('{files}: on {drive}', files=HEADINGS[what], drive=DRIVE_WORDS[place]))
+    context.log(filled('{files}: on {drive}', files=files, drive=DRIVE_WORDS[place]))
     return place
 
 
@@ -2904,13 +2925,13 @@ def place_of(context, kind, asking):
     the drives beyond the two). Returns True when the settings changed."""
     import setup_progress
 
-    what, words, threshold = kind
+    what, threshold = kind
     asks, drives, others = asking
     config = context.config
     chosen = config['locations']
     kept = kept_location(config, what)
     if chosen.get(what) in DRIVE_WORDS:
-        same_place(context, what, words, chosen[what], kept)
+        same_place(context, what, chosen[what], kept)
         return False
     if chosen.get(what) in extra_drives(config):
         return False  # on a drive of its own, as chosen before
@@ -2922,12 +2943,12 @@ def place_of(context, kind, asking):
         setup_progress.page_answer(what)
         return False
     if kept:
-        chosen[what] = where_kept(context, what, words, kept)
+        chosen[what] = where_kept(context, what, kept)
         setup_progress.page_answer(what)  # not a choice here: the files are where they are
         return True
     place = wish
     if place is None:
-        place = new_place(context, what, (words, threshold), drives, asks, key=what, others=others)
+        place = new_place(context, what, threshold, drives, asks, others=others)
     chosen[what] = taken_place(context, what, place)
     return True
 
@@ -2947,10 +2968,10 @@ def choose_locations(context, input_fn=None, interactive=None, inventory=None):
     asking = (interactive and (input_fn or input), (room, on_nas), others)
     # A kind whose app is not part of this server is asked about if it is added later.
     changed = False
-    for what, words, threshold in WHERE:
+    for what, threshold in WHERE:
         if asked_where(config, what):
             # Every kind is settled, whatever an earlier one did: place_of before the "or".
-            changed = place_of(context, (what, words, threshold), asking) or changed
+            changed = place_of(context, (what, threshold), asking) or changed
     if chosen.get('photos') == 'media' and asked_where(config, 'photos'):
         context.log(photos_on_media(config))
     if chosen.get('music') == 'media' and 'music' in backed_up_beside(config) and asked_where(config, 'music'):
@@ -3063,36 +3084,34 @@ def drive_table_said(row):
     return drive_table.brief(row)
 
 
-def new_place(context, what, asked, drives, input_fn, key=None, others=()):
+def new_place(context, what, threshold, drives, input_fn, others=()):
     """The drive for `what`, which has no files yet. Asked (`input_fn`, False when no one is
     at the keyboard): the better drive is offered first. Not asked: the better one on a new
     server, and on an older server the layout it had, so nothing moves without being asked."""
     from neko_common import LOCATIONS
 
-    words, threshold = asked
     room, on_nas = drives
     best = recommended(room['ssd'], threshold)
     if not input_fn:
         return LOCATIONS[what][0] if set_up_before(context.config) else best
-    return asked_location(context, words, best, room, on_nas, input_fn, key=key, others=others)
+    return asked_location(context, what, best, room, on_nas, input_fn, others=others)
 
 
-def where_kept(context, what, words, kept):
+def where_kept(context, what, kept):
     """The drive that already holds `what`'s files; with files on both, setup stops."""
+    files = files_named(context.config, what).heading
     if len(kept) > 1:
         raise RuntimeError(
             filled(
-                "There are {files} on both the apps drive and the media and backups drive, and setup can't tell "
+                "{files}: there are files on both the apps drive and the media and backups drive, and setup can't tell "
                 'which ones the app uses, so it stops here. Look in both folders, then say which one it is: put '
                 '{setting} (or "media") in my-config.json and run setup again. The other folder is left as it is. '
                 'Nothing was changed.',
-                files=words,
+                files=files,
                 setting=technical(f'"locations": {{"{what}": "ssd"}}'),
             )
         )
-    context.log(
-        filled('{files}: kept where they already are, on {drive}', files=HEADINGS[what], drive=DRIVE_WORDS[kept[0]])
-    )
+    context.log(filled('{files}: kept where they already are, on {drive}', files=files, drive=DRIVE_WORDS[kept[0]]))
     return kept[0]
 
 
@@ -3105,33 +3124,35 @@ def set_up_before(config):
         return False
 
 
-def same_place(context, what, words, chosen, kept):
+def same_place(context, what, chosen, kept):
     """A saved choice must be where the files are: the app would start on an empty folder."""
     if kept and chosen not in kept:
         raise RuntimeError(
-            f'The settings put {words} on {DRIVE_WORDS[chosen]}, but they are on {DRIVE_WORDS[kept[0]]}: the app '
-            f'would start with an empty folder. Put "locations": {{"{what}": "{kept[0]}"}} back in my-config.json '
+            f'The settings put {files_named(context.config, what).in_sentence} on {DRIVE_WORDS[chosen]}, but the '
+            f'files are on {DRIVE_WORDS[kept[0]]}: the app would start with an empty folder. Put '
+            f'"locations": {{"{what}": "{kept[0]}"}} back in my-config.json '
             '(moving them is a task of its own, with the apps stopped), then run setup again. Nothing was changed.'
         )
     if len(kept) > 1:
         context.log(
             filled(
                 '{files}: used from {drive}, as your settings say. {other}',
-                files=HEADINGS.get(what, words),
+                files=files_named(context.config, what).heading,
                 drive=DRIVE_WORDS[chosen],
                 other=OTHER_DRIVE_TOO['media' if chosen == 'ssd' else 'ssd'],
             )
         )
 
 
-def asked_location(context, words, best, room, on_nas, input_fn=None, key=None, others=(), taken=None):
-    """The drive for `words`, asked: the better one first, Enter takes it. `others`: the
+def asked_location(context, what, best, room, on_nas, input_fn=None, others=(), taken=None):
+    """The drive for a kind of files, asked: the better one first, Enter takes it. `others`: the
     drives beyond the two that it may be kept on (data_drives), offered after them; one
-    chosen is returned as its row. `key`: its line on the storage page, where the window
+    chosen is returned as its row. `what`: also its line on the storage page, where the window
     names the drive itself ("ssd", "media", "drive:4" for row 4 of the list) or leaves it
     to setup. `taken`: {row number: "ssd" or "media"} for the drives that are the two."""
     import drive_table
 
+    files = files_named(context.config, what)
     # "The most room" only when it has it: a media drive can have less free than the SSD.
     most = ', the most room' if room['media'] > room['ssd'] else ''
     said = {
@@ -3143,17 +3164,17 @@ def asked_location(context, words, best, room, on_nas, input_fn=None, key=None, 
         # One drive holds both roles: it is offered once, not twice under two names, and
         # not asked about with no other drive.
         if not others:
-            context.log(filled('{files}: kept on the one drive of this server.', files=HEADINGS.get(key, words)))
+            context.log(filled('{files}: kept on the one drive of this server.', files=files.heading))
             return best
         options = [best]
         said[best] = f'the drive of this server, with the apps: {room[best]} GB free'
-    context.log(f'Where should {words} be kept? (The backups follow wherever you choose.)')
+    context.log(f'Where should {files.in_sentence} be kept? (The backups follow wherever you choose.)')
     for n, drive in enumerate(options, 1):
         context.log(f'  {n}) {said[drive]}' + ('  (recommended)' if drive == best else ''))
     first = len(options) + 1
     for n, row in enumerate(others, first):
         context.log(f'  {n}) a drive of their own: {drive_table.brief(row)}')
-    return place_asked(context, (options, others), input_fn, key, taken)
+    return place_asked(context, (options, others), input_fn, what, taken)
 
 
 def look_again_if_asked(answer):
@@ -3177,7 +3198,7 @@ def place_asked(context, offered, input_fn, key, taken=None):
         # Chosen on this page before Back was pressed on the review: Enter takes it.
         prompt = f'Number (Enter for {before[0]}, as you chose before): '
     for _ in range(3):
-        answer = drive_table.field(key or 'place', input_fn or input, prompt)
+        answer = drive_table.field(key, input_fn or input, prompt)
         look_again_if_asked(answer)
         if not answer and before is not None:
             return before[1]
