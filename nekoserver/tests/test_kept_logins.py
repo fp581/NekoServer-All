@@ -213,7 +213,7 @@ class KeptSettingsTests(unittest.TestCase):
         starts its database: said as an app that stopped answering, never as broken."""
         entry = {'username': 'neko-admin', 'password': 'x', 'state': 'verified', 'allow_create': False}
         for tries, said in (
-            ((0, 503, 500), 'it stopped answering part-way through (it may be starting again'),
+            ((0, 503, 500), 'it stopped answering part-way through (HTTP 500: it may be starting again'),
             ((500, 500, 500), 'answers with a server error (HTTP 500) on every try'),
         ):
             failures = iter(account_setup.HTTPFailure(code) for code in tries)
@@ -279,7 +279,7 @@ class KeptSettingsTests(unittest.TestCase):
             ):
                 account_setup.account_step(self.config, app, client, entry, mock.Mock(), [])
             self.assertFalse(account_setup.answered(raised.exception))
-            self.assertIn('administrator login to be checked first', str(raised.exception))
+            self.assertIn("administrator login is checked", str(raised.exception))
 
     def test_a_listener_navidrome_lacks_is_made_also_on_a_navidrome_with_data(self):
         """Logins switched on for a server whose Navidrome has data: the listener's entry
@@ -338,7 +338,7 @@ class KeptSettingsTests(unittest.TestCase):
         self.assertIn('The list of app passwords', said)
         made = {'username': 'neko-admin', 'allow_create': True}
         fresh = account_setup.what_to_do('jellyfin', made)
-        self.assertIn('setup tries to make its account again', fresh)
+        self.assertIn('setup tries to create its account again', fresh)
         # The retry question says why the made login cannot work.
         saved = self.store({'navidrome': {**made, 'password': 'made-' + secrets.token_hex(8),
                                           'state': 'needs_setup', 'source': 'generate'}})  # fmt: skip

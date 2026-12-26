@@ -106,7 +106,10 @@ class ChoosingTests(unittest.TestCase):
         with mock.patch.multiple(setup_progress, FINISH_WAIT=1, unanswered=False):
             self.assertIsNone(wizard.chosen_here({**self.HERE, 'show': True}, lambda _: time.sleep(5), said.append))
         self.assertLess(time.monotonic() - started, 2.5)
-        self.assertIn('Setup stopped. Your apps and settings were not changed. Run  sudo bash install.sh  when you are ready.', said)
+        self.assertIn(
+            'Setup stopped. Your apps and settings were not changed. Run  sudo bash install.sh  when you are ready.',
+            said,
+        )
 
     def test_no_or_ctrl_d_stops_and_a_wrong_number_is_asked_again(self):
         self.assertIsNone(self.choose('no')[0])
@@ -151,7 +154,10 @@ class RunTests(unittest.TestCase):
         code, said, settings = self.run_with(found('installed', ['change']), 'no')
         self.assertEqual(code, 0)
         settings.assert_not_called()
-        self.assertIn('Setup stopped. Your apps and settings were not changed. Run  sudo bash install.sh  when you are ready.', said)
+        self.assertIn(
+            'Setup stopped. Your apps and settings were not changed. Run  sudo bash install.sh  when you are ready.',
+            said,
+        )
 
 
 class ContinueTests(unittest.TestCase):

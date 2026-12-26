@@ -441,7 +441,10 @@ class WizardFlowTests(unittest.TestCase):
         code = wizard.run(execute, self.root / 'state', prompt=answers('no'), output=out.append, root=self.root)
         self.assertEqual(code, 0)
         execute.assert_not_called()
-        self.assertIn('Setup stopped. Your apps and settings were not changed. Run  sudo bash install.sh  when you are ready.', out)
+        self.assertIn(
+            'Setup stopped. Your apps and settings were not changed. Run  sudo bash install.sh  when you are ready.',
+            out,
+        )
         self.assertFalse((self.root / 'my-config.json').exists())  # no new settings file was made
         self.assertFalse([line for line in out if 'Start fresh' in line or 'drives and passwords again' in line])
 

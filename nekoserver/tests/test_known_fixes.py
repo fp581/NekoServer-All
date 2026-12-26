@@ -401,7 +401,7 @@ class RetryAtTheEndTests(unittest.TestCase):
         busy = RuntimeError('An app update is running right now')
         code, retried, said = self.end([self.FAILED], ['1', ''], refused=busy)
         self.assertEqual((code, retried), (5, ['docker']))
-        self.assertIn('\nDocker: Not tried again: An app update is running right now', said)
+        self.assertIn("\nDocker: Setup didn't retry it: An app update is running right now", said)
         self.assertEqual([row['title'] for row in said[-1]], ['Docker', 'Tailscale'])
         card = setup_progress.last('step')
         self.assertEqual((card['name'], card['status']), ('docker', 'failed'))
@@ -448,7 +448,7 @@ class RetryAtTheEndTests(unittest.TestCase):
         self.assertEqual(retried, ['docker', 'docker', 'docker'])
         self.assertEqual(code, 5)
         self.assertIn(
-            'Docker was tried 3 times and still does not finish', '\n'.join(s for s in said if isinstance(s, str))
+            "Docker was retried 3 times and still doesn't finish", '\n'.join(s for s in said if isinstance(s, str))
         )
         # Docker is no longer offered; Tailscale still is.
         self.assertEqual([row['title'] for row in said[-1]], ['Tailscale'])
