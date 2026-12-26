@@ -35,6 +35,7 @@ import setup_progress
 import importlib.util
 from finish_states import BROKEN_STEP
 from neko_common import (
+    without_stop,
     ASSISTANT,
     OLLAMA_PORT,
     atomic_json,
@@ -132,7 +133,7 @@ def run(ctx):
         ctx.log(f'{TITLE}: not set up: {exc}')
         return {'status': 'unavailable', 'reason': str(exc)}
     except Exception as exc:  # noqa: BLE001 - nothing here may fail setup
-        reason = f'{TITLE} needs a look: {exc}. Everything else works without it; run setup again once that is fixed'
+        reason = f'{TITLE} needs a look: {without_stop(exc)}. Everything else works without it; run setup again once that is fixed'
         ctx.log(reason)
         return {'status': 'needs_setup', 'reason': reason}
 

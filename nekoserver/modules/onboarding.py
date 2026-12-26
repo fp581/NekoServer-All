@@ -11,6 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 from neko_common import (
+    without_stop,
     APPS,
     SYSTEMD_UNITS,
     VERSION,
@@ -203,7 +204,8 @@ def run(ctx):
         return {
             'status': 'needs_setup',
             'reason': filled(
-                'Connecting the media apps is not finished: {why}. Finish it in the app, then retry this step.', why=why
+                'Connecting the media apps is not finished: {why}. Finish it in the app, then retry this step.',
+                why=without_stop(why),
             ),
         }
     if waiting:
@@ -478,7 +480,7 @@ def extras_said(ctx, rows):
                 filled(
                     '{extra} is not on yet: {why}. Run  sudo bash install.sh  again to have setup try once more.',
                     extra=EXTRAS[row['check']],
-                    why=str(row.get('reason') or 'setup could not finish it').rstrip('.'),
+                    why=without_stop(row.get('reason') or 'setup could not finish it'),
                 )
             )
 

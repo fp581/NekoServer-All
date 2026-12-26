@@ -39,6 +39,7 @@ import zlib
 from pathlib import Path, PurePosixPath
 
 from neko_common import (
+    without_stop,
     SETTINGS_HELP,
     read_settings,
     ASSISTANT,
@@ -852,7 +853,7 @@ def upgrade_held(
         )
         return 0
     record('failed', journal, problem=problem)
-    out(f'The upgrade to {tag} did not pass: {problem}. Going back to {VERSION}...')
+    out(f'The upgrade to {tag} did not pass: {without_stop(problem)}. Going back to {VERSION}...')
     return go_back(previous, settings, account, log_file, out, setup, journal, before)
 
 
@@ -881,9 +882,9 @@ def refused_words(tag, problem, downloaded):
     the release finished an unfinished monthly update first."""
     if problem.needs_terminal:
         words = TERMINAL_FIRST_AFTER_MONTHLY if downloaded else TERMINAL_FIRST
-        return Fact(Fact.NEEDS_TERMINAL, filled(words, tag=tag, problem=problem, version=VERSION))
+        return Fact(Fact.NEEDS_TERMINAL, filled(words, tag=tag, problem=without_stop(problem), version=VERSION))
     words = NOT_STARTED_AFTER_MONTHLY if downloaded else NOT_STARTED
-    return filled(words, tag=tag, problem=problem, version=VERSION)
+    return filled(words, tag=tag, problem=without_stop(problem), version=VERSION)
 
 
 def refusal_before_start(tag, config, lock, journal, recovery):
@@ -1013,7 +1014,7 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
     out(
         f'The upgrade did not pass, and going back to {previous.name} did not pass either. App updates and the '
         f'monthly check are paused until this is fixed. On the server, run  sudo bash install.sh  in {previous} (it '
-        f'carries on where it stopped). Why: {problem}. The log: {log_file}'
+        f'carries on where it stopped). Why: {without_stop(problem)}. The log: {log_file}'
     )
     return 2
 

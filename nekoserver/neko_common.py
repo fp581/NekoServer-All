@@ -599,6 +599,14 @@ def printable(text):
     return UNSHOWN.sub(lambda m: m.group(0).encode('unicode_escape').decode('ascii'), str(text))
 
 
+def without_stop(reason):
+    """A reason as text without its last full stop, for a sentence that quotes it and goes
+    on after it ("{why}. Run setup again."): reasons are whole sentences, and a second full
+    stop would follow the first. An ellipsis stays."""
+    text = str(reason)
+    return text[:-1] if text.endswith('.') and not text.endswith('..') else text
+
+
 def whole_number(opts, group, key, default, low, high):
     """The whole number `key` under `group` in the settings (`opts` is that group), from
     `low` to `high`; anything else refused with the setting, the file and the range named,

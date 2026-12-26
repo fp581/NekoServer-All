@@ -15,6 +15,7 @@ from stat import S_ISREG
 import neko_common
 from translatable import as_given, counted, filled, listed, number, technical
 from neko_common import (
+    without_stop,
     UnreadableEntries,
     findmnt,
     partial_name,
@@ -899,7 +900,9 @@ def files_said(forms, names, **named):
 
 def with_said(result, said):
     """The report row with one more sentence after its reason."""
-    result['reason'] = filled('{reason}. {said}', reason=result['reason'], said=said) if result.get('reason') else said
+    result['reason'] = (
+        filled('{reason}. {said}', reason=without_stop(result['reason']), said=said) if result.get('reason') else said
+    )
     return result
 
 

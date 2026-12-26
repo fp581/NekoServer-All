@@ -37,6 +37,7 @@ from pathlib import Path
 from translatable import filled, technical
 
 from neko_common import (
+    without_stop,
     SETUP_LOCK,
     SHARED,
     app_port,
@@ -562,7 +563,7 @@ def not_set_up(config, vpn, exc, asked_at, log):
     report(
         config,
         deployed(config['data_mount']),
-        f'qBittorrent could not be set up: {exc}' + (f'. {said}' if said else ''),
+        f'qBittorrent could not be set up: {without_stop(exc)}' + (f'. {said}' if said else ''),
         asked_at,
         prowlarr_pending=prowlarr_waits(said),
     )

@@ -42,6 +42,7 @@ import existing_media
 import existing_page
 import neko_common
 from neko_common import (
+    without_stop,
     DRIVE_NAME,
     Fact,
     SETTINGS_HELP,
@@ -962,7 +963,7 @@ def failed(out, step, reason):
     """A step that did not finish, said with why and what to do (STEP_FAILED)."""
     done, todo = STEP_FAILED[step]
     why = str(reason or '').strip().rstrip('.') or 'it did not answer'
-    out['next'].append(f'{done}: {why}. {todo}')
+    out['next'].append(f'{done}: {without_stop(why)}. {todo}')
     out['failed'].append(step)
 
 
@@ -1507,7 +1508,10 @@ def run(settings_path, request, also=None, steps=None, lock=apps_lock, available
         if not refusal_said(refused, out, quiet, settings_path, available):
             return 0
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        out.update(state='failed', message=f'Something went wrong: {exc}. Nothing more was changed. Run setup again.')
+        out.update(
+            state='failed',
+            message=f'Something went wrong: {without_stop(exc)}. Nothing more was changed. Run setup again.',
+        )
     out['log'] = out['log'][-40:]
     write_result(folder, out)
     if out.get('asked', {}).get('change') != 'look' and os.geteuid() == 0:

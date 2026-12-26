@@ -566,5 +566,20 @@ class CopyModeTests(unittest.TestCase):
                 self.assertEqual(source_import.copy_mode(SimpleNamespace(st_mode=0o100000 | original)), copied)
 
 
+class QuotedReasonTests(unittest.TestCase):
+    def test_a_reason_quoted_inside_a_sentence_gives_one_full_stop(self):
+        from neko_common import without_stop
+
+        for reason, quoted in (
+            ('Run setup again.', 'Run setup again'),
+            ('no answer', 'no answer'),
+            ('waiting...', 'waiting...'),
+            (RuntimeError('It failed.'), 'It failed'),
+            ('', ''),
+        ):
+            with self.subTest(reason=reason):
+                self.assertEqual(without_stop(reason), quoted)
+
+
 if __name__ == '__main__':
     unittest.main()

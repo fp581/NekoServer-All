@@ -6,6 +6,7 @@ import hashlib, json, os, platform, re, subprocess, sys, time
 from pathlib import Path
 import selinux_policy
 from neko_common import (
+    without_stop,
     RECOVERY,
     SHARED,
     SYSTEMD_UNITS,
@@ -144,7 +145,7 @@ def take_release_build(project, get=fetch, run=subprocess.run, say=print):
             return True
         trial.unlink(missing_ok=True)
         problem = 'it does not start on this PC'
-    say(f'The release\'s ready-made runtime is not used: {problem}. It is compiled here instead.')
+    say(f'The release\'s ready-made runtime is not used: {without_stop(problem)}. It is compiled here instead.')
     return None if offline else False
 
 

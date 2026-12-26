@@ -14,6 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 from neko_common import (
+    without_stop,
     Fact,
     APP_PORTS,
     SUBTITLES,
@@ -684,7 +685,7 @@ def deployed(context, name, manifest, migration, new_definitions):
             run_cmd([*base, 'restart'], timeout=120)
         context.log(f'Deployed {name} (localhost only); project neko-{name}')
     except Exception as exc:
-        context.log(f'{name} failed: {exc}. Manifest preserved: {dest}; others will continue.')
+        context.log(f'{name} failed: {without_stop(exc)}. Manifest preserved: {dest}; others will continue.')
         return str(exc) if str(exc).startswith(name) else f'{name}: {exc}'
     return None
 

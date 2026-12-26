@@ -16,6 +16,7 @@ from pathlib import Path
 import known_fixes
 from translatable import counted, filled, listed, technical
 from neko_common import (
+    without_stop,
     in_english,
     nextcloud_enabled,
     atomic_json,
@@ -3249,7 +3250,7 @@ def choose_usb(context):
     try:
         chosen = select_external(context.config, inventory, out_fn=context.log)
     except RuntimeError as exc:
-        context.log(f'No offline backup drive yet. {exc}. Setup asks again at the weekly backup step.')
+        context.log(f'No offline backup drive yet. {without_stop(exc)}. Setup asks again at the weekly backup step.')
         return
     if chosen is None:
         # "None for now" is an answer: the weekly copy is left out, and nothing asks again.
