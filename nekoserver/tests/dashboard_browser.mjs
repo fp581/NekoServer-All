@@ -334,6 +334,23 @@ const CHECKS = {
       return [document.documentElement.scrollWidth, document.documentElement.clientWidth, overlap];
     });
   },
+  /* The side menu with every entry in it, in a window of `width` by `height`: the entries that
+     are in sight and not covered, by route. */
+  async menuInSight(browser, { width, height }) {
+    const page = await open(browser, 'home', width);
+    await page.setViewportSize({ width, height });
+    return page.evaluate(() => {
+      const entries = [...document.querySelectorAll('.nav[data-route]')];
+      for (const entry of entries) entry.hidden = false;
+      return entries
+        .filter(entry => {
+          const box = entry.getBoundingClientRect();
+          const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+          return box.bottom <= innerHeight && entry.contains(top);
+        })
+        .map(entry => entry.dataset.route);
+    });
+  },
   /* Ask Neko in a browser without the built-ins `missing`: two questions typed and sent
      (the second goes with the first answer). The questions the page sent, and its errors. */
   async askSent(browser, { missing }) {

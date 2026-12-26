@@ -355,6 +355,18 @@ class DashboardInBrowserTests(unittest.TestCase):
         (keys,) = self.browse(('pageKeys', {'route': 'media', 'id': 'media-folders'}))
         self.assertNotIn('media-unlock', keys)
 
+    def test_the_menu_never_hides_alerts_and_help(self):
+        # With every extra's page in it: all of it in a window 900 pixels high; in a lower one,
+        # or on a tablet's narrow menu, the last two stay at its foot.
+        (whole, low, tablet) = self.browse(
+            ('menuInSight', {'width': 1280, 'height': 900}),
+            ('menuInSight', {'width': 1280, 'height': 620}),
+            ('menuInSight', {'width': 1000, 'height': 700}),
+        )
+        self.assertEqual(len(whole), 18)
+        for seen in (low, tablet):
+            self.assertEqual(seen[-2:], ['attention', 'help'])
+
     def test_a_phone_at_200_percent_zoom_needs_no_sideways_scrolling(self):
         # A 390 px phone at 200% zoom is 195 CSS pixels wide: the cards' badges ("Won't start
         # after a restart", "Not checked yet") stay inside their cards, and no page scrolls
