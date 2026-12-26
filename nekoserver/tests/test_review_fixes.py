@@ -2069,7 +2069,7 @@ class JellyfinOnlyReadinessTests(unittest.TestCase):
             )
             first = next(r for r in rows if r['check'] == 'jellyfin:current_libraries')
             self.assertEqual(first['status'], 'needs_setup')
-            self.assertIn('run  sudo bash install.sh  again to renew it', first['reason'])
+            self.assertIn('Run  sudo bash install.sh  again to renew it', first['reason'])
             self.assertEqual(path.read_text(), 'revoked-key\n')  # untouched
 
 
