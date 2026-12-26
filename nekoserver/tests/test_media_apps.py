@@ -185,7 +185,7 @@ class QuestionTests(unittest.TestCase):
 
     def test_the_drives_step_asks_it_before_the_drives_and_keeps_it_after(self):
         source = (ROOT / 'modules/storage.py').read_text()
-        body = source[source.index("raise RuntimeError('Mount configuration requires root')") :]
+        body = source[source.index('raise RuntimeError(NEEDS_ROOT)') :]
         self.assertLess(body.index('choose_media_apps(context)'), body.index('resolve_storage_identity('))
         self.assertLess(body.index('mount_all(context, specs)'), body.index('remember_media_apps(context)'))
 

@@ -757,7 +757,7 @@ class StoragePageTests(DriveListCase):
                 page['places'][0]['options'][2][1],
                 'On a drive of their own: 2 · Samsung SSD 870, 466 GB SSD, named "apps"',
             )
-            self.assertIn('SMB) are not supported yet', page['network'])
+            self.assertIn('SMB) cannot be used here yet', page['network'])
             # The window sends every line with the first question's answer.
             setup_progress._page['answers'].update({'data_ssd': '2', 'media_hdd': '3', 'usb': '4', 'photos': 'media'})
             storage.resolve_storage_identity(ctx.config, INVENTORY, True, True, never, said.append)
@@ -844,7 +844,9 @@ class StoragePageTests(DriveListCase):
             storage.choose_usb(ctx)
             self.assertIs(ctx.config['photos']['external_backup_wanted'], False)
             ctx.persist_config.assert_called_once()
-            self.assertTrue(any(line.startswith('Offline backup: none, as you chose.') for line in said))
+            self.assertTrue(
+                any(line.startswith('Offline backup: none, as you chose, so there is no weekly copy') for line in said)
+            )
             self.assertNotIn('usb', storage.page_fields(ctx.config))
             # Not asked a second time, by this step or by the weekly backup step.
             with mock.patch('builtins.input', side_effect=AssertionError('asked again')):

@@ -96,7 +96,7 @@ class FolderMountTests(unittest.TestCase):
             mock.patch.object(storage.Path, 'exists', return_value=True),
             mock.patch.object(storage.Path, 'resolve', lambda self, strict=False: self),
         ):
-            with self.assertRaisesRegex(RuntimeError, 'Only the folder /old-share of the drive is mounted'):
+            with self.assertRaisesRegex(RuntimeError, 'Only the folder /old-share of the drive is open'):
                 storage.mount_and_check('aaaa-1111', '/srv/nekoserver', None, 'ext4')
             # A Btrfs subvolume there is what it looks like, and is returned to be saved.
             self.assertEqual(storage.mount_and_check('aaaa-1111', '/srv/nekoserver', None, 'btrfs'), '/old-share')
@@ -164,7 +164,9 @@ class DrivesFolderTests(unittest.TestCase):
                 seen_owner = (seen.st_uid, seen.st_gid)
                 self.assertEqual(seen_owner, owner)
             self.assertEqual(len(said), 1)
-            self.assertIn(f'{top} was closed (0700)', said[0])
+            self.assertIn(
+                f'{top}, where NekoServer opens your extra drives, was closed to other accounts (mode 0700)', said[0]
+            )
             storage.drives_folder_open(self.specs(top, 'd4'), said.append, top, self.LIKE)
             self.assertEqual(len(said), 1, 'said once: the next run finds it open')
 
@@ -459,7 +461,7 @@ class PoolMountTests(unittest.TestCase):
             self.findmnt(answers),
             mock.patch.object(storage, 'call', return_value='btrfs'),
             mock.patch.object(storage.Path, 'exists', return_value=True),
-            self.assertRaisesRegex(RuntimeError, 'belongs to the OS filesystem'),
+            self.assertRaisesRegex(RuntimeError, 'as if it were a drive of its own'),
         ):
             storage.validate_device('root-uuid-1', 'btrfs')
 

@@ -77,13 +77,13 @@ class RecordTests(unittest.TestCase):
         self.assertEqual([spec[1] for spec in storage.mount_specs(mixed)], ['root-0001', 'hdd-0001'])
         # Two drives of their own must still be two filesystems.
         same = settings({'uuid': 'same-0001', 'fstype': 'ext4'}, {'uuid': 'same-0001', 'fstype': 'ext4'})
-        with self.assertRaisesRegex(RuntimeError, 'different UUIDs'):
+        with self.assertRaisesRegex(RuntimeError, 'names one drive, or one folder to open a drive at, twice'):
             storage.mount_specs(same)
 
     def test_linux_reinstalled_or_settings_from_another_pc_stop_setup(self):
         with mock.patch.object(storage, 'system_filesystem', return_value=('root-0001', 'ext4')):
             storage.validate_system_folder('root-0001', 'ext4')
-            with self.assertRaisesRegex(RuntimeError, 'Linux now runs from another filesystem'):
+            with self.assertRaisesRegex(RuntimeError, 'Linux now runs from another one'):
                 storage.validate_system_folder('root-before', 'ext4')
 
 
@@ -164,7 +164,7 @@ class MountTests(unittest.TestCase):
 
     def test_a_drive_of_its_own_is_still_refused_as_a_folder(self):
         self.mounted('/films')
-        with self.assertRaisesRegex(RuntimeError, 'Only the folder /films of the drive is mounted'):
+        with self.assertRaisesRegex(RuntimeError, 'Only the folder /films of the drive is open'):
             storage.mount_and_check('root-0001', '/srv/nekoserver', None, 'ext4')
 
     def test_a_later_check_must_find_the_same_folder(self):
@@ -172,9 +172,9 @@ class MountTests(unittest.TestCase):
         record = role(APPS, APPS)
         self.assertEqual(storage.subvolume_of(record), APPS)
         self.assertEqual(storage.mount_and_check('root-0001', '/srv/nekoserver', APPS, 'ext4', folder=APPS), APPS)
-        with self.assertRaisesRegex(RuntimeError, 'After a restart, a different part of the drive would open'):
+        with self.assertRaisesRegex(RuntimeError, 'after a restart, a different part of the drive would open'):
             storage.mount_and_check('root-0001', '/srv/nekoserver', '/@' + APPS, 'ext4', folder=APPS)
-        with self.assertRaisesRegex(RuntimeError, 'storage subvolume must be the folder findmnt shows'):
+        with self.assertRaisesRegex(RuntimeError, 'must be the folder findmnt shows for that drive'):
             storage.subvolume_of({**record, 'subvolume': 'apps folder'})
 
 

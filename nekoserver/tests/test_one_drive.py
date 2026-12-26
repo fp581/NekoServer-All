@@ -178,8 +178,10 @@ class OneDriveWordsTests(unittest.TestCase):
     def test_the_photos_line_says_what_copies_there_are(self):
         none = storage.photos_on_media(self.one(**{storage.OFFLINE_WANTED: False}))
         self.assertIn('the one drive of this server', none)
-        self.assertNotIn('only copy on another drive', none)
+        self.assertNotIn('The weekly offline backup is the copy on another drive', none)
         self.assertIn('run  sudo bash install.sh  again', none)
         usb = storage.photos_on_media(self.one(external_backup_uuid='usb-1'))
-        self.assertIn('Your only copy on another drive is the weekly offline backup.', usb)
-        self.assertEqual(storage.photos_on_media({'photos': {}}), storage.PHOTOS_ON_MEDIA)
+        self.assertIn('The weekly offline backup is the copy on another drive.', usb)
+        self.assertEqual(
+            storage.photos_on_media({'photos': {}}), storage.PHOTOS_ON_MEDIA + ' ' + storage.OFFLINE_WAITING
+        )

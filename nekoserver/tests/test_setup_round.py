@@ -881,7 +881,7 @@ class DriveSizeTests(unittest.TestCase):
         saved.assert_not_called()
         mounted.assert_not_called()
         fstab.assert_not_called()
-        self.assertNotIn('uuid', config['storage']['data_ssd'])
+        self.assertEqual(config, {**DRIVE_FOLDERS, 'storage': {}})  # as it was: nothing kept from the wrong picks
 
     # A folder of this test's own: a server set up on this PC's /srv/nekoserver (the
     # drive's "docker-engine" folder) would count as the saved drive's, and keep it.
@@ -892,8 +892,8 @@ class DriveSizeTests(unittest.TestCase):
         config, out = self.resolve(['4', 'sdc1', '5', 'sdd1'], config)
         self.assertEqual(config['storage']['data_ssd']['uuid'], 'ssd-0001')
         self.assertIn(
-            'Drive 3 (Cruzer, 16 GB drive, named "SSD"), the drive saved as the apps drive, is too small: it '
-            'needs a drive of at least 22 GB (20 GB free once formatted). Choose the apps drive (your apps, photos and music) again:',
+            'Drive 3 (Cruzer, 16 GB drive, named "SSD"), the drive saved as the apps drive, is too small: '
+            'NekoServer needs one of at least 22 GB (20 GB free once formatted). Choose the apps drive (your apps, photos and music) again:',
             out,
         )
 
@@ -952,7 +952,7 @@ class UnlistedDeviceTests(unittest.TestCase):
 
     def test_a_drive_on_no_known_disk_is_said_plainly(self):
         items = [{'uuid': 'u-1', 'name': 'loop5p1', 'physical_disks': []}]
-        with self.assertRaisesRegex(RuntimeError, r'cannot tell which physical drive /dev/loop5p1 is on .*loop device'):
+        with self.assertRaisesRegex(RuntimeError, r'cannot tell which physical drive /dev/loop5p1 is on.*loop device'):
             storage.own_disks('u-1', items, set(), True)
 
 

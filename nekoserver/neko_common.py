@@ -24,6 +24,22 @@ from pathlib import Path
 
 from translatable import as_given, counted, filled, listed, technical
 
+# What a setup step says when it is run without administrator rights.
+NEEDS_ROOT = 'This part of setup needs administrator rights. Run  sudo bash install.sh .'
+
+
+def command_failed(argv, said):
+    """The words for a command a setup step needs and that did not work: its name and first
+    word only (the rest may hold private values), and its own words last."""
+    return filled(
+        'A command setup needs did not work: {command}. Run setup again. If this comes back, a helper needs what '
+        '{program} said: {said}',
+        command=technical(' '.join(str(word) for word in argv[:2])),
+        program=technical(argv[0]),
+        said=technical(said or 'nothing'),
+    )
+
+
 VERSION = '2.0.0-rc.14'
 
 # "Europe/London", and the one-word zones zoneinfo also ships ("Japan", "CET", "UTC").

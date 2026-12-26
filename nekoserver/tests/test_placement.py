@@ -246,11 +246,11 @@ class DataOnAnyDriveTests(unittest.TestCase):
         # The same rules as the two: a filesystem of its own, a Linux one.
         clone = self.placed(movies='d3')
         clone['storage']['d3']['uuid'] = golden.HDD_UUID
-        with self.assertRaisesRegex(RuntimeError, 'different UUIDs'):
+        with self.assertRaisesRegex(RuntimeError, 'names one drive, or one folder to open a drive at, twice'):
             storage.mount_specs(clone)
         wrong = self.placed(movies='d3')
         wrong['storage']['d3']['fstype'] = 'ntfs'
-        with self.assertRaisesRegex(RuntimeError, 'storage.d3.fstype must be ext4, xfs or btrfs'):
+        with self.assertRaisesRegex(RuntimeError, '"fstype" of "d3" .* must be ext4, xfs or btrfs'):
             storage.mount_specs(wrong)
 
     def test_every_job_is_told_the_folders_and_checks_the_drive(self):

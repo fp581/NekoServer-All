@@ -52,8 +52,8 @@ class BindLinesTests(unittest.TestCase):
         self.assertEqual(
             notes,
             [
-                '/srv/nekoserver: the earlier drive (UUID=dead) is not connected; its line in /etc/fstab is '
-                f'replaced by one for the folder {APPS} on the system drive'
+                '/srv/nekoserver: the earlier drive (UUID=dead) is not connected. Its line in /etc/fstab is '
+                f'replaced by one for the folder {APPS} on the system drive.'
             ],
         )
         theirs = '/home/me /srv/nekoserver none bind 0 0'
