@@ -1,4 +1,4 @@
-"""Everything connected to this PC, as setup shows it before it asks for a drive.
+"""Everything connected to this server, as setup shows it before it asks for a drive.
 
 One table serves every drive question. The terminal prints it and the setup window
 draws it; each role (the app SSD, the media HDD, the USB backup drive) is chosen by a
@@ -269,7 +269,7 @@ def shared_rows(config):
     ]
 
 
-# A network share mounted on this PC by hand or by the desktop: listed, with why it is no
+# A network share mounted on this server by hand or by the desktop: listed, with why it is no
 # drive for NekoServer's roles, so the person is not left wondering where it went.
 NETWORK_FILESYSTEMS = ('nfs', 'nfs4', 'cifs', 'smb3')
 SHARE_NOT_A_DRIVE = Verdict(
@@ -347,7 +347,7 @@ def not_a_drive(top):
 
 
 def rows(inventory, config, items=None, look=None):
-    """Every drive connected to this PC, in lsblk's order, each with the number it is
+    """Every drive connected to this server, in lsblk's order, each with the number it is
     chosen by: the disk Linux runs from (one row), every filesystem on the other disks,
     every disk with nothing on it yet, and the folders a NAS shares. `items`: the drives
     setup may use as it found them already (modules/storage.discover_filesystems)."""
@@ -604,7 +604,7 @@ SYSTEM_NOT_OFFLINE = 'it is the system drive, and the offline backup must be a d
 # Said after SYSTEM_DISK on a PC that keeps snapshots of that disk (1.0.1, seen on CachyOS:
 # Btrfs with snapper). The snapshots hold NekoServer's folder as well.
 SYSTEM_SNAPSHOTS = (
-    'This PC also takes snapshots of that drive ({tools}), and they would hold what NekoServer stores there too. '
+    'This server also takes snapshots of that drive ({tools}), and they would hold what NekoServer stores there too. '
     'Files you delete later go on taking room until the snapshots holding them are deleted, and going back to a '
     'snapshot takes the apps and their files back to that day as well.'
 )
@@ -612,7 +612,7 @@ SYSTEM_FILESYSTEMS = ('ext4', 'xfs', 'btrfs')
 
 
 def system_caution():
-    """What choosing the disk Linux runs from means, with the snapshots a tool on this PC
+    """What choosing the disk Linux runs from means, with the snapshots a tool on this server
     keeps of it (modules/storage.system_snapshots) when NekoServer's folder is in them."""
     from modules import storage
 
@@ -717,7 +717,7 @@ def drive_verdict(row, key, config):
         return busy
     if key == 'data_ssd' and device.get('network'):
         return (
-            'it is on the NAS, and the apps drive must be connected to this PC (by USB 3, or '
+            'it is on the NAS, and the apps drive must be connected to this server (by USB 3, or '
             'inside it): it holds the databases and is what makes the apps fast'
         )
     other = (config.get('storage', {}).get('media_hdd' if key == 'data_ssd' else 'data_ssd') or {}).get('uuid')
@@ -802,7 +802,7 @@ def shown_as(table, config):
     """shown, each line with its kind for the setup window (setup_progress.lines_as):
     a drive's line is a choice, its details Linux's names, the rest words for the person."""
     said = setup_progress.SAID
-    lines = [(said, 'Everything connected to this PC:')]
+    lines = [(said, 'Everything connected to this server:')]
     for row in table:
         lines.append((setup_progress.CHOICE, f"  {row['number']}) {words(row)} - {state(row, config)}"))
         if how_to(row, config):
@@ -966,12 +966,12 @@ def recommended(table, config):
     gets a sensible layout: {'data_ssd': row or None, 'media_hdd': ..., 'usb': ...}.
 
     The media and backups get the biggest drive of their own that can hold them (one inside
-    this PC before a USB drive, and either before one on a NAS); the apps get an SSD among the
-    others inside this PC, the biggest, else another drive inside it, else the disk Linux runs
+    this server before a USB drive, and either before one on a NAS); the apps get an SSD among the
+    others inside this server, the biggest, else another drive inside it, else the disk Linux runs
     from, and a USB drive only when that cannot hold them (apps_drive); the offline backup gets
     a USB drive that is neither. With three drives that is the classic three-drive layout.
     The disk Linux runs from is recommended only where no drive of its own can have the role
-    (for the apps: none inside this PC); with one
+    (for the apps: none inside this server); with one
     drive of its own, both are on it, unless that drive is a hard disk and Linux runs from
     an SSD with room for the apps: the apps then stay on the SSD (apps_beside_media). A
     role that has its drive already keeps it, and that drive is offered for no other."""
@@ -1002,7 +1002,7 @@ def chosen_before_back(table, config):
 
 
 def apps_drive(table, config, chosen):
-    """The apps' drive: the best one inside this PC of their own (an SSD first), else the disk
+    """The apps' drive: the best one inside this server of their own (an SSD first), else the disk
     Linux runs from when it can hold them, and only then a USB drive: a USB drive can be
     unplugged or knocked loose, and it is the one to keep for the offline backup."""
     inside = [row for row in drives_of_their_own(table, 'data_ssd', config, chosen) if row['kind'] != 'usb']

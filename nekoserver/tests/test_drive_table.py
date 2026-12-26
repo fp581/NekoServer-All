@@ -379,8 +379,8 @@ class QuestionTests(DriveListCase):
         talk = Conversation(['2', 'sda1', '3', 'sdb1', '4', 'sdc1'])
         config = self.first_run(talk)
         photo_backup.select_external(config, INVENTORY, talk.ask, talk.out)
-        self.assertEqual(talk.lines.count('Everything connected to this PC:'), 1)
-        self.assertEqual(talk.lines[0], 'Everything connected to this PC:')
+        self.assertEqual(talk.lines.count('Everything connected to this server:'), 1)
+        self.assertEqual(talk.lines[0], 'Everything connected to this server:')
         self.assertIn(drive_table.NAMES_CHANGE, talk.lines)
         self.assertIn(drive_table.NEVER_FORMATS, talk.lines)
         # A drive plugged in since the list was shown: the list is shown again.
@@ -389,7 +389,7 @@ class QuestionTests(DriveListCase):
         config['photos'] = {}
         again = Conversation(['', ''])
         photo_backup.select_external(config, more, again.ask, again.out)
-        self.assertEqual(again.lines[0], 'Everything connected to this PC:')
+        self.assertEqual(again.lines[0], 'Everything connected to this server:')
 
     def test_the_apps_are_never_recommended_onto_a_hard_disk_in_place_of_linuxs_ssd(self):
         """With an SSD Linux runs from and one hard disk, the apps are not recommended onto the

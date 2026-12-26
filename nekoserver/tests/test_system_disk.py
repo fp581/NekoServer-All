@@ -311,7 +311,7 @@ class SnapshotTests(unittest.TestCase):
         with mock.patch.object(storage, 'system_snapshots', return_value=['snapper']):
             said = drive_table.system_caution()
         self.assertTrue(
-            said.startswith(drive_table.SYSTEM_DISK + ' This PC also takes snapshots of that drive (snapper)')
+            said.startswith(drive_table.SYSTEM_DISK + ' This server also takes snapshots of that drive (snapper)')
         )
         self.assertIn('Files you delete later go on taking room until the snapshots holding them are deleted', said)
         self.assertIn('going back to a snapshot takes the apps and their files back to that day as well', said)

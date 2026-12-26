@@ -788,7 +788,7 @@ class DriveSizeTests(unittest.TestCase):
         config, out = self.resolve(['3', '4', 'sdc1', '5', 'sdd1'])
         self.assertEqual(config['storage']['data_ssd']['uuid'], 'ssd-0001')
         self.assertEqual(config['storage']['media_hdd']['uuid'], 'hdd-0001')
-        self.assertEqual(out[0], 'Everything connected to this PC:')  # the list comes first
+        self.assertEqual(out[0], 'Everything connected to this server:')  # the list comes first
         self.assertIn(
             'Now choose the drive for your apps, your photos and your music (the apps drive). It needs at least 20 GB free '
             '(a drive of 22 GB or more). 100 GB or more is recommended.',

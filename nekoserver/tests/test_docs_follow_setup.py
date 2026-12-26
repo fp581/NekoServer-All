@@ -86,7 +86,7 @@ class DriveListTests(unittest.TestCase):
 
     def test_the_example_is_what_setup_prints(self):
         text = doc('GUIDED-SETUP.md')
-        example = text.split('```text\nEverything connected to this PC:\n')[1].split('```')[0]
+        example = text.split('```text\nEverything connected to this server:\n')[1].split('```')[0]
         printed = (ROOT / 'tests/golden/drive-questions.txt').read_text().splitlines()
         self.assertGreater(len(example.splitlines()), 5)
         for line in example.splitlines():

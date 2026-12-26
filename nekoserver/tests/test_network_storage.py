@@ -636,7 +636,7 @@ class DriveStepTests(unittest.TestCase):
 
         self.assertEqual((can_be('data_ssd'), can_be('media_hdd')), (['ssd-1'], ['ssd-1', 'nas-1']))
         nas = next(row for row in table if row['uuid'] == 'nas-1')
-        self.assertIn('the apps drive must be connected to this PC', drive_table.verdict(nas, 'data_ssd', config))
+        self.assertIn('the apps drive must be connected to this server', drive_table.verdict(nas, 'data_ssd', config))
         # With the only local drive taken, nothing is left for the SSD: said, not asked.
         taken = {**config, 'storage': {'media_hdd': {'uuid': 'ssd-1'}}}
         with self.assertRaisesRegex(RuntimeError, 'it is on the NAS, and the apps drive must be'):
