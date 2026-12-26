@@ -4,6 +4,10 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+- Setup no longer leaves Sonarr stopping and starting without end after it saves Sonarr's login (seen on a slow PC, with the processor at full load): it restarts the app's container instead of asking the app to restart itself. Radarr, Lidarr and Prowlarr are restarted the same way.
+- On a slow or busy PC, Docker gets a minute to say how the apps are, not 15 seconds, so setup's finishing page no longer says that Docker did not answer when it was only slow.
+- The dashboard and setup no longer make Docker add up the size of every app's files each time they ask how the apps are. On a busy PC that took about 19 seconds, and the dashboard then showed the alert "Docker is not answering" and advised restarting Docker while everything was running.
+
 ## v2.0.0-rc.14
 
 Fixes for what the owner's outside review found in rc.13. No new features. What changes for an owner: a test you put off never hides an answer you gave before, **Restore tried** counts each restore test and each Family Nest by itself, and setup's finishing page gives addresses that work from the computer you are sitting at.

@@ -147,7 +147,7 @@ def load_json(path):
 
 
 def docker_info(config):
-    rc, out = health.run(recovery_tools.DOCKER + ['info', '--format', '{{json .}}'], 15)
+    rc, out = health.run(recovery_tools.DOCKER + ['info', '--format', '{{json .}}'], health.DOCKER_ANSWERS)
     try:
         value = json.loads(out)
     except ValueError:
@@ -315,12 +315,12 @@ def container_state(config, app, svc, photos):
             '--filter',
             'label=com.docker.compose.service=' + svc,
         ],
-        15,
+        health.DOCKER_ANSWERS,
     )
     ids = out.splitlines()
     if not (rc == 0 and len(ids) == 1 and re.fullmatch(r'[a-f0-9]{12,64}', ids[0])):
         return 'fail', False
-    rc, out = health.run(recovery_tools.DOCKER + ['inspect', ids[0]], 15)
+    rc, out = health.run(recovery_tools.DOCKER + ['inspect', ids[0]], health.DOCKER_ANSWERS)
     try:
         values = json.loads(out)
         v = values[0] if rc == 0 and isinstance(values, list) and len(values) == 1 else {}
@@ -820,13 +820,13 @@ def log_rotation():
     """Containers whose logs have no size limit, or None if Docker cannot be read."""
     from modules import docker as docker_module
 
-    rc, ids = health.run(['docker', 'ps', '-aq', '--no-trunc'], 20)
+    rc, ids = health.run(['docker', 'ps', '-aq', '--no-trunc'], health.DOCKER_ANSWERS)
     # rc is None when Docker is not installed (or did not answer): nothing was checked.
     if rc != 0:
         return None
     if not ids.split():
         return []
-    rc, out = health.run(['docker', 'inspect', *ids.split()], 30)
+    rc, out = health.run(['docker', 'inspect', *ids.split()], health.DOCKER_ANSWERS)
     try:
         return docker_module.unbounded_logs(json.loads(out)) if rc == 0 else None
     except ValueError:
