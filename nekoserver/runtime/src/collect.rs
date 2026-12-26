@@ -2369,7 +2369,7 @@ fn undone_reason(saved: &Value) -> String {
     // Whole: the report keeps each of the night's failures whole within its 300.
     filled(
         "{undone} Reason: {why}.",
-        &[("undone", &UNDONE), ("why", &whole(why, 300))],
+        &[("undone", &UNDONE), ("why", &capitalised(&whole(why, 300)))],
     )
 }
 /// An app update that was undone, with every app working again (the report's "rolled_back").
@@ -6231,7 +6231,7 @@ mod change_alert_tests {
         );
         assert_eq!(
             raised("media_photos", "needs_you"),
-            ["Photos was added and needs something from you"]
+            ["Photos was added and needs action from you"]
         );
         assert!(raised("media_photos", "installed").is_empty());
         assert!(raised("", "unfinished").is_empty());
@@ -6590,7 +6590,7 @@ mod os_tests {
             "Shared folder nas:/tank is not responding"
         );
         let detail = text(&found[0]["detail"]);
-        assert!(detail.starts_with("/mnt/tank/films on nas:/tank is not connected. Jellyfin, Radarr are stopped until it is connected again"), "{detail}");
+        assert!(detail.starts_with("/mnt/tank/films on nas:/tank is not connected. Jellyfin and Radarr are stopped until the folder is connected again"), "{detail}");
         // Held on purpose: those two; Navidrome, stopped for another reason, is not.
         assert_eq!(names_of(&held_apps(&s)), ["Jellyfin", "Radarr"]);
         // No report: nothing said, nothing held.
@@ -7037,7 +7037,7 @@ mod os_tests {
             (shown[0]["level"].as_str(), shown[0]["title"].as_str()),
             (
                 Some("critical"),
-                Some("Phone access is signed out of Tailscale")
+                Some("Phone access stopped: Tailscale is signed out")
             )
         );
         let never = login_state(
@@ -7905,7 +7905,7 @@ mod os_tests {
         );
         assert_eq!(
             failure_reason(&json!({})),
-            "The last run failed. Its log says why."
+            "The last run failed. Its log shows why."
         );
     }
     #[test]
@@ -7951,10 +7951,13 @@ mod os_tests {
             offline.contains("Check that your router and internet connection work"),
             "{offline}"
         );
-        assert!(offline.contains("sent by themselves"), "{offline}");
+        assert!(offline.contains("sent automatically"), "{offline}");
         for refused in [json!("refused"), Value::Null] {
             let detail = said(refused);
-            assert!(detail.contains("setup asks for them again"), "{detail}");
+            assert!(
+                detail.contains("asks for the topic's address or access token again"),
+                "{detail}"
+            );
         }
     }
     /// A new router gave the PC another address at home: the home gateway and the shared
@@ -8025,7 +8028,7 @@ mod os_tests {
             shown[0]["title"],
             "Your server is running on battery power (41% left)"
         );
-        assert!(text(&shown[0]["detail"]).contains("Plug the charger in"));
+        assert!(text(&shown[0]["detail"]).contains("Plug in the charger"));
         assert_eq!(battery(&dir.join("none")), json!({"discharging": false}));
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -8806,10 +8809,7 @@ mod user_panel_tests {
         let s = silent(700.0);
         assert_eq!(s["applications"][0]["state"], "docker_down");
         let shown = alerts(&s);
-        assert_eq!(
-            shown[0]["title"],
-            "Docker is not answering, so the apps' state is not known"
-        );
+        assert_eq!(shown[0]["title"], "Docker is not responding");
         assert_eq!(shown[0]["id"], "startup:docker.service:silent");
         assert!(text(&shown[0]["detail"]).contains("sudo systemctl restart docker"));
     }
@@ -8898,7 +8898,7 @@ mod user_panel_tests {
         // A reason led by an app's id names the app as the page does.
         let qbit = json!({"reason": "qbittorrent 5.1.4-r0-ls400: refused; undone"});
         assert!(
-            undone_reason(&qbit).ends_with(" Why: qBittorrent 5.1.4-r0-ls400: refused; undone."),
+            undone_reason(&qbit).ends_with(" Reason: qBittorrent 5.1.4-r0-ls400: refused; undone."),
             "{}",
             undone_reason(&qbit)
         );
@@ -9006,7 +9006,7 @@ mod round_two_tests {
         );
         assert_eq!(
             said("missing /mnt/nekoserver-media/photos"),
-            "Failed: missing /mnt/nekoserver-media/photos"
+            "It failed: missing /mnt/nekoserver-media/photos"
         );
         // What the runtime's own sanitize leaves of a long reason.
         let long = format!("{}. {}", "First part".repeat(20), "more words ".repeat(30));
@@ -9286,7 +9286,7 @@ mod round_two_tests {
         );
         assert_eq!(
             alerts(&row(2))[0]["title"],
-            "USB photo copy: 2 files are damaged or missing"
+            "USB photo copy: 2 files failed the file check or are missing"
         );
         assert!(!alerts(&row(2))[0].to_string().contains("a.jpg"));
         // Files the USB drive has no room for are said as that, with what to do.
@@ -9722,7 +9722,7 @@ mod behaviour_pins {
         "critical", "critical", "critical", "warning", "warning", "warning", "critical", "warning",
         "warning", "warning",
     ];
-    const PINNED_WORDS: &str = "0da5a0996d2a929c3e283537160d945070bb4c5b7e9eaefb9e42bca1e5f5e05d";
+    const PINNED_WORDS: &str = "ddde57799d441a3c48bb428dbada4e3e09241cfac00238f7b18fafd632b7933b";
 }
 /// Tests of the short functions split out of `applications` and `backups`.
 #[cfg(test)]
@@ -9812,14 +9812,14 @@ mod split_helpers {
             job_reason("music", &none, ("pass", false), true, true),
             Some(overdue_reason(
                 "music",
-                "It has not worked once since it was set up"
+                "It hasn't completed once since it was set up."
             ))
         );
         assert_eq!(
             job_reason("music", &none, ("pass", false), false, true),
             Some(overdue_reason(
                 "music",
-                "Its last successful run is too long ago"
+                "It is overdue: its last completed run was too long ago."
             ))
         );
         // The report's own word comes first: a failure, an undone update, a part done.
@@ -10408,7 +10408,7 @@ mod split_tests {
             .starts_with("The nest refused"));
         assert_eq!(
             crate::notify::label_of("nest:backup:first").unwrap(),
-            "Family Nest: your backups to a nest need you"
+            "Your backups to a Family Nest need attention."
         );
     }
 

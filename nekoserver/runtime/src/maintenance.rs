@@ -12332,7 +12332,7 @@ mod split_helpers {
         // A container that stopped or kept restarting gets no advice to wait longer.
         assert_eq!(
             not_ready("qbittorrent", 300, &Error::new("refused"), false).to_string(),
-            "qbittorrent was not ready after 5 minutes (refused). Its container stopped or kept restarting, so this version does not start on your server"
+            "qbittorrent was not ready after 5 minutes (refused). Its container stopped or kept restarting, so this version doesn't start on your server"
         );
     }
 }

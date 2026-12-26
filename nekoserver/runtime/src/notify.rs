@@ -1440,7 +1440,7 @@ mod tests {
         );
         assert_eq!(
             label("startup:docker.service:silent").unwrap(),
-            "Apps (Docker): not answering"
+            "Apps (Docker) is not responding."
         );
         let alert = json!([{"id":"startup:smb.service:failed","level":"critical"}]);
         let (_, e) = plan(&snapshot(1000., alert), &json!({}), 1000., 0, 43200);
@@ -1763,7 +1763,7 @@ mod review_tests {
         );
         assert_eq!(
             label("cards:quiet").as_deref(),
-            Some("Backup cards: nothing saved to a card for 30 days")
+            Some("No backup card written for a while.")
         );
         let entries = json!({});
         let quiet = vec![("cards:quiet".to_string(), false, "warning".to_string())];

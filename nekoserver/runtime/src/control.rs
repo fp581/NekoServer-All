@@ -2821,7 +2821,7 @@ mod tests {
         assert!(
             said("app_update_check", false).starts_with("The check for app updates couldn't start")
         );
-        assert!(said("app_update_check", true).starts_with("Looking for new versions now"));
+        assert!(said("app_update_check", true).starts_with("Checking for app updates now"));
     }
 
     #[test]

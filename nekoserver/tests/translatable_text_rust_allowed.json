@@ -39,6 +39,9 @@
   "partial_reason": {
    "English list": 2,
    "case change": 3
+  },
+  "undone_reason": {
+   "case change": 1
   }
  },
  "common.rs": {

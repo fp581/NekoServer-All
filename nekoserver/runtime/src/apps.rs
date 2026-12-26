@@ -1005,8 +1005,8 @@ mod tests {
         assert!(said().starts_with("An app update (the update night"));
         // An app update names the apps it updates, and says where to see how it went.
         fs::write(&files[0], r#"{"models": {"immich": {}, "jellyfin": {}}}"#).unwrap();
-        assert!(said().starts_with("An app update of Immich, Jellyfin (the update night"));
-        assert!(said().contains("undoes it if it failed, on its own and tries again every hour"));
+        assert!(said().starts_with("An app update of Immich and Jellyfin (the update night"));
+        assert!(said().contains("undoes it if it failed, on its own, and tries again every hour"));
         assert!(said().contains("Updates page"));
         // The monthly check is said as itself: it updates nothing, so nothing is undone.
         fs::write(&files[0], r#"{"kind":"audit","models":{"jellyfin":{}}}"#).unwrap();

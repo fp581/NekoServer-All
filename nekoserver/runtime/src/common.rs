@@ -3366,7 +3366,7 @@ sys.stdin.read()",
         child.wait().unwrap();
         assert_eq!(named, "the weekly USB copy");
         assert!(
-            waited.starts_with("The weekly USB copy was still running"),
+            waited.contains("didn't start: the weekly USB copy was still running"),
             "{waited}"
         );
         // Something else in the lock's place is said as that, and not waited for.
