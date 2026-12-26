@@ -45,10 +45,10 @@ ALREADY = '{path} is already connected for your {words}.'  # the dashboard's pag
 BACKED_UP = {True: 'copied each night with the music backup.', False: 'not backed up by NekoServer.'}
 
 
-# Where the music backup question's words put the folder: setup asks it of a NAS share, the
-# Media folders page of a folder made on an Extra drive too (hint_made).
-SHARE_PLACE = 'on the network share'
-MADE_PLACE = 'in the new folder'
+# The music backup question's two cases (questions.py variants): setup asks it of a NAS share,
+# the Media folders page of a folder made on an Extra drive too (hint_made).
+SHARE_PLACE = 'share'
+MADE_PLACE = 'made'
 
 
 def backup_question():
@@ -56,12 +56,12 @@ def backup_question():
     words, for the dashboard's Media folders page to ask the same: {'title', 'hint',
     'hint_made' (its words for a folder made on an Extra drive), 'choices': [{'backup':
     True/False, 'label'}]}, the first one being Enter's."""
-    asked = questions.words('existing_backup', what='music', where=SHARE_PLACE)
+    asked = questions.words('existing_backup', variant=SHARE_PLACE)
     labels = dict(asked['choices'])
     return {
         'title': asked['title'],
         'hint': asked['hint'],
-        'hint_made': questions.words('existing_backup', what='music', where=MADE_PLACE)['hint'],
+        'hint_made': questions.words('existing_backup', variant=MADE_PLACE)['hint'],
         'choices': [{'backup': True, 'label': labels[FIRST]}, {'backup': False, 'label': labels[SECOND]}],
     }
 
@@ -136,7 +136,7 @@ def folder_found(config, kind, words, asking, key='existing_folder', new_files=F
     more words for the question."""
     prompt, output = asking
     for _ in range(tries):
-        folder = typed_folder(typed(key, prompt, what=words, **values))
+        folder = typed_folder(typed(key, prompt, variant=kind, **values))
         if not folder:
             return None
         try:
@@ -154,7 +154,7 @@ def another_place(config, kind, words, asking):
     library, or the entry of another folder of theirs, checked for writing."""
     _, output = asking
     place = None
-    if picked('existing_new_place', asking, what=words) == SECOND:
+    if picked('existing_new_place', asking, variant=kind) == SECOND:
         place = folder_found(config, kind, words, asking, key='existing_new_folder', new_files=True)
     if place and place['new_files']['ok']:
         output(place['new_files']['note'])
@@ -224,7 +224,7 @@ def one_folder(config, kind, words, found, asking):
     page says the same words)."""
     prompt, output = asking
     where = f" ({found['share']})" if on_network_share(found) and found['share'] != found['path'] else ''
-    if picked('existing_use', asking, what=words) == SECOND:
+    if picked('existing_use', asking, variant=kind) == SECOND:
         wanted = {'holds': kind, 'path': found['path']}
         config[COPIES] = [*[c for c in config.get(COPIES) or [] if c != wanted], wanted]
         output(f"Your {words}: {found['path']}{where}. {COPIED_LATER}")
@@ -234,7 +234,7 @@ def one_folder(config, kind, words, found, asking):
         return
     output(f"Your {words}: {found['path']}{where}. {IN_PLACE}")
     entries = [existing_media.entry_for(kind, found)]
-    if downloads(config, kind) and questions.yes_no('existing_new_files', prompt, output, what=words):
+    if downloads(config, kind) and questions.yes_no('existing_new_files', prompt, output, variant=kind):
         entries = with_new_files(config, kind, words, found, asking)
     if len(connected(config, kind)) + len(entries) > existing_media.FOLDERS_PER_KIND:
         # No room for a folder of its own for the new ones: this folder is used, read-only.
@@ -244,7 +244,7 @@ def one_folder(config, kind, words, found, asking):
         # On a network share: asked once whether the music
         # backup copies it too; yes unless "No". Films and shows have no NekoServer backup
         # job, so they are not asked about and stay listed as not backed up.
-        backed_up = picked('existing_backup', asking, what=words, where=SHARE_PLACE) == FIRST
+        backed_up = picked('existing_backup', asking, variant=SHARE_PLACE) == FIRST
         entries = [{**entry, 'backup': backed_up} for entry in entries]
         output(f'Your {words}: {BACKED_UP[backed_up]}')
     staying = existing_media.download_only(config, kind) if any(e['new_files'] for e in entries) else None

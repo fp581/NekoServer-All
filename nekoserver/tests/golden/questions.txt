@@ -4,16 +4,16 @@ account-setup.py
     Press Enter to hide it (the screen is cleared).
     Type a number to show that login (press Enter to stop):
 account_store.py
-    Password for {name} (it is not shown while you type):
-    The same password once more:
+    Password for {app} (it is not shown while you type):
+    Confirm password:
     What email address do you want to sign in to {app} with? — This is the name of your account. Whether {app} can send you email, such as a password reset, depends on its own settings. | What user name do you want for {app}?
-    Password for {name} (it is not shown while you type):
-    The same password once more:
+    Password for {app} (it is not shown while you type):
+    Confirm password:
     NekoServer couldn't sign in to {app} with the saved credentials. What now? — If you changed the password in {app} yourself, tell NekoServer the new one.
-    {OTHERS[key]} (it is not shown while you type):
-    The same once more:
-    {BACKUP_NAME} (at least {least} characters; it is not shown while you type):
-    The same once more:
+    {secret} (it is not shown while you type):
+    Confirm PIN: | Confirm password:
+    Backup password (at least {least} characters; it is not shown while you type):
+    Confirm password:
 backup_origin.py
     Type yes to allow deleting them:
 backup_secrets.py
@@ -27,7 +27,7 @@ download_vpn.py
 drive_table.py
     Press Enter when the drive is ready and setup looks again (type stop to end setup):
 existing_page.py
-    Save new {what} here too? — New downloads go into this folder. The files already there stay where they are.
+    Save new films here too? — New downloads go into this folder. The files already there stay where they are. | Save new shows here too? — New downloads go into this folder. The files already there stay where they are. | Save new music here too? — New downloads go into this folder. The files already there stay where they are.
     Do you already have films, shows or music that this server should use? — On this PC, on another drive, or on a NAS (a storage device on your home network) whose folder is connected to this PC. Nothing in your folder is changed.
 guided_setup.py
     Show a login now? Type its number (Enter alone: go on):
@@ -82,7 +82,7 @@ modules/tv.py
     Did everything work on the TV? — Steam, the controller, and the picture and sound.
 music-setup.py
     Listener username:
-    Listener password (never saved as plaintext):
+    Listener password (this saves only a token made from it, not the password):
 p2p_stream.py
     Paste your TMDB API key, to stream what the server does not have — Jellyfin looks up films and shows you do not have at TMDB, a free film database. Make an account at themoviedb.org, then open Settings, API, and copy the API key. Jellyfin saves it in its own settings.
 questions.py

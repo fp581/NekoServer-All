@@ -62,6 +62,8 @@ STEAM = 'Steam on your TV'
 #   example values for the {names} in the words, for tests that show the question
 #   above   the question is about what setup listed just before it: the window shows that list too
 #   screen  where in setup it comes
+#   variants  {case: the fields above for it}: the question written whole for each case
+#           (a kind of media, say), chosen by the value `variant`
 #   main    the answer the window shows as its main button, when it is not "yes": the
 #           terminal's default, or the safe answer (a drive lost for good, a restore)
 Q = {
@@ -388,32 +390,63 @@ Q = {
         'yes': 'Yes, I have some',
         'no': 'No, start empty',
     },
+    # The questions about one kind (variant: movies, tv or music), each written whole for it.
     'existing_folder': {
         'screen': YOUR_MEDIA,
-        'title': 'Which folder holds your {what}?',
-        'hint': 'The folder as this PC sees it, such as /mnt/tank/{what}. For a NAS that is where its '
-        'shared folder is connected here, not its network address.',
         'kind': 'text',
         'send': USE_FOLDER,
         'skip': '',
-        'skip_label': 'I have no {what}',
         'how': 'Type the folder, then press Enter. Enter alone when you have none.',
-        'example': {'what': 'films'},
+        'variants': {
+            'movies': {
+                'title': 'Which folder holds your films?',
+                'hint': 'The folder as this PC sees it, such as /mnt/tank/films. For a NAS that is where its shared '
+                'folder is connected here, not its network address.',
+                'skip_label': 'I have no films',
+            },
+            'tv': {
+                'title': 'Which folder holds your shows?',
+                'hint': 'The folder as this PC sees it, such as /mnt/tank/shows. For a NAS that is where its shared '
+                'folder is connected here, not its network address.',
+                'skip_label': 'I have no shows',
+            },
+            'music': {
+                'title': 'Which folder holds your music?',
+                'hint': 'The folder as this PC sees it, such as /mnt/tank/music. For a NAS that is where its shared '
+                'folder is connected here, not its network address.',
+                'skip_label': 'I have no music',
+            },
+        },
+        'example': {'variant': 'movies'},
     },
     'existing_more_folder': {
         'screen': YOUR_MEDIA,
-        'title': 'Do you have {what} in another folder?',
-        'hint': 'Your {what} can be in up to {cap} folders, each one used where it is. Nothing in them is changed.',
         'kind': 'text',
         'send': USE_FOLDER,
         'skip': '',
         'skip_label': 'Done adding folders',
         'how': 'Type the folder, then press Enter. Enter alone when there are no more.',
-        'example': {'what': 'films', 'cap': 8},
+        'variants': {
+            'movies': {
+                'title': 'Do you have films in another folder?',
+                'hint': 'Your films can be in up to {cap} folders, each one used where it is. Nothing in them is '
+                'changed.',
+            },
+            'tv': {
+                'title': 'Do you have shows in another folder?',
+                'hint': 'Your shows can be in up to {cap} folders, each one used where it is. Nothing in them is '
+                'changed.',
+            },
+            'music': {
+                'title': 'Do you have music in another folder?',
+                'hint': 'Your music can be in up to {cap} folders, each one used where it is. Nothing in them is '
+                'changed.',
+            },
+        },
+        'example': {'variant': 'movies', 'cap': 8},
     },
     'existing_use': {
         'screen': YOUR_MEDIA,
-        'title': 'How should this server use your {what}?',
         'hint': 'Your folder stays as it is either way.',
         'kind': 'choice',
         'choices': [
@@ -422,47 +455,76 @@ Q = {
         ],
         'how': FIRST_OF_TWO,
         'first': True,
-        'example': {'what': 'films'},
+        'variants': {
+            'movies': {'title': 'How should this server use your films?'},
+            'tv': {'title': 'How should this server use your shows?'},
+            'music': {'title': 'How should this server use your music?'},
+        },
+        'example': {'variant': 'movies'},
     },
     'existing_backup': {
         'screen': YOUR_MEDIA,
         'title': 'Back this up too?',
-        'hint': 'Your {what} {where} can be copied each night with the music backup, onto the '
-        "backups' drive. That needs as much room there as the folder takes. Nothing in your folder is changed.",
         'kind': 'choice',
         'choices': [('1', 'Yes, back it up (recommended)'), ('2', 'No, I keep my own copy')],
         'how': FIRST_OF_TWO,
         'first': True,
-        'example': {'what': 'music', 'where': 'on the network share'},
+        # Asked of music on a NAS share; the dashboard's Media folders page asks it of a
+        # folder made on an Extra drive too (variant "made").
+        'variants': {
+            'share': {
+                'hint': "Your music on the network share can be copied each night with the music backup, onto the "
+                "backups' drive. That needs as much room there as the folder takes. Nothing in your folder is "
+                'changed.',
+            },
+            'made': {
+                'hint': "Your music in the new folder can be copied each night with the music backup, onto the "
+                "backups' drive. That needs as much room there as the folder takes. Nothing in your folder is "
+                'changed.',
+            },
+        },
+        'example': {'variant': 'share'},
     },
     'existing_new_files': {
         'screen': YOUR_MEDIA,
-        'title': 'Save new {what} here too?',
         'hint': 'New downloads go into this folder. The files already there stay where they are.',
         'kind': 'yesno',
         'yes': 'Yes, save new ones here',
         'no': 'No, in the NekoServer library',
-        'example': {'what': 'films'},
+        'variants': {
+            'movies': {'title': 'Save new films here too?'},
+            'tv': {'title': 'Save new shows here too?'},
+            'music': {'title': 'Save new music here too?'},
+        },
+        'example': {'variant': 'movies'},
     },
     'existing_new_place': {
         'screen': YOUR_MEDIA,
-        'title': 'Where should new {what} be saved?',
         'kind': 'choice',
         'choices': [('1', 'In the NekoServer library'), ('2', 'In another folder of mine')],
         'how': FIRST_OF_TWO,
         'first': True,
-        'example': {'what': 'films'},
+        'variants': {
+            'movies': {'title': 'Where should new films be saved?'},
+            'tv': {'title': 'Where should new shows be saved?'},
+            'music': {'title': 'Where should new music be saved?'},
+        },
+        'example': {'variant': 'movies'},
     },
     'existing_new_folder': {
         'screen': YOUR_MEDIA,
-        'title': 'Which folder should new {what} be saved in?',
         'hint': 'The folder as this PC sees it. The apps must be able to write there.',
         'kind': 'text',
         'send': USE_FOLDER,
         'skip': '',
         'skip_label': 'Save them in the NekoServer library',
         'how': 'Type the folder, then press Enter. Enter alone saves them in the NekoServer library.',
-        'example': {'what': 'films'},
+        'variants': {
+            'movies': {'title': 'Which folder should new films be saved in?'},
+            'tv': {'title': 'Which folder should new shows be saved in?'},
+            'music': {'title': 'Which folder should new music be saved in?'},
+        },
+        'example': {'variant': 'movies'},
     },
     'assistant_model': {
         'screen': 'Ask Neko, the AI assistant',
@@ -614,8 +676,10 @@ Q = {
 
 
 def words(key, **values):
-    """A question's own words with its values put in: {'title', 'hint', ...}."""
-    entry = Q[key]
+    """A question's own words with its values put in: {'title', 'hint', ...}. A question
+    written whole for each of several cases (`variants`) takes the words of the one
+    named by the value `variant`."""
+    entry = {**Q[key], **Q[key].get('variants', {}).get(values.get('variant'), {})}
 
     def filled(text):
         return text.format(**values) if values and isinstance(text, str) else text

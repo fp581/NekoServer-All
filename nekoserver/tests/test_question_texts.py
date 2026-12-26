@@ -137,14 +137,19 @@ def questions_in(source):
 
 def by_id(text):
     """A question named by its id in questions.py ("keep_fewer"), in its words there: the
-    question, then " — " and the line under it. Other text is returned as it is."""
+    question, then " — " and the line under it; one written whole for each case, each
+    case's (joined by " | "). Other text is returned as it is."""
     import questions  # noqa: PLC0415  (setup's own module, from the folder the tests run in)
+
+    def one(asked):
+        return ' — '.join(filter(None, [asked.get('title'), asked.get('hint')]))
 
     def worded(part):
         asked = questions.Q.get(part)
         if asked is None:
             return part
-        return ' — '.join(filter(None, [asked['title'], asked.get('hint')]))
+        cases = asked.get('variants') or {None: {}}
+        return ' | '.join(one({**asked, **case}) for case in cases.values())
 
     return ' | '.join(worded(part) for part in text.split(' | '))
 
