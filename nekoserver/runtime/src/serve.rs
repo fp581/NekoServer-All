@@ -1370,7 +1370,9 @@ pub fn run(a: &Args) -> Result<()> {
     let public = match a.value("public-host", "").as_str() {
         "" => None,
         name if valid_public(name) => Some(name.to_string()),
-        _ => return Err(Error::new("The dashboard's Tailscale name is not valid. Run setup again: sudo bash install.sh")),
+        _ => return Err(Error::new(
+            "The dashboard's Tailscale name is not valid. Run setup again: sudo bash install.sh",
+        )),
     };
     let listener = listener(port)?;
     let server = Arc::new(Server {
