@@ -166,11 +166,13 @@ def arguments():
     p.add_argument('--report-only', action='store_true')
     p.add_argument('--skip-http', action='store_true')
     p.add_argument('--wait', type=int, default=0)
-    p.add_argument('--sources', action='store_true', help='Collect source inventory on the SSD')
+    p.add_argument(
+        '--sources', action='store_true', help='List the files of the source folders, saved on the apps drive'
+    )
     p.add_argument(
         '--import-sources',
         action='store_true',
-        help='Copy accessible sources into HDD libraries; --apply enables copies',
+        help='Copy the source folders into the libraries; --apply does it',
     )
     return p
 

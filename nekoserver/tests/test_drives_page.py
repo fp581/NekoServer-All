@@ -375,7 +375,7 @@ class DrivesPageTests(unittest.TestCase):
         self.assertEqual(said[0][:2], ['warning', 'Extra drive d3'])
         self.assertTrue(said[0][2].startswith('Its backup is on this same drive. '), said[0][2])
         self.assertIn('not from losing the drive', said[0][2])
-        self.assertIn('weekly copy on the USB drive is on a different drive', said[0][2])
+        self.assertIn('weekly USB copy is on a different drive', said[0][2])
         self.assertEqual(said[1], ['pass', 'Extra drive d3', None])
         self.assertEqual(said[2], ['pass', 'Not known', None])
         # The weekly USB copy holds no music.

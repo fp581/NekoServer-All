@@ -1439,9 +1439,7 @@ NO_SETTINGS_HELP = (
 
 
 # What --config is, in every tool's --help.
-SETTINGS_HELP = (
-    'Your settings file. Left out: my-config.json in this folder (in the copy setup keeps on the SSD: its config.json)'
-)
+SETTINGS_HELP = 'Your settings file. Left out: my-config.json in this folder (in the copy setup keeps on the apps drive: its config.json)'
 
 
 def default_settings(folder):

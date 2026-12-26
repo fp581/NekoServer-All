@@ -198,7 +198,7 @@ def lock(config, changes_apps=True, patient=None, limit=1800, asking=False):
     # be made on the system disk underneath (a lock the backups never see, and a folder
     # that later stops the SSD's own mount there).
     if not path.parent.is_dir() and not mounted_here(mount):
-        raise RuntimeError(f'The data SSD is not mounted at {mount}; connect it (or restart) and try again')
+        raise RuntimeError(f'The apps drive is not open at {mount}. Connect it, or restart the server, then try again')
     path.parent.mkdir(parents=True, exist_ok=True)
     if patient is None:
         patient, limit = how_patient(limit)
@@ -282,7 +282,7 @@ def how_patient(limit):
 # reattach), so it names no one command: "run install.sh again" would be wrong for the
 # person who ran account-setup.py or the recovery menu.
 BUSY = (
-    'A NekoServer backup or monthly update is running right now (the Backups page of the dashboard shows '
+    'A NekoServer backup, update or monthly check is running right now (the Backups page of the dashboard shows '
     'which one). Wait for it to finish (usually under an hour), then run the same command again.'
 )
 
@@ -308,7 +308,7 @@ def wait_for(stream, patient, limit=1800, sleep=None):
                 raise Busy(BUSY) from None
             if waited == 0:
                 print(
-                    'Waiting for a NekoServer backup or monthly update that is running right now to finish '
+                    'Waiting for a NekoServer backup, update or monthly check that is running right now to finish '
                     + (f'(up to {limit // 60} minutes)...' if limit is not None else '(your answers are kept)...'),
                     flush=True,
                 )
@@ -341,7 +341,7 @@ def checkpoint(config, apply=False):
         or docker_release(version) is None
     ):
         raise RuntimeError(
-            'Checkpoint supports verified classic overlay2 Docker at the application SSD only'
+            'Checkpoint supports verified classic overlay2 Docker on the apps drive only'
             f' (found: driver {info.get("Driver")}, root {info.get("DockerRootDir")}, version {version or "unknown"})'
         )
     result = {
@@ -530,7 +530,7 @@ def saved_checkpoint(config, bundle):
     # file, by its real path (as source_import reads the source list).
     real = os.path.realpath(safe_path(record))
     if not (real.startswith(os.sep) and real.endswith('.json')):
-        raise RuntimeError(f'the record on the SSD ({record}) is not a .json file. Nothing was changed.')
+        raise RuntimeError(f'the record on the apps drive ({record}) is not a .json file. Nothing was changed.')
     with open(real, encoding='utf-8') as handle:
         saved = json.loads(handle.read())
     kept = Path(bundle) / CONFIG_NAME
@@ -540,7 +540,7 @@ def saved_checkpoint(config, bundle):
         or saved.get('driver') != 'overlay2'
     ):
         raise RuntimeError(
-            f'the record on the SSD ({record}) is not one this tool can use: it was made on another kind of PC '
+            f'the record on the apps drive ({record}) is not one this tool can use: it was made on another kind of PC '
             f'({saved.get("architecture") or "unknown"}, this one is {platform.machine()}) or for another kind of '
             'Docker store. Reattaching works only on the same kind (RECOVERY.md, "Replace the OS and reattach the '
             'existing store"). Nothing was changed. Set the apps up again with  sudo bash install.sh  and get your '
@@ -549,7 +549,7 @@ def saved_checkpoint(config, bundle):
     differ = differing(saved, config, ('storage', 'data_mount', 'media_mount'))
     if differ:
         raise RuntimeError(
-            f'the record on the SSD ({record}) was made for other drives than your settings name: {differ} differ. '
+            f'the record on the apps drive ({record}) was made for other drives than your settings name: {differ} differ. '
             'These may be another server\'s drives, or the settings older ones. Nothing was changed. Use the '
             f'settings of the server these drives come from:  --config {kept}'
         )
@@ -557,7 +557,7 @@ def saved_checkpoint(config, bundle):
     named, recorded = (media.get('uid', 1000), media.get('gid', 1000)), (saved.get('uid'), saved.get('gid'))
     if named != recorded:
         raise RuntimeError(
-            f'your settings name the media account {named[0]}:{named[1]}, but the apps\' files on this SSD belong '
+            f'your settings name the media account {named[0]}:{named[1]}, but the apps\' files on this drive belong '
             f'to {recorded[0]}:{recorded[1]} (the record {record}). Reattaching never changes who owns files. '
             f'Nothing was changed. Use the settings of the server these drives come from:  --config {kept}'
         )
@@ -663,7 +663,7 @@ def on_ssd(config, *parts):
     data = os.path.realpath(config['data_mount'])
     path = os.path.realpath(os.path.join(data, *parts))
     if not path.startswith(data + os.sep):
-        raise RuntimeError('Refusing a path that leaves the app SSD: ' + path)
+        raise RuntimeError('Refusing a path that leaves the apps drive: ' + path)
     return path
 
 

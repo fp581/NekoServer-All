@@ -406,7 +406,7 @@ class WindowPageTests(unittest.TestCase):
         seen = self.page([self.state('finished', **self.FINISHED)])
         self.assertEqual(
             seen['marks'],
-            [['failed', '✕', 'Docker: Failed'], ['blocked', '…', 'Movie, TV and music apps: Waiting']],
+            [['failed', '✕', 'Docker: Failed'], ['blocked', '…', 'Media apps: Waiting']],
         )
         self.assertEqual(seen['title'], STOPPED_ONE)
         self.assertNotIn('Setup stopped', seen['lines'])  # the title is not said twice

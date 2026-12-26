@@ -1280,7 +1280,7 @@ class UnavailableTvTest(unittest.TestCase):
         lines = ' '.join(str(call.args[0]) for call in printed.call_args_list)
         self.assertIn('UNAVAILABLE tv: Not on this Linux', lines)
         self.assertIn(
-            'Finished: 0 of 0 steps done. Not available on this system: 1. Failed, waiting or not finished: 0.', lines
+            'Finished: 0 of 0 steps done. Not used on this server: 1. Failed, waiting or not finished: 0.', lines
         )
         self.assertNotIn('PASS tv', lines)
 
@@ -1298,7 +1298,7 @@ class UnavailableTvTest(unittest.TestCase):
         text = '\n'.join(out)
         self.assertTrue(complete)
         self.assertIn('Done: 1 of 1 step.', text)
-        self.assertIn('Not available on this system:\n  - Steam on your TV: Not on this Linux', text)
+        self.assertIn('Not used on this server:\n  - Steam on your TV: Not on this Linux', text)
 
     def test_acceptance_leaves_it_out(self):
         import acceptance
@@ -1455,7 +1455,7 @@ class CapabilitiesTest(unittest.TestCase):
             problems = ' '.join(capabilities.missing(rows))
             for words in ('x86-64', 'Python 3.11', 'systemd 247', 'Supported Linux family'):
                 self.assertIn(words, problems)
-            with self.assertRaisesRegex(RuntimeError, 'NekoServer setup cannot run on this computer yet'):
+            with self.assertRaisesRegex(RuntimeError, 'NekoServer setup cannot run on this server yet'):
                 capabilities.require(rows)
 
     def test_security_modules_and_desktop_are_reported(self):

@@ -185,7 +185,7 @@ class AskedAheadTests(unittest.TestCase):
                 'Apps drive: the drive chosen before',
                 'Media and backups drive: the drive chosen before',
                 "Immich's photos and videos: on the media and backups drive. " + storage.SAME_DRIVE_AS_BACKUP,
-                'Offline backup: none for now',
+                'USB backup drive: none for now',
             ],
         )
 
@@ -322,7 +322,7 @@ class AskedAheadTests(unittest.TestCase):
         config = settings(photos={'deploy_immich': True}, nextcloud={'enabled': False})
         lines = storage.ahead_lines(config, {'blockdevices': []}, {})
         self.assertIn(
-            'Offline backup: not set up, because no drive connected now can be one. To add one, connect a drive you '
+            'USB backup drive: not set up, because no drive connected now can be one. To add one, connect a drive you '
             'can unplug and run  sudo bash install.sh  again',
             lines,
         )
@@ -420,7 +420,7 @@ class WindowStageTests(unittest.TestCase):
         self.assertFalse(window.press('back'))  # the first page has no Back
         self.assertTrue(window.press('continue'))
         self.assertEqual((window.pressed(), window.pressed()), ('continue', None))
-        window.show('review', ['Offline backup: none for now'])
+        window.show('review', ['USB backup drive: none for now'])
         self.assertFalse(window.press('continue'))
         self.assertTrue(window.press('back'))
         window.show('apps')

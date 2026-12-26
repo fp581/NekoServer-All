@@ -369,7 +369,7 @@ class InstallScriptTests(unittest.TestCase):
         (self.root / 'maintenance-resume.json').unlink()
         result, log = self.run_script(self.root, args=('--finish-update',), replace=(finish,))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('No monthly update is waiting', result.stdout)
+        self.assertIn('No app update is waiting', result.stdout)
         self.assertNotIn('START', log)
 
     def test_real_df_measures_and_the_setup_starts(self):

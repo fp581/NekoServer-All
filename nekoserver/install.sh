@@ -360,11 +360,11 @@ if "$apply"; then
     # Only an unfinished monthly update, finished by this release: its runtime is built
     # (when needed) and its resume run; no system update, package or other step.
     if [[ ! -e /etc/nekoserver-backups/maintenance-resume.json ]]; then
-      echo 'No monthly update is waiting to be finished. Run  sudo bash install.sh  as usual.'
+      echo 'No app update is waiting to be finished. Run  sudo bash install.sh  as usual.'
       exit 0
     fi
     if python3 "$ROOT/native_runtime.py" needs-build && ! take_release_build; then
-      echo "Building this release's background program to finish the monthly update (needs the internet)."
+      echo "Building this release's background program to finish the app update that stopped half way (needs the internet)."
       python3 "$ROOT/host.py" toolchain || no_build_tools
       NEKOSERVER_BUILD_AS_ROOT=1 python3 "$ROOT/runtime/build.py"
     fi
@@ -667,7 +667,7 @@ if "$apply" && ! "$recover" && python3 "$ROOT/native_runtime.py" needs-build &&
   # NekoServer's own background program (the Rust runtime) is built here, on this PC,
   # the first time and after each update: git keeps its sources, not the binary.
   echo "Building NekoServer's background program for this server."
-  echo 'Setup installs the build tools it needs, then compiles the runtime. This can take several minutes and needs internet access.'
+  echo 'Setup installs the build tools it needs, then compiles the program. This can take several minutes and needs internet access.'
   python3 "$ROOT/host.py" toolchain || no_build_tools
   builder=''
   if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]] && [[ "$(stat -c %U "$ROOT")" == "$SUDO_USER" ]]; then

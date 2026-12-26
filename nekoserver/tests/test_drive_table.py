@@ -308,9 +308,7 @@ class QuestionTests(DriveListCase):
 
     def test_the_whole_conversation_is_the_golden_text(self):
         talk = Conversation(['5', '2', '3', '9', '4', '1', '1'])
-        talk.heading(
-            'A first run: the list, then the apps drive, the media and backups drive and the offline backup drive'
-        )
+        talk.heading('A first run: the list, then the apps drive, the media and backups drive and the USB backup drive')
         config = self.first_run(talk)
         photo_backup.select_external(config, INVENTORY, talk.ask, talk.out)
         self.assertEqual(config['storage']['data_ssd'], {'uuid': 'ssd-0001', 'fstype': 'ext4'})
@@ -347,7 +345,7 @@ class QuestionTests(DriveListCase):
         config = self.first_run(talk)
         said = [line for line in talk.lines if 'drive 2' in line.lower() or 'drive 5' in line.lower()]
         self.assertIn(
-            'Drive 5 (Cruzer Blade, 15 GB USB drive, named "stick") cannot be the apps drive: it is too small: '
+            'Drive 5 (Cruzer Blade, 15 GB USB drive, named "stick") cannot be the apps drive: it is too small, because '
             'the apps drive needs a drive of at least 22 GB (20 GB free once formatted). Choose another one from the list.',
             said,
         )
@@ -563,7 +561,7 @@ class QuestionTests(DriveListCase):
         talk = Conversation([''])
         self.assertIsNone(photo_backup.select_external(config, INVENTORY, talk.ask, talk.out))
         self.assertTrue(
-            talk.lines[-1].endswith('(the offline backup drive) (Enter alone leaves it out for now): []'),
+            talk.lines[-1].endswith('(the USB backup drive) (Enter alone leaves it out for now): []'),
             talk.lines[-1],
         )
 
@@ -717,12 +715,13 @@ class StoragePageTests(DriveListCase):
                 [
                     ('data_ssd', 'Apps drive', False),
                     ('media_hdd', 'Media and backups drive', False),
-                    ('usb', 'Offline backup drive (optional)', True),
+                    ('usb', 'USB backup drive (optional)', True),
                 ],
             )
             # The window says a taken drive by the role's sentence, as it said it from the title before.
             for role in page['roles']:
-                self.assertEqual(role['in_sentence'], 'the ' + role['title'].lower())
+                title = role['title']
+                self.assertIn(role['in_sentence'], (f'the {title}', f'the {title[0].lower()}{title[1:]}'))
             # Each role's drives with why one cannot be it: the capacity is said in numbers.
             ssd = page['roles'][0]
             self.assertTrue(ssd['needs'].startswith('It needs at least 20 GB free (a drive of 22 GB or more). 100 GB'))
@@ -846,7 +845,10 @@ class StoragePageTests(DriveListCase):
             self.assertIs(ctx.config['photos']['external_backup_wanted'], False)
             ctx.persist_config.assert_called_once()
             self.assertTrue(
-                any(line.startswith('Offline backup: none, as you chose, so there is no weekly copy') for line in said)
+                any(
+                    line.startswith('USB backup drive: none, as you chose, so there is no weekly USB copy')
+                    for line in said
+                )
             )
             self.assertNotIn('usb', storage.page_fields(ctx.config))
             # Not asked a second time, by this step or by the weekly backup step.

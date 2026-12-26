@@ -271,7 +271,7 @@ class RecoverySafetyTests(unittest.TestCase):
         fcntl.flock(holder, fcntl.LOCK_EX)
         usb = recovery_wizard.Usb({'photos': {'external_backup_uuid': '1234-ABCD'}})
         with mock.patch.object(recovery_wizard, 'USB_LOCK', lock):
-            with self.assertRaisesRegex(RuntimeError, 'weekly backup is using the USB drive'):
+            with self.assertRaisesRegex(RuntimeError, 'weekly USB copy is using the USB backup drive'):
                 usb.__enter__()
             fcntl.flock(holder, fcntl.LOCK_UN)
             with (

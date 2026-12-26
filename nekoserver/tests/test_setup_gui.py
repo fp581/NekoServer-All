@@ -259,12 +259,12 @@ class ProgressTests(unittest.TestCase):
                 },
             )
             first = setup_progress.page_field('password', ask, 'Backup password: ')
-            again = setup_progress.page_field('again', ask, 'Same backup password again: ')
+            again = setup_progress.page_field('again', ask, 'Confirm backup password: ')
             self.assertEqual((first, again), ('first-try', 'other'))
             self.assertEqual(asked, ['Backup password: '])  # the second entry came with the first
             # The second try: both asked for anew.
             self.assertEqual(setup_progress.page_field('password', ask, 'Backup password: '), 'b')
-            self.assertEqual(setup_progress.page_field('again', ask, 'Same backup password again: '), 'b')
+            self.assertEqual(setup_progress.page_field('again', ask, 'Confirm backup password: '), 'b')
             self.assertEqual(len(asked), 2)
         # Neither entry is in any event.
         recorded = json.dumps([{k: v for k, v in e.items() if k != 'at'} for e in setup_progress.events()])
@@ -1380,7 +1380,7 @@ class ReadyToStartTests(unittest.TestCase):
         window = self.window()
         with self.pipe('2 7\nno\n') as stdin, mock.patch('sys.stdout'):
             self.assertFalse(wizard.wait_to_start(self.path, builtins.input, lambda line: None, window, stdin))
-        # Line 2 (Movies and shows) was on, line 7 (a TV) off on a new server.
+        # Line 2 (Films and shows) was on, line 7 (a TV) off on a new server.
         window.choose.assert_called_once_with({'media_movies': False, 'tv': True}, start=False)
 
     def test_without_a_window_or_in_tests_the_plain_question_is_asked(self):

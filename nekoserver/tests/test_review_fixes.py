@@ -1828,7 +1828,7 @@ class OnboardingCompletionTests(unittest.TestCase):
             self.assertNotIn('--media-root', connector)  # it finds each drive itself
 
     def test_apps_whose_group_is_off_are_not_checked_or_connected(self):
-        """A music-only server (Movies and shows off) keeps the full media.services list, with
+        """A music-only server (Films and shows off) keeps the full media.services list, with
         Jellyfin, Seerr, Sonarr and Radarr stopped. Onboarding checks only the apps in use and
         asks the connector for no Sonarr or Radarr folders, or the step never finishes."""
         import importlib.util

@@ -172,7 +172,7 @@ def setup(ask=getpass.getpass, out=print, key_dir=KEY_DIR, tries=3, intro=True, 
     import setup_progress
 
     # In the setup window the two entries are one page; the terminal is asked twice.
-    with setup_progress.password_page('Backup password', confirm=CONFIRM_BACKUP, least=MIN_LENGTH):
+    with setup_progress.password_page('Backup password', again_label=CONFIRM_BACKUP, least=MIN_LENGTH):
         for _ in range(tries):
             password = setup_progress.page_field('password', ask, 'Backup password: ')
             if len(password) < MIN_LENGTH:

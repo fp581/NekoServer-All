@@ -201,11 +201,11 @@ def seerr_row(client, root, server_id, ids):
 # What only a test on the server shows, by app; the regular checks ask for no passwords.
 NOT_TESTED_YET = {
     'qbittorrent': (
-        'Not tested yet: that qBittorrent really downloads needs the acceptance test on the server; the regular '
+        'Not tested yet: that qBittorrent really downloads needs the server check, run on the server. The regular '
         'checks never ask for passwords.'
     ),
     'navidrome': (
-        'Not tested yet: that Navidrome really plays music needs the acceptance test on the server; the regular '
+        'Not tested yet: that Navidrome really plays music needs the server check, run on the server. The regular '
         'checks never ask for passwords.'
     ),
 }

@@ -1575,7 +1575,7 @@ def chosen_actions(args, root, config, apps, selected):
 def arguments():
     parser = argparse.ArgumentParser(description='NekoServer Prowlarr source and application connector')
     parser.add_argument('--config', type=checked_settings, default=default_settings(Path(__file__).parent))
-    parser.add_argument('--data-root', default=None, help='SSD mount with appdata')
+    parser.add_argument('--data-root', default=None, help='The folder the apps drive is open at')
     parser.add_argument('--apply', action='store_true', help='Write configurations through application APIs')
     parser.add_argument('--indexers', action='store_true', help='Choose from Prowlarr live catalog')
     parser.add_argument(
@@ -1611,12 +1611,12 @@ def mounted_ssd(parser, args, config):
     when that is the path asked for (the settings name it; a link is not the drive)."""
     root = Path(args.data_root or config['data_mount'])
     if '\x00' in str(root):  # names no folder (realpath would raise on it)
-        parser.error('Data SSD must be mounted at --data-root')
+        parser.error('The apps drive must be open at --data-root')
     real = os.path.realpath(root)
     if not real.startswith(os.sep) or real != os.path.abspath(root):
-        parser.error('Data SSD must be mounted at --data-root (its real path: no links, no //)')
+        parser.error('The apps drive must be open at --data-root (its real path: no links, no //)')
     if not os.path.isdir(real) or not mounted_here(real):
-        parser.error('Data SSD must be mounted at --data-root')
+        parser.error('The apps drive must be open at --data-root')
     return Path(real)
 
 

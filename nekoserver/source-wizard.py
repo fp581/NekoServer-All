@@ -179,7 +179,7 @@ def one_source(reader):
             return None
     if kind in ('local', 'remote'):
         candidate['copy_to_library'] = agreed(
-            'Copy this folder into its managed library (music on SSD, video on HDD) during onboarding?', reader
+            'Copy this folder into its managed library (the NekoServer library) when setup connects the apps?', reader
         )
     return candidate
 
@@ -218,7 +218,7 @@ def main():
     data = mount_path(settings['data_mount'])
     if not mounted_here(data):
         raise SystemExit(
-            f'Nothing was saved: the data SSD is not mounted at {data}. Connect it (or restart) and try again.'
+            f'Nothing was saved: the apps drive is not open at {data}. Connect it, or restart the server, then try again.'
         )
     before = len(existing.get('sources', []))
     config = collect(existing)

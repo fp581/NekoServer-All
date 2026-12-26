@@ -45,7 +45,7 @@ class PageTests(Base):
             rows,
             [
                 ('apps', 'Photos and phone backup - Immich'),
-                ('apps', 'Movies and shows - Jellyfin'),
+                ('apps', 'Films and shows - Jellyfin'),
                 ('apps', 'Also find and download new ones'),
                 ('apps', 'Music - Navidrome'),
                 ('apps', 'Also find and download new ones'),
@@ -65,7 +65,7 @@ class PageTests(Base):
         movies = by_id('media_movies')
         self.assertEqual(
             movies['explanation'],
-            'Watch your movies and shows.',
+            'Watch your films and shows.',
         )
         self.assertEqual(
             movies['small'],
@@ -184,7 +184,7 @@ class PageTests(Base):
         settled as Install settles them: the review's apps are the apps the steps set up (the
         photos step's immich_wanted, the media step's media_services, Nextcloud's switch), and
         its extras the extras that are asked for. That holds too for a settings file without
-        "deploy_immich" (no Immich is set up) and for the TV without Movies and shows (no TV
+        "deploy_immich" (no Immich is set up) and for the TV without Films and shows (no TV
         is set up), so the review never promises either."""
         import itertools
 
@@ -275,7 +275,7 @@ class TerminalTests(Base):
         )
         self.assertIn('Install selected apps? Type yes to go on, back to change your choices, or no to stop', asked[1])
         self.assertIn('=== What would you like this server to do? ===', said)
-        self.assertIn(' [x]  2. Movies and shows - Jellyfin', said)
+        self.assertIn(' [x]  2. Films and shows - Jellyfin', said)
         self.assertIn('      [x]  3. Also find and download new ones', said)  # set in, under its card
         # The extras after the apps are one line until they are asked for, so the first
         # question is not pushed two screens down.
@@ -325,7 +325,7 @@ class TerminalTests(Base):
         self.path.write_text(json.dumps(settings(media_apps={'movies': False})))
         started, asked, said, saved = self.run_page('3', 'no')
         self.assertIn(
-            '"Also find and download new ones" needs one of these switched on first: Movies and shows - Jellyfin.',
+            '"Also find and download new ones" needs one of these switched on first: Films and shows - Jellyfin.',
             said,
         )
         self.assertNotIn('movies_downloads', saved['media_apps'])

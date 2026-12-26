@@ -13,15 +13,15 @@ from neko_common import checked_settings, default_settings
 # "What each operation does", has the same list.
 COMMANDS = {
     'check': 'Check that the right drives are mounted and the kept installer files are whole. Changes nothing',
-    'checkpoint': 'Look at Docker and where it keeps the apps; --apply saves that record on the SSD',
-    'reattach': 'After replacing Linux: check that the apps on the SSD can be taken over; --apply does it',
+    'checkpoint': 'Look at Docker and where it keeps the apps; --apply saves that record on the apps drive',
+    'reattach': 'After replacing Linux: check that the apps on the apps drive can be taken over; --apply does it',
     'snapshot': 'Show what a matched snapshot of Immich (photos and database) would copy; --apply makes it',
     'restore-test': 'Check a snapshot and show the separate test copy of Immich; --apply starts that copy',
     'resume': 'Start Immich again after a snapshot that was cut off',
     'install-docker': 'After replacing Linux: show which Docker would be installed; --apply installs it, stopped',
 }
 CONFIRM = {
-    'reattach': "the UUID of the app SSD, typed to confirm that this is the drive to take over",
+    'reattach': "the UUID of the apps drive, typed to confirm that this is the drive to take over",
     'restore-test': 'the word RESTORE-ISOLATED, typed to confirm',
 }
 EPILOG = (
@@ -62,7 +62,7 @@ def main(argv=None):
                 '--destination',
                 required=True,
                 type=Path,
-                help='A new folder for the snapshot, directly under recovery-snapshots on the SSD or the HDD',
+                help='A new folder for the snapshot, directly under recovery-snapshots on the apps drive or the media drive',
             )
         if name == 'restore-test':
             cmd.add_argument('--snapshot', required=True, type=Path, help='The snapshot folder to try')
@@ -70,7 +70,7 @@ def main(argv=None):
                 '--workspace',
                 required=True,
                 type=Path,
-                help='A new folder for the test copy, directly under recovery-tests on the SSD or the HDD',
+                help='A new folder for the test copy, directly under recovery-tests on the apps drive or the media drive',
             )
             cmd.add_argument(
                 '--port', type=int, default=2284, help='Where the test copy answers on this server (default: 2284)'

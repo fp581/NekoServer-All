@@ -451,7 +451,9 @@ class UpgradeTests(unittest.TestCase):
 
         self.assertEqual(self.upgrade(refused, finish_run=run), 2)
         self.assertEqual(upgrade.services_behind(VERSION, self.units), [])
-        self.assertIn(f'{NEWER} finished the monthly update, and nothing else was changed', self.said[-1])
+        self.assertIn(
+            f'{NEWER} finished the app update that had stopped half way, and nothing else was changed', self.said[-1]
+        )
         # Only setup run in a terminal can clear this refusal: it says so, with the command.
         self.assertIn('needs setup run in a terminal first', self.said[-1])
         self.assertIn('run  sudo bash install.sh  in a terminal', self.said[-1])
@@ -1151,7 +1153,7 @@ class UpgradeTests(unittest.TestCase):
         with mock.patch.object(upgrade, 'restart_pending', return_value='This computer waits for a restart'):
             self.assertEqual(upgrade.resume(self.settings, self.said.append, refused, self.journal), 2)
         self.assertEqual(upgrade.read(self.journal)['phase'], 'back_waits')
-        self.assertIn('Restart the computer; going back then finishes by itself', self.said[-1])
+        self.assertIn('Restart this server. Going back then finishes by itself', self.said[-1])
         # A restart is all it waits for: it never tells you to set the server up again.
         self.assertNotIn('install.sh', self.said[-1])
 

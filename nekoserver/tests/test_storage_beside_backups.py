@@ -50,7 +50,7 @@ class BesideTests(Jobs):
         self.assertEqual(found['d3']['beside'], ['photos'])
         words = found['d3']['beside_words']
         self.assertIn('The backup of Photos would then be on the same drive as the files it backs up', words)
-        self.assertIn('weekly copy of Photos on a USB drive', words)
+        self.assertIn('weekly USB copy of Photos', words)
         self.assertEqual(found['media']['beside'], [])
         music = {t['to']: t for t in storage_jobs.targets(self.config, 'music', 0)}['d3']['beside_words']
         self.assertIn('Music is not in the weekly USB copy', music)

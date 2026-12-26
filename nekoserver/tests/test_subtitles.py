@@ -74,7 +74,7 @@ class MustTests(unittest.TestCase):
         config = json.loads((ROOT / 'config.json').read_text())
         config['media']['services'] = ['sonarr', 'radarr', 'prowlarr', 'seerr', 'qbittorrent']
         self.assertNotIn('bazarr', neko_common.media_services(config))
-        add_apps.switch_on(config, 'media_movies', True)  # the Add apps page's Movies and shows
+        add_apps.switch_on(config, 'media_movies', True)  # the Add apps page's Films and shows
         self.assertIn('jellyfin', config['media']['services'])
         self.assertIn('bazarr', neko_common.media_services(config))
 
@@ -402,7 +402,7 @@ class LoginTests(unittest.TestCase):
         entry = {'username': 'neko', 'password': 'pw-1', 'allow_create': False}
         note = account_setup.bazarr(bazarr, entry, self.config)
         self.assertEqual(note, account_setup.NOT_TRIED_LET_IN)
-        self.assertIn('Bazarr lets this computer in', account_setup.note_words('bazarr', note))
+        self.assertIn('Bazarr lets this server in', account_setup.note_words('bazarr', note))
 
     def test_bazarr_has_a_login_a_health_page_and_a_browser_check(self):
         import account_store

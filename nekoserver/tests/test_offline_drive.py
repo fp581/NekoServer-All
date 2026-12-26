@@ -73,10 +73,10 @@ class OfflineDriveTests(unittest.TestCase):
         self.assertEqual(waiting['status'], 'needs_setup')  # no "Retry this step now?"
         self.assertIs(waiting['later'], True)
         # Without Immich or Nextcloud, the reason names only what the copy takes here.
-        self.assertIn('there is no weekly copy of the password list and the app settings', waiting['reason'])
+        self.assertIn('there is no weekly USB copy of the password list and the app settings', waiting['reason'])
         self.assertEqual(
             said,
-            ['Offline backup: No eligible backup drive: connect it first. Until then there is no weekly copy.'],
+            ['Weekly USB copy: No eligible backup drive: connect it first. Until then there is no weekly USB copy.'],
         )
 
     def test_none_for_now_says_how_to_add_one_without_editing_settings(self):
@@ -160,13 +160,13 @@ class DriveWordsTests(unittest.TestCase):
         self.assertEqual(
             drive_holds(everything, 'media_hdd'), 'your films and shows, your Nextcloud files and the backups'
         )
-        self.assertEqual(drive_holds(everything, 'usb'), 'the weekly copy of your photos and Nextcloud files')
+        self.assertEqual(drive_holds(everything, 'usb'), 'the weekly USB copy of your photos and Nextcloud files')
         films = {'media_apps': {'photos': False, 'movies': True, 'music': False}, 'nextcloud': {'enabled': False}}
         self.assertEqual(drive_holds(films, 'data_ssd'), 'your apps')
         self.assertEqual(drive_holds(films, 'media_hdd'), 'your films and shows and the backups')
         none = {'media_apps': {'photos': False, 'movies': False, 'music': False}, 'nextcloud': {'enabled': False}}
         self.assertEqual(drive_holds(none, 'media_hdd'), 'the backups')
-        self.assertEqual(drive_holds(none, 'usb'), 'the weekly copy of your files')
+        self.assertEqual(drive_holds(none, 'usb'), 'the weekly USB copy of your files')
 
     def test_the_words_follow_where_the_settings_put_the_files(self):
         """Photos and music placed on the media drive are named there, not on the apps drive

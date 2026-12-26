@@ -512,7 +512,7 @@ class DrivesInBrowserTests(unittest.TestCase):
                     self.assertEqual(photos['badge'], 'Media and backups drive')
                     self.assertIn(
                         'Its backup is on this same drive. That backup protects you from a mistake, but not from '
-                        'losing the drive. Only the weekly copy on the USB drive is on a different drive.',
+                        'losing the drive. Only the weekly USB copy is on a different drive.',
                         photos['hints'],
                     )
                     self.assertEqual(music['badge'], 'Apps drive')

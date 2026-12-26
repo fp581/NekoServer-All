@@ -919,7 +919,7 @@ NO_ANSWER = (0, 502, 503)
 # moment); a 500 on every try is an app that is broken, not a login that is wrong.
 SERVER_ERROR = 500
 STOPPED_ANSWERING = (
-    'it stopped answering part-way through (it may be starting again, or this server or its drive is very busy). '
+    'it stopped answering half way through (it may be starting again, or this server or its drive is very busy). '
     'Setup changed nothing'
 )
 SERVER_ERROR_SAID = (
@@ -959,7 +959,7 @@ def provision(config, apps, output=print, client_factory=Client, failures=None):
 # The setup log's lines while an app's login is checked (provision, check_with_tries).
 CHECKING = '{app}: checking its login'
 SERVER_ERROR_AGAIN = '{app}: it answered with a server error. Waiting for it, then trying again.'
-STOPPED_AGAIN = '{app}: it stopped answering part-way through. Waiting for it, then trying again.'
+STOPPED_AGAIN = '{app}: it stopped answering half way through. Waiting for it, then trying again.'
 
 
 def check_with_tries(config, app, entry, output, client_factory, pending):
@@ -1123,7 +1123,7 @@ def not_verified(config, app, entry, exc, output, pending, broken=False):
     # (A reply of another shape, a list where a record was expected, reaches here
     # as AttributeError: said in words.)
     reason = ODD_ANSWER if isinstance(exc, AttributeError) else str(exc) or type(exc).__name__
-    # An app that stopped answering part-way through its step (no reply in time, or its
+    # An app that stopped answering half way through its step (no reply in time, or its
     # own "not ready" while it restarts) refused nothing either: said as that, and tried
     # again, never "has an account of its own": on a slow drive every app's step can time
     # out, and the person must not be told to re-type a login that is right.
@@ -1143,7 +1143,7 @@ def not_verified(config, app, entry, exc, output, pending, broken=False):
 
 
 STOPPED_WITH_CODE = (
-    'it stopped answering part-way through (HTTP {code}: it may be starting again, or this server or its drive is very '
+    'it stopped answering half way through (HTTP {code}: it may be starting again, or this server or its drive is very '
     'busy). Setup changed nothing'
 )
 ADMIN_FIRST = 'Do what the line of {admin} says first: once that login is right, this one is tried again with it.'
@@ -1154,7 +1154,7 @@ NOT_VERIFIED = '{app}: login details not verified: {reason}. The saved login sta
 # After a new HDD, Immich restarts over and over until its photos are back, so
 # waiting for it never helps.
 PHOTOS_FIRST = (
-    'Immich cannot start yet: its photos are not on this drive (a new or emptied HDD), and it restarts '
+    'Immich cannot start yet: its photos are not on this drive (a new or emptied drive), and it restarts '
     'over and over until they are back',
     'Restore the photos first: sudo bash install.sh --recover, "Restore something from a backup", '
     '"Photos and videos (Immich)", and copy them back as it says. Immich starts once you run  '

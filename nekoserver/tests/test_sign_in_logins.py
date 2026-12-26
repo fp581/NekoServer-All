@@ -300,7 +300,7 @@ class StepTests(unittest.TestCase):
         [(title, steps)] = parts
         self.assertEqual(title, 'Use your apps away from home')
         logins = {step['title']: step.get('logins', []) for step in steps}
-        self.assertEqual(logins['Jellyfin: movies and shows'], ['jellyfin'])
+        self.assertEqual(logins['Jellyfin: films and shows'], ['jellyfin'])
         # Navidrome's login on the phone is the one this server gives the person.
         self.assertEqual(logins['Navidrome: music'], ['navidrome_listener'])
         self.assertEqual(logins['Tailscale on the phone'], [])

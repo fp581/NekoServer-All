@@ -165,9 +165,7 @@ class VerifyTests(unittest.TestCase):
     def test_a_file_with_a_second_name_is_refused(self):
         make(self.snap, sr.APPS, {'appdata/a': b'1'})
         os.link(self.snap / 'payload/appdata/a', self.snap / 'second-name')
-        self.assertEqual(
-            self.refused(), 'a file of the snapshot does not match its fingerprint (checksum) or size, so it is damaged'
-        )
+        self.assertEqual(self.refused(), 'a file of the snapshot does not match its checksum or size, so it is damaged')
 
     def test_the_weekly_usb_copys_set_aside_is_no_second_name(self):
         """While the weekly USB copy seals the newest nightly app backup, it holds that
@@ -180,15 +178,11 @@ class VerifyTests(unittest.TestCase):
         self.assertEqual(sr.verify(sr.APPS, self.snap)['format'], sr.APPS.format)
         # A third name beside the set-aside one is still refused.
         os.link(self.snap / db, self.snap.parent / 'third-name')
-        self.assertEqual(
-            self.refused(), 'a file of the snapshot does not match its fingerprint (checksum) or size, so it is damaged'
-        )
+        self.assertEqual(self.refused(), 'a file of the snapshot does not match its checksum or size, so it is damaged')
         # So is a second name when the set-aside file there is another file.
         (aside / db).unlink()
         (aside / db).write_bytes(b'jellyfin database bytes')
-        self.assertEqual(
-            self.refused(), 'a file of the snapshot does not match its fingerprint (checksum) or size, so it is damaged'
-        )
+        self.assertEqual(self.refused(), 'a file of the snapshot does not match its checksum or size, so it is damaged')
 
     def test_a_host_snapshot_is_never_set_aside(self):
         """Only the nightly app backups are set aside for the USB copy: a second name of a
@@ -199,7 +193,7 @@ class VerifyTests(unittest.TestCase):
         )
         self.assertEqual(
             self.refused(sr.HOST),
-            'a file of the snapshot does not match its fingerprint (checksum) or size, so it is damaged',
+            'a file of the snapshot does not match its checksum or size, so it is damaged',
         )
 
     def test_a_file_on_the_drive_not_in_the_list_is_refused(self):
@@ -390,7 +384,7 @@ class RestoreTests(unittest.TestCase):
         with mock.patch.object(sr.hashlib, 'sha256', Wrong):
             self.assertEqual(
                 self.refused(self.root / 'new'),
-                'a restored file does not match its fingerprint (checksum), so the restore stopped. What was restored so far stays in the folder',
+                'a restored file does not match its checksum, so the restore stopped. What was restored so far stays in the folder',
             )
 
 
@@ -456,7 +450,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(
             err,
             "The snapshot could not be checked or restored. Your apps' files were not changed. "
-            'Reason: a file of the snapshot does not match its fingerprint (checksum) or size, so it is damaged\n',
+            'Reason: a file of the snapshot does not match its checksum or size, so it is damaged\n',
         )
         self.assertEqual(
             sr.HOST.failed_message,

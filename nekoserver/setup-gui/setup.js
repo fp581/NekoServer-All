@@ -776,7 +776,7 @@
   /* Both fields, or only the second when the first was typed in the terminal. */
   function buildNewPassword(page) {
     const first = page.digits ? 'New PIN' : page.what;
-    const second = page.confirm || (page.digits ? 'Confirm PIN' : 'Confirm password');
+    const second = page.again_label || (page.digits ? 'Confirm PIN' : 'Confirm password');
     const again = hiddenInput('again', second);
     if (page.asking === 'again') {
       pageInputs = { again };

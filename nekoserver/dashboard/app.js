@@ -1112,6 +1112,7 @@ function driveIssues(s, add) {
     }
   }
 }
+const NOT_RUN_YET = 'Not run yet';
 /* How a job's last run ended. One that ran is "Completed": "Passed" is for a check or a
  * restore test, and a finished backup is neither. A monthly update put back as it was (the
  * apps work on their previous version) is "done in part", said as what happened. */
@@ -1119,7 +1120,9 @@ function jobLabel(job) {
   return firstOf(
     [
       [job.rolled_back === true, 'Update undone'],
-      [job.status === 'pass', 'Completed']
+      [job.status === 'pass', 'Completed'],
+      // No result to show: never run yet, or how the last run ended is not known.
+      [job.status === 'unknown', numeric(job.last_success) ? LABELS.ambiguous : NOT_RUN_YET]
     ],
     LABELS[job.status]
   );
@@ -1241,8 +1244,8 @@ function otherIssues(s, add) {
   if (s.media?.status === 'stale') {
     add(
       'media-stale',
-      'App checks are out of date',
-      s.media.reason || 'The last detailed app check is overdue.',
+      'App health checks are out of date',
+      s.media.reason || 'The last app health check is overdue.',
       'apps'
     );
   }
@@ -3380,7 +3383,7 @@ function integrityRow(check, fresh, monthlyAt) {
 }
 /* The server check's result, by its status (collect.rs acceptance): an old complete check
  * still passed, and its age is said beside it. */
-const SERVER_CHECK = { complete: LABELS.pass, stale: LABELS.pass, failed: LABELS.fail, unknown: 'Not run yet' };
+const SERVER_CHECK = { complete: LABELS.pass, stale: LABELS.pass, failed: LABELS.fail, unknown: NOT_RUN_YET };
 function restoreBox(s) {
   const box = el('div', 'callout');
   const shown = SERVER_CHECK[s.acceptance.status] || LABELS[s.acceptance.status] || SERVER_CHECK.unknown;
@@ -9248,14 +9251,14 @@ function monitorCard(guide, value, old) {
 }
 function readinessNote(media) {
   const notes = {
-    disabled: () => 'Detailed app checks are switched off. The monthly update still checks your apps.',
+    disabled: () => 'App health checks are off. The monthly check still tests your apps.',
     current: () =>
       numeric(media.age_seconds)
-        ? filled('Detailed app checks · last run {time}', { time: ago(nowSeconds() - media.age_seconds) })
-        : 'Detailed app checks · last run unknown',
-    stale: () => 'The detailed app checks are overdue.'
+        ? filled('App health checks last ran {time}.', { time: ago(nowSeconds() - media.age_seconds) })
+        : 'App health checks run, but the time of the last one is not known.',
+    stale: () => 'The app health checks are overdue.'
   };
-  return (notes[media.status] || (() => 'No detailed app check has run yet.'))();
+  return (notes[media.status] || (() => 'No app health check has run yet.'))();
 }
 function readinessRow(check, trusted) {
   const row = el('div', 'row');
@@ -9433,7 +9436,7 @@ function jobLine(label, job) {
   if (!numeric(job.last_success) && !['running', 'fail', 'partial', 'stale'].includes(job.status)) {
     return filled('{job}: not run yet', { job: label });
   }
-  const named = { job: label, state: text(jobLabel(job), LABELS.unknown), why: text(job.reason) };
+  const named = { job: label, state: text(jobLabel(job), LABELS.ambiguous), why: text(job.reason) };
   return job.reason ? filled('{job}: {state} ({why})', named) : filled('{job}: {state}', named);
 }
 function updateCard(u) {
@@ -10029,7 +10032,7 @@ const GUIDES = {
     title: 'Find out what needs attention',
     intro: 'Start with the first urgent item. Leave your files as they are while you look.',
     steps: [
-      'Check whether a backup or the monthly update is running. Apps being down for a short while during those is normal.',
+      'Check whether a backup, an update or the monthly check is running. Apps being down for a short while during those is normal.',
       'Open Server health for missing drives, full storage or stopped apps.',
       'If the server’s status is out of date, follow “Server status is out of date” in Help.'
     ],
@@ -10055,7 +10058,7 @@ const GUIDES = {
   },
   apps: {
     title: 'An app is stopped or not responding',
-    intro: 'First check whether a backup or monthly update explains it.',
+    intro: 'First check whether a backup, an update or the monthly check explains it.',
     steps: [
       'Open Backups and look for a task that is running. Let it finish.',
       'Try the app again. On a phone, turn on Tailscale.',
@@ -10118,10 +10121,10 @@ const GUIDES = {
   },
   recovery: {
     title: 'Get your files back',
-    intro: 'The recovery helper restores into a separate folder first, so it overwrites nothing.',
+    intro: 'The recovery menu restores into a separate folder first, so it overwrites nothing.',
     steps: [
       'Connect the backup drive you want to use.',
-      'On the server, open a terminal window and start the recovery helper below.',
+      'On the server, open a terminal window and start the recovery menu with the command below.',
       'Pick the backup and a new folder. Check the files before replacing anything.',
       USB_COMES_BACK
     ],
@@ -10133,11 +10136,11 @@ const GUIDES = {
       'When a backup copy fails the file check (its SHA-256 checksum no longer matches), you need another copy that still passes. Never delete the other copies.',
     steps: [
       'Connect the USB backup drive if you have one, so both copies are checked.',
-      filled('Start the recovery helper below and choose “{menu}”, then “{choice}”.', {
+      filled('Start the recovery menu with the command below and choose “{menu}”, then “{choice}”.', {
         menu: MENU_DRIVES,
         choice: MENU_FIX_COPIES
       }),
-      'If no copy matches any more, the helper asks what to do. You can leave it as it is for now, or accept that this saved copy is lost (the helper then moves it to the folder neko-damaged). Until you decide, the monthly snapshot and updates wait.'
+      'If no copy matches any more, the menu asks what to do. You can leave it as it is for now, or accept that this saved copy is lost (the menu then moves it to the folder neko-damaged). Until you decide, the monthly snapshot and updates wait.'
     ],
     recover: true
   },
@@ -10170,7 +10173,7 @@ const GUIDES = {
     steps: [
       'Play something in each app, and try your phone if you use one.',
       'Run the checker below. It saves a report.',
-      'Test a restore with the recovery helper, then record that you did it with the second command (--manual).'
+      'Test a restore with the recovery menu, then record that you did it with the second command (--manual).'
     ],
     acceptance: true
   },

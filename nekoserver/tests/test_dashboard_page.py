@@ -1287,7 +1287,7 @@ class CatCompanionTests(unittest.TestCase):
         def item(state):
             return {
                 'id': 'media_movies',
-                'title': 'Movies and shows',
+                'title': 'Films and shows',
                 'state': state,
                 'way': 'add',
                 'choice': {'label': 'Also find and download new ones', 'default': True},

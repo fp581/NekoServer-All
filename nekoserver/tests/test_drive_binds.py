@@ -179,7 +179,7 @@ class SharedFolderTests(unittest.TestCase):
             self.assertNotIn('shared_folders', native_runtime.storage_config(self.config(fstype='ext4')))
 
     def test_a_folder_of_a_group_switched_off_stops_no_app_of_another(self):
-        """With Movies and shows switched off later, its NAS folder is no longer guarded:
+        """With Films and shows switched off later, its NAS folder is no longer guarded:
         of its apps only qBittorrent (kept for Music) runs, so the films' share going away
         would stop the music downloads."""
         import native_runtime

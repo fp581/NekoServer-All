@@ -243,7 +243,7 @@ EXTRAS = (
         'check-ins stop, after a power cut for example, that service warns you.',
         'requires': 'A free account at an outside check-in service (Healthchecks.io, say), and its check-in address.',
         'dashboard': 'terminal',
-        'dashboard_why': 'Setup asks for the check-in address of your outage service, so outage warnings are added '
+        'dashboard_why': 'Setup asks for the check-in address of the outside service, so outage warnings are added '
         'by running setup again in a terminal on the server.',
         'guide': 'HEARTBEAT.md',
         'installs': (),
@@ -464,8 +464,8 @@ ALWAYS = (
 # gets there (this list shrinks as each gets a page of its own).
 # The drives are not among them any more: the storage page comes before the review.
 ASKED_DURING = {
-    'notifications': 'Your ntfy notification address: the address your phone subscribes to for server alerts',
-    'heartbeat': 'The check-in address of your outage service',
+    'notifications': 'The address of your alerts topic in ntfy, where your phone gets its alerts',
+    'heartbeat': 'The check-in address of the outside service that sends outage warnings',
     'assistant': 'Which AI model to use',
     'download_vpn': "Where your VPN provider's file is, if none is saved yet (and its login, if it needs one)",
     'phone': 'Signing in to Tailscale, and setting up your phone',

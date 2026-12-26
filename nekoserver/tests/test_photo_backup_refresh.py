@@ -151,9 +151,7 @@ class RefreshTests(unittest.TestCase):
         self.assertIn('ExecStart=' + BIN + ' weekly ', text)
         self.assertNotIn('--source', text)
         self.assertNotIn('--cloud', text)
-        self.assertEqual(
-            self.logged[-1], 'USB backup: the weekly copy now takes the password list and the app settings.'
-        )
+        self.assertEqual(self.logged[-1], 'Weekly USB copy: it now takes the password list and the app settings.')
 
     def test_the_step_asks_for_a_drive_with_neither_immich_nor_nextcloud(self):
         self.config['photos']['deploy_immich'] = False

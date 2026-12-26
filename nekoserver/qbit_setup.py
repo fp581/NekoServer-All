@@ -202,7 +202,7 @@ def save_preferences(client, changes, output):
     if changes.get('auto_tmm_enabled'):
         output(
             'qBittorrent: new torrents now start in automatic mode (again, if you had chosen manual mode). '
-            "Lidarr needs it: each torrent is then saved in its category's folder, and music on the SSD, "
+            "Lidarr needs it: each torrent is then saved in its category's folder, and music "
             'where Lidarr finds it. Torrents you already have keep their mode. Without '
             'Lidarr among your apps, setup leaves this setting as you choose it.'
         )

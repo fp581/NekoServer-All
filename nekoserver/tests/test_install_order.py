@@ -373,7 +373,7 @@ class BusyLockTests(unittest.TestCase):
 
         with tempfile.NamedTemporaryFile() as f, open(f.name, 'a') as holder, open(f.name, 'a') as mine:
             fcntl.flock(holder, fcntl.LOCK_EX)
-            with self.assertRaisesRegex(RuntimeError, 'backup or monthly update is running'):
+            with self.assertRaisesRegex(RuntimeError, 'backup, update or monthly check is running'):
                 recovery_tools.wait_for(mine, False)
             # Also said to account-setup.py and the recovery menu, which are not
             # started with install.sh.
@@ -1656,7 +1656,7 @@ class UsbPickerTests(unittest.TestCase):
         # In the list with why not (everything connected is shown), and refused when chosen.
         self.assertIn('  3) drive, ID ending second-0001  - not this one: it must be a drive of its own', offered)
         self.assertIn(
-            'Drive 3 (drive, ID ending second-0001) cannot be the offline backup drive: it must be a drive of its own',
+            'Drive 3 (drive, ID ending second-0001) cannot be the USB backup drive: it must be a drive of its own',
             offered,
         )
         self.assertIn(
@@ -1667,7 +1667,7 @@ class UsbPickerTests(unittest.TestCase):
         self.assertIn('  4) 1.0 TB drive', shown)
         # No "enabled" under Nextcloud: it is set up, so its files are what the copy takes.
         self.assertIn(
-            'Now choose the drive for the weekly copy of your Nextcloud files (the offline backup drive).', shown
+            'Now choose the drive for the weekly USB copy of your Nextcloud files (the USB backup drive).', shown
         )
         self.assertNotIn('UUID=', offered)
 

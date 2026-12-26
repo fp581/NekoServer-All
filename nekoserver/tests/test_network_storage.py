@@ -925,7 +925,7 @@ class ReadOnlyCheckTests(unittest.TestCase):
             'the media drive',
             '/dev/sdb1 (identity nas-0001)',
             '/mnt/nekoserver-media (formatted as ext4)',
-            'movies, shows and music',
+            'films, shows and music',
             'does NOT take new files',
             'Linux counted 3 errors on it',
             'EVERY app is stopped',
@@ -1264,7 +1264,7 @@ class LocationTests(unittest.TestCase):
         config = {**self.config, 'photos': {'external_backup_uuid': 'usb-1111'}}
         table = drive_table.rows(inventory, config)
         self.assertEqual([row['uuid'] for row in drive_table.usable(table, 'media_hdd', config)], ['hdd-1111'])
-        self.assertEqual(drive_table.verdict(table[1], 'media_hdd', config), 'it is already the offline backup drive')
+        self.assertEqual(drive_table.verdict(table[1], 'media_hdd', config), 'it is already the USB backup drive')
 
     def test_files_already_on_a_drive_stay_there_and_a_wrong_setting_stops_setup(self):
         library = self.root / 'srv/photos/immich-library'

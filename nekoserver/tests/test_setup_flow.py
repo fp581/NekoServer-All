@@ -204,7 +204,7 @@ class SetupWindowTests(unittest.TestCase):
         # cannot be pressed while that one is off, so it says why: otherwise someone reads
         # it as not possible.
         extras = [
-            {'id': 'media_movies', 'title': 'Movies and shows - Jellyfin', 'part': 'Apps', 'needs': [], 'on': False},
+            {'id': 'media_movies', 'title': 'Films and shows - Jellyfin', 'part': 'Apps', 'needs': [], 'on': False},
             {'id': 'download_vpn', 'title': 'Downloads through a VPN', 'part': 'Optional extras', 'on': True},
         ]
         extras[1]['needs'] = ['media_movies']
@@ -215,16 +215,16 @@ class SetupWindowTests(unittest.TestCase):
         self.assertEqual(
             seen['smallPrint'],
             [
-                ['Movies and shows - Jellyfin', []],
-                ['Downloads through a VPN', ['Needs Movies and shows - Jellyfin switched on.']],
+                ['Films and shows - Jellyfin', []],
+                ['Downloads through a VPN', ['Needs Films and shows - Jellyfin switched on.']],
             ],
         )
-        # Movies and shows switched on: the card is offered again; the words stay (still
+        # Films and shows switched on: the card is offered again; the words stay (still
         # true, and nothing moves).
-        seen = self.page([{**state, 'press': 'Movies and shows - Jellyfin'}])
+        seen = self.page([{**state, 'press': 'Films and shows - Jellyfin'}])
         self.assertEqual(seen['cards'][1], ['extra on', 'yes', False])
         self.assertEqual(
-            seen['smallPrint'][1], ['Downloads through a VPN', ['Needs Movies and shows - Jellyfin switched on.']]
+            seen['smallPrint'][1], ['Downloads through a VPN', ['Needs Films and shows - Jellyfin switched on.']]
         )
 
     def test_a_refused_start_gives_the_button_back_with_the_reason(self):
@@ -240,7 +240,7 @@ class SetupWindowTests(unittest.TestCase):
         """The wizard: the switches under their headings, Continue, the review of
         what will be installed with Back, and one button that starts it."""
         extras = [
-            {'id': 'media_movies', 'title': 'Movies and shows - Jellyfin', 'part': 'Apps', 'needs': [], 'on': False},
+            {'id': 'media_movies', 'title': 'Films and shows - Jellyfin', 'part': 'Apps', 'needs': [], 'on': False},
             {'id': 'media_music', 'title': 'Music - Navidrome', 'part': 'Apps', 'needs': [], 'on': True},
             # The switch inside each of the two cards: drawn in its card, offered while the card is on.
             {
@@ -276,18 +276,18 @@ class SetupWindowTests(unittest.TestCase):
         self.assertEqual(
             seen['subs'],
             [
-                ['Movies and shows - Jellyfin', 'sub-switch unavailable', 'no', True],
+                ['Films and shows - Jellyfin', 'sub-switch unavailable', 'no', True],
                 ['Music - Navidrome', 'sub-switch', 'yes', False],
             ],
         )
         self.assertEqual((seen['review']['appsHidden'], seen['review']['hidden']), (False, True))
         # The card switched on: its switch is offered, on as it was saved.
-        seen = self.page([{**state, 'press': 'Movies and shows - Jellyfin'}])
-        self.assertEqual(seen['subs'][0], ['Movies and shows - Jellyfin', 'sub-switch', 'yes', False])
+        seen = self.page([{**state, 'press': 'Films and shows - Jellyfin'}])
+        self.assertEqual(seen['subs'][0], ['Films and shows - Jellyfin', 'sub-switch', 'yes', False])
         self.assertEqual(seen['posts'], [['api/choose', {'media_movies': True}]])
         # Pressed twice quickly: the saves go one after another, in the order pressed (sent
         # side by side, the first could arrive last and be the one saved).
-        seen = self.page([{**state, 'press': 'Movies and shows - Jellyfin', 'pressTwice': True}])
+        seen = self.page([{**state, 'press': 'Films and shows - Jellyfin', 'pressTwice': True}])
         self.assertEqual(
             seen['posts'], [['api/choose', {'media_movies': True}], ['api/choose', {'media_movies': False}]]
         )
@@ -561,7 +561,7 @@ class SetupWindowTests(unittest.TestCase):
         # The first typed in the terminal: the page asks only for the second.
         again = {**backup, 'asking': 'again'}
         seen = self.page(
-            [self.asked('Same backup password again: ', again, secret=True, fill={'ask-page-again': 'longer-one'})]
+            [self.asked('Confirm backup password: ', again, secret=True, fill={'ask-page-again': 'longer-one'})]
         )
         self.assertEqual([row[0] for row in seen['rows']], ['Confirm password'])
         self.assertEqual(seen['posts'][0][1]['text'], 'longer-one')
@@ -1051,7 +1051,7 @@ class SetupWindowTests(unittest.TestCase):
         'question': 'Is your phone set up, and did an app open on mobile data?',
         'steps': [
             {'id': 'tailscale', 'title': 'Tailscale on the phone', 'lines': ['Install it.', 'Turn it on.'], 'done': False},
-            {'id': 'jellyfin', 'title': 'Jellyfin: movies and shows', 'lines': ['Open the app.'], 'done': True},
+            {'id': 'jellyfin', 'title': 'Jellyfin: films and shows', 'lines': ['Open the app.'], 'done': True},
             {'id': 'away_from_home', 'title': 'Check it works away from home', 'lines': ['Turn off Wi-Fi.'], 'done': False},
         ],
     }  # fmt: skip
@@ -1062,7 +1062,7 @@ class SetupWindowTests(unittest.TestCase):
             {'phone': 'iPhone', 'phone_id': 'iphone', 'app': 'Streamyfin', 'url': 'https://apps.apple.com/app/x', 'qr': 'data:image/svg+xml;base64,A'},
             {'phone': 'Android', 'phone_id': 'android', 'app': 'Streamyfin', 'url': 'https://play.google.com/x', 'qr': 'data:image/svg+xml;base64,B'},
         ]  # fmt: skip
-        steps = [{'id': 'jellyfin', 'title': 'Jellyfin: movies and shows', 'lines': ['Open it.'], 'done': False,
+        steps = [{'id': 'jellyfin', 'title': 'Jellyfin: films and shows', 'lines': ['Open it.'], 'done': False,
                   'address': 'https://neko.ts.net:8443/', 'qr': 'data:image/svg+xml;base64,C', 'login': 'jellyfin',
                   'stores': stores}]  # fmt: skip
         page = {**self.PART, 'fields': {'show': '', 'answer': '', 'done': ''}, 'asking': 'show', 'steps': steps}
@@ -1142,8 +1142,8 @@ class SetupWindowTests(unittest.TestCase):
                     'on': False, 'off': False, 'role': 'switch', 'label': 'Done: Tailscale on the phone',
                 },
                 {
-                    'title': '2. Jellyfin: movies and shows (done last time)', 'lines': [], 'caption': 'done',
-                    'on': True, 'off': True, 'role': 'switch', 'label': 'Done: Jellyfin: movies and shows',
+                    'title': '2. Jellyfin: films and shows (done last time)', 'lines': [], 'caption': 'done',
+                    'on': True, 'off': True, 'role': 'switch', 'label': 'Done: Jellyfin: films and shows',
                 },
                 {
                     'title': '3. Check it works away from home', 'lines': ['Turn off Wi-Fi.'], 'caption': 'not yet',
@@ -1847,7 +1847,7 @@ class SharedLockTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as d:
             config = {'data_mount': d}  # an empty mount point: the SSD is not mounted
-            with self.assertRaisesRegex(RuntimeError, 'not mounted'), recovery_tools.lock(config, changes_apps=False):
+            with self.assertRaisesRegex(RuntimeError, 'not open at'), recovery_tools.lock(config, changes_apps=False):
                 pass
             self.assertFalse((Path(d) / 'installer').exists())
 

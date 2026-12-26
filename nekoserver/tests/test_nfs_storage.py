@@ -492,7 +492,7 @@ class StepTests(unittest.TestCase):
     def test_a_refused_backup_folder_leaves_the_media_drive_unchosen_too(self):
         """Both folders are checked before the first is kept: a stop keeps neither."""
         config = {'network_storage': {'wanted': True}, 'photos': {'external_backup_uuid': 'usb-00000001'}}
-        with self.assertRaisesRegex(RuntimeError, 'already has an offline backup drive'):
+        with self.assertRaisesRegex(RuntimeError, 'already has a USB backup drive'):
             self.step(config, [NAS, '1', '2'])
         self.assertNotIn('storage', config)
         self.assertEqual(config['photos'], {'external_backup_uuid': 'usb-00000001'})
@@ -561,7 +561,7 @@ class StepTests(unittest.TestCase):
             nas.may_be_kept(config, 'media', MEDIA, found)
         self.assertEqual(config['storage']['media_hdd'], {'uuid': 'abcd-1234', 'fstype': 'ext4'})
         config = {'photos': {'external_backup_uuid': 'usb-00000001', 'external_backup_fstype': 'exfat'}}
-        with self.assertRaisesRegex(RuntimeError, 'already has an offline backup drive'):
+        with self.assertRaisesRegex(RuntimeError, 'already has a USB backup drive'):
             nas.may_be_kept(config, 'backup', BACKUP, found)
         self.assertEqual(config['photos']['external_backup_uuid'], 'usb-00000001')
 

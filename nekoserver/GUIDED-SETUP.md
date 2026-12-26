@@ -127,10 +127,10 @@ Everything connected to this server:
        Can be the apps drive or the media and backups drive.
        Details: nvme0n1
   2) Samsung SSD 870, 466 GB SSD, named "apps" - ready to use
-       Can be the apps drive, the media and backups drive or the offline backup drive.
+       Can be the apps drive, the media and backups drive or the USB backup drive.
        Details: sda1 on sda, ext4, UUID ssd-0001, not open, about 1 % full
   3) WDC WD20EZRZ, 1.8 TB HDD, named "media" - has files: kept as they are
-       Can be the apps drive, the media and backups drive or the offline backup drive.
+       Can be the apps drive, the media and backups drive or the USB backup drive.
        Details: sdb1 on sdb, ext4, UUID hdd-0001, open at /run/media/neko/media, about 40 % full, holds files
   6) ST1000DM010, 932 GB HDD - can't be used: it has no filesystem yet
 ```
@@ -235,7 +235,7 @@ The dashboard is a page that shows how your server is doing. Its **PIN** (6 to 8
 
 ### 10. Steam on your TV (optional)
 
-Only if you switched on **Steam on your TV** on the first page. Setup installs Steam and asks once: `Open Steam in Big Picture mode when this PC starts?` Big Picture is Steam's full-screen view for a TV and a controller. Enter alone means yes. Then setup walks you through a few tests on the TV. With the switch off, nothing is asked.
+Only if you switched on **Steam on your TV** on the first page. Setup installs Steam and asks once: `Open Steam in Big Picture mode when this server starts?` Big Picture is Steam's full-screen view for a TV and a controller. Enter alone means yes. Then setup walks you through a few tests on the TV. With the switch off, nothing is asked.
 
 ### 11. Your phone
 

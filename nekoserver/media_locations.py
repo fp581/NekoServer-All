@@ -106,7 +106,7 @@ SETUP_RUNNING = (
     'Setup is running on the server right now and may change the same folders. Try again once it has finished.'
 )
 BACKUP_RUNNING = (
-    'A NekoServer backup or monthly update is running right now (the Backups page shows which one). Your folders '
+    'A NekoServer backup, update or monthly check is running right now (the Backups page shows which one). Your folders '
     'were not changed. Try again once it has finished.'
 )
 NOT_ON = 'This server does not play {words} (switched off in setup), so there is nothing to connect them to.'
@@ -887,7 +887,7 @@ class Context:
 
 
 COPYING = (
-    'Copying {source} into the library. Backups and monthly updates wait for the copy. If it takes longer than '
+    'Copying {source} into the library. Backups, updates and the monthly check wait for the copy. If it takes longer than '
     'three hours, they run at their next time instead. This page shows how far it has got.'
 )
 

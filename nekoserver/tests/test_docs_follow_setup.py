@@ -384,7 +384,7 @@ class NeedsTests(unittest.TestCase):
         needing = [row for row in explanations.EXTRAS if row.get('needs') and not row.get('under')]
         self.assertEqual(sorted(row['id'] for row in needing), sorted(self.OFFERED_IN))
         for row in needing:
-            # "Movies and shows - Jellyfin" is named in the guides as **Movies and shows**.
+            # "Films and shows - Jellyfin" is named in the guides as **Films and shows**.
             needed = [titles[need].split(' - ')[0] for need in row['needs']]
             for guide in self.OFFERED_IN[row['id']]:
                 with self.subTest(extra=row['id'], guide=guide):

@@ -364,7 +364,7 @@ class TheFoundPage(unittest.TestCase):
         self.assertEqual(
             wizard.found_said(found),
             [
-                'Setup was cut off while it worked on Movie, TV and music apps (the PC was restarted, or setup was '
+                'Setup was cut off while it worked on Media apps (the server was restarted, or setup was '
                 'closed). Finished steps stay finished. Continue picks up there. 3 other steps are finished. 2 of '
                 'them were checked just now.'
             ],

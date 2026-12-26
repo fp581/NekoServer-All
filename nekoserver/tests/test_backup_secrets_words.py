@@ -139,7 +139,7 @@ class WordsTests(unittest.TestCase):
             return PASSWORD
 
         bs.setup(ask=ask, out=self.log.append, key_dir=self.keys)
-        self.assertEqual(asked, ['Backup password: ', 'Same backup password again: '])
+        self.assertEqual(asked, ['Backup password: ', 'Confirm backup password: '])
 
     # ----- a new backup password
 

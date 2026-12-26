@@ -130,7 +130,10 @@ class RowTests(unittest.TestCase):
         self.assertEqual(len(used['ssd']), 7)  # five installations, the photos and the music
         self.assertEqual(
             placement.said(configuration('media-drive'))[-2:],
-            ['Backup: the backup copies on media', 'Offline backup (optional): a copy on a removable drive on none'],
+            [
+                'Backup: the backup copies on media',
+                'Weekly USB copy (optional): a copy on a drive you can unplug on none',
+            ],
         )
 
 
