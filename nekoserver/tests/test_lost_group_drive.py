@@ -182,7 +182,7 @@ class LeftoverTests(unittest.TestCase):
             self.assertRaises(RuntimeError) as caught,
         ):
             storage.checked_before_mount({}, spec)
-        self.assertIn('NekoServer never removes files', str(caught.exception))
+        self.assertIn('setup stops here and removes none of them', str(caught.exception))
         self.assertTrue((self.folder / 'library/music/song.flac').is_file())
 
 

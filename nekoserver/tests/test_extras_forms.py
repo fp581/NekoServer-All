@@ -105,7 +105,7 @@ class AlertTestTests(unittest.TestCase):
         asked.assert_called_once()
         self.assertEqual(asked.call_args.args[0], 'alert_arrived')
         self.assertIn('Phone alerts test: The alert server accepted the test message.', logs)
-        self.assertIn('Phone alerts test: you saw it arrive on your phone', logs)
+        self.assertIn('Phone alerts test: you confirmed that it arrived on your phone.', logs)
         # Not seen: said, with what to look at, and the step waits for the person (the
         # server takes a topic name with a typo in it just the same).
         result, logs, _ = self.outcome('accepted', seen=False)

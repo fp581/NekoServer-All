@@ -349,7 +349,7 @@ class MessageReferenceTests(unittest.TestCase):
         """ "Follow STORAGE.md for a verified migration" points at a migration STORAGE.md
         really describes."""
         said = joined((ROOT / 'modules/photos.py').read_text())
-        self.assertIn('STORAGE.md, "Where each app keeps your files"', said)
+        self.assertIn('"Where each app keeps your files" in STORAGE.md', said)
         self.assertNotIn('described in the prior release', doc('STORAGE.md'))
 
     def test_the_password_list_is_named_as_the_recovery_menu_shows_it(self):
@@ -677,7 +677,7 @@ class RestoredSettingsTests(unittest.TestCase):
     def test_the_containers_and_folders_of_the_steps_are_the_ones_setup_makes(self):
         """The app's container is its Compose project and service (neko-<app>, <app>), and
         its settings are appdata/<app> on the SSD, as the snapshot keeps them."""
-        self.assertIn("project neko-{name}", (ROOT / 'modules/media.py').read_text())
+        self.assertIn("f'neko-{name}'", (ROOT / 'modules/media.py').read_text())
         self.assertIn('"${NEKO_DATA}/appdata/jellyfin:/config"', (ROOT / 'compose/jellyfin.yaml').read_text())
         self.assertNotIn('container_name', (ROOT / 'compose/jellyfin.yaml').read_text())
         self.assertIn('("appdata", devices.settings(service))', (ROOT / 'runtime/src/app_snapshot.rs').read_text())

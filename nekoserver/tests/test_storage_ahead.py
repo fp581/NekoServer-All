@@ -322,8 +322,8 @@ class AskedAheadTests(unittest.TestCase):
         config = settings(photos={'deploy_immich': True}, nextcloud={'enabled': False})
         lines = storage.ahead_lines(config, {'blockdevices': []}, {})
         self.assertIn(
-            'Offline backup: none yet, as no drive connected now can be one. Connect a drive you can unplug and '
-            'run  sudo bash install.sh  again to choose it',
+            'Offline backup: not set up, because no drive connected now can be one. To add one, connect a drive you '
+            'can unplug and run  sudo bash install.sh  again',
             lines,
         )
         # Without Immich and Nextcloud too: the password list and the app settings still go.
@@ -341,7 +341,7 @@ class AskedAheadTests(unittest.TestCase):
             [
                 'Your films in /mnt/tank/films: used where they are, and new ones are saved there',
                 'New shows are saved in /mnt/big/shows',
-                'Your music in /mnt/tank/music: copied into the NekoServer library; your folder is kept as it is',
+                'Your music in /mnt/tank/music: copied into the NekoServer library. Your folder stays as it is',
             ],
         )
 

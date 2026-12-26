@@ -652,7 +652,7 @@ class MountTests(unittest.TestCase):
         (row,) = self.use(config)
         self.assertEqual(self.ran, [['umount', point], ['mount', '-o', 'remount,bind,ro', point]])
         self.assertFalse(row['mounted'])
-        self.assertIn('Restart the PC, then run setup again', row['reason'])
+        self.assertIn('Restart the server, then run setup again', row['reason'])
 
     def test_a_folder_that_stays_connected_is_closed_to_new_files(self):
         """A folder that took new files, replaced or taken back while an app holds it open,
@@ -673,13 +673,14 @@ class MountTests(unittest.TestCase):
         (row,) = use(self.pc.chosen())
         self.assertEqual(self.ran[-2:], [['umount', point], closed])
         self.assertIn(
-            'is still connected to the library (an app has it open). Nothing new is written there.', row['reason']
+            'is still connected to the library, because an app has a file in it open. Nothing new is written there.',
+            row['reason'],
         )
         # Taken back instead: the same.
         self.ran.clear()
         use(self.pc.config)
         self.assertEqual(self.ran[-2:], [['umount', point], closed])
-        self.assertIn('so it was left. Nothing new is written there. Restart the PC', said[-1])
+        self.assertIn('has a file in it open. Nothing new is written there. Restart the server', said[-1])
         # An app is writing a file there this moment: said as it is, never promised.
         use(self.pc.chosen(new_files=True))
         self.written.add(point)
@@ -707,7 +708,7 @@ class MountTests(unittest.TestCase):
         broken = '\n'.join(['UUID=1 / ext4 defaults 0 1', existing_media.BEGIN, 'old line', mine]) + '\n'
         self.pc.fstab.write_text(broken)
         chosen = self.pc.chosen()
-        with self.assertRaisesRegex(RuntimeError, 'Nothing was changed'):
+        with self.assertRaisesRegex(RuntimeError, 'did not change the file'):
             self.use(chosen)
         self.assertEqual(self.pc.fstab.read_text(), broken, "the person's own mount is still there")
         self.assertEqual(self.ran, [])
@@ -1509,9 +1510,9 @@ class MusicTests(unittest.TestCase):
 
     def test_what_is_in_the_way_is_a_step_left_with_its_reason(self):
         for navidrome, saved, said in (
-            (Navidrome(), None, 'administrator login is not set up yet'),
-            (Navidrome(), {'username': 'neko', 'password': 'wrong'}, 'did not accept its administrator login'),
-            (Navidrome(admin=False), {'username': 'neko', 'password': 'right'}, 'not an administrator'),
+            (Navidrome(), None, 'no saved administrator login yet'),
+            (Navidrome(), {'username': 'neko', 'password': 'wrong'}, 'did not accept its saved administrator login'),
+            (Navidrome(admin=False), {'username': 'neko', 'password': 'right'}, "is not an administrator's"),
             (Navidrome(libraries=False), {'username': 'neko', 'password': 'right'}, 'version 0.58'),
         ):
             (row,), _ = self.libraries(navidrome, saved)

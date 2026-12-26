@@ -1,5 +1,5 @@
 acceptance.py
-    Type {passed} if it worked or {failed} if it did not, or Enter to leave it not tested yet:
+    Type {passed} if it worked or {failed} if it did not, or Enter to leave it untested:
 account-setup.py
     Press Enter to hide it (the screen is cleared).
     Type a number to show that login (press Enter to stop):
@@ -58,7 +58,7 @@ modules/capacity.py
     Continue with {which}? — It meets the minimum, so setup can go on. It fills up sooner than a drive of the recommended size.
 modules/dashboard.py
     PIN:
-    Same PIN again:
+    Confirm PIN:
 modules/family_nest.py
     This server keeps Family Nest backups for other homes — If you switch it off, its backup service stops. {slots} can then no longer back up here or restore from here until you switch it on again, so they cannot reach their copy away from home. Their backups stay on the media drive. Tell them first. Type switch off to go on. Anything else keeps Family Nest on.
     Where is your Recovery Kit? — Choose the USB key it was saved on, or type the kit's text (it starts with NEST1-). A USB key plugged in just now shows after "Look again".

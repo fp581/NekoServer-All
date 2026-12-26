@@ -36,9 +36,9 @@ def said(release=None):
         # Setup only gets here on a Linux it can install on (install.sh refuses the
         # others), but one the table does not name was never tried: never called tested.
         return (
-            f'This PC runs {name}, which is not in the list of systems NekoServer is tried on (SUPPORT.md), '
-            'so treat it as experimental: keep a backup you have tried restoring before it holds the only '
-            'copy of anything.'
+            f'This server runs {name}, which is not in the list of systems NekoServer is tested on (SUPPORT.md), so '
+            'treat it as experimental. Before it holds the only copy of anything, keep a backup elsewhere and test '
+            'restoring from it.'
         )
     level = row['level']
-    return f'This PC runs {name}, which NekoServer counts as {level.lower()}: {table["meaning"][level]}.'
+    return f'This server runs {name}. How well NekoServer supports it: {level}, which means {table["meaning"][level]}.'

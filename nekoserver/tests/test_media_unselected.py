@@ -44,7 +44,7 @@ class UnselectedAppTests(unittest.TestCase):
             )
             self.assertNotIn('-v', ran[0])
             self.assertTrue((compose / 'qbittorrent/compose.yaml').is_file())
-            self.assertIn('qbittorrent: not among your apps any more', logged[0])
+            self.assertIn('qBittorrent is stopped, because it is no longer one of your apps', logged[0])
 
     def test_nothing_to_stop_when_every_installed_app_is_selected(self):
         with tempfile.TemporaryDirectory() as d:
@@ -157,7 +157,7 @@ class LibraryFolderTests(unittest.TestCase):
         self.assertTrue(self.handed_over(inside))
         self.assertTrue(self.handed_over(downloads))
         self.assertEqual(len(self.logged), 2)
-        self.assertIn('made by Docker', self.logged[0])
+        self.assertIn('because Docker had made it', self.logged[0])
 
     def test_a_missing_folder_is_made_for_the_apps(self):
         self.assertTrue(self.handed_over(self.library / 'movies'))

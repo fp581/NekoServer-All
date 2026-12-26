@@ -14,13 +14,24 @@ PRIVATE_NETWORKS = (network(10, 0, 0, 0, bits=8), network(172, 16, 0, 0, bits=12
 TAILNET = str(network(100, 64, 0, 0, bits=10))
 
 
+NO_ADDRESSES = "Setup could not read this server's network addresses. Run setup again."
+WRONG_IP = (
+    '"lan_ip" under "gateway" in my-config.json is not a home-network address such as 192.168.1.20. Correct it, or '
+    'remove "lan_ip" and "lan_cidr" so that setup finds them, then run setup again.'
+)
+WRONG_NETWORK = (
+    '"lan_cidr" under "gateway" in my-config.json is not the home network "lan_ip" is in, such as 192.168.1.0/24. '
+    'Correct it, or remove both so that setup finds them, then run setup again.'
+)
+
+
 def command(args):
     try:
         p = subprocess.run(args, capture_output=True, text=True, timeout=10, check=False)
     except (OSError, subprocess.TimeoutExpired):
-        raise RuntimeError("LAN interface inspection unavailable") from None
+        raise RuntimeError(NO_ADDRESSES) from None
     if p.returncode:
-        raise RuntimeError("LAN interface inspection failed")
+        raise RuntimeError(NO_ADDRESSES)
     return p.stdout
 
 
@@ -28,9 +39,9 @@ def private_ip(value):
     try:
         ip = ipaddress.IPv4Address(value)
     except (ValueError, TypeError):
-        raise RuntimeError('A specific RFC1918 LAN IPv4 address is required') from None
+        raise RuntimeError(WRONG_IP) from None
     if not any(ip in n for n in PRIVATE_NETWORKS):
-        raise RuntimeError('Gateway LAN address must be RFC1918 IPv4')
+        raise RuntimeError(WRONG_IP)
     return str(ip)
 
 
@@ -40,14 +51,14 @@ def lan(config):
     try:
         net = ipaddress.IPv4Network(opts.get('lan_cidr'), strict=True)
     except (ValueError, TypeError):
-        raise RuntimeError('Explicit canonical LAN subnet required') from None
+        raise RuntimeError(WRONG_NETWORK) from None
     if (
         not 16 <= net.prefixlen <= 30
         or ipaddress.ip_address(ip) not in net
         or ipaddress.ip_address(ip) in (net.network_address, net.broadcast_address)
         or not any(net.subnet_of(n) for n in PRIVATE_NETWORKS)
     ):
-        raise RuntimeError('LAN subnet must be a restricted RFC1918 network containing the server')
+        raise RuntimeError(WRONG_NETWORK)
     return ip, str(net)
 
 
@@ -141,11 +152,11 @@ def chosen(rows, is_wireless=None, route=None):
 
 
 NOT_CONNECTED = (
-    'This PC is not connected to your home network. Plug in a network cable, or join Wi-Fi from this PC\'s '
+    "This server is not connected to your home network. Plug in a network cable, or join Wi-Fi in this server's "
     'own settings, then run setup again.'
 )
 IPV6_ONLY = (
-    'This PC is on your home network ({interface}), but only with an IPv6 address. Sharing on the home '
+    'This server is on your home network ({interface}), but only with an IPv6 address. Sharing on the home '
     'network needs an IPv4 address (one like 192.168.1.20): turn on IPv4 (DHCP) in your router\'s settings, '
     'then run setup again.'
 )
@@ -168,7 +179,7 @@ def choose_lan(ctx, output=print):
         raise RuntimeError(IPV6_ONLY.format(interface=ipv6))
     if not rows:
         raise RuntimeError(
-            NOT_CONNECTED + ' (Setup found no home-network address on this PC; a VPN alone is not one. To name '
+            NOT_CONNECTED + ' (Setup found no home-network address on this server; a VPN alone is not one. To name '
             'the address yourself, set "lan_ip" and "lan_cidr" under "gateway" in my-config.json.)'
         )
     row = chosen(rows)
@@ -207,4 +218,6 @@ def verify_lan(config):
     if not any(
         r['ip'] == ip and ipaddress.ip_network(net).subnet_of(ipaddress.ip_network(r['cidr'])) for r in candidates()
     ):
-        raise RuntimeError('Configured LAN address/subnet is not on an active physical LAN interface')
+        raise RuntimeError(
+            f'This server no longer has the home-network address {ip} that my-config.json gives. Run setup again.'
+        )

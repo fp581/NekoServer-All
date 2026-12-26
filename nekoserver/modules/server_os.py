@@ -39,7 +39,7 @@ MIRROR_START_TIMER = 'nekoserver-mirror-start.timer'
 
 
 DEPENDENCIES = ['storage', 'recovery']
-DESCRIPTION = 'Disable OS sleep, bound system logs and configure verified media HDD standby'
+DESCRIPTION = 'Keep the server awake, limit the size of its logs, and set how the media drive saves power'
 # Sandboxing for these root services (systemd.exec(5)) that needs no mount namespace of
 # their own: drive return releases a dead mount itself (umount), which in a namespace of
 # its own would be released for that namespace only, and the drive never mounted again.
@@ -515,7 +515,7 @@ def run(context):
 # A sleep setting of someone else's, which setup does not overwrite.
 OWN_SLEEP_SETTING = (
     'This server has a sleep setting of its own that setup does not overwrite, so it cannot switch sleep off and '
-    'stops here: {file}. Move it aside, then run setup again.'
+    'this part of setup stops here: {file}. Move it aside, then run setup again.'
 )
 
 
@@ -529,7 +529,7 @@ def refuse_files_of_others(definitions):
             raise RuntimeError(
                 filled(
                     'A settings file that setup would write is already there and is not NekoServer\'s, so setup leaves it '
-                    'as it is and stops here: {file}. Move it aside, then run setup again.',
+                    'as it is and this part of setup stops here: {file}. Move it aside, then run setup again.',
                     file=technical(str(path)),
                 )
             )
@@ -552,7 +552,7 @@ def hdd_policy_off(context):
             raise RuntimeError(
                 filled(
                     'A service for the media drive\'s power setting is there and is not NekoServer\'s, so setup leaves '
-                    'it as it is and stops here: {file}. Move it aside, then run setup again.',
+                    'it as it is and this part of setup stops here: {file}. Move it aside, then run setup again.',
                     file=technical(str(previous)),
                 )
             )

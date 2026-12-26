@@ -185,7 +185,7 @@ class QuestionTests(unittest.TestCase):
 
     def test_the_drives_step_asks_it_before_the_drives_and_keeps_it_after(self):
         source = (ROOT / 'modules/storage.py').read_text()
-        body = source[source.index("raise RuntimeError('Mount configuration requires root')") :]
+        body = source[source.index('raise RuntimeError(NEEDS_ROOT)') :]
         self.assertLess(body.index('choose_media_apps(context)'), body.index('resolve_storage_identity('))
         self.assertLess(body.index('mount_all(context, specs)'), body.index('remember_media_apps(context)'))
 
@@ -315,7 +315,7 @@ class StepTests(unittest.TestCase):
             run = mock.Mock()
             media.left_out(ctx, run=run)
         run.assert_not_called()
-        self.assertIn('Media apps: left out (none of them is switched on); nothing was set up', ctx.logs)
+        self.assertIn('Films, shows and music: switched off, and none of their apps is installed.', ctx.logs)
 
     def test_media_stops_the_apps_a_server_had_and_keeps_their_data(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -331,9 +331,7 @@ class StepTests(unittest.TestCase):
         self.assertEqual([c[c.index('-p') + 1] for c in commands], ['neko-jellyfin', 'neko-sonarr'])
         self.assertTrue(all(c[-1] == 'down' and '-v' not in c and '--volumes' not in c for c in commands))
         self.assertEqual(sorted(kept), ['jellyfin', 'sonarr'])
-        self.assertTrue(
-            any('stopped and its containers removed, as its group is switched off' in line for line in ctx.logs)
-        )
+        self.assertTrue(any('is stopped, because its group of apps is switched off' in line for line in ctx.logs))
 
     def test_the_media_step_goes_there_before_anything_else(self):
         ctx = context(settings(False))
@@ -351,10 +349,10 @@ class StepTests(unittest.TestCase):
     def test_music_onboarding_and_hardware_video_have_nothing_to_do(self):
         config = settings(False)
         for step, words in (
-            (music, 'Music: switched off (Music (Navidrome) in setup); no music player to set up'),
+            (music, 'Music: switched off, so there is no music player to set up.'),
             (
                 onboarding,
-                'Connecting the apps: Movies and shows and the downloads are switched off, so there is nothing to connect',
+                'Connecting the apps: films and shows and the downloads are switched off, so there is nothing to connect.',
             ),
             (
                 hardware_video,
@@ -491,8 +489,8 @@ class StepTests(unittest.TestCase):
                 self.assertIn('   hosts deny = ALL\n', now)
                 self.assertEqual(ran, [['systemctl', 'try-restart', 'smb.service']])
                 self.assertIn(
-                    'Shared folders: Media and Mine are no longer shared (nothing is left to share in the settings). '
-                    'Other computers can no longer open them; the folders and every file in them stay on the drive.',
+                    'Shared folders: Media and Mine are no longer shared, because your settings name no folder to share. '
+                    'Other computers can no longer open them. The folders and every file in them stay on the drive.',
                     ctx.logs,
                 )
                 # The next run finds nothing left to take out.

@@ -6,10 +6,11 @@ import phone_guide
 import setup_progress
 from neko_common import atomic_json, json_object
 from pathlib import Path
+from translatable import filled
 import json
 
 DEPENDENCIES = ['storage', 'recovery', 'tailscale']
-DESCRIPTION = 'Private Tailscale addresses for the everyday apps, with phone setup for each app'
+DESCRIPTION = 'Give the everyday apps addresses that work away from home, and set up your phone'
 
 
 def refresh(config, log):
@@ -33,7 +34,7 @@ def phone_steps(ctx, result, done=()):
     if any(row['id'] == 'phone' and row['status'] == 'pass' for row in status) and 'tailscale' not in done:
         # A phone is signed in to the account: that step is seen, not asked about.
         done = [*done, 'tailscale']
-        ctx.log('Phone: a phone is signed in to your Tailscale account (seen by setup, not asked)')
+        ctx.log('Phone: setup sees a phone in your Tailscale account, so it does not ask about that step.')
     try:
         page = phone_guide.write_page(ctx.config, links)
         page_target = [('page', str(page))]
@@ -41,32 +42,28 @@ def phone_steps(ctx, result, done=()):
             'The setup window has every code on this one page: for each app, a code that opens it in the '
             'phone\'s app store, and a code of its address, to scan with the phone camera instead of typing.'
             if setup_progress.has_window()
-            else 'A page with QR codes opened on this PC. Keep it open: every app below has a code '
+            else 'Setup opened a page with QR codes on this computer. Keep it open: every app below has a code '
             'you can scan with the phone camera instead of typing the address.'
         )
     except (OSError, RuntimeError) as exc:
         page_target = []
-        ctx.log(f'Phone setup page not written ({exc}); the addresses are typed in by hand instead')
-        first = (
-            'The addresses to type into the phone are shown below, app by app '
-            '(the QR-code page could not be made on this PC).'
-        )
+        ctx.log(f'Setup could not make the page with QR codes, so you type the addresses by hand. The error: {exc}')
+        first = 'Setup could not make the page with QR codes. The addresses to type on the phone are shown below, app by app.'
     steps = [
         {
             'id': 'tailscale',
             'title': 'Tailscale on the phone',
             'lines': [
-                'On your PHONE install "Tailscale" from the App Store or Google Play '
+                'On your phone, install "Tailscale" from the App Store or Google Play '
                 '(or scan the first QR code on the page).',
-                'Open Tailscale on the phone, allow it to add a VPN, and sign in with the SAME '
-                'account you just used for this server.',
-                'Turn Tailscale on. It must be on whenever you use your apps, at home or away.',
+                'Open Tailscale on the phone, allow it to add a VPN, and sign in with the same account as this server.',
+                'Turn Tailscale on. It must be on whenever you use these app addresses, at home or away.',
                 'Done when the Tailscale app on the phone shows "Connected".',
             ],
             'window': {
                 'lines': [
                     'Install Tailscale on the phone: scan the code for your phone below.',
-                    'Open it, allow it to add a VPN, and sign in with the SAME account you used for this server.',
+                    'Open it, allow it to add a VPN, and sign in with the same account as this server.',
                     'Turn Tailscale on, and leave it on whenever you use your apps. Done when it shows "Connected".',
                 ],
                 'stores': phone_guide.stores_shown(phone_guide.TAILSCALE_STORES),
@@ -90,10 +87,10 @@ def phone_steps(ctx, result, done=()):
             'id': AWAY,
             'title': 'Check it works away from home',
             'lines': [
-                'Turn OFF Wi-Fi on the phone so it uses mobile data. Keep Tailscale on.',
+                'Turn Wi-Fi off on the phone, so it uses mobile data. Keep Tailscale on.',
                 'Open one or two of the apps and load something new: a photo, a song or a video.',
                 'If that works, the phone reached this server without your home Wi-Fi. Turn Wi-Fi back on.',
-                'Setup cannot see this for you: only you can say that it worked.',
+                'Setup cannot check this for you. Only you can say that it worked.',
             ],
         }
     )
@@ -133,7 +130,7 @@ def phone_rows(ctx):
         rows = phone_status.check(ctx.config)['rows']
     except (OSError, RuntimeError, ValueError, KeyError):
         # Never Python's own name for the error: it means nothing to the person reading.
-        ctx.log('Phone: setup could not check the connection itself just now; the steps are shown as they are')
+        ctx.log('Phone: setup could not check the connection now, so it shows every step.')
         return []
     return [
         {
@@ -168,9 +165,7 @@ def observed(ctx, links):
         addresses = {app: links[app] for app in gateway_tools.selected(ctx.config) if app in links}
         phone_status.record_observation(ctx.config, True, addresses)
     except (OSError, RuntimeError, ValueError, KeyError):
-        ctx.log(
-            'Phone: your "it worked away from home" could not be saved for the status page; it is asked again next time'
-        )
+        ctx.log('Phone: setup could not save that your apps worked away from home, so it asks again next time.')
 
 
 AWAY = 'away_from_home'
@@ -242,11 +237,14 @@ def updated_with_https_on(ctx, configure_routes, latest):
             return None
         checked = answering(latest())
         if checked is latest():
-            ctx.log('Tailscale: MagicDNS and HTTPS already on; secure addresses updated')
+            ctx.log('Tailscale: MagicDNS and HTTPS are already on, and the secure addresses are up to date.')
         return checked
     except RuntimeError as exc:
-        ctx.log('Tailscale addresses: ' + str(exc))
-        return {'status': 'needs_setup', 'reason': 'Secure addresses not set up: ' + str(exc)}
+        ctx.log(str(exc))
+        return {
+            'status': 'needs_setup',
+            'reason': filled('The secure addresses are not set up yet. {why}', why=str(exc)),
+        }
 
 
 # The setup window's page for the two Tailscale settings: everything on it, without the terminal.
@@ -287,14 +285,14 @@ def secure_addresses(ctx):
         'Tailscale: turn on secure addresses',
         [
             'Setup opens a Tailscale settings page (DNS) in the browser (its address is below).',
-            'Find "MagicDNS" and make sure it is ON (click "Enable MagicDNS" if you see it).',
+            'Find "MagicDNS" and make sure it is on (click "Enable MagicDNS" if you see it).',
             'Scroll to "HTTPS Certificates" and click "Enable HTTPS". Tailscale explains '
             'that your server\'s name becomes visible in public certificate logs; your '
             'files and apps do not. Accept to continue.',
-            'Nothing else to change. Your apps stay private to the devices on your '
-            'Tailscale account; nothing is opened to the public internet.',
-            'Answer yes. The installer then creates a secure address for each app. '
-            'If that fails, check both settings above are on and answer no to try again.',
+            'There is nothing else to change. Only devices in your Tailscale account can open your apps, and nothing is '
+            'opened to the public internet.',
+            'Then answer yes. Setup makes a secure address for each app. If that fails, check that both settings above are '
+            'on, then answer no to see these steps again.',
         ],
         [('url', gateway_tools.DNS_PAGE)],
         verify=configure_routes,
@@ -304,7 +302,7 @@ def secure_addresses(ctx):
         return answering(result)
     return {
         'status': 'needs_setup',
-        'reason': 'The private HTTPS addresses are not set up yet. Run setup again to finish them',
+        'reason': 'The secure addresses are not set up yet. Run setup again to finish them.',
     }
 
 
@@ -327,7 +325,7 @@ def phone_confirmed(ctx, earlier, result):
             phone_guide.write_page(ctx.config, result['links'])
         except (OSError, RuntimeError):
             pass
-        ctx.log('Phone: already set up for these addresses; not asking again')
+        ctx.log('Phone: already set up for these addresses.')
         return True
     done = phone_steps(ctx, result, steps_done_before(ctx.config, links))
     confirmed = all(step in done for step in phone_ids(links))
@@ -339,11 +337,11 @@ def phone_confirmed(ctx, earlier, result):
 
 def run(ctx):
     if gateway_tools.no_apps(ctx.config):
-        ctx.log('Private addresses: ' + gateway_tools.NO_APP_SAID)
+        ctx.log(gateway_tools.NO_APP_SAID)
         return None
     gateway_tools.selected(ctx.config)
     if not ctx.apply:
-        ctx.log('Private gateway preview: browser/phone instructions and prompts run only during interactive apply')
+        ctx.log('This run only looked: the addresses for use away from home were not changed.')
         return
     if not gateway_tools.configure(ctx, 'tailnet'):
         return {'status': 'needs_setup', 'reason': gateway_tools.waiting_said(ctx.config)}
@@ -353,7 +351,7 @@ def run(ctx):
     if result.get('status') == 'needs_setup':
         keep_confirmed(ctx.config, earlier)
         return result
-    ctx.log('Private application links saved in reports/gateway-tailnet.json')
+    ctx.log('The secure addresses of your apps are ready.')
     # Seerr has its address for phones now: Streamyfin's plugin hands it to every phone.
     import streamyfin_plugin
 
@@ -367,7 +365,7 @@ def run(ctx):
             'status': 'needs_setup',
             # The server's side is done: this is for the person, when they like (installer.outcome).
             'later': True,
-            'reason': 'The addresses for using your apps away from home are set up. Setting up your phone is '
-            'left for when you want it',
+            'reason': 'The addresses for using your apps away from home are ready. You can set up your phone when you like: '
+            'run setup again.',
         }
     return result

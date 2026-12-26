@@ -9,6 +9,7 @@ import host
 import selinux_policy
 import setup_progress
 from neko_common import (
+    NEEDS_ROOT,
     OWN_FILE_MARK,
     cards_enabled,
     cards_settings,
@@ -41,7 +42,7 @@ from neko_common import (
 )
 
 DEPENDENCIES = ['storage', 'recovery']
-DESCRIPTION = 'Install the localhost visual dashboard, read-only collector and local alerts'
+DESCRIPTION = 'Install the dashboard: your apps, backups, drives and alerts on one page'
 # The cat's moods (runtime/src/shared.json, which the runtime serves from too): Home's own
 # cat has a big animation for each of its moods; each page's cat a small one and a still.
 CAT_HOME = tuple(SHARED['cats']['home'])
@@ -117,15 +118,23 @@ def options(cfg):
         or port == cfg.get('media', {}).get('torrent_port')
     ):
         raise RuntimeError(
-            f'Dashboard port {port} is taken or not allowed: choose a free port from 1024 to 65535 that no app uses (Nextcloud uses 8088, Jellyfin 8096, Immich 2283)'
+            f'"port" under "dashboard" in my-config.json is {port}, which an app uses or which is not allowed. Choose a port from '
+            '1024 to 65535 that no app uses (Nextcloud uses 8088, Jellyfin 8096, Immich 2283). Setup stops until it is fixed.'
         )
     if type(interval) is not int or not 30 <= interval <= 300 or type(smart) is not int or not 300 <= smart <= 86400:
-        raise RuntimeError('Dashboard collection/SMART intervals are out of range')
+        raise RuntimeError(
+            'Under "dashboard" in my-config.json, "interval_seconds" must be from 30 to 300 and "smart_interval_seconds" from '
+            '300 to 86400. Setup stops until they are fixed.'
+        )
     if 'install_smartmontools' in values and type(values['install_smartmontools']) is not bool:
-        raise RuntimeError('SMART package switch must be a boolean')
+        raise RuntimeError(
+            '"install_smartmontools" under "dashboard" in my-config.json must be true or false. Setup stops until it is fixed.'
+        )
     for key in ('fan_control', 'rgb'):
         if key in values and type(values[key]) is not bool:
-            raise RuntimeError(f'dashboard.{key} must be true or false')
+            raise RuntimeError(
+                f'"{key}" under "dashboard" in my-config.json must be true or false. Setup stops until it is fixed.'
+            )
     return port, interval, smart
 
 
@@ -192,10 +201,13 @@ def choose_port(ctx, port, running=None):
     spare = next((p for p in SPARE_PORTS if p not in taken and (p == running or port_free(p))), None)
     if spare is None:
         raise RuntimeError(
-            f'Port {port} is used by another program on this PC, and none of the spare ports {SPARE_PORTS.start}-{SPARE_PORTS.stop - 1} is free either. Set "port" under "dashboard" in my-config.json to a free port'
+            f'Another program on this server uses port {port}, and the spare ports {SPARE_PORTS.start} to {SPARE_PORTS.stop - 1} are '
+            'in use too, so the dashboard has no address and this part of setup stops here. Set "port" under "dashboard" in my-config.json '
+            'to a free port, then run setup again.'
         )
     ctx.log(
-        f'Dashboard: port {port} is used by another program on this PC, so the dashboard uses port {spare} instead (kept in the settings, so its address stays the same)'
+        f'Dashboard: another program on this server uses port {port}, so the dashboard uses port {spare}. Setup saved that, so '
+        'the address stays the same from now on.'
     )
     ctx.config.setdefault('dashboard', {})['port'] = spare
     if hasattr(ctx, 'persist_config'):
@@ -685,7 +697,7 @@ def install_openrgb(log):
     if not OPENRGB_BINARY.exists():
         family = host.current()
         if not family.available('openrgb'):
-            log('Lighting: OpenRGB is not available for this system, so RGB control is skipped')
+            log('Lighting: this Linux does not offer OpenRGB, so the dashboard cannot control RGB lighting.')
             return False
         family.install(['openrgb'])
     if write_managed(
@@ -700,8 +712,13 @@ def install_openrgb(log):
 
 # Said when the PIN was left empty on the accounts page before the approval.
 NO_PIN_AHEAD = (
-    'Dashboard: no PIN, as chosen on the accounts page, so fans and lights change on the server only and apps '
-    "can't be changed from it. To choose one later, run setup again"
+    'Dashboard: no PIN, as you chose. Fans and lights can be changed only on the server itself, and apps cannot be changed '
+    'from the dashboard. To choose a PIN later, run setup again.'
+)
+NO_PIN_NOW = (
+    'Dashboard: no PIN chosen. Fans and lights can be changed only on the server itself, and nothing about the apps can be '
+    'changed from the dashboard: no restarts, updates, Ask Neko, media folders or backup cards. To choose a PIN, run  sudo '
+    'bash install.sh  in a terminal on the server.'
 )
 
 
@@ -726,14 +743,14 @@ def choose_pin(binary, log, ask=getpass.getpass):
         log(NO_PIN_AHEAD)
         return False
     if not sys.stdin.isatty():
-        log(
-            'Dashboard: no PIN chosen, so fans and lights change on the server only and apps can\'t be changed from it: no restarts, updates, Ask Neko, media folders or backup cards (run setup in a terminal to choose one)'
-        )
+        log(NO_PIN_NOW)
         return False
     print(
-        '\nChoose a PIN (6 to 8 digits, not an easy one like 123456) for the dashboard: it lets you change fans and lights from your phone or tablet,\n'
-        'and change apps: restart or close them, updates, Ask Neko, media folders, drives, backup cards and letting old backups go (on every device, the server too).\n'
-        'Press Enter to skip: fans and lights then change on the server itself only, and none of those app changes can be made from the dashboard.'
+        '\nChoose a PIN for the dashboard: 6 to 8 digits, not an easy one like 123456.\n'
+        'With it you can change fans and lights from your phone or tablet, and change apps on any device: restart or close them, '
+        'install their updates, use Ask Neko, delete old backups, and change media folders, drives and backup cards.\n'
+        'Press Enter to go on without a PIN. Fans and lights can then be changed only on the server itself, and none of those '
+        'app changes can be made on the dashboard.'
     )
     # In the setup window the PIN and its second entry are one page (hidden, checked to
     # match before they are sent); the terminal is asked twice.
@@ -748,7 +765,7 @@ def asked_pin(binary, log, ask):
     for _ in range(3):
         pin = setup_progress.page_field('password', ask, 'PIN: ').strip()
         if not pin:
-            log('Dashboard: no PIN chosen; fans and lights change on the server only, and app controls stay off')
+            log(NO_PIN_NOW)
             return False
         # The digits 0-9 only, as the control service accepts them (without re.ASCII,
         # \d and str.isdigit also take other scripts' digits, which it would refuse).
@@ -758,12 +775,12 @@ def asked_pin(binary, log, ask):
         if account_store.easy_pin(pin):
             print(account_store.EASY_PIN + '.')
             continue
-        if setup_progress.page_field('again', ask, 'Same PIN again: ').strip() != pin:
-            print('The two PINs differ.')
+        if setup_progress.page_field('again', ask, 'Confirm PIN: ').strip() != pin:
+            print("The two PINs don't match. Try again.")
             continue
         if save_pin(binary, log, pin, said=print):
             return True
-    log('Dashboard: no PIN chosen; fans and lights change on the server only, and app controls stay off')
+    log(NO_PIN_NOW)
     return False
 
 
@@ -780,9 +797,9 @@ def save_pin(binary, log, pin, said=None):
     )
     if saved.returncode:
         why = saved.stderr.strip() or 'no reason given'
-        (said or log)('That PIN was not accepted (' + why + ').' + (' Try another.' if said else ''))
+        (said or log)(filled('That PIN was not accepted, so no PIN is saved. {why}', why=why))
         return False
-    log('Dashboard: PIN saved')
+    log('Dashboard: your PIN is saved.')
     return True
 
 
@@ -832,7 +849,7 @@ def write_managed(path, text, mode, log):
         and OWN_MARK_WORDS not in path.read_text(errors='replace')
         and MANAGED not in path.read_text(errors='replace')
     ):
-        log(f'Dashboard: kept your own {path}')
+        log(f'Dashboard: {path} is your own file, so setup leaves it as it is.')
         return False
     if not path.exists() or path.read_text() != text:
         atomic_write(path, text, mode)
@@ -975,7 +992,7 @@ def refresh_public_host(cfg, log, unit_path=None):
     atomic_write(unit_path, wanted, 0o644)
     systemctl('daemon-reload', timeout=30)
     systemctl('restart', SERVICE)
-    log('Dashboard: now also answers its Tailscale address')
+    log('Dashboard: its Tailscale address works now too.')
     return True
 
 
@@ -999,7 +1016,7 @@ def refresh(cfg, log, target=None):
     if current == wanted:
         return False
     atomic_json(target, wanted)
-    log('Dashboard: settings refreshed with the final setup choices')
+    log('Dashboard: brought up to date with your choices.')
     return True
 
 
@@ -1025,6 +1042,12 @@ def record_payload(project):
     return (Path(project) / 'runtime/build.json').read_bytes()
 
 
+CLOSED_TO_DASHBOARD = (
+    'The account the dashboard runs as cannot open {path}, so the dashboard cannot start and this part of setup stops here. Open it with  '
+    'sudo chmod o+rx {path} , then run setup again.'
+)
+
+
 def check_payloads(payloads):
     for path, payload in payloads.items():
         safe_path(path)
@@ -1032,23 +1055,19 @@ def check_payloads(payloads):
             continue
         if path.read_bytes() != payload and not replaceable(path, payloads):
             raise RuntimeError(
-                f'The installed dashboard file {path} differs from the one in this release (same version). '
-                'If this release is the newer download, move that release folder away '
-                f'(sudo mv {path.parent} {path.parent}.old) and run setup again. Files you changed yourself stay as they are'
+                f'The installed dashboard has another copy of {path} than this release has, though both are the same version. '
+                'Setup does not overwrite it, so this part of setup stops here. If you do not need that copy, move its folder away with  '
+                f'sudo mv {path.parent} {path.parent}.old , then run setup again.'
             )
         if path.name == native_runtime.NAME and path.stat().st_mode & 0o005 != 0o005:
-            raise RuntimeError(
-                'Dashboard native executable must be readable/executable by its unprivileged account; review its permissions'
-            )
+            raise RuntimeError(filled(CLOSED_TO_DASHBOARD, path=technical(str(path))))
 
 
 def check_folders(folders):
     for folder in folders:
         safe_path(folder)
         if folder.exists() and (not folder.is_dir() or folder.stat().st_mode & 0o005 != 0o005):
-            raise RuntimeError(
-                'Existing dashboard asset directory permissions block its unprivileged account; review locally'
-            )
+            raise RuntimeError(filled(CLOSED_TO_DASHBOARD, path=technical(str(folder))))
 
 
 def check_existing(payloads, definitions, folders):
@@ -1065,7 +1084,8 @@ def install_smart(cfg):
     family = host.current()
     if not family.available('smartmontools'):
         raise RuntimeError(
-            'Your Linux does not offer smartmontools right now. Update the system as usual, then try again'
+            'Your Linux does not offer smartmontools now, which NekoServer needs to watch the health of your drives. Update the '
+            'system as usual, then run setup again.'
         )
     family.install(['smartmontools'])
 
@@ -1088,7 +1108,8 @@ def prepare_control(
     control_group()
     if lighting and not socket_proxyd():
         log(
-            'Lighting: this system has no systemd-socket-proxyd (part of systemd), which keeps OpenRGB out of reach of other programs, so RGB control is skipped'
+            'Lighting: this Linux lacks systemd-socket-proxyd, which NekoServer needs to keep other programs away from OpenRGB, '
+            'so the dashboard cannot control RGB lighting.'
         )
     elif not lighting or install_openrgb(log):
         return lighting
@@ -1133,7 +1154,7 @@ def stop_control(units):
     if result.returncode:
         raise RuntimeError(
             filled(
-                'Setup could not switch off fan and light control, so it stops here. To see why, run  {command} , '
+                'Setup could not switch off fan and light control, so this part of setup stops here. To see why, run  {command} , '
                 'then run setup again. systemctl said: {said}',
                 command=technical('systemctl status ' + ' '.join(units)),
                 said=technical((result.stderr or '').strip()[:200]),
@@ -1142,14 +1163,16 @@ def stop_control(units):
     for unit in units:
         if subprocess.run(['systemctl', 'is-active', '--quiet', unit], timeout=30, check=False).returncode == 0:
             raise RuntimeError(
-                f'{unit} is still running after setup switched it off, so setup stops here. To see why, run  '
+                f'{unit} is still running after setup switched it off, so this part of setup stops here. To see why, run  '
                 f'systemctl status {unit} , then run setup again.'
             )
     # Fan records are only left over when the fan service itself stopped: while it runs
     # (lighting switched off on its own) they belong to the fans it still controls.
     if CONTROL in units and any(p.exists() for p in CONTROL_JOURNALS):
         raise RuntimeError(
-            'Fan control stopped, but some fans did not go back to the motherboard. Check the fans, then run: sudo systemctl start nekoserver-control.service (it keeps trying), or restart the computer'
+            'Fan control stopped, but the motherboard did not take back control of some fans. Check that the fans turn, '
+            'then run  sudo systemctl start nekoserver-control.service , which keeps trying to hand them back, or restart '
+            'the server.'
         )
 
 
@@ -1234,8 +1257,8 @@ def restart_control(log):
     )
     if result.returncode:
         log(
-            f'The dashboard\'s control service could not be restarted ({(result.stderr or "").strip()[:200]}). '
-            f'Until it is, it does not see what setup just changed. Run:  sudo systemctl restart {CONTROL}'
+            "Setup could not restart the dashboard's control service, so the dashboard does not know yet what setup changed. "
+            f'Run  sudo systemctl restart {CONTROL} . systemctl said: {(result.stderr or "").strip()[:200]}'
         )
         return False
     return True
@@ -1287,8 +1310,8 @@ def start_services(definitions, code, control, log, fans=True):
     # hands them back as it starts, so it gets a moment to do so.
     if CONTROL in started and not fans and not fans_handed_back():
         raise RuntimeError(
-            'Fan control is switched off, but some fans did not go back to the motherboard. Check the fans, '
-            'then run: sudo systemctl restart nekoserver-control.service (it keeps trying), or restart the computer'
+            'Fan control is switched off, but the motherboard did not take back control of some fans. NekoServer keeps trying. '
+            'Check that the fans turn, then run  sudo systemctl restart nekoserver-control.service , or restart the server.'
         )
 
 
@@ -1306,12 +1329,12 @@ FANS_ONLY = 'Fans & lights: set fan curves on the dashboard\'s "Fans & lights" p
 def run(ctx):
     port, interval, smart = options(ctx.config)
     if not ctx.apply:
-        ctx.log('Local dashboard available with --apply at http://127.0.0.1:' + str(port))
+        ctx.log('This run only looked: the dashboard was not installed or changed.')
         return
     if os.geteuid() != 0:
-        raise RuntimeError('Dashboard installation requires sudo')
+        raise RuntimeError(NEEDS_ROOT)
     if not shutil.which('systemctl') or platform.system() != 'Linux':
-        raise RuntimeError('Dashboard installation requires Linux/systemd')
+        raise RuntimeError('This Linux does not run systemd (systemctl is missing), and the dashboard needs it.')
     cfg = ctx.config
     data = mount_path(cfg['data_mount'])
     project = Path(__file__).resolve().parents[1]
@@ -1363,18 +1386,21 @@ def run(ctx):
     start_services(definitions, code, True, ctx.log, fans=control)
     if not answers(port):
         raise RuntimeError(
-            f'The dashboard did not come up on port {port}. Its log says why:  sudo journalctl -u {SERVICE} -n 30'
+            f'The dashboard did not start (no answer on port {port}). Your apps are not affected. Run setup again. If this comes '
+            f'back, its log says why:  sudo journalctl -u {SERVICE} -n 30'
         )
     write_managed(LAUNCHER, launcher(port), 0o755, ctx.log)
     write_managed(DESKTOP_ENTRY, desktop_entry(code), 0o644, ctx.log)
-    ctx.log(f'NekoServer dashboard: http://127.0.0.1:{port}/ · backup history starts after updated jobs run')
+    ctx.log(f'The dashboard is running. On this server it opens at http://127.0.0.1:{port}/ .')
     if control:
         ctx.log(FANS_AND_LIGHTS if lighting else FANS_ONLY)
     ctx.log(
-        'Apps: right-click an app (Your apps) or a program (Processes) on the dashboard to restart or close it; it asks for your PIN'
+        'On the dashboard, right-click an app on the Apps page, or a program on the Processes page, to restart or close it. It '
+        'asks for your PIN.'
     )
     ctx.log(
-        'Open it from the app menu ("NekoServer Dashboard") for its own window; on a phone or tablet, use "Install app" / "Add to Home Screen"'
+        'To open it in a window of its own, choose NekoServer Dashboard in the app menu. On a phone or tablet, use "Install '
+        'app" or "Add to Home Screen" in the browser menu.'
     )
     if public:
-        ctx.log(f'Dashboard on your phone (Tailscale on): https://{public}:8448/')
+        ctx.log(f'The dashboard on your phone, with Tailscale on: https://{public}:8448/')

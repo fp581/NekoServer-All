@@ -110,7 +110,7 @@ class RestoreTests(unittest.TestCase):
             return stream
 
         with mock.patch.object(music.os, 'fdopen', tamper):
-            with self.assertRaisesRegex(RuntimeError, 'does not match what was read'):
+            with self.assertRaisesRegex(RuntimeError, 'the file written does not match the backup'):
                 music.restore(self.backup, self.snapshot, out)
 
     def test_each_file_is_written_out_and_read_back_from_the_drive(self):

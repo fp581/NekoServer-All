@@ -127,9 +127,8 @@ def unlocks(password, key_path):
 
 
 KEPT_KEY = (
-    'Backup password: the one chosen on {day}, when the backup key of this PC was made. The key stays on this PC '
-    '({folder}), also when the SSD or the HDD is new, so the backups made from now on are sealed with that password '
-    'too. Forgotten it? Then  sudo python3 backup_secrets.py --new-password  chooses a new one.'
+    'Your backup password is still the one chosen on {day}. It also locks the backups made from now on, even if a '
+    'data drive is new, because its key stays on this server ({folder}). Forgotten it? Then  sudo python3 backup_secrets.py --new-password  chooses a new one.'
 )
 
 
@@ -163,11 +162,11 @@ def setup(ask=getpass.getpass, out=print, key_dir=KEY_DIR, tries=3, intro=True, 
         out(MADE_AHEAD)
         return
     if intro:
-        out('One-time setup: monthly backups store the app password list encrypted.')
         out(
-            'Choose a password to encrypt your saved app logins. Enter it twice (at least 8 characters; your login password is fine too).'
+            'Monthly backups keep a list of your app logins. It is locked with a backup password, which you choose now.'
         )
-        out('You are asked for this only now. Nightly and monthly backups run on their own and never ask.')
+        out('Type it twice (at least 8 characters; your login password is fine too).')
+        out('You are asked for it only now. Nightly and monthly backups run on their own and never ask.')
     out('Write it down somewhere safe: without it the password list in your backups cannot be recovered.')
     import setup_progress
 
@@ -267,7 +266,7 @@ def snapshot_files(snapshot):
     damaged (its checksum doesn't match; older snapshots record none)."""
     snapshot = absolute(snapshot, 'Snapshot')
     if not snapshot.is_dir():
-        raise RuntimeError('Snapshot directory not found')
+        raise RuntimeError('That snapshot folder does not exist. Check the path, then try again.')
     try:
         manifest = json.loads((snapshot / 'manifest.json').read_text())
     except (OSError, ValueError):
@@ -281,14 +280,17 @@ def snapshot_files(snapshot):
             raise RuntimeError(
                 'This snapshot holds no encrypted password files'
                 if name == ARCHIVE_NAME
-                else 'Snapshot key copy is missing'
+                else 'The copy of the backup key is missing from this snapshot. Use another monthly snapshot.'
             )
         files.append(path)
     # CMS decryption does not detect damage: a changed byte gives changed passwords.
     # The checksum recorded when the snapshot was made is checked before anything else.
     expected = manifest.get('sha256', {}).get('secrets') if isinstance(manifest.get('sha256'), dict) else None
     if not isinstance(expected, str) or len(expected) != 64:
-        raise RuntimeError('This snapshot has no checksum for its encrypted password files; refusing to restore them')
+        raise RuntimeError(
+            'This snapshot has no checksum for its encrypted password files, so NekoServer cannot tell whether they are '
+            'undamaged and does not restore them. Use another monthly snapshot.'
+        )
     if sha256(files[0]) != expected:
         raise RuntimeError(
             'The encrypted password files in this snapshot are damaged (checksum mismatch); '
@@ -351,7 +353,7 @@ def asked_restore(snapshot, destination, out=print):
         raise RuntimeError(NOT_WRITTEN.format(reason=snapshot_restore.failure_reason(exc))) from None
 
 
-NEW_FOLDER = 'Choose a new directory, inside an existing folder, for the restored password files'
+NEW_FOLDER = 'Choose a new folder, inside an existing folder, for the restored password files'
 
 
 def restore(snapshot, destination, password, key_dir=KEY_DIR, out=print):
@@ -423,7 +425,7 @@ APP_ARCHIVE_KEY = 'archive-key.cms'
 APP_ENC_ARGS = ['-aes-256-ctr', '-pbkdf2', '-iter', '100000', '-salt']
 APP_COPY_DAMAGED = (
     'The copy of the app settings on the USB drive is damaged ({what} does not match its checksum); '
-    'nothing was restored. Use a nightly backup on the HDD, or the next weekly copy'
+    'nothing was restored. Use a nightly backup on the backup drive, or the next weekly copy'
 )
 
 

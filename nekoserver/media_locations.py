@@ -42,7 +42,6 @@ import existing_media
 import existing_page
 import neko_common
 from neko_common import (
-    without_stop,
     DRIVE_NAME,
     Fact,
     SETTINGS_HELP,
@@ -116,10 +115,10 @@ NO_DOWNLOADS = (
     'downloads to choose. Connect the folder without it.'
 )
 ALREADY = existing_page.ALREADY  # setup says the same
-NOT_CONNECTED = 'That folder is not connected for your {words} (any more). Nothing was changed.'
+NOT_CONNECTED = 'That folder is not connected for your {words}, or not any more. Nothing was changed.'
 CHANGED = (
-    'Your folders were changed since this page showed them (on another device, say): {path} is not the folder '
-    'there any more. Nothing was changed. Press Look again to see them as they are now, then try again.'
+    'Your folders were changed since this page showed them, perhaps on another device: {path} is not the folder '
+    'there any more. Nothing was changed. Press Refresh folders to see them as they are now, then try again.'
 )
 KEPT = 'NekoServer did not touch the files in {path}. Nothing there was deleted, moved or changed.'
 # A folder inside a connected one, one that has a connected one in it, or one connected
@@ -419,10 +418,10 @@ FULL_BELOW = int(FACTS.get('full_below_gb', 10)) * 1024**3
 EXTRA_ROOM = (
     ' It takes new {words} by itself once the drive they go to now is full. Until then, they keep going to {now}.'
 )
-NOW_FULL = 'The drive your new {words} were saved on is full (less than {gb} GB free), so they go to the next one. '
+NOW_FULL = 'The drive your new {words} were saved on is full (less than {gb} GB free), so they go to the next one now. '
 DOWNLOADS_ON_FULL = (
     'qBittorrent still downloads into {downloads}, on the drive that is full, before each file is copied over. '
-    'Free some room there too: downloads stop when it has none left.'
+    'Free up space there too: downloads stop when it is full.'
 )
 
 
@@ -587,7 +586,9 @@ def add(config, asked, out, made=None):
     if asked['downloads'] and not answer.get('ok'):
         # As setup does: the folder is still used (read-only), and why new downloads
         # can't go there is said; they go where they went before.
-        out['notes'].append(answer.get('reason') or 'New downloads cannot be saved there.')
+        out['notes'].append(
+            answer.get('reason') or 'New downloads cannot be saved in that folder, so they go where they went before.'
+        )
     elif asked['downloads']:
         out['notes'].append(answer['note'])
     entry = existing_media.entry_for(kind, found, new_files=bool(answer.get('ok')))
@@ -613,7 +614,7 @@ def copy_in(config, kind, path, out):
     except existing_media.Refused as refused:
         raise Refusal(str(refused)) from None
     except existing_media.source_import.IncompleteSource as exc:
-        raise Refusal(f'Part of {path} cannot be read ({exc}), so nothing was copied.') from None
+        raise Refusal(f'NekoServer cannot read a part of {path}, so nothing was copied. {exc}') from None
     if not shown['fits']:
         raise Refusal(
             existing_media.NO_ROOM.format(
@@ -632,6 +633,13 @@ def copy_in(config, kind, path, out):
     return [kind]
 
 
+DISCONNECTED = {
+    'movies': '{path} is disconnected from your films.',
+    'tv': '{path} is disconnected from your shows.',
+    'music': '{path} is disconnected from your music.',
+}
+
+
 def remove(config, asked, out):
     """Take a folder away: out of the settings, so setup's own code disconnects it. Its
     files are never touched."""
@@ -641,7 +649,8 @@ def remove(config, asked, out):
         raise Refusal(NOT_CONNECTED.format(words=words))
     shown_there(asked, entry)
     config.update(existing_media.without_choice(config, kind, asked['slot']))
-    out['message'] = f'{entry["path"]} is disconnected from your {words}. ' + KEPT.format(path=entry['path'])
+    gone = filled(DISCONNECTED[kind], path=technical(entry['path']))
+    out['message'] = filled('{gone} {kept}', gone=gone, kept=KEPT.format(path=entry['path']))
     if entry['new_files']:
         out['notes'].append(filled(SAVED_IN_LIBRARY[kind], folder=technical(str(library_folder(config, kind)))))
     return [kind]
@@ -811,7 +820,9 @@ def overflow(settings_path, also=None, folder=FOLDER, due=overflow_due, run_chan
     try:
         waiting = due(read_settings(settings_path))
     except (RuntimeError, OSError, ValueError, KeyError) as exc:
-        print(f'Media folders: extra room not looked at ({exc})')
+        print(
+            f'Media folders: NekoServer could not check the extra room for new downloads. It tries again in ten minutes. {exc}'
+        )
         return
     answers = []
     for kind, slot in waiting:
@@ -931,7 +942,7 @@ ROOT_FOLDERS = 'root folders'  # the step that gives Sonarr, Radarr and Lidarr t
 STEP_FAILED = {
     'mount': (
         'Your folders were not connected to the library',
-        'Run setup again to connect them (or restart the server: they are connected at every start).',
+        'Run setup again, or restart the server: both connect them.',
     ),
     'restart': (
         'The apps that show these folders were not restarted, so they may still show them as before',
@@ -939,31 +950,35 @@ STEP_FAILED = {
     ),
     'copy': (
         'The copy into the library did not finish',
-        'Once the folder and the library drive are both connected, copy the folder again here, or run  sudo bash install.sh  in a terminal: either goes on with the copy.',
+        'Check that the folder and the library drive are both connected. Then copy the folder again here, or run  sudo bash '
+        'install.sh  in a terminal on the server. Either goes on with the copy.',
     ),
     'jobs': ("The backups' own list of your folders was not brought up to date", 'Run setup again.'),
-    'jellyfin': ("Jellyfin's library was not updated", 'Check that Jellyfin runs (Your apps), then run setup again.'),
+    'jellyfin': (
+        "Jellyfin's library was not updated",
+        'Check that Jellyfin runs on the Apps page, then run setup again.',
+    ),
     'navidrome': (
         "Navidrome's library was not updated",
-        'Check that Navidrome runs (Your apps), then run setup again.',
+        'Check that Navidrome runs on the Apps page, then run setup again.',
     ),
     ROOT_FOLDERS: (
         'The folder for new downloads in Sonarr, Radarr or Lidarr was not updated',
-        'Check that they run (Your apps), then run setup again.',
+        'Check that they run on the Apps page, then run setup again.',
     ),
     'seerr': (
         "Seerr's folder for requests was not updated",
-        'Check that Seerr runs (Your apps), then run setup again.',
+        'Check that Seerr runs on the Apps page, then run setup again.',
     ),
 }
-PARTLY = 'Not every step finished (see What to do next). Nothing was undone, and your settings keep the change.'
+PARTLY = 'Your settings have the change, but not every step after it finished. What to do next says what is left.'
 
 
 def failed(out, step, reason):
     """A step that did not finish, said with why and what to do (STEP_FAILED)."""
     done, todo = STEP_FAILED[step]
-    why = str(reason or '').strip().rstrip('.') or 'it did not answer'
-    out['next'].append(f'{done}: {without_stop(why)}. {todo}')
+    why = str(reason or '').strip().rstrip('.') or 'It did not answer'
+    out['next'].append(f'{done}. {todo} The error: {why}')
     out['failed'].append(step)
 
 
@@ -1113,7 +1128,7 @@ def jobs(config, out):
     wanted = {
         native_runtime.BACKUP_GUARD: ('Backups', lambda: native_runtime.storage_config(config)),
         server_os.DRIVE_SETTINGS: ('Drive return', lambda: native_runtime.storage_config(config)),
-        server_os.HDD_GUARD: ('HDD policy', lambda: server_os.hdd_guard(config)),
+        server_os.HDD_GUARD: ('Media drive power', lambda: server_os.hdd_guard(config)),
     }
     for target, (label, settings) in wanted.items():
         refresh_settings(target, settings(), log, label)
@@ -1394,7 +1409,7 @@ def change(settings, asked, folder, out, steps=None, lock=apps_lock):
         kinds = DO[asked['change']](config, asked, out)
         if config == before:
             return
-        write_result(folder, {**out, 'state': 'working', 'message': out['message'] + ' Telling the apps…'})
+        write_result(folder, {**out, 'state': 'working', 'message': out['message'] + ' Now the apps are told…'})
         settings.save()
         if settings.missed:
             out['notes'].append(ONLY_SSD.format(path=settings.missed))
@@ -1460,8 +1475,11 @@ def refuse_while_busy(held, asked):
     unfinished = migrate.unfinished_job()
     if unfinished and asked.get('full'):
         raise SwitchWaits(
-            'The drive new downloads go to is full, and they still go to it: the switch to the extra room waits '
-            f'while {unfinished[0].lower()}{unfinished[1:]}. It is made within ten minutes once that has finished.'
+            filled(
+                'The drive new downloads go to is full, and they still go to it. The switch to the extra room has to wait: '
+                '{busy}. NekoServer makes it within ten minutes after that has finished.',
+                busy=unfinished,
+            )
         )
     if unfinished:
         raise Refusal(unfinished + '. Try again once it has finished.')
@@ -1510,7 +1528,7 @@ def run(settings_path, request, also=None, steps=None, lock=apps_lock, available
     except (OSError, ValueError, KeyError, TypeError) as exc:
         out.update(
             state='failed',
-            message=f'Something went wrong: {without_stop(exc)}. Nothing more was changed. Run setup again.',
+            message=f'The change stopped before it was finished. Run setup again: it makes the folders match your settings. The error: {exc}',
         )
     out['log'] = out['log'][-40:]
     write_result(folder, out)
@@ -1534,6 +1552,10 @@ def refusal_said(refused, out, quiet, settings_path, available):
     return True
 
 
+LOOK_IN_PLACE = '  {path} (used where it is): {state}'
+LOOK_NEW_ONLY = '  {path} (for new downloads only): {state}'
+
+
 def look(settings_path):
     """The page's view, in a terminal."""
     for kind in page_state(read_settings(settings_path)):
@@ -1545,8 +1567,9 @@ def look(settings_path):
             )
         )
         for folder in kind['folders']:
-            role = 'used where it is' if folder['use'] == IN_PLACE else 'for new downloads only'
-            print(f'  {folder["path"]} ({role}): ' + ('ready' if folder['ready'] else folder['reason']))
+            words = LOOK_IN_PLACE if folder['use'] == IN_PLACE else LOOK_NEW_ONLY
+            state = 'ready' if folder['ready'] else folder['reason']
+            print(filled(words, path=technical(folder['path']), state=state))
         if kind['downloads']:
             where = next((f['path'] for f in kind['folders'] if f['new_files']), kind['library'])
             print(f'  New downloads go to {where}')
@@ -1566,12 +1589,12 @@ def main(argv=None):
     parser.add_argument('--request', default=str(FOLDER / FACTS['request']))
     args = parser.parse_args(argv)
     if os.geteuid() != 0:
-        parser.error('Run it with sudo')
+        parser.error('This needs administrator rights. Run the same command with sudo.')
     if args.action == 'look':
         try:
             return look(args.config)
         except RuntimeError as exc:
-            print(f'Media folders: {exc}', file=sys.stderr)
+            print(f'The media folders could not be shown. {exc}', file=sys.stderr)
             return 1
     if args.action == 'overflow':
         overflow(args.config, args.also)

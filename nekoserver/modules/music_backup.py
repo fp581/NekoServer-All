@@ -15,7 +15,7 @@ from neko_common import (
 )
 
 DEPENDENCIES = ['storage', 'recovery']
-DESCRIPTION = 'Nightly immutable music backup with checksum verification on the HDD'
+DESCRIPTION = 'Back up your music every night to the media and backups drive, when you switch that on'
 
 
 def definitions(config, binary, guard):
@@ -49,13 +49,15 @@ MUSIC_BACKUP_OFF = (
     'true under "music" in my-config.json, then run  sudo bash install.sh  again.'
 )
 NO_MUSIC = 'Music backup: not set up, because Music is not part of this server.'
-PLANNED = 'Music: a nightly backup at {time} to the media drive; older versions are kept, and none is deleted by itself'
+PLANNED = 'Music backup: every night at {time}, to the media drive. It keeps older versions and never deletes one.'
 
 
 def run(ctx):
     enabled = ctx.config.get('music', {}).get('backup_enabled', True)
     if type(enabled) is not bool:
-        raise RuntimeError('Schedule enable switch must be boolean')
+        raise RuntimeError(
+            '"backup_enabled" under "music" in my-config.json must be true or false. Setup stops until it is fixed.'
+        )
     from neko_common import media_group, music_backed_up
 
     if not music_backed_up(ctx.config):

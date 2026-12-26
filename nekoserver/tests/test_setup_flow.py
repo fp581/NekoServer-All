@@ -1713,11 +1713,11 @@ class DriveLayoutTests(unittest.TestCase):
             ]
         }
         devices = {'sdb1': 'dev-1', 'sdc1': 'dev-1'}
-        with self.assertRaisesRegex(RuntimeError, 'cloned drives'):
+        with self.assertRaisesRegex(RuntimeError, 'one is a copy .a clone. of the other'):
             storage.discover_filesystems(inventory, devices.get)
         # A device ID blkid could not read (no sudo) still stops setup, but the drives are
         # not called copies: it says what could not be read, and to use sudo.
-        with self.assertRaisesRegex(RuntimeError, r'Could not read the Btrfs device ID of /dev/sdc1.*sudo') as caught:
+        with self.assertRaisesRegex(RuntimeError, r'could not read the Btrfs device ID of /dev/sdc1.*sudo') as caught:
             storage.discover_filesystems(inventory, {'sdb1': 'dev-1'}.get)
         self.assertNotIn('clone', str(caught.exception))
 
@@ -1753,7 +1753,7 @@ class DriveLayoutTests(unittest.TestCase):
         inventory = {
             'blockdevices': [self.disk('sdb', self.fs('sdb1', 'same')), self.disk('sdc', self.fs('sdc1', 'same'))]
         }
-        with self.assertRaisesRegex(RuntimeError, 'cloned drives'):
+        with self.assertRaisesRegex(RuntimeError, 'one is a copy .a clone. of the other'):
             storage.discover_filesystems(inventory)
 
     def test_the_systems_own_btrfs_raid_is_never_offered(self):
@@ -1796,7 +1796,7 @@ class DriveLayoutTests(unittest.TestCase):
             (md / 'degraded').write_text('1\n')
             with mock.patch.object(storage, 'findmnt', return_value='/dev/md0[/@data]'):
                 note = storage.raid_note('/srv/nekoserver', sys_block=d)
-            self.assertIn('one copy fewer', note)
+            self.assertIn('less protected', note)
             self.assertIn('md0', note)
             with mock.patch.object(storage, 'findmnt', return_value='/dev/sdb1'):
                 self.assertIsNone(storage.raid_note('/srv/nekoserver', sys_block=d))
@@ -1983,7 +1983,7 @@ class FstabTests(unittest.TestCase):
         with mock.patch.object(storage, 'call', call):
             storage.mount_target('/mnt/nekoserver-media', 'p-1', 'btrfs', said.append)
         self.assertEqual(seen[-1], ['mount', '-o', 'degraded', '/mnt/nekoserver-media'])
-        self.assertIn('mounted on the drives left (degraded)', said[0])
+        self.assertIn('opened the pool on the drives left (degraded)', said[0])
         # A whole pool that still fails to mount: the failure stands, nothing is forced.
         seen, answers = [], {'show': whole}
         with mock.patch.object(storage, 'call', call), self.assertRaises(RuntimeError):
@@ -2019,7 +2019,9 @@ class DockerSettingsTests(unittest.TestCase):
             return mock.Mock(returncode=0, stdout='/usr/bin/dockerd -H fd://')
 
         with mock.patch.object(docker.shutil, 'which', return_value='/usr/bin/dockerd'):
-            with self.assertRaisesRegex(RuntimeError, 'refuses the new'):
+            with self.assertRaisesRegex(
+                RuntimeError, "does not accept the settings.*Docker's settings were not changed"
+            ):
                 docker.validate_daemon({'nope': 1}, run=run)
 
             # Docker before 23 has no --validate: not taken for a refusal.
@@ -2052,7 +2054,7 @@ class SambaShareTests(unittest.TestCase):
 
         self.assertEqual(samba.validate_share('Media', 'library/My Movies'), Path('library/My Movies'))
         for bad in ('library\n   root preexec = /bin/sh -c x', 'library/%U', 'a\\b'):
-            with self.assertRaisesRegex(RuntimeError, 'may use only'):
+            with self.assertRaisesRegex(RuntimeError, 'its name may have only'):
                 samba.validate_share('Media', bad)
 
     def test_samba_shares_exactly_the_folders_named(self):

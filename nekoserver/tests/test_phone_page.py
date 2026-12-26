@@ -86,7 +86,7 @@ class PhonePageTests(unittest.TestCase):
         ]
         _, (_, _, more), logs, _ = self.steps(seen)
         self.assertEqual(list(more['done']), ['tailscale'])
-        self.assertTrue(any('seen by setup, not asked' in line for line in logs))
+        self.assertTrue(any('so it does not ask about that step' in line for line in logs))
         # What that row does and does not show is under it.
         self.assertIn('        It does not show that the phone opened an app.', more['intro'])
 
@@ -100,7 +100,7 @@ class PhonePageTests(unittest.TestCase):
         kept.assert_not_called()
         # The step says setup cannot see it, and makes no promise about "anywhere".
         source = (ROOT / 'modules/gateway_tailnet.py').read_text()
-        self.assertIn('Setup cannot see this for you: only you can say that it worked.', source)
+        self.assertIn('Setup cannot check this for you. Only you can say that it worked.', source)
         self.assertNotIn('your apps work anywhere', source)
 
     def test_a_check_that_cannot_run_never_fails_the_step(self):
@@ -108,7 +108,7 @@ class PhonePageTests(unittest.TestCase):
         ctx = SimpleNamespace(config={}, log=logs.append)
         with mock.patch.object(phone_status, 'check', side_effect=OSError('no reports folder')):
             self.assertEqual(gateway_tailnet.phone_rows(ctx), [])
-        self.assertTrue(any('could not check the connection itself just now' in line for line in logs))
+        self.assertTrue(any('could not check the connection now' in line for line in logs))
         self.assertFalse(any('Error' in line for line in logs), logs)
         self.assertEqual(gateway_tailnet.status_lines([]), [])
 

@@ -60,7 +60,7 @@ def command_problem(name, why, timeout=60):
     look = LOOK_AT.get(name, 'sudo journalctl -n 50')
     if why == 'missing':
         return (
-            f'The program "{name}" is not installed on this PC, so this step cannot run yet. '
+            f'The program "{name}" is not installed on this server, so this step cannot run yet. '
             + (
                 'Setup installs Docker:  sudo bash install.sh  (after replacing Linux, install it with '
                 'recover.py install-docker --apply instead: RECOVERY.md, step 4). '
@@ -505,7 +505,7 @@ def docker_ready(config, wanted):
         if not docker_new_enough(installed, wanted):
             raise RuntimeError(
                 f'Install Docker {wanted} or newer (client and daemon) before reattachment: the apps last '
-                f'ran with Docker {wanted}, and an older one may not read their store. This PC has: {installed}. '
+                f'ran with Docker {wanted}, and an older one may not read their store. This server has: {installed}. '
                 'A Docker from the system\'s own packages (docker.io on Debian) is often older: remove it '
                 '(sudo apt remove docker.io) and install Docker\'s own with  sudo python3 '
                 + tool_path(config)
@@ -584,7 +584,7 @@ def reattach(config, bundle, apply=False, confirm=''):
 
         raise RuntimeError(
             filled(
-                'Automatic reattachment supports x86_64 {families}. This PC runs something else, so follow the '
+                'Automatic reattachment supports x86_64 {families}. This server runs something else, so follow the '
                 'steps in RECOVERY.md by hand',
                 families=listing([f.label for f in host.FAMILIES], 'or'),
             )
@@ -1158,7 +1158,7 @@ def isolate_host(bridge, run=None):
         except RuntimeError as exc:
             raise RuntimeError(
                 f'The restore test was not started: the firewall rule that keeps the restored app from reaching '
-                f'this PC and the network could not be added ({exc}). Docker must manage the firewall with iptables '
+                f'this server and the network could not be added ({exc}). Docker must manage the firewall with iptables '
                 '(its DOCKER-USER chain).'
             ) from None
     # An older rule for this network (within_passes=False) also dropped the traffic between

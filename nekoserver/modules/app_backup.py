@@ -1,6 +1,6 @@
 """Install Rust snapshots of media application state on the separate HDD."""
 
-from translatable import counted
+from translatable import counted, filled
 from pathlib import Path
 import subprocess
 
@@ -22,25 +22,28 @@ from neko_common import (
 )
 
 DEPENDENCIES = ['media', 'recovery']
-DESCRIPTION = 'Nightly private snapshots of the media apps and Nextcloud with automatic restart recovery'
+DESCRIPTION = 'Back up the settings of your apps and Nextcloud every night'
 
 
 # The one case an app backup is removed before a new one has succeeded (runtime,
 # backup::make_room), in the words every place that states the rule uses (backup_plan.rule).
 ROOM_EXCEPTION = (
-    'when the HDD is too full for the next backup, the oldest ones are removed first to make room (never the '
-    'newest, and none when that would not make enough room)'
+    'when the media and backups drive is too full for the next backup, the oldest ones are deleted first to make room '
+    '(never the newest, and none when that would not make enough room)'
 )
+
+
+KEEP_ALL = 'Every backup stays: none is deleted to keep to a number.'
+KEEP_NEWEST = {
+    'one': 'NekoServer keeps the newest backup and deletes the older ones after each backup that succeeds.',
+    'other': 'NekoServer keeps the newest {count} backups and deletes older ones after each backup that succeeds.',
+}
 
 
 def retention(keep):
     """What happens to older snapshots, as setup says it."""
-    kept = (
-        'Every snapshot stays (none is deleted to keep to a number)'
-        if keep == 0
-        else f'NekoServer keeps the newest {keep} complete snapshots. Older ones are deleted after each successful run'
-    )
-    return f'{kept}. One exception: {ROOM_EXCEPTION}.'
+    kept = KEEP_ALL if keep == 0 else counted(keep, KEEP_NEWEST)
+    return filled('{kept} One exception: {exception}.', kept=kept, exception=ROOM_EXCEPTION)
 
 
 # How many nightly backups are kept: 3 on a new server, a whole number from 1 to
@@ -62,16 +65,18 @@ def kept_count(config, group, what):
     setting outside 1 to 7, kept as it was). Anything else is refused in plain words."""
     options = config.get(group, {})
     if not isinstance(options, dict):
-        raise RuntimeError(f'"{group}" in my-config.json must be an object')
+        raise RuntimeError(
+            f'"{group}" in my-config.json must be a group of settings, {{...}}. Setup stops until it is fixed.'
+        )
     keep = options.get(KEEP, KEEP_DEFAULT)
     if type(keep) is int and KEEP_LEAST <= keep <= KEEP_MOST:
         return keep, False
     if options.get(KEEP_EARLIER) is True and type(keep) is int and 0 <= keep <= EARLIER_MOST:
         return keep, True
     raise RuntimeError(
-        f'"{KEEP}" under "{group}" in my-config.json is {keep!r}. NekoServer keeps from {KEEP_LEAST} to '
-        f'{KEEP_MOST} {what}: write a whole number from {KEEP_LEAST} to {KEEP_MOST} there (a new server keeps '
-        f'{KEEP_DEFAULT})'
+        f'"{KEEP}" under "{group}" in my-config.json is {keep!r}, but NekoServer keeps from {KEEP_LEAST} to {KEEP_MOST} '
+        f'{what}. Write a whole number from {KEEP_LEAST} to {KEEP_MOST} there (a new server keeps {KEEP_DEFAULT}). Setup stops '
+        'until it is fixed.'
     )
 
 
@@ -107,7 +112,7 @@ def refresh(config, log, target=None):
     try:
         wanted = guard_config(config)
     except (KeyError, RuntimeError) as exc:
-        log(f'Nightly app backup: settings not refreshed ({exc})')
+        log(f'Nightly app backup: what it saves was not brought up to date. {exc}')
         return False
     return refresh_settings(target or GUARD, wanted, log, 'Nightly app backup')
 
@@ -156,7 +161,7 @@ KEPT_FROM_BEFORE = {
 
 def run(context):
     if not context.apply:
-        context.log('Application snapshots available with --apply; scheduled worker requires Rust')
+        context.log('This run only looked: the nightly app backup was not changed.')
         return
     config = context.config
     if not media_services(config) and not nextcloud_enabled(config):
@@ -167,7 +172,7 @@ def run(context):
 
         retire([SYSTEMD_UNITS / f'nekoserver-app-backup.{suffix}' for suffix in ('timer', 'service')], subprocess.run)
         context.log(
-            'Nightly app backup: off, as neither the media apps nor Nextcloud is set up; snapshots already made are kept'
+            'Nightly app backup: off, because neither the media apps nor Nextcloud is set up. Backups already made stay.'
         )
         return
     # Validate calendar and native payload before touching installed files.
@@ -191,8 +196,12 @@ def run(context):
     ):
         subprocess.run(command, check=True, capture_output=True, timeout=1200)
     context.log(
-        'Nightly private app snapshots enabled on media HDD (the media apps and Nextcloud); apps stop briefly during '
-        'each run. ' + retention(keep_snapshots(context.config))
+        filled(
+            'Nightly app backup: on, every night at {time}, to the media and backups drive. It saves the settings and '
+            'databases of your media apps and Nextcloud, and each app stops for a short time while it is copied. {kept}',
+            time=job_times(config)['app'],
+            kept=retention(keep_snapshots(config)),
+        )
     )
     # After a new apps drive the nightly backups start again with fresh, empty apps; the
     # ones from before stay (the runtime never removes them for the new ones): said here,

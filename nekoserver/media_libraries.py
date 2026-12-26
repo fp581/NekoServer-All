@@ -12,7 +12,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 from neko_common import (
-    APPS,
+    app_named,
     NETWORK_FILESYSTEMS,
     VERSION,
     app_ports,
@@ -41,12 +41,12 @@ SEERR_OTHER_JELLYFIN = (
     'Seerr is linked to another Jellyfin server than this one, which setup leaves as it is. '
     "After putting app settings back from a backup, put Seerr's, Sonarr's and Radarr's back too, from the same "
     "night as Jellyfin's "
-    '(APP-BACKUPS.md, step 2), then run setup again'
+    '(APP-BACKUPS.md, step 2), then run setup again.'
 )
 # A Seerr not linked to any Jellyfin yet (its first run not finished) is told that, not the above.
 SEERR_NOT_LINKED = (
-    'Seerr is not linked to a Jellyfin server yet: finish its first-run setup in its web page '
-    '(sign in with Jellyfin there), then run setup again'
+    'Seerr is not linked to a Jellyfin server yet. Open Seerr, sign in with Jellyfin and finish the steps it shows, then run '
+    'setup again.'
 )
 
 
@@ -75,15 +75,15 @@ def jellyfin_headers(app, headers):
 
 # What a call's trouble says (AppHTTPError, AppUnavailable); callers test the kind and
 # the status, never these words.
-HTTP_ERROR = '{app}: HTTP {status}'
-UNAVAILABLE = '{app} did not answer, or its answer could not be read'
+HTTP_ERROR = '{app} answered with an error (HTTP {status}).'
+UNAVAILABLE = '{app} does not answer, or gave an answer setup cannot read.'
 
 
 class AppHTTPError(RuntimeError):
     """An app's API answered a call with an HTTP error `status`."""
 
     def __init__(self, app, status):
-        super().__init__(HTTP_ERROR.format(app=app, status=status))
+        super().__init__(HTTP_ERROR.format(app=app_named(app), status=status))
         self.app, self.status = app, status
 
 
@@ -91,7 +91,7 @@ class AppUnavailable(RuntimeError):
     """An app's API did not answer a call in time, or not with JSON."""
 
     def __init__(self, app):
-        super().__init__(filled(UNAVAILABLE, app=APPS[app][0] if app in APPS else app))
+        super().__init__(filled(UNAVAILABLE, app=app_named(app)))
         self.app = app
 
 
@@ -128,7 +128,7 @@ class Client:
             with self.opener.open(req, timeout=12) as res:
                 data = res.read(3_000_001)
                 if len(data) > 3_000_000:
-                    raise RuntimeError('API response too large')
+                    raise RuntimeError('An app gave a much larger answer than expected, so setup did not use it.')
                 return json.loads(data) if data.strip() else {}
         except urllib.error.HTTPError as exc:
             code = exc.code
@@ -153,12 +153,15 @@ def row(check, status, reason=None):
     return result
 
 
+NO_LIBRARIES_READ = 'Jellyfin gave no answer setup can read about its libraries.'
+
+
 def folders(client):
     values = client.call('/Library/VirtualFolders')
     if not isinstance(values, list) or any(
         not isinstance(x, dict) or not isinstance(x.get('Locations'), list) for x in values
     ):
-        raise RuntimeError('Unsupported Jellyfin library response')
+        raise RuntimeError(NO_LIBRARIES_READ)
     return values
 
 
@@ -167,15 +170,20 @@ def matching(values, category, name, kind):
     matches = [x for x in values if path in [str(p).rstrip('/') for p in x['Locations']]]
     if len(matches) > 1 or any(x.get('CollectionType') != kind for x in matches):
         raise SetupRequired(
-            'A library in Jellyfin already uses the folder or name NekoServer needs, with other settings. Look at the libraries in Jellyfin (Dashboard, Libraries), then run setup again.'
+            'A library in Jellyfin already uses the folder NekoServer needs, but for another kind of media, so setup leaves it '
+            'as it is. In Jellyfin, open Dashboard, Libraries and take that folder out of it, then run setup again.'
         )
     if matches:
         if not matches[0].get('ItemId'):
-            raise RuntimeError('Jellyfin library ID missing')
+            raise RuntimeError(NO_LIBRARIES_READ)
         return matches[0]
     if any(str(x.get('Name', '')).casefold() == name.casefold() for x in values):
         raise SetupRequired(
-            'A Jellyfin library of that name uses another folder; NekoServer leaves your settings as they are.'
+            filled(
+                'A library named "{name}" in Jellyfin uses another folder than NekoServer, so setup leaves it as it is and adds '
+                'none. Rename that library in Jellyfin (Dashboard, Libraries), then run setup again.',
+                name=name,
+            )
         )
     return None
 
@@ -222,8 +230,8 @@ def scan_every_hour(client, log=print):
         kept + [{'Type': 'IntervalTrigger', 'IntervalTicks': HOURLY_TICKS}],
     )
     log(
-        'jellyfin: the library scan now runs every hour (it ran every 12 hours), because a library is on a network '
-        'share: a share does not tell Jellyfin of a file put on the NAS from another computer'
+        'Jellyfin: it now looks for new files every hour instead of every 12 hours, because a library is on a shared folder: '
+        'Jellyfin is not told when another computer puts a file there.'
     )
 
 
@@ -272,7 +280,7 @@ def add_library(client, category, name, kind):
     ask_for_library(client, asked, lambda: matching(folders(client), category, name, kind))
     existing = matching(folders(client), category, name, kind)
     if not existing:
-        raise RuntimeError('Library creation was not retained')
+        raise RuntimeError('Jellyfin did not keep the library setup made. Run setup again.')
     return existing
 
 
@@ -297,9 +305,13 @@ def scan_new_library(client, library, log=print):
         client.call(f'/Items/{urllib.parse.quote(str(library["ItemId"]))}/Refresh?' + query, 'POST')
     except RuntimeError:
         log(
-            f'jellyfin: the new library "{library.get("Name", "")}" is listed at Jellyfin\'s next library scan; '
-            'to see its files now, scan it in Jellyfin (Dashboard, Libraries)'
+            f'Jellyfin: the files of the new library "{library.get("Name", "")}" appear when Jellyfin next looks for new files. '
+            'To see them now, open Dashboard, Libraries in Jellyfin and scan it.'
         )
+
+
+WATCHED_HERE = 'Jellyfin: new films and episodes in the library "{library}" now appear as soon as they arrive.'
+WATCHED_SHARE = 'Jellyfin: the library "{library}" is on a shared folder, so a new film or episode there can take up to an hour to appear.'
 
 
 def watch_library(client, library, log=print, on_share=False):
@@ -311,17 +323,12 @@ def watch_library(client, library, log=print, on_share=False):
         return
     payload = {'Id': library['ItemId'], 'LibraryOptions': {**options, **WATCHED}}
     client.call('/Library/VirtualFolders/LibraryOptions', 'POST', payload)
-    said = (
-        'it is on a network share, so a new film or episode may appear only at the next library scan (every hour)'
-        if on_share
-        else 'new films and episodes now appear as soon as they arrive, not at the next scan (every 12 hours)'
-    )
-    log(f'jellyfin: real time monitoring switched on for the library "{library.get("Name", "")}": {said}')
+    log(filled(WATCHED_SHARE if on_share else WATCHED_HERE, library=as_given(library.get('Name', ''))))
 
 
 # The report's row of the libraries whose subtitles Bazarr finds (reported only).
 SUBTITLES_ROW = 'jellyfin:subtitles'
-LEFT_TO_BAZARR = 'jellyfin: the library "{library}" leaves its subtitles to Bazarr, so Jellyfin downloads none there.'
+LEFT_TO_BAZARR = 'Jellyfin: the library "{library}" leaves its subtitles to Bazarr, so Jellyfin downloads none there.'
 NOT_LEFT_TO_BAZARR = (
     "Jellyfin's subtitle downloads couldn't be checked, so Jellyfin and Bazarr may both look for subtitles for "
     'the same films. Run setup again. {reason}'
@@ -353,7 +360,7 @@ def subtitles_left_to_bazarr(client, log=print):
 def sign_in(client, user, secret):
     """Sign the client in as a Jellyfin administrator (the password is not kept)."""
     if not secret:
-        raise SetupRequired('A nonempty administrator password is required')
+        raise SetupRequired('No password for the Jellyfin administrator was given. Run setup again and type it.')
     try:
         auth = client.call('/Users/AuthenticateByName', 'POST', {'Username': user, 'Pw': secret})
     except RuntimeError as exc:
@@ -361,8 +368,8 @@ def sign_in(client, user, secret):
             raise
         # A typing mistake: something to do again, not a broken Jellyfin.
         raise SetupRequired(
-            'Jellyfin did not accept that administrator username and password; '
-            'run  sudo bash install.sh  again and type them as you set them in Jellyfin'
+            'Jellyfin did not accept that administrator username and password. Run  sudo bash install.sh  again and type them as '
+            'you set them in Jellyfin.'
         ) from None
     if not isinstance(auth, dict) or not isinstance(auth.get('AccessToken'), str) or not auth['AccessToken']:
         raise SetupRequired('Jellyfin did not confirm the administrator sign-in. Run setup again.')
@@ -403,7 +410,11 @@ def jellyfin_library(client, media, apply, category, name, kind):
     try:
         existing = matching(folders(client), category, name, kind)
         if not existing and not apply:
-            return row(JELLYFIN_ROW + category, 'needs_setup', 'Preview: the library would be created.'), None, on_share
+            return (
+                row(JELLYFIN_ROW + category, 'needs_setup', 'Not made yet. Setup makes this library.'),
+                None,
+                on_share,
+            )
         if not existing:
             existing = add_library(client, category, name, kind)
             scan_new_library(client, existing)
@@ -416,13 +427,13 @@ def jellyfin_library(client, media, apply, category, name, kind):
         return row(JELLYFIN_ROW + category, 'fail', LIBRARY_CHECK_FAILED), None, on_share
 
 
-LIBRARY_CHECK_FAILED = 'NekoServer could not check Jellyfin\'s libraries; their settings are left as they are. Check that Jellyfin is running, then run setup again.'
+LIBRARY_CHECK_FAILED = 'NekoServer could not check Jellyfin\'s libraries, so it left their settings as they are. Check that Jellyfin is running, then run setup again.'
 
 
 def jellyfin(client, media, apply, username, password):
     info = client.call('/System/Info/Public')
     if not isinstance(info, dict) or not info.get('Id'):
-        raise RuntimeError('Unsupported Jellyfin system response')
+        raise RuntimeError('Jellyfin gave no answer setup can read.')
     if info.get('StartupWizardCompleted') is not True:
         raise SetupRequired(
             'Finish Jellyfin\'s first-start setup (its administrator account) at http://127.0.0.1:8096, then run setup again.'
@@ -450,7 +461,7 @@ def jellyfin(client, media, apply, username, password):
 
 SCAN_NOT_SET = (
     'A library is on a network share, where Jellyfin is not told of new files, and its library scan could not be '
-    'set to every hour. In Jellyfin open Dashboard, Scheduled tasks, Scan media library and add a trigger every hour'
+    'set to every hour. In Jellyfin open Dashboard, Scheduled tasks, Scan media library and add a trigger every hour.'
 )
 
 
@@ -500,7 +511,7 @@ def seerr(client, root, server_id, library_ids, apply, apps=('sonarr', 'radarr')
         client.call('/settings/jellyfin/library/sync', 'POST')
     values = client.call('/settings/jellyfin/library')
     if not isinstance(values, list):
-        raise RuntimeError('Unsupported Seerr library response')
+        raise RuntimeError('Seerr gave no answer setup can read about its libraries.')
     results += [seerr_library(client, values, lib_id, apply) for lib_id in library_ids]
     results.append(request_providers_row(apps))
     return results
@@ -528,7 +539,7 @@ def seerr_library(client, values, lib_id, apply):
 
 
 REQUEST_PROVIDERS = 'seerr:request_providers'
-NOT_NEEDED = 'Not needed: without Sonarr or Radarr, Seerr has no app to send requests to'
+NOT_NEEDED = 'Not needed: without Sonarr or Radarr, Seerr has no app to send requests to.'
 
 
 def request_providers_row(apps):
@@ -584,11 +595,11 @@ def ensure_readiness_key(client, root, log=print):
         client.call('/Auth/Keys?' + urllib.parse.urlencode({'app': READINESS_APP}), 'POST', {})
         tokens = active()
     if not tokens:
-        raise RuntimeError('Jellyfin did not create the readiness key')
+        raise RuntimeError('Jellyfin did not make a key for NekoServer. Run setup again.')
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     atomic_write(path, tokens[0] + '\n', 0o600)
     if kept:
-        log('Jellyfin: NekoServer\'s key was revoked or replaced in Jellyfin; saved its current key')
+        log("Jellyfin: NekoServer's key there was deleted or replaced, so setup saved the new one.")
 
 
 def search_and_request_rows(jellyfin, root, apply, wanted):
@@ -601,7 +612,13 @@ def search_and_request_rows(jellyfin, root, apply, wanted):
     except SetupRequired as exc:
         return [row(jellyfin_requests.CHECK, 'needs_setup', str(exc))]
     except (RuntimeError, ValueError, TypeError, KeyError) as exc:
-        return [row(jellyfin_requests.CHECK, 'fail', f'Jellyfin Enhanced could not be set up: {exc}')]
+        return [
+            row(
+                jellyfin_requests.CHECK,
+                'fail',
+                f'Setup could not set up Jellyfin Enhanced, for searching and asking for new films in Jellyfin. {exc}',
+            )
+        ]
 
 
 def streamyfin_rows(jellyfin, root, apply, wanted, with_seerr):
@@ -613,7 +630,7 @@ def streamyfin_rows(jellyfin, root, apply, wanted, with_seerr):
     except SetupRequired as exc:
         return [row(streamyfin_plugin.CHECK, 'needs_setup', str(exc))]
     except (RuntimeError, ValueError, TypeError, KeyError) as exc:
-        return [row(streamyfin_plugin.CHECK, 'fail', f'The Streamyfin plugin could not be set up: {exc}')]
+        return [row(streamyfin_plugin.CHECK, 'fail', f'Setup could not set up the Streamyfin plugin. {exc}')]
 
 
 def streaming_rows(jellyfin, root, apply, wanted, with_prowlarr):
@@ -626,7 +643,7 @@ def streaming_rows(jellyfin, root, apply, wanted, with_prowlarr):
     except SetupRequired as exc:
         return [row(p2p_stream.CHECK, 'needs_setup', str(exc))]
     except (RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:
-        return [row(p2p_stream.CHECK, 'fail', f'Streaming in Jellyfin could not be set up: {exc}')]
+        return [row(p2p_stream.CHECK, 'fail', f'Setup could not set up streaming in Jellyfin. {exc}')]
 
 
 def configure(
@@ -652,7 +669,7 @@ def configure(
     `plugins`: False changes the libraries only and leaves Seerr's link and Jellyfin's
     plugins as they are (the Media folders page, which must not restart Jellyfin)."""
     if 'jellyfin' not in apps:
-        return [row('media_libraries', 'needs_setup', 'Jellyfin is required for this library workflow')]
+        return [row('media_libraries', 'needs_setup', 'The libraries need Jellyfin, which is not one of your apps.')]
     stored = account_store.get({'data_mount': str(root)}, 'jellyfin', verified=True)
     if stored:
         username = lambda _: stored['username']

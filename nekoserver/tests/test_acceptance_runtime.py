@@ -154,7 +154,7 @@ class DriveCheckTests(unittest.TestCase):
         self.assertEqual(checks['mount:data_ssd']['status'], 'fail')
         self.assertNotEqual(checks['backup:host']['status'] if 'backup:host' in checks else None, 'pass')
         self.assertEqual(checks['backup:states']['status'], 'blocked')
-        self.assertIn('drive verification', checks['backup:states']['detail'])
+        self.assertIn('the check of the drives did not pass', checks['backup:states']['detail'])
         # The runtime itself reads them only from drives that pass the check every job makes.
         source = (ROOT / 'runtime/src/collect.rs').read_text()
         states = source[source.index('pub fn job_states(') : source.index('pub fn run(a: &Args)')]

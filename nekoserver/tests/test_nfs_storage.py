@@ -48,7 +48,7 @@ class AddressTests(unittest.TestCase):
         for folder in ('volume1/media', '/My Media', '/a/../b', '/', '', '/a\\040b', '/a#b'):
             self.assertIsNone(nfs.address(NAS, folder), folder)
         self.assertIsNone(nfs.address('not a host', '/x'))
-        with self.assertRaisesRegex(RuntimeError, 'Not the address of a folder shared over NFS'):
+        with self.assertRaisesRegex(RuntimeError, 'is not the address of a folder shared over NFS'):
             nfs.parts('/dev/sdb1')
 
     def test_its_identity_stands_in_for_a_uuid_and_is_the_runtimes(self):
@@ -88,7 +88,7 @@ class AddressTests(unittest.TestCase):
         self.assertTrue(nfs.own_line(line.split()))
         self.assertFalse(nfs.own_line(f'{MEDIA} /mnt/m nfs defaults 0 0'.split()))
         self.assertFalse(nfs.own_line('UUID=abcd /mnt/m ext4 defaults,nofail 0 2'.split()))
-        with self.assertRaisesRegex(RuntimeError, 'whitespace'):
+        with self.assertRaisesRegex(RuntimeError, 'with a space in its name'):
             nfs.fstab_line(MEDIA, '/mnt/my media', 'nfs4')
 
 
@@ -121,7 +121,7 @@ class FindingTests(unittest.TestCase):
         with mock.patch.object(host, 'current', return_value=family):
             nas.install_nfs_tools(lines.append)
         family.install.assert_called_once_with(['nfs-utils'])  # host.install adds only what is missing
-        self.assertEqual(lines, ['NFS tools ready'])
+        self.assertEqual(lines, ['NFS tools ready.'])
 
 
 @unittest.skipIf(sys.platform == 'win32', 'file owners, permissions and locks as Linux has them')
@@ -152,7 +152,7 @@ class TryingOutTests(unittest.TestCase):
         (self.folder / 'outside').mkdir()
         sentinel = foreign_files.Sentinel(self, self.folder / 'outside')
         sentinel.plant([self.folder], colliding=[f'.nekoserver-check-{os.getpid()}'])
-        with self.assertRaisesRegex(nfs.Refused, f'is in {MEDIA} already, and NekoServer left it'):
+        with self.assertRaisesRegex(nfs.Refused, f'{MEDIA} already has one with that name .*Setup left it as it is'):
             self.try_out()
         sentinel.assert_untouched()
 
@@ -201,26 +201,26 @@ class TryingOutTests(unittest.TestCase):
         self.addCleanup(self.folder.chmod, 0o700)
         if os.geteuid() == 0:
             self.skipTest('root writes anywhere on a local folder')
-        said = self.refused('may read .* but not write to it', getpid=os.getpid)
-        self.assertIn('give this PC (192.168.1.50) read and write access', said)
-        self.assertIn('Nothing was changed', said)
+        said = self.refused('may open .*, but not write to it', getpid=os.getpid)
+        self.assertIn('give this server (192.168.1.50) read and write access', said)
+        self.assertIn('Setup changed no drive and none of your files', said)
 
     def test_root_squash_is_refused_with_its_names_on_a_nas(self):
         # The file root wrote belongs to the NAS's guest account.
-        said = self.refused('turns this PC.s administrator \\(root\\) into a guest', geteuid=lambda: 4242)
+        said = self.refused('turns this server.s administrator \\(root\\) into a guest', geteuid=lambda: 4242)
         for name in ('root squash', 'no_root_squash', 'Squash: no mapping', 'Maproot user: root'):
             self.assertIn(name, said)
         # Or: giving a file to the apps' account is not permitted.
         said = self.refused('root squash', chown=mock.Mock(side_effect=PermissionError(1, 'Operation not permitted')))
-        self.assertIn('a restore would hand every file to the wrong account', said)
+        self.assertIn('a restore would give every file to the wrong account', said)
 
     def test_an_owner_or_permissions_the_nas_does_not_keep_are_refused(self):
         first, second = self.spot(), self.spot('b')
         with mock.patch.object(nfs.os, 'chown'):  # said yes, kept nothing
-            with self.assertRaisesRegex(nfs.Refused, 'does not keep who owns a file .* "all squash"'):
+            with self.assertRaisesRegex(nfs.Refused, 'does not keep who owns a file .*"all squash"'):
                 nfs.owner_kept(first, MEDIA, 4242, 4242)
         with mock.patch.object(nfs.os, 'chmod'):
-            with self.assertRaisesRegex(nfs.Refused, 'does not keep the permissions .* Windows-style'):
+            with self.assertRaisesRegex(nfs.Refused, 'does not keep the permissions .*formatted for Windows'):
                 nfs.owner_kept(second, MEDIA, *self.me)
 
     def spot(self, name='a'):
@@ -231,10 +231,10 @@ class TryingOutTests(unittest.TestCase):
     def test_what_the_apps_account_cannot_do_is_refused_with_the_reason(self):
         cases = {
             'owner 65534:65534': 'belongs to 65534:65534 there: the NAS maps every account',
-            'lock No locks available': 'File locks do not work .*No locks available.*NFS version 4',
+            'lock No locks available': 'File locks do not work .*NFS version 4.*No locks available',
             'shared': 'File locks do not work .*given to another as well',
             'lock no answer within 90 seconds': 'File locks do not work .*no answer within 90 seconds',
-            'write Permission denied': 'could not use a folder of its own .*write Permission denied.*permissions 755',
+            'write Permission denied': 'could not use a test folder of its own .*permissions 755.*write Permission denied',
         }
         for said, pattern in cases.items():
             with self.subTest(said=said), self.assertRaisesRegex(nfs.Refused, pattern):
@@ -247,7 +247,7 @@ class TryingOutTests(unittest.TestCase):
 
         for blocks, free in ((0, 0), (10, 20), (2**60, 5)):
             with self.subTest(blocks=blocks), mock.patch.object(nfs.os, 'statvfs', return_value=reported(blocks, free)):
-                with self.assertRaisesRegex(nfs.Refused, 'reports no usable size'):
+                with self.assertRaisesRegex(nfs.Refused, 'gives no size that makes sense'):
                     nfs.room(self.folder, MEDIA)
         with mock.patch.object(nfs.os, 'statvfs', return_value=reported(1000, 400)):
             self.assertEqual(nfs.room(self.folder, MEDIA), {'size': 4096000, 'free': 1638400})
@@ -300,16 +300,16 @@ class MountForTheTestTests(unittest.TestCase):
 
     def test_a_nas_that_will_not_mount_it_says_what_to_change(self):
         cases = {
-            'mount.nfs: access denied by server while mounting': "allow this PC's address \\(192.168.1.50\\)",
-            'mount.nfs: mounting failed, reason given by server: No such file or directory': 'check the name of the shared folder .*/volume1/media was not found',
+            'mount.nfs: access denied by server while mounting': 'allow this server \\(192.168.1.50\\) to use that shared folder',
+            'mount.nfs: mounting failed, reason given by server: No such file or directory': 'has no shared folder /volume1/media.*look up the full path',
             'mount.nfs: Connection refused': 'check that NFS is switched on',
         }
         for said, fix in cases.items():
             run, _ = self.nas({'4': done(32, err=said), '3': done(32, err=said)})
             with self.subTest(said=said), self.assertRaisesRegex(nfs.Refused, fix) as caught:
                 nfs.tried(MEDIA, 1000, 1000, run, Path(self.tmp.name) / 'test')
-            self.assertIn(f'would not let this PC open {MEDIA}', str(caught.exception))
-            self.assertIn('Nothing was changed', str(caught.exception))
+            self.assertIn(MEDIA, str(caught.exception))
+            self.assertIn('Setup changed no drive and none of your files', str(caught.exception))
 
 
 class Ctx:
@@ -350,7 +350,7 @@ class KindTests(unittest.TestCase):
         chosen, lines = self.kind(options, [NAS], shared=True)
         self.assertEqual(chosen, 'nfs')
         self.assertEqual(options, {'wanted': True, 'kind': 'nfs', 'nfs': {'server': NAS}})
-        self.assertIn(f'The NAS at {NAS} offers folders shared over NFS: NekoServer uses those', lines)
+        self.assertIn(f'The NAS at {NAS} offers folders shared over NFS, so NekoServer uses those.', lines)
 
     def test_only_iscsi_answers(self):
         options = {'wanted': True}
@@ -446,12 +446,15 @@ class StepTests(unittest.TestCase):
         self.assertGreaterEqual(ctx.saved, 1)
         said = '\n'.join(ctx.lines)
         self.assertIn('experimental', said)
-        self.assertIn('A folder shared over NFS is for films, music and backups.', said)
+        self.assertIn('A folder shared over NFS is for films, shows, music and backups.', said)
         self.assertNotIn('lower', said)  # no promise about speed (the wizard specification)
         self.assertIn(f'The NAS at {NAS} shares these folders over NFS:', said)
         self.assertIn('  1) /volume1/media  (for: 192.168.1.0/24)', said)
-        self.assertIn(f"{MEDIA}: tried out as root and as the apps' account (1001:1002)", said)
-        self.assertIn('NFS version 4); 1500 GB free of 2000 GB', said)
+        self.assertIn(
+            f'{MEDIA} works: setup wrote and read a test file there, as root and as the account of the apps (1001:1002)',
+            said,
+        )
+        self.assertIn('1500 GB of 2000 GB are free. (NFS version 4.)', said)
         self.assertIn('one box', said)
 
     def test_only_the_media_drive_on_the_nas(self):
@@ -483,8 +486,16 @@ class StepTests(unittest.TestCase):
             'Not offered: /volume1/My Films and /volume1/Música. NekoServer can use only a shared folder', said
         )
         self.assertIn('rename it on the NAS (or share another folder)', said)
-        self.assertIn('"/volume1/Música" is not one. Rename the folder on the NAS', said)
+        self.assertIn('"/volume1/Música" cannot be used.', said)
         self.assertNotIn('without spaces', said)
+
+    def test_a_refused_backup_folder_leaves_the_media_drive_unchosen_too(self):
+        """Both folders are checked before the first is kept: a stop keeps neither."""
+        config = {'network_storage': {'wanted': True}, 'photos': {'external_backup_uuid': 'usb-00000001'}}
+        with self.assertRaisesRegex(RuntimeError, 'already has an offline backup drive'):
+            self.step(config, [NAS, '1', '2'])
+        self.assertNotIn('storage', config)
+        self.assertEqual(config['photos'], {'external_backup_uuid': 'usb-00000001'})
 
     def test_no_folder_chosen_changes_nothing(self):
         config = {'network_storage': {'wanted': True}}
@@ -512,14 +523,14 @@ class StepTests(unittest.TestCase):
     def test_a_nas_that_stopped_answering_says_what_to_check(self):
         saved = {'wanted': True, 'kind': 'nfs', 'nfs': {'server': NAS, 'media': '/volume1/media'}}
         with self.assertRaisesRegex(
-            RuntimeError, f'Nothing answers NFS at {NAS} .port 2049.: check that the NAS is on'
+            RuntimeError, f'Nothing answers at {NAS} for NFS .port 2049.. Check that the NAS is on'
         ):
             self.step({'network_storage': saved}, interactive=False, answers=False)
 
     def test_nobody_at_the_terminal_and_nothing_chosen_yet(self):
         saved = {'wanted': True, 'kind': 'nfs', 'nfs': {'server': NAS}}
         with self.assertRaisesRegex(
-            RuntimeError, 'No shared folder is chosen yet. Run  sudo bash install.sh  in a terminal'
+            RuntimeError, 'No shared folder of the NAS is chosen yet. Run  sudo bash install.sh  in a terminal'
         ):
             self.step({'network_storage': saved}, interactive=False)
 
@@ -540,18 +551,18 @@ class StepTests(unittest.TestCase):
         config = {}
         found = {'fstype': 'nfs4', 'size': (smallest - 1) * GB, 'free': GB}
         with self.assertRaisesRegex(RuntimeError, f'too small for the media drive: it needs at least {smallest} GB'):
-            nas.keep_folder(config, 'media', MEDIA, found)
+            nas.may_be_kept(config, 'media', MEDIA, found)
         self.assertEqual(config.get('storage', {}).get('media_hdd', {}), {})
 
     def test_a_drive_already_chosen_is_never_swapped_by_itself(self):
         found = {'fstype': 'nfs4', 'size': 2000 * GB, 'free': GB}
         config = {'storage': {'media_hdd': {'uuid': 'abcd-1234', 'fstype': 'ext4'}}}
         with self.assertRaisesRegex(RuntimeError, 'already has a media drive .UUID abcd-1234.*never swaps it'):
-            nas.keep_folder(config, 'media', MEDIA, found)
+            nas.may_be_kept(config, 'media', MEDIA, found)
         self.assertEqual(config['storage']['media_hdd'], {'uuid': 'abcd-1234', 'fstype': 'ext4'})
         config = {'photos': {'external_backup_uuid': 'usb-00000001', 'external_backup_fstype': 'exfat'}}
-        with self.assertRaisesRegex(RuntimeError, 'already has a backup drive'):
-            nas.keep_folder(config, 'backup', BACKUP, found)
+        with self.assertRaisesRegex(RuntimeError, 'already has an offline backup drive'):
+            nas.may_be_kept(config, 'backup', BACKUP, found)
         self.assertEqual(config['photos']['external_backup_uuid'], 'usb-00000001')
 
 
@@ -593,7 +604,7 @@ class DrivesStepTests(unittest.TestCase):
     def test_a_disk_may_still_not_be_nfs_typed(self):
         config = self.config()
         config['storage']['media_hdd'] = {'uuid': 'efgh-5678', 'fstype': 'nfs4'}
-        with self.assertRaisesRegex(RuntimeError, 'fstype must be ext4, xfs or btrfs'):
+        with self.assertRaisesRegex(RuntimeError, '"fstype" of "media_hdd" .* must be ext4, xfs or btrfs'):
             storage.mount_specs(config)
 
     def fstab(self, before):
@@ -684,7 +695,9 @@ class DrivesStepTests(unittest.TestCase):
 
     def test_a_nas_that_is_off_is_said_when_the_folder_is_opened(self):
         with mock.patch.object(storage.os, 'listdir', side_effect=OSError(112, 'Host is down')):
-            with self.assertRaisesRegex(RuntimeError, 'could not be opened .Host is down.. Check that the NAS is on'):
+            with self.assertRaisesRegex(
+                RuntimeError, 'could not open the shared folder .*Check that the NAS is on.*Host is down'
+            ):
                 storage.open_shared_folder('/mnt/nekoserver-media')
 
 
@@ -779,7 +792,7 @@ class WeeklyCopyTests(unittest.TestCase):
             )
         text = '\n'.join(said)
         self.assertIn(f'is shared by the NAS ({MEDIA}), and it does not take new files', text)
-        self.assertIn('NekoServer never checks or repairs a shared folder from this PC', text)
+        self.assertIn('NekoServer never checks or repairs a shared folder from this server', text)
 
 
 if __name__ == '__main__':

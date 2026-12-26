@@ -301,8 +301,9 @@ class SummaryTests(TempCase):
         self.assertEqual(
             checked.summary(),
             (
-                "Checksums matched for 0 files. This backup's checksum list could not be used (The checksum ledger "
-                f'{usb}/.neko-ledger.json is unreadable), so no file was checked. Left out (1 file): '
+                "Checksums matched for 0 files. This backup's checksum list could not be used, so no file was checked. "
+                f'NekoServer cannot read the list of checksums, {usb}/.neko-ledger.json, so it cannot tell which copy is '
+                f'good. Left out (1 file): '
                 f'{wizard.UNCERTAIN_WHY}'
             ),
         )

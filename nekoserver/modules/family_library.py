@@ -97,33 +97,38 @@ def stop(ctx):
         settings.unlink()
 
 
+NOT_SET_UP = (
+    '{title}: not set up. It needs Family Nest with backups from family members kept here, and Jellyfin or Navidrome.'
+)
+
+
 def run(ctx):
     found = wanted(ctx.config)
     if not ctx.apply:
         ctx.log(
             filled(
-                '{title}: a Tailscale machine of its own that offers only {apps}.',
+                '{title}: gets a Tailscale machine of its own, which offers only {apps}.',
                 title=TITLE,
                 apps=listed([p['app'] for p in found]),
             )
             if found
             else filled(
-                '{title}: not here (it needs Family Nest keeping family backups, and Jellyfin or Navidrome).',
+                NOT_SET_UP,
                 title=TITLE,
             )
         )
         return
     if not found:
         stop(ctx)
-        ctx.log(f'{TITLE}: not set up (it needs Family Nest keeping family backups, and Jellyfin or Navidrome)')
+        ctx.log(filled(NOT_SET_UP, title=TITLE))
         return
     if family_nest.address_kept(family_nest.SETTINGS) is None:
         # Family Nest keeps family backups only once Tailscale gives this server an address.
         stop(ctx)
-        ctx.log(f'{TITLE}: waits for Tailscale. Connect this server to Tailscale, then run setup again.')
+        ctx.log(f'{TITLE}: waiting for Tailscale. Connect this server to Tailscale, then run setup again.')
         return
     start(ctx, found)
     ctx.log(
-        f'{TITLE}: ready. Sign the library in to Tailscale and add family members on the dashboard\'s '
-        'Family Nest page (it asks for your PIN).'
+        f"{TITLE}: installed. On the dashboard's Family Nest page, sign the library in to Tailscale and add family members "
+        '(the page asks for your PIN).'
     )

@@ -73,7 +73,7 @@ def main(argv=None):
                 help='A new folder for the test copy, directly under recovery-tests on the SSD or the HDD',
             )
             cmd.add_argument(
-                '--port', type=int, default=2284, help='Where the test copy answers on this PC (default: 2284)'
+                '--port', type=int, default=2284, help='Where the test copy answers on this server (default: 2284)'
             )
     a = p.parse_args(argv)
     config, problem = read_settings(a.config)
@@ -176,7 +176,7 @@ def checkpoint(config, apply):
     if apply:
         return {
             **result,
-            'reason': 'Saved on the apps drive as installer/host-checkpoint.json. Keep a copy off this PC too '
+            'reason': 'Saved on the apps drive as installer/host-checkpoint.json. Keep a copy off this server too '
             '(RECOVERY.md, "Prepare while the current server works").',
         }
     return {

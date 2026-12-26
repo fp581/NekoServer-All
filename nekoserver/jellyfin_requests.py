@@ -72,12 +72,10 @@ class PluginNotInstalled(SetupRequired):
 # list has no version for this Jellyfin, so neither is claimed.
 NOT_FOUND = (
     'Jellyfin could not find {name} in the plugin list on GitHub. The list could not be read just now, or it has no '
-    'version for this Jellyfin yet. For now, {waits}. Setup tries again when it runs next.'
+    'version for this Jellyfin yet. {waits}. Setup tries again when it runs next.'
 )
-WAITS = 'searching and asking for films in Jellyfin waits; Seerr itself works as before'
-NOT_DOWNLOADED = (
-    'Jellyfin could not download {name} from GitHub just now. For now, {waits}. Setup tries again when it runs next.'
-)
+WAITS = 'Until then you cannot search and ask for new films in Jellyfin. Seerr itself works as before'
+NOT_DOWNLOADED = 'Jellyfin could not download {name} from GitHub. {waits}. Setup tries again when it runs next.'
 # What Jellyfin answers when it could not get the plugin from GitHub, and what is said once
 # asking again did not help. Both can pass by themselves: GitHub refused or cut off the
 # download (500) in 2 of 3 CI runs on 2026-12-01, and answered the list with "503
@@ -86,16 +84,16 @@ NOT_DOWNLOADED = (
 NOT_FROM_GITHUB = {HTTPStatus.NOT_FOUND: NOT_FOUND, HTTPStatus.INTERNAL_SERVER_ERROR: NOT_DOWNLOADED}
 # What install says while it waits, by the seconds or minutes.
 INSTALL_AGAIN = {
-    'one': 'jellyfin: {name} could not be installed yet; trying again in {count} second.',
-    'other': 'jellyfin: {name} could not be installed yet; trying again in {count} seconds.',
+    'one': 'Jellyfin: {name} could not be installed yet. Setup tries again in {count} second.',
+    'other': 'Jellyfin: {name} could not be installed yet. Setup tries again in {count} seconds.',
 }
 NOT_INSTALLED_IN_TIME = {
-    'one': 'Jellyfin did not install {name} within {count} minute; run setup again.',
-    'other': 'Jellyfin did not install {name} within {count} minutes; run setup again.',
+    'one': 'Jellyfin did not install {name} within {count} minute. Run setup again.',
+    'other': 'Jellyfin did not install {name} within {count} minutes. Run setup again.',
 }
 NOT_STARTED_IN_TIME = {
-    'one': 'Jellyfin did not start again with {name} within {count} minute; run setup again.',
-    'other': 'Jellyfin did not start again with {name} within {count} minutes; run setup again.',
+    'one': 'Jellyfin did not start again with {name} within {count} minute. Run setup again.',
+    'other': 'Jellyfin did not start again with {name} within {count} minutes. Run setup again.',
 }
 INSTALL_TRIES = 3
 INSTALL_PAUSE = 30  # seconds between the tries
@@ -125,13 +123,13 @@ def install(client, log, clock, sleep, name=NAME, guid=GUID, repository=REPOSITO
     (Jellyfin Enhanced unless another plugin is named: streamyfin_plugin.py.)"""
     repositories = client.call('/Repositories')
     if not isinstance(repositories, list):
-        raise RuntimeError('jellyfin: unsupported list of plugin repositories')
+        raise RuntimeError('Jellyfin gave no answer setup can read about its plugins.')
     if not any(isinstance(r, dict) and r.get('Url') == repository for r in repositories):
         client.call('/Repositories', 'POST', [*repositories, {'Name': name, 'Url': repository, 'Enabled': True}])
     query = urllib.parse.urlencode({'assemblyGuid': guid, 'repositoryUrl': repository})
     ask_to_install(client, f'/Packages/Installed/{urllib.parse.quote(name)}?{query}', name, waits, log, sleep)
     wait_for(counted(WAIT // 60, NOT_INSTALLED_IN_TIME, name=name), lambda: installed(client, guid), clock, sleep)
-    log(filled('jellyfin: {name} installed; Jellyfin starts again for it (about a minute).', name=name))
+    log(filled('Jellyfin: {name} is installed. Jellyfin restarts for it, which takes about a minute.', name=name))
     client.call('/System/Restart', 'POST')
     sleep(10)  # it stops answering first
 
@@ -166,8 +164,8 @@ JELLYFIN_CONTAINER = (
     'label=com.docker.compose.service=jellyfin',
 )
 OLD_PAGE = (
-    'jellyfin: a browser or phone app that opened Jellyfin before today may still show its old page; if its '
-    'search finds nothing new, reload the page there (Ctrl+F5, or close the app and open it again)'
+    'Jellyfin: a browser or phone app that opened Jellyfin before today may still show its old page. If its search finds '
+    'nothing new, reload the page there (Ctrl+F5, or close the app and open it again).'
 )
 
 
@@ -196,17 +194,17 @@ def save_settings(client, endpoint, settings, changes, wanted_values):
     client.call(endpoint, 'POST', {**settings, **changes})
     kept = client.call(endpoint)
     if not isinstance(kept, dict) or any(kept.get(k) != v for k, v in wanted_values.items()):
-        raise RuntimeError('Jellyfin Enhanced did not keep its Seerr settings')
+        raise RuntimeError('Jellyfin did not keep the Seerr settings of its plugin Jellyfin Enhanced. Run setup again.')
 
 
 # Jellyfin Enhanced installed but not active (NotSupported, Malfunctioned, Disabled: said as they are).
 PLUGIN_STATUS = (
-    'Jellyfin Enhanced is "{status}" in Jellyfin (Dashboard, Plugins), so searching and asking for films there '
-    'waits until it is active; Seerr itself works as before.'
+    'The plugin Jellyfin Enhanced is not active in Jellyfin (its state there: {status}), so you cannot search and ask for '
+    'new films in Jellyfin yet. Seerr itself works as before. In Jellyfin, open Dashboard, Plugins to see why.'
 )
 PLUGIN_NOT_ACTIVE = (
-    'Jellyfin Enhanced is not active in Jellyfin (Dashboard, Plugins), so searching and asking for films there '
-    'waits until it is active; Seerr itself works as before.'
+    'The plugin Jellyfin Enhanced is not active in Jellyfin, so you cannot search and ask for new films in Jellyfin yet. '
+    'Seerr itself works as before. In Jellyfin, open Dashboard, Plugins to see why.'
 )
 
 
@@ -215,10 +213,14 @@ def connect(client, root, apply, wanted=True, log=print, clock=None, sleep=None)
     `clock`, `sleep`: time.monotonic and time.sleep unless a test gives its own."""
     clock, sleep = clock or time.monotonic, sleep or time.sleep
     if not wanted:
-        return [row(CHECK, 'pass', 'Switched off (onboarding.search_and_request_in_jellyfin)')]
+        return [
+            row(CHECK, 'pass', 'Switched off in my-config.json ("search_and_request_in_jellyfin" under "onboarding").')
+        ]
     plugin = installed(client)
     if plugin is None and not apply:
-        return [row(CHECK, 'needs_setup', 'Preview: Jellyfin Enhanced would be installed and connected to Seerr')]
+        return [
+            row(CHECK, 'needs_setup', 'Not installed yet. Setup installs Jellyfin Enhanced and connects it to Seerr.')
+        ]
     plugin = plugin or install(client, log, clock, sleep)
     if plugin.get('Status') != 'Active':
         # NotSupported: no build for this Jellyfin yet; Malfunctioned, Disabled: said as they are.
@@ -229,14 +231,14 @@ def connect(client, root, apply, wanted=True, log=print, clock=None, sleep=None)
     endpoint = f'/Plugins/{plugin["Id"]}/Configuration'
     settings = client.call(endpoint)
     if not isinstance(settings, dict):
-        raise RuntimeError('jellyfin: unsupported plugin settings')
+        raise RuntimeError('Jellyfin gave no answer setup can read about the settings of its plugin Jellyfin Enhanced.')
     wanted_values = wanted_settings(root)
     changes = {k: v for k, v in wanted_values.items() if settings.get(k) != v}
     if changes and not apply:
-        return [row(CHECK, 'needs_setup', 'Preview: Jellyfin Enhanced would be connected to Seerr')]
+        return [row(CHECK, 'needs_setup', 'Not connected yet. Setup connects Jellyfin Enhanced to Seerr.')]
     if changes:
         save_settings(client, endpoint, settings, changes, wanted_values)
-        log('jellyfin: search and request in Jellyfin is on (Jellyfin Enhanced, connected to Seerr)')
+        log('Jellyfin: you can search and ask for new films there now. (Jellyfin Enhanced is connected to Seerr.)')
     if apply:
         # On every run, not only the one that installs it: a server may have the plugin
         # already, and browsers that still hold the page from before it.

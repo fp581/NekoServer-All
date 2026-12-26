@@ -263,7 +263,7 @@ class SetupQuestionTests(unittest.TestCase):
             config = settings(folder, download_vpn=True)
             log = []
             self.assertIsNone(download_vpn.for_setup(config, log.append, interactive=True, asked=lambda c, lg: None))
-            self.assertIn('no VPN file was given, so it stays off', log[-1])
+            self.assertIn('off, because no VPN file was given', log[-1])
             # Kept as the dashboard's switch, so the card and the next run agree.
             self.assertIs(download_vpn.dashboard_choice(folder), False)
             # With a file kept, it is used and nothing is asked.
@@ -429,7 +429,7 @@ class ProwlarrTests(unittest.TestCase):
     def test_a_prowlarr_not_set_up_yet_is_said_only_while_the_vpn_is_on(self):
         config = {'data_mount': '/srv/neko', 'media': {'services': ['prowlarr']}}
         with mock.patch.object(download_vpn, 'prowlarr_key', return_value=None):
-            self.assertIn('sent through the VPN once setup', download_vpn.prowlarr_proxy(config, True))
+            self.assertIn('go through the VPN once setup', download_vpn.prowlarr_proxy(config, True))
             self.assertEqual(download_vpn.prowlarr_proxy(config, False), '')
 
     def test_a_prowlarr_that_does_not_answer_fails_no_search_on_a_server_that_never_had_the_vpn(self):
@@ -484,7 +484,7 @@ class ProwlarrTests(unittest.TestCase):
             with (
                 mock.patch.object(download_vpn, 'prowlarr_key', return_value='key'),
                 mock.patch.object(download_vpn, 'prowlarr_host_settings', failing),
-                mock.patch.object(download_vpn, 'PROWLARR_LATER', 'Prowlarr waits: press Try again later'),
+                mock.patch.object(download_vpn, 'PROWLARR_LATER_OFF', 'Prowlarr waits: press Try again later'),
             ):
                 said = download_vpn.prowlarr_proxy(config, True, [].append)
                 download_vpn.not_set_up(config, None, RuntimeError('no image'), None, [].append)
@@ -667,7 +667,7 @@ class SetupSaysTests(unittest.TestCase):
             run.side_effect = RuntimeError('docker compose restart failed')
             report.reset_mock()
             media.deploy_manifests.return_value = {'jellyfin': 'jellyfin: slow to start'}
-            with self.assertRaisesRegex(RuntimeError, 'jellyfin: slow to start.*qbittorrent: not restarted'):
+            with self.assertRaisesRegex(RuntimeError, 'jellyfin: slow to start.*qBittorrent did not restart'):
                 media._run(ctx)
             self.assertIs(report.call_args.kwargs['unchanged'], True)
             run.side_effect = None
@@ -729,7 +729,7 @@ class ReportTests(unittest.TestCase):
             ):
                 self.assertEqual(download_vpn.apply(config, said.append), 1)
             written = json.loads(Path(folder, 'reports/download-vpn.json').read_text())
-            self.assertIn('qBittorrent could not be set up', written['message'])
+            self.assertIn('could not set qBittorrent up', written['message'])
             self.assertIn('timed out', written['message'])
 
 
@@ -806,7 +806,7 @@ class ApplyTests(unittest.TestCase):
         ):
             self.assertEqual(download_vpn.apply(self.config, lambda line: None), 1)
         proxy.assert_called_once_with(self.config, False, mock.ANY)
-        self.assertIn('qBittorrent could not be set up', self.written()['message'])
+        self.assertIn('could not set qBittorrent up', self.written()['message'])
         self.assertIs(self.written()['on'], True)
 
     def test_the_other_kinds_file_stays_until_qbittorrent_is_set_up_with_the_new_one(self):
@@ -886,8 +886,8 @@ class ApplyTests(unittest.TestCase):
             )
             written = self.written()
             self.assertEqual((written['on'], written['wanted']), (False, True))
-            self.assertIn('Nothing was changed yet: a backup or monthly update was still running', written['message'])
-            self.assertIn('Press Try again', written['message'])
+            self.assertIn('Nothing was changed yet: a backup or an app update was still running', written['message'])
+            self.assertIn('Press Retry', written['message'])
             self.assertGreater(written['applied_at'], 0)  # the card stops saying it is changing
             self.assertTrue(download_vpn.change_waits(self.folder))  # setup sets it up next
             # Setup holding the lock is named, not a backup the Backups page does not show.
@@ -917,7 +917,7 @@ class ApplyTests(unittest.TestCase):
         """A report as 2.0.0-rc.14 wrote it: only the message says the change waits."""
         path = Path(self.folder, 'reports/download-vpn.json')
         for message, waits in (
-            ('Nothing was changed yet: a backup or monthly update was still running after 15 minutes.', True),
+            ('Nothing was changed yet: a backup or an app update was still running after 15 minutes.', True),
             ('qBittorrent could not be set up: no space left', False),
             ('', False),
         ):
@@ -938,7 +938,7 @@ class ApplyTests(unittest.TestCase):
             self.assertEqual(download_vpn.apply(self.config, lambda line: None), 1)
         redeploy.assert_not_called()
         said = self.written()['message']
-        self.assertEqual(said, f'{download_vpn.NOTHING_CHANGED}: {words}. Press Try again once it has finished')
+        self.assertEqual(said, f'{download_vpn.NOTHING_CHANGED}: {words}. Press Retry once it has finished.')
         self.assertNotIn('sudo', said)
 
     def test_the_shared_lock_itself_sends_no_setup_advice_to_the_card(self):

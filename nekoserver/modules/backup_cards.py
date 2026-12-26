@@ -21,7 +21,7 @@ from neko_common import (
 )
 
 DEPENDENCIES = ['storage', 'recovery']
-DESCRIPTION = 'Nightly copy of photos and documents onto the backup cards plugged in'
+DESCRIPTION = 'Copy new photos and documents every night to the backup card that is plugged in'
 
 SERVICE = SHARED['cards']['service']
 TIMER = SHARED['cards']['timer']
@@ -50,13 +50,13 @@ def run(ctx):
             from modules._schedules import retire
 
             retire([SYSTEMD_UNITS / TIMER, SYSTEMD_UNITS / SERVICE], subprocess.run)
-        ctx.log('Backup cards: off (switch them on on setup\'s first page, under Storage)')
+        ctx.log("Backup cards: off. You can switch them on on setup's first page, under Storage.")
         return
     definitions(ctx.config, '/placeholder/runtime', '/placeholder/config')
     if not ctx.apply:
         ctx.log(
             filled(
-                'Backup cards: every night at {time}, a copy of what is new onto the card plugged in; choose the '
+                'Backup cards: every night at {time}, what is new is copied to the card that is plugged in. You choose the '
                 'cards on the dashboard.',
                 time=job_times(ctx.config)['cards'],
             )
@@ -72,7 +72,7 @@ def run(ctx):
     subprocess.run(['systemctl', 'enable', '--now', TIMER], check=True, capture_output=True, timeout=30)
     ctx.log(
         filled(
-            "Backup cards: every night at {time}. Choose the cards on the dashboard's Backup cards page (it asks for "
+            "Backup cards: on, every night at {time}. Choose the cards on the dashboard's Backup cards page (it asks for "
             'your PIN).',
             time=job_times(ctx.config)['cards'],
         )

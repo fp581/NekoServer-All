@@ -286,7 +286,7 @@ class InstallTests(unittest.TestCase):
         self.custom.mkdir(parents=True)
         self.target.write_text('id: torrentio\nname: My own Torrentio\n', encoding='utf-8')
         self.assertEqual(self.install(), [])
-        self.assertIn("is not NekoServer's, so NekoServer leaves it as it is", self.said[-1])
+        self.assertIn("is not NekoServer's, so setup leaves it as it is", self.said[-1])
         self.assertEqual(custom_indexers.remove(self.data, self.said.append), [])
         self.assertIn('My own Torrentio', self.target.read_text(encoding='utf-8'))
 
@@ -337,7 +337,7 @@ class InstallTests(unittest.TestCase):
         # Asked again with the link still there: refused, said plainly, nothing written.
         with self.assertRaises(RuntimeError) as refused:
             self.install()
-        self.assertIn('is a link or not a folder now', str(refused.exception))
+        self.assertIn('is a link or not a folder', str(refused.exception))
         self.assertEqual(list(elsewhere.iterdir()), [])
 
     def test_remove_takes_out_only_nekoservers_file(self):

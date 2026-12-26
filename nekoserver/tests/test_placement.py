@@ -153,8 +153,8 @@ class SavedTableTests(unittest.TestCase):
     def test_a_table_that_cannot_be_trusted_stops_with_the_reason(self):
         cases = {
             'names the drive \'gone\', which is not under "drives"': {'photos': {'install': 'ssd', 'data': 'gone'}},
-            'has no row "backup"': {'backup': 'media'},
-            '"install" of "core" under "placement" names the drive None': {'core': {}},
+            'has no usable entry "backup"': {'backup': 'media'},
+            '"install" of "core" under "placement" in my-config.json names the drive None': {'core': {}},
         }
         for words, change in cases.items():
             saved = self.saved(**change)
@@ -162,11 +162,11 @@ class SavedTableTests(unittest.TestCase):
                 placement.table(saved)
         config = self.saved()
         config['placement'] = ['ssd']
-        with self.assertRaisesRegex(RuntimeError, '"placement" in my-config.json must be an object'):
+        with self.assertRaisesRegex(RuntimeError, '"placement" in my-config.json is not written as setup writes it'):
             placement.table(config)
         config = self.saved()
         config['drives'] = {'ssd': 'uuid'}
-        with self.assertRaisesRegex(RuntimeError, '"drives" in my-config.json must be an object of drives'):
+        with self.assertRaisesRegex(RuntimeError, '"drives" in my-config.json is not written as setup writes it'):
             placement.table(config)
         # Only the offline backup may be none.
         saved = self.saved(backup={'data': None})
@@ -246,11 +246,11 @@ class DataOnAnyDriveTests(unittest.TestCase):
         # The same rules as the two: a filesystem of its own, a Linux one.
         clone = self.placed(movies='d3')
         clone['storage']['d3']['uuid'] = golden.HDD_UUID
-        with self.assertRaisesRegex(RuntimeError, 'different UUIDs'):
+        with self.assertRaisesRegex(RuntimeError, 'names one drive, or one folder to open a drive at, twice'):
             storage.mount_specs(clone)
         wrong = self.placed(movies='d3')
         wrong['storage']['d3']['fstype'] = 'ntfs'
-        with self.assertRaisesRegex(RuntimeError, 'storage.d3.fstype must be ext4, xfs or btrfs'):
+        with self.assertRaisesRegex(RuntimeError, '"fstype" of "d3" .* must be ext4, xfs or btrfs'):
             storage.mount_specs(wrong)
 
     def test_every_job_is_told_the_folders_and_checks_the_drive(self):

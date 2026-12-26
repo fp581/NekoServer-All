@@ -55,9 +55,9 @@ LOG = '\n'.join(
 )
 NOW = dt.datetime(2026, 11, 9, 18, 0, tzinfo=dt.timezone.utc)
 START = (
-    'Tailscale has not got the HTTPS certificate for ' + NAME + ' yet, so the app addresses on the phone do not open. '
+    'Tailscale has not got the HTTPS certificate for ' + NAME + ' yet, so the app addresses do not open on the phone. '
 )
-END = 'Run  sudo bash install.sh  again later; it checks again.'
+END = 'Run  sudo bash install.sh  again later: it checks again.'
 
 
 class Clock:
@@ -122,7 +122,7 @@ class HttpsCheckTests(unittest.TestCase):
 
     def test_without_a_reason_from_tailscale_the_why_is_left_out(self):
         problem, _ = self.check(mock.Mock(return_value=False))
-        self.assertEqual(problem, START + END)
+        self.assertEqual(problem, START + g.CERT_SOON + ' ' + END)
 
     def test_tailscales_health_message_is_the_why_when_its_log_names_no_limit(self):
         problem, _ = self.check(mock.Mock(return_value=False), status=FETCHING)
@@ -207,7 +207,9 @@ class SetupStepTests(unittest.TestCase):
     def test_answering_addresses_keep_the_step_as_it_was(self):
         result, _ = self.secure(None, True)
         self.assertEqual(result, self.routes)
-        self.ctx.log.assert_called_once_with('Tailscale: MagicDNS and HTTPS already on; secure addresses updated')
+        self.ctx.log.assert_called_once_with(
+            'Tailscale: MagicDNS and HTTPS are already on, and the secure addresses are up to date.'
+        )
 
     def test_a_phone_confirmed_before_stays_confirmed_while_the_certificate_is_awaited(self):
         g.atomic_json(
@@ -234,7 +236,11 @@ class AcceptanceTests(unittest.TestCase):
         journal = {'format': 'neko-tailnet-owned-v1', 'host': NAME, 'status': 'configured', 'owned': routes}
         for problem, status, detail in (
             (START + END, 'needs_setup', START + END),
-            (None, 'pass', 'Private owned HTTPS routes must match selected apps; Funnel is forbidden.'),
+            (
+                None,
+                'pass',
+                'Each app you chose has its secure address, open only to devices in your Tailscale account.',
+            ),
         ):
             with (
                 self.subTest(status=status),

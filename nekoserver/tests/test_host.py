@@ -220,7 +220,8 @@ class InstallTest(unittest.TestCase):
     def test_failure_names_the_packages_and_the_reason(self):
         family = host.Arch(FakePacman(fail=True))
         with self.assertRaisesRegex(
-            RuntimeError, r'Setup could not install b, so it stops here\. .*pacman said: error: target not found'
+            RuntimeError,
+            r'Setup could not install b, so this part of setup stops here\. .*pacman said: error: target not found',
         ):
             family.install(['b'])
 
@@ -598,7 +599,8 @@ class DebianTest(unittest.TestCase):
         family = self.family(apt)
         apt.on_install = lambda done: 'samba' in done and self.packaged_example()
         with self.assertRaisesRegex(
-            RuntimeError, 'Setup could not install samba and caddy, so it stops here.* apt-get said: E: Sub-process'
+            RuntimeError,
+            'Setup could not install samba and caddy, so this part of setup stops here.* apt-get said: E: Sub-process',
         ):
             family.install(['samba', 'caddy'])
         self.assertIn('samba', apt.installed)
@@ -1540,7 +1542,7 @@ class CapabilitiesTest(unittest.TestCase):
                 )
             )
 
-        with self.assertRaisesRegex(RuntimeError, r"clock looks wrong.*sudo timedatectl set-ntp true"):
+        with self.assertRaisesRegex(RuntimeError, r"clock is wrong.*sudo timedatectl set-ntp true"):
             neko_common.fetch('https://example.org/x', 'Immich', 100, opener=opener)
 
         def offline(request, timeout):
@@ -2151,7 +2153,7 @@ class RetryTest(unittest.TestCase):
         family = self.family(pacman)
         with self.assertRaisesRegex(
             RuntimeError,
-            'Setup could not install caddy, so it stops here\\. .*pacman said: error: target not found: caddy',
+            'Setup could not install caddy, so this part of setup stops here\\. .*pacman said: error: target not found: caddy',
         ):
             family.install(['caddy'])
         self.assertEqual(self.slept, [])
@@ -2167,7 +2169,7 @@ class RetryTest(unittest.TestCase):
         family = self.family(pacman)
         with self.assertRaisesRegex(
             RuntimeError,
-            'Setup could not install caddy, so it stops here\\. A package source could not be reached.*Could not resolve host',
+            'Setup could not install caddy, so this part of setup stops here\\. A package source could not be reached.*Could not resolve host',
         ):
             family.install(['caddy'])
         self.assertEqual(self.slept, [host.RETRY_PAUSE, host.RETRY_PAUSE])
