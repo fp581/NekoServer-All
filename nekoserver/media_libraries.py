@@ -165,13 +165,17 @@ def matching(values, category, name, kind):
     path = '/data/' + category
     matches = [x for x in values if path in [str(p).rstrip('/') for p in x['Locations']]]
     if len(matches) > 1 or any(x.get('CollectionType') != kind for x in matches):
-        raise SetupRequired('Existing libraries conflict with the expected path/type; review them in Jellyfin')
+        raise SetupRequired(
+            'A library in Jellyfin already uses the folder or name NekoServer needs, with other settings. Look at the libraries in Jellyfin (Dashboard, Libraries), then run setup again.'
+        )
     if matches:
         if not matches[0].get('ItemId'):
             raise RuntimeError('Jellyfin library ID missing')
         return matches[0]
     if any(str(x.get('Name', '')).casefold() == name.casefold() for x in values):
-        raise SetupRequired('Existing library name uses a different path; custom settings preserved')
+        raise SetupRequired(
+            'A Jellyfin library of that name uses another folder; NekoServer leaves your settings as they are.'
+        )
     return None
 
 
@@ -353,14 +357,14 @@ def sign_in(client, user, secret):
             'run  sudo bash install.sh  again and type them as you set them in Jellyfin'
         ) from None
     if not isinstance(auth, dict) or not isinstance(auth.get('AccessToken'), str) or not auth['AccessToken']:
-        raise SetupRequired('Jellyfin administrator authentication was not verified')
+        raise SetupRequired('Jellyfin did not confirm the administrator sign-in. Run setup again.')
     client.headers['X-Emby-Token'] = auth['AccessToken']
     if 'Authorization' in client.headers:
         client.headers['Authorization'] += ', Token="' + auth['AccessToken'] + '"'
     user_info = auth.get('User')
     policy = user_info.get('Policy') if isinstance(user_info, dict) else None
     if not isinstance(policy, dict) or policy.get('IsAdministrator') is not True:
-        raise SetupRequired('Jellyfin administrator authentication was not verified')
+        raise SetupRequired('Jellyfin did not confirm the administrator sign-in. Run setup again.')
 
 
 JELLYFIN_ROW = 'jellyfin:'  # a Jellyfin library's row: jellyfin:movies, jellyfin:tv
@@ -373,12 +377,16 @@ def jellyfin_library(client, media, apply, category, name, kind):
     try:
         host = safe_path(Path(media) / 'library' / category)
         if '\x00' in str(host):  # names no folder (realpath would raise on it)
-            raise SetupRequired('Expected HDD library folder is missing')
+            raise SetupRequired(
+                'The library folder on the media drive is missing. Check that the media drive is connected, then run setup again.'
+            )
         # The settings name the media drive: the folder is looked at only by its real path,
         # and only when that is the path asked for (safe_path refused links on the way).
         real = os.path.realpath(host)
         if not real.startswith(os.sep) or real != os.path.abspath(host) or not os.path.isdir(real):
-            raise SetupRequired('Expected HDD library folder is missing')
+            raise SetupRequired(
+                'The library folder on the media drive is missing. Check that the media drive is connected, then run setup again.'
+            )
         on_share = on_a_share(Path(real))
     except SetupRequired as exc:
         return row(JELLYFIN_ROW + category, 'needs_setup', str(exc)), None, False
@@ -387,7 +395,7 @@ def jellyfin_library(client, media, apply, category, name, kind):
     try:
         existing = matching(folders(client), category, name, kind)
         if not existing and not apply:
-            return row(JELLYFIN_ROW + category, 'needs_setup', 'Preview: library would be created'), None, on_share
+            return row(JELLYFIN_ROW + category, 'needs_setup', 'Preview: the library would be created.'), None, on_share
         if not existing:
             existing = add_library(client, category, name, kind)
             scan_new_library(client, existing)
@@ -400,7 +408,7 @@ def jellyfin_library(client, media, apply, category, name, kind):
         return row(JELLYFIN_ROW + category, 'fail', LIBRARY_CHECK_FAILED), None, on_share
 
 
-LIBRARY_CHECK_FAILED = 'Library API/path check failed; existing settings preserved'
+LIBRARY_CHECK_FAILED = 'NekoServer could not check Jellyfin\'s libraries; their settings are left as they are. Check that Jellyfin is running, then run setup again.'
 
 
 def jellyfin(client, media, apply, username, password):
@@ -408,10 +416,12 @@ def jellyfin(client, media, apply, username, password):
     if not isinstance(info, dict) or not info.get('Id'):
         raise RuntimeError('Unsupported Jellyfin system response')
     if info.get('StartupWizardCompleted') is not True:
-        raise SetupRequired('Complete the first administrator wizard at http://127.0.0.1:8096, then rerun --libraries')
+        raise SetupRequired(
+            'Finish Jellyfin\'s first-start setup (its administrator account) at http://127.0.0.1:8096, then run setup again.'
+        )
     user = username('Jellyfin administrator username (Enter alone skips): ').strip()
     if not user:
-        raise SetupRequired('Administrator authentication skipped')
+        raise SetupRequired('Jellyfin\'s administrator sign-in was skipped, so its libraries were not checked.')
     sign_in(client, user, password('Jellyfin administrator password: '))
     results = [row('jellyfin:administrator', 'pass')]
     ids = []
@@ -440,13 +450,19 @@ def seerr_key(root):
     # Read the app's key, never write its settings file or duplicate it in logs.
     path = safe_path(Path(root) / 'appdata' / 'seerr' / 'settings.json')
     if not path.is_file():
-        raise SetupRequired('Complete Seerr login/server selection, then rerun --libraries')
+        raise SetupRequired(
+            'Finish Seerr\'s first-run setup in its web page (sign in with Jellyfin there), then run setup again.'
+        )
     try:
         key = json.loads(path.read_text()).get('main', {}).get('apiKey')
     except (ValueError, OSError, AttributeError):
-        raise SetupRequired('Seerr settings could not be read; complete setup in its web interface') from None
+        raise SetupRequired(
+            'Seerr\'s settings could not be read. Finish its first-run setup in its web page, then run setup again.'
+        ) from None
     if not isinstance(key, str) or not key:
-        raise SetupRequired('Seerr API key is unavailable; complete first-run setup')
+        raise SetupRequired(
+            'Seerr has no key for NekoServer yet. Finish its first-run setup in its web page, then run setup again.'
+        )
     return key
 
 
@@ -468,7 +484,9 @@ def seerr(client, root, server_id, library_ids, apply, apps=('sonarr', 'radarr')
     if linked != server_id:
         raise SetupRequired(SEERR_OTHER_JELLYFIN)
     if len(library_ids) != len(LIBRARIES):
-        raise SetupRequired('Both Jellyfin movie/TV libraries must be verified before enabling them in Seerr')
+        raise SetupRequired(
+            'Seerr waits until Jellyfin\'s films and shows libraries are checked; it switches them on then.'
+        )
     results = [row('seerr:jellyfin_link', 'pass')]
     if apply:
         client.call('/settings/jellyfin/library/sync', 'POST')
@@ -485,7 +503,11 @@ def seerr_library(client, values, lib_id, apply):
     on there with --apply."""
     matches = [x for x in values if isinstance(x, dict) and str(x.get('id')) == lib_id]
     if len(matches) != 1:
-        return row(SEERR_LIBRARY_ROW + lib_id, 'needs_setup', 'Expected Jellyfin library not discovered')
+        return row(
+            SEERR_LIBRARY_ROW + lib_id,
+            'needs_setup',
+            'Seerr does not see one of Jellyfin\'s films and shows libraries yet. Run setup again.',
+        )
     if matches[0].get('enabled') is True or not apply:
         return row(SEERR_LIBRARY_ROW + lib_id, 'pass' if matches[0].get('enabled') is True else 'needs_setup')
     client.call('/settings/jellyfin/library/' + urllib.parse.quote(lib_id, safe=''), 'PUT', {'enabled': True})
@@ -493,7 +515,7 @@ def seerr_library(client, values, lib_id, apply):
     if not isinstance(saved, list) or not any(
         isinstance(x, dict) and str(x.get('id')) == lib_id and x.get('enabled') is True for x in saved
     ):
-        raise RuntimeError('Seerr library setting was not retained')
+        raise RuntimeError('Seerr did not keep the libraries setup switched on. Run setup again.')
     return row(SEERR_LIBRARY_ROW + lib_id, 'pass')
 
 
@@ -509,7 +531,7 @@ def request_providers_row(apps):
     return row(
         REQUEST_PROVIDERS,
         'needs_setup',
-        'Run --request-providers and verify a complete request/import/playback on the server',
+        'Not tested yet: ask for a film on this server, let it download and be imported, then play it.',
     )
 
 
@@ -641,7 +663,11 @@ def configure(
             return [row('jellyfin:setup', 'needs_setup', str(exc))]
         except (RuntimeError, ValueError, TypeError, KeyError, EOFError):
             return [
-                row('jellyfin:setup', 'fail', 'Authenticated Jellyfin setup failed; rerun after checking the service')
+                row(
+                    'jellyfin:setup',
+                    'fail',
+                    'NekoServer could not set up Jellyfin\'s libraries. Check that Jellyfin is running, then run setup again.',
+                )
             ]
         if not plugins:
             return results
@@ -653,7 +679,13 @@ def configure(
                 except SetupRequired as exc:
                     results.append(row('seerr:setup', 'needs_setup', str(exc)))
                 except (RuntimeError, ValueError, TypeError, KeyError):
-                    results.append(row('seerr:setup', 'fail', 'Seerr authenticated link/library API checks failed'))
+                    results.append(
+                        row(
+                            'seerr:setup',
+                            'fail',
+                            'NekoServer could not check Seerr\'s link to Jellyfin. Check that Seerr is running, then run setup again.',
+                        )
+                    )
             finally:
                 sr.close()
             results += search_and_request_rows(jf, root, apply, search_and_request)

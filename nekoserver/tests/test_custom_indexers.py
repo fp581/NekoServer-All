@@ -286,7 +286,7 @@ class InstallTests(unittest.TestCase):
         self.custom.mkdir(parents=True)
         self.target.write_text('id: torrentio\nname: My own Torrentio\n', encoding='utf-8')
         self.assertEqual(self.install(), [])
-        self.assertIn('put there by someone else', self.said[-1])
+        self.assertIn("is not NekoServer's, so NekoServer leaves it as it is", self.said[-1])
         self.assertEqual(custom_indexers.remove(self.data, self.said.append), [])
         self.assertIn('My own Torrentio', self.target.read_text(encoding='utf-8'))
 
