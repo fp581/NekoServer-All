@@ -6,9 +6,10 @@ account-setup.py
 account_store.py
     Password for {name} (it is not shown while you type):
     The same password once more:
+    What email address do you want to sign in to {app} with? — This is the name of your account. Whether {app} can send you email, such as a password reset, depends on its own settings. | What user name do you want for {app}?
     Password for {name} (it is not shown while you type):
     The same password once more:
-    login_retry
+    NekoServer couldn't sign in to {app} with the saved credentials. What now? — If you changed the password in {app} yourself, tell NekoServer the new one.
     {OTHERS[key]} (it is not shown while you type):
     The same once more:
     {BACKUP_NAME} (at least {least} characters; it is not shown while you type):
@@ -18,68 +19,78 @@ backup_origin.py
 backup_secrets.py
     Backup password:
     Same backup password again:
+    Backup password that protected this backup (for backups made before 0.28.5: your sudo password at the time):
 download_vpn.py
-    vpn_password
-    vpn_user
-    vpn_file
+    What is the password for this VPN file? — Setup saves it with the VPN file, where only the system can read it.
+    What is the username for this VPN file? — Your OpenVPN file asks for a username and password. Many providers give special ones for this (called "service credentials" or "manual setup"), not the ones you sign in to their website with.
+    Where is the file from your VPN provider? — On your VPN provider's website, download a WireGuard file (.conf) or an OpenVPN file (.ovpn) for one server, save it on this PC, and enter where it is, for example /home/you/Downloads/vpn.conf. Setup saves a copy that only the system can read. Without a file, the VPN stays off. You can add the file on the dashboard later.
 drive_table.py
     Press Enter when the drive is ready and setup looks again (type stop to end setup):
 existing_page.py
-    existing_new_files
-    existing_media
+    Save new {what} here too? — New downloads go into this folder. The files already there stay where they are.
+    Do you already have films, shows or music that this server should use? — On this PC, on another drive, or on a NAS (a storage device on your home network) whose folder is connected to this PC. Nothing in your folder is changed.
 guided_setup.py
     Show a login now? Type its number (Enter alone: go on):
     {asked['title']}
     {what}:
     Confirm password:
-    ask_again
-    install_group
+    Change any of these answers? — Your answers from last time are listed above. "Keep them" (in the terminal: no) goes straight on.
+    Install {group}? — {about}
     How many {field['what']} should NekoServer keep? ({least} to {most}, Enter for {offered} | leaves them as they are):
     On which day should the weekly USB copy run? ({days}; Enter for {now['usb_day']}):
     At what time on that day? (HH:MM, Enter for {now['usb']}):
     {offer}, or press Enter to keep {chosen[which]}:
+    {keep}: press Enter. To choose your own times, type change:
     When should the daily backups run? (HH:MM, Enter for {now['app']}):
     At what time should the monthly check start? (HH:MM before {night_end}:00, Enter for {offered}{why}):
 installer.py
     {said} Keep the newest {backup_plan.DEFAULT} {what} from now on?
 media-connect.py
-    source_filter
+    Looking for a download source by name? — A few letters of its name shorten the list.
+    Numbers to add, such as 1 4 7 or 1-5, or r for the recommended ones (Enter alone takes the selected ones): | Numbers to add, such as 1 4 7 or 1-5, or r for the recommended ones (Enter alone skips): | Numbers to add, such as 1 4 7 or 1-5 (Enter alone takes the selected ones): | Numbers to add, such as 1 4 7 or 1-5 (Enter alone skips):
     {row['label']} (Enter alone keeps its default):
-    new_recommended_sources
-    qbit_password
-    qbit_user
+    Add the new recommended download sources to Prowlarr? — This version of NekoServer recommends {sources}. Prowlarr does not have them yet. The sites that Cloudflare guards are opened through Byparr. Your own sources stay as they are.
+    What is the password of your download app (qBittorrent)? — Sonarr, Radarr and Lidarr save it in their own settings, to reach the download app. NekoServer saves no copy of it.
+    What is the user name of your download app (qBittorrent)? — It is "admin" unless you changed it.
 modules/assistant.py
-    assistant_model
+    Which AI assistant do you want? — Larger models may give more detailed answers, but use more memory and can respond more slowly. The list above says what each needs.
 modules/capacity.py
-    drive_space
+    Continue with {which}? — It meets the minimum, so setup can go on. It fills up sooner than a drive of the recommended size.
 modules/dashboard.py
     PIN:
     Same PIN again:
 modules/family_nest.py
-    nest_switch_off
-    nest_kit_where
-    nest_restore
-    nest_restore_point
+    This server keeps Family Nest backups for other homes — If you switch it off, its backup service stops. {slots} can then no longer back up here or restore from here until you switch it on again, so they cannot reach their copy away from home. Their backups stay on the media drive. Tell them first. Type switch off to go on. Anything else keeps Family Nest on.
+    Where is your Recovery Kit? — Choose the USB key it was saved on, or type the kit's text (it starts with NEST1-). A USB key plugged in just now shows after "Look again".
+    Is this server replacing one backed up to Family Nest? — Then you can restore its folders from the family member's server. You need the Recovery Kit of the server that was backed up: the USB key it was saved on, or the kit's text.
+    Which backup should come back? — The newest is first, each with the folders it brings back. Choose one whose folders you know. Each folder comes back to its own place. A file already there stays as it is and is never overwritten.
+modules/gateway_tailnet.py
+    Is your phone set up? — Yes when the apps open on the phone, also with Wi-Fi off.
 modules/heartbeat.py
     The check-in address (hidden; Enter alone sets this up later):
 modules/notifications.py
-    alerts_switch
+    Send alerts to the new topic? — Your settings name another alerts topic than the one alerts go to now.
     Your ntfy notification address: the address your phone subscribes to for server alerts (hidden; Enter alone sets alerts up later):
     Its access token (hidden; Enter alone when it has none):
-    alert_arrived
+    Did the test message arrive on your phone? — {said} Look at your phone now: a message called "NekoServer test" should be there.
 modules/samba.py
     Password for the shared folders (account {user})
 modules/storage.py
-    install_drive_lost
+    Is this drive permanently unavailable? — The drive that {apps} are installed on is not connected. If it is temporarily disconnected, reconnect it instead, then run setup again. If it is permanently unavailable, setup installs these apps again on the apps drive with empty settings, and the recovery menu (sudo bash install.sh --recover) can bring their settings back from a backup.
 modules/tv.py
-    tv_big_picture
-    tv_worked
+    Open Steam in Big Picture mode when this PC starts? — Big Picture is Steam's full-screen view, made for a TV and a controller.
+    Did everything work on the TV? — Steam, the controller, and the picture and sound.
 music-setup.py
     Listener username:
     Listener password (never saved as plaintext):
+p2p_stream.py
+    Paste your TMDB API key, to stream what the server does not have — Jellyfin looks up films and shows you do not have at TMDB, a free film database. Make an account at themoviedb.org, then open Settings, API, and copy the API key. Jellyfin saves it in its own settings.
+questions.py
+    {asked['title']} {asked['hint']}
 recovery_wizard.py
+    Choose a number (Enter for {best}): | Choose a number:
     Type the full name of a NEW folder, for example /home/you/restored-photos (Enter alone goes back, with nothing restored):
-    repair_drive
+    Stop every app and repair this drive now? — A repair changes the drive and cannot be undone. You approve it with the drive's name: {name}
     Only files whose folder or name holds this word (press Enter for every file on the card):
 release_folder.py
     Get {tag} now and update with it (git checkout {tag} in this folder)? {choices}
@@ -87,9 +98,11 @@ source-wizard.py
     Category (movies/tv/music)
     Type (local/remote/indexer)
     Display name
-    Reference URL (no passwords)
+    Folder that contains {holds}, as an absolute path | Reference URL (no passwords)
     Already mounted local folder (blank to defer)
 uninstaller.py
     Numbers to switch, "all" for everything, or Enter to go on:
     Remove everything listed above? Type yes to go on, anything else to stop:
     Type exactly {phrase} to go on:
+wizard.py
+    Type its number, or no to stop (Enter alone: 1, {first}):

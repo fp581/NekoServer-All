@@ -66,7 +66,8 @@ Tailscale name of the `media-drive` dashboard.
 
 `questions.txt` is not a file setup writes either: it lists every question setup, the recovery
 menu and the uninstaller ask, read from the source by `tests/test_question_texts.py` (0.50.0), so
-a change to a question shows in review. Write it again with
+a change to a question shows in review. A question kept in a constant, or named by its id in
+`questions.py`, is read through it and shown in its words. Write it again with
 `NEKO_UPDATE_GOLDEN=1 python3 -m unittest tests.test_question_texts`.
 
 `drive-questions.txt` is not a file setup writes: it is the whole conversation of the drive
