@@ -489,7 +489,7 @@ class DashboardNoteTests(unittest.TestCase):
 
     def test_the_dashboard_never_runs_setup(self):
         collect = (ROOT / 'runtime/src/collect.rs').read_text()
-        self.assertIn('This page never starts setup itself', collect)
+        self.assertIn("The dashboard can't start setup for you", collect)
         control = (ROOT / 'runtime/src/serve.rs').read_text() + (ROOT / 'dashboard/app.js').read_text()
         self.assertNotIn('install.sh --module', control)
         self.assertNotIn('retry_step', control)
