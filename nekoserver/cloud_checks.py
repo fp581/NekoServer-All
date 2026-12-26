@@ -57,7 +57,7 @@ def inspected_containers():
     ids = text.split()
     if code != 0 or len(ids) != len(SERVICES):
         return []
-    code, text = health.run([*DOCKER, 'inspect', *ids], 15)
+    code, text = health.run([*DOCKER, 'inspect', *ids], health.DOCKER_ANSWERS)
     try:
         return json.loads(text) if code == 0 else []
     except ValueError:

@@ -5,6 +5,7 @@
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
 - Setup no longer leaves Sonarr stopping and starting without end after it saves Sonarr's login (seen on a slow PC, with the processor at full load): it restarts the app's container instead of asking the app to restart itself. Radarr, Lidarr and Prowlarr are restarted the same way.
+- On a slow or busy PC, Docker gets a minute to say how the apps are, not 15 seconds, so setup's finishing page no longer says that Docker did not answer when it was only slow.
 
 ## v2.0.0-rc.14
 
