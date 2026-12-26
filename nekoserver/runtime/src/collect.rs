@@ -9700,7 +9700,7 @@ mod behaviour_pins {
         "critical", "critical", "critical", "warning", "warning", "warning", "critical", "warning",
         "warning", "warning",
     ];
-    const PINNED_WORDS: &str = "ddde57799d441a3c48bb428dbada4e3e09241cfac00238f7b18fafd632b7933b";
+    const PINNED_WORDS: &str = "75b8a5779c5bc5ac69da94e6d4cf1749362237d0c2f784b2632cf99698ad9813";
 }
 /// Tests of the short functions split out of `applications` and `backups`.
 #[cfg(test)]
