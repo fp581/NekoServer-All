@@ -125,7 +125,7 @@ function sentences(...said) {
 /* A reason the server gave, without its last full stop, for a sentence that quotes it and
  * ends or goes on after it ("Still to do: {what}."). An ellipsis stays. */
 function withoutStop(reason) {
-  return reason.replace(/(?<!\.)\.$/, '');
+  return reason.replace(/([^.])\.$/, '$1');
 }
 /* ---------- words for people ----------
  * So that every sentence can be translated as one whole (WRITING.md, "Writing for

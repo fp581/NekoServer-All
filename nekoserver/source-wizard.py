@@ -179,7 +179,7 @@ def one_source(reader):
             return None
     if kind in ('local', 'remote'):
         candidate['copy_to_library'] = agreed(
-            'Copy this folder into its managed library (the NekoServer library) when setup connects the apps?', reader
+            'Copy this folder into the NekoServer library when setup connects the apps?', reader
         )
     return candidate
 
