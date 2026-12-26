@@ -626,7 +626,7 @@ def invite_from_kit(ctx, binary, prompt=None, ask=None):
     for _ in range(5):
         kits = {str(n): kit for n, kit in enumerate(found_kits(binary), 1)}
         choices = [(n, 'USB key: ' + kit_label(kit)) for n, kit in kits.items()]
-        choices += [('t', 'I will type the kit'), ('r', 'Look again'), ('s', 'Skip the restore')]
+        choices += [('t', 'I will type the kit'), ('r', questions.REFRESH_USB_KEYS), ('s', 'Skip the restore')]
         try:
             answer = questions.ask('nest_kit_where', prompt, choices=choices).strip().lower()
         except EOFError:

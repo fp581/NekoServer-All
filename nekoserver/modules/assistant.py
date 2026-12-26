@@ -111,8 +111,8 @@ MACHINES = {'x86_64': 'x86_64', 'amd64': 'x86_64', 'aarch64': 'aarch64', 'arm64'
 START_WAIT = 120
 EXPLAIN = (
     'Ask Neko is an assistant on the dashboard. It explains what the dashboard shows, reads the logs of a problem (with',
-    'known passwords and keys taken out), and can suggest a fix from a short list. A fix runs only when you press Run',
-    'this fix. The assistant runs on this server, not at an outside service.',
+    'known passwords and keys taken out), and can suggest a fix from a short list. A fix runs only when you',
+    'press Run this fix. The assistant runs on this server, not at an outside service.',
     'Your other apps come first: it has a memory limit and the lowest priority, and everything works without it.',
     'Setup downloads its model from the Ollama library on the internet and stores it on the apps drive. The backups do',
     'not include the model.',

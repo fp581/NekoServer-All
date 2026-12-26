@@ -37,6 +37,7 @@ FINISH_LATER = 'Finish this step later'
 NAS = 'A NAS (a storage device on your home network)'
 FIRST_OF_TWO = 'Type 1 or 2, then press Enter. Enter alone takes the first.'
 USE_FOLDER = 'Use this folder'
+REFRESH_USB_KEYS = 'Refresh USB keys'  # the button on the dashboard's Family Nest page says the same
 LOGINS = 'Logins for your apps'
 # The no of a step's own question: the step's instructions are shown again (guided_setup.checkpoint).
 NOT_YET = 'Not yet, show the steps again'
@@ -141,7 +142,7 @@ Q = {
         'hint': 'It offers both ways. If you are not sure, take the first.',
         'kind': 'choice',
         'choices': [
-            ('1', 'As a disk of its own (only this PC can use it)'),
+            ('1', 'As a disk of its own (only this server can use it)'),
             ('2', 'As a shared folder (the files stay visible on the NAS)'),
         ],
         'how': FIRST_OF_TWO,
@@ -182,8 +183,8 @@ Q = {
         'above': True,
         'send': USE_FOLDER,
         'skip': '',
-        'skip_label': 'Use a drive on this PC instead',
-        'how': 'Type its number or its name, then press Enter. Enter alone uses a drive on this PC instead.',
+        'skip_label': 'Use a drive on this server instead',
+        'how': 'Type its number or its name, then press Enter. Enter alone uses a drive on this server instead.',
         'example': {'words': 'your films, shows and backups'},
     },
     # ---- logins for the apps
@@ -329,7 +330,7 @@ Q = {
         'screen': VPN,
         'title': 'Where is the file from your VPN provider?',
         'hint': 'On your VPN provider\'s website, download a WireGuard file (.conf) or an OpenVPN file (.ovpn) '
-        'for one server, save it on this PC, and enter where it is, for example /home/you/Downloads/vpn.conf. '
+        'for one server, save it on this server, and enter where it is, for example /home/you/Downloads/vpn.conf. '
         'Setup saves a copy that only the system can read. Without a file, the VPN stays off. You can add '
         'the file on the dashboard later.',
         'kind': 'text',
@@ -384,7 +385,8 @@ Q = {
     'existing_media': {
         'screen': YOUR_MEDIA,
         'title': 'Do you already have films, shows or music that this server should use?',
-        'hint': 'On this PC, on another drive, or on a NAS (a storage device on your home network) whose folder is connected to this PC. '
+        'hint': 'On this server, on another drive, or on a NAS (a storage device on your home network) whose folder is connected to '
+        'this server. '
         'Nothing in your folder is changed.',
         'kind': 'yesno',
         'yes': 'Yes, I have some',
@@ -400,19 +402,19 @@ Q = {
         'variants': {
             'movies': {
                 'title': 'Which folder holds your films?',
-                'hint': 'The folder as this PC sees it, such as /mnt/tank/films. For a NAS that is where its shared '
+                'hint': 'The folder as this server sees it, such as /mnt/tank/films. For a NAS that is where its shared '
                 'folder is connected here, not its network address.',
                 'skip_label': 'I have no films',
             },
             'tv': {
                 'title': 'Which folder holds your shows?',
-                'hint': 'The folder as this PC sees it, such as /mnt/tank/shows. For a NAS that is where its shared '
+                'hint': 'The folder as this server sees it, such as /mnt/tank/shows. For a NAS that is where its shared '
                 'folder is connected here, not its network address.',
                 'skip_label': 'I have no shows',
             },
             'music': {
                 'title': 'Which folder holds your music?',
-                'hint': 'The folder as this PC sees it, such as /mnt/tank/music. For a NAS that is where its shared '
+                'hint': 'The folder as this server sees it, such as /mnt/tank/music. For a NAS that is where its shared '
                 'folder is connected here, not its network address.',
                 'skip_label': 'I have no music',
             },
@@ -513,7 +515,7 @@ Q = {
     },
     'existing_new_folder': {
         'screen': YOUR_MEDIA,
-        'hint': 'The folder as this PC sees it. The apps must be able to write there.',
+        'hint': 'The folder as this server sees it. The apps must be able to write there.',
         'kind': 'text',
         'send': USE_FOLDER,
         'skip': '',
@@ -538,7 +540,7 @@ Q = {
     # ---- Steam on your TV
     'tv_big_picture': {
         'screen': STEAM,
-        'title': 'Open Steam in Big Picture mode when this PC starts?',
+        'title': 'Open Steam in Big Picture mode when this server starts?',
         'hint': "Big Picture is Steam's full-screen view, made for a TV and a controller.",
         'kind': 'yesno',
         'yes': 'Open automatically',
@@ -577,10 +579,10 @@ Q = {
     },
     'nest_switch_off': {
         'screen': NEST,
-        'title': 'This server keeps Family Nest backups for other homes',
-        'hint': 'If you switch it off, its backup service stops. {slots} can then no longer back up here or restore '
-        'from here until you switch it on again, so they cannot reach their copy away from home. Their backups stay '
-        'on the media drive. Tell them first. Type switch off to go on. Anything else keeps Family Nest on.',
+        'title': 'Switch off Family Nest?',
+        'hint': 'This server keeps Family Nest backups for other homes: {slots}. If you switch it off, its backup service '
+        'stops. They can then no longer back up here or restore from here until you switch it on again, so they '
+        'cannot reach their copy away from home. Their backups stay on the media drive. Tell them first. Type switch off to go on. Anything else keeps Family Nest on.',
         'kind': 'text',
         'example': {'slots': 'Amy (500 GB)'},
     },
@@ -588,7 +590,7 @@ Q = {
         'screen': NEST,
         'title': 'Where is your Recovery Kit?',
         'hint': 'Choose the USB key it was saved on, or type the kit\'s text (it starts with NEST1-). '
-        'A USB key plugged in just now shows after "Look again".',
+        f'A USB key plugged in just now shows after "{REFRESH_USB_KEYS}".',
         'kind': 'choice',
     },
     'nest_kit_passphrase': {
@@ -629,7 +631,7 @@ Q = {
     # out from what the snapshot holds and what Docker has, never asked).
     'restore_app_versions': {
         'screen': 'Recovery',
-        'title': 'Put the app versions saved in this snapshot back on this PC too?',
+        'title': 'Put the app versions saved in this snapshot back on this server too?',
         'hint': '{found} The settings and databases in the snapshot were made with exactly these versions, so a '
         'rebuilt server needs them. They are added to the program that runs the apps (Docker) and take '
         '{size} there. No app is started or replaced.',
@@ -637,7 +639,7 @@ Q = {
         'yes': 'Yes, put them back too',
         'no': 'No, only unpack the settings and databases',
         'example': {
-            'found': '3 of the 9 app versions this snapshot was made with are not on this PC.',
+            'found': '3 of the 9 app versions this snapshot was made with are not on this server.',
             'size': '6.2 GB',
         },
     },

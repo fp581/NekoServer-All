@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 import guided_setup
 import host
+import questions
 
 DEPENDENCIES = ['system']
 DESCRIPTION = 'Install Tailscale and connect this server to your Tailscale account'
@@ -73,7 +74,8 @@ SIGN_IN_PAGE = {
         '"Disable key expiry". Otherwise it is signed out after 180 days.',
         'Come back here and press "Check again".',
     ],
-    'missing': 'Setup could not get a sign-in link from Tailscale yet. Press "Not yet" to ask for a new one.',
+    'missing': 'Setup could not get a sign-in link from Tailscale yet. To ask for a new one, press '
+    f'"{questions.NOT_YET}".',
 }
 
 
