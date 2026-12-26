@@ -1187,6 +1187,8 @@ fn docker_records() -> (i32, Vec<Container>) {
             "unix:///var/run/docker.sock",
             "ps",
             "-a",
+            // The format prints every field, so without this Docker adds up each container's files.
+            "--size=false",
             "--format",
             "{{json .}}",
         ],

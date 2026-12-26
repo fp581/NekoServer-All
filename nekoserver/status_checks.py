@@ -83,7 +83,8 @@ def mount_info(path, expected=None, fstype=None):
 
 def container_records():
     """(exit code, [(labels, state, status)]) for every container."""
-    ps = ['docker', '--host', 'unix:///var/run/docker.sock', 'ps', '-a', '--format', '{{json .}}']
+    # The format prints every field, so without --size=false Docker adds up each container's files.
+    ps = ['docker', '--host', 'unix:///var/run/docker.sock', 'ps', '-a', '--size=false', '--format', '{{json .}}']
     code, text = run(ps, DOCKER_ANSWERS)
     records = []
     for line in text.splitlines() if code == 0 else []:
