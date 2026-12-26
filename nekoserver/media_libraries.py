@@ -242,6 +242,12 @@ def new_library_options():
 
 # How long Jellyfin may take to add a library while it is busy (below).
 ADDING_WAIT = 120
+# A library setup asked an app for that is not in its list, and one that is not asked for yet
+# (a run that only looks). Also said by existing_media.py.
+LIBRARY_NOT_KEPT = (
+    '{app} did not keep the library setup made, so the files in it do not show in {app} yet. Run setup again.'
+)
+LIBRARY_NOT_MADE = 'This library is not there yet. Run setup again to add it.'
 NOT_ADDED_IN_TIME = {
     'one': 'Jellyfin did not finish adding the library "{name}" within {count} minute. Run setup again.',
     'other': 'Jellyfin did not finish adding the library "{name}" within {count} minutes. Run setup again.',
@@ -280,7 +286,7 @@ def add_library(client, category, name, kind):
     ask_for_library(client, asked, lambda: matching(folders(client), category, name, kind))
     existing = matching(folders(client), category, name, kind)
     if not existing:
-        raise RuntimeError('Jellyfin did not keep the library setup made. Run setup again.')
+        raise RuntimeError(filled(LIBRARY_NOT_KEPT, app=app_named('jellyfin')))
     return existing
 
 
@@ -411,7 +417,7 @@ def jellyfin_library(client, media, apply, category, name, kind):
         existing = matching(folders(client), category, name, kind)
         if not existing and not apply:
             return (
-                row(JELLYFIN_ROW + category, 'needs_setup', 'Not made yet. Setup makes this library.'),
+                row(JELLYFIN_ROW + category, 'needs_setup', LIBRARY_NOT_MADE),
                 None,
                 on_share,
             )

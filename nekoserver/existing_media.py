@@ -36,6 +36,7 @@ import music_client
 import nfs_exports
 import placement
 import source_import
+from translatable import filled
 from neko_common import (
     EXTRA_MOUNTS,
     Fact,
@@ -1176,7 +1177,6 @@ API_FAILED = (
     'Setup could not check or add the library, because the app did not answer as expected. Check that the app runs, '
     'then run setup again.'
 )
-NOT_ADDED_YET = 'This library is not there yet. Run setup again to add it.'
 NOT_ADMIN = (
     "The login saved for Navidrome is not an administrator's, so setup cannot add your music folder. Give that account "
     'administrator rights in Navidrome (Settings, Users), then run setup again.'
@@ -1185,6 +1185,7 @@ NO_ADMIN_YET = (
     'Navidrome has no saved administrator login yet, so setup cannot add your music folder. Run setup again: its '
     'accounts step makes one.'
 )
+ACCESS_NOT_KEPT = 'Navidrome did not keep the change to what this account may play, so it cannot play the library yet. Run setup again.'
 NAVIDROME_LIBRARIES = '/api/library'  # Navidrome's list of libraries, read and added to
 TOO_OLD = 'This Navidrome cannot have a second music folder (it needs version 0.58 or newer). Update it, then run setup again.'
 
@@ -1282,11 +1283,11 @@ def jellyfin_library(client, config, entry, kind, apply, how):
     if any(str(x.get('Name', '')).casefold() == name.casefold() for x in values):
         raise media_libraries.SetupRequired(NAME_TAKEN.format(app='Jellyfin', name=name))
     if not apply:
-        return media_libraries.row(check_name, 'needs_setup', NOT_ADDED_YET)
+        return media_libraries.row(check_name, 'needs_setup', media_libraries.LIBRARY_NOT_MADE)
     asked = {'name': name, 'collectionType': kind, 'paths': path, 'refreshLibrary': 'true'}
     media_libraries.ask_for_library(client, asked, lambda: there(media_libraries.folders(client)))
     if not there(media_libraries.folders(client)):
-        raise RuntimeError('Library creation was not retained')
+        raise RuntimeError(filled(media_libraries.LIBRARY_NOT_KEPT, app='Jellyfin'))
     if on_share:
         media_libraries.scan_every_hour(client)
     return media_libraries.row(check_name, 'pass')
@@ -1413,7 +1414,7 @@ def navidrome_share(call, library, name, listeners):
             if library not in have:
                 call('PUT', theirs, {'libraryIds': [*have, library]})
                 if library not in [x['id'] for x in navidrome_listed(call, theirs)]:
-                    raise RuntimeError('Library access was not retained')
+                    raise RuntimeError(ACCESS_NOT_KEPT)
         except (RuntimeError, LookupError):
             raise media_libraries.SetupRequired(NOT_SHARED.format(user=user['userName'], name=name)) from None
 
@@ -1434,11 +1435,11 @@ def navidrome_one(call, config, entry, apply, how, listeners=()):
         if any(str(x.get('name', '')).casefold() == name.casefold() for x in listed):
             raise media_libraries.SetupRequired(NAME_TAKEN.format(app='Navidrome', name=name))
         if not apply:
-            return media_libraries.row(check_name, 'needs_setup', 'Preview: library would be created')
+            return media_libraries.row(check_name, 'needs_setup', media_libraries.LIBRARY_NOT_MADE)
         call('POST', NAVIDROME_LIBRARIES, {'name': name, 'path': path})
         found = ours(navidrome_listed(call))
         if not found:
-            raise RuntimeError('Library creation was not retained')
+            raise RuntimeError(filled(media_libraries.LIBRARY_NOT_KEPT, app='Navidrome'))
     if apply:
         navidrome_share(call, found[0]['id'], found[0].get('name', name), listeners)
     return media_libraries.row(check_name, 'pass')

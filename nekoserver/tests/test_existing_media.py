@@ -894,6 +894,16 @@ class LibraryTests(unittest.TestCase):
 
         self.assertEqual(self.libraries(Slow()), [{'check': 'jellyfin:existing:movies', 'status': 'pass'}])
 
+    def test_a_library_jellyfin_does_not_keep_is_not_passed(self):
+        class Forgets(Jellyfin):
+            def call(self, endpoint, method='GET', payload=None):
+                return [] if endpoint == '/Library/VirtualFolders' else None
+
+        (row,) = self.libraries(Forgets())
+        self.assertEqual((row['status'], row['reason']), ('fail', existing_media.API_FAILED))
+        (row,) = self.libraries(Forgets(), apply=False)
+        self.assertEqual((row['status'], row['reason']), ('needs_setup', media_libraries.LIBRARY_NOT_MADE))
+
     def test_the_folder_in_a_library_of_another_kind_is_not_passed(self):
         """A library of the wrong kind (the films folder in a music library) does not pass on
         its path alone."""
@@ -1453,6 +1463,17 @@ class MusicTests(unittest.TestCase):
         ]
         navidrome.may_play = {'b': [1], 'c': [1]}
         return navidrome
+
+    def test_a_library_navidrome_does_not_keep_is_not_passed(self):
+        class Forgets(Navidrome):
+            def open(self, asked, timeout=None):
+                answer = super().open(asked, timeout)
+                self.have = self.have[:1]
+                return answer
+
+        call = existing_media.navidrome_api('neko', 'right', opener=Forgets())
+        (row,) = existing_media.navidrome_library(call, self.config, True, **self.pc.how())
+        self.assertEqual((row['status'], row['reason']), ('fail', existing_media.API_FAILED))
 
     def test_the_listener_may_play_a_folder_added_after_it_was_made(self):
         """Navidrome shows a user who is not an administrator only the libraries given to
