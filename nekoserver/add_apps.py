@@ -51,6 +51,7 @@ from neko_common import (
     immich_wanted,
     read_settings,
     safe_path,
+    without_stop,
 )
 
 ROOT = Path(__file__).resolve().parent
@@ -466,6 +467,19 @@ def old_same_reason(record, earlier):
     return record.get('reason') == earlier.get('reason')
 
 
+# What to do next, said on the Add apps page by where the person is: the item's card has a
+# Retry while its add did not end well, and none once it is added.
+RETRY_HERE = (
+    'To try again, select Retry on its card on this page. It runs setup again for this part, so you don\'t need a '
+    'terminal.'
+)
+TAILSCALE_SIGN_IN = (
+    'Tailscale: this server is not signed in. On the server, run  sudo tailscale up  and open the link it prints.'
+)
+TAILSCALE_THEN_SETUP = TAILSCALE_SIGN_IN + ' Then run setup again in a terminal on the server (sudo bash install.sh).'
+NO_APP_FILES = '{name} was not set up, because {apps} got no settings file (compose.yaml).'
+
+
 def outcome(item, plan, states, config, ran, before=None):
     """What came of the add, for the page: (status, what to say, links). "pass": every one
     of the item's steps is done; "needs_you": one waits for something only a person can do
@@ -480,7 +494,7 @@ def outcome(item, plan, states, config, ran, before=None):
     name = explanations.EXTRA_BY_ID[item]['title']
     if ran is not True:
         said = filled('Setup did not get to the steps. {why}', why=ran) if ran else STOPPED_BEFORE_STEPS
-        return 'fail', [said], []
+        return 'fail', [said, RETRY_HERE], []
     before = before or {}
     lines, links = [], []
     failed = waiting = False
@@ -500,7 +514,7 @@ def outcome(item, plan, states, config, ran, before=None):
         reason = str(record.get('reason') or 'It did not finish.')[:600]
         lines.append(f'{title(step)}: {reason}')
         # One left for later (Photos without a backup drive, the TV's tests) is said, and
-        # waits for nothing: no Try again does it.
+        # waits for nothing: no Retry does it.
         if record.get('later') is True:
             continue
         # A blocked step was skipped because a step it needs did not finish: nothing of
@@ -508,13 +522,18 @@ def outcome(item, plan, states, config, ran, before=None):
         blocked = status == 'blocked' and step not in joining
         failed = failed or blocked or status in ('failed', 'running', 'unavailable', None)
         waiting = waiting or status in ('needs_setup', 'blocked')
+    missing = not_set_up(item, config)
+    if missing and not failed:
+        # Every step ended well, but the item's own apps are not there: it was not added.
+        lines.insert(0, filled(NO_APP_FILES, name=name, apps=listed([technical(app) for app in missing])))
+        failed = True
     if 'tailscale' in plan and states.get('tailscale', {}).get('status') != 'success':
         if item_apps(explanations.EXTRA_BY_ID[item]) or item == 'family_nest':
-            lines.append(
-                'Tailscale: this server is not signed in. Sign it in (on the server run  sudo tailscale up  and open '
-                'the link it prints), then run setup again in a terminal on the server (sudo bash install.sh).'
-            )
+            lines.append(TAILSCALE_SIGN_IN if failed or waiting else TAILSCALE_THEN_SETUP)
             links.append({'label': 'Tailscale machines', 'url': TAILSCALE})
+    if failed or waiting:
+        # The steps' own reasons are setup's, for a terminal: from this page, Retry is the way.
+        lines.append(RETRY_HERE)
     if item_apps(explanations.EXTRA_BY_ID[item]) and states.get('account_credentials', {}).get('status') == 'success':
         import guided_setup
 
@@ -524,22 +543,8 @@ def outcome(item, plan, states, config, ran, before=None):
         lines.append(
             "To stream films you don't have, paste your TMDB key on the card on the Apps page that asks for it."
         )
-    missing = not_set_up(item, config)
-    if missing and not failed:
-        # Every step ended well, but the item's own apps are not there: it was not added.
-        lines.insert(
-            0,
-            filled(
-                '{name} was not set up, because {apps} got no settings file (compose.yaml). Run setup again.',
-                name=name,
-                apps=listed([technical(app) for app in missing]),
-            ),
-        )
-        failed = True
-    if failed:
-        return 'fail', lines, links
-    if waiting:
-        return 'needs_you', lines, links
+    if failed or waiting:
+        return ('fail' if failed else 'needs_you'), lines, links
     return 'pass', [f'{name} is added.', *lines], links
 
 
@@ -609,7 +614,7 @@ def add(item, choice, settings, also=None, out=print, setup=run_setup, now=time.
         if held is not None:
             held.close()
         row.update(
-            status='refused', finished_at=now(), said=[why + '. Nothing was changed. Try again when it has finished.']
+            status='refused', finished_at=now(), said=[without_stop(why) + '. Nothing was changed. Try again when it has finished.']
         )
         earlier = last_report(config)
         if held is None and earlier.get('status') == 'running':
@@ -617,7 +622,7 @@ def add(item, choice, settings, also=None, out=print, setup=run_setup, now=time.
             out(f'{extra["title"]} was not added: {row["said"][0]}')
         else:
             # An add that did not end well (or was cut off) stays its card's state behind the
-            # refusal, with its Try again (collect.rs last_add).
+            # refusal, with its Retry (collect.rs last_add).
             unwell = earlier.get('status') in ('fail', 'needs_you', 'running')
             row['earlier'] = earlier if unwell else earlier.get('earlier')
             row['failed_by'] = failed_by(config, earlier)
@@ -633,7 +638,7 @@ def add(item, choice, settings, also=None, out=print, setup=run_setup, now=time.
                 finished_at=now(),
                 said=[
                     filled(
-                        'Adding it stopped because of a problem. You can try again. The error: {problem}',
+                        'Adding it stopped because of a problem. To try again, select Retry on its card on this page. The error: {problem}',
                         problem=str(exc),
                     )
                 ],
@@ -656,14 +661,14 @@ def added(item, choice, files, config, row, out, setup):
     profile, plan = profile_for(config, item)
     row['plan'] = [[step, title(step)] for step in plan]
     row['steps'] = own_steps(item, plan)
-    # The item's steps as they were before its add, kept in the report: a Try again after
+    # The item's steps as they were before its add, kept in the report: a Retry after
     # this item's add did not end well compares with the first add's "before", because a
     # problem that add left is not one that was there before it. Once setup has run since
     # that add, the steps are as that run left them, and the snapshot is taken anew.
     earlier = last_report(config)
     row['failed_by'] = failed_by(config, earlier)
     # A step this item's own add left failing is never "as it was before": another app's
-    # add in between (which failed_by does not blame) must not make a Try again forgive it.
+    # add in between (which failed_by does not blame) must not make a Retry forgive it.
     own_failures = {s for s, who in row['failed_by'].items() if isinstance(who, list) and item in who}
     earlier = earlier.get('earlier') or {} if earlier.get('status') == 'refused' else earlier
     records = upgrade.step_records(config)
@@ -693,7 +698,7 @@ def added(item, choice, files, config, row, out, setup):
         # Stopped in the middle of its steps: their records say how far it got.
         ran = True
         stopped = [
-            'Setup ran for more than six hours, so NekoServer stopped it. Adding it again goes on from where it stopped.'
+            'Setup ran for more than six hours, so NekoServer stopped it. The next try continues where it stopped.'
         ]
     except (OSError, subprocess.SubprocessError) as exc:
         ran = filled('Setup could not start. The error: {problem}', problem=str(exc))
