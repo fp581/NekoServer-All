@@ -19,6 +19,7 @@
 //! ```
 use super::invite::Invite;
 use crate::common::{self, Error, Result};
+use crate::words::filled;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -71,8 +72,9 @@ const OPENSSL: [&str; 7] = [
 /// A passphrase a kit may be saved with, or why not.
 pub fn check_passphrase(passphrase: &str) -> Result<()> {
     if passphrase.chars().count() < SHORTEST {
-        return Err(Error::new(&format!(
-            "Choose a passphrase of at least {SHORTEST} characters. A few words you will remember work well"
+        return Err(Error::new(&filled(
+            "Choose a passphrase of at least {least} characters. A few words you will remember work well",
+            &[("least", &SHORTEST)],
         )));
     }
     if passphrase.chars().all(|c| c.is_ascii_digit()) {
@@ -94,7 +96,7 @@ fn openssl(extra: &[&str], input: &[u8], passphrase: &str) -> Result<Vec<u8>> {
 fn run_openssl(program: &str, extra: &[&str], input: &[u8], passphrase: &str) -> Result<Vec<u8>> {
     // OpenSSL takes the first line as the passphrase; the rest would be read as the kit.
     if passphrase.contains(['\n', '\r']) {
-        return Err(Error::new("A passphrase cannot have a line break in it"));
+        return Err(Error::new("A passphrase can't have a line break in it"));
     }
     let mut child = Command::new(program)
         .args(OPENSSL)
@@ -109,7 +111,7 @@ fn run_openssl(program: &str, extra: &[&str], input: &[u8], passphrase: &str) ->
     let mut to = child
         .stdin
         .take()
-        .ok_or_else(|| Error::new("OpenSSL could not be started"))?;
+        .ok_or_else(|| Error::new("NekoServer couldn't start OpenSSL"))?;
     let written = to
         .write_all(passphrase.as_bytes())
         .and_then(|()| to.write_all(b"\n"))
@@ -117,7 +119,9 @@ fn run_openssl(program: &str, extra: &[&str], input: &[u8], passphrase: &str) ->
     drop(to);
     let out = child.wait_with_output()?;
     if !out.status.success() {
-        return Err(Error::new("The passphrase is wrong, or the kit is damaged"));
+        return Err(Error::new(
+            "The passphrase is wrong, or the Recovery Kit is damaged",
+        ));
     }
     written?;
     Ok(out.stdout)
@@ -179,11 +183,11 @@ pub fn save(invite: &Invite, nest: &str, passphrase: &str, mount: &Path) -> Resu
         return Err(e);
     }
     let back = String::from_utf8(common::bytes(&path, 65536)?).map_err(|_| {
-        Error::new("The kit was written, but it could not be read back from the USB key")
+        Error::new("The Recovery Kit was written, but it couldn't be read back from the USB key. Try another USB key")
     })?;
     if open(&back, passphrase)? != *invite {
         return Err(Error::new(
-            "The kit on the USB key does not match what was written. Try another USB key",
+            "The Recovery Kit on the USB key doesn't match what was written. Try another USB key",
         ));
     }
     Ok(Saved { path, kept })
@@ -216,11 +220,14 @@ fn keep_other_kit(path: &Path, invite: &Invite, passphrase: &str) -> Result<Opti
         })
         .find(|aside| std::fs::symlink_metadata(aside).is_err())
         .ok_or_else(|| {
-            Error::new("The USB key already holds too many older kits. Use another USB key")
+            Error::new(
+                "The USB key already holds too many older Recovery Kits. Use another USB key",
+            )
         })?;
     moved_aside(path, &aside).map_err(|e| {
-        Error::new(&format!(
-            "Nothing was written: the USB key already holds a different Recovery Kit, and it could not be moved aside. Use another USB key. The reason: {e}"
+        Error::new(&filled(
+            "Nothing was written. The USB key already holds a different Recovery Kit, and NekoServer couldn't rename it to keep both. Use another USB key. The error: {error}",
+            &[("error", &e)],
         ))
     })?;
     Ok(Some(aside))
@@ -250,7 +257,9 @@ fn moved_aside(from: &Path, aside: &Path) -> std::io::Result<()> {
 fn write_on_stick(path: &Path, data: &[u8]) -> Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     common::safe(path)?;
-    let parent = path.parent().ok_or_else(|| Error::new("Missing parent"))?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| Error::new("The Recovery Kit has no folder to be saved in"))?;
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let temp = parent.join(format!(".{name}.{}.new", std::process::id()));
     let written = (|| -> Result<()> {
@@ -270,8 +279,9 @@ fn write_on_stick(path: &Path, data: &[u8]) -> Result<()> {
         let _ = std::fs::remove_file(&temp);
     }
     written.map_err(|e| {
-        Error::new(&format!(
-            "The kit could not be saved on the USB key. It may be full or read-only. The reason: {e}"
+        Error::new(&filled(
+            "The Recovery Kit couldn't be saved on the USB key. The key may be full or read-only. The error: {error}",
+            &[("error", &e)],
         ))
     })
 }

@@ -21,7 +21,7 @@ use super::invite::Invite;
 use super::restic::{self, Event, Kind, Restic};
 use super::{read, write, Place};
 use crate::common::{self, Error, Result};
-use crate::words::{counted, filled, Forms};
+use crate::words::{counted, filled, listed, sentences, Forms, Given, How, Technical};
 use serde_json::{json, Value};
 use std::fs::File;
 use std::path::{Component, Path, PathBuf};
@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 
 /// Said of a nest at this server's own address: a nest is always another machine, so a
 /// program on this server answering there would receive this home's files.
-pub const AT_THIS_SERVER: &str = "This invite points to your own server, but a nest is always another machine. Pair again with the invite from the family member's nest";
+pub const AT_THIS_SERVER: &str = "This invite is for your own server, but a nest is always another machine. Pair again with the invite from your family member's nest";
 
 /// The waits before each new try, in minutes: about four hours in all, and up to about
 /// seven when the nest does not answer at all (restic waits up to 15 minutes for it on
@@ -80,10 +80,14 @@ fn paired_now(place: &Place) -> Option<Invite> {
     let (code, said) = common::probe(&[tool, "ip", "-4", &invite.host_name], 20);
     let now = said.lines().next().unwrap_or("").trim().to_string();
     if code == 0 && now != invite.address && crate::nest::invite::tailscale_ipv4(&now) {
-        println!(
-            "Family Nest: the nest {} is at {now} now (was {}); following it",
-            invite.host_name, invite.address
-        );
+        println!("{}", filled(
+            "Family Nest: the nest {name} has a new Tailscale address, {new} (it was {old}). Your server uses the new one.",
+            &[
+                ("name", &Technical(&invite.host_name)),
+                ("new", &Technical(&now)),
+                ("old", &Technical(&invite.address)),
+            ],
+        ));
         invite.address = now;
         let _ = common::atomic_json(&place.pairing_file(), &invite.to_value());
     }
@@ -309,12 +313,12 @@ pub fn tick(place: &Place) -> Result<()> {
 
 /// What the card says again once a hold ends: what it said before. A status setup's
 /// unfinished restore held already has no note of that (an earlier version kept none): it
-/// said "Backed up." if its last backup did not fail, and nothing otherwise.
+/// said "Backup completed." if its last backup did not fail, and nothing otherwise.
 fn before_hold(status: &Value) -> Value {
     if !waits_for_a_person(status) {
         json!({"state": status["state"], "message": status["message"]})
     } else if status["last_success"].is_object() && status["error_kind"].is_null() {
-        json!({"state": "completed", "message": "Backed up."})
+        json!({"state": "completed", "message": "Backup completed."})
     } else {
         json!({})
     }
@@ -344,11 +348,11 @@ pub const CUT_OFF: &str =
 
 /// What to do once setup's restore into the folders' own places has stopped: only setup
 /// finishes it, never a restore from the page into a new folder.
-pub const FINISH_IN_SETUP: &str = "Backups wait until setup's restore has put the folders back in their own places. Run setup again on your server to finish it, or answer No to it there: sudo bash install.sh";
+pub const FINISH_IN_SETUP: &str = "Backups wait until setup's restore has put the folders back in their original places. Run setup again on your server to finish it, or answer No to it there: sudo bash install.sh";
 
 /// What a restore from a restore point the nest no longer has says (its tidy-up removed it
 /// after the page listed it).
-pub const POINT_GONE: &str = "That backup is no longer at the nest: the nest's clean-up deleted it. Press Refresh backup list and choose another backup";
+pub const POINT_GONE: &str = "This backup is no longer at the nest, because the nest's clean-up deleted it. Press Refresh backup list and choose another backup";
 
 /// restic's reason for a restore or its listing that failed, said as POINT_GONE when the
 /// restore point is gone.
@@ -360,10 +364,10 @@ fn restore_reason(stderr: &str, invite: &Invite) -> String {
 }
 
 /// Why "Back up now" is refused while a restore is at work (see backup_held).
-pub const RESTORE_AT_WORK: &str = "A restore is running. Back up once it has finished.";
+pub const RESTORE_AT_WORK: &str = "A restore is running. You can back up when it has finished.";
 
 /// Why the backups wait while setup's restore into the folders' own places is unfinished.
-pub const SETUP_RESTORE_UNFINISHED: &str = "Backups wait: setup's restore did not finish putting the folders back in their own places. A backup now would save half-restored folders as your newest backup. Run setup again on your server to finish that restore, or answer No to it there: sudo bash install.sh";
+pub const SETUP_RESTORE_UNFINISHED: &str = "Backups wait, because setup's restore did not finish putting the folders back in their original places. A backup now would save half-restored folders as your newest backup. Run setup again on your server to finish that restore, or answer No to it there: sudo bash install.sh";
 
 /// Why no backup may start now, if one may not. Not while a restore from any nest is at
 /// work: setup's restore puts the snapshot's folders in the settings before it has
@@ -444,7 +448,7 @@ pub fn hold_of(status: &Value) -> Option<Hold> {
 
 /// Why the backups to a nest wait while its slot holds restore points from before this
 /// server was paired with it (pairing.json "held").
-pub const OLD_POINTS_HELD: &str = "Backups to this nest wait. It holds backups from before your server was paired with it, for example from the server this one replaces. New backups would make the nest's clean-up delete those older backups. Restore them first: run setup again and choose Restore from a Family Nest (sudo bash install.sh), or restore folders on the Family Nest page. If you do not need them, choose Start new backups on the Family Nest page.";
+pub const OLD_POINTS_HELD: &str = "Backups to this nest wait. It holds backups from before your server was paired with it, for example from the server this one replaces. New backups would make the nest's clean-up delete those older backups. Restore them first: run setup again and choose Restore from a Family Nest (sudo bash install.sh), or restore folders on the Family Nest page. If you don't need them, press Start new backups on the Family Nest page.";
 
 /// Whether `status` is held until a person ends the hold (`Hold::waits_for_a_person`).
 fn waits_for_a_person(status: &Value) -> bool {
@@ -544,7 +548,7 @@ fn end_old_points_hold(place: &Place, how: &str) -> Result<bool> {
 pub fn start_new_backups(place: &Place) -> Result<()> {
     if !end_old_points_hold(place, "new_chosen")? {
         return Err(Error::new(
-            "Backups to this nest are not waiting for older backups",
+            "Backups to this nest are not waiting because of older backups",
         ));
     }
     if on_schedule(&read(&place.client_file("settings.json"))) {
@@ -576,8 +580,9 @@ pub fn restore_at_work(place: &Place) -> bool {
     };
     mark["state"] = json!("failed");
     mark["message"] = json!(match mark["original"] == true {
-        true => format!(
-            "This stopped half way, perhaps because your server restarted. {FINISH_IN_SETUP}"
+        true => filled(
+            "This stopped half way, perhaps because your server restarted. {next}",
+            &[("next", &FINISH_IN_SETUP)]
         ),
         false => CUT_OFF.to_string(),
     });
@@ -597,7 +602,7 @@ pub fn any_restore_at_work(place: &Place) -> bool {
 /// "Back up now" (nekoserver-nest@backup.service, which the page starts).
 pub fn backup_now(place: &Place) -> Result<()> {
     let invite = paired_now(place)
-        .ok_or_else(|| Error::new("Your server is not paired with a family nest yet"))?;
+        .ok_or_else(|| Error::new("Your server is not connected to a Family Nest yet"))?;
     let lock = common::lock(&place.client_file("backup.lock"))
         .map_err(|_| Error::new("A backup is already running"))?;
     if let Some(hold) = backup_held(place) {
@@ -781,7 +786,10 @@ impl<'a> Backup<'a> {
         // page never keeps saying "Backed up" while every backup fails.
         if let Err(e) = restic::new_enough(&self.place.restic) {
             self.status["error_kind"] = json!("restic");
-            self.say("failed", &format!("{e}. Run setup again on your server: it installs a restic that Family Nest can use. The command: sudo bash install.sh"))?;
+            self.say("failed", &filled(
+                "{error}. Run setup again on your server to install a version of restic that Family Nest can use: sudo bash install.sh",
+                &[("error", &e)],
+            ))?;
             return Ok(None);
         }
         let (present, missing) = self.what_to_back_up();
@@ -790,7 +798,10 @@ impl<'a> Backup<'a> {
             let words = if missing.is_empty() {
                 "No folders are chosen to back up. Choose them on the Family Nest page.".to_string()
             } else {
-                format!("None of the folders you chose to back up is there any more: {}. Choose them again on the Family Nest page.", list_words(&missing))
+                filled(
+                    "None of the folders you chose to back up exists any more: {folders}. Choose folders again on the Family Nest page.",
+                    &[("folders", &Technical(list_words(&missing)))],
+                )
             };
             self.say("failed", &words)?;
             return Ok(None);
@@ -850,7 +861,7 @@ impl<'a> Backup<'a> {
                 Ok(false) => {
                     let lost = Ended {
                         kind: Kind::Other,
-                        reason: "The nest did not list the backup just sent".into(),
+                        reason: "The nest doesn't list the backup that was just sent".into(),
                         ..ended
                     };
                     self.try_again_or_stop(&lost)
@@ -917,7 +928,7 @@ impl<'a> Backup<'a> {
             Event::Progress { percent, bytes_done, total_bytes, files_done, total_files, seconds_remaining } => {
                 let state = if bytes_done == 0 { "scanning" } else { "uploading" };
                 status["state"] = json!(state);
-                status["message"] = json!(if state == "scanning" { "Looking at the files to back up." } else { "Sending the backup to the nest." });
+                status["message"] = json!(if state == "scanning" { "Reading the files to back up." } else { "Sending the backup to the nest." });
                 status["progress"] = json!({"percent": percent, "bytes_done": bytes_done, "total_bytes": total_bytes,
                     "files_done": files_done, "total_files": total_files, "seconds_remaining": seconds_remaining});
                 if written.elapsed() >= PROGRESS_EVERY {
@@ -983,10 +994,12 @@ impl<'a> Backup<'a> {
             self.status["unreadable"] =
                 json!({"count": ended.unreadable_count, "items": ended.unreadable});
             self.status["progress"] = Value::Null;
-            let words = format!(
-                "The backup reached the nest, but {} of {} files and folders could not be read, so it does not count as a backup. Check the files it names: their drive may not be connected, or your server may not be allowed to read them. Then press Back up now. Your earlier backups at the nest are kept, but the nest's clean-up counts this one as the newest.",
-                ended.unreadable_count,
-                ended.unreadable_count + ended.total_files
+            let words = filled(
+                "The backup reached the nest, but {count} of {all} files and folders couldn't be read, so NekoServer doesn't count it as a completed backup. Check the files listed below: their drive may not be connected, or your server may not be allowed to read them. Then press Back up now. Your earlier backups at the nest are kept, but the nest's clean-up counts this one as the newest.",
+                &[
+                    ("count", &ended.unreadable_count),
+                    ("all", &(ended.unreadable_count + ended.total_files)),
+                ],
             );
             self.say("failed", &words)?;
             let _ = refresh_snapshots(self.place, &self.invite);
@@ -1005,7 +1018,10 @@ impl<'a> Backup<'a> {
         }
         if ended.kind == Kind::Done {
             self.status["unreadable"] = Value::Null;
-            let words = format!("Backed up. {} new.", super::size_words(ended.data_added));
+            let words = filled(
+                "Backup completed. New data sent: {size}.",
+                &[("size", &super::size_words(ended.data_added))],
+            );
             self.say("completed", &words)?;
         } else {
             self.status["unreadable"] =
@@ -1013,8 +1029,8 @@ impl<'a> Backup<'a> {
             let words = counted(
                 ended.unreadable_count,
                 &Forms::new(
-                    "Backed up, but {count} file or folder couldn't be read and was left out. Files open in another program, or that your server isn't allowed to read, are skipped.",
-                    "Backed up, but {count} files or folders couldn't be read and were left out. Files open in another program, or that your server isn't allowed to read, are skipped.",
+                    "Backup completed, but {count} file or folder couldn't be read and was left out. Files that are open in another program, or that your server isn't allowed to read, are skipped.",
+                    "Backup completed, but {count} files or folders couldn't be read and were left out. Files that are open in another program, or that your server isn't allowed to read, are skipped.",
                 ),
                 &[],
             );
@@ -1047,7 +1063,10 @@ impl<'a> Backup<'a> {
             }
             self.status["error_kind"] = json!("gave_up");
             self.status["next_retry_at"] = Value::Null;
-            self.say("failed", &filled("The nest couldn't be reached for several hours, so this backup stopped trying. The next scheduled backup tries again. The backups already at the nest are not affected. The last reason: {reason}", &[("reason", &ended.reason)]))?;
+            self.say("failed", &filled(
+                "The nest couldn't be reached for several hours, so this backup stopped trying. The next scheduled backup tries again. Your earlier backups at the nest are not affected. The last reason: {reason}",
+                &[("reason", &ended.reason)],
+            ))?;
             return Ok(false);
         };
         let at = super::now() + wait.as_secs();
@@ -1061,7 +1080,7 @@ impl<'a> Backup<'a> {
         ];
         let words = filled(
             match ended.kind {
-                Kind::Locked => "The nest is busy with its clean-up of old backups or its weekly check of them. This backup tries again automatically.",
+                Kind::Locked => "The nest is busy deleting old backups or checking the ones it keeps. This backup tries again automatically.",
                 Kind::Interrupted => "The backup stopped half way. It tries again automatically, and doesn't send again what the nest already has.",
                 Kind::NoRepository => "The nest can't find your backups right now. Your space there may not be connected yet. Trying again automatically in {wait}.",
                 Kind::Network => "The connection to the nest was lost. Trying again automatically in {wait}. What the nest already has is not sent again.",
@@ -1106,7 +1125,7 @@ impl<'a> Backup<'a> {
         Ok(true)
     }
 
-    /// `always_saved`: the slot was full, and what the apps need was saved on its own.
+    /// `always_saved`: the slot was full, and what the apps need was saved separately.
     fn failed_with(mut self, ended: &Ended, always_saved: bool) -> Result<()> {
         let who = if self.invite.from.is_empty() {
             "the nest's owner".to_string()
@@ -1114,11 +1133,20 @@ impl<'a> Backup<'a> {
             self.invite.from.clone()
         };
         let words = match ended.kind {
-            Kind::StorageFull => format!("The nest is full: this backup did not fit in the {} GB space {who} gives you. Your earlier backups are not affected and can still be restored. {}Ask {who} for more room, or back up fewer folders.", self.invite.quota_gb,
-                if always_saved { "What your apps need to come back was saved on its own, so a new server can still bring them back. " } else { "" }),
-            Kind::Credentials => format!("The nest refused your server's login or key. Press Test the connection, or ask {who} for a new invite."),
+            Kind::StorageFull => filled(
+                if always_saved {
+                    "The nest is full: this backup didn't fit in the {size} GB of space {who} gives you. Your earlier backups are not affected. The app settings and databases that a new server needs were saved separately, so they can still be restored. Ask {who} for more space, or back up fewer folders."
+                } else {
+                    "The nest is full: this backup didn't fit in the {size} GB of space {who} gives you. Your earlier backups are not affected. Ask {who} for more space, or back up fewer folders."
+                },
+                &[("size", &self.invite.quota_gb), ("who", &Given(&who))],
+            ),
+            Kind::Credentials => filled(
+                "The nest refused your server's login or key. Press Test the connection, or ask {who} for a new invite.",
+                &[("who", &Given(&who))],
+            ),
             Kind::NoRepository => super::connect::not_found(&who),
-            _ => format!("The backup failed: {}", ended.reason),
+            _ => filled("The backup failed: {reason}", &[("reason", &ended.reason)]),
         };
         // The slot full: its use is asked again, so the meter beside "The nest is full" is
         // never the last success's figure. When restic cannot say, the meter says only
@@ -1195,11 +1223,7 @@ fn split_present(wanted: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
 }
 
 fn list_words(paths: &[PathBuf]) -> String {
-    paths
-        .iter()
-        .map(|p| p.display().to_string())
-        .collect::<Vec<_>>()
-        .join(", ")
+    listed(paths.iter().map(|p| p.display()), How::And)
 }
 
 /// The restore points, newest first, written for the page (snapshots.json); how restic's
@@ -1263,7 +1287,8 @@ pub fn restore_points(listed: &Value, paired_at: Option<i64>) -> Vec<Value> {
 
 /// nekoserver-nest@snapshots.service
 pub fn snapshots(place: &Place) -> Result<()> {
-    let invite = paired_now(place).ok_or_else(|| Error::new("Not paired with a family nest"))?;
+    let invite = paired_now(place)
+        .ok_or_else(|| Error::new("Your server is not connected to a Family Nest"))?;
     refresh_snapshots(place, &invite).map(drop)
 }
 
@@ -1316,7 +1341,8 @@ pub fn folder_entries(printed: &str, folder: &str) -> (Vec<Value>, bool) {
 /// restic lists only what is directly in a folder it is given, so a big backup is looked
 /// through folder by folder, never all at once.
 pub fn browse(place: &Place) -> Result<()> {
-    let invite = paired_now(place).ok_or_else(|| Error::new("Not paired with a family nest"))?;
+    let invite = paired_now(place)
+        .ok_or_else(|| Error::new("Your server is not connected to a Family Nest"))?;
     let request = read(&place.client_file("browse-request.json"));
     let snapshot = request["snapshot"].as_str().unwrap_or("").to_string();
     let folder = browse_path(request["path"].as_str().unwrap_or(""));
@@ -1347,7 +1373,8 @@ pub fn browse(place: &Place) -> Result<()> {
 
 /// nekoserver-nest@check.service: the connection test (connect.rs).
 pub fn check(place: &Place) -> Result<()> {
-    let invite = paired_now(place).ok_or_else(|| Error::new("Not paired with a family nest"))?;
+    let invite = paired_now(place)
+        .ok_or_else(|| Error::new("Your server is not connected to a Family Nest"))?;
     let restic = restic_for(place, &invite);
     let tailscale = place.settings["tailscale"]
         .as_str()
@@ -1411,16 +1438,16 @@ pub fn restore_target(target: &str) -> Result<PathBuf> {
     common::safe(&path)?;
     if system_folder(&path) {
         return Err(Error::new(
-            "That is one of the system's own folders. Choose another folder for the restored files",
+            "This is one of the system's own folders. Choose another folder for the restored files",
         ));
     }
     if path.exists() && (!path.is_dir() || std::fs::read_dir(&path)?.next().is_some()) {
-        return Err(Error::new("That folder is not empty. Restored files go into a new or empty folder, so nothing is overwritten"));
+        return Err(Error::new("This folder is not empty. Restored files go into a new or empty folder, so that nothing is overwritten"));
     }
     if let Some(drive) = drive_not_mounted(&path) {
-        return Err(Error::new(&format!(
-            "That folder is on the drive at {}, which is not connected right now. The files would go onto the system drive, into the empty folder left there. Connect that drive, or choose a folder on a connected drive",
-            drive.display()
+        return Err(Error::new(&filled(
+            "This folder is on the drive at {folder}, which is not connected. The files would be saved on the system drive instead. Connect the drive, or choose a folder on a connected drive",
+            &[("folder", &Technical(drive.display()))],
         )));
     }
     Ok(path)
@@ -1457,17 +1484,16 @@ pub fn original_places(paths: &[String]) -> Result<(Vec<String>, Vec<String>)> {
     for path in paths {
         let folder = Path::new(path);
         if !folder.is_absolute() {
-            return Err(Error::new(
-                "This backup names a folder that is not a full path",
-            ));
+            return Err(Error::new("This backup holds a folder without a full path"));
         }
         // The folders come from the snapshot, which the nest stores, so they are not
         // trusted: a made-up one naming /usr/local/sbin or /root/.ssh (empty on a new
         // server) would be restored there as root. Family Nest backs up the home's own
         // folders, never the system's.
         if system_folder(folder) {
-            return Err(Error::new(&format!(
-                "This restore is refused: the backup names {path}, one of the system's own folders. Family Nest never backs those up."
+            return Err(Error::new(&filled(
+                "This restore was refused, because the backup holds {folder}, one of the system's own folders. Family Nest never backs those up",
+                &[("folder", &Technical(path))],
             )));
         }
         // Its folder's parent missing, or its drive not mounted: the drive it lived on (or
@@ -1666,7 +1692,10 @@ pub fn restore_problems(stderr: &str) -> Option<String> {
     let first = found.first()?;
     Some(match found.len() {
         1 => crate::common::sanitize(first),
-        n => format!("{n} files, the first: {}", crate::common::sanitize(first)),
+        n => filled(
+            "{count} files couldn't be restored. The first: {first}",
+            &[("count", &n), ("first", &crate::common::sanitize(first))],
+        ),
     })
 }
 
@@ -1697,7 +1726,8 @@ fn restore_groups(
 
 /// nekoserver-nest@restore.service: the restore the page asked for (restore-request.json).
 pub fn restore(place: &Place) -> Result<()> {
-    let invite = paired_now(place).ok_or_else(|| Error::new("Not paired with a family nest"))?;
+    let invite = paired_now(place)
+        .ok_or_else(|| Error::new("Your server is not connected to a Family Nest"))?;
     let _lock = common::lock(&place.client_file("restore.lock"))
         .map_err(|_| Error::new("A restore is already running"))?;
     let request = read(&place.client_file("restore-request.json"));
@@ -1708,7 +1738,7 @@ pub fn restore(place: &Place) -> Result<()> {
     let result_path = place.client_file("restore.json");
     // Setup's restore into the folders' own places keeps, until it completes, the folders
     // it found missing or empty at its first try ("filled"). A try cut off left the file
-    // restic was writing half written: tried again, those folders hold only what the
+    // restic was writing may be incomplete: tried again, those folders hold only what the
     // restore wrote, so files there that differ from the backup are written again. Folders
     // that held files already (a drive that survived) keep them: they may be newer than
     // the backup. It also keeps the programs and device files those held ("spare"), which
@@ -1738,7 +1768,7 @@ pub fn restore(place: &Place) -> Result<()> {
         // into a folder of its own: setup's restore puts back the folders the restore point
         // names, and one that names none restores nothing.
         let everything = paths.is_empty() && request["original"] != true;
-        let (mut not_here, mut left_out) = (String::new(), Vec::new());
+        let (mut not_here, mut left_out) = (Vec::new(), Vec::new());
         if again {
             changed_since_cut_off(&mut mark);
             write(&unfinished, &mark)?;
@@ -1753,9 +1783,9 @@ pub fn restore(place: &Place) -> Result<()> {
             not_here = not_here_words(&left_out, cut_off);
             let too_big;
             (paths, too_big) = fitting(&restic, &invite, &snapshot, &paths)?;
-            not_here += &no_room_words(&too_big);
+            not_here.extend(no_room_words(&too_big));
             left_out.extend(too_big.into_iter().map(|(path, _)| path));
-            not_here += &changed_words(&paths, |p| cut_off(p) && !rewrite(p));
+            not_here.extend(changed_words(&paths, |p| cut_off(p) && !rewrite(p)));
             if !again {
                 mark = first_try_marks(&paths);
                 write(&unfinished, &mark)?;
@@ -1765,7 +1795,7 @@ pub fn restore(place: &Place) -> Result<()> {
         } else {
             let target = restore_target(request["target"].as_str().unwrap_or(""))?;
             room_for(&restic, &invite, &snapshot, &paths, &target)?;
-            let words = target.display().to_string();
+            let words = Some(target.display().to_string());
             (target, words)
         };
         let restored = json!(paths);
@@ -1799,7 +1829,7 @@ pub fn restore(place: &Place) -> Result<()> {
         }
         ended?;
         Ok(
-            json!({"bytes": bytes, "target": place_words, "rewrites": rewrites, "not_here": not_here, "restored": restored, "left_out": left_out}),
+            json!({"bytes": bytes, "target": place_words, "rewrites": rewrites, "not_here": sentences(not_here), "restored": restored, "left_out": left_out}),
         )
     })();
     state["finished_at"] = json!(super::now());
@@ -1838,13 +1868,9 @@ fn first_try_marks(paths: &[String]) -> Value {
     json!({"filled": filled, "spare": spare, "seen": super::now()})
 }
 
-/// The folders a restore into their own places writes, in words.
-fn folders_words(paths: &[String]) -> String {
-    if paths.is_empty() {
-        "none of its folders".to_string()
-    } else {
-        crate::words::listed(paths.iter(), crate::words::How::And)
-    }
+/// The folders a restore into their own places writes, in words (None: none of them).
+fn folders_words(paths: &[String]) -> Option<String> {
+    (!paths.is_empty()).then(|| listed(paths, How::And))
 }
 
 /// The dashboard's "Restore tried": how the last restore that reached restic ended.
@@ -1859,10 +1885,11 @@ fn restore_stopped(state: &mut Value, e: &Error, original: bool) {
     state["state"] = json!("failed");
     let again = match original {
         true => FINISH_IN_SETUP,
-        false => "Restoring again into a new folder starts over.",
+        false => "You can restore again into a new folder. That starts from the beginning.",
     };
-    state["message"] = json!(format!(
-        "The restore stopped: {e}. Files restored so far are kept. {again}"
+    state["message"] = json!(filled(
+        "The restore stopped: {error}. Files restored so far are kept. {again}",
+        &[("error", &e), ("again", &again)]
     ));
 }
 
@@ -1910,35 +1937,35 @@ fn changed_after(path: &Path, seen: u64) -> bool {
 
 /// What setup's restore into the folders' own places says of the folders the cut-off try
 /// was filling where something changed since (`changed`): nothing when there are none.
-fn changed_words(paths: &[String], changed: impl Fn(&String) -> bool) -> String {
-    let late: Vec<&str> = paths
-        .iter()
-        .filter(|p| changed(p))
-        .map(String::as_str)
-        .collect();
-    match late.is_empty() {
-        true => String::new(),
-        false => format!(" {} changed after the earlier try stopped half way, so nothing there was written over. A file that try was writing may be half written. To be sure, also restore those folders into a new folder from the Family Nest page on the dashboard, and compare.", crate::words::listed(late.iter(), crate::words::How::And)),
-    }
+fn changed_words(paths: &[String], changed: impl Fn(&String) -> bool) -> Option<String> {
+    let late: Vec<&String> = paths.iter().filter(|p| changed(p)).collect();
+    (!late.is_empty()).then(|| {
+        filled(
+            "These folders changed after the earlier restore stopped half way, so nothing in them was overwritten: {folders}. A file that was being restored then may be incomplete. To be sure, also restore these folders into a new folder on the Family Nest page, and compare them.",
+            &[("folders", &Technical(listed(late, How::And)))],
+        )
+    })
 }
 
 /// What setup's restore into the folders' own places says of the folders it left out
 /// (`left_out`, on a drive or in an account this server does not have): nothing when
 /// there are none.
-fn not_here_words(left_out: &[String], cut_off: impl Fn(&String) -> bool) -> String {
-    let mut not_here = String::new();
+fn not_here_words(left_out: &[String], cut_off: impl Fn(&String) -> bool) -> Vec<String> {
+    let mut not_here = Vec::new();
     if !left_out.is_empty() {
-        not_here = format!(" These were not restored, because they were on a drive or in an account your server does not have: {}. Restore them from the Family Nest page on the dashboard, into a folder you choose.", crate::words::listed(left_out.iter(), crate::words::How::And));
+        not_here.push(filled(
+            "These folders were not restored, because they were on a drive or in an account your server doesn't have: {folders}. Restore them on the Family Nest page, into a folder you choose.",
+            &[("folders", &Technical(listed(left_out, How::And)))],
+        ));
     }
     // A folder the cut-off try wrote into, its drive gone now, may keep a half-written
     // file. The other folders still go back: that drive may never return.
-    let late: Vec<&str> = left_out
-        .iter()
-        .filter(|p| cut_off(p))
-        .map(String::as_str)
-        .collect();
+    let late: Vec<&String> = left_out.iter().filter(|p| cut_off(p)).collect();
     if !late.is_empty() {
-        not_here += &format!(" The earlier try stopped half way while it restored {}. A file there may be half written. Once its drive is connected again, restore it into a new folder and keep that copy.", crate::words::listed(late.iter(), crate::words::How::And));
+        not_here.push(filled(
+            "The earlier restore stopped half way while it was restoring these folders: {folders}. A file there may be incomplete. When their drive is connected again, restore them into a new folder and keep that copy.",
+            &[("folders", &Technical(listed(late, How::And)))],
+        ));
     }
     not_here
 }
@@ -1951,15 +1978,22 @@ fn completed(place: &Place, state: &mut Value, done: &Value, original: bool, unf
     state["bytes"] = done["bytes"].clone();
     // The folders not restored, so the card and setup say it worked only in part.
     state["left_out"] = done["left_out"].clone();
-    state["message"] = json!(format!(
-        "Restored into {}. {}{}",
-        done["target"].as_str().unwrap_or(""),
-        if done["rewrites"] == true {
-            "Files the earlier restore left half written were written again. Files that were there before it are kept."
-        } else {
-            "Nothing was overwritten."
-        },
-        done["not_here"].as_str().unwrap_or("")
+    let restored = match done["target"].as_str() {
+        Some(target) => filled(
+            "Restore completed. The files are in {folder}.",
+            &[("folder", &Technical(target))],
+        ),
+        None => "Nothing was restored.".to_string(),
+    };
+    let kept = match done["rewrites"] == true {
+        true => "Files that the earlier restore left incomplete were written again. Files that were there before it are kept.",
+        false => "No existing file was overwritten.",
+    };
+    let not_here = done["not_here"].as_str().unwrap_or("");
+    state["message"] = json!(sentences(
+        [restored.as_str(), kept, not_here]
+            .iter()
+            .filter(|s| !s.is_empty())
     ));
     if original {
         let _ = std::fs::remove_file(unfinished);
@@ -1970,13 +2004,22 @@ fn completed(place: &Place, state: &mut Value, done: &Value, original: bool, unf
         let all_back = done["left_out"].as_array().is_none_or(|l| l.is_empty());
         if all_back {
             if let Err(e) = end_old_points_hold(place, "restored") {
-                println!("Family Nest: the backups could not be let go on after the restore ({e}); choose Start new backups on the Family Nest page");
+                println!("{}", filled(
+                    "Family Nest: the restore completed, but NekoServer couldn't start the backups again: {error}. Press Start new backups on the Family Nest page.",
+                    &[("error", &e)],
+                ));
             }
         } else if pairing(place)["old_points"] == "held" {
-            state["message"] = json!(format!("{} Backups to this nest wait until you have those folders back. Restore them on the Family Nest page, then choose Start new backups there.", state["message"].as_str().unwrap_or("")));
+            state["message"] = json!(filled(
+                "{done} Backups to this nest wait until you have restored the other folders too. Restore them on the Family Nest page, then press Start new backups there.",
+                &[("done", &state["message"].as_str().unwrap_or(""))],
+            ));
         }
         if let Err(e) = back_up_restored(place, &done["restored"]) {
-            println!("Family Nest: the restored folders could not be chosen for the backups ({e}); choose them on the Family Nest page");
+            println!("{}", filled(
+                "Family Nest: NekoServer couldn't add the restored folders to the backups: {error}. Choose them on the Family Nest page.",
+                &[("error", &e)],
+            ));
         }
         // A backup to every nest whose schedule runs, as "Back up now" asks for one: it
         // starts once the restore's hold ends, and only after setup's own restore.
@@ -2023,11 +2066,13 @@ fn room_for(
         .unwrap_or(Path::new("/"));
     let free = common::free_bytes(drive)?;
     if needed + common::RESERVE > free {
-        return Err(Error::new(&format!(
-            "the files need {}, but the drive of {} has only {} free. Choose a folder on a drive with more room, or fewer folders",
-            super::size_words(needed as u64),
-            target.display(),
-            super::size_words(free as u64)
+        return Err(Error::new(&filled(
+            "There is not enough free space for these files. They need {needed}, and the drive of {folder} has {free} free. Choose a folder on a drive with more free space, or fewer folders",
+            &[
+                ("needed", &super::size_words(needed as u64)),
+                ("folder", &Technical(target.display())),
+                ("free", &super::size_words(free as u64)),
+            ],
         )));
     }
     Ok(())
@@ -2124,15 +2169,22 @@ fn fitting(
 
 /// What setup's restore into the folders' own places says of the folders left out for want
 /// of room: nothing when there are none.
-fn no_room_words(too_big: &[TooBig]) -> String {
-    if too_big.is_empty() {
-        return String::new();
-    }
-    let named: Vec<String> = too_big
-        .iter()
-        .map(|(path, needed)| format!("{path} (it needs {} more)", super::size_words(*needed)))
-        .collect();
-    format!(" These were not restored, because their drive does not have the room plus 2 GB to spare: {}. Restore them from the Family Nest page on the dashboard, into a folder on a drive with more room.", crate::words::listed(named.iter(), crate::words::How::And))
+fn no_room_words(too_big: &[TooBig]) -> Option<String> {
+    let named = too_big.iter().map(|(path, needed)| {
+        filled(
+            "{folder} (it needs {size} more)",
+            &[
+                ("folder", &Technical(path)),
+                ("size", &super::size_words(*needed)),
+            ],
+        )
+    });
+    (!too_big.is_empty()).then(|| {
+        filled(
+            "These folders were not restored, because their drive doesn't have enough free space for them and 2 GB to spare: {folders}. Restore them on the Family Nest page, into a folder on a drive with more free space.",
+            &[("folders", &listed(named, How::And))],
+        )
+    })
 }
 
 /// Whether `folder` holds no file at any depth: missing, or only empty folders and
@@ -2183,7 +2235,7 @@ mod tests {
             assert_eq!(waits_for_a_person(&status), hold.waits_for_a_person());
         }
         assert!(!waits_for_a_person(&json!({"message": RESTORE_AT_WORK})));
-        assert_eq!(hold_of(&json!({"message": "Backed up."})), None);
+        assert_eq!(hold_of(&json!({"message": "Backup completed."})), None);
     }
 
     /// A hold is known by its id, whatever the words beside it, and the ids are a format.
@@ -2415,6 +2467,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// A hold as 2.0.0-rc.14 and earlier wrote it: its words, with no id beside them.
+    fn old_words(hold: Hold) -> &'static str {
+        OLD_HOLD_WORDS.iter().find(|(h, _)| *h == hold).unwrap().1
+    }
+
     #[test]
     fn setups_restore_finished_after_an_upgrade_backs_up_at_once() {
         use std::os::unix::fs::PermissionsExt;
@@ -2432,7 +2489,7 @@ mod tests {
         // restore then runs again to finish it. Today's scheduled backup is done, so only
         // the backup at once can run.
         let today = super::super::local_now().0;
-        let held = json!({"state": "failed", "message": SETUP_RESTORE_UNFINISHED, "last_success": {"at": 5}, "last_scheduled_day": today});
+        let held = json!({"state": "failed", "message": old_words(Hold::SetupRestore), "last_success": {"at": 5}, "last_scheduled_day": today});
         write(&place.client_file("status.json"), &held).unwrap();
         write(&place.client_file("restore-original.json"), &json!({})).unwrap();
         let mark = json!({"state": "running", "original": true, "at": super::super::now()});
@@ -2442,7 +2499,7 @@ mod tests {
         // hold, never the hold's failure.
         let status = read(&place.client_file("status.json"));
         assert_eq!(status["message"], RESTORE_AT_WORK);
-        assert_eq!(status["before_hold"]["message"], "Backed up.");
+        assert_eq!(status["before_hold"]["message"], "Backup completed.");
         // Finished: a backup runs at once.
         let mut state = json!({"state": "running", "original": true});
         completed(
@@ -2458,8 +2515,7 @@ mod tests {
         // A later restore from a second nest holds the backups too, and its end starts none:
         // the scheduled one runs at its time.
         std::fs::remove_file(root.join("ran")).unwrap();
-        let backed_up =
-            json!({"state": "completed", "message": "Backed up.", "last_scheduled_day": today});
+        let backed_up = json!({"state": "completed", "message": "Backup completed.", "last_scheduled_day": today});
         write(&place.client_file("status.json"), &backed_up).unwrap();
         let second = place.for_nest("n2");
         std::fs::create_dir_all(second.client()).unwrap();
@@ -2480,7 +2536,7 @@ mod tests {
         assert!(!root.join("ran").exists());
         assert_eq!(
             read(&place.client_file("status.json"))["message"],
-            "Backed up."
+            "Backup completed."
         );
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -2520,18 +2576,18 @@ mod tests {
             json!({}),
         ] {
             write(&place.client_file("settings.json"), &settings).unwrap();
-            let held = json!({"state": "failed", "message": SETUP_RESTORE_UNFINISHED, "last_success": {"at": 5}});
+            let held = json!({"state": "failed", "message": old_words(Hold::SetupRestore), "last_success": {"at": 5}});
             write(&place.client_file("status.json"), &held).unwrap();
             tick_when_free(&place.for_nest(""));
             assert!(!root.join("ran").exists());
             assert_eq!(
                 read(&place.client_file("status.json")),
-                json!({"last_success": {"at": 5}, "state": "completed", "message": "Backed up."})
+                json!({"last_success": {"at": 5}, "state": "completed", "message": "Backup completed."})
             );
             // One with no backup yet says so.
             write(
                 &place.client_file("status.json"),
-                &json!({"state": "failed", "message": SETUP_RESTORE_UNFINISHED}),
+                &json!({"state": "failed", "message": old_words(Hold::SetupRestore)}),
             )
             .unwrap();
             tick_when_free(&place.for_nest(""));
@@ -2698,7 +2754,7 @@ mod tests {
     }
 
     /// A folder the cut-off try was filling, where something changed after that try: the
-    /// next try writes nothing over it, and says that a file there may be half written.
+    /// next try writes nothing over it, and says that a file there may be may be incomplete.
     #[test]
     fn a_restore_tried_again_never_writes_over_files_put_there_since() {
         use std::os::unix::fs::PermissionsExt;
@@ -2766,10 +2822,10 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(
-            message.contains(&format!("{} changed after", photos.display())),
+            message.contains(&format!("overwritten: {}.", photos.display())),
             "{message}"
         );
-        assert!(message.contains("half written"), "{message}");
+        assert!(message.contains("may be incomplete"), "{message}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2804,7 +2860,9 @@ mod tests {
         assert_eq!(ended["left_out"], json!([late]));
         let message = ended["message"].as_str().unwrap();
         assert!(
-            message.contains(&format!("stopped half way while it restored {late}")),
+            message.contains(&format!(
+                "stopped half way while it was restoring these folders: {late}"
+            )),
             "{message}"
         );
         assert!(!unfinished.exists());
@@ -2850,7 +2908,10 @@ mod tests {
         assert_eq!(ended["state"], "completed");
         assert_eq!(ended["left_out"], json!([photos.display().to_string()]));
         let message = ended["message"].as_str().unwrap();
-        assert!(message.contains("does not have the room"), "{message}");
+        assert!(
+            message.contains("doesn't have enough free space"),
+            "{message}"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2872,10 +2933,7 @@ mod tests {
         assert_eq!(ended["state"], "completed");
         assert_eq!(ended["left_out"], json!([gone]));
         let message = ended["message"].as_str().unwrap();
-        assert!(
-            message.starts_with("Restored into none of its folders."),
-            "{message}"
-        );
+        assert!(message.starts_with("Nothing was restored."), "{message}");
         assert!(message.contains(gone), "{message}");
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -2897,7 +2955,7 @@ mod tests {
         assert!(ended["message"]
             .as_str()
             .unwrap()
-            .starts_with("Restored into none of its folders."));
+            .starts_with("Nothing was restored."));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2957,7 +3015,7 @@ mod tests {
         assert!(ended["message"]
             .as_str()
             .unwrap()
-            .contains("Choose a folder on a drive with more room"));
+            .contains("Choose a folder on a drive with more free space"));
         assert!(!std::fs::read_to_string(root.join("args"))
             .unwrap()
             .contains("restore ab12"));
@@ -3170,7 +3228,7 @@ mod tests {
     }
 
     /// A slot too small for everything: once the backup with the chosen folders did not
-    /// fit, what the apps need is saved on its own, and the page says so.
+    /// fit, what the apps need is saved separately, and the page says so.
     #[test]
     fn a_full_slot_still_takes_what_the_apps_need() {
         use std::os::unix::fs::PermissionsExt;
@@ -3200,7 +3258,7 @@ mod tests {
             status["message"]
                 .as_str()
                 .unwrap()
-                .contains("saved on its own"),
+                .contains("saved separately"),
             "{status}"
         );
         let _ = std::fs::remove_dir_all(&root);
@@ -3619,7 +3677,7 @@ mod tests {
             .join(format!("target/nest-original-{}", std::process::id()));
         let full = root.join("Music");
         std::fs::create_dir_all(&full).unwrap();
-        std::fs::write(full.join("kept.mp3"), "already here").unwrap();
+        std::fs::write(full.join("kept.mp3"), "already exists").unwrap();
         // A folder that is still there (its drive survived) goes back in its place too,
         // never beside it a second time: restic keeps every file already there.
         let paths = [root.join("Photos"), full].map(|p| p.display().to_string());
@@ -3728,7 +3786,7 @@ mod tests {
         .join("\n");
         assert_eq!(
             restore_problems(&json_errors).unwrap(),
-            "2 files, the first: /srv/a.txt: xattr.LRemove: permission denied"
+            "2 files couldn't be restored. The first: /srv/a.txt: xattr.LRemove: permission denied"
         );
         let plain = "ignoring error for /srv/a.txt: xattr.LRemove /x security.selinux: permission denied\nFatal: There were 1 errors";
         assert!(restore_problems(plain)

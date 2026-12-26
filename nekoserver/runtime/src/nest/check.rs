@@ -26,6 +26,7 @@ use super::host::{self, backup_at_work, mount_of};
 use super::restic::{self, Restic};
 use super::{read, write, Place};
 use crate::common::{self, Error, Result};
+use crate::words::{filled, Technical};
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -89,9 +90,9 @@ pub fn result(code: i32, said: &str, n: u64, parts: u64, now: u64) -> Value {
         (
             "damaged",
             n,
-            format!(
-                "Some of these backups do not read back as they were saved. What the check found: {}",
-                restic::reason(said, &[])
+            filled(
+                "Some of these backups are damaged: they no longer match what was saved. What the check found: {found}",
+                &[("found", &restic::reason(said, &[]))],
             ),
         )
     } else if code == 130 {
@@ -104,9 +105,9 @@ pub fn result(code: i32, said: &str, n: u64, parts: u64, now: u64) -> Value {
         (
             "could_not",
             n,
-            format!(
-                "The check could not run. It tries again tomorrow. The reason: {}.",
-                restic::reason(said, &[])
+            filled(
+                "The check couldn't run. It tries again tomorrow. The reason: {error}.",
+                &[("error", &restic::reason(said, &[]))],
             ),
         )
     };
@@ -156,7 +157,7 @@ pub fn run(place: &Place) -> Result<()> {
             note(
                 place,
                 &id,
-                json!({"at": super::now(), "result": "could_not", "message": "This space's drive is not connected, so it could not be checked. The check tries again tomorrow."}),
+                json!({"at": super::now(), "result": "could_not", "message": "This space's drive is not connected, so its backups couldn't be checked. The check tries again tomorrow."}),
             )?;
             continue;
         }
@@ -168,10 +169,21 @@ pub fn run(place: &Place) -> Result<()> {
         let parts = parts(used);
         let found = host::maintenance_restic(place, &id)
             .and_then(|restic| check(&restic, part(&record, parts), parts, super::now()))
-            .unwrap_or_else(|e| json!({"at": super::now(), "result": "could_not", "message": format!("The check could not run. It tries again tomorrow. The reason: {e}.")}));
+            .unwrap_or_else(|e| {
+                json!({"at": super::now(), "result": "could_not", "message": filled(
+                    "The check couldn't run. It tries again tomorrow. The reason: {error}.",
+                    &[("error", &e)],
+                )})
+            });
         println!(
-            "Family Nest: the check of slot {id}: {}",
-            found["message"].as_str().unwrap_or("")
+            "{}",
+            filled(
+                "Family Nest: the check of the space {space}: {result}",
+                &[
+                    ("space", &Technical(&id)),
+                    ("result", &found["message"].as_str().unwrap_or(""))
+                ]
+            )
         );
         note(place, &id, found)?;
     }
@@ -215,7 +227,10 @@ pub fn start_if_due(place: &Place, tidied_today: bool) -> Result<()> {
     let unit = format!("{}slot-check.service", super::fact("unit"));
     match common::probe(&["systemctl", "start", "--no-block", &unit], 30).0 {
         0 => Ok(()),
-        _ => Err(Error::new(&format!("Could not start {unit}"))),
+        _ => Err(Error::new(&filled(
+            "NekoServer couldn't start {unit}",
+            &[("unit", &Technical(unit))],
+        ))),
     }
 }
 

@@ -32,6 +32,7 @@ use super::machine::{Pass, LIBRARY};
 use super::{read, write, Place};
 use crate::common::{self, Error, ErrorKind, Result};
 use crate::media::{call, JELLYFIN_SIGN_IN};
+use crate::words::{filled, sentences, Given};
 use serde_json::{json, Value};
 use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
@@ -138,7 +139,7 @@ impl Apps {
     fn open(place: &Place, library: &Value, set_up: bool) -> Result<Apps> {
         let passes = Pass::list(&library["passes"]);
         if set_up && (!place.host_enabled() || passes.is_empty()) {
-            return Err(Error::new("The family library is not set up. It needs Family Nest to store family backups, and Jellyfin or Navidrome. Once you have those, run setup again: sudo bash install.sh"));
+            return Err(Error::new("The family library is not set up. It needs Family Nest to store family backups, and Jellyfin or Navidrome. When you have those, run setup again: sudo bash install.sh"));
         }
         let data = place
             .folder
@@ -328,9 +329,9 @@ impl Apps {
         item["LockedFields"] = json!(with_tag(&item["LockedFields"], "Tags", true));
         self.jellyfin("POST", &format!("/Items/{id}"), Some(&item))?;
         if has_tag(&self.jellyfin("GET", &path, None)?, tag) != on {
-            return Err(Error::new(&format!(
-                "Jellyfin did not keep the change to {}",
-                item["Name"].as_str().unwrap_or("a title")
+            return Err(Error::new(&filled(
+                "Jellyfin did not save the change to {title}",
+                &[("title", &Given(item["Name"].as_str().unwrap_or("a title")))],
             )));
         }
         Ok(())
@@ -340,8 +341,8 @@ impl Apps {
     /// quality caps hold (see the top of this file). Changed only when it differs; the
     /// address it took out last is kept, to put it back when the machine's changes.
     fn jellyfin_network(&self, place: &Place) -> Result<()> {
-        let address =
-            machine_address().ok_or_else(|| Error::new("the library machine is not running"))?;
+        let address = machine_address()
+            .ok_or_else(|| Error::new("The family library's Tailscale machine is not running"))?;
         let file = folder(place).join("jellyfin-network.json");
         let before = read(&file)["outside"].as_str().map(str::to_string);
         let current = self.jellyfin("GET", "/System/Configuration/network", None)?;
@@ -449,10 +450,14 @@ fn plain(app: &str, e: Error) -> Error {
         return e;
     }
     match e.to_string() {
-        said if said.contains("Connection refused") => Error::new(&format!(
-            "{app} is not running right now. If a backup or an update is running, {app} starts again by itself when it ends. Otherwise, restart it from its menu on the Apps page"
+        said if said.contains("Connection refused") => Error::new(&filled(
+            "{app} is not running right now. If a backup or an update is running, {app} starts again on its own when that is done. Otherwise, restart it from its menu on the Apps page",
+            &[("app", &app)],
         )),
-        said => Error::new(&format!("{app} did not make the change. What it said: {said}")),
+        said => Error::new(&filled(
+            "{app} did not make the change. The error: {error}",
+            &[("app", &app), ("error", &said)],
+        )),
     }
 }
 
@@ -515,7 +520,7 @@ impl Chosen {
         }
         if new && !email.is_empty() && (!email.contains('@') || email.len() > 100) {
             return Err(Error::new(
-                "Enter their Tailscale login: the e-mail address they sign in to Tailscale with",
+                "Enter their Tailscale login: the email address they sign in to Tailscale with",
             ));
         }
         let mut libraries = vec![];
@@ -533,7 +538,7 @@ impl Chosen {
                 .ok_or_else(|| match choices["unanswered"][app].as_str() {
                     Some(e) => Error::new(e),
                     None => Error::new(
-                        "One of the libraries you chose is not there any more. Press Refresh library and choose again",
+                        "One of the libraries you chose no longer exists. Press Refresh library and choose again",
                     ),
                 })?;
             libraries.push((
@@ -545,16 +550,16 @@ impl Chosen {
         if libraries.is_empty() {
             return Err(Error::new("Choose at least one library to share"));
         }
-        let number = |key: &str, least: u64, most: u64, words: &str| {
+        let number = |key: &str, least: u64, most: u64, sentence: &str| {
             request[key]
                 .as_u64()
                 .filter(|n| (least..=most).contains(n))
-                .ok_or_else(|| Error::new(&format!("Choose {words} from {least} to {most}")))
+                .ok_or_else(|| Error::new(&filled(sentence, &[("least", &least), ("most", &most)])))
         };
         let way = request["way"].as_str().unwrap_or("");
         if !WAYS.contains(&way) {
             return Err(Error::new(
-                "Choose which films and shows they see: the ones you pick, all but the ones you untick, or everything",
+                "Choose which films and shows they see: only the ones you choose, all except the ones you hide, or everything",
             ));
         }
         Ok(Chosen {
@@ -566,12 +571,27 @@ impl Chosen {
                 "streams",
                 1,
                 MOST_STREAMS,
-                "how many devices signed in at once",
+                "Choose from {least} to {most} devices signed in at the same time",
             )?,
-            quality_mbps: number("quality_mbps", 0, MOST_MBPS, "a quality cap")?,
+            quality_mbps: number(
+                "quality_mbps",
+                0,
+                MOST_MBPS,
+                "Choose a quality limit from {least} to {most} Mbps",
+            )?,
             // Seerr reads 0 as "no limit", so the least is one a week.
-            movies_week: number("movies_week", 1, MOST_REQUESTS, "films a week")?,
-            seasons_week: number("seasons_week", 1, MOST_REQUESTS, "seasons a week")?,
+            movies_week: number(
+                "movies_week",
+                1,
+                MOST_REQUESTS,
+                "Choose from {least} to {most} films a week",
+            )?,
+            seasons_week: number(
+                "seasons_week",
+                1,
+                MOST_REQUESTS,
+                "Choose from {least} to {most} seasons a week",
+            )?,
         })
     }
 
@@ -701,7 +721,10 @@ pub fn state(place: &Place, library: &Value) -> Result<Value> {
             if apps.has("jellyfin") {
                 match apps.jellyfin_network(place) {
                     Ok(()) => capped = true,
-                    Err(e) => problems.push(format!("The quality limits are not working: {e}")),
+                    Err(e) => problems.push(filled(
+                        "The quality limits are not working. {error}",
+                        &[("error", &e)],
+                    )),
                 }
             }
         }
@@ -746,15 +769,17 @@ pub fn add(place: &Place, library: &Value, request: &Value) -> Result<Value> {
     let _one = one_at_a_time(place)?;
     let (mut all, mut members) = members_of(place);
     if members.len() >= MOST_MEMBERS {
-        return Err(Error::new(&format!(
-            "The library already has {MOST_MEMBERS} family members, the most it can"
+        return Err(Error::new(&filled(
+            "The library already has {most} family members, which is the most it can have",
+            &[("most", &MOST_MEMBERS)],
         )));
     }
     let login = login_name(&chosen.name)
         .ok_or_else(|| Error::new("Use letters or digits in the name: it becomes their login"))?;
     if members.iter().any(|m| m["login"] == login) {
-        return Err(Error::new(&format!(
-            "A family member with the login {login} is already here. Choose another name"
+        return Err(Error::new(&filled(
+            "A family member with the login {login} already exists. Choose another name",
+            &[("login", &login)],
         )));
     }
     let id = format!("m-{}", crate::control::random_hex(4)?);
@@ -765,13 +790,9 @@ pub fn add(place: &Place, library: &Value, request: &Value) -> Result<Value> {
     };
     if let Err(e) = make_logins(&apps, &chosen, &id, &password, &mut made) {
         let left = undo(&apps, &made);
-        return Err(Error::new(
-            &[e.to_string()]
-                .into_iter()
-                .chain(left)
-                .collect::<Vec<_>>()
-                .join(". "),
-        ));
+        return Err(Error::new(&sentences(
+            std::iter::once(e.to_string()).chain(left),
+        )));
     }
     let mut member = json!({"id": id, "name": chosen.name, "email": chosen.email, "login": login,
         "jellyfin": made.jellyfin, "navidrome": made.navidrome, "seerr": null,
@@ -784,22 +805,28 @@ pub fn add(place: &Place, library: &Value, request: &Value) -> Result<Value> {
         if let (true, Some(key)) = (apps.has("seerr"), apps.seerr_key()) {
             match seerr_member(&apps, &key, jellyfin, &chosen) {
                 Ok(seerr) => member["seerr"] = json!(seerr),
-                Err(e) => notes.push(format!("Requests in Seerr are not set up for them: {e}")),
+                Err(e) => notes.push(filled(
+                    "They can't request films or shows in Seerr yet. {error}",
+                    &[("error", &e)],
+                )),
             }
         }
         match share_picks(&apps, &mut all, &members, &member) {
             Ok(()) => member["picks"] = json!(true),
-            Err(e) => notes.push(format!("The {PICKS} playlist is not shared with them: {e}")),
+            Err(e) => notes.push(filled(
+                "The {playlist} playlist is not shared with them. {error}",
+                &[("playlist", &PICKS), ("error", &e)],
+            )),
         }
     }
     members.push(member);
     kept(place, all, members, Ok(()))?;
     let message = match chosen.way.as_str() {
-        "picked" => format!(
-            "{} is added. They see no films or shows until you pick some on their card.",
-            chosen.name
+        "picked" => filled(
+            "{name} was added. They see no films or shows until you choose some on their card.",
+            &[("name", &Given(&chosen.name))],
         ),
-        _ => format!("{} is added.", chosen.name),
+        _ => filled("{name} was added.", &[("name", &Given(&chosen.name))]),
     };
     Ok(json!({"ok": true, "message": message,
         "added": {"id": id, "name": chosen.name, "login": login, "password": password},
@@ -890,7 +917,10 @@ fn undo(apps: &Apps, made: &Made) -> Vec<String> {
     let login = &made.login;
     if let Some(id) = &made.navidrome {
         if let Err(e) = gone(apps.navidrome("DELETE", &format!("/api/user/{id}"), None)) {
-            left.push(format!("The Navidrome login {login} that was being made could not be removed. Remove it in Navidrome, under Settings, Users. The reason: {e}"));
+            left.push(filled(
+                "NekoServer couldn't remove the Navidrome login {login}, which it had just made. Remove it in Navidrome, under Settings, Users. {error}",
+                &[("login", &login), ("error", &e)],
+            ));
         }
     }
     if let Some(id) = &made.jellyfin {
@@ -902,10 +932,12 @@ fn undo(apps: &Apps, made: &Made) -> Vec<String> {
                     policy["IsDisabled"] = json!(true);
                     apps.jellyfin("POST", &format!("/Users/{id}/Policy"), Some(&policy))
                 });
-            left.push(format!(
-                "The Jellyfin login {login} that was being made could not be removed{}. Remove it in Jellyfin, under Dashboard, Users. The reason: {e}",
-                if off.is_ok() { ". It is switched off for now" } else { ", and it may see all your libraries" }
-            ));
+            let sentence = if off.is_ok() {
+                "NekoServer couldn't remove the Jellyfin login {login}, which it had just made. The login is switched off for now. Remove it in Jellyfin, under Dashboard, Users. {error}"
+            } else {
+                "NekoServer couldn't remove the Jellyfin login {login}, which it had just made, and it may see all your libraries. Remove it in Jellyfin, under Dashboard, Users. {error}"
+            };
+            left.push(filled(sentence, &[("login", &login), ("error", &e)]));
         }
     }
     left
@@ -948,7 +980,7 @@ fn seerr_member(apps: &Apps, key: &str, jellyfin: &str, chosen: &Chosen) -> Resu
             Some(id) => id,
             None => {
                 imported?;
-                return Err(Error::new("Seerr did not take their Jellyfin login"));
+                return Err(Error::new("Seerr did not accept their Jellyfin login"));
             }
         },
     };
@@ -964,7 +996,10 @@ fn seerr_member(apps: &Apps, key: &str, jellyfin: &str, chosen: &Chosen) -> Resu
         // With Seerr's default rights it is not what the owner chose: taken out again.
         return Err(match gone(apps.seerr(key, "DELETE", &format!("/user/{id}"), None)) {
             Ok(()) => e,
-            Err(left) => Error::new(&format!("{e}. Their Seerr user could not be removed either. Remove it in Seerr, under Users. The reason: {left}")),
+            Err(left) => Error::new(&filled(
+                "{error}. NekoServer couldn't remove their Seerr user either. Remove it in Seerr, under Users. {left}",
+                &[("error", &e), ("left", &left)],
+            )),
         });
     }
     Ok(id)
@@ -1043,7 +1078,9 @@ fn member_of(members: &[Value], request: &Value) -> Result<usize> {
     members
         .iter()
         .position(|m| !wanted.is_empty() && m["id"] == wanted)
-        .ok_or_else(|| Error::new("No such family member"))
+        .ok_or_else(|| {
+            Error::new("This family member is no longer in the library. Press Refresh library")
+        })
 }
 
 /// Take `tag` off each of `items`; the ones that could not be changed are given back.
@@ -1124,14 +1161,16 @@ fn change_member(
     let id = member["id"].as_str().unwrap_or("").to_string();
     for (app, word) in [("jellyfin", "Jellyfin"), ("navidrome", "Navidrome")] {
         if !chosen.ids(app).is_empty() && member[app].is_null() {
-            return Err(Error::new(&format!(
-                "{name} has no {word} login: remove them and add them again to share it"
+            return Err(Error::new(&filled(
+                "{name} has no {app} login. To share this library, remove them and add them again",
+                &[("name", &Given(&name)), ("app", &word)],
             )));
         }
         // Their libraries there are missing from the request, not taken away.
         if let Some(e) = unanswered[app].as_str().filter(|_| member[app].is_string()) {
-            return Err(Error::new(&format!(
-                "{e}, so {name}'s {word} libraries could not be listed. Nothing was changed. Try again in a moment"
+            return Err(Error::new(&filled(
+                "{error}. The {app} libraries of {name} couldn't be listed, so nothing was changed. Try again in a moment",
+                &[("error", &e), ("app", &word), ("name", &Given(&name))],
             )));
         }
     }
@@ -1170,8 +1209,9 @@ fn change_member(
                     .filter(|l| l["app"] == "navidrome"),
             );
             member["libraries"] = json!(libraries);
-            return Err(Error::new(&format!(
-                "Jellyfin is changed, but {name}'s music libraries are not: {e}"
+            return Err(Error::new(&filled(
+                "The Jellyfin libraries were changed, but the music libraries of {name} were not. {error}",
+                &[("name", &Given(&name)), ("error", &e)],
             )));
         }
     }
@@ -1180,8 +1220,9 @@ fn change_member(
         save_seerr_limits(apps, &key, seerr, &name, chosen)?;
     }
     match clean_stale(apps, member) {
-        Some(e) => Err(Error::new(&format!(
-            "Saved, but some titles still carry {name}'s earlier mark. It is taken off at the next change. The reason: {e}"
+        Some(e) => Err(Error::new(&filled(
+            "Saved. Some titles still have the earlier mark of {name} in Jellyfin. NekoServer removes it at the next change. {error}",
+            &[("name", &Given(&name)), ("error", &e)],
         ))),
         None => Ok(()),
     }
@@ -1236,7 +1277,7 @@ pub fn find(place: &Place, library: &Value, request: &Value) -> Result<Value> {
         member["id"].as_str().unwrap_or(""),
     )
     .ok_or_else(|| {
-        Error::new("They see everything in their libraries: there is nothing to pick")
+        Error::new("They see everything in their libraries, so there is nothing to choose")
     })?;
     let admin = apps.admin()?.0.clone();
     let (mut items, mut genres, mut ratings) = (vec![], vec![], vec![]);
@@ -1284,9 +1325,9 @@ pub fn find(place: &Place, library: &Value, request: &Value) -> Result<Value> {
 /// counts as marked only once Jellyfin has kept the change.
 pub fn mark(place: &Place, library: &Value, request: &Value) -> Result<Value> {
     let apps = Apps::open(place, library, true)?;
-    let on = request["mark"]
-        .as_bool()
-        .ok_or_else(|| Error::new("Mark or unmark?"))?;
+    let on = request["mark"].as_bool().ok_or_else(|| {
+        Error::new("This request is not supported. Reload the page and try again")
+    })?;
     let items: Vec<String> = request["items"]
         .as_array()
         .into_iter()
@@ -1300,7 +1341,10 @@ pub fn mark(place: &Place, library: &Value, request: &Value) -> Result<Value> {
         .map(str::to_string)
         .collect();
     if items.is_empty() || items.len() > MOST_SHOWN {
-        return Err(Error::new(&format!("Choose from 1 to {MOST_SHOWN} titles")));
+        return Err(Error::new(&filled(
+            "Choose from 1 to {most} titles",
+            &[("most", &MOST_SHOWN)],
+        )));
     }
     let _one = one_at_a_time(place)?;
     let (all, mut members) = members_of(place);
@@ -1311,11 +1355,14 @@ pub fn mark(place: &Place, library: &Value, request: &Value) -> Result<Value> {
         member["id"].as_str().unwrap_or(""),
     )
     .ok_or_else(|| {
-        Error::new("They see everything in their libraries: there is nothing to pick")
+        Error::new("They see everything in their libraries, so there is nothing to choose")
     })?;
     let mut marked = words_of(&member["marked"]);
     if on && marked.len() + items.len() > MOST_MARKED {
-        return Err(Error::new(&format!("At most {MOST_MARKED} titles can be marked for one family member. For more, give them the whole library")));
+        return Err(Error::new(&filled(
+            "You can choose at most {most} titles for one family member. For more, share the whole library with them",
+            &[("most", &MOST_MARKED)],
+        )));
     }
     let mut failed = None;
     for item in &items {
@@ -1355,15 +1402,16 @@ pub fn remove(place: &Place, library: &Value, cfg: &Value, request: &Value) -> R
     }
     let done = match left.is_empty() {
         true => Ok(()),
-        false => Err(Error::new(&format!(
-            "{name} is not fully removed yet: {}. Press Remove again once that app answers",
-            left.join("; ")
+        false => Err(Error::new(&filled(
+            "{name} is not fully removed yet. {left} Press Remove again when the app responds",
+            &[("name", &Given(&name)), ("left", &sentences(&left))],
         ))),
     };
     kept(place, all, members, done)?;
-    Ok(
-        json!({"ok": true, "message": format!("{name}'s logins are removed. Stop sharing the library machine with them in Tailscale too.")}),
-    )
+    Ok(json!({"ok": true, "message": filled(
+        "The logins of {name} were removed. Also stop sharing the library machine with them in Tailscale.",
+        &[("name", &Given(&name))],
+    )}))
 }
 
 /// Whether `app` is not set up on this server any more (left out of the media apps, or
@@ -1389,7 +1437,10 @@ fn remove_member(apps: &Apps, all: &Value, cfg: &Value, member: &mut Value) -> V
         }
         match gone(apps.jellyfin("DELETE", &format!("/Users/{id}"), None)) {
             Ok(()) => member["jellyfin"] = Value::Null,
-            Err(e) => left.push(format!("their Jellyfin login ({e})")),
+            Err(e) => left.push(filled(
+                "Their Jellyfin login is still there: {error}.",
+                &[("error", &e)],
+            )),
         }
     }
     if member["jellyfin"].is_null() && !jellyfin_gone {
@@ -1408,7 +1459,10 @@ fn remove_member(apps: &Apps, all: &Value, cfg: &Value, member: &mut Value) -> V
         member["marked"] = json!([]);
         member["stale"] = json!(stale);
         if let Some(e) = clean_stale(apps, member) {
-            left.push(format!("the marks on your titles ({e})"));
+            left.push(filled(
+                "Some of your titles still have their mark in Jellyfin: {error}.",
+                &[("error", &e)],
+            ));
         }
     }
     if let Some(id) = member["seerr"].as_u64() {
@@ -1417,7 +1471,10 @@ fn remove_member(apps: &Apps, all: &Value, cfg: &Value, member: &mut Value) -> V
             None => member["seerr"] = Value::Null,
             Some(key) => match gone(apps.seerr(&key, "DELETE", &format!("/user/{id}"), None)) {
                 Ok(()) => member["seerr"] = Value::Null,
-                Err(e) => left.push(format!("their Seerr user ({e})")),
+                Err(e) => left.push(filled(
+                    "Their Seerr user is still there: {error}.",
+                    &[("error", &e)],
+                )),
             },
         }
     }
@@ -1427,7 +1484,10 @@ fn remove_member(apps: &Apps, all: &Value, cfg: &Value, member: &mut Value) -> V
     if let Some(id) = member["navidrome"].as_str().map(str::to_string) {
         match gone(apps.navidrome("DELETE", &format!("/api/user/{id}"), None)) {
             Ok(()) => member["navidrome"] = Value::Null,
-            Err(e) => left.push(format!("their Navidrome login ({e})")),
+            Err(e) => left.push(filled(
+                "Their Navidrome login is still there: {error}.",
+                &[("error", &e)],
+            )),
         }
     }
     left
@@ -1459,7 +1519,7 @@ impl Filter {
             (from, to) => {
                 let (from, to) = (from.unwrap_or(1870), to.unwrap_or(2200));
                 if from > to {
-                    return Err(Error::new("The first year comes after the last"));
+                    return Err(Error::new("The first year is later than the last year"));
                 }
                 Some((from, to))
             }
@@ -1516,7 +1576,7 @@ mod tests {
         let other = plain("Navidrome", Error::new("HTTP 500")).to_string();
         assert_eq!(
             other,
-            "Navidrome did not make the change. What it said: HTTP 500"
+            "Navidrome did not make the change. The error: HTTP 500"
         );
     }
 
@@ -1578,8 +1638,8 @@ mod tests {
                 .to_string()
         };
         assert!(refused(json!({"libraries": []})).contains("at least one library"));
-        assert!(refused(json!({"libraries": ["jellyfin:zz"]})).contains("not there"));
-        assert!(refused(json!({"libraries": ["photos:f1"]})).contains("not there"));
+        assert!(refused(json!({"libraries": ["jellyfin:zz"]})).contains("no longer exists"));
+        assert!(refused(json!({"libraries": ["photos:f1"]})).contains("no longer exists"));
         assert!(refused(json!({"streams": 0})).contains("devices signed in"));
         assert!(refused(json!({"streams": 9})).contains("devices signed in"));
         // Seerr reads 0 as "no limit": never sent.
@@ -1811,11 +1871,11 @@ mod tests {
         assert_eq!(member["marked"], json!(["aa", "bb"]));
         assert_eq!(member["navidrome"], "7");
         assert!(
-            left.iter().any(|l| l.starts_with("their Jellyfin login")),
+            left.iter().any(|l| l.starts_with("Their Jellyfin login")),
             "{left:?}"
         );
         assert!(
-            left.iter().any(|l| l.starts_with("their Navidrome login")),
+            left.iter().any(|l| l.starts_with("Their Navidrome login")),
             "{left:?}"
         );
         // Seerr is not set up here (no key): its users went with it.
@@ -1871,7 +1931,7 @@ mod tests {
         assert!(refused
             .unwrap_err()
             .to_string()
-            .starts_with("Navidrome did not answer, so Amy's"));
+            .starts_with("Navidrome did not answer. The Navidrome libraries of Amy"));
         assert_eq!(member, hiding());
     }
 

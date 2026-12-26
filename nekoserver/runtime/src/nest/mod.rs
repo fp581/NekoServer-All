@@ -210,11 +210,11 @@ pub fn run(args: &Args) -> Result<()> {
     let settings = common::json(&args.path("config")?, 64_000);
     if settings.as_object().is_none_or(|o| o.is_empty()) {
         return Err(Error::new(
-            "Family Nest's settings are missing. Run setup again",
+            "Family Nest's settings are missing. Run setup again: sudo bash install.sh",
         ));
     }
-    let (job, nest) =
-        job_and_nest(args.get("job")?).ok_or_else(|| Error::new("Unknown Family Nest job"))?;
+    let (job, nest) = job_and_nest(args.get("job")?)
+        .ok_or_else(|| Error::new("NekoServer doesn't know this Family Nest task"))?;
     let place = Place::from_settings(&settings)?.for_nest(&nest);
     place.prepare()?;
     match job {
@@ -236,7 +236,7 @@ pub fn run(args: &Args) -> Result<()> {
         }
         "pair" => page::pair_requested(&place),
         "kit" => page::kit_requested(&place),
-        _ => Err(Error::new("Unknown Family Nest job")),
+        _ => Err(Error::new("NekoServer doesn't know this Family Nest task")),
     }
 }
 
@@ -266,7 +266,7 @@ fn tick(place: &Place) -> Result<()> {
     match failed.is_empty() {
         true => Ok(()),
         false => Err(Error::new(&filled(
-            "Couldn't start {units}",
+            "NekoServer couldn't start {units}",
             &[("units", &listed(failed.iter().map(Technical), How::And))],
         ))),
     }
