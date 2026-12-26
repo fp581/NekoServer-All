@@ -43,6 +43,7 @@ mod system_update;
 mod testkit;
 mod updates;
 mod usb_app_settings;
+mod words;
 use common::{Error, Result};
 use nest::kit;
 use std::{collections::BTreeMap, env, path::PathBuf};
