@@ -343,6 +343,20 @@ def page_key(client):
     return loaded.get('apiKey') if isinstance(loaded, dict) else None
 
 
+# Seconds an app gets to close by itself before Docker ends it (less than docker() waits).
+RESTART_GRACE = 30
+
+
+def restart_container(app):
+    """Restart the app's container, not the app inside it. Asked through its own API, Sonarr
+    can start a second copy of itself beside the one its container starts: the copy the
+    container starts then finds the port taken, stops and is started again, without end."""
+    ids = running_containers(app, app)
+    if len(ids) != 1:
+        raise NotRunning(f'{store.CATALOG[app][0]} is not running, so it could not be restarted')
+    docker(['restart', '-t', str(RESTART_GRACE), ids[0]])
+
+
 def arr(client, entry, config, app):
     """The media manager's login, made when it has none. Returns NOT_TRIED_LET_IN when the
     saved password could not be tried, or None."""
@@ -370,8 +384,7 @@ def arr(client, entry, config, app):
         # restart (its settings page says "restart required"): until then there is no
         # sign-in page, and the password check below would find no session. Restart it and
         # wait for it to answer again.
-        client.call(arr_endpoint(app, '/system/restart'), 'POST')
-        time.sleep(5)
+        restart_container(app)
         wait(app, client, seconds=180)
     else:
         check(current.get('username') == entry['username'])
@@ -783,6 +796,20 @@ def door(project, value):
     return found[0]
 
 
+def running_containers(project, service):
+    """The ids of this service's running containers."""
+    return docker(
+        [
+            'ps',
+            '-q',
+            '--filter',
+            'label=com.docker.compose.project=neko-' + project,
+            '--filter',
+            'label=com.docker.compose.service=' + service,
+        ]
+    ).split()
+
+
 def verify_project(config, app, quarantined=False):
     """Prove the local port belongs to this managed app before sending a secret; returns
     that port. Normally the app's own fixed port. With `quarantined` (the weekly update's
@@ -796,16 +823,7 @@ def verify_project(config, app, quarantined=False):
     stopped = NotRunning(f'{store.CATALOG[project][0]} is not running: the step that starts it did not finish')
     if not manifest.is_file():
         raise stopped  # its step stopped before it was set up at all (Immich's release not found, say)
-    ids = docker(
-        [
-            'ps',
-            '-q',
-            '--filter',
-            'label=com.docker.compose.project=neko-' + project,
-            '--filter',
-            'label=com.docker.compose.service=' + service,
-        ]
-    ).split()
+    ids = running_containers(project, service)
     if not ids:
         # Said as what it is (the app never started), not as "identity check did not
         # match", which would send a beginner to sign in to an app that is not there.
