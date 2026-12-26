@@ -883,6 +883,16 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(self.libraries(client)[0]['status'], 'pass')
         self.assertEqual({method for method, _ in client.calls}, {'GET'})
 
+    def test_a_library_jellyfin_adds_slowly_is_waited_for(self):
+        class Slow(Jellyfin):
+            def call(self, endpoint, method='GET', payload=None):
+                super().call(endpoint, method, payload)
+                if method == 'POST':
+                    raise media_libraries.AppUnavailable('jellyfin')  # it goes on adding it
+                return self.libraries
+
+        self.assertEqual(self.libraries(Slow()), [{'check': 'jellyfin:existing:movies', 'status': 'pass'}])
+
     def test_the_folder_in_a_library_of_another_kind_is_not_passed(self):
         """A library of the wrong kind (the films folder in a music library) does not pass on
         its path alone."""

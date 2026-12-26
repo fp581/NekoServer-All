@@ -1270,9 +1270,7 @@ def jellyfin_library(client, config, entry, kind, apply, how):
     if not apply:
         return media_libraries.row(check_name, 'needs_setup', 'Preview: library would be created')
     asked = {'name': name, 'collectionType': kind, 'paths': path, 'refreshLibrary': 'true'}
-    client.call(
-        '/Library/VirtualFolders?' + urllib.parse.urlencode(asked), 'POST', media_libraries.new_library_options()
-    )
+    media_libraries.ask_for_library(client, asked, lambda: there(media_libraries.folders(client)))
     if not there(media_libraries.folders(client)):
         raise RuntimeError('Library creation was not retained')
     if on_share:
