@@ -38,7 +38,7 @@ import xml.etree.ElementTree as ET  # nosemgrep: python.lang.security.use-defuse
 from pathlib import Path
 
 import jellyfin_requests
-from media_libraries import SetupRequired, folders, row
+from media_libraries import SetupRequired, ask_for_library, folders, row
 from neko_common import SHARED, app_port, atomic_write, local_opener, media_services, read_settings, safe_path
 
 NAME = 'P2P Stream'
@@ -230,13 +230,18 @@ def ensure_libraries(client, root, log):
         if path in known:
             scan = scan or (lists_nothing(client, known[path]) and holds_titles(root, folder))
             continue
-        query = urllib.parse.urlencode({'name': name, 'collectionType': kind, 'paths': path, 'refreshLibrary': 'false'})
-        client.call('/Library/VirtualFolders?' + query, 'POST', {'LibraryOptions': {'EnableRealtimeMonitor': True}})
+        asked = {'name': name, 'collectionType': kind, 'paths': path, 'refreshLibrary': 'false'}
+        ask_for_library(client, asked, lambda path=path: library_at(client, path))
         log(f'jellyfin: made the library "{name}" for what you find and stream')
         scan = True
     if scan:
         client.call('/Library/Refresh', 'POST')
         log('jellyfin: scanning the libraries, so what you find and stream appears in them')
+
+
+def library_at(client, path):
+    """Jellyfin's library with the folder `path`, once it is added (it has its ID then)."""
+    return next((f for f in folders(client) if path in f['Locations'] and f.get('ItemId')), None)
 
 
 def lists_nothing(client, library):

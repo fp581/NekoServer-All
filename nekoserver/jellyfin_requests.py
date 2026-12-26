@@ -19,7 +19,7 @@ from http import HTTPStatus
 import time
 import urllib.parse
 
-from media_libraries import SetupRequired, http_status, row, seerr_key
+from media_libraries import AppHTTPError, AppUnavailable, SetupRequired, row, seerr_key
 
 NAME = 'Jellyfin Enhanced'
 # The plugin's own ID (its manifest): it is installed and found by this, never by a name
@@ -64,16 +64,28 @@ def wait_for(late, check, clock, sleep):
         sleep(5)
 
 
-NO_BUILD = (
-    'Jellyfin found no {name} for this Jellyfin version in the plugin repository (or could not '
-    'reach it): {waits}. Setup tries again when it runs next'
+class PluginNotInstalled(SetupRequired):
+    """Jellyfin could not get a plugin from GitHub, however often it was asked."""
+
+
+# Jellyfin answers 404 both when the plugin's list on GitHub could not be read and when the
+# list has no version for this Jellyfin, so neither is claimed.
+NOT_FOUND = (
+    'Jellyfin could not find {name} in the plugin list on GitHub. The list could not be read just now, or it has no '
+    'version for this Jellyfin yet. For now, {waits}. Setup tries again when it runs next'
 )
 WAITS = 'searching and asking for films in Jellyfin waits; Seerr itself works as before'
 NOT_DOWNLOADED = 'Jellyfin could not download {name} from GitHub just now: {waits}. Setup tries again when it runs next'
+# What Jellyfin answers when it could not get the plugin from GitHub, and what is said once
+# asking again did not help. Both can pass by themselves: GitHub refused or cut off the
+# download (500) in 2 of 3 CI runs on 2026-12-01, and answered the list with "503
+# Backend.max_conn reached" (404) on 2026-12-26, with the same Jellyfin and plugins as
+# runs that passed.
+NOT_FROM_GITHUB = {HTTPStatus.NOT_FOUND: NOT_FOUND, HTTPStatus.INTERNAL_SERVER_ERROR: NOT_DOWNLOADED}
 # What install says while it waits, by the seconds or minutes.
-DOWNLOAD_AGAIN = {
-    'one': 'jellyfin: {name} could not be downloaded yet; trying again in {count} second.',
-    'other': 'jellyfin: {name} could not be downloaded yet; trying again in {count} seconds.',
+INSTALL_AGAIN = {
+    'one': 'jellyfin: {name} could not be installed yet; trying again in {count} second.',
+    'other': 'jellyfin: {name} could not be installed yet; trying again in {count} seconds.',
 }
 NOT_INSTALLED_IN_TIME = {
     'one': 'Jellyfin did not install {name} within {count} minute; run setup again.',
@@ -83,8 +95,26 @@ NOT_STARTED_IN_TIME = {
     'one': 'Jellyfin did not start again with {name} within {count} minute; run setup again.',
     'other': 'Jellyfin did not start again with {name} within {count} minutes; run setup again.',
 }
-DOWNLOAD_TRIES = 3
-DOWNLOAD_PAUSE = 30  # seconds between the tries
+INSTALL_TRIES = 3
+INSTALL_PAUSE = 30  # seconds between the tries
+
+
+def ask_to_install(client, endpoint, name, waits, log, sleep):
+    """Jellyfin asked to install the plugin, and again after a pause while it cannot get
+    it from GitHub. An install slower than one call is waited for goes on in Jellyfin."""
+    for tries_left in reversed(range(INSTALL_TRIES)):
+        try:
+            client.call(endpoint, 'POST')
+            return
+        except AppUnavailable:
+            return  # install() looks for the plugin until it is there
+        except AppHTTPError as exc:
+            if exc.status not in NOT_FROM_GITHUB:
+                raise
+            if not tries_left:
+                raise PluginNotInstalled(filled(NOT_FROM_GITHUB[exc.status], name=name, waits=waits)) from None
+        log(counted(INSTALL_PAUSE, INSTALL_AGAIN, name=name))
+        sleep(INSTALL_PAUSE)
 
 
 def install(client, log, clock, sleep, name=NAME, guid=GUID, repository=REPOSITORY, waits=WAITS):
@@ -97,24 +127,7 @@ def install(client, log, clock, sleep, name=NAME, guid=GUID, repository=REPOSITO
     if not any(isinstance(r, dict) and r.get('Url') == repository for r in repositories):
         client.call('/Repositories', 'POST', [*repositories, {'Name': name, 'Url': repository, 'Enabled': True}])
     query = urllib.parse.urlencode({'assemblyGuid': guid, 'repositoryUrl': repository})
-    for attempt in range(1, DOWNLOAD_TRIES + 1):
-        try:
-            client.call(f'/Packages/Installed/{urllib.parse.quote(name)}?{query}', 'POST')
-            break
-        except RuntimeError as exc:
-            if http_status(exc) == HTTPStatus.NOT_FOUND:
-                # Jellyfin finds no build of it for this Jellyfin (a new Jellyfin, a day
-                # before the plugin's build for it), or could not read the repository.
-                raise SetupRequired(NO_BUILD.format(name=name, waits=waits)) from None
-            if http_status(exc) != HTTPStatus.INTERNAL_SERVER_ERROR:
-                raise
-            # Jellyfin downloads the plugin from GitHub, and answers 500 when that download
-            # is refused or cut off: 2 of 3 CI runs on 2026-12-01, with the same Jellyfin
-            # and plugin as runs that passed. Tried again after a pause, then left for later.
-            if attempt == DOWNLOAD_TRIES:
-                raise SetupRequired(NOT_DOWNLOADED.format(name=name, waits=waits)) from None
-            log(counted(DOWNLOAD_PAUSE, DOWNLOAD_AGAIN, name=name))
-            sleep(DOWNLOAD_PAUSE)
+    ask_to_install(client, f'/Packages/Installed/{urllib.parse.quote(name)}?{query}', name, waits, log, sleep)
     wait_for(counted(WAIT // 60, NOT_INSTALLED_IN_TIME, name=name), lambda: installed(client, guid), clock, sleep)
     log(filled('jellyfin: {name} installed; Jellyfin starts again for it (about a minute).', name=name))
     client.call('/System/Restart', 'POST')
