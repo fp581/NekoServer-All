@@ -2,7 +2,7 @@
 drive or its backup drive. network_storage.py finds the shared folders and asks which
 one is which; this file holds what an NFS folder is to NekoServer.
 
-NFS is not a disk. The NAS keeps the filesystem and this PC sees its files over the
+NFS is not a disk. The NAS keeps the filesystem and this server sees its files over the
 network, so there is no device, nothing to format and no UUID:
 - A shared folder is named by its address, "192.168.1.20:/volume1/media" (the NAS, then
   the folder as the NAS calls it). Where the rest of NekoServer names a drive by its
@@ -18,7 +18,7 @@ network, so there is no device, nothing to format and no UUID:
   on the NAS.
 - The media drive is mounted at every start once the network is up, and again by
   itself the first time it is used after the NAS was away (a systemd automount), so a
-  NAS that is off never keeps this PC from starting. A write waits for a NAS that
+  NAS that is off never keeps this server from starting. A write waits for a NAS that
   stopped answering (`hard`) instead of failing half-way.
 """
 
@@ -33,6 +33,7 @@ import sys
 from pathlib import Path
 
 from neko_common import in_english
+from translatable import filled, technical
 
 TRANSPORT = 'nfs'
 PORT = 2049  # NFS's port
@@ -44,12 +45,13 @@ FOLDER = re.compile(r'(/[A-Za-z0-9_+@~-][A-Za-z0-9_.+@~-]*)+')
 # The same, in words for a person whose folder is called otherwise ("My Films", "Música").
 FOLDER_RULE = (
     'NekoServer can use only a shared folder whose name has no spaces and only the letters A to Z, digits and '
-    '. _ - + @ ~ (it goes into /etc/fstab as it is)'
+    '. _ - + @ ~ (the name goes into /etc/fstab as it is).'
 )
 HOST = re.compile(r'(\d{1,3}(\.\d{1,3}){3}|[A-Za-z0-9][A-Za-z0-9.-]{0,252})')
 
 WHAT_FOR = (
-    'A folder shared over NFS is for films, music and backups. The apps and their databases stay on the SSD in this PC.'
+    'A folder shared over NFS is for films, shows, music and backups. The apps and their databases stay on the apps drive, '
+    'which is connected to this server itself.'
 )
 
 
@@ -66,7 +68,10 @@ def parts(export):
     """(host, folder) of a shared folder's address; RuntimeError when it is not one."""
     host, _, folder = str(export).partition(':')
     if address(host, folder) != export:
-        raise RuntimeError(f'Not the address of a folder shared over NFS (NAS:/folder): {export}')
+        raise RuntimeError(
+            f'"{export}" in my-config.json is not the address of a folder shared over NFS, which looks like '
+            '192.168.1.20:/volume1/media. Setup stops until it is fixed.'
+        )
     return host, folder
 
 
@@ -127,7 +132,10 @@ def options(fstype):
 def fstab_line(export, mountpoint, fstype):
     """The line that mounts the media drive's shared folder at every start."""
     if any(c.isspace() for c in mountpoint):
-        raise RuntimeError('Mountpoint cannot contain whitespace')
+        raise RuntimeError(
+            f'A drive cannot open at a folder with a space in its name: {mountpoint}. Change that folder in '
+            'my-config.json, then run setup again.'
+        )
     return f'{export} {mountpoint} nfs {options(fstype)},{AT_START} 0 0'
 
 
@@ -168,7 +176,7 @@ def answers(host, timeout=5, port=PORT):
 
 
 def this_pc(host, port=PORT):
-    """This PC's address as the NAS sees it (the one its NFS permissions must allow), or
+    """This server's address as the NAS sees it (the one its NFS permissions must allow), or
     '' when it can't be told. No packet is sent: a UDP socket is only pointed at the NAS."""
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
@@ -249,7 +257,7 @@ def mount_for_test(export, folder, run=subprocess.run):
         try:
             done = run_tool(mount, 90, run)
         except subprocess.TimeoutExpired:
-            said.append('no answer from the NAS within 90 seconds')
+            said.append('no answer within 90 seconds')
             continue
         if done.returncode == 0:
             return fstype
@@ -259,22 +267,42 @@ def mount_for_test(export, folder, run=subprocess.run):
 
 
 def mount_refused(export, said):
-    """Why the NAS would not let this PC mount the folder, with what to change there."""
+    """Why the NAS would not let this server mount the folder, with what to change there."""
     host, folder = parts(export)
     words = ' / '.join(dict.fromkeys(said))
-    me = this_pc(host)
-    me = f" ({me})" if me else ''
+    named = {'export': technical(export), 'folder': technical(folder), 'me': address_words(host)}
     low = words.lower()
     if 'access denied' in low or 'permission denied' in low or 'operation not permitted' in low:
-        fix = f"On the NAS, allow this PC's address{me} to use that shared folder over NFS, with read and write access"
+        why = NOT_ALLOWED
     elif 'no such file' in low:
-        fix = (
-            f'On the NAS, check the name of the shared folder as its NFS settings show it (its full path, such as '
-            f'/volume1/media; {folder} was not found)'
-        )
+        why = NOT_FOUND
     else:
-        fix = 'On the NAS, check that NFS is switched on (version 4, or 3) and that this PC may use that shared folder'
-    return f'The NAS would not let this PC open {export} ({words}). {fix}, then run setup again. Nothing was changed.'
+        why = NOT_OPENED
+    return ' '.join([filled(why, **named), filled(MOUNT_SAID, said=technical(words))])
+
+
+def address_words(host):
+    """This server as the NAS's settings name it: "this server (192.168.1.30)"."""
+    me = this_pc(host)
+    return filled('this server ({address})', address=technical(me)) if me else 'this server'
+
+
+# Why a shared folder did not open, by what mount said.
+NOTHING_TOUCHED = 'Setup changed no drive and none of your files.'  # tools for the NAS may be installed by then
+AGAIN = 'then run setup again. ' + NOTHING_TOUCHED
+NOT_ALLOWED = (
+    'The NAS does not allow this server to open {export}. On the NAS, allow {me} to use that shared folder over NFS, with '
+    'read and write access, ' + AGAIN
+)
+NOT_FOUND = (
+    'The NAS has no shared folder {folder}, so setup could not open {export}. On the NAS, look up the full path of the '
+    'folder in its NFS settings (such as /volume1/media), then run setup again and type that. ' + NOTHING_TOUCHED
+)
+NOT_OPENED = (
+    'Setup could not open {export}. On the NAS, check that NFS is switched on (version 4, or 3) and that {me} may use that '
+    'shared folder, ' + AGAIN
+)
+MOUNT_SAID = 'mount said: {said}'
 
 
 def try_out(folder, export, uid, gid, as_user=None):
@@ -285,8 +313,8 @@ def try_out(folder, export, uid, gid, as_user=None):
         spot.mkdir(mode=0o755)
     except FileExistsError:
         raise Refused(
-            f'A folder named {spot.name} is in {export} already, and NekoServer left it as it is. Look at it, and '
-            f'remove it if you do not need it, {AGAIN}'
+            f'Setup tests a shared folder in a small folder of its own, but {export} already has one with that name '
+            f'({spot.name}). Setup left it as it is. Remove it if you do not need it, {AGAIN}'
         ) from None
     except OSError as exc:
         raise not_written(exc, export) from None
@@ -299,19 +327,24 @@ def try_out(folder, export, uid, gid, as_user=None):
         shutil.rmtree(spot, ignore_errors=True)
 
 
-AGAIN = 'then run setup again. Nothing was changed.'
-
-
 def not_written(exc, export):
     """The refusal for a write to the shared folder that failed."""
     if exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
-        me = this_pc(parts(export)[0])
         return Refused(
-            f'This PC may read {export} but not write to it ({exc.strerror}). On the NAS, give this PC'
-            f"{' (' + me + ')' if me else ''} read and write access to that shared folder in its NFS "
-            f'permissions, and do not turn its administrator into a guest ("root squash"), {AGAIN}'
+            filled(
+                'This server may open {export}, but not write to it, so it cannot be used as a drive. On the NAS, give '
+                '{me} read and write access in the NFS permissions of that shared folder, and do not turn its '
+                'administrator into a guest ("root squash"), {again} The error: {error}',
+                export=technical(export),
+                me=address_words(parts(export)[0]),
+                again=AGAIN,
+                error=technical(exc.strerror),
+            )
         )
-    return Refused(f'Writing to {export} failed ({exc.strerror}). Check the NAS, {AGAIN}')
+    return Refused(
+        f'Setup could not write a test file to {export}, so it cannot be used as a drive. Check the NAS and its disks, '
+        f'{AGAIN} The error: {exc.strerror}'
+    )
 
 
 def root_writes(spot, export):
@@ -326,7 +359,10 @@ def root_writes(spot, export):
     except OSError as exc:
         raise not_written(exc, export) from None
     if back != CONTENT:
-        raise Refused(f'A file written to {export} did not read back the same. Check the NAS and its disks, {AGAIN}')
+        raise Refused(
+            f'A test file written to {export} did not read back the same, so files there would not be safe. Check the NAS '
+            f'and its disks, {AGAIN}'
+        )
     # Setup runs as root: on a NAS that squashes root the file belongs to its guest account.
     if note.stat().st_uid != os.geteuid():
         raise Refused(squashed(export))
@@ -337,9 +373,9 @@ CONTENT = b'NekoServer checks that this shared folder keeps files as they are wr
 
 def squashed(export):
     return (
-        f'The NAS turns this PC\'s administrator (root) into a guest on {export} ("root squash"), so a backup '
-        'kept there could not record who owns each file, and a restore would hand every file to the wrong '
-        'account. On the NAS, switch that off for this PC in the shared folder\'s NFS permissions (it is called '
+        f'The NAS turns this server\'s administrator (root) into a guest on {export} ("root squash"). A backup '
+        'kept there could not record who owns each file, and a restore would give every file to the wrong '
+        'account. On the NAS, switch that off for this server in the shared folder\'s NFS permissions (it is called '
         f'"no_root_squash", "Squash: no mapping" or "Maproot user: root", depending on the NAS), {AGAIN}'
     )
 
@@ -355,20 +391,22 @@ def owner_kept(spot, export, uid, gid):
         if exc.errno in (errno.EPERM, errno.EACCES, errno.EINVAL):
             raise Refused(squashed(export)) from None
         raise Refused(
-            f'Setting who owns a folder on {export} failed ({exc.strerror}). Check the NAS, {AGAIN}'
+            f'Setup could not set who owns a test folder on {export}, which the apps need. Check the NAS, {AGAIN} The '
+            f'error: {exc.strerror}'
         ) from None
     seen = mine.stat()
     if (seen.st_uid, seen.st_gid) != (uid, gid):
         raise Refused(
-            f'The NAS does not keep who owns a file on {export}: one given to the apps\' account ({uid}:{gid}) came '
-            f'back as {seen.st_uid}:{seen.st_gid} (it stores every file as one account, "all squash" or "map all '
-            f'users"). On the NAS, switch that mapping off for this PC in the shared folder\'s NFS permissions, {AGAIN}'
+            f'The NAS does not keep who owns a file on {export}: a test folder given to the account of the apps '
+            f'({uid}:{gid}) came back as {seen.st_uid}:{seen.st_gid}. It stores every file as one account ("all squash" '
+            'or "map all users"). On the NAS, switch that off for this server in the shared folder\'s NFS permissions, '
+            f'{AGAIN}'
         )
     if seen.st_mode & 0o7777 != 0o2770:
         raise Refused(
             f'The NAS does not keep the permissions of a file on {export} (set to 2770, read back as '
-            f'{seen.st_mode & 0o7777:o}): it is most likely a Windows-style (NTFS, exFAT or FAT) disk shared over '
-            f'NFS. Share a folder on a Linux-style volume of the NAS (ext4, Btrfs, XFS or ZFS), {AGAIN}'
+            f'{seen.st_mode & 0o7777:o}). Most likely it is on a disk formatted for Windows (NTFS, exFAT or FAT). Share a '
+            f'folder on a volume of the NAS formatted for Linux (ext4, Btrfs, XFS or ZFS), {AGAIN}'
         )
 
 
@@ -442,21 +480,21 @@ def apps_user_works(spot, export, uid, gid, as_user):
     kind, _, detail = said.partition(' ')
     if kind == 'owner':
         raise Refused(
-            f'A file the apps\' account ({uid}:{gid}) wrote to {export} belongs to {detail} there: the NAS maps '
-            'every account to one of its own ("all squash" or "map all users"). On the NAS, switch that mapping '
-            f'off for this PC in the shared folder\'s NFS permissions, {AGAIN}'
+            f'A test file the account of the apps ({uid}:{gid}) wrote to {export} belongs to {detail} there: the NAS '
+            'maps every account to one of its own ("all squash" or "map all users"). On the NAS, switch that off for '
+            f'this server in the shared folder\'s NFS permissions, {AGAIN}'
         )
     if kind in ('lock', 'shared'):
         why = detail or 'a lock one program held was given to another as well'
         raise Refused(
-            f'File locks do not work on {export} ({why}). The apps and the backups use them to keep two '
-            'programs from writing one file at once. On the NAS, switch on NFS version 4 (4.1 where it is '
-            f'offered), or its lock service for version 3 (NLM, "lockd"), {AGAIN}'
+            f'File locks do not work on {export}. The apps and the backups need them, so that two programs never write '
+            'one file at once. On the NAS, switch on NFS version 4 (4.1 where it is offered), or its lock service for '
+            f'version 3 (NLM, "lockd"), {AGAIN} The error: {why}'
         )
     raise Refused(
-        f'The apps\' account ({uid}:{gid}) could not use a folder of its own on {export} ({said}). On the NAS, '
-        'check the shared folder\'s NFS permissions, and that its top level lets other accounts pass '
-        f'(permissions 755), {AGAIN}'
+        f'The account of the apps ({uid}:{gid}) could not use a test folder of its own on {export}. On the NAS, check the '
+        'shared folder\'s NFS permissions, and that its top level lets other accounts pass (permissions 755), '
+        f'{AGAIN} The error: {said}'
     )
 
 
@@ -466,7 +504,7 @@ def room(folder, export):
     size, free = seen.f_blocks * seen.f_frsize, seen.f_bavail * seen.f_frsize
     if size <= 0 or free > size or size >= 2**62:
         raise Refused(
-            f'The NAS reports no usable size for {export} (size {size} bytes, free {free}), so NekoServer could '
-            f'not tell when it runs full. Check the shared folder (and its quota) on the NAS, {AGAIN}'
+            f'The NAS gives no size that makes sense for {export} ({size} bytes, {free} free), so NekoServer could not '
+            f'tell when it is full. Check the shared folder and its quota on the NAS, {AGAIN}'
         )
     return {'size': size, 'free': free}
