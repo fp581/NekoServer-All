@@ -2821,6 +2821,13 @@ body.tv {
 .ask-form ~ .hint {
   margin-top: 10px;
 }
+/* An error's code stays beside its words on a phone too: wrapped, some stood above them. */
+#error-codes .row {
+  flex-wrap: nowrap;
+}
+#error-codes .row > div {
+  min-width: 0;
+}
 /* A button among cards keeps its own size: stretched, it looked like a card. */
 .card-grid > .button,
 .nest-page > .button {
