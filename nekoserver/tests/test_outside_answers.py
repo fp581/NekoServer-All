@@ -66,17 +66,18 @@ class OutsideAnswerTests(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(RuntimeError) as said:
                 neko_common.fetch(self.base + path, 'Finding the current Immich release', 100_000, 10)
             self.assertIn(
-                'Finding the current Immich release: the answer from ' + self.base + path, str(said.exception)
+                'Finding the current Immich release did not work: the answer from ' + self.base + path,
+                str(said.exception),
             )
-            self.assertIn('try again later', str(said.exception))
-        with self.assertRaisesRegex(RuntimeError, 'is larger than expected; try again later'):
+            self.assertIn('Run setup again later', str(said.exception))
+        with self.assertRaisesRegex(RuntimeError, 'is much larger than expected.*Run setup again later'):
             neko_common.fetch(self.base + '/big', 'Downloading Immich v1.2.3\'s compose file', 1000, 10)
 
     def test_an_answer_that_trickles_in_stops_at_the_time_limit(self):
         """The time limit is for the whole answer, not per read: a server sending a byte a second
         must not keep setup waiting for good."""
         started = time.monotonic()
-        with self.assertRaisesRegex(RuntimeError, r'answered too slowly \(not within 2 seconds\); try again later'):
+        with self.assertRaisesRegex(RuntimeError, r'did not answer in full within 2 seconds. Run setup again later'):
             neko_common.fetch(self.base + '/drip', 'Finding the current Nextcloud release', 100_000, 2)
         self.assertLess(time.monotonic() - started, 6)
 

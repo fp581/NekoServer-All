@@ -230,7 +230,7 @@ class PlainWordsTests(unittest.TestCase):
         with mock.patch.object(dashboard, 'port_free', side_effect=lambda port: port != 8090):
             spare = dashboard.choose_port(ctx, 8090, running=1)  # the dashboard is not running yet
         self.assertNotEqual(spare, 8090)
-        self.assertIn('kept in the settings', said[0])
+        self.assertIn('Setup saved that', said[0])
         self.assertNotIn('my-config.json', said[0])
 
 

@@ -196,7 +196,7 @@ class SetupTests(unittest.TestCase):
         _, lines = self.setup(tools, plan=['samba'], config={**CONFIG, 'gateway': {'lan_ports': {'portal': 9090}}})
         self.assertNotIn('boolean -m --on samba_export_all_rw', tools.imported)
         self.assertNotIn('port -a -t http_port_t -p tcp 9090', tools.imported)
-        self.assertTrue(any('port 9090 is labelled websm_port_t already' in line for line in lines))
+        self.assertTrue(any('port 9090 already has the label websm_port_t' in line for line in lines))
         self.assertEqual(json.loads(self.record.read_text())['switches'], [])  # not NekoServer's to turn off
 
     def test_a_failing_command_stops_the_step_with_its_reason(self):
@@ -207,7 +207,7 @@ class SetupTests(unittest.TestCase):
                 return SimpleNamespace(returncode=1, stdout='', stderr='nekoserver.te:5: syntax error')
             return FakeTools()(argv, **kwargs)
 
-        with self.assertRaisesRegex(RuntimeError, 'checkmodule .* failed: nekoserver.te:5: syntax error'):
+        with self.assertRaisesRegex(RuntimeError, 'checkmodule said: nekoserver.te:5: syntax error'):
             self.setup(failing)
 
     def test_what_was_added_is_recorded_when_a_later_command_fails(self):
@@ -239,7 +239,7 @@ class SetupTests(unittest.TestCase):
 
         done, lines = self.setup(refusing)
         self.assertTrue(done)
-        self.assertTrue(any('The lighting (OpenRGB) may be refused' in line for line in lines))
+        self.assertTrue(any('SELinux may block the RGB lighting (OpenRGB)' in line for line in lines))
         self.assertEqual(len(json.loads(self.record.read_text())['port_labels']), 2)
 
     def test_a_family_without_an_selinux_adapter_adds_nothing(self):

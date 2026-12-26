@@ -2,12 +2,12 @@
 
 import native_runtime
 import subprocess
-from neko_common import PHOTO_SCHEDULE_DEFAULT, RESUME_TIMEOUT, SYSTEMD_UNITS
+from neko_common import PHOTO_SCHEDULE_DEFAULT, RESUME_TIMEOUT, SYSTEMD_UNITS, not_ours
 from pathlib import Path
 from neko_common import safe_path, relative_path, atomic_write, host_timezone, forget_last_run, immich_wanted, job_times
 
 DEPENDENCIES = ['photos']
-DESCRIPTION = 'Weekly additive archival of SSD Immich originals and database backup'
+DESCRIPTION = 'Copy your photos and the Immich database to the media and backups drive every week'
 
 
 def command_line(binary, guard, data, media, age, archive, keep):
@@ -79,7 +79,7 @@ def install_resume(binary, guard, data):
     resume = SYSTEMD_UNITS / (RESUME + SERVICE)
     text = resume_unit(binary, guard, data)
     if resume.exists() and f'Description={RESUME}' not in resume.read_text():
-        raise RuntimeError(f'Unmanaged existing unit: {resume}')
+        raise RuntimeError(not_ours(resume))
     safe_path(resume)
     atomic_write(resume, text, 0o644)
 
@@ -113,8 +113,9 @@ def switch_off(ctx, units=None, run=subprocess.run):
 
     removed = remove([Path(units or SYSTEMD_UNITS) / name for name in UNITS], run, ctx.log)
     ctx.log(
-        'Photo backup to the HDD: Immich is switched off, so there is nothing to keep'
-        + ('; its schedules were removed' if removed else '')
+        'Photo backup to the media drive: off now, because Immich is switched off. The copies made so far stay.'
+        if removed
+        else 'Photo backup to the media drive: off, because Immich is switched off.'
     )
 
 
@@ -124,7 +125,10 @@ def archive_timing(opts):
     interval = opts.get('archive_interval_minutes', 360)
     age = opts.get('archive_min_age_seconds', 600)
     if not isinstance(interval, int) or interval < 15 or not isinstance(age, int) or age < 60:
-        raise RuntimeError('Invalid archive interval/age')
+        raise RuntimeError(
+            '"archive_interval_minutes" (15 or more) and "archive_min_age_seconds" (60 or more) under "photos" in '
+            'my-config.json must be whole numbers. Setup stops until they are fixed.'
+        )
     return interval, age
 
 
@@ -135,7 +139,7 @@ def write_managed_unit(name, target, content):
         previous = target.read_text()
         # Require this unit's exact managed description before updating it.
         if f'Description={name}' not in previous:
-            raise RuntimeError(f'Unmanaged existing unit: {target}')
+            raise RuntimeError(not_ours(target))
     safe_path(target)
     forget_last_run(target)  # a timer created again must not run every missed night at once
     atomic_write(target, content, 0o644)
@@ -153,7 +157,7 @@ PRESERVATION_ON = {
 
 def run(ctx):
     if not ctx.apply:
-        ctx.log('Photo preservation: apply installs the configured weekly originals/database timer')
+        ctx.log('This run only looked: the photo backup was not changed.')
         return
     cfg = ctx.config
     data = Path(cfg['data_mount'])
@@ -175,7 +179,9 @@ def run(ctx):
     base = command_line(binary, guard, data, media, age, archive, keep)
     schedule = opts.get('backup_schedule', PHOTO_SCHEDULE_DEFAULT)
     if schedule not in ('legacy', 'weekly'):
-        raise RuntimeError('Invalid photo backup schedule')
+        raise RuntimeError(
+            '"backup_schedule" under "photos" in my-config.json must be "weekly" or "legacy". Setup stops until it is fixed.'
+        )
     if schedule == 'weekly':
         from modules._schedules import retire
 

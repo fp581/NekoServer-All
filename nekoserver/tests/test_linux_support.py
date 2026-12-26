@@ -58,24 +58,26 @@ class SaidTests(unittest.TestCase):
         for release in (DEBIAN_12, UBUNTU_24, FEDORA):
             said = linux_support.said(release)
             self.assertIn(release['PRETTY_NAME'], said)
-            self.assertIn('counts as tested', said)
+            self.assertIn('How well NekoServer supports it: Tested, ', said)
             self.assertNotIn('experimental', said)
 
     def test_an_experimental_linux_is_called_experimental_with_what_to_do(self):
         # A newer release than the tested one, a derivative, the other families.
         for release in (DEBIAN_13, MINT, CACHYOS, ROCKY, TUMBLEWEED):
             said = linux_support.said(release)
-            self.assertIn(release['PRETTY_NAME'] + ', which NekoServer counts as experimental', said)
-            self.assertIn('keep a backup you have tried restoring', said)
+            self.assertIn(
+                'This server runs ' + release['PRETTY_NAME'] + '. How well NekoServer supports it: Experimental', said
+            )
+            self.assertIn('keep a backup elsewhere and test restoring from it', said)
 
     def test_a_linux_not_in_the_table_is_never_called_tested(self):
         said = linux_support.said(UNKNOWN)
         self.assertIn('Nobara Linux 42', said)
         self.assertIn('not in the list', said)
-        self.assertNotIn('counts as tested', said)
-        self.assertIn('keep a backup you have tried restoring', said)
+        self.assertNotIn('How well NekoServer supports it: Tested, ', said)
+        self.assertIn('keep a backup elsewhere and test restoring from it', said)
         # A system that does not even say its name.
-        self.assertTrue(linux_support.said({}).startswith('This PC runs a Linux'))
+        self.assertTrue(linux_support.said({}).startswith('This server runs a Linux'))
 
     def test_one_line_in_plain_sentences(self):
         for release in (DEBIAN_12, TUMBLEWEED, UNKNOWN, {}):

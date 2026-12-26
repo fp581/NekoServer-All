@@ -1135,7 +1135,7 @@ class QbitMusicCategoryTests(unittest.TestCase):
         import qbit_setup
 
         fake = self.Fake('/data/downloads', [{'name': 'album'}])
-        with self.assertRaisesRegex(RuntimeError, 'not /data/downloads/music'):
+        with self.assertRaisesRegex(RuntimeError, 'not to /data/downloads/music'):
             qbit_setup.configure('u', 'p', apply=True, client=fake, output=lambda *_: None)
         self.assertEqual(fake.edits, [])
 
@@ -1162,7 +1162,7 @@ class QbitMusicCategoryTests(unittest.TestCase):
             return real(endpoint, form, json_result)
 
         fake.call = forgetful
-        with self.assertRaisesRegex(RuntimeError, 'did not retain'):
+        with self.assertRaisesRegex(RuntimeError, 'did not keep the download folders'):
             qbit_setup.configure('u', 'p', apply=True, client=fake, output=lambda *_: None)
 
     def test_shared_folder_is_fine_for_tv_and_movies(self):
@@ -1206,7 +1206,7 @@ class NextcloudOffTests(unittest.TestCase):
             self.assertEqual(calls[0][-1], 'stop')
             self.assertIn('neko-nextcloud', calls[0])
             self.assertNotIn('down', calls[0])  # containers stopped, never removed with their data
-            self.assertTrue(any('Kept: your files' in m for m in ctx.logs))
+            self.assertTrue(any('Nextcloud is switched off and stopped. Your files' in m for m in ctx.logs))
 
     def test_it_is_stopped_only_under_the_maintenance_lock(self):
         from contextlib import contextmanager
@@ -1244,7 +1244,7 @@ class NextcloudOffTests(unittest.TestCase):
                 journal.write_text('{}')
                 events.clear()
                 context = Ctx(data)
-                with self.assertRaisesRegex(RuntimeError, 'monthly update stopped half way'):
+                with self.assertRaisesRegex(RuntimeError, 'app update stopped half way'):
                     nextcloud.stop_installed(context, lambda args: events.append(args[-1]), hold, journal)
                 self.assertEqual(events, ['locked', 'released'])
 
@@ -1412,7 +1412,7 @@ class InterruptedSetupTests(unittest.TestCase):
             # With a database already there the missing password matters: stop and keep files.
             (folder / '.env').unlink()
             (data / 'ssd/appdata/immich/postgres/PG_VERSION').write_text('16')
-            with self.assertRaisesRegex(RuntimeError, 'database, but its settings file .\.env. is missing'):
+            with self.assertRaisesRegex(RuntimeError, 'has a database .* its settings file .\.env., .* is missing'):
                 self.immich(data)
             self.assertTrue((folder / 'compose.yaml').exists())
 
@@ -1499,7 +1499,7 @@ class InterruptedSetupTests(unittest.TestCase):
             # Once the database holds data, an incomplete setup is kept for a person to inspect.
             (folder / 'managed.json').unlink()
             (data / 'ssd/appdata/nextcloud/postgres/PG_VERSION').write_text('16')
-            with self.assertRaisesRegex(RuntimeError, 'it already has data'):
+            with self.assertRaisesRegex(RuntimeError, 'already holds data'):
                 self.nextcloud(data)
             self.assertTrue((folder / 'compose.yaml').exists())
 

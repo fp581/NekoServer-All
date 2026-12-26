@@ -88,7 +88,6 @@ ALLOWED = {
     'modules/family_nest.py: confirmed_stop': 'the typed confirmation "switch off" (a token, phase1-rules.md rule 5)',
     'modules/media.py: VPN_ENV_MARK': OWN_FILE + ' (a Compose file)',
     'modules/media.py: VPN_FILE_MARK': OWN_FILE + ' (a Compose file)',
-    'modules/media.py: not_started': 'OPEN (B13): whether a reason says to run setup again; see the phase 1 report',
     'modules/nextcloud.py: finish_install': "Nextcloud's container log, English only",
     'modules/samba.py: call': 'systemctl, run under LC_ALL=C (neko_common.in_english)',
     'modules/samba.py: check_rewrite': SAMBA_CONF,

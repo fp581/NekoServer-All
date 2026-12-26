@@ -151,7 +151,7 @@ def tailnet(config, looks):
         return UNKNOWN, 'Tailscale is not installed'
     if tailscale.connected():
         return OK, 'connected'
-    return GONE, 'Tailscale was set up before, but this PC is not connected to it now'
+    return GONE, 'Tailscale was set up before, but this server is not connected to it now'
 
 
 def private_addresses(config, looks):

@@ -110,8 +110,8 @@ class DesktopShortcutTests(unittest.TestCase):
         said = []
         self.run_step(home, said.append)
         self.assertEqual(
-            [line for line in said if 'took away' in line],
-            ['Desktop: took away the Nextcloud shortcut (it is switched off in setup)'],
+            [line for line in said if 'shortcut is gone' in line],
+            ['Desktop: the Nextcloud shortcut is gone, because the app is switched off.'],
         )
 
     def test_the_browser_steam_and_the_dashboard_window(self):

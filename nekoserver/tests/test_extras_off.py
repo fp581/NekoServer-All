@@ -51,7 +51,7 @@ class SwitchedOffTests(unittest.TestCase):
     def test_the_outage_monitor_off_stops_its_timer_and_says_to_pause_the_monitor(self):
         said = self.ran(heartbeat, 'heartbeat')
         self.assertIn(['systemctl', 'disable', '--now', 'nekoserver-heartbeat.timer'], self.calls)
-        self.assertIn('pause (or delete) the check at your outside monitor', said)
+        self.assertIn('pause or delete its check at the outside service', said)
 
     def test_an_outage_monitor_never_set_up_is_not_said_to_need_pausing(self):
         """Outage alerts skipped at setup: no run says "pause (or delete) the check at your
@@ -59,7 +59,7 @@ class SwitchedOffTests(unittest.TestCase):
         for path in self.units.iterdir():
             path.unlink()
         said = self.ran(heartbeat, 'heartbeat')
-        self.assertEqual(said, 'Outage monitor: skipped by choice')
+        self.assertEqual(said, 'Outage warnings: not set up, as you chose.')
         self.assertEqual(self.calls, [])
 
     def test_never_set_up_and_off_does_nothing(self):

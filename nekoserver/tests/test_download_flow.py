@@ -146,7 +146,7 @@ class FinishedDownloadsEndTests(unittest.TestCase):
         self.assertEqual(qbit.saved, [])
 
     def test_the_limits_must_be_kept(self):
-        with self.assertRaisesRegex(RuntimeError, 'did not retain'):
+        with self.assertRaisesRegex(RuntimeError, 'did not keep the download folders'):
             self.configure(QBITTORRENT_DEFAULTS, keeps=False)
 
 
@@ -170,7 +170,7 @@ class NoUpnpTests(unittest.TestCase):
         self.assertEqual(qbit_setup.no_upnp({}), {})
 
     def test_it_must_be_kept(self):
-        with self.assertRaisesRegex(RuntimeError, 'did not retain'):
+        with self.assertRaisesRegex(RuntimeError, 'did not keep the download folders'):
             self.configure(dict(QBITTORRENT_DEFAULTS, max_ratio_enabled=True, upnp=True), keeps=False)
 
 
@@ -305,8 +305,8 @@ class JellyfinSeesTheFilmTests(unittest.TestCase):
         self.assertEqual(jellyfin.scan['Triggers'], [{'Type': 'IntervalTrigger', 'IntervalTicks': 36_000_000_000}])
         log = '\n'.join(said)
         self.assertNotIn('as soon as they arrive', log)
-        self.assertIn('may appear only at the next library scan (every hour)', log)
-        self.assertIn('the library scan now runs every hour', log)
+        self.assertIn('can take up to an hour to appear', log)
+        self.assertIn('it now looks for new files every hour instead of every 12 hours', log)
         # On a drive of this PC nothing changes in the scan, and the promise stands.
         jellyfin, said = JellyfinStandIn(earlier), []
         self.run_setup(jellyfin, said=said)

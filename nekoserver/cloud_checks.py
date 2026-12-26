@@ -13,9 +13,14 @@ SERVICES = {'nextcloud', 'database', 'redis', 'cron'}
 def check(config):
     rows = []
 
-    def record(key, ok, detail):
+    def record(key, name, ok, good, bad):
         rows.append(
-            {'id': 'cloud:' + key, 'name': 'Nextcloud ' + key, 'status': 'pass' if ok else 'fail', 'detail': detail}
+            {
+                'id': 'cloud:' + key,
+                'name': name,
+                'status': 'pass' if ok else 'fail',
+                'detail': good if ok else bad,
+            }
         )
 
     inspected = inspected_containers()
@@ -27,13 +32,18 @@ def check(config):
         good = good and ok
     record(
         'containers',
+        'Nextcloud and its database',
         good and found == SERVICES,
-        'All four managed containers must run with expected persistent bind mounts and localhost-only publication.',
+        'All parts of Nextcloud run with the folders and the port setup gave them.',
+        'A part of Nextcloud does not run, or not with the folders and the port setup gave it. Run setup again.',
     )
     record(
         'status',
+        'Nextcloud answers',
         live_status_ok(),
-        'Installed Nextcloud must answer its live status endpoint with no pending migration or maintenance mode.',
+        'Nextcloud answers and is ready to use.',
+        'Nextcloud does not answer, is in maintenance mode, or has an upgrade of its own to finish. Open it to see which, or '
+        'run setup again.',
     )
     return rows
 

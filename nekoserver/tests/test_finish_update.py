@@ -103,7 +103,7 @@ class FinishUpdateTests(unittest.TestCase):
         self.journal.write_text('{}')
         with self.assertRaisesRegex(RuntimeError, 'journalctl -u nekoserver-maintenance-resume'):
             self.run_finish(removes_journal=False, code=1)
-        with self.assertRaisesRegex(RuntimeError, 'running right now'):
+        with self.assertRaisesRegex(RuntimeError, 'running now'):
             self.run_finish(running=True)
 
     def test_installer_runs_only_the_finish(self):

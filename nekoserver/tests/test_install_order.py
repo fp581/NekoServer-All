@@ -1037,7 +1037,7 @@ class ManualSnapshotTests(unittest.TestCase):
         import recovery_tools as rt
 
         for system in ('/', '/etc', '/root/.ssh', '/proc/1', '/usr/share', '/run/user/1000'):
-            with self.assertRaisesRegex(RuntimeError, "system's own folders"):
+            with self.assertRaisesRegex(RuntimeError, "folders of Linux itself"):
                 neko_common.plain_folder(system)
             with self.assertRaises(RuntimeError):
                 rt.regular_files(Path(system))
@@ -1054,7 +1054,7 @@ class ManualSnapshotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / 'real').mkdir()
             (Path(d) / 'link').symlink_to(Path(d) / 'real')
-            with self.assertRaisesRegex(RuntimeError, 'symlink'):
+            with self.assertRaisesRegex(RuntimeError, 'is a link to another place'):
                 neko_common.plain_folder(Path(d) / 'link')
 
     def test_an_unreadable_album_stops_the_snapshot(self):
@@ -1261,7 +1261,7 @@ class SnapshotRestartTests(unittest.TestCase):
             ],
         )
         self.assertIn('$$HOME 100%%', line)
-        with self.assertRaisesRegex(RuntimeError, 'cannot be used'):
+        with self.assertRaisesRegex(RuntimeError, 'has a line break in it'):
             self.rt.systemd_arg('a\nb')  # shared from neko_common
 
     def test_the_hook_prefers_the_installer_bundle_kept_on_the_ssd(self):
@@ -1359,13 +1359,13 @@ class DashboardPortTests(unittest.TestCase):
         from modules import dashboard, media
 
         for port in (8088, 8096, 2283, 8448):  # Nextcloud, Jellyfin, Immich, Tailscale dashboard
-            with self.subTest(port), self.assertRaisesRegex(RuntimeError, 'taken or not allowed'):
+            with self.subTest(port), self.assertRaisesRegex(RuntimeError, 'an app uses or which is not allowed'):
                 dashboard.options({'dashboard': {'port': port}})
         self.assertEqual(dashboard.options({'dashboard': {'port': 8787}})[0], 8787)
         self.assertEqual(dashboard.options({})[0], 8787)
         # A custom dashboard port and qBittorrent's peer port cannot be the same.
         clash = {'dashboard': {'port': 9999}, 'media': {'torrent_port': 9999}}
-        with self.assertRaisesRegex(RuntimeError, 'taken or not allowed'):
+        with self.assertRaisesRegex(RuntimeError, 'an app uses or which is not allowed'):
             dashboard.options(clash)
         import config_checks
 
@@ -1411,7 +1411,7 @@ class UnfinishedMaintenanceTests(unittest.TestCase):
                 ),
                 mock.patch.object(installer, '_execute') as run_modules,
             ):
-                with self.assertRaisesRegex(installer.InstallerError, 'did not finish'):
+                with self.assertRaisesRegex(installer.InstallerError, 'stopped half way'):
                     installer.execute(args)
             run_modules.assert_not_called()
 
@@ -1441,7 +1441,7 @@ class UnfinishedMaintenanceTests(unittest.TestCase):
             journal.write_text(json.dumps({'version': neko_common.VERSION}))
             message = neko_common.pending_maintenance(journal, running=lambda: True)
             self.assertIn('is running right now', message)
-            self.assertNotIn('did not finish', message)
+            self.assertNotIn('stopped half way', message)
             self.assertNotIn('maintenance-resume.service', message)  # nothing to start: it is working
 
     def test_running_means_activating_for_either_monthly_service(self):
@@ -1507,7 +1507,7 @@ class UnfinishedMaintenanceTests(unittest.TestCase):
                     journal.write_text(json.dumps({'version': neko_common.VERSION}))  # it fails, journal kept
                 waiting.join(5)
                 self.assertEqual(ran, [])
-                self.assertIn('did not finish', errors[0])
+                self.assertIn('stopped half way', errors[0])
                 self.assertIn('Setup stopped before changing anything else.', errors[0])
                 # Docker re-attachment and backup repair can still run.
                 with recovery_tools.lock(config, changes_apps=False):
@@ -1705,7 +1705,7 @@ class UsbPickerTests(unittest.TestCase):
             mock.patch.object(photo_backup, 'atomic_write') as written,
         ):
             context = Ctx()
-            with self.assertRaisesRegex(RuntimeError, 'separate drive'):
+            with self.assertRaisesRegex(RuntimeError, 'which also holds the system, the apps or the media'):
                 photo_backup.run(context)
         written.assert_not_called()  # no weekly timer for that partition
 
@@ -1812,7 +1812,7 @@ class UsbCopyWithoutImmichTests(unittest.TestCase):
         # installed half-way, and does not fail on the photos step's account).
         result, written = self.install()
         self.assertEqual(result['status'], 'needs_setup')
-        self.assertIn('Waiting for the photos (Immich) step', result['reason'])
+        self.assertIn('Waiting for the Immich step', result['reason'])
         self.assertNotIn('nekoserver-photo-backup.service', written)
         archive = Path(self.config['media_mount']) / 'photos/archive'
         archive.mkdir(parents=True)
@@ -1858,7 +1858,7 @@ class UsbCopyWithoutImmichTests(unittest.TestCase):
         (units / 'nekoserver-immich-db-backup.timer').write_text('[Unit]\nDescription=mine\n')
         ctx = mock.Mock(apply=True, config=self.config, log=lambda message: None)
         run = mock.Mock()
-        with self.assertRaisesRegex(RuntimeError, 'Unmanaged schedule preserved'):
+        with self.assertRaisesRegex(RuntimeError, 'was not written by NekoServer'):
             photo_preservation.switch_off(ctx, units, run)
         self.assertTrue((units / 'nekoserver-immich-db-backup.timer').exists())
 
@@ -1900,7 +1900,7 @@ class ImmichSwitchedOffTests(unittest.TestCase):
         self.assertNotIn('-v', calls[0])  # volumes (the model cache) kept
         self.assertNotIn('--volumes', calls[0])
         self.assertTrue((self.folder / '.env').exists())
-        self.assertIn('stay on the apps drive', self.logs[-1])
+        self.assertIn('stay where they are', self.logs[-1])
 
     def test_photos_switched_off_says_what_every_other_app_says(self):
         """With Photos switched off, Immich says what every other app says (run setup again
@@ -1917,14 +1917,13 @@ class ImmichSwitchedOffTests(unittest.TestCase):
         photos.switch_off(self.ctx, self.folder, run, journal=self.folder / 'x')
         self.assertEqual(
             self.logs[-1],
-            'Immich: stopped and its containers removed, as Photos is switched off; its photos, database and '
-            'settings stay on the SSD. To start it again, run  sudo bash install.sh , answer yes to asking the '
-            'questions again and yes to Photos',
+            'Immich is stopped, because Photos is switched off. Its photos, database and settings stay where they are. '
+            "To start it again, run  sudo bash install.sh  and switch Photos on again on setup's first page.",
         )
         # deploy_immich also set to false by hand: yes to Photos alone would not bring it back.
         self.ctx.config['photos'] = {'deploy_immich': False}
         photos.switch_off(self.ctx, self.folder, run, journal=self.folder / 'x')
-        self.assertIn('set "deploy_immich": true under "photos"', self.logs[-1])
+        self.assertIn('set "deploy_immich" to true under "photos"', self.logs[-1])
 
     def test_one_still_running_is_reported(self):
         from modules import photos
@@ -1946,7 +1945,7 @@ class ImmichSwitchedOffTests(unittest.TestCase):
         (self.folder / 'compose.yaml').write_text('services: {}\n')
         (self.folder / 'journal.json').write_text('{}')
         run = mock.Mock()
-        with self.assertRaisesRegex(RuntimeError, 'monthly update stopped half way'):
+        with self.assertRaisesRegex(RuntimeError, 'app update stopped half way'):
             photos.switch_off(self.ctx, self.folder, run, journal=self.folder / 'journal.json')
         run.assert_not_called()
 
@@ -2092,7 +2091,7 @@ class KeptCopyTests(unittest.TestCase):
         self.assertEqual(
             (aside[0] / 'runtime/bin/nekoserver-runtime').read_text(), 'runtime/bin/nekoserver-runtime v1\n'
         )
-        self.assertTrue(any('set aside at ' + str(aside[0]) in line for line in self.logged), self.logged)
+        self.assertTrue(any('the earlier one is at ' + str(aside[0]) in line for line in self.logged), self.logged)
         self.assertTrue(self.recovery.own_untouched(dest))
 
     def test_a_task_never_finds_the_kept_copy_half_filled_while_another_build_replaces_it(self):
@@ -2119,7 +2118,7 @@ class KeptCopyTests(unittest.TestCase):
         dest = self.preserve()
         (dest / 'install.sh').write_text('edited by hand\n')
         (self.project / 'install.sh').write_text('install.sh v2\n')
-        with self.assertRaisesRegex(RuntimeError, 'not as NekoServer wrote it'):
+        with self.assertRaisesRegex(RuntimeError, 'was changed after NekoServer saved it'):
             self.preserve()
         self.assertEqual((dest / 'install.sh').read_text(), 'edited by hand\n')
         self.assertEqual([p.name for p in dest.parent.iterdir()], [dest.name])

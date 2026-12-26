@@ -222,7 +222,7 @@ class SnapshotRestoreTests(unittest.TestCase):
                 os.rename(target, self.root / 'unplugged')
 
         with mock.patch.object(sr, 'copy_row', then_unplugged):
-            with self.assertRaisesRegex(RuntimeError, 'is not the folder it began in any more'):
+            with self.assertRaisesRegex(RuntimeError, 'is no longer the folder it began in'):
                 sr.restore(sr.APPS, snap, target)
         self.assertEqual(len(copied), 1)
         self.assertFalse(target.exists())  # never made again on whatever is there now
@@ -249,7 +249,7 @@ class SnapshotRestoreTests(unittest.TestCase):
             return real(kind, opened, rows)
 
         with mock.patch.object(sr, 'apply_times', swapped_first):
-            with self.assertRaisesRegex(RuntimeError, 'is not the folder it began in any more'):
+            with self.assertRaisesRegex(RuntimeError, 'is no longer the folder it began in'):
                 sr.restore(sr.APPS, snap, target)
         self.assertFalse((target / 'restore-report.json').exists())
         self.assertGreater((target / 'appdata/a/one').stat().st_mtime, 1_700_000_000)

@@ -62,7 +62,7 @@ class AcceptanceMediaTests(unittest.TestCase):
         # The start failed (the check refused its drive) and the old PASS report is there.
         checks, _ = self.run_with(old, start=1, said='Job for nekoserver-media-health.service failed.')
         self.assertEqual([(c['id'], c['status']) for c in checks], [('media:audit', 'fail')])
-        self.assertIn('did not write a new report', checks[0]['detail'])
+        self.assertIn('wrote no new report', checks[0]['detail'])
         self.assertIn('Job for nekoserver-media-health.service failed.', checks[0]['detail'])
         # The start went well but left the old report (nothing new written): not current either.
         checks, _ = self.run_with(old)

@@ -11,11 +11,21 @@ import sys
 
 import native_runtime
 import outside_request
-from neko_common import SERVICE_SANDBOX, SHARED, VERSION, atomic_json, safe_path, check_units, write_units
-from translatable import counted
+from neko_common import (
+    NEEDS_CURL,
+    NEEDS_ROOT,
+    SERVICE_SANDBOX,
+    SHARED,
+    VERSION,
+    atomic_json,
+    safe_path,
+    check_units,
+    write_units,
+)
+from translatable import counted, filled, technical
 
 DEPENDENCIES = ['system', 'recovery']
-DESCRIPTION = 'Rust HTTPS heartbeat for independent missing-server alerts'
+DESCRIPTION = 'Let an outside service warn you when this server goes offline'
 PRIVATE = SHARED['private_settings']['heartbeat']
 
 
@@ -34,10 +44,15 @@ def endpoint(value):
 def interval(config):
     opts = config.get('heartbeat', {})
     if not isinstance(opts, dict):
-        raise RuntimeError('heartbeat must be an object')
+        raise RuntimeError(
+            '"heartbeat" in my-config.json must be a group of settings, {...}. Setup stops until it is fixed.'
+        )
     value = opts.get('interval_seconds', 300)
     if type(value) is not int or not 60 <= value <= 3600:
-        raise RuntimeError('heartbeat interval must be 60..3600 seconds')
+        raise RuntimeError(
+            '"interval_seconds" under "heartbeat" in my-config.json must be a whole number from 60 to 3600. Setup stops until '
+            'it is fixed.'
+        )
     return value
 
 
@@ -178,21 +193,19 @@ def monitor_form(context, ask=None):
 # What each answer of the monitor means, in the person's words (send_test_checkin).
 TEST_SAID = {
     'accepted': 'The monitor accepted a check-in. Open the check at the monitor and look for it in its log. '
-    'Whether its warning reaches you is not tested yet: pause this server for a while, or use the '
+    'Whether its warning reaches you is not tested yet: switch this server off for a while, or use the '
     "monitor's own test, to see it.",
     'wrong_address': "The monitor has no check at this address (it answered \"not found\"). Copy the Ping URL from "
     "the check's details again (not the web page's address), then enter it again.",
-    'rejected': 'The monitor turned the check-in down. Try again in a few minutes; if it keeps happening, look at '
+    'rejected': 'The monitor refused the check-in. Retry this step in a few minutes. If it keeps happening, look at '
     "the check's settings on the monitor's website.",
-    'busy': 'The monitor is busy right now. Try again in a few minutes: retry this step then. Your address can stay '
-    'as it is.',
-    'server_error': 'Their server has a problem right now (the monitor answered with an error). This is not your '
-    'mistake: retry this step later. Your address can stay as it is.',
-    'redirected': 'This address points somewhere else, and NekoServer does not follow that. Use the Ping URL itself.',
-    'timed_out': 'The monitor did not answer in time. That is usually a network problem: check that this server is '
-    'connected to the internet, then retry this step.',
-    'unreachable': 'NekoServer got no answer from the monitor: a network problem. Check that this server is '
-    'connected to the internet, then retry this step.',
+    'busy': 'The monitor is busy now. Your address is fine. Retry this step in a few minutes.',
+    'server_error': 'The monitor has a problem now: it answered with an error. Your address is fine. Retry this step later.',
+    'redirected': 'This address leads to another address, and NekoServer does not follow it. Use the Ping URL itself.',
+    'timed_out': 'The monitor did not answer in time. Check that this server is connected to the internet, then retry this '
+    'step.',
+    'unreachable': 'NekoServer could not reach the monitor. Check that this server is connected to the internet, then retry '
+    'this step.',
     'untrusted': "The monitor's security certificate could not be checked, so nothing was sent.",
     'not_sent': 'No test check-in was sent: the address is not one NekoServer can send to.',
 }
@@ -210,7 +223,7 @@ def test_checkin(context, address):
         return None
     return {
         'status': 'needs_setup',
-        'reason': 'The check-in address is saved, but the test check-in was not taken. ' + said,
+        'reason': filled('The check-in address is saved, but no test check-in got through. {why}', why=said),
     }
 
 
@@ -243,17 +256,26 @@ def saved_endpoint(private):
     if not private.exists():
         return ''
     if private.stat().st_uid != 0 or private.stat().st_mode & 0o077:
-        raise RuntimeError('Existing heartbeat configuration must be root-owned and private')
+        raise RuntimeError(
+            filled(
+                'The file with your check-in address, {file}, can be read or changed by other accounts, so this part of setup stops here. '
+                'Close it with  sudo chown root:root {file} && sudo chmod 600 {file} , then run setup again.',
+                file=technical(str(private)),
+            )
+        )
     return json.loads(private.read_text()).get('endpoint', '')
+
+
+OUTAGE_LEFT_OUT = 'Outage warnings: not set up, as you chose.'
 
 
 def run(context):
     interval(context.config)
     if not context.apply:
-        context.log('Independent heartbeat available with --apply; configure a monitor outside this PC')
+        context.log('This run only looked: outage warnings were not changed.')
         return
     if os.geteuid() != 0:
-        raise RuntimeError('Heartbeat requires root')
+        raise RuntimeError(NEEDS_ROOT)
     from modules._schedules import installed, switched_off
 
     # Skipping at the question saves "wanted": false too: only a monitor that was set up
@@ -261,10 +283,10 @@ def run(context):
     was_set_up = installed('nekoserver-heartbeat')
     if switched_off(context.config, 'heartbeat', 'nekoserver-heartbeat', context.log):
         context.log(
-            'Outage monitor: off by choice. This server no longer checks in, so pause (or delete) the '
-            'check at your outside monitor too, or it will report an outage it is expecting.'
+            'Outage warnings: off, as you chose. This server no longer checks in, so pause or delete its check at the outside '
+            'service too. Otherwise that service warns you of an outage.'
             if was_set_up
-            else 'Outage monitor: skipped by choice'
+            else OUTAGE_LEFT_OUT
         )
         return
     private = safe_path(PRIVATE)
@@ -274,16 +296,16 @@ def run(context):
         and guided_setup.wanted(
             context,
             'heartbeat',
-            'Outage alerts if the server goes offline',
+            'Outage warnings when this server goes offline',
             [
-                'An outside service (such as Healthchecks.io) can email you when this server stops',
-                'checking in, for example after a power cut. It needs a free account there.',
-                'This is for advanced users; most people can skip it.',
+                'An outside service (such as Healthchecks.io) can email you when this server stops checking in, for example '
+                'after a power cut.',
+                'You need a free account there. Most people leave this out.',
             ],
         )
         is False
     ):
-        context.log('Outage monitor: skipped by choice')
+        context.log(OUTAGE_LEFT_OUT)
         return
     address = asked_if_needed(context, private, address)
     if not address:
@@ -304,7 +326,7 @@ def asked_if_needed(context, private, address):
     wrong = bool(address) and outside_request.wrong_address(private)
     if (wrong or not address) and sys.stdin.isatty():
         if wrong:
-            context.log('Outage monitor: the saved address was not found at the monitor, so it is asked again.')
+            context.log('Outage warnings: the monitor has no check at the saved address, so setup asks for it again.')
         return monitor_form(context)
     return address
 
@@ -314,9 +336,12 @@ def install(context, address):
     has the address already (the setup window's outage form): nothing is asked."""
     private = safe_path(PRIVATE)
     if not endpoint(address):
-        raise RuntimeError('Invalid heartbeat destination')
+        raise RuntimeError(
+            'The check-in address is not one NekoServer can use, so outage warnings are not set up. Run setup again and enter '
+            'the Ping URL again.'
+        )
     if not shutil.which('curl'):
-        raise RuntimeError('Install curl and system CA certificates before enabling heartbeat')
+        raise RuntimeError(NEEDS_CURL)
     project = Path(__file__).resolve().parents[1]
     binary = native_runtime.deploy(
         project, context.config, Path('/usr/local/lib/nekoserver-heartbeat') / ('v' + VERSION), any_user=True
@@ -328,5 +353,6 @@ def install(context, address):
     for args in (['systemctl', 'daemon-reload'], ['systemctl', 'enable', '--now', 'nekoserver-heartbeat.timer']):
         subprocess.run(args, check=True, capture_output=True, timeout=30)
     context.log(
-        'Independent heartbeat timer enabled. Verify the monitor receives pings and sends a missed-ping/recovery alert; provider alert configuration is separate.'
+        'Outage warnings are on: this server checks in with the outside service. How that service reaches you is set in your '
+        'account there.'
     )

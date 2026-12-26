@@ -881,7 +881,7 @@ class Plan:
         return [
             filled(
                 'Kept: {file}, your /etc/fstab as it was before NekoServer first changed it. It stays, as your own copy '
-                'of how this PC opened its drives before; delete it yourself once you no longer need it',
+                'of how this server opened its drives before; delete it yourself once you no longer need it',
                 file=technical(FSTAB_BEFORE),
             )
         ]
@@ -1278,7 +1278,7 @@ class Plan:
             notes.append(
                 filled(
                     'Tailscale: the addresses NekoServer made on your tailnet are switched off (ports {ports}); any of '
-                    'your own stay, and this PC stays logged in to Tailscale',
+                    'your own stay, and this server stays logged in to Tailscale',
                     ports=listed(self.served),
                 )
             )
@@ -1597,7 +1597,7 @@ class Plan:
             keep = self.kept_for_docker(chosen)
             lines.extend(self.removed_line(p, key) for p in group['paths'] if p not in keep)
             if not group['notes'] and not group['paths']:
-                lines.append('   - nothing of this is on this PC')
+                lines.append('   - nothing of this is on this server')
         staying = [title for key, _, title, _ in CHOICES if key not in chosen]
         if staying:
             lines.append('== Not chosen, so these stay:')
@@ -2986,7 +2986,7 @@ def busy(locks=SETUP_LOCKS, journal=None):
     return None, held
 
 
-USAGE = '''Remove NekoServer from this PC: what you choose, after two confirmations.
+USAGE = '''Remove NekoServer from this server: what you choose, after two confirmations.
   sudo bash uninstall.sh             choose what goes, see the plan, confirm twice
   sudo bash uninstall.sh --dry-run   see what each choice would remove; nothing changes
 Nothing is ever formatted; what you keep stays as it is.'''
@@ -3013,7 +3013,7 @@ def main(argv):
     if dry:
         return dry_run(settings, source)
     # Said first: looking (Docker's containers, the drives) can take a while.
-    print('Looking at what NekoServer installed on this PC...', flush=True)
+    print('Looking at what NekoServer installed on this server...', flush=True)
     plan = Plan(settings)
     print('Settings: ' + source)
     print(INTRO)
@@ -3024,7 +3024,7 @@ def main(argv):
 
 # Said before the checklist.
 INTRO = (
-    'This removes NekoServer from this PC. You choose what else goes. Before anything is deleted, you see the whole '
+    'This removes NekoServer from this server. You choose what else goes. Before anything is deleted, you see the whole '
     'plan: what goes, what stays, and what cannot be undone. No drive is formatted.'
 )
 

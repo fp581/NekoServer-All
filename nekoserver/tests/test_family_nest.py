@@ -68,7 +68,7 @@ class KitTests(unittest.TestCase):
 class ReadyLineTests(unittest.TestCase):
     def test_new_slots_are_said_to_be_at_the_nest_machine_not_this_server(self):
         line = family_nest.ready_message(True)
-        self.assertIn("nest's own Tailscale machine", line)
+        self.assertIn("The nest has a Tailscale machine of its own", line)
         self.assertIn('signs it in once', line)
         self.assertNotIn('Tailscale address', line)
         self.assertNotIn('slot', family_nest.ready_message(False))
@@ -190,7 +190,7 @@ class RestorePointTests(unittest.TestCase):
                 tailscale_address=mock.Mock(return_value=(None, None)),
                 address_kept=mock.Mock(return_value=None),
             )
-            self.assertIn('ready.', said[-1])
+            self.assertIn('installed.', said[-1])
             self.assertNotIn('slot', said[-1])
 
     def paired_folder(self, folder):
@@ -215,7 +215,7 @@ class RestorePointTests(unittest.TestCase):
             waited = mock.Mock(return_value={'state': 'completed'})
             self.setup_run(ctx, folder, wait_for_restore=waited)
             waited.assert_called_once()
-            self.assertTrue(any('restored.' in line for line in said))
+            self.assertTrue(any('restore' in line for line in said))
 
     def test_a_paired_server_missing_its_backed_up_folders_is_offered_the_restore(self):
         """A new disk for Linux, the app SSD kept: the folders that lived on the old disk
@@ -284,7 +284,7 @@ class RestorePointTests(unittest.TestCase):
         ctx = SimpleNamespace(log=said.append, config={})
         family_nest.said_how_it_ended(ctx, {'state': 'completed', 'message': 'Not restored: /a.', 'left_out': ['/a']})
         family_nest.said_how_it_ended(ctx, {'state': 'completed', 'message': 'Restored into /b.'})
-        self.assertIn('restored only in part', said[0])
+        self.assertIn('some folders were left out', said[0])
         self.assertNotIn('in part', said[1])
         self.assertNotIn('same folders', ' '.join(said))
 
@@ -340,7 +340,7 @@ class RestorePointTests(unittest.TestCase):
             ):
                 family_nest.wait_for_running_restore(ctx)
         self.assertIs(ctx.config['family_nest']['restore_offered'], False)
-        self.assertIn('the restore did not finish (connection lost). Setup stops here', said[-1])
+        self.assertIn('the restore did not finish. The error: connection lost. Setup stops here', said[-1])
 
     def test_no_to_the_restore_keeps_the_result_of_a_restore_at_work(self):
         """A restore from the dashboard's Family Nest page runs while setup asks: a "no"
@@ -408,7 +408,7 @@ class RestorePointTests(unittest.TestCase):
             ):
                 family_nest.offer_restore(ctx, '/bin/runtime')
         self.assertIs(ctx.config['family_nest']['restore_offered'], False)
-        self.assertIn('offers the restore into the folders\' own places again', said[-1])
+        self.assertIn('setup offers the restore again', said[-1])
 
     def test_a_retried_restore_skipped_at_the_restore_point_stops_setup(self):
         import json
@@ -491,7 +491,7 @@ class RestorePointTests(unittest.TestCase):
             ):
                 family_nest.offer_restore(ctx, '/bin/runtime')
             kit.assert_not_called()
-        self.assertIn('offers the restore into the folders\' own places again', said[-1])
+        self.assertIn('setup offers the restore again', said[-1])
 
     def test_a_dashboard_restore_does_not_hide_setups_unfinished_one(self):
         import json
@@ -591,7 +591,7 @@ class RestorePointTests(unittest.TestCase):
                 folder, lambda line: None, sleep=sleeps.append, clock=lambda: 0.0, running=lambda: False
             )
             self.assertEqual(ended['state'], 'failed')
-            self.assertIn('stopped before it finished', ended['message'])
+            self.assertIn('stopped before it was done', ended['message'])
             self.assertLess(len(sleeps), 3)
 
 
@@ -628,7 +628,7 @@ class HostSwitchedOffTests(unittest.TestCase):
                 retire.assert_not_called()
                 self.assertIn('Amy (500 GB)', asked[0])
                 self.assertIn('a family member (20 GB)', asked[0])
-                self.assertIn('switch it back on', str(kept.exception))
+                self.assertIn('switch it on again', str(kept.exception))
                 family_nest.switched_off(ctx, lambda _q: ' Switch off ')
                 retire.assert_called_once()
 
@@ -659,7 +659,7 @@ class HostSwitchedOffTests(unittest.TestCase):
             run.return_value = SimpleNamespace(returncode=0)
             family_nest.stop_service(ctx, manifest)
             self.assertEqual(run.call_args.args[0][-1], 'down')
-            self.assertIn('slots are kept', ctx.log.call_args.args[0])
+            self.assertIn('spaces and backups stay', ctx.log.call_args.args[0])
 
 
 if __name__ == '__main__':

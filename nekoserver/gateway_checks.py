@@ -4,24 +4,23 @@ import ssl, urllib.request, urllib.error
 from pathlib import Path
 import gateway_tools as g
 import status_checks as health
-from neko_common import safe_path, local_opener
+from neko_common import app_named, safe_path, local_opener
+from translatable import filled
 
 # The answers that show an app's listener was reached over trusted HTTPS (a sign-in page, a redirect).
 REACHED = (200, 201, 204, 301, 302, 303, 307, 308, 401, 403)
 
 
 def check(config, kind):
-    def row(key, status, detail):
-        return {
-            'id': 'gateway:' + kind + ':' + key,
-            'name': kind + ' gateway ' + key,
-            'status': status,
-            'detail': detail,
-        }
+    def row(key, name, status, detail):
+        return {'id': 'gateway:' + kind + ':' + key, 'name': name, 'status': status, 'detail': detail}
 
     if kind == 'tailnet':
         return [tailnet_row(config, row)]
     return lan_rows(config, row)
+
+
+AWAY_NAME = 'Addresses of the apps through Tailscale'
 
 
 def tailnet_row(config, row):
@@ -45,13 +44,20 @@ def tailnet_row(config, row):
             state = 'needs_setup'
         else:
             state = 'pass' if valid else 'fail'
-        return row(
-            'routes', state, problem or 'Private owned HTTPS routes must match selected apps; Funnel is forbidden.'
-        )
+        said = 'Each app you chose has its secure address, open only to devices in your Tailscale account.'
+        if not valid:
+            said = 'The Tailscale addresses are not the ones setup made for your apps. Run setup again: it makes them.'
+        return row('routes', AWAY_NAME, state, problem or said)
     except (OSError, RuntimeError, ValueError, KeyError, TypeError):
         return row(
-            'routes', 'needs_setup', 'Inspect Tailscale login, HTTPS permission and private route ownership locally.'
+            'routes',
+            AWAY_NAME,
+            'needs_setup',
+            'The addresses could not be checked. This server may not be signed in to Tailscale. Run setup again.',
         )
+
+
+APPS_PAGE = 'the page that lists the apps'
 
 
 def lan_rows(config, row):
@@ -59,11 +65,15 @@ def lan_rows(config, row):
     trusted by the gateway's own certificate authority."""
     out = []
     try:
+        match = lan_files_match(config)
         out.append(
             row(
                 'configuration',
-                'pass' if lan_files_match(config) else 'fail',
-                'Managed LAN configuration and files must match the selected address, subnet and apps.',
+                'Settings of the home addresses',
+                'pass' if match else 'fail',
+                'The home addresses are set up for this network and the apps you chose.'
+                if match
+                else 'The home addresses are not set up for this network and the apps you chose. Run setup again.',
             )
         )
         ca = safe_path(Path(config['data_mount']) / 'gateway/caddy-state/caddy/pki/authorities/local/root.crt')
@@ -72,19 +82,24 @@ def lan_rows(config, row):
         host = g.lan(config)[0]
         for app in ['portal', *g.selected(config)]:
             port = g.lan_ports(config)[app]
+            good = answered(opener, 'https://' + host + ':' + str(port) + '/') in REACHED
             out.append(
                 row(
                     app,
-                    'pass' if answered(opener, 'https://' + host + ':' + str(port) + '/') in REACHED else 'fail',
-                    'Trusted HTTPS transport must reach this listener; login/playback/upload still require client tests.',
+                    filled('Home address: {app}', app=APPS_PAGE if app == 'portal' else app_named(app)),
+                    'pass' if good else 'fail',
+                    'This address answers on the server. Opening it from another device is a test of its own.'
+                    if good
+                    else 'This address does not answer. Check that the app runs, then run setup again.',
                 )
             )
     except (OSError, RuntimeError, ValueError, KeyError, TypeError):
         out.append(
             row(
                 'setup',
+                'Settings of the home addresses',
                 'needs_setup',
-                'Verify LAN configuration, service and its private CA before testing client access.',
+                'The home addresses could not be checked, so they may not be set up. Run setup again.',
             )
         )
     return out

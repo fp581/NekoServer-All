@@ -316,11 +316,11 @@ class StepTests(unittest.TestCase):
     def test_what_could_not_be_done_is_written_for_the_media_folders_page(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(connect, 'PROBLEMS', []):
             with contextlib.redirect_stdout(io.StringIO()) as said:
-                connect.problem('radarr: root folder incomplete (no answer)')
+                connect.problem('Radarr: its library folder is not set up. No answer')
             connect.problems_written(Path(folder) / 'problems.json')
             written = json.loads((Path(folder) / 'problems.json').read_text())
-        self.assertEqual(written, ['radarr: root folder incomplete (no answer)'])
-        self.assertEqual(said.getvalue(), 'radarr: root folder incomplete (no answer)\n')
+        self.assertEqual(written, ['Radarr: its library folder is not set up. No answer'])
+        self.assertEqual(said.getvalue(), 'Radarr: its library folder is not set up. No answer\n')
 
     def test_ctrl_c_in_one_step_stops_the_steps_after_it(self):
         ran, failed, said = self.run_steps(['prowlarr', 'qbittorrent'], stop='applications')

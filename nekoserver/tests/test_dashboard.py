@@ -134,14 +134,14 @@ class DashboardFilesTests(unittest.TestCase):
         run.assert_not_called()
         self.assertEqual(
             noted[0],
-            "Dashboard: no PIN chosen, so fans and lights change on the server only and apps can't be changed "
-            'from it: no restarts, updates, Ask Neko, media folders or backup cards (run setup in a terminal to '
-            'choose one)',
+            'Dashboard: no PIN chosen. Fans and lights can be changed only on the server itself, and nothing about the '
+            'apps can be changed from the dashboard: no restarts, updates, Ask Neko, media folders or backup cards. '
+            'To choose a PIN, run  sudo bash install.sh  in a terminal on the server.',
         )
         self.assertEqual(
             shown[0].splitlines()[-1],
-            'Press Enter to skip: fans and lights then change on the server itself only, and none of those app '
-            'changes can be made from the dashboard.',
+            'Press Enter to go on without a PIN. Fans and lights can then be changed only on the server itself, and none '
+            'of those app changes can be made on the dashboard.',
         )
 
     def test_closing_a_desktop_app_is_confirmed_like_force_close(self):
@@ -337,7 +337,7 @@ class ReadingFreshnessTests(unittest.TestCase):
             self.assertEqual(acceptance.lighting_check()[0], 'pass')
             nets['7'], nets['8'] = 'net:[2]', HOST_NETWORK  # as 0.39.6 to 0.40.0 (or after an upgrade) left them
             self.assertEqual(acceptance.control_check()[0], 'fail')
-            self.assertIn('never answer', acceptance.control_check()[1])
+            self.assertIn('ends as a failure', acceptance.control_check()[1])
             self.assertEqual(acceptance.lighting_check()[0], 'fail')
             pids[acceptance.CONTROL_UNIT] = '0'  # not running: can't be told
             self.assertEqual(acceptance.control_check()[0], 'needs_setup')
@@ -828,7 +828,7 @@ class SwitchingOffAndBackupTests(unittest.TestCase):
             ):
                 with self.assertRaises(RuntimeError) as err:
                     dashboard.stop_control([dashboard.CONTROL])
-            self.assertIn('did not go back', str(err.exception))
+            self.assertIn('did not take back control of some fans', str(err.exception))
 
     def test_switching_off_only_lighting_keeps_fans_under_control(self):
         """RGB off, fan control on: setup stops OpenRGB only, and the fan records of the
@@ -888,7 +888,10 @@ class SwitchingOffAndBackupTests(unittest.TestCase):
                 self.addCleanup(patch.stop)
             dashboard.start_services(definitions, Path('/x'), True, print, fans=False)  # every fan is back
             journal.write_text('{"x": {"enable": "5", "pwm": "128"}}')
-            with mock.patch.object(dashboard.time, 'sleep'), self.assertRaisesRegex(RuntimeError, 'did not go back'):
+            with (
+                mock.patch.object(dashboard.time, 'sleep'),
+                self.assertRaisesRegex(RuntimeError, 'did not take back control of some fans'),
+            ):
                 dashboard.start_services(definitions, Path('/x'), True, print, fans=False)
             # The service is still handing fans back as setup looks: a moment is given.
             ticks = iter(range(100))
@@ -1106,7 +1109,7 @@ class BackupWordingTests(unittest.TestCase):
         self.assertIn('deleted', app_backup.retention(14))
         self.assertIn('none is deleted to keep to a number', app_backup.retention(0))
         # A full HDD removes the oldest whatever the count: said with both.
-        self.assertIn('One exception: when the HDD is too full', app_backup.retention(0))
+        self.assertIn('One exception: when the media and backups drive is too full', app_backup.retention(0))
         self.assertNotIn('No automatic backup deletion', (Path(app_backup.__file__)).read_text())
 
 
@@ -1182,14 +1185,14 @@ class RuntimeCopyTests(unittest.TestCase):
 
     def test_a_copy_without_a_record_is_never_overwritten(self):
         self.existing(b'someone else wrote this')
-        with self.assertRaisesRegex(RuntimeError, 'differs from the one in this release'):
+        with self.assertRaisesRegex(RuntimeError, 'another copy of .* than this release has'):
             dashboard.check_payloads(self.payloads)
         dashboard.write_files((self.code,), {self.runtime: b'new build'}, {})
         self.assertEqual(self.runtime.read_bytes(), b'someone else wrote this')
 
     def test_a_copy_its_record_does_not_describe_is_never_overwritten(self):
         self.existing(b'their own build', self.record_for(b'old build'))
-        with self.assertRaisesRegex(RuntimeError, 'differs from the one in this release'):
+        with self.assertRaisesRegex(RuntimeError, 'another copy of .* than this release has'):
             dashboard.check_payloads(self.payloads)
 
     def test_a_stale_record_beside_this_releases_runtime_is_refreshed(self):
@@ -1200,7 +1203,7 @@ class RuntimeCopyTests(unittest.TestCase):
 
     def test_a_changed_page_file_still_stops_the_step(self):
         self.existing(b'new build', self.record_for(b'new build'), page=b'<html>edited')
-        with self.assertRaisesRegex(RuntimeError, 'index.html differs from the one in this release'):
+        with self.assertRaisesRegex(RuntimeError, 'index.html than this release has'):
             dashboard.check_payloads(self.payloads)
 
     def test_the_record_is_part_of_what_the_step_installs(self):
@@ -1300,7 +1303,7 @@ class DashboardPortTests(unittest.TestCase):
                 log=lambda m: None,
             )
             with self.assertRaisesRegex(
-                RuntimeError, 'did not come up on port 8787.*journalctl -u nekoserver-dashboard.service'
+                RuntimeError, 'no answer on port 8787.*journalctl -u nekoserver-dashboard.service'
             ):
                 dashboard.run(ctx)
 

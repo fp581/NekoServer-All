@@ -378,9 +378,15 @@ class StepsTests(unittest.TestCase):
         status, said, links = add_apps.outcome('family_nest', plan, signed_out, config, True)
         self.assertEqual(status, 'needs_you')
         self.assertTrue(any('sudo tailscale up' in line for line in said))
-        # An added part has no Add button, so the way to finish it is setup in a terminal.
-        self.assertFalse(any('add it again' in line for line in said))
-        self.assertTrue(any('sudo bash install.sh' in line for line in said))
+        # Its card has a Retry while its add waits: that is the way on, not a terminal.
+        self.assertIn(add_apps.RETRY_HERE, said)
+        self.assertFalse(any('sudo bash install.sh' in line for line in said))
+        # Added, and only Tailscale is left: the card has no Retry then, so setup is the way.
+        apart = {**signed_out, 'gateway_tailnet': {'status': 'success'}}
+        status, said, _ = add_apps.outcome('nextcloud', plan, apart, config, True)
+        self.assertEqual(status, 'pass')
+        self.assertNotIn(add_apps.RETRY_HERE, said)
+        self.assertIn(add_apps.TAILSCALE_THEN_SETUP, said)
         self.assertEqual(links[0]['url'], add_apps.TAILSCALE)
         # Family Nest's own step never ran (blocked behind Tailscale): it was not added.
         blocked = {
@@ -914,7 +920,7 @@ class WithoutAKeyboardTests(unittest.TestCase):
         for previous in ({}, {'dashboard': {'status': 'failed'}}):
             result, made = run(previous)
             self.assertEqual(result['status'], 'needs_setup')
-            self.assertIn('in a terminal window', result['reason'])
+            self.assertIn('in a terminal on the server', result['reason'])
             made.assert_not_called()
 
     def test_the_vpn_without_its_file_stays_off_and_says_where_to_add_it(self):
@@ -927,7 +933,7 @@ class WithoutAKeyboardTests(unittest.TestCase):
             found = download_vpn.for_setup({'data_mount': '/srv/nekoserver'}, said.append, interactive=False)
         self.assertIsNone(found)
         choose.assert_called_once_with('/srv/nekoserver', False)
-        self.assertIn('Downloads through a VPN card', said[0])
+        self.assertIn('on the card Downloads through a VPN', said[0])
 
     def test_alerts_and_outage_warnings_wait_for_setup_in_a_terminal(self):
         ctx = SimpleNamespace(apply=True, config={'notifications': {'wanted': True}}, log=print)

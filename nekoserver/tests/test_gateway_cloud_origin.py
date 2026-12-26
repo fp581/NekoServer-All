@@ -170,7 +170,7 @@ class CloudOriginTests(unittest.TestCase):
         replace the first entry (localhost, or the other gateway's address)."""
         fake = FakeNextcloud()
         fake.unreadable.add('trusted_domains')
-        with self.assertRaisesRegex(RuntimeError, "trusted_domains setting could not be read"):
+        with self.assertRaisesRegex(RuntimeError, "setting trusted_domains, so it did not change"):
             self.run_gateways(fake, '192.168.1.20')
         self.assertEqual(fake.system['trusted_domains'], ['localhost', '127.0.0.1'])
         self.assertFalse(any('config:system:set' in call for call in fake.calls))
@@ -180,7 +180,7 @@ class CloudOriginTests(unittest.TestCase):
         trusted domain must not be overwritten."""
         fake = FakeNextcloud()
         fake.killed.add('trusted_domains')
-        with self.assertRaisesRegex(RuntimeError, 'trusted_domains setting could not be read'):
+        with self.assertRaisesRegex(RuntimeError, 'setting trusted_domains, so it did not change'):
             self.run_gateways(fake, '192.168.1.20')
         self.assertEqual(fake.system['trusted_domains'], ['localhost', '127.0.0.1'])
 
@@ -225,7 +225,7 @@ class GatewayListTests(unittest.TestCase):
             'media': {'services': ['jellyfin']},
             'photos': {'deploy_immich': False},
         }
-        with self.assertRaisesRegex(RuntimeError, '"immich" is in the gateway list'):
+        with self.assertRaisesRegex(RuntimeError, 'lists immich, but that app is not set up'):
             gateway_tools.selected(config)
 
 
@@ -298,7 +298,9 @@ class ReadinessTests(unittest.TestCase):
         refused = mock.Mock()
         refused.open.side_effect = OSError('Connection refused')
         with mock.patch.object(gateway_tools, 'local_opener', return_value=refused):
-            with self.assertRaisesRegex(RuntimeError, r'Jellyfin did not answer on this PC \(http://127.0.0.1:8096'):
+            with self.assertRaisesRegex(
+                RuntimeError, r'Jellyfin does not answer on this server.*http://127.0.0.1:8096'
+            ):
                 gateway_tools.readiness(config)
 
     def test_the_containers_not_verified_are_named(self):
@@ -310,7 +312,7 @@ class ReadinessTests(unittest.TestCase):
             mock.patch('acceptance.containers', return_value=rows),
         ):
             with self.assertRaisesRegex(
-                RuntimeError, r'No app address was added: Music / navidrome does not use .*\(sudo docker ps -a'
+                RuntimeError, r'No app address was added, .*Music / navidrome. Run  sudo docker ps -a'
             ):
                 gateway_tools.readiness(dict(self.CONFIG))
 
@@ -371,7 +373,7 @@ class ReadinessTests(unittest.TestCase):
         # One that never gets through its check is still named, once the wait is over.
         with (
             mock.patch('acceptance.containers', return_value=starting),
-            self.assertRaisesRegex(RuntimeError, 'No app address was added: Music / navidrome does not use'),
+            self.assertRaisesRegex(RuntimeError, 'No app address was added, .*Music / navidrome'),
         ):
             gateway_tools.readiness(dict(self.CONFIG), sleep=sleep, clock=lambda: now[0])
         self.assertGreaterEqual(now[0], gateway_tools.STARTING_WAIT)
@@ -380,7 +382,7 @@ class ReadinessTests(unittest.TestCase):
         slept.clear()
         with (
             mock.patch('acceptance.containers', return_value=wrong),
-            self.assertRaisesRegex(RuntimeError, 'does not use the drives, networks and local ports'),
+            self.assertRaisesRegex(RuntimeError, 'one part is not running as setup set it up'),
         ):
             gateway_tools.readiness(dict(self.CONFIG), sleep=sleep, clock=lambda: now[0])
         self.assertEqual(slept, [])

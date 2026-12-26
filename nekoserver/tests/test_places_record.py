@@ -97,8 +97,8 @@ class RecordTests(Folder):
         same_places = server()
         new, line = neko_common.current_places(same_places, self.record)
         self.assertEqual(neko_common.folders_of(new), {'movies': [made]})
-        self.assertIn('folders of films, shows and music were changed on the dashboard', line)
-        self.assertIn('1 of yours connected', line)
+        self.assertIn('Your media folders were changed on the dashboard', line)
+        self.assertIn('1 folder of yours is connected', line)
         # Agreeing settings change nothing and say nothing.
         self.assertEqual(neko_common.current_places(on_the_server, self.record), (on_the_server, None))
         # A folder taken away on the dashboard stays away: a file that still names it loses it.
@@ -107,7 +107,7 @@ class RecordTests(Folder):
         new, line = neko_common.current_places(on_the_server, self.record)
         self.assertEqual(neko_common.folders_of(new), {})
         self.assertNotIn('extra', new['placement']['movies'])
-        self.assertIn('0 of yours connected', line)
+        self.assertIn('0 folders of yours are connected', line)
 
     def test_a_record_from_before_names_no_folders_and_the_settings_own_are_kept(self):
         made = {'path': '/mnt/nas/films', 'holds': 'movies', 'use': 'in_place', 'slot': 'movies'}
@@ -129,7 +129,7 @@ class RecordTests(Folder):
         self.assertEqual(config['locations'], moved())
         self.assertEqual(config['storage']['data_ssd'], NEW_SSD)
         self.assertEqual(config['storage']['d3'], D3)
-        self.assertIn("This server's data was moved from the dashboard; using its current places", line)
+        self.assertIn("Your files were moved on the dashboard, so NekoServer uses them where they are now", line)
         self.assertIn('photos on Extra drive d3', line)
 
     def test_a_released_drive_goes_and_places_back_on_the_media_drive_go(self):
@@ -161,7 +161,7 @@ class RecordTests(Folder):
         config, said = json.loads(path.read_text()), []
         self.assertTrue(neko_common.take_places(config, [path], out=said.append))
         self.assertEqual(len(said), 1)
-        self.assertTrue(said[0].endswith(f'(from {self.record}). {path} brought up to date.'), said[0])
+        self.assertTrue(said[0].endswith(f'(Noted in {self.record}.) NekoServer wrote them into {path} too.'), said[0])
         saved = json.loads(path.read_text())
         self.assertEqual(saved['locations'], moved())
         self.assertEqual(saved['storage']['data_ssd'], NEW_SSD)
@@ -183,7 +183,7 @@ class ToolTests(Folder):
             config = installer.settings_for_run(self.path, apply=True)
         self.assertEqual((config)['locations'], moved())
         self.assertEqual(places_in(self.path), moved())
-        self.assertIn('moved from the dashboard', out.getvalue())
+        self.assertIn('moved on the dashboard', out.getvalue())
 
     def test_setup_without_apply_changes_no_file(self):
         import installer
@@ -192,7 +192,7 @@ class ToolTests(Folder):
             config = installer.settings_for_run(self.path, apply=False)
         self.assertEqual(config['locations'], moved())
         self.assertNotIn('locations', json.loads(self.path.read_text()))
-        self.assertIn('moved from the dashboard', out.getvalue())
+        self.assertIn('moved on the dashboard', out.getvalue())
         self.assertNotIn('brought up to date', out.getvalue())  # nothing was written
 
     def test_a_file_that_can_not_be_written_is_said_in_the_same_line(self):
@@ -202,7 +202,7 @@ class ToolTests(Folder):
             neko_common.take_places(config, [self.path], out=said.append)
         self.assertEqual(len(said), 1)
         self.assertIn(
-            f'{self.path} could not be brought up to date (read-only); the places above are used anyway.', said[0]
+            f'{self.path} could not be brought up to date, but NekoServer uses the places above all the same.', said[0]
         )
 
     def test_setup_keeps_the_record_in_step_and_makes_none(self):
@@ -233,7 +233,7 @@ class ToolTests(Folder):
         config = recovery_wizard.settings(str(self.path), said.append)
         self.assertEqual((config)['locations'], moved())
         self.assertEqual(places_in(self.path), moved())
-        self.assertTrue(any('moved from the dashboard' in line for line in said))
+        self.assertTrue(any('moved on the dashboard' in line for line in said))
 
     def test_migrate(self):
         import migrate

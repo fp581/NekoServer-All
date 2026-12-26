@@ -19,20 +19,37 @@ REQUEST_TIME_LIMIT = 60
 CATEGORY_FIELDS = {'sonarr': 'tvCategory', 'radarr': 'movieCategory', 'lidarr': 'musicCategory'}
 
 
-REQUEST_FAILED = 'qBittorrent API request failed; inspect local WebUI'
+REQUEST_FAILED = 'qBittorrent did not answer, or refused what setup asked. Check that it runs, then run setup again.'
 # qBittorrent's answers to a login it refuses: 401 (or "Fails.") for a wrong username or
 # password, 403 once it has blocked this PC after too many wrong ones (for an hour by
 # default, its "ban duration").
 WRONG_LOGIN = (
     'qBittorrent did not accept the saved username and password. Run  sudo bash install.sh  again: '
-    'its accounts step checks the login and says what to change'
+    'its accounts step checks the login and says what to change.'
 )
 BLOCKED = (
-    'qBittorrent refuses logins from this PC for now, after too many wrong passwords. Wait an hour '
-    '(or restart qBittorrent: sudo docker restart neko-qbittorrent-qbittorrent-1), then run setup again'
+    'qBittorrent refuses every login from this server for now, after too many wrong passwords. Wait an hour '
+    '(or restart qBittorrent: sudo docker restart neko-qbittorrent-qbittorrent-1), then run setup again.'
 )
 LOGIN_REFUSED = {401: WRONG_LOGIN, 403: BLOCKED}
-ODD_ANSWER = 'qBittorrent gave an answer setup does not understand ({}); check that qBittorrent runs and is up to date'
+ODD_ANSWER = (
+    'qBittorrent gave an answer setup cannot read ({}). Check that qBittorrent runs and is up to date, then run setup '
+    'again.'
+)
+
+
+INCOMPLETE = '/data/downloads/incomplete'  # qBittorrent's folder for downloads under way
+LOOKING = 'qBittorrent: signed in. Looking at its download folders and categories'
+SAVING = 'qBittorrent: signed in. Saving its download folders and categories'
+NOT_KEPT = 'qBittorrent did not keep the download folders and categories setup gave it. Run setup again.'
+OWN_FOLDER = (
+    'qBittorrent keeps {which} in a folder of your own choice, {folder}, where the other apps may not find them. '
+    'Setup leaves it as it is. Change it to {right} in qBittorrent (Tools, Options, Downloads), then run setup again.'
+)
+HAS_TORRENTS = (
+    'qBittorrent already has torrents, so setup does not change its folder for {which} by itself. Change it to {right} '
+    'in qBittorrent (Tools, Options, Downloads), then run setup again.'
+)
 
 
 class RequestFailed(RuntimeError):
@@ -186,8 +203,8 @@ def save_preferences(client, changes, output):
         output(
             'qBittorrent: new torrents now start in automatic mode (again, if you had chosen manual mode). '
             "Lidarr needs it: each torrent is then saved in its category's folder, and music on the SSD, "
-            'where Lidarr finds it. Torrents you already have keep their mode. Without Lidarr in '
-            'media.services, setup leaves this setting as you choose'
+            'where Lidarr finds it. Torrents you already have keep their mode. Without '
+            'Lidarr among your apps, setup leaves this setting as you choose it.'
         )
     if changes.get('max_ratio_enabled'):
         output(
@@ -195,7 +212,7 @@ def save_preferences(client, changes, output):
             'then stopped; Sonarr, Radarr and Lidarr then remove it from the downloads folder (your films, shows '
             'and music stay in the library). Without a limit every download was shared for good and its files '
             'kept taking space. To share for longer, set your own limits in qBittorrent (Tools, Options, '
-            'BitTorrent, Seeding Limits, with "then" set to Stop torrent): setup leaves any limit you set alone'
+            'BitTorrent, Seeding Limits, with "then" set to Stop torrent): setup never changes a limit you set.'
         )
     if changes:
         client.call('/app/setPreferences', {'json': json.dumps(changes)})
@@ -219,7 +236,7 @@ def configure(username, password, apply=False, categories=('tv', 'movies', 'musi
         changes.update(share_limits(preferences))
         changes.update(no_upnp(preferences))
         fix = category_fixes(client, existing, categories, desired)
-        output('qBittorrent: login verified; download paths/categories ' + ('APPLY' if apply else 'PREVIEW'))
+        output(SAVING if apply else LOOKING)
         if apply:
             save_preferences(client, changes, output)
             for category in categories:
@@ -232,7 +249,7 @@ def configure(username, password, apply=False, categories=('tv', 'movies', 'musi
             verified = answer_object(client, '/app/preferences')
             actual = answer_object(client, '/torrents/categories', of_objects=True)
             if not retained(verified, actual, changes, categories, desired):
-                raise RuntimeError('qBittorrent did not retain expected download configuration')
+                raise RuntimeError(NOT_KEPT)
     finally:
         client.close()
 
@@ -245,17 +262,17 @@ def path_changes(client, preferences, desired):
     current = str(preferences.get('save_path', '')).rstrip('/')
     if current != desired:
         if current not in ('', '/downloads', '/downloads/complete'):
-            raise RuntimeError('qBittorrent has a custom save path; preserve it and review manually')
+            raise RuntimeError(OWN_FOLDER.format(which='finished downloads', folder=current, right=desired))
         if client.call('/torrents/info', json_result=True):
-            raise RuntimeError('Existing torrents prevent changing the default save path automatically')
+            raise RuntimeError(HAS_TORRENTS.format(which='finished downloads', right=desired))
         changes['save_path'] = desired
     temp = str(preferences.get('temp_path', '')).rstrip('/')
-    if preferences.get('temp_path_enabled') and temp != '/data/downloads/incomplete':
+    if preferences.get('temp_path_enabled') and temp != INCOMPLETE:
         if not temp.startswith('/downloads/'):
-            raise RuntimeError('qBittorrent has a custom incomplete path; review manually')
+            raise RuntimeError(OWN_FOLDER.format(which='unfinished downloads', folder=temp, right=INCOMPLETE))
         if client.call('/torrents/info', json_result=True):
-            raise RuntimeError('Existing torrents prevent changing the incomplete path')
-        changes['temp_path'] = '/data/downloads/incomplete'
+            raise RuntimeError(HAS_TORRENTS.format(which='unfinished downloads', right=INCOMPLETE))
+        changes['temp_path'] = INCOMPLETE
     return changes
 
 
@@ -279,7 +296,8 @@ def category_fixes(client, existing, categories, desired):
             fix[category] = desired + '/' + category
             continue
         raise RuntimeError(
-            f'qBittorrent category {category} saves to {path or "the default folder"}, not {desired}/{category}; '
-            'change it in qBittorrent (right-click the category, Edit) and run setup again'
+            f'The qBittorrent category "{category}" saves to {path or "the default folder"}, not to {desired}/{category}, so '
+            'the apps would not find those downloads. Change it in qBittorrent (right-click the category, Edit), then '
+            'run setup again.'
         )
     return fix

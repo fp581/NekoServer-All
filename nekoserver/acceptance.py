@@ -18,6 +18,7 @@ from modules import docker as docker_module, tv
 from neko_common import (
     files_root,
     music_backed_up,
+    without_stop,
     music_downloads,
     photo_library,
     VERSION,
@@ -138,7 +139,7 @@ def service(unit):
 
 
 # The name of the first automatic check, on the report and the dashboard.
-CONFIGURATION_CHECK = 'Configuration and profile'
+CONFIGURATION_CHECK = 'Your settings'
 
 
 def load_json(path):
@@ -226,7 +227,7 @@ def drive_problem(config, keys):
     try:
         verify_storage(config, keys, writable='usb' not in keys)
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as exc:
-        return str(exc) or 'the drive check could not run'
+        return str(exc) or 'The check of the drives could not run.'
     return None
 
 
@@ -243,9 +244,9 @@ def job_states(config, ask=None):
             path.write_text(json.dumps(config))
             code, said = (ask or native_runtime.ask_runtime)(ROOT, config, ['job-states', '--config', str(path)])
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as exc:
-        return None, str(exc) or 'the runtime could not run'
+        return None, str(exc) or "NekoServer's background program could not run."
     if code != 0:
-        return None, native_runtime.reason_of(said, f'the runtime stopped (exit {code})')
+        return None, native_runtime.reason_of(said, f"NekoServer's background program stopped (exit code {code}).")
     for line in reversed((said or '').splitlines()):
         try:
             value = json.loads(line)
@@ -253,7 +254,12 @@ def job_states(config, ask=None):
             continue
         if isinstance(value, dict):
             return value, None
-    return None, 'the runtime said no states'
+    return None, "NekoServer's background program gave no answer setup can read."
+
+
+def ended(words):
+    """Words from another program or an error, as a sentence that ends with a full stop."""
+    return without_stop(words) + '.'
 
 
 def verdict(good, bad):
@@ -278,11 +284,14 @@ def containers(config, photos=False):
     for app, svc in specs:
         state, starting = container_state(config, app, svc, photos)
         if state == 'pass':
-            detail = 'Running state, persistent source mounts, network and localhost published ports verified.'
+            detail = 'It runs with the folders, the network and the ports setup gave it.'
         elif starting:
             detail = STARTING
         else:
-            detail = 'Inspect container health, bind mounts (its own data folder must be writable), network and published ports locally.'
+            detail = (
+                'It does not run, or not with the folders, the network and the ports setup gave it. Run  sudo docker ps -a  to '
+                'see its state, then run setup again.'
+            )
         row = item('container:' + svc, health.APPS[app][0] + ' / ' + svc, state, detail)
         results.append({**row, 'starting': True} if state != 'pass' and starting else row)
     return results
@@ -453,7 +462,7 @@ WITNESSED = (
 
 def media_audit(state, detail):
     """The one row that stands for the whole media check when it gives no rows of its own."""
-    return [item('media:audit', 'Current media API checks', state, detail)]
+    return [item('media:audit', 'Connections between the media apps', state, detail)]
 
 
 def media_checks(config, run=None):
@@ -463,7 +472,9 @@ def media_checks(config, run=None):
     run = run or subprocess.run  # looked up now, so a test's stand-in is the one used
     quiet = {'capture_output': True, 'text': True, 'check': False}
     if run(['systemctl', 'cat', MEDIA_CHECK], timeout=30, **quiet).returncode != 0:
-        return media_audit('needs_setup', 'The media check is not set up yet.')
+        return media_audit(
+            'needs_setup', 'The app connection checks are not set up yet. Run setup again: it sets them up.'
+        )
     started = time.time()
     ran = run(['systemctl', 'start', MEDIA_CHECK], timeout=360, **quiet)
     try:
@@ -471,7 +482,9 @@ def media_checks(config, run=None):
         if not isinstance(report, dict):
             raise ValueError('not a report')
     except (OSError, ValueError, RuntimeError):
-        return media_audit('fail', 'Current read-only media checks could not complete.')
+        return media_audit(
+            'fail', 'The check of the media apps did not finish. Check that the apps run, then check again.'
+        )
     if not written_since(report, started):
         # The check stopped before it wrote its report (a drive its guard refused, its
         # lock, broken settings): the report there is an older run's, and its PASS rows
@@ -479,12 +492,14 @@ def media_checks(config, run=None):
         # also ends with an error, but after its report: that one is read.
         why = (getattr(ran, 'stderr', '') or getattr(ran, 'stdout', '') or '').strip()[:300]
         if getattr(ran, 'returncode', 0) != 0 and why:
-            detail = filled(NO_NEW_MEDIA_REPORT_BECAUSE, why=why, unit=technical(MEDIA_CHECK))
+            detail = filled(NO_NEW_MEDIA_REPORT_BECAUSE, why=without_stop(why), unit=technical(MEDIA_CHECK))
         else:
             detail = filled(NO_NEW_MEDIA_REPORT, unit=technical(MEDIA_CHECK))
         return media_audit('fail', detail)
     out = [row for group in ('services', 'integrations', 'readiness') for row in media_rows(group, report.get(group))]
-    return out or media_audit('needs_setup', 'No current media configuration checks are available.')
+    return out or media_audit(
+        'needs_setup', 'The check of the media apps gave no results. Check that the apps run, then check again.'
+    )
 
 
 def written_since(report, started):
@@ -515,7 +530,9 @@ def media_rows(group, values):
                 'media:' + group + ':' + key,
                 key.replace('_', ' ').replace(':', ' / '),
                 value['result'],
-                'Current authenticated configuration inspection; complete setup or inspect locally when pending.',
+                'Set up as it should be.'
+                if value['result'] == 'pass'
+                else 'Not set up as it should be yet. Run setup again: it connects the apps.',
             )
         )
     return rows
@@ -568,19 +585,24 @@ def control_check():
     only works there (in a private network of its own, every restart from the dashboard
     would end as a failure)."""
     if not service(CONTROL_UNIT):
-        return 'fail', 'The fan, light and app control service must be active and enabled.'
+        return (
+            'fail',
+            "The dashboard's control service is not running or does not start with the server, so the dashboard cannot change "
+            'fans, lights or apps. Run setup again: it switches it on.',
+        )
     own, host_net = network_of(CONTROL_UNIT), host_network()
     if own is None or host_net is None:
         return (
             'needs_setup',
-            'Run the acceptance check with sudo, so it can see which network the control service uses.',
+            'Not checked, because this check needs administrator rights. Run it again with sudo.',
         )
     if own != host_net:
         return (
             'fail',
-            'The control service runs in a private network, where restarted apps never answer: run setup again (sudo bash install.sh).',
+            'The control service is cut off from your apps, so restarting an app on the dashboard ends as a failure. Run setup '
+            'again: it puts that right.',
         )
-    return 'pass', 'Active and enabled, on the computer\'s own network, where it checks that a restarted app answers.'
+    return 'pass', 'The control service runs, starts with the server and can reach your apps.'
 
 
 def lighting_check():
@@ -589,17 +611,19 @@ def lighting_check():
     if not service(OPENRGB_UNIT):
         return (
             'fail',
-            'OpenRGB (lighting) must be active and enabled; or set "rgb": false under "dashboard" and run setup again.',
+            'OpenRGB, which controls the lights, is not running or does not start with the server. Run setup again: it switches '
+            'it on. To go without it, set "rgb" to false under "dashboard" in my-config.json first.',
         )
     own, host_net = network_of(OPENRGB_UNIT), host_network()
     if own is None or host_net is None:
-        return 'needs_setup', 'Run the acceptance check with sudo, so it can see which network OpenRGB uses.'
+        return 'needs_setup', 'Not checked, because this check needs administrator rights. Run it again with sudo.'
     if own == host_net:
         return (
             'fail',
-            'OpenRGB is on the computer\'s own network, where any program could reach it: restart the computer, then run setup again.',
+            'Any program on this server could reach OpenRGB, which controls hardware. Restart the server, then run setup '
+            'again: it closes OpenRGB off.',
         )
-    return 'pass', 'OpenRGB is in a private network of its own; only the control service reaches it.'
+    return 'pass', 'Only the control service of the dashboard can reach OpenRGB.'
 
 
 def dashboard_checks(config, now):
@@ -608,21 +632,27 @@ def dashboard_checks(config, now):
     out = [
         item(
             'dashboard:status',
-            'Live dashboard status',
+            'Dashboard',
             'pass' if good else 'fail',
-            'Local endpoint must return a current sanitized status snapshot.',
+            'The dashboard answers with up-to-date information.'
+            if good
+            else 'The dashboard does not answer, or its information is out of date. Run setup again.',
         )
     ]
     for unit in ('nekoserver-dashboard.service', 'nekoserver-dashboard-collect.timer'):
+        runs = service(unit)
         out.append(
             item(
                 unit,
                 unit,
-                'pass' if service(unit) else 'fail',
-                'Dashboard web service and collection timer must be active and enabled.',
+                'pass' if runs else 'fail',
+                'This part of the dashboard runs and starts with the server.'
+                if runs
+                else 'This part of the dashboard is not running or does not start with the server. Run setup again: it switches '
+                'it on.',
             )
         )
-    out.append(item('dashboard:control', 'Fan, light and app control service', *control_check()))
+    out.append(item('dashboard:control', "The dashboard's control service (fans, lights and apps)", *control_check()))
     # Lighting on, and OpenRGB set up (setup skips it where the system has none).
     values = config.get('dashboard', {})
     if (
@@ -630,7 +660,7 @@ def dashboard_checks(config, now):
         and values.get('rgb', True)
         and Path('/etc/systemd/system', OPENRGB_UNIT).is_file()
     ):
-        out.append(item('dashboard:lighting', 'Lighting kept private (OpenRGB)', *lighting_check()))
+        out.append(item('dashboard:lighting', 'Lighting (OpenRGB) closed off from other programs', *lighting_check()))
     return out
 
 
@@ -645,32 +675,32 @@ def restore_tests(modules, config):
         out += [
             (
                 'cloud_restore',
-                'Nextcloud files restore from the USB copy',
-                'Run  sudo bash install.sh --recover , choose "Nextcloud files" and restore one user into a new folder. Open a few files of different kinds and compare them with the originals. Uploading them back is your choice; nothing live is replaced.',
+                'Restore Nextcloud files from the USB drive',
+                'Run  sudo bash install.sh --recover , choose "Nextcloud files" and restore one user into a new folder. Open a few files of different kinds and compare them with the originals. Your files in Nextcloud are not replaced. You only upload the restored ones if you want them back.',
             )
         ]
     if 'music_backup' in modules and music_backed_up(config):
         out += [
             (
                 'music_restore',
-                'Music library restore',
-                'In the release folder, run  sudo python3 music-recovery.py --backup <HDD>/backups/music --snapshot <HDD>/backups/music/snapshots/<newest> --destination <a new folder>  (<HDD> is your media drive, /mnt/nekoserver-media by default). Play a few restored songs and check the folders match. Nothing live is replaced.',
+                'Restore music from the music backup',
+                'In the NekoServer folder, run  sudo python3 music-recovery.py --backup <drive>/backups/music --snapshot <drive>/backups/music/snapshots/<newest> --destination <a new folder>  (<drive> is your media drive, /mnt/nekoserver-media by default). Play a few restored songs and check that the folders match. Your music library is not changed.',
             )
         ]
     if 'host_backup' in modules:
         out += [
             (
                 'host_restore',
-                'Host and user restore rehearsal',
-                'Run host-recovery.py verify/restore into a new directory. Compare selected save/share files and retained Unix identity/Samba data. Rehearse restoration independently; links remain inert and no live settings are automatically applied.',
+                'Restore the settings backup (this server, Steam and Samba)',
+                'In the NekoServer folder, use host-recovery.py to verify the backup and restore it into a new folder. Compare a few files with the originals. The restore changes no setting of this server.',
             )
         ]
     if 'app_backup' in modules:
         out += [
             (
                 'app_restore',
-                'Media application restore rehearsal',
-                'Run app-recovery.py verify and restore into a new directory. Independently rehearse app startup with blocked network access; verify accounts, settings and databases. Check failure/reboot restart recovery on the server.',
+                'Restore the app backup into a new folder',
+                'In the NekoServer folder, use app-recovery.py to verify the backup and restore it into a new folder. Start the restored apps without a network connection, and check your accounts, settings and databases.',
             )
         ]
     return out
@@ -680,106 +710,106 @@ def manual_tests(modules, config):
     out = [
         (
             'missing_drive',
-            'Missing-drive startup protection',
-            'With independent backups and the server shut down, test a deliberately unavailable data drive. Verify dependent services are blocked, then shut down and reconnect. Never unplug a live irreplaceable drive.',
+            'Starting without a drive',
+            'Only with a backup on another drive: shut the server down, disconnect the media drive, and start the server. Your apps must stay off. Shut the server down again, connect the drive, and start it: the apps must come back. Never unplug a drive while the server is on.',
         )
     ]
     if 'media' in modules:
         out += [
             (
                 'media_workflow',
-                'Media request, import and playback',
-                'Using media you are allowed to acquire, complete the configured request/download/import/playback chain. Check Jellyfin hardware acceleration if wanted.',
+                'Request, download and play a film or show',
+                'Request something you are allowed to download, and follow it until you can play it in Jellyfin. If Jellyfin uses the graphics chip, check that too.',
             ),
             (
                 'music_playback',
-                'Music import and streaming',
-                'Verify configured music imports and actual Navidrome playback from the intended client.',
+                'Add and play music',
+                'Add music the way you plan to, then play it from Navidrome on the device you use for music.',
             ),
         ]
     if 'nextcloud' in modules:
         out += [
             (
                 'cloud_client',
-                'Personal cloud upload/download and sharing',
-                'Use the phone/desktop client through the intended HTTPS gateway; upload/download a disposable file, verify checksum and intended sharing permissions.',
+                'Use Nextcloud from a phone or computer',
+                'On a phone or another computer, open Nextcloud at the address setup gave. Upload a test file, download it again and open it. Share it, and check that only the person you chose can open it.',
             )
         ]
     if 'photos' in modules and immich_wanted(config):
         out += [
             (
                 'photo_preservation',
-                'Original uploads and deletion safety',
-                'Use disposable test photos/videos. Verify original upload checksums, archive creation, and retention after phone/Immich deletions. Do not delete your only real originals.',
+                'Photo backup keeps deleted photos',
+                'Take a few test photos on your phone and let them upload to Immich. After the weekly photo backup, delete them on the phone and in Immich, and check that the copy on the media drive still has them. Use test photos only.',
             ),
             (
                 'independent_restore',
-                'Full photo restore from an independent copy',
-                'Restore a matched, independently copied snapshot into an isolated workspace. Open original photos/videos and albums; verify database and deletion behaviour. A started app alone does not pass.',
+                'Restore your photos in full',
+                'Restore the photos and the Immich database that belong together into a separate test copy of Immich (RECOVERY.md shows how). Open photos, videos and albums there. That Immich starts is not enough: your photos must open.',
             ),
         ]
     if 'photo_backup' in modules:
         out += [
             (
                 'external_backup',
-                'External copy and reconnect',
-                'Verify new files and checksums on the configured external drive. Disconnect/reconnect between safe runs, test interrupted-copy recovery and confirm deletions never propagate.',
+                'Weekly backup to the USB drive',
+                'After a weekly copy, check that new files are on the USB drive. Unplug the drive between two copies, connect it again, and check that the next copy works. Delete a test file, and check that its copy on the USB drive stays.',
             )
         ]
     if 'samba' in modules or 'tailscale' in modules:
         out += [
             (
                 'remote_permissions',
-                'Actual remote access and permissions',
-                'Test from the intended PC/phone and outside home where applicable. Confirm guest access is denied and protected archive shares reject writes. Selected applications use the separately verified gateway.',
+                'Shared folders and access from other devices',
+                'Open the shared folders and Tailscale from the computers and phones you use, also away from home. Check that nobody gets in without the password, and that a folder shared only for reading takes no new files.',
             )
         ]
     if 'gateway_lan' in modules or 'gateway_tailnet' in modules:
         out += [
             (
                 'gateway_clients',
-                'Application gateway on real clients',
-                'On each intended phone/PC, trust the LAN CA where needed and verify login, permission denial, media streaming, WebSockets and original uploads. For Tailscale also test away from home and verify tailnet policy. Management interfaces must remain inaccessible through the gateway.',
+                'Open the apps on each phone and computer',
+                'On each phone and computer you use, open the apps at the addresses setup gave. Sign in, play a video and upload a photo. On a phone, try it away from home too, with Tailscale on.',
             )
         ]
     if 'server_os' in modules:
         out += [
             (
                 'server_idle',
-                'Server idle and drive policy',
-                'After reboot, leave the server idle longer than desktop idle timers. Verify jobs/network access continue with screen off and observe the intended HDD standby behavior without powering down irreplaceable drives.',
+                'Server left alone for a while',
+                'Restart the server and leave it alone for an hour. Check from another device that your apps still answer while its screen is off.',
             )
         ]
     if 'tv' in modules:
         out += [
             (
                 'tv_session',
-                'HDMI, sound, controller and Remote Play',
-                'Verify TV picture/audio, controller input, Steam login/Remote Play and browser/media launchers. Confirm idle AC settings keep server jobs running.',
+                'Picture, sound and controller on the TV',
+                'Check the TV picture and sound, the controller, the Steam sign-in, Remote Play and the shortcuts on the TV.',
             )
         ]
     if 'heartbeat' in modules:
         out += [
             (
                 'outage_delivery',
-                'Independent outage alert',
-                'Confirm receipt at the outside monitor, stop only nekoserver-heartbeat.timer until period plus grace has elapsed, witness an alert, re-enable/start it and witness recovery. Keep the monitor outside this PC and its power/network failure domain.',
+                'Warning when the server goes offline',
+                'Check at the outside service that your server checks in. Then stop the check-ins with  sudo systemctl stop nekoserver-heartbeat.timer , wait until the warning reaches you, and start them again with  sudo systemctl start nekoserver-heartbeat.timer .',
             )
         ]
     if 'notifications' in modules:
         out += [
             (
                 'notification_delivery',
-                'Phone notification delivery',
-                'Subscribe the intended phone to the protected ntfy topic; run the native test command and witness receipt with the dashboard closed. Rehearse problem/recovery delivery and network interruption without touching irreplaceable drives.',
+                'Alert on your phone',
+                'Send yourself a test alert as NOTIFICATIONS.md shows, with the dashboard closed, and check that it reaches your phone.',
             )
         ]
     if 'recovery' in modules:
         out += [
             (
                 'os_recovery',
-                'OS replacement/recovery exercise',
-                'With independent verified backups, rehearse the documented supported OS recovery and confirm retained data/apps and reboot behaviour.',
+                'Reinstall Linux and use your apps again',
+                'Only with a backup on another drive that you tested: follow the steps in RECOVERY.md for replacing Linux, and check that your apps and files are there afterwards.',
             )
         ]
     out += restore_tests(modules, config)
@@ -806,11 +836,11 @@ def log_rotation():
 def log_rotation_finding(unbounded):
     """(status, detail) for the container log check; None means Docker could not be read."""
     if unbounded == []:
-        return 'pass', 'Every container log is size-limited.'
+        return 'pass', 'The log of every app has a size limit.'
     if unbounded is None:
         return (
             'needs_setup',
-            'Docker could not be asked about its containers (is it installed and running?), so their log limits were not checked.',
+            'Docker gave no answer, so the size limits of the app logs were not checked. Check that Docker is running, then check again.',
         )
     if unbounded:
         return 'needs_setup', filled(UNLIMITED_LOGS_NAMED, containers=listed([technical(n) for n in unbounded[:8]]))
@@ -819,22 +849,21 @@ def log_rotation_finding(unbounded):
 
 # The media check that wrote no new report, with or without its own words.
 NO_NEW_MEDIA_REPORT = (
-    'The media check did not write a new report, so its last results are not shown as current. Look at  sudo '
-    'journalctl -u {unit}  for why.'
+    'The check of the media apps wrote no new report, so its last results are out of date and not shown. To see why, run  '
+    'sudo journalctl -u {unit} .'
 )
 NO_NEW_MEDIA_REPORT_BECAUSE = (
-    'The media check did not write a new report, so its last results are not shown as current: {why}. Look at  sudo '
-    'journalctl -u {unit}  for why.'
+    'The check of the media apps wrote no new report, so its last results are out of date and not shown. {why}. To see why, '
+    'run  sudo journalctl -u {unit} .'
 )
 # Containers whose logs have no size limit.
 UNLIMITED_LOGS = (
-    'Unlimited container logs can fill the apps drive. Containers made before the limit keep unlimited logs until '
-    'they are recreated after Docker restarts (a restart, then the monthly update or running setup again).'
+    'The logs of some apps have no size limit yet, so they could fill the apps drive. Restart the server, then run setup '
+    'again: it gives them the limit.'
 )
 UNLIMITED_LOGS_NAMED = (
-    'Unlimited container logs can fill the apps drive: {containers}. Containers made before the limit keep '
-    'unlimited logs until they are recreated after Docker restarts (a restart, then the monthly update or running '
-    'setup again).'
+    'The logs of {containers} have no size limit yet, so they could fill the apps drive. Restart the server, then run setup '
+    'again: it gives them the limit.'
 )
 
 
@@ -842,8 +871,10 @@ def host_finding(supported):
     """(status, detail) for the recovery host check, naming every Linux family setup supports."""
     families = listed([f.label for f in host.FAMILIES], 'or')
     if supported:
-        return 'pass', filled('This is a supported x86_64 Linux ({families}).', families=families)
-    return 'needs_setup', filled('NekoServer needs a supported x86_64 Linux: {families}.', families=families)
+        return 'pass', filled('NekoServer supports this Linux ({families}, on a 64-bit PC).', families=families)
+    return 'needs_setup', filled(
+        'NekoServer does not support this Linux. It needs {families} on a 64-bit PC.', families=families
+    )
 
 
 def unavailable_steps(config):
@@ -889,7 +920,9 @@ def accepted_modules(config, modules):
     ]
 
 
-BUNDLE_CHECK = 'Preserved current installer'
+BUNDLE_CHECK = 'Recovery copy of NekoServer'
+# A check that waits for the drives' own checks.
+DRIVES_FIRST = 'Not checked, because the check of the drives did not pass. Fix that first.'
 
 
 class Inspection:
@@ -912,6 +945,10 @@ class Inspection:
     def add(self, *x):
         self.checks.append(item(*x))
 
+    def judged(self, key, name, status, good, other):
+        """A check whose words say what was found: `good` when it passed, `other` when not."""
+        self.add(key, name, status, good if status == 'pass' else other)
+
     def states_now(self):
         """The runtime's job states, asked once per inspection."""
         if not self._states:
@@ -923,14 +960,14 @@ def checked_modules(config, profile, run):
     """The steps of `profile`, once the settings are found sound; None (and the failed
     configuration row in `run`) when they are not."""
     checks = run['automatic']
-    why = 'Configuration or selected dependency profile is invalid.'
+    why = 'my-config.json has a mistake that stops NekoServer from reading it. Run  sudo bash install.sh : it says which setting.'
     try:
         if not isinstance(config, dict):
-            raise installer.InstallerError('The settings file holds no settings (it must be one JSON object, {...})')
+            raise installer.InstallerError('The settings file holds no settings: it must be one JSON object, {...}.')
         installer.validate_config(config)
         if profile not in config['profiles']:
             why = filled(
-                'The settings have no profile "{profile}" (they have: {names}).',
+                'The settings have no profile "{profile}". They have: {names}.',
                 profile=technical(profile),
                 names=listed([technical(name) for name in sorted(config['profiles'])], 'plain'),
             )
@@ -955,23 +992,28 @@ def drive_rows(check):
     for role, name in (('data_ssd', 'Apps drive'), ('media_hdd', 'Media drive')):
         configured = bool(config['storage'][role].get('uuid'))
         problem = (
-            drive_problem(config, (role,)) if configured else 'No drive is chosen for it yet: run  sudo bash install.sh'
+            drive_problem(config, (role,))
+            if configured
+            else 'No drive is chosen for it yet. Run  sudo bash install.sh  to choose one.'
         )
         check.matched[role] = problem is None
         check.add(
             'mount:' + role,
             name,
             verdict(check.matched[role], configured),
-            'The drive setup chose is mounted and takes new files (the runtime\'s drive check).'
+            'The drive setup chose is connected and takes new files.'
             if check.matched[role]
             # The runtime's words say what is wrong and what to do (another drive, or the
             # right one turned read-only), so they come first.
-            else problem.rstrip('.') + '. Nothing on the drive is read until this is fixed.',
+            else filled('{problem} The other checks wait until this is fixed.', problem=ended(problem)),
         )
     distinct = drive_problem(config, ('data_ssd', 'media_hdd')) if all(check.matched.values()) else 'not checked'
     check.drives = distinct is None
     if all(check.matched.values()) and not check.drives:
-        check.add('mount:distinct', 'Separate storage identities', 'fail', distinct)
+        check.add('mount:distinct', 'Two separate drives', 'fail', distinct)
+
+
+AFTER_RESTART = 'Drives after a restart'
 
 
 def reboot_row(check):
@@ -1013,35 +1055,41 @@ def reboot_row(check):
         )
         check.add(
             'reboot',
-            'Check after a real reboot',
+            AFTER_RESTART,
             'pass',
-            'This profile has matching storage checks on a later boot than its saved baseline.',
+            'After a restart of the server, both drives came back as they should.',
         )
     else:
         run['baseline_boot_id'] = current_boot
         check.add(
             'reboot',
-            'Check after a real reboot',
+            AFTER_RESTART,
             'needs_setup',
-            'Save a baseline, reboot normally and rerun this profile. Same-boot inspections do not pass this check.',
+            'Not checked yet. Restart the server, then run this check again.',
         )
 
 
 def bundle_row(check):
     """This release's installer, kept on the SSD for a recovery."""
     if not check.drives:
-        check.add('bundle', BUNDLE_CHECK, 'blocked', 'Drive verification is required before inspecting private files.')
+        check.add('bundle', BUNDLE_CHECK, 'blocked', DRIVES_FIRST)
         return
     try:
         bundle = Path(check.config['data_mount']) / 'installer/releases' / ('v' + VERSION)
         recovery_tools.verify_bundle(bundle, check.config)
-        check.add('bundle', BUNDLE_CHECK, 'pass', 'Current SSD recovery bundle and checksums verified.')
+        check.add(
+            'bundle',
+            BUNDLE_CHECK,
+            'pass',
+            'The apps drive holds a whole copy of this NekoServer release, for recovery.',
+        )
     except (OSError, ValueError, TypeError, KeyError, RuntimeError):
         check.add(
             'bundle',
             BUNDLE_CHECK,
             'needs_setup',
-            'Apply recovery from this release to preserve its verified installer bundle.',
+            'The apps drive holds no whole copy of this NekoServer release, so recovery could not use it. Run setup again: it '
+            'makes the copy.',
         )
 
 
@@ -1069,38 +1117,44 @@ def docker_rows(check):
     if not check.drives:
         check.add(
             'docker:dependents',
-            'Docker/application inspection',
+            'Docker and the apps',
             'blocked',
-            'Drive verification is required before reading Docker or application configuration.',
+            DRIVES_FIRST,
         )
         return
     valid, version = docker_info(config)
-    check.add(
+    check.judged(
         'docker:store',
-        'Docker persistent store',
+        'Where Docker keeps its data',
         'pass' if valid else 'fail',
-        'Running classic overlay2 store uses the intended SSD.'
-        if valid
-        else 'Verify Docker availability, SSD data-root and classic storage backend.',
+        'Docker runs and keeps its data on the apps drive.',
+        'Docker does not answer, or it does not keep its data on the apps drive as setup set it. Run setup again: its Docker '
+        'step says which.',
     )
-    check.add(
+    check.judged(
         'docker:service',
-        'Docker boot service',
+        'Docker starts with the server',
         'pass' if service('docker.service') else 'fail',
-        'Service must be active and enabled for boot.',
+        'Docker is running and starts with the server.',
+        'Docker is not running or does not start with the server, so your apps are off. Start it with  sudo systemctl enable '
+        '--now docker .',
     )
-    check.add(
+    check.judged(
         'docker:guard',
-        'Effective Docker storage guard',
+        'Docker waits for the drives',
         'pass' if guard_check(config) else 'fail',
-        'Installed and loaded UUID/mount guard must match both data drives.',
+        'At every start, Docker waits until both drives are open.',
+        'Docker does not wait for the drives, so your apps could start with empty folders while a drive is away. Run setup '
+        'again: it sets this up.',
     )
-    check.add('docker:logs', 'Container log size limits', *log_rotation_finding(log_rotation()))
-    check.add(
+    check.add('docker:logs', 'Size limits of the app logs', *log_rotation_finding(log_rotation()))
+    check.judged(
         'checkpoint',
-        'Docker recovery checkpoint',
+        'Note for reinstalling Linux',
         'pass' if checkpoint_good(config, valid, version) else 'needs_setup',
-        'Checkpoint must match the running engine, drives and configured ownership.',
+        'The apps drive holds an up-to-date note of how Docker is set up. NekoServer needs it after Linux is reinstalled.',
+        'The note of how Docker is set up, which NekoServer needs after Linux is reinstalled, is missing or out of date. Run '
+        'setup again: it writes the note.',
     )
     if 'media' in modules:
         check.checks.extend(containers(config))
@@ -1145,12 +1199,13 @@ def external_row(check):
     # Mounted: also the NAS disk setup chose, as the weekly copy checks it (the
     # UUID alone would pass a restored or copied LUN).
     problem = drive_problem(config, ('usb',)) if state == 'mounted' else None
-    check.add(
+    check.judged(
         'external:identity',
-        'External backup identity',
+        'Offline backup drive',
         verdict(state == 'mounted' and problem is None, state == 'wrong_drive' or problem is not None),
+        'The offline backup drive setup chose is connected.',
         problem
-        or 'Connect the intended external drive for this acceptance check; normal offline storage between runs is expected.',
+        or 'The offline backup drive is not connected, which is fine between two copies. Connect it, then check again.',
     )
 
 
@@ -1160,10 +1215,15 @@ def backup_rows(check):
         return
     # Their reports live on the drives: only read from the drives setup chose, so a
     # refused SSD's old reports never pass.
-    states, why = check.states_now() if check.drives else (None, 'drive verification is required before reading them')
+    states, why = check.states_now() if check.drives else (None, DRIVES_FIRST)
     rows = states['backups'] if states else []
     if not states:
-        check.add('backup:states', 'Backup states', 'blocked', 'The backups could not be judged: ' + why)
+        check.add(
+            'backup:states',
+            'State of the backups',
+            'blocked',
+            filled('The backups could not be checked. {why}', why=ended(why)),
+        )
     selected = backups_selected(check.config, check.modules)
     for job in rows:
         if job['id'] not in selected:
@@ -1175,11 +1235,12 @@ def backup_rows(check):
             and job['timer']['active'],
             job['status'] in ('fail', 'stale'),
         )
-        check.add(
+        check.judged(
             'backup:' + job['id'],
             job['name'],
             status,
-            'A recent successful updated job and active timer are required; checksums/restoration also need manual verification.',
+            'The latest backup completed, and the next one is scheduled. Whether you can restore from it is a test of its own.',
+            'There is no recent completed backup, or no next one is scheduled. The Backups page of the dashboard says which.',
         )
     if 'photo_backup' in check.modules:
         external_row(check)
@@ -1194,17 +1255,20 @@ def maintenance_rows(check):
         and type(report.get('last_success')) in (int, float)
         and 0 <= now - report['last_success'] <= 35 * 86400
     )
-    check.add(
+    check.judged(
         'maintenance:timer',
-        'Monthly overnight backup and updates',
+        'Schedule of the monthly check',
         'pass' if service('nekoserver-maintenance.timer') else 'needs_setup',
-        'Timer must be enabled; missing external storage blocks updates.',
+        'The monthly check is scheduled.',
+        'The monthly check is not scheduled. Run setup again: it schedules it.',
     )
-    check.add(
+    check.judged(
         'maintenance:rehearsal',
-        'Recent restore rehearsal and live checks',
+        'Latest monthly check',
         verdict(good, report.get('status') == 'fail'),
-        'A real successful monthly transaction is required; unit tests do not establish server acceptance.',
+        'The latest monthly check passed, with its test of bringing files back.',
+        'No monthly check has passed in the last 35 days. It runs in the night of the 1st, and the dashboard says why one '
+        'failed.',
     )
 
 
@@ -1212,11 +1276,12 @@ def timer_rows(check):
     """The media check's timer when it is on, and the timers of jobs switched off gone."""
     config, modules = check.config, check.modules
     if 'media_monitor' in modules and config.get('monitoring', {}).get('enabled', True):
-        check.add(
+        check.judged(
             'media:timer',
-            'Scheduled media checks',
+            'Schedule of the app connection checks',
             'pass' if service('nekoserver-media-health.timer') else 'needs_setup',
-            'Scheduled read-only media timer must be active and enabled.',
+            'The app connection checks are scheduled.',
+            'The app connection checks are not scheduled. Run setup again: it schedules them.',
         )
     for module, enabled, unit in (
         ('media_monitor', config.get('monitoring', {}).get('enabled', True), 'nekoserver-media-health.timer'),
@@ -1224,11 +1289,12 @@ def timer_rows(check):
         ('backup_cards', neko_common.cards_enabled(config), neko_common.SHARED['cards']['timer']),
     ):
         if module in modules and not enabled:
-            check.add(
+            check.judged(
                 'retired:' + unit,
-                'Disabled ' + unit,
+                filled('Schedule switched off: {unit}', unit=technical(unit)),
                 'pass' if retired_timer(unit) else 'needs_setup',
-                'Old managed timer must be absent or inactive and disabled.',
+                'This schedule is off, as your settings say.',
+                'Your settings switch this schedule off, but it still runs. Run setup again: it switches it off.',
             )
 
 
@@ -1242,11 +1308,13 @@ def heartbeat_row(check):
         and heartbeat['timer'].get('installed')
         and heartbeat['timer'].get('active')
     )
-    check.add(
+    check.judged(
         'heartbeat:delivery',
-        'Heartbeat HTTPS acknowledgement',
+        'Check-ins with the outside service',
         verdict(good, heartbeat['status'] in ('fail', 'stale')),
-        'A current successful HTTPS request and active timer are required; monitor registration and outside alerts remain witnessed.',
+        'The outside service took the latest check-in. Whether its warning reaches you is a test of its own.',
+        'The outside service took no recent check-in, or the check-ins are not scheduled. Check the internet connection, then '
+        'run setup again.',
     )
 
 
@@ -1255,20 +1323,22 @@ def notification_rows(check):
     states, _ = check.states_now()
     delivery = (states or {}).get('notifications') or {'status': 'unknown', 'last_success': None, 'timer': {}}
     good = delivery['timer'].get('installed') and delivery['timer'].get('active')
-    check.add(
+    check.judged(
         'notifications:timer',
-        'Background notification schedule',
+        'Schedule of the phone alerts',
         'pass' if good else 'needs_setup',
-        'Native notification timer must be installed and active.',
+        'Phone alerts are scheduled.',
+        'Phone alerts are not scheduled. Run setup again: it schedules them.',
     )
-    check.add(
+    check.judged(
         'notifications:delivery',
-        'Notification provider acceptance',
+        'Latest phone alert',
         verdict(
             delivery['status'] not in ('fail', 'stale') and delivery['last_success'] is not None,
             delivery['status'] in ('fail', 'stale'),
         ),
-        'A recorded provider-accepted delivery is required; actual phone receipt remains a witnessed check.',
+        'The alert server took the latest alert. Whether it reaches your phone is a test of its own.',
+        'The alert server has taken no alert yet, or the latest one did not get through. Run setup again: it sends a test.',
     )
 
 
@@ -1280,11 +1350,13 @@ def tailscale_row(check):
         active = rc == 0 and isinstance(value, dict) and value.get('BackendState') == 'Running'
     except ValueError:
         active = False
-    check.add(
+    check.judged(
         'tailscale',
-        'Tailscale authentication',
+        'Tailscale sign-in',
         'pass' if active and service(host.service('tailscale')) else 'needs_setup',
-        'Authenticated local backend and enabled service required; actual remote access remains a witnessed test.',
+        'This server is signed in to Tailscale and starts it with the server.',
+        'This server is not signed in to Tailscale, or Tailscale does not start with the server. Run setup again to sign it '
+        'in.',
     )
 
 
@@ -1298,16 +1370,17 @@ def gateway_rows(check):
         else:
             check.add(
                 'gateway:' + kind,
-                'Application gateway',
+                'Addresses of the apps',
                 'blocked',
-                'Drive verification is required before reading gateway state.',
+                DRIVES_FIRST,
             )
         if kind == 'lan':
-            check.add(
+            check.judged(
                 'gateway:lan:service',
-                'LAN gateway boot service',
+                'Home addresses start with the server',
                 'pass' if service('nekoserver-gateway-lan.service') else 'needs_setup',
-                'LAN gateway must be active and enabled.',
+                'The home addresses are on and start with the server.',
+                'The home addresses are off or do not start with the server. Run setup again: it switches them on.',
             )
 
 
@@ -1326,6 +1399,9 @@ def launchers_good(home, hashes):
     return True
 
 
+TV_SHORTCUTS = 'Shortcuts on the TV'
+
+
 def tv_row(check):
     """The TV desktop's launchers are the ones the TV step installed."""
     config = check.config
@@ -1335,19 +1411,23 @@ def tv_row(check):
         hashes = saved.get('launchers_sha256', {})
         good = saved.get('user') == user.pw_name and isinstance(hashes, dict) and len(hashes) >= 2
         good = good and launchers_good(home, hashes)
-        check.add(
+        check.judged(
             'tv:launchers',
-            'TV desktop launchers',
+            TV_SHORTCUTS,
             'pass' if good else 'needs_setup',
-            'Current desktop launcher files must match their installation report; controller/display/session tests remain manual.',
+            'The shortcuts on the TV desktop are as setup made them.',
+            'The shortcuts on the TV desktop are missing or were changed. Run setup again: it makes them.',
         )
     except (OSError, RuntimeError, ValueError, KeyError, TypeError):
         check.add(
             'tv:launchers',
-            'TV desktop launchers',
+            TV_SHORTCUTS,
             'needs_setup',
-            'TV user or managed launcher evidence unavailable; reapply TV setup.',
+            'Setup has no record of the shortcuts on the TV desktop. Run setup again: it makes them.',
         )
+
+
+BACKGROUND_PROGRAM = "NekoServer's background program"
 
 
 def runtime_rows(check):
@@ -1355,9 +1435,9 @@ def runtime_rows(check):
     if not check.drives:
         check.add(
             'runtime',
-            'Native runtime',
+            BACKGROUND_PROGRAM,
             'blocked',
-            'Drive verification is required before inspecting installed native workers.',
+            DRIVES_FIRST,
         )
         return
     try:
@@ -1365,9 +1445,9 @@ def runtime_rows(check):
     except (OSError, ValueError, TypeError, KeyError, RuntimeError):
         check.add(
             'runtime',
-            'Native runtime',
+            BACKGROUND_PROGRAM,
             'needs_setup',
-            'Verify native build integrity and reapply the affected modules.',
+            "NekoServer's background program could not be checked. Run setup again: it installs the program anew.",
         )
 
 
@@ -1391,11 +1471,12 @@ def service_rows(check):
     if 'tailscale' in modules:
         tailscale_row(check)
     if 'samba' in modules:
-        check.add(
+        check.judged(
             'samba',
-            'Samba boot service',
+            'Shared folders',
             'pass' if service(host.service('samba')) else 'needs_setup',
-            'Samba service must be active and enabled; share permissions require actual client tests.',
+            'The shared folders are on and start with the server. Opening them from a computer is a test of its own.',
+            'The shared folders are off or do not start with the server. Run setup again: it switches them on.',
         )
     gateway_rows(check)
     if 'tv' in modules:
@@ -1419,8 +1500,8 @@ def inspect(config, profile='full', now=None):
     if modules is None:
         return summarize(run)
     check = Inspection(config, modules, now, run)
-    check.add('configuration', CONFIGURATION_CHECK, 'pass', 'Selected profile and dependency plan are valid.')
-    check.add('host', 'Supported recovery host', *host_finding(recovery_tools.host_supported()))
+    check.add('configuration', CONFIGURATION_CHECK, 'pass', 'Your settings are complete and can be read.')
+    check.add('host', 'This Linux', *host_finding(recovery_tools.host_supported()))
     drive_rows(check)
     reboot_row(check)
     bundle_row(check)
@@ -1479,7 +1560,7 @@ def record_manual(report, prompt=input):
         passed, failed = technical('PASS ' + check['id']), technical('FAIL ' + check['id'])
         asked = filled(MANUAL_ASKED, passed=passed, failed=failed)
         with setup_progress.asked_as('text', asked):
-            value = prompt(asked + ', or Enter to leave it not tested yet: ').strip()
+            value = prompt(asked + ', or Enter to leave it untested: ').strip()
         if value in ('PASS ' + check['id'], 'FAIL ' + check['id']):
             check.update(
                 status='pass' if value.startswith('PASS ') else 'fail',
@@ -1513,12 +1594,10 @@ def guided_manual(config, report):
             check['name'],
             [
                 check['detail'],
-                'Carry out the test on the named device/service. A browser launched here '
-                'cannot operate a different phone/PC or prove hardware behavior.',
-                'Do not perform destructive storage/restore tests on your only live data. '
-                'Use the documented isolated recovery workflow and independent copies.',
-                'Answer yes only after witnessing this specific result. No repeats the instructions; '
-                'open opens the relevant pages/apps again; Ctrl+D leaves it pending.',
+                'Do the test on the device it names. The pages setup opens here are only there to help you.',
+                'Never test on the only copy of your files. Restore into a new folder, as RECOVERY.md shows.',
+                'Answer yes only when you have seen this work yourself. No shows the steps again, open opens the pages again, '
+                'and Ctrl+D leaves it for later.',
             ],
             targets,
             ask='test_passed',
@@ -1547,12 +1626,12 @@ def arguments():
     parser.add_argument(
         '--profile', default='full', help='The set of setup steps to check (default: full, the whole server)'
     )
-    parser.add_argument('--save', action='store_true', help='Save the report on the SSD, for the dashboard')
+    parser.add_argument('--save', action='store_true', help='Save the report on the apps drive, for the dashboard')
     parser.add_argument(
         '--manual',
         action='store_true',
-        help='Also ask about the tests you watched yourself (a test restore, say) and record your answers; '
-        'needs --save and a terminal',
+        help='Also ask about the tests you did yourself (such as a test restore) and record your answers. Needs --save and a '
+        'terminal',
     )
     return parser
 
@@ -1577,12 +1656,39 @@ def checked_and_said(a, config):
             record_manual(report)
     if a.save:
         save(config, report)
-    print('NekoServer acceptance · ' + report['profile'] + ' · ' + report['status'])
-    for group in ('automatic', 'manual'):
+    print(filled(REPORT_STATE[report['status']], profile=technical(report['profile'])))
+    for group, heading in GROUP_HEADINGS.items():
+        print('\n' + heading)
         for check in report[group]:
-            print(group + ' / ' + check['id'] + ': ' + check['status'] + ' — ' + check['detail'])
-    print('Manual passes are user-reported. This report applies only to the selected profile and current inspection.')
+            said = STATE_SAID[group][check['status']]
+            print(f"  [{said}] {check['name']}: {check['detail']} ({check['id']})")
+    print('\nThe results of your own tests are what you reported. NekoServer did not check them itself.')
     return exit_code(report)
+
+
+# The report on the screen: its first line, its two parts and the state of each check.
+REPORT_STATE = {
+    'complete': 'Check of this server (profile {profile}): everything passed, your own tests too.',
+    'failed': 'Check of this server (profile {profile}): something failed. It is marked below.',
+    'pending': 'Check of this server (profile {profile}): nothing failed, but some checks or tests are left.',
+}
+GROUP_HEADINGS = {'automatic': 'What NekoServer checked itself', 'manual': 'Tests only you can do'}
+STATE_SAID = {
+    'automatic': {
+        'pass': 'Passed',
+        'fail': 'Failed',
+        'needs_setup': 'Action required',
+        'warning': 'Warning',
+        'blocked': 'Waiting',
+    },
+    'manual': {
+        'pass': 'Passed, as you reported',
+        'fail': 'Failed, as you reported',
+        'needs_setup': 'Not tested yet',
+        'warning': 'Warning',
+        'blocked': 'Waiting',
+    },
+}
 
 
 def main(argv=None):
@@ -1590,9 +1696,9 @@ def main(argv=None):
     parser = arguments()
     a = parser.parse_args(argv)
     if a.manual and (not a.save or not sys.stdin.isatty()):
-        parser.error('--manual requires --save and an interactive terminal')
+        parser.error('--manual needs --save too, and a terminal')
     if os.geteuid() != 0:
-        print('Run with sudo for complete local inspection.', file=sys.stderr)
+        print('This check needs administrator rights. Run the same command with sudo.', file=sys.stderr)
         return 2
     # The settings file read with what is wrong with it named (load_json would read a
     # broken or missing file as no settings, and the check could only say "Configuration or
@@ -1600,15 +1706,15 @@ def main(argv=None):
     try:
         config = installer.read_json(a.config)
     except installer.InstallerError as exc:
-        print('Acceptance check stopped: ' + str(exc), file=sys.stderr)
+        print(filled('The check of this server did not start. {why}', why=str(exc)), file=sys.stderr)
         return 2
     try:
         return checked_and_said(a, config)
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, installer.InstallerError, KeyboardInterrupt) as exc:
         print(
             filled(
-                'The acceptance check could not finish: {why}. No app was changed.',
-                why=installer.failure_reason(exc),
+                'The check of this server could not finish. No app was changed. {why}',
+                why=ended(installer.failure_reason(exc)),
             ),
             file=sys.stderr,
         )

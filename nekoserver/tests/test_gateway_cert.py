@@ -31,13 +31,13 @@ class GatewayCertTests(unittest.TestCase):
             done = exported(settings, Path(tmp) / 'root.crt')
             self.assertEqual(done.returncode, 1)
             self.assertIn('external_backup_mount', done.stderr)
-            self.assertIn('No private key is exported', done.stderr)
+            self.assertIn('The certificate was not saved', done.stderr)
             self.assertNotIn('Traceback', done.stderr)
 
     def test_a_destination_it_refuses_is_named(self):
         with tempfile.TemporaryDirectory() as tmp:
             done = exported(Path(tmp) / 'settings.txt', Path(tmp) / 'root.crt')
-            self.assertIn('--config names a settings file', done.stderr)
+            self.assertIn('Name your my-config.json with --config', done.stderr)
             self.assertNotIn('Traceback', done.stderr)
 
 

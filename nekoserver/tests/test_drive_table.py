@@ -379,8 +379,8 @@ class QuestionTests(DriveListCase):
         talk = Conversation(['2', 'sda1', '3', 'sdb1', '4', 'sdc1'])
         config = self.first_run(talk)
         photo_backup.select_external(config, INVENTORY, talk.ask, talk.out)
-        self.assertEqual(talk.lines.count('Everything connected to this PC:'), 1)
-        self.assertEqual(talk.lines[0], 'Everything connected to this PC:')
+        self.assertEqual(talk.lines.count('Everything connected to this server:'), 1)
+        self.assertEqual(talk.lines[0], 'Everything connected to this server:')
         self.assertIn(drive_table.NAMES_CHANGE, talk.lines)
         self.assertIn(drive_table.NEVER_FORMATS, talk.lines)
         # A drive plugged in since the list was shown: the list is shown again.
@@ -389,7 +389,7 @@ class QuestionTests(DriveListCase):
         config['photos'] = {}
         again = Conversation(['', ''])
         photo_backup.select_external(config, more, again.ask, again.out)
-        self.assertEqual(again.lines[0], 'Everything connected to this PC:')
+        self.assertEqual(again.lines[0], 'Everything connected to this server:')
 
     def test_the_apps_are_never_recommended_onto_a_hard_disk_in_place_of_linuxs_ssd(self):
         """With an SSD Linux runs from and one hard disk, the apps are not recommended onto the
@@ -755,9 +755,9 @@ class StoragePageTests(DriveListCase):
             )
             self.assertEqual(
                 page['places'][0]['options'][2][1],
-                'On a drive of their own: 2 · Samsung SSD 870, 466 GB SSD, named "apps"',
+                'On a separate drive: 2 · Samsung SSD 870, 466 GB SSD, named "apps"',
             )
-            self.assertIn('SMB) are not supported yet', page['network'])
+            self.assertIn('SMB) cannot be used here yet', page['network'])
             # The window sends every line with the first question's answer.
             setup_progress._page['answers'].update({'data_ssd': '2', 'media_hdd': '3', 'usb': '4', 'photos': 'media'})
             storage.resolve_storage_identity(ctx.config, INVENTORY, True, True, never, said.append)
@@ -766,7 +766,7 @@ class StoragePageTests(DriveListCase):
             # A place named by the window is taken as it is ("media"), with no number typed.
             room = {'ssd': 400, 'media': 900}
             self.assertEqual(storage.asked_location(ctx, 'photos', 'ssd', room, False, never), 'media')
-            # The page offers drives 2 and 3 as "a drive of their own" too (the roles are chosen
+            # The page offers drives 2 and 3 as "a separate drive" too (the roles are chosen
             # on the same page). Picked in the window once they are the apps drive and the
             # backups' drive, they are those two drives, never refused with the terminal's "Type
             # a number from 1 to 3".
@@ -799,13 +799,13 @@ class StoragePageTests(DriveListCase):
             # The terminal: 1 and 2 are the two roles' drives, 3 onward the others (rows 7 and 8).
             storage.choose_locations(ctx, lambda prompt='': '4', True, inventory=INVENTORY)
         self.assertIn(
-            '  3) a drive of their own: drive 7 (Synology LUN, 3.6 TB network disk (iSCSI), named "nas-media")',
+            '  3) a separate drive: drive 7 (Synology LUN, 3.6 TB network disk (iSCSI), named "nas-media")',
             said,
         )
         self.assertEqual(ctx.config['locations'], {'photos': 'd3'})
         self.assertEqual(ctx.config['storage']['d3'], {'uuid': 'nvme-0002', 'fstype': 'xfs'})
         self.assertIn(
-            "Immich's photos and videos: on drive 8 (KINGSTON SNV2S250G, 233 GB NVMe SSD), a drive of their own",
+            "Immich's photos and videos: on drive 8 (KINGSTON SNV2S250G, 233 GB NVMe SSD), a separate drive",
             said,
         )
         # It is mounted like the two (neko_common.drives_in_use), and is no longer free for another role.
@@ -842,7 +842,9 @@ class StoragePageTests(DriveListCase):
             storage.choose_usb(ctx)
             self.assertIs(ctx.config['photos']['external_backup_wanted'], False)
             ctx.persist_config.assert_called_once()
-            self.assertTrue(any(line.startswith('Offline backup: none, as you chose.') for line in said))
+            self.assertTrue(
+                any(line.startswith('Offline backup: none, as you chose, so there is no weekly copy') for line in said)
+            )
             self.assertNotIn('usb', storage.page_fields(ctx.config))
             # Not asked a second time, by this step or by the weekly backup step.
             with mock.patch('builtins.input', side_effect=AssertionError('asked again')):
@@ -854,7 +856,7 @@ class StoragePageTests(DriveListCase):
                 ):
                     result = photo_backup.run(step)
         self.assertEqual(result['status'], 'unavailable')
-        self.assertIn('Left out by choice', result['reason'])
+        self.assertIn('Off, as you chose', result['reason'])
         off.assert_called_once()
         # The dashboard's settings carry the choice (the collector shows the job as switched off).
         from modules import dashboard

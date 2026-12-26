@@ -268,10 +268,10 @@ class StaleSettingsTests(unittest.TestCase):
         self.assertEqual(settings['locations'], MOVED['locations'])
         self.assertEqual(settings['storage']['d3']['uuid'], 'eeee-5555')
         self.assertEqual(settings['storage']['data_ssd'], SETTINGS['storage']['data_ssd'])
-        self.assertTrue(source.startswith(str(self.mine) + ". This server's data was moved from the dashboard"))
+        self.assertTrue(source.startswith(str(self.mine) + ". Your files were moved on the dashboard"))
         self.assertEqual(json.loads(self.mine.read_text()), self.stale, 'the uninstaller writes no settings')
-        self.assertNotIn('brought up to date', source)  # and says no file was
-        self.assertIn('(from ' + str(self.record) + ').', source)
+        self.assertNotIn('wrote them into', source)  # and says no file was
+        self.assertIn('(Noted in ' + str(self.record) + '.)', source)
         plan = self.system.plan(settings=settings)
         said = plan.describe({'server', 'backups', 'media'})
         self.assertIn('remove ' + str(self.system.root) + D3 + '/backups  (', said)
@@ -298,7 +298,7 @@ class StaleSettingsTests(unittest.TestCase):
         settings, source = uninstaller.find_settings(self.folder, self.system.root)
         self.assertEqual(settings['locations'], MOVED['locations'])
         self.assertIn("(the drives setup recorded", source)
-        self.assertIn("This server's data was moved from the dashboard", source)
+        self.assertIn("Your files were moved on the dashboard", source)
 
 
 class MadeFolderTests(unittest.TestCase):

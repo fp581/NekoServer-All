@@ -9,7 +9,7 @@ import guided_setup
 import host
 
 DEPENDENCIES = ['system']
-DESCRIPTION = 'Install Tailscale; open browser authorization and verify the connection'
+DESCRIPTION = 'Install Tailscale and connect this server to your Tailscale account'
 
 
 def run_cmd(args, timeout=240):
@@ -106,15 +106,15 @@ def login_targets():
     if connected():
         return [('url', 'https://console.tailscale.com/admin/machines')]
     print(
-        'No authorization link available. Run sudo tailscale up in another terminal window, '
-        'follow its sign-in link, then return. Existing preferences were not reset.'
+        'Setup got no sign-in link from Tailscale. In another terminal run  sudo tailscale up , open the link it prints, '
+        'then come back here.'
     )
     return [('url', 'https://console.tailscale.com/admin/machines')]
 
 
 def run(context):
     if not context.apply:
-        context.log('Tailscale preview: interactive browser sign-in runs only with --apply')
+        context.log('This run only looked: Tailscale was not changed.')
         return
     family = host.current()
     if not shutil.which('tailscale'):
@@ -125,7 +125,7 @@ def run(context):
             context,
             'Tailscale: connect this server',
             [
-                'What this is: Tailscale lets your phone and other devices reach this server '
+                'Tailscale lets your phone and other devices reach this server '
                 'from anywhere, as if you were at home, without opening your router to the '
                 'internet. It is free for personal use.',
                 'Setup opens a Tailscale sign-in page in the browser (its address is below). Sign in (or create a free '
@@ -139,7 +139,7 @@ def run(context):
                     'open this server\'s menu and choose "Disable key expiry". Otherwise Tailscale signs it out '
                     'after 180 days and the app addresses on your phone stop working.'
                 ),
-                'Answer yes. The installer checks that this server is connected.',
+                'Then answer yes. Setup checks that this server is connected.',
             ],
             prepare=login_targets,
             verify=connected,
@@ -150,6 +150,6 @@ def run(context):
             return {
                 'status': 'needs_setup',
                 'reason': 'This server is not signed in to Tailscale yet. Run  sudo bash install.sh  again to sign it '
-                'in (or run  sudo tailscale up  and open the link it prints)',
+                'in (or run  sudo tailscale up  and open the link it prints).',
             }
-    context.log('Tailscale local backend connected; client access still needs a real phone test')
+    context.log('Tailscale: this server is connected. Your phone comes in a later step.')

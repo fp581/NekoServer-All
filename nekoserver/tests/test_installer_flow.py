@@ -283,13 +283,13 @@ class InstallerFlowTests(unittest.TestCase):
 
         # ProtectHome=yes in the services' units hides /home, /root and /run/user.
         for bad in ('/home/neko/app-ssd', '/run/user/1000/ssd'):
-            with self.assertRaisesRegex(RuntimeError, 'cannot see those folders'):
+            with self.assertRaisesRegex(RuntimeError, 'cannot see folders under /home'):
                 neko_common.mount_path(bad)
         self.assertEqual(str(neko_common.mount_path('/srv/nekoserver')), '/srv/nekoserver')
         self.assertEqual(str(neko_common.mount_path('/mnt/homeserver')), '/mnt/homeserver')  # only a similar name
         config = json.loads(self.config.read_text())
         config['data_mount'] = '/home/neko/app-ssd'
-        with self.assertRaisesRegex(RuntimeError, 'cannot see those folders'):
+        with self.assertRaisesRegex(RuntimeError, 'cannot see folders under /home'):
             installer.validate_config(config)
 
     def test_a_settings_file_without_its_drives_says_which_is_missing(self):
@@ -852,7 +852,9 @@ class ReasonsReachTheLogTests(unittest.TestCase):
     def test_a_failed_command_says_why(self):
         import neko_common
 
-        with self.assertRaisesRegex(RuntimeError, r'Immich \(docker compose up\) failed: port is already allocated'):
+        with self.assertRaisesRegex(
+            RuntimeError, r'Immich \(docker compose up\) did not work.*port is already allocated'
+        ):
             neko_common.checked_run(
                 ['sh', '-c', 'echo "port is already allocated" >&2; exit 1'], 10, 'Immich (docker compose up)'
             )

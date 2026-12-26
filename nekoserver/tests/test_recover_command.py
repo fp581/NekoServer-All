@@ -196,7 +196,7 @@ class ResultsTests(unittest.TestCase):
                 {
                     'status': 'pass',
                     'docker_root': '/srv/nekoserver/docker',
-                    'reason': 'Saved on the apps drive as installer/host-checkpoint.json. Keep a copy off this PC too '
+                    'reason': 'Saved on the apps drive as installer/host-checkpoint.json. Keep a copy off this server too '
                     '(RECOVERY.md, "Prepare while the current server works").',
                 },
             )

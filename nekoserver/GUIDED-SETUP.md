@@ -115,14 +115,14 @@ You can change your mind. Run `sudo bash install.sh` again and switch the line o
 
 #### Choosing the drives
 
-Setup first shows **everything connected to this PC**, numbered. For each drive it says:
+Setup first shows **everything connected to this server**, numbered. For each drive it says:
 
 - what it is: its model, its size, its kind (SSD, HDD, NVMe, USB, or a disk on a NAS) and the name you gave it;
 - what it can be used as, or why it cannot be used;
 - its details: Linux's name for it, how it is formatted, where it is open and how full it is.
 
 ```text
-Everything connected to this PC:
+Everything connected to this server:
   1) WD SN770, 477 GB NVMe SSD - the system drive (the drive Linux runs from)
        Can be the apps drive or the media and backups drive.
        Details: nvme0n1

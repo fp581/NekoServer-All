@@ -305,7 +305,7 @@ class AlertsStoppedTests(unittest.TestCase):
         form.assert_not_called()
         self.assertEqual(len(server.requests), 1)
         self.assertEqual(state['status'], 'needs_setup')
-        self.assertIn('network problem', state['reason'])
+        self.assertIn('could not reach the alert server', state['reason'])
 
 
 class NextcloudOffTests(unittest.TestCase):

@@ -119,7 +119,7 @@ class OffByDefaultTests(unittest.TestCase):
         with Ready(self, interactive=False) as ready:
             self.assertIsNone(assistant.run(ctx))
         ready.install.assert_not_called()
-        self.assertTrue(any('not asked' in line for line in ctx.said))
+        self.assertTrue(any('not chosen yet' in line for line in ctx.said))
 
     def test_enter_at_the_choice_is_no_assistant(self):
         ctx = context({})
@@ -229,7 +229,7 @@ class PinTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.step(tmp, binary=False)
             ctx = context({})
-            with self.assertRaisesRegex(assistant.NotHere, 'Set up the dashboard first'):
+            with self.assertRaisesRegex(assistant.NotHere, 'is part of the dashboard'):
                 assistant.need_pin(ctx)
 
     def test_no_pin_means_no_download_and_setup_goes_on(self):
@@ -262,20 +262,20 @@ class ChoiceTests(unittest.TestCase):
         self.assertIn('2) qwen3.5:4b (recommended)', text)
         self.assertNotIn('1) qwen3.5:2b-q4_K_M (recommended)', text)
         self.assertIn(
-            'Not possible here: qwen3.5:9b needs about 9 GB; this PC has 9.5 GB free with your apps running, '
+            'Not possible here: qwen3.5:9b. It needs about 9 GB, and this server has 9.5 GB free with your apps running, '
             'and keeps 3.2 GB for the apps to grow into, which leaves 6.3 GB for the assistant.',
             text,
         )
 
     def test_each_choice_says_what_it_costs_this_pc(self):
         text = '\n'.join(assistant.choices(16, 6.3, 8)[0])
-        self.assertIn('This PC has 16 GB of memory', text)
+        self.assertIn('This server has 16 GB of memory', text)
         self.assertIn('which leaves 6.3 GB for the assistant', text)
-        self.assertIn('Downloads 3.3 GB', text)
-        self.assertIn('about 5 GB of your 16 GB', text)
+        self.assertIn('The download is 3.3 GB', text)
+        self.assertIn('uses up to 5 GB of your 16 GB', text)
         self.assertIn('up to 4 of your 8 processor cores', text)
         self.assertIn('Jellyfin', text)
-        self.assertIn('5 minutes after the last question its memory is free again', text)
+        self.assertIn('5 minutes after the last question, its', text)
         self.assertIn('good everyday answers', text)
 
     def test_a_big_pc_gets_all_three(self):
@@ -322,7 +322,7 @@ class ChoiceTests(unittest.TestCase):
     def test_a_chosen_model_that_no_longer_fits_is_said(self):
         with self.assertRaises(assistant.NotHere) as caught:
             assistant.fitting({'assistant': {'model': 'qwen3.5:9b'}}, 16, 6)
-        self.assertIn('qwen3.5:9b needs about 9 GB', str(caught.exception))
+        self.assertIn('needs about 9 GB for qwen3.5:9b', str(caught.exception))
 
     def test_a_model_named_by_hand_gets_the_room_left(self):
         self.assertEqual(assistant.fitting({'assistant': {'model': 'gemma4:12b'}}, 16, 10.4), ('gemma4:12b', 7, '10g'))
@@ -362,7 +362,7 @@ class CapabilityTests(unittest.TestCase):
     def test_other_processors_are_not_available(self):
         with self.assertRaises(assistant.NotHere) as caught:
             assistant.processor_ok(lambda: 'armv7l')
-        self.assertIn('this one is armv7l', str(caught.exception))
+        self.assertIn('this server has another kind (armv7l)', str(caught.exception))
         old = self.cpuinfo('fpu sse4_1')
         with self.assertRaises(assistant.NotHere) as caught:
             assistant.processor_ok(lambda: 'x86_64', old)
@@ -445,8 +445,9 @@ class MemoryTests(unittest.TestCase):
         said = assistant.not_enough(total, room, 3)
         self.assertEqual(
             said,
-            'there is not enough free memory: a model needs about 3 GB, and this PC has 1.6 GB free with your '
-            'apps running, and keeps 2.0 GB for the apps to grow into, which leaves 0.0 GB for the assistant',
+            'There is not enough free memory. The assistant needs about 3 GB for a model, and this server has 1.6 GB '
+            'free with your apps running, and keeps 2.0 GB for the apps to grow into, which leaves 0.0 GB for the '
+            'assistant.',
         )
         before = assistant.room_said(total, assistant.memory_for_model(total, 2.2), running=False)
         self.assertTrue(before.startswith('2.2 GB free, and keeps 2.0 GB'), before)
@@ -614,13 +615,13 @@ class InstallTests(unittest.TestCase):
             (Path(tmp) / 'appdata').symlink_to(elsewhere)
             with (
                 mock.patch.object(assistant, 'compose_up') as started,
-                self.assertRaisesRegex(RuntimeError, 'outside the app SSD'),
+                self.assertRaisesRegex(RuntimeError, 'is not on the apps drive'),
             ):
                 assistant.install(ctx, 'qwen3.5:4b', '5g')
             started.assert_not_called()
             self.assertEqual(list(Path(elsewhere).iterdir()), [])
             # The SSD's own path is checked where it comes in.
-            with self.assertRaisesRegex(RuntimeError, 'Parent traversal|Unsafe mount path'):
+            with self.assertRaisesRegex(RuntimeError, 'NekoServer does not follow'):
                 assistant.folders({'data_mount': '/srv/../etc'})
 
     def test_only_a_model_from_the_table_is_saved_as_the_choice(self):
@@ -815,8 +816,8 @@ class ModelIsDownloadedTests(unittest.TestCase):
 
     def test_the_setup_choice_says_it_is_downloaded(self):
         text = ' '.join(assistant.EXPLAIN)
-        self.assertIn('downloaded from the Ollama library', text)
-        self.assertIn('needs the internet', text)
+        self.assertIn('downloads its model from the Ollama lib', text)
+        self.assertIn('on the internet', text)
 
 
 if __name__ == '__main__':

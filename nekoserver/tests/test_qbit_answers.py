@@ -67,7 +67,10 @@ class QbittorrentAnswers(unittest.TestCase):
         ):
             answers = {'/app/preferences': (200, json.dumps({'save_path': '/data/downloads'}), None)}
             answers[path] = (200, body, None)
-            with self.subTest(path=path, body=body), self.assertRaisesRegex(RuntimeError, 'does not understand'):
+            with (
+                self.subTest(path=path, body=body),
+                self.assertRaisesRegex(RuntimeError, 'gave an answer setup cannot read'),
+            ):
                 self.configure(answers)
 
 

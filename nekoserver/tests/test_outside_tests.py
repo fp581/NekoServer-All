@@ -522,10 +522,10 @@ class GateRunCTests(unittest.TestCase):
         for module in (notifications, heartbeat):
             said = {kind: module.TEST_SAID[kind] for kind in self.KINDS}
             self.assertEqual(len(set(said.values())), len(said), module.__name__)
-            self.assertIn('Try again in a few minutes', said['busy'])
-            self.assertIn('Their server has a problem right now', said['server_error'])
+            self.assertIn('Retry this step in a few minutes', said['busy'])
+            self.assertIn('has a problem now', said['server_error'])
             for kind in ('timed_out', 'unreachable'):
-                self.assertIn('network problem', said[kind])
+                self.assertIn('Check that this server is connected to the internet', said[kind])
             # Only a wrong address asks for the address again.
             self.assertIn('enter it again', said['wrong_address'])
             for kind, words in module.TEST_SAID.items():
@@ -625,7 +625,7 @@ class FinishRetryTests(unittest.TestCase):
         state, server = self.retry(notifications, 503)
         self.assertEqual(len(server.requests), 1)
         self.assertEqual(state['status'], 'needs_setup')
-        self.assertIn('Try again in a few minutes', state['reason'])
+        self.assertIn('Retry this step in a few minutes', state['reason'])
 
     def test_the_heartbeat_retry_goes_to_the_heartbeat_address(self):
         self.save(notifications.PRIVATE_CONFIG, {'endpoint': self.topic, 'token': self.token, 'tested': True})
@@ -634,7 +634,7 @@ class FinishRetryTests(unittest.TestCase):
         self.assertEqual((server.only.get_method(), server.only.full_url), ('GET', self.ping))
         self.assertNotEqual(server.only.full_url, self.topic)
         self.assertEqual(state['status'], 'needs_setup')
-        self.assertIn('Try again in a few minutes', state['reason'])
+        self.assertIn('Retry this step in a few minutes', state['reason'])
         state, server = self.retry(heartbeat, 200)
         self.assertEqual(server.only.full_url, self.ping)
         self.assertEqual(state['status'], 'complete')

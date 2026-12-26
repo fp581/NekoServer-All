@@ -45,9 +45,9 @@ class WhereTheLoginsAreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             config = {'data_mount': folder}
             where, how = accounts.where_saved(config)
-        self.assertIn('a file only the administrator can read', where)
+        self.assertIn('a file only the administrator (root) can read', where)
         self.assertNotIn('/', where)  # no path to a file a beginner cannot open
-        self.assertIn(f'sudo python3 {folder}/installer/releases/v{VERSION}/account-setup.py show  (it lists', how)
+        self.assertIn(f'sudo python3 {folder}/installer/releases/v{VERSION}/account-setup.py show  . It lists', how)
         self.assertIn('QR code', how)
         # Both endings use it: the step in setup and account-setup.py run by hand; neither
         # names the file alone any more, nor tells anyone to read it with cat.

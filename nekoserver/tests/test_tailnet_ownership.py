@@ -97,7 +97,7 @@ class OwnershipTests(unittest.TestCase):
             'TCP': {'8443': {'HTTPS': True}},
             'Web': {'neko.tail1.ts.net:8443': {'Handlers': {'/': {'Proxy': 'http://127.0.0.1:9999'}}}},
         }
-        with self.assertRaisesRegex(RuntimeError, 'port 8443 already has a route of your own'):
+        with self.assertRaisesRegex(RuntimeError, 'already use Tailscale port 8443 for an address of your own'):
             self.apply()
         self.assertEqual(self.ts.calls, [])
 
@@ -115,7 +115,7 @@ class OwnershipTests(unittest.TestCase):
         # The same port to another place on this PC is still yours: refused, untouched.
         (self.data / 'gateway/tailnet-owned.json').unlink()
         self.ts.state['Web']['neko.tail1.ts.net:8443']['Handlers']['/']['Proxy'] = 'http://127.0.0.1:9999'
-        with self.assertRaisesRegex(RuntimeError, 'port 8443 already has a route of your own'):
+        with self.assertRaisesRegex(RuntimeError, 'already use Tailscale port 8443 for an address of your own'):
             self.apply()
 
     def test_an_app_taken_out_loses_only_its_own_route(self):
@@ -156,7 +156,7 @@ class OwnershipTests(unittest.TestCase):
                 }
             )
         )
-        with self.assertRaisesRegex(RuntimeError, 'Malformed'):
+        with self.assertRaisesRegex(RuntimeError, 'is damaged, so setup cannot tell'):
             self.apply()
 
 

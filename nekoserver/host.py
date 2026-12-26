@@ -242,7 +242,7 @@ INSTALL_TOO_LONG = {
 def install_failed(names, result):
     """The error for an installation the package manager refused or could not finish."""
     return filled(
-        'Setup could not install {packages}, so it stops here. {reason}',
+        'Setup could not install {packages}, so this part of setup stops here. {reason}',
         packages=_packages(names),
         reason=_reason(result),
     )
@@ -274,7 +274,7 @@ def not_unmasked(units, result):
 # A package installation that stopped half way leaves a note (Family.journal) for the next run.
 UNREADABLE_NOTE = (
     'Setup cannot read its note of an earlier package installation that stopped half way, so it cannot tidy '
-    'that installation up and stops here. Run setup again; if this comes back, the note is damaged. The note: '
+    'that installation up and this part of setup stops here. Run setup again; if this comes back, the note is damaged. The note: '
     '{note}'
 )
 
@@ -1035,7 +1035,7 @@ SNAP_FOLDERS = ('/snap', '/var/lib/snapd/snap')
 # On Ubuntu the snap's Docker takes over /run/docker.sock at once, and after it is removed
 # there is no socket until Docker is restarted.
 SNAP_DOCKER = (
-    'Docker is installed on this server as a snap, so setup stops here. The snap takes over the connection '
+    'Docker is installed on this server as a snap, so this part of setup stops here. The snap takes over the connection '
     "every docker command uses (/run/docker.sock), so NekoServer's backups, updates and setup would reach the "
     "snap's Docker instead of the one that runs your apps. NekoServer uses only Docker's official packages and "
     "does not mix the two. If nothing else uses the snap's containers, remove the snap with  sudo snap remove "
@@ -1081,7 +1081,7 @@ NOT_PACKAGED_YET = (
 # A download that is not a signing key at all.
 NOT_A_KEY = (
     "The signing key setup downloaded for {maker}'s packages is not a key file, so setup cannot check those "
-    'packages and stops here. A Wi-Fi login page or a proxy may have answered instead. Try again later: run  '
+    'packages and this part of setup stops here. A Wi-Fi login page or a proxy may have answered instead. Try again later: run  '
     'sudo bash install.sh  again. Downloaded from: {url}'
 )
 
@@ -1248,12 +1248,12 @@ DPKG_STILL_BUSY = {
 OWN_CONTAINER_PACKAGES = {
     'one': (
         "This system has its own container package installed: {packages}. NekoServer uses Docker's official "
-        'packages and does not mix or replace them, so setup stops here. If nothing else uses it, remove it with  '
+        'packages and does not mix or replace them, so this part of setup stops here. If nothing else uses it, remove it with  '
         '{command} , then run setup again.'
     ),
     'other': (
         "This system has its own container packages installed: {packages}. NekoServer uses Docker's official "
-        'packages and does not mix or replace them, so setup stops here. If nothing else uses them, remove them '
+        'packages and does not mix or replace them, so this part of setup stops here. If nothing else uses them, remove them '
         'with  {command} , then run setup again.'
     ),
 }
@@ -1603,7 +1603,7 @@ class Debian(PackageLock, Family):
         if result.returncode:
             raise RuntimeError(
                 filled(
-                    'Setup could not answer the installation questions of {packages} in advance, so it stops here. '
+                    'Setup could not answer the installation questions of {packages} in advance, so this part of setup stops here. '
                     '{reason}',
                     packages=_packages([n for n in dict.fromkeys(names) if n in ANSWERS]),
                     reason=_reason(result),
@@ -1772,7 +1772,7 @@ class Debian(PackageLock, Family):
             raise RuntimeError(
                 filled(
                     'Another program\'s {policy} file would let {units} start while installing, before NekoServer '
-                    'has the drive and settings ready, so setup stops here. Move that file aside with  {command} '
+                    'has the drive and settings ready, so this part of setup stops here. Move that file aside with  {command} '
                     ', run setup again, then move it back.',
                     policy=technical(POLICY),
                     units=listed([technical(unit) for unit in allowed]),

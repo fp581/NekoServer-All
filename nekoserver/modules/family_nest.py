@@ -20,11 +20,12 @@ from pathlib import Path
 
 import guided_setup
 import native_runtime
-from translatable import as_given, filled, listed, technical
+from translatable import as_given, counted, filled, listed, number, technical
 import questions
 from neko_common import (
     EXTRA_MOUNTS,
     SHARED,
+    with_stop,
     SYSTEMD_UNITS,
     atomic_json,
     atomic_write,
@@ -135,6 +136,17 @@ def download(url, timeout=300):
         return answer.read()
 
 
+# restic is the program that makes the nest's backups.
+RESTIC_MISSING = (
+    '{title}: restic, the program that makes its backups, is not installed. Setup downloads restic {version} from its makers '
+    'on GitHub.'
+)
+RESTIC_OLD = (
+    '{title}: restic, the program that makes its backups, is version {found} on this Linux, and Family Nest needs {needed} or '
+    'newer. Setup downloads restic {version} from its makers on GitHub.'
+)
+
+
 def restic_program(log, run=subprocess.run, fetch=download, release=RELEASE, system=SYSTEM_RESTIC):
     """The restic Family Nest uses: the system's own when it is new enough, else restic's
     official release from GitHub (shared.json "restic_release"), checked against its
@@ -150,27 +162,34 @@ def restic_program(log, run=subprocess.run, fetch=download, release=RELEASE, sys
     kept = Path(release['path'])
     if restic_version(kept, run) == numbers(release['version']):
         return str(kept)
-    said = 'not installed' if found is None else 'version ' + '.'.join(map(str, found))
     log(
-        f"{TITLE}: this system's restic is {said}, older than the {NEST['minimum_restic']} Family Nest needs; "
-        f"installing restic {release['version']} from restic's own GitHub releases"
+        filled(
+            RESTIC_MISSING if found is None else RESTIC_OLD,
+            title=TITLE,
+            found=technical('.'.join(map(str, found or ()))),
+            needed=technical(NEST['minimum_restic']),
+            version=technical(release['version']),
+        )
     )
     try:
         packed = fetch(release['url'])
     except OSError as problem:
         raise RuntimeError(
-            f'restic {release["version"]} could not be downloaded ({problem}). '
-            'Check the internet connection and run  sudo bash install.sh  again'
+            f'Setup could not download restic {release["version"]}, the program that makes Family Nest\'s backups. Check the '
+            f'internet connection, then run  sudo bash install.sh  again. The error: {problem}'
         ) from problem
     if hashlib.sha256(packed).hexdigest() != release['sha256']:
         raise RuntimeError(
-            f'The restic {release["version"]} download is not the published one (its checksum differs), '
-            'so it was not used. Run  sudo bash install.sh  again later'
+            f'The download of restic {release["version"]}, the program that makes Family Nest\'s backups, is damaged or is '
+            'not the published one (its checksum differs), so setup did not use it. Run  sudo bash install.sh  again later.'
         )
     ensure_directory(kept.parent, 0o755)
     atomic_write(kept, bz2.decompress(packed), 0o755)
     if restic_version(kept, run) != numbers(release['version']):
-        raise RuntimeError(f'restic {release["version"]} was installed at {kept} but does not start')
+        raise RuntimeError(
+            f'restic {release["version"]}, the program that makes Family Nest\'s backups, does not start on this server, so '
+            f'Family Nest is not set up. Run setup again. If this comes back, report it with a bug report. (It is at {kept}.)'
+        )
     return str(kept)
 
 
@@ -266,7 +285,8 @@ def unmount_slots(ctx, mounts=None, run=subprocess.run):
             done = run(['umount', str(slot)], capture_output=True, text=True, timeout=120, check=False)
             if done.returncode != 0:
                 ctx.log(
-                    f'{TITLE}: {slot} could not be unmounted ({(done.stderr or "").strip()[:200]}); it is at the next restart'
+                    f'{TITLE}: one space for a family member ({slot}) could not be closed now. It closes at the next '
+                    f'restart. umount said: {(done.stderr or "").strip()[:200]}'
                 )
 
 
@@ -318,7 +338,10 @@ def stop_service(ctx, manifest):
     if manifest.exists():
         done = subprocess.run([*compose(manifest), 'down'], capture_output=True, timeout=300, check=False)
         if done.returncode == 0:
-            ctx.log(f'{TITLE}: keeping family backups is off; the backup service was stopped (the slots are kept)')
+            ctx.log(
+                f'{TITLE}: this server no longer takes backups from family members. Their spaces and backups stay on the '
+                'media drive.'
+            )
 
 
 def slots_kept(config):
@@ -337,12 +360,13 @@ def confirmed_stop(ctx, prompt=None):
         return
     names = listed([space_words(slot) for slot in slots])
     keep_on = (
-        'Family Nest was not switched off. To keep it on, switch it back on on setup\'s first page (Optional extras); '
-        'to switch it off, run  sudo bash install.sh  and type switch off when asked'
+        "Family Nest was not switched off. To keep it on, switch it on again on setup's first page, under Optional extras. "
+        'To switch it off, run  sudo bash install.sh  and type switch off when setup asks.'
     )
     if not guided_setup.interactive(ctx):
         raise RuntimeError(
-            f'This server keeps Family Nest backups for other homes ({names}), so it is not switched off without a person. {keep_on}'
+            f'This server keeps Family Nest backups for other homes ({names}), so setup switches it off only when a person '
+            f'confirms it. {keep_on}'
         )
     try:
         answer = questions.ask('nest_switch_off', prompt, slots=names)
@@ -364,7 +388,7 @@ def switched_off(ctx, prompt=None):
     if ctx.apply:
         confirmed_stop(ctx, prompt)
         retire_all(ctx)
-    ctx.log(f'{TITLE}: off (switch it on on setup\'s first page, under Optional extras)')
+    ctx.log(f"{TITLE}: off. You can switch it on on setup's first page, under Optional extras.")
 
 
 def backup_service(ctx, host, address, manifest, auth):
@@ -377,8 +401,8 @@ def backup_service(ctx, host, address, manifest, auth):
         stop_service(ctx, manifest)
     else:
         ctx.log(
-            f'{TITLE}: Tailscale is not connected, so this server can\'t keep family backups yet; '
-            'run setup again once it is'
+            f'{TITLE}: Tailscale is not connected, so this server cannot take backups from family members yet. Connect '
+            'Tailscale, then run setup again.'
         )
 
 
@@ -391,7 +415,7 @@ def run(ctx):
     if not ctx.apply:
         ctx.log(
             filled(
-                "{title}: {planned}; set it up on the dashboard's Family Nest page.",
+                "{title}: {planned}. You set it up on the dashboard's Family Nest page.",
                 title=TITLE,
                 planned=planned(host, client),
             )
@@ -422,7 +446,10 @@ def run(ctx):
         # backup service. Written without one, the nest side would be switched off quietly
         # (the slots leave the page, the daily tidy-up stops) while rest-server goes on.
         address, name = kept
-        ctx.log(f'{TITLE}: Tailscale is not connected now; the nest keeps its address {address} and its backup service')
+        ctx.log(
+            f'{TITLE}: Tailscale is not connected now. The nest keeps its address ({address}), and backups work again once '
+            'Tailscale is connected.'
+        )
     else:
         backup_service(ctx, host, address, manifest, auth)
     # Backed-up folders missing on a Linux new on this server (a new system disk, the app
@@ -471,20 +498,18 @@ def restore_question(ctx, binary):
         offer_restore(ctx, binary)
 
 
+READY = "{title}: installed. Set it up on the dashboard's Family Nest page (it asks for your PIN)."
+READY_TO_KEEP = (
+    "{title}: installed. Set it up on the dashboard's Family Nest page (it asks for your PIN). The nest has a Tailscale "
+    'machine of its own: the page signs it in once, then shows the address your family members use.'
+)
+
+
 def ready_message(keeps):
     """The step's last line: the nest is ready, and, when it keeps backups (its backup
     service running), where new slots are made: at the nest's own Tailscale machine, which
     the Family Nest page signs in."""
-    return (
-        f'{TITLE}: ready. '
-        + (
-            'Family members get a slot at the nest\'s own Tailscale machine: the Family Nest page '
-            'signs it in once and then shows its address. '
-            if keeps
-            else ''
-        )
-        + 'Set it up on the dashboard\'s Family Nest page (it asks for your PIN).'
-    )
+    return filled(READY_TO_KEEP if keeps else READY, title=TITLE)
 
 
 # ---- restoring this home's folders on a new server, during setup
@@ -575,7 +600,7 @@ def typed_kit(ask=None):
         return guided_setup.private_entry(
             questions.terminal('nest_kit_text'),
             lambda v: v.startswith(NEST['invite_prefix']),
-            'That is not a Recovery Kit: it starts with NEST1-. Copy it again and paste it.',
+            'That is not a Recovery Kit. The text of one starts with NEST1-. Copy it again and paste it.',
             ask=ask,
         )
 
@@ -616,6 +641,9 @@ def invite_from_kit(ctx, binary, prompt=None, ask=None):
     return None
 
 
+WITH_FILES = {'one': '{label} ({count} file, {size} GB)', 'other': '{label} ({count} files, {size} GB)'}
+
+
 def restore_point_label(point):
     """A restore point with every folder it puts back in its place, none left unnamed: the
     nest's own key can add a restore point too. With how many files and how much it holds
@@ -628,12 +656,15 @@ def restore_point_label(point):
         folders=listed([technical(str(path)) for path in point.get('paths') or []], 'plain'),
     )
     if isinstance(point.get('files'), int) and isinstance(point.get('bytes'), int):
-        label += f" ({point['files']:,} files, {point['bytes'] / 1e9:.1f} GB)"
+        size = f"{point['bytes'] / 1e9:.1f}"
+        label = counted(point['files'], WITH_FILES, label=label, count=number(point['files']), size=size)
     if point.get('since_pairing') is True:
-        label += ' (made by this server since it was paired)'
+        label = filled('{label} (made by this server since it was paired)', label=label)
     # Listed last by the runtime (client.rs restore_points): made by a server whose clock
     # was wrong, or added by someone else with this home's key.
-    return label + (' (DATED IN THE FUTURE: choose it only if you know why)' if point.get('future') else '')
+    if point.get('future'):
+        return filled('{label} (DATED IN THE FUTURE: choose it only if you know why)', label=label)
+    return label
 
 
 def offer_restore(ctx, binary, prompt=None, ask=None):
@@ -662,13 +693,13 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
     if not points:
         mark_restore_offered(ctx)
         (folder / 'client' / ORIGINAL_RESTORE).unlink(missing_ok=True)
-        ctx.log(f'{TITLE}: the family nest has no backup of this home yet; nothing to restore.')
+        ctx.log(f'{TITLE}: the family nest has no backup of this home yet, so there is nothing to restore.')
         return
     point = chosen_restore_point(ctx, points, prompt)
     if point is None:
         if retry:
-            return not_restored(ctx, retry, 'no restore point was chosen')
-        ctx.log(f'{TITLE}: no restore now. The dashboard\'s Family Nest page restores later too.')
+            return not_restored(ctx, retry, 'no backup was chosen')
+        ctx.log(f"{TITLE}: nothing is restored now. You can restore later on the dashboard's Family Nest page.")
         say_backups_wait(ctx, folder)
         return
     paths = [p for p in point.get('paths') or [] if isinstance(p, str)]
@@ -676,15 +707,15 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
     # into a new folder, take its end as its own, and start the apps on its folders.
     if restore_running():
         return not_restored(
-            ctx, retry, 'a restore from the dashboard\'s Family Nest page is at work; it must end first'
+            ctx, retry, "a restore started on the dashboard's Family Nest page is running, and it must finish first"
         )
     start_restore(folder, point)
     mark_restore_offered(ctx)
     ctx.log(
         filled(
-            '{title}: restoring {folders}. The apps are started once it is done, so they find their files in place '
-            '(a big backup can take hours). Press Ctrl+C to stop setup here instead: the restore goes on, and setup '
-            'run again starts the apps once it is done.',
+            '{title}: restoring {folders}. A big backup can take hours. Setup starts the apps when the restore is done, '
+            'so they find their files in place. You can press Ctrl+C to stop setup: the restore goes on, and when you run '
+            'setup again it starts the apps once the restore is done.',
             title=TITLE,
             folders=listed([technical(path) for path in paths]),
         )
@@ -707,7 +738,7 @@ def restore_points(ctx, folder, retry):
     # A failed listing (a slow relay, a lock on the nest) is said as such, never as "no
     # backup of this home yet", which would make the person think their backups are gone.
     if listed.get('error') and (listed.get('error_at') or 0) >= (listed.get('at') or 0):
-        not_restored(ctx, retry, f'the restore points could not be listed ({listed["error"]})')
+        not_restored(ctx, retry, f'the nest could not list the backups of this home ({listed["error"]})')
         return None
     return points
 
@@ -718,8 +749,8 @@ def say_backups_wait(ctx, folder):
     pairing), so they never push those restore points out."""
     if json_object(folder / 'client' / 'pairing.json').get('old_points') == 'held':
         ctx.log(
-            f'{TITLE}: the family nest holds backups from before this server was paired with it, so no new '
-            'backup goes to it until you restore them, or choose Start new backups on the dashboard\'s Family Nest page.'
+            f'{TITLE}: the family nest holds backups from before this server was paired with it. New backups start only '
+            "after you restore those, or press Start new backups on the dashboard's Family Nest page."
         )
 
 
@@ -742,12 +773,18 @@ def paired_from_kit(ctx, binary, folder, prompt=None, ask=None):
     finally:
         forget_kits()
     if not text:
-        ctx.log(f'{TITLE}: no restore now. The dashboard\'s Family Nest page restores from a kit later too.')
+        ctx.log(
+            f"{TITLE}: nothing is restored now. You can restore with your Recovery Kit later, on the dashboard's Family "
+            'Nest page.'
+        )
         return False
     ensure_directory(folder / 'private', 0o700)
     atomic_write(folder / 'private' / 'pair-request.txt', text, 0o600)
     if not job('pair') or not paired(ctx.config):
-        ctx.log(f'{TITLE}: the Recovery Kit could not be used. Try it again on the dashboard\'s Family Nest page.')
+        ctx.log(
+            f'{TITLE}: this server could not connect to the nest with that Recovery Kit, so nothing is restored. Try the kit '
+            "again on the dashboard's Family Nest page."
+        )
         return False
     return True
 
@@ -792,16 +829,15 @@ def not_restored(ctx, retry, reason):
     ctx.log(f"{TITLE}: {reason.rstrip('.')}.")
     if retry:
         ctx.log(
-            'Setup stops here, so the apps do not start on half-restored folders. Run  sudo bash install.sh  '
+            'Setup stops here, so the apps do not start with only part of their files. Run  sudo bash install.sh  '
             'again once the family nest answers.'
         )
         raise KeyboardInterrupt
     mark_restore_offered(ctx, False)
     ctx.log(
-        'The apps start now, without the restore. Run  sudo bash install.sh  again once the family nest answers: '
-        'it offers the restore into the folders\' own places again. While the nest holds backups from before this '
-        'server, no new backup goes to it until you restore them or choose Start new backups on the dashboard\'s '
-        'Family Nest page, so those backups stay safe.'
+        'The apps start now, without the restored files. Run  sudo bash install.sh  again once the family nest answers: '
+        'setup offers the restore again. If the nest holds backups from before this server, new backups wait, so those '
+        "stay, until you restore them or press Start new backups on the dashboard's Family Nest page."
     )
 
 
@@ -816,10 +852,12 @@ def wait_for_running_restore(ctx):
     found = json_object(folder / 'client' / RESTORE_RESULT)
     mine = found.get('original') is True
     if mine and found.get('state') == 'running' and restore_running():
-        ctx.log(f'{TITLE}: the restore is still at work; the apps are started once it is done.')
+        ctx.log(f'{TITLE}: the restore is still running. Setup starts the apps when it is done.')
         said_how_it_ended(ctx, waited_for_restore(ctx, folder))
     else:
-        said_how_it_ended(ctx, found if mine and found.get('state') == 'failed' else {'message': 'it was cut off'})
+        said_how_it_ended(
+            ctx, found if mine and found.get('state') == 'failed' else {'message': 'It stopped half way.'}
+        )
 
 
 def unfinished_restore(folder):
@@ -834,10 +872,17 @@ def waited_for_restore(ctx, folder):
         return wait_for_restore(folder, ctx.log)
     except KeyboardInterrupt:
         ctx.log(
-            f'{TITLE}: the restore goes on in the background; the dashboard\'s Family Nest page says when it is '
-            'done. Run  sudo bash install.sh  again then: it starts the apps.'
+            f"{TITLE}: the restore goes on without setup, and the dashboard's Family Nest page says when it is done. Run  "
+            'sudo bash install.sh  again then: it starts the apps.'
         )
         raise
+
+
+RESTORED = '{title}: the restore is complete. {message} Backups to the nest go on with the folders this server has.'
+RESTORED_IN_PART = (
+    '{title}: the restore is complete, but some folders were left out. {message} Backups to the nest go on with the folders '
+    'this server has.'
+)
 
 
 def said_how_it_ended(ctx, ended):
@@ -846,18 +891,15 @@ def said_how_it_ended(ctx, ended):
     if ended.get('state') == 'completed':
         # Folders left out (their drive or account is not on this server) are named in the
         # message; the backups then go on without them.
-        how = 'restored only in part' if ended.get('left_out') else 'restored'
-        ctx.log(
-            f'{TITLE}: {how}. {ended.get("message") or ""} Backups to the nest go on with the folders this server has.'
-        )
+        words = RESTORED_IN_PART if ended.get('left_out') else RESTORED
+        ctx.log(filled(words, title=TITLE, message=ended.get('message') or ''))
     else:
         # Stopped as Ctrl+C stops setup: the apps must not start on half-restored folders.
         mark_restore_offered(ctx, False)
         ctx.log(
-            f'{TITLE}: the restore did not finish ({ended.get("message") or "no reason given"}). Setup stops here, '
-            'so the apps do not start on half-restored folders. Run  sudo bash install.sh  again to restore into '
-            'the same places once more. The files restored so far stay, and in a folder that was empty before, '
-            'a file cut off half way is written again.'
+            f'{TITLE}: the restore did not finish. The error: {with_stop(ended.get("message") or "none was given")} Setup stops here, so the '
+            'apps do not start with only part of their files. Run  sudo bash install.sh  again to go on with the restore. '
+            'The files restored so far stay.'
         )
         raise KeyboardInterrupt
 
@@ -887,6 +929,12 @@ def restore_running():
     return done.stdout.strip() in ('active', 'activating', 'deactivating', 'reloading')
 
 
+STILL_RESTORING = {
+    'one': '{title}: still restoring ({count} minute so far)...',
+    'other': '{title}: still restoring ({count} minutes so far)...',
+}
+
+
 def wait_for_restore(folder, log, sleep=time.sleep, clock=time.monotonic, every=60, running=restore_running):
     """The restore job's result once it has ended (restore.json "completed" or "failed"),
     with a line now and then while it works. Setup waits for it: apps started while the
@@ -906,8 +954,8 @@ def wait_for_restore(folder, log, sleep=time.sleep, clock=time.monotonic, every=
             found = json_object(result)  # it may have ended just now
             if found.get('state') in ('completed', 'failed'):
                 return found
-            return {'state': 'failed', 'message': 'the restore stopped before it finished'}
+            return {'state': 'failed', 'message': 'It stopped before it was done.'}
         if clock() - said >= every:
             said = clock()
-            log(f'{TITLE}: still restoring ({int((said - started) // 60)} minutes so far)...')
+            log(counted(int((said - started) // 60), STILL_RESTORING, title=TITLE))
         sleep(10)

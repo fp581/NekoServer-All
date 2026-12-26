@@ -85,7 +85,11 @@ class BackupPasswordTests(unittest.TestCase):
         # No try at all: only the words before the password are said, and no key is made.
         with self.assertRaises(RuntimeError):
             backup_secrets.setup(ask=lambda question='': '', out=said.append, key_dir=ROOT / 'no-such-dir', tries=0)
-        self.assertIn('Choose a password to encrypt your saved app logins. Enter it twice', ' '.join(said))
+        self.assertIn(
+            'Monthly backups keep a list of your app logins. It is locked with a backup password, which you choose now. '
+            'Type it twice',
+            ' '.join(said),
+        )
         self.assertNotIn('typed twice', ' '.join(said))
 
 
@@ -233,8 +237,8 @@ class DriveSpaceTests(unittest.TestCase):
         (said,) = self.warnings(60, 4000)
         self.assertTrue(
             said.startswith(
-                'The apps drive has 60 GB free. That meets the minimum of 20 GB free, but a '
-                'drive of 100 GB or more is recommended for'
+                'The apps drive has 60 GB free. That is more than the 20 GB NekoServer needs, but it may fill up soon: '
+                'a drive of 100 GB or more is recommended for'
             ),
             said,
         )

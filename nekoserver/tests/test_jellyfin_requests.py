@@ -202,9 +202,7 @@ class SearchAndRequestTests(unittest.TestCase):
         # Seerr's settings are set; the plugin's other settings are kept as they were.
         self.assertEqual({k: jellyfin.settings[k] for k in WANTED}, WANTED)
         self.assertEqual(jellyfin.settings['CustomSplashText'], 'mine')
-        self.assertIn(
-            'search and request in Jellyfin is on (Jellyfin Enhanced, connected to Seerr)', '\n'.join(self.said)
-        )
+        self.assertIn('you can search and ask for new films there now', '\n'.join(self.said))
 
     def test_a_server_where_it_is_set_up_already_is_not_changed(self):
         jellyfin = Jellyfin(plugin='Active', settings=dict(WANTED), repositories=[])
@@ -221,7 +219,7 @@ class SearchAndRequestTests(unittest.TestCase):
         for jellyfin in (Jellyfin(), Jellyfin(plugin='Active')):
             (only,) = self.connect(jellyfin, apply=False)
             self.assertEqual(only['status'], 'needs_setup')
-            self.assertTrue(only['reason'].startswith('Preview: Jellyfin Enhanced would be'))
+            self.assertTrue('Setup installs Jellyfin Enhanced' in only['reason'] or 'Setup connects' in only['reason'])
             self.assertEqual(jellyfin.changes, [])
 
     def test_switched_off_it_is_neither_installed_nor_changed(self):
@@ -270,13 +268,13 @@ class SearchAndRequestTests(unittest.TestCase):
         jellyfin.download_fails = jellyfin_requests.INSTALL_TRIES
         (only,) = self.rows(jellyfin)
         self.assertEqual(only['status'], 'needs_setup')
-        self.assertIn('could not download Jellyfin Enhanced from GitHub just now', only['reason'])
+        self.assertIn('could not download Jellyfin Enhanced from GitHub', only['reason'])
         self.assertIn('Setup tries again when it runs next', only['reason'])
 
     def test_a_plugin_jellyfin_will_not_run_is_said_as_jellyfin_says_it(self):
         (only,) = self.rows(Jellyfin(plugin='NotSupported'))
         self.assertEqual(only['status'], 'needs_setup')
-        self.assertTrue(only['reason'].startswith('Jellyfin Enhanced is "NotSupported" in Jellyfin'))
+        self.assertTrue('is not active in Jellyfin (its state there: NotSupported)' in only['reason'])
 
     def test_jellyfin_that_does_not_start_again_is_waited_for_three_minutes_then_said(self):
         jellyfin = Jellyfin()
@@ -290,7 +288,7 @@ class SearchAndRequestTests(unittest.TestCase):
         jellyfin.keeps_settings = False
         (only,) = self.rows(jellyfin)
         self.assertEqual(only['status'], 'fail')
-        self.assertIn('did not keep its Seerr settings', only['reason'])
+        self.assertIn('did not keep the Seerr settings', only['reason'])
 
     def test_the_switch_is_checked_like_the_other_onboarding_switches(self):
         import config_checks

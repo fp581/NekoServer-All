@@ -371,7 +371,7 @@ class NoKeepsTheRefusalTests(unittest.TestCase):
             server = Server(tmp)
             restored, said = server.offer(answer=False)
             self.assertFalse(restored)
-            self.assertIn('you chose not to bring it back', said)
+            self.assertIn('You chose not to bring it back', said)
             self.assertEqual(list(server.data.iterdir()), [])
             with mock.patch.object(nextcloud, 'resolve_image', side_effect=AssertionError('not reached')):
                 with self.assertRaises(RuntimeError) as refused:
@@ -384,7 +384,7 @@ class NoKeepsTheRefusalTests(unittest.TestCase):
                         said,
                     )
             self.assertIn(f'{server.files} already holds files', str(refused.exception))
-            self.assertIn('you chose not to bring it back', str(refused.exception))
+            self.assertIn('You chose not to bring it back', str(refused.exception))
             # It never points to a section a first-time user cannot follow.
             self.assertNotIn('restore it from its backup (RECOVERY.md)', str(refused.exception))
             self.assertIn('The SSD or the HDD broke', str(refused.exception))
@@ -506,7 +506,7 @@ class NightlyBackupTests(unittest.TestCase):
             restored, said = server.offer()
             self.assertFalse(restored)
             self.assertIn('the backup holds no appdata/nextcloud/html/version.php', said)
-            self.assertIn('the SSD was put back as it was', said)
+            self.assertIn('The apps drive was put back as it was', said)
             self.assertEqual(list(server.data.iterdir()), [])
 
 
@@ -594,7 +594,7 @@ class UnattendedNeverRestoresTests(unittest.TestCase):
                     restored, said = server.offer(interactive=interactive)
                 self.assertFalse(restored)
                 self.assertEqual(server.asked, [])
-                self.assertIn('never unattended', said)
+                self.assertIn('only when you run it yourself', said)
                 self.assertEqual(list(server.data.iterdir()), [])
                 self.assertEqual(server.calls, [])
 
@@ -674,7 +674,7 @@ class FailedStepTests(unittest.TestCase):
                     restored, said = server.offer(**kw)
                 self.assertFalse(restored)
                 self.assertIn('did not work', said)
-                self.assertIn('the SSD was put back as it was', said)
+                self.assertIn('The apps drive was put back as it was', said)
                 self.assertEqual(server.tree(server.data), ssd_before)
                 self.assertEqual(server.tree(server.files), files_before)
                 self.assertTrue(any(c.endswith(' down') for c in server.commands()))

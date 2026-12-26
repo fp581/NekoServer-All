@@ -1409,7 +1409,7 @@
     offTaken(page);
   }
 
-  /* "On a drive of their own: 2 · ..." is not on offer while drive 2 has a line of its own
+  /* "On a separate drive: 2 · ..." is not on offer while drive 2 has a line of its own
      above (the apps drive, say): it is said so, and cannot be chosen, so it does not read
      as a third drive beside the two already chosen. */
   function offTaken(page) {

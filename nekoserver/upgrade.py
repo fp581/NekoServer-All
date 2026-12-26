@@ -104,7 +104,7 @@ LIMIT = 200 * 1024 * 1024  # the release archive is a few MB
 # Said for a download cut off part-way, or an archive that is not whole.
 CUT_OFF = (
     'The download of {tag} was cut off or is damaged (it is not a whole release); nothing was changed. '
-    'Check that this PC is connected to the internet, then start the upgrade again'
+    'Check that this server is connected to the internet, then start the upgrade again'
 )
 
 

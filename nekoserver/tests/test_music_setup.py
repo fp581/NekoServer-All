@@ -100,6 +100,6 @@ class ListenerReasonTests(unittest.TestCase):
             result,
             {
                 'status': 'fail',
-                'reason': 'Authenticated music catalogue check failed: Navidrome has no configured music library',
+                'reason': 'The music check did not work. Navidrome has no configured music library',
             },
         )

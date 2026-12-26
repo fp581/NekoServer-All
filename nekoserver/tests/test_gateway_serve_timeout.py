@@ -29,14 +29,18 @@ class ServeTimeoutTests(unittest.TestCase):
     def test_a_serve_that_does_not_finish_names_what_to_check_not_a_cause(self):
         said = self.said(['tailscale', 'serve', '--bg', '--https=8443', 'http://127.0.0.1:8096'])
         self.assertIn('did not finish setting up an app address within 45 seconds', said)
-        self.assertIn('Check first that HTTPS Certificates are on', said)
+        self.assertIn('First check that HTTPS certificates are on', said)
         self.assertIn(gateway_tools.DNS_PAGE, said)
         self.assertIn('sudo bash install.sh', said)
         self.assertNotIn('are off', said)  # not confirmed, so never said as the cause
 
     def test_other_commands_keep_their_own_words(self):
         said = self.said(['docker', '--host', 'unix:///var/run/docker.sock', 'ps'])
-        self.assertEqual(said, 'Gateway command took over 45 seconds (docker --host unix:///var/run/docker.sock)')
+        self.assertEqual(
+            said,
+            'A command setup needs did not work: docker. Run setup again. If this comes back, a helper needs what docker '
+            'said: nothing within 45 seconds',
+        )
 
 
 if __name__ == '__main__':

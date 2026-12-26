@@ -235,7 +235,10 @@ def load_images(snapshot, manifest):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        '--snapshot', required=True, type=Path, help='The monthly snapshot folder (backups/monthly/RUN on the HDD)'
+        '--snapshot',
+        required=True,
+        type=Path,
+        help='The monthly snapshot folder (backups/monthly/RUN on the backup drive)',
     )
     parser.add_argument(
         '--stage', type=Path, help='Unpack the checked snapshot into this new folder (nothing live is replaced)'

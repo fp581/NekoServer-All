@@ -249,7 +249,7 @@ def server_newer(root=ROOT, units=SYSTEMD_UNITS):
         return 0
     newer = release_name(running)
     print(
-        f'This PC already runs NekoServer {newer}, and this folder holds the older {VERSION}: setup from here '
+        f'This server already runs NekoServer {newer}, and this folder holds the older {VERSION}: setup from here '
         f'would put {VERSION} back. Get {newer} (git fetch --tags && git checkout v{newer} in this folder, or '
         f'download it from {PAGE}) or use the copy kept on the apps drive (installer/releases/v{newer}), then run  '
         'sudo bash install.sh  there.',

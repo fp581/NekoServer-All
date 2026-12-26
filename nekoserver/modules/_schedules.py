@@ -3,7 +3,7 @@
 from translatable import filled, listed, technical
 import subprocess
 
-from neko_common import OWN_UNIT_DESCRIPTION, RELEASE_IN_PATH, SYSTEMD_UNITS, safe_path
+from neko_common import OWN_UNIT_DESCRIPTION, RELEASE_IN_PATH, SYSTEMD_UNITS, not_ours, safe_path
 
 TIMER = '.timer'
 
@@ -20,7 +20,7 @@ def retire(paths, run):
             line.startswith(OWN_UNIT_DESCRIPTION) or line in ('Description=' + owner, 'Description=' + owner + ' timer')
             for line in lines
         ):
-            raise RuntimeError('Unmanaged schedule preserved: ' + path.name)
+            raise RuntimeError(not_ours(path))
         existing.append(path)
     # Validate every file before stopping any service or timer.
     for path in sorted(existing, key=lambda p: p.suffix != TIMER):
@@ -61,7 +61,7 @@ def remove(paths, run, log=print):
         path.unlink()
     if removed:
         run(['systemctl', 'daemon-reload'], check=True, capture_output=True, timeout=60)
-        log(filled('Removed schedules: {units}', units=listed([technical(p.name) for p in removed])))
+        log(filled('Schedules removed: {units}.', units=listed([technical(p.name) for p in removed])))
     return [p.name for p in removed]
 
 
@@ -81,5 +81,5 @@ def switched_off(config, section, name, log, run=None):
     units = [SYSTEMD_UNITS / (name + TIMER), SYSTEMD_UNITS / (name + '.service')]
     if any(safe_path(u).exists() for u in units):
         retire(units, run or subprocess.run)
-        log(name + ': switched off by choice; its schedule no longer runs')
+        log(filled('{name}: switched off, as you chose. Its schedule no longer runs.', name=technical(name)))
     return True

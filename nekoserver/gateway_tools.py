@@ -14,6 +14,7 @@ import known_fixes
 from translatable import counted, filled, technical
 from translatable import listed as listing  # this file's own listed() reads a settings list
 from neko_common import (
+    command_failed,
     nextcloud_enabled,
     SHARED,
     VERSION,
@@ -54,14 +55,21 @@ def lan_ports(config):
     if not isinstance(chosen, dict):
         chosen = None
     if chosen is None:
-        raise RuntimeError('"lan_ports" under "gateway" must be an object')
+        raise RuntimeError(
+            '"lan_ports" under "gateway" in my-config.json must be a group of settings, {...}. Setup stops until it is fixed.'
+        )
     for app in ['portal', *selected(config)]:
         port = chosen.get(app, LAN_DEFAULTS[app])
         if type(port) is not int or not 1024 <= port <= 65535:
-            raise RuntimeError(f'"lan_ports" under "gateway": {app} must be a port number from 1024 to 65535')
+            raise RuntimeError(
+                f'"{app}" in "lan_ports" under "gateway" in my-config.json must be a port number from 1024 to 65535. Setup '
+                'stops until it is fixed.'
+            )
         out[app] = port
     if len(set(out.values())) != len(out):
-        raise RuntimeError('"lan_ports" under "gateway": two apps have the same port')
+        raise RuntimeError(
+            'Two apps have the same port in "lan_ports" under "gateway" in my-config.json. Setup stops until it is fixed.'
+        )
     return out
 
 
@@ -114,14 +122,17 @@ def choose_lan_ports(ctx):
         spare = next((p for p in SPARE_PORTS if p not in taken and port_free(ip, p)), None)
         if spare is None:
             raise RuntimeError(
-                f'Port {port} on {ip} is used by another program, and none of the spare ports {SPARE_PORTS.start}-{SPARE_PORTS.stop - 1} is free either'
+                f'Another program on this server uses port {port} at {ip}, and the spare ports {SPARE_PORTS.start} to '
+                f'{SPARE_PORTS.stop - 1} are in use too, so the apps get no home addresses. Stop a program that uses one of '
+                'them, then run setup again.'
             )
         taken.add(spare)
         ports[app] = spare
         changed.append((app, port, spare))
     for app, port, spare in changed:
         ctx.log(
-            f'Home address: port {port} is used by another program on this PC, so {APPS[app][0] if app in APPS else "the app menu"} uses port {spare} instead'
+            f'Home addresses: another program on this server uses port {port}, so '
+            f'{APPS[app][0] if app in APPS else "the page that lists the apps"} uses port {spare}.'
         )
     if changed:
         config.setdefault('gateway', {})['lan_ports'] = {**saved, **ports}
@@ -161,30 +172,29 @@ class CommandFailed(RuntimeError):
 # the command did not finish; the most likely reason (HTTPS Certificates off in the Tailscale
 # account: tailscale serve then waits for them) is named as the thing to check, not as the cause.
 SERVE_TIMED_OUT = (
-    'Tailscale did not finish setting up an app address within {seconds} seconds, so the apps\' private '
-    'addresses may not open. Check first that HTTPS Certificates are on in your Tailscale account: open {page} , '
-    'turn on MagicDNS, scroll to "HTTPS Certificates" and choose "Enable HTTPS". Then run  sudo bash install.sh  '
-    'again. (The command that did not finish: tailscale serve)'
+    'Tailscale did not finish setting up an app address within {seconds} seconds, so the secure addresses of your apps may '
+    'not open. First check that HTTPS certificates are on in your Tailscale account: open {page} , turn on MagicDNS, scroll '
+    'to "HTTPS Certificates" and choose "Enable HTTPS". Then run  sudo bash install.sh  again. (The command that did not '
+    'finish: tailscale serve)'
 )
 
 
 def command(args, timeout=30, env=None):
-    what = ' '.join(args[:3])
     try:
         p = subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=env, check=False)
     except OSError:
-        raise RuntimeError(f'Gateway command could not run ({what})') from None
+        raise RuntimeError(command_failed(args, 'nothing, because it could not start')) from None
     except subprocess.TimeoutExpired:
         if args[0] == 'tailscale' and 'serve' in args[1:2]:  # (not a list: test_spec_t25 reads those as commands)
-            raise RuntimeError(SERVE_TIMED_OUT.format(seconds=timeout, page=DNS_PAGE)) from None
-        raise RuntimeError(f'Gateway command took over {timeout} seconds ({what})') from None
+            raise RuntimeError(filled(SERVE_TIMED_OUT, seconds=timeout, page=technical(DNS_PAGE))) from None
+        raise RuntimeError(command_failed(args, f'nothing within {timeout} seconds')) from None
     if p.returncode:
         # The command's own last error line says what to fix (no values are in it), not
         # tailscale's "try `tailscale serve --help`" under it, which would hide the reason.
         lines = [line.strip() for line in p.stderr.splitlines() if line.strip()]
         last = next((line for line in reversed(lines) if not line.startswith('try `')), None)
-        last = last or (lines[-1] if lines else 'no reason given')
-        raise CommandFailed(f'Gateway command failed ({what}): {last[-300:]}', p.returncode, p.stdout, p.stderr)
+        last = last or (lines[-1] if lines else 'nothing')
+        raise CommandFailed(command_failed(args, last[-300:]), p.returncode, p.stdout, p.stderr)
     return p.stdout
 
 
@@ -203,8 +213,8 @@ def installed(config, app):
 
 
 NO_APP_SAID = (
-    'no app is set up on this server, so there are no app addresses to make; the dashboard opens on this PC '
-    '(its shortcut on the desktop). Switch an app on and run setup again to get the addresses.'
+    'No app that you open from other devices is set up on this server, so there are no app addresses to make. To get them, '
+    'switch such an app on in setup.'
 )
 
 
@@ -218,17 +228,23 @@ def no_apps(config):
 def selected(config):
     apps = config.get('gateway', {}).get('services', list(APPS))
     if not isinstance(apps, list) or not apps or len(apps) != len(set(apps)) or not set(apps) <= set(APPS):
-        raise RuntimeError('Unknown gateway application')
+        raise RuntimeError(
+            filled(
+                '"services" under "gateway" in my-config.json must be a list of apps, each named once, out of {apps}. Setup '
+                'stops until it is fixed.',
+                apps=listing([technical(app) for app in APPS]),
+            )
+        )
     if list(apps) == list(DEFAULT_SERVICES):
         apps = [a for a in apps if installed(config, a)]
         if not apps:
-            raise RuntimeError('No app for the gateway: none of the default ones is set up')
+            raise RuntimeError(NO_APP_SAID)
         return apps
     for app in apps:
         if not installed(config, app):
             raise RuntimeError(
-                f'"{app}" is in the gateway list ("services" under "gateway") but is not set up on this server; '
-                'take it out of the list or set the app up'
+                f'"services" under "gateway" in my-config.json lists {app}, but that app is not set up on this server, so '
+                'this part of setup stops here. Take it out of the list, or switch the app on, then run setup again.'
             )
     return apps
 
@@ -264,12 +280,12 @@ def waiting_said(config):
     apps = selected(config)
     if config.get('gateway', {}).get('confirmed_services') != apps and not logins_verified(config, apps):
         return unverified_said(config, apps)
-    return 'This PC is not connected to a home network yet, so the apps have no address there'
+    return 'This server is not connected to a home network yet, so the apps have no address there. Connect it, then run setup again.'
 
 
 # What a gateway step that waits for a login does: it applies no routes, so no app gets a
 # new address and the ones made before keep working.
-KEPT = 'No app address is added (the addresses made before stay as they were)'
+KEPT = 'No app address was added. The addresses made before stay as they were.'
 
 
 def unverified_said(config, apps):
@@ -279,15 +295,13 @@ def unverified_said(config, apps):
     names = listing([APPS[app][0] for app in unverified(config, apps) if app in APPS] or list(apps))
     if not account_store.enabled(config):
         return (
-            f'{KEPT}: NekoServer does not keep the logins on this server ("accounts" is switched off in the '
-            'settings), so it cannot check that each app has a password and takes no strangers. Switch '
-            '"accounts" on and run setup again, or, when you have checked the apps yourself, list them as '
-            '"confirmed_services" under "gateway" in my-config.json.'
+            f'{KEPT} NekoServer does not save the logins on this server ("accounts" is switched off in my-config.json), so it '
+            'cannot check that strangers stay out of each app. Switch "accounts" on and run setup again. Or check each app '
+            'yourself, and list the ones you checked as "confirmed_services" under "gateway" in my-config.json.'
         )
     return (
-        f'{KEPT}: the login of {names} could not be verified, so setup cannot tell that the app has a '
-        'password and takes no strangers. Run  sudo bash install.sh  again: the accounts step checks the '
-        'logins, and says what is wrong with one it cannot sign in with.'
+        f'{KEPT} Setup could not sign in to {names}, so it cannot tell that strangers stay out. Run  sudo bash install.sh  '
+        'again: the step App accounts checks the logins, and says what is wrong with one that does not work.'
     )
 
 
@@ -309,7 +323,7 @@ def configure(ctx, kind):
             # left to check by hand.
             ctx.log(
                 filled(
-                    'App logins: verified by the accounts step for {apps}; no manual check needed',
+                    'The logins of {apps} work, so these apps can get their addresses.',
                     apps=listing([APPS[app][0] if app in APPS else app for app in apps]),
                 )
             )
@@ -347,8 +361,8 @@ def onboarded(opener, app, endpoint, key):
     except (OSError, ValueError) as exc:
         # Usually the app is not running (its own step names why): say which one.
         raise RuntimeError(
-            f'{APPS[app][0]} did not answer on this PC ({LOOPBACK}{APPS[app][1]}: {getattr(exc, "reason", exc)}); '
-            'the home addresses are set up once it runs: see the apps step above, then run setup again'
+            f'{APPS[app][0]} does not answer on this server, so no app address was added. Its own step above says why. Fix '
+            f'that, then run setup again. The error for {LOOPBACK}{APPS[app][1]}: {getattr(exc, "reason", exc)}'
         ) from None
     if not isinstance(value, dict) or value.get(key) is not True:
         raise RuntimeError(incomplete(app))
@@ -356,9 +370,8 @@ def onboarded(opener, app, endpoint, key):
 
 def incomplete(app):
     return (
-        f'{APPS[app][0]} has no account yet (its first-run setup is not finished), so it is not put on the home '
-        'or Tailscale address, where whoever opened it first would become its administrator. Finish its setup '
-        f'on this PC ({LOOPBACK}{APPS[app][1]}/), then run setup again'
+        f'{APPS[app][0]} has no account yet, so no app address was added: whoever opened it first would become its '
+        f'administrator. On the server, open {LOOPBACK}{APPS[app][1]}/ , finish the steps the app shows, then run setup again.'
     )
 
 
@@ -369,7 +382,8 @@ def navidrome_onboarded(opener):
             page = r.read(200000).decode('utf-8', 'replace')
     except OSError as exc:
         raise RuntimeError(
-            f'{APPS["navidrome"][0]} did not answer on this PC ({getattr(exc, "reason", exc)}); see the music step above, then run setup again'
+            f'{APPS["navidrome"][0]} does not answer on this server, so no app address was added. The Music step above says '
+            f'why. Fix that, then run setup again. The error: {getattr(exc, "reason", exc)}'
         ) from None
     if NAVIDROME_FIRST_TIME.search(page):
         raise RuntimeError(incomplete('navidrome'))
@@ -399,12 +413,12 @@ STARTING_WAIT = 120
 # Apps whose containers do not use the drives, networks and ports setup made (readiness).
 NOT_VERIFIED = {
     'one': (
-        'No app address was added: {apps} does not use the drives, networks and local ports setup made for it, '
-        'so it cannot be checked as safe to reach (sudo docker ps -a shows its state)'
+        'No app address was added, because one part is not running as setup set it up: {apps}. Run  sudo docker ps -a  to see '
+        'its state, then run setup again.'
     ),
     'other': (
-        'No app address was added: {apps} do not use the drives, networks and local ports setup made for them, '
-        'so they cannot be checked as safe to reach (sudo docker ps -a shows their state)'
+        'No app address was added, because these parts are not running as setup set them up: {apps}. Run  sudo docker ps -a  '
+        'to see their state, then run setup again.'
     ),
 }
 
@@ -414,7 +428,7 @@ def readiness(config, sleep=time.sleep, clock=time.monotonic):
 
     apps = selected(config)
     if config.get('gateway', {}).get('confirmed_services') != apps:
-        raise RuntimeError('Explicit secured-account confirmation required for selected applications')
+        raise RuntimeError(unverified_said(config, apps))
     opener = local_opener()
     for app, endpoint, key in ONBOARDING:
         if app in apps:
@@ -449,8 +463,8 @@ def readiness(config, sleep=time.sleep, clock=time.monotonic):
         for app in apps
     ):
         raise RuntimeError(
-            'No app address was added: every chosen app must be running and pass its health check first. '
-            'sudo docker ps -a shows their state; run  sudo bash install.sh  again once they run'
+            'No app address was added, because an app is not running yet or did not pass its health check. Run  sudo docker '
+            'ps -a  to see which, then run setup again once it runs.'
         )
 
 
@@ -483,8 +497,7 @@ def portal(config, host):
         + logo
         + '<h1>Apps</h1><p>Welcome home. Choose an app and sign in with its own account.</p><nav aria-label="Apps">'
         + cards
-        + '</nav><small>Only the apps you chose are shown here; management pages are not offered through this '
-        'page.</small></main></html>'
+        + '</nav><small>This page lists only the apps you chose to open from other devices.</small></main></html>'
     )
 
 
@@ -597,10 +610,9 @@ def preflight(payloads, ledger, copy=LAN_RECORD):
     if strangers:
         names = ' '.join(strangers)
         raise RuntimeError(
-            f'Gateway files on this PC are not as setup would write them, and setup has no record of writing them: {names}. '
-            f'If NekoServer ran on this PC before (Linux reinstalled, or the SSD replaced by a release before 0.41.0) and nobody '
-            f'changed them by hand, remove them and run setup again:  sudo rm {names} . Otherwise look at them first; '
-            f'setup never overwrites a file it did not write'
+            f'These files for the home addresses are already there, and NekoServer has no record of writing them: {names}. '
+            'Setup never overwrites a file it did not write, so this part of setup stops here. If they come from an earlier NekoServer on '
+            f'this server, or you do not need them, delete them with  sudo rm {names} , then run setup again.'
         )
     return aside
 
@@ -624,8 +636,8 @@ def set_aside(paths, stamp=None, units=SYSTEMD_UNITS, kept_units=KEPT_UNITS):
             kept = Path(kept_units) / kept.name
         shutil.copy2(p, kept)
         notes.append(
-            f'Gateway: {p} was not as this release writes it and no record says setup wrote it (an earlier install\'s, or '
-            f'changed by hand); a copy is kept at {kept} and the file is written anew'
+            f'Home addresses: {p} was from an earlier installation or was changed by hand. Setup wrote it anew, and a copy of '
+            f'the one before is at {kept}.'
         )
     return notes
 
@@ -639,7 +651,8 @@ def port_preflight(config):
         if ip + ':' + str(port) in owned or port_free(ip, port):
             continue
         raise RuntimeError(
-            f'Port {port} on {ip} was taken by another program just now; run setup again (it then picks a free port)'
+            f'Another program took port {port} at {ip} just now, so the home addresses are not set up. Run setup again: it '
+            'picks a free port.'
         )
 
 
@@ -669,18 +682,21 @@ def adopt_state(state, user, ledger):
             item = os.lstat(os.path.join(root, name))
             found.add((item.st_uid, item.st_gid))
     if found != {(recorded.get('uid'), recorded.get('gid'))}:
-        who = f'the account "{held}"' if held else f'user number {owner.st_uid}'
         raise RuntimeError(
-            f'The gateway\'s certificate files ({state}) belong to {who}, not to caddy, and NekoServer did not '
-            f'leave them that way; check them, then give them to caddy (sudo chown -R caddy:caddy {state}) and run setup again'
+            filled(
+                'The certificate files of the home addresses, in {folder}, belong to another account ({account}), so this part of setup '
+                'stops here. Give them back with  sudo chown -R caddy:caddy {folder} , then run setup again.',
+                folder=technical(str(state)),
+                account=technical(held or owner.st_uid),
+            )
         )
     for root, folders, files in os.walk(state):
         for name in folders + files:
             os.chown(os.path.join(root, name), user.pw_uid, user.pw_gid, follow_symlinks=False)
     os.chown(state, user.pw_uid, user.pw_gid, follow_symlinks=False)
     return (
-        f'Gateway certificates kept: they belonged to the caddy account of an earlier install (number {owner.st_uid}), '
-        f'now to this one ({user.pw_uid}); phones that trusted them keep doing so'
+        'Home addresses: the certificate from before Linux was reinstalled is used again, so devices that trusted it still '
+        'do.'
     )
 
 
@@ -688,14 +704,23 @@ def caddy_account():
     """Caddy installed from the system's packages, and the unprivileged account it runs as."""
     if not shutil.which('caddy'):
         if not recovery_tools.host_supported():
-            raise RuntimeError('Install official Caddy for this OS; automatic installation does not support it yet')
+            raise RuntimeError(
+                'The home addresses need the program Caddy, and setup cannot install it on this Linux. Install Caddy yourself, '
+                'then run setup again.'
+            )
         family = host.current()
         if not family.available('caddy'):
-            raise RuntimeError('Caddy is not offered by this system\'s package repositories')
+            raise RuntimeError(
+                'The home addresses need the program Caddy, and this Linux does not offer it. Install Caddy yourself, then run '
+                'setup again.'
+            )
         family.install(['caddy'])
     user = pwd.getpwnam('caddy')
     if user.pw_uid == 0 or user.pw_gid == 0:
-        raise RuntimeError('Caddy needs an unprivileged package service account')
+        raise RuntimeError(
+            'Caddy, the program for the home addresses, is set to run with full rights (as root) on this server, which is not '
+            'safe, so this part of setup stops here. Install Caddy again from the packages of your Linux, then run setup again.'
+        )
     return user
 
 
@@ -708,7 +733,10 @@ def check_caddy_can_reach(public, user):
         while not existing.exists():
             existing = existing.parent
         if not permission_checks.access(existing, user.pw_uid, {user.pw_gid}, 5 if existing == folder else 1):
-            raise RuntimeError('Existing gateway directory blocks service traversal; review its permissions')
+            raise RuntimeError(
+                f'Caddy, the program for the home addresses, cannot open the folder {existing}, so this part of setup stops here. Open it '
+                f'with  sudo chmod o+rx {existing} , then run setup again.'
+            )
 
 
 def validate_caddy(caddy_settings):
@@ -810,17 +838,26 @@ def _apply_lan(config):
 
 def canonical(value):
     if not isinstance(value, dict):
-        raise RuntimeError('Cannot inspect Tailscale Serve configuration')
+        raise RuntimeError(
+            'Tailscale gave no answer setup can read about its addresses, so setup did not change them. Run setup again.'
+        )
     funnel = value.get('AllowFunnel') or {}
     if not isinstance(funnel, dict) or any(type(v) is not bool for v in funnel.values()):
-        raise RuntimeError('Malformed Funnel state; no Tailscale route changed')
+        raise RuntimeError(
+            'Tailscale gave no answer setup can read about its public addresses (Funnel), so setup did not change any '
+            'address. Run setup again.'
+        )
     if (
         any(k not in ('TCP', 'Web', 'AllowFunnel', 'Foreground', 'Services', 'ETag') for k in value)
         or value.get('Foreground')
         or value.get('Services')
         or any(funnel.values())
     ):
-        raise RuntimeError('Unsupported/Funnel/foreground Tailscale routes preserved; manual review required')
+        raise RuntimeError(
+            'Tailscale on this server already has addresses of another kind (Funnel, a service, or one started in a '
+            'terminal), which could open your apps to the internet. Setup leaves them as they are and this part of setup stops here. Look at them '
+            'with  sudo tailscale serve status , switch them off, then run setup again.'
+        )
     return {k: value.get(k) or {} for k in ('TCP', 'Web')}
 
 
@@ -854,15 +891,18 @@ def serve_state():
     return canonical(json.loads(command(['tailscale', 'serve', 'status', '--json'])))
 
 
-TAILNODE_NOT_READY = 'Authenticate Tailscale and enable tailnet HTTPS/MagicDNS first'
+TAILNODE_NOT_READY = (
+    'This server is not signed in to Tailscale yet, or MagicDNS is off in your Tailscale account, so your apps have no address '
+    'there. Run  sudo bash install.sh  again: it helps you with both.'
+)
 # Where MagicDNS and HTTPS certificates are switched on for the Tailscale account.
 DNS_PAGE = 'https://login.tailscale.com/admin/dns'
 # Said when setup runs without anyone to answer (the dashboard's Run setup again, an
 # upgrade) and they are off: tailscale serve would only wait for them to be switched on.
 HTTPS_OFF = (
-    'The apps\' private addresses need MagicDNS and HTTPS certificates, and one of them is off in your '
-    f'Tailscale account. Open {DNS_PAGE} , turn on MagicDNS, scroll to "HTTPS Certificates" and choose '
-    '"Enable HTTPS", then run  sudo bash install.sh  again'
+    'The secure addresses of your apps need MagicDNS and HTTPS certificates, and one of the two is off in your Tailscale '
+    f'account. Open {DNS_PAGE} , turn on MagicDNS, scroll to "HTTPS Certificates" and choose "Enable HTTPS". Then run  '
+    'sudo bash install.sh  again.'
 )
 
 
@@ -994,13 +1034,18 @@ def certificate_why(name, status, log, now):
     return ''
 
 
+CERT_SOON = 'The first one can take a few minutes.'
+
+
 def no_certificate_yet(name, status, log, now):
     """Why the HTTPS addresses do not open yet, with its kind (known_fixes.Said): Let's
     Encrypt's weekly limit when its time is still to come, else a certificate still to come."""
-    first = f'Tailscale has not got the HTTPS certificate for {name} yet, so the app addresses on the phone do not open'
+    first = f'Tailscale has not got the HTTPS certificate for {name} yet, so the app addresses do not open on the phone'
     why = certificate_why(name, status, log, now)
     kind = known_fixes.RATE_LIMITED if rate_limit_why(name, log, now) else 'tailscale_certificate'
-    words = first + '. ' + (why + ' ' if why else '') + 'Run  sudo bash install.sh  again later; it checks again.'
+    words = filled(
+        '{first}. {why} Run  sudo bash install.sh  again later: it checks again.', first=first, why=why or CERT_SOON
+    )
     return known_fixes.Said(words, kind, first)
 
 
@@ -1131,12 +1176,13 @@ def set_tailnet_routes(state, mine, target, host):
 # Tailscale ports NekoServer needs that already carry a route of the person's own.
 PORT_TAKEN = {
     'one': (
-        'Tailscale port {ports} already has a route of your own, and NekoServer needs it. Move your route to another '
-        'port ({command}), then run  sudo bash install.sh  again'
+        'You already use Tailscale port {ports} for an address of your own, and NekoServer needs that port, so this part of setup stops '
+        'here. Free it with  {command} , set your address up on another port, then run  sudo bash install.sh  again.'
     ),
     'other': (
-        'Tailscale ports {ports} already have routes of your own, and NekoServer needs them. Move your routes to '
-        'other ports (for the first: {command}), then run  sudo bash install.sh  again'
+        'You already use Tailscale ports {ports} for addresses of your own, and NekoServer needs those ports, so this part of setup stops '
+        'here. Free each one (the first with  {command} ), set your addresses up on other ports, then run  sudo bash '
+        'install.sh  again.'
     ),
 }
 
@@ -1158,7 +1204,10 @@ def _apply_tailnet(config):
         or saved.get('status') not in ('pending', 'configured')
         or not valid_owned(owned)
     ):
-        raise RuntimeError('Malformed gateway ownership journal preserved; review it locally')
+        raise RuntimeError(
+            f"NekoServer's note of the Tailscale addresses it made, {ledger}, is damaged, so setup cannot tell its addresses "
+            'from yours and this part of setup stops here. If you made no Tailscale address yourself, delete that file, then run setup again.'
+        )
     # NekoServer's routes are recognised by port and handler, so a renamed server, a
     # dashboard on another port or a route of your own on another port changes nothing.
     # A route exactly as NekoServer sets it now (the same port, to the same app on this
@@ -1183,13 +1232,13 @@ def _apply_tailnet(config):
     try:
         set_tailnet_routes(state, mine, target, host)
         if here(serve_state(), set(target['TCP']), host) != target:
-            raise RuntimeError('Tailnet routes did not match the planned private configuration')
+            raise RuntimeError('Tailscale did not set the addresses up as setup asked.')
     except (RuntimeError, ValueError, TypeError) as exc:
         # Fail closed for our routes (only those) when they are still recognisable.
         for port in sorted(ours(serve_state(), union)):
             route_off(port)
         raise RuntimeError(
-            f'Tailscale addresses not set up ({exc}). The addresses were switched off again until the next run'
+            f'The secure addresses of your apps are not set up, and setup switched them all off. Run setup again. {exc}'
         ) from None
     atomic_json(ledger, {'format': 'neko-tailnet-owned-v1', 'host': host, 'owned': target, 'status': 'configured'})
     result = {
@@ -1238,7 +1287,10 @@ def refresh_dashboard_route(config, log):
     kept = only(owned, set(owned['TCP']) - {port})
     mine = desired(host, [], board) if board else {'TCP': {}, 'Web': {}}
     atomic_json(ledger, {**saved, 'host': host, 'owned': {k: {**kept[k], **mine[k]} for k in ('TCP', 'Web')}})
-    log('Dashboard: its Tailscale address now leads to ' + (board or 'nothing (remote use switched off)'))
+    if board:
+        log(filled('Dashboard: its Tailscale address works with its new port ({address}).', address=technical(board)))
+    else:
+        log('Dashboard: its Tailscale address is off, because opening it from other devices is switched off.')
     return True
 
 
@@ -1279,7 +1331,9 @@ def configure_cloud_origin(config, host, port):
     if 'nextcloud' not in selected(config):
         return
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.-]*', host):
-        raise RuntimeError('Invalid Nextcloud gateway host')
+        raise RuntimeError(
+            f'"{host}" is not an address Nextcloud can answer on, so Nextcloud got no address. Run setup again.'
+        )
     from neko_common import compose_image_override
 
     folder = Path(config['data_mount']) / 'compose/nextcloud'
@@ -1303,7 +1357,10 @@ def configure_cloud_origin(config, host, port):
 
     values, free = listed(get('trusted_domains'))
     if values is None:
-        raise RuntimeError('Cannot inspect Nextcloud trusted hosts')
+        raise RuntimeError(
+            'Nextcloud gave no answer setup can read about the addresses it trusts, so setup did not add one. Check that '
+            'Nextcloud runs, then run setup again.'
+        )
     if host not in values:
         command(base + [OCC_SET, 'trusted_domains', str(free), '--value=' + host])
     # Both gateways tell Nextcloud the client used https (X-Forwarded-Proto, from a
@@ -1363,10 +1420,16 @@ def seerr_play_links(config, url, kind, client=None):
         client.call('/settings/jellyfin', 'POST', {'externalHostname': url})
     except RuntimeError as exc:
         return (
-            f'Seerr: its "Play on Jellyfin" buttons could not be pointed at {url} ({exc}). In Seerr, open '
-            f'Settings, Jellyfin, and type {url} under "External URL"'
+            f'Seerr: setup could not set the address its "Play on Jellyfin" buttons open. In Seerr, open Settings, Jellyfin, '
+            f'and type {url} under "External URL". The error: {exc}'
         )
     return None
+
+
+NOT_READ = (
+    "Setup could not read Nextcloud's setting {key}, so it did not change that setting. Check that Nextcloud runs, then run "
+    'setup again. {why}'
+)
 
 
 def occ_value(base, key):
@@ -1380,14 +1443,11 @@ def occ_value(base, key):
     except CommandFailed as exc:
         if exc.code == 1 and not exc.stdout.strip() and not exc.stderr.strip():
             return None
-        raise RuntimeError(f"Nextcloud's {key} setting could not be read ({exc}); nothing was changed") from None
+        raise RuntimeError(filled(NOT_READ, key=technical(key), why=str(exc))) from None
     except RuntimeError as exc:
-        raise RuntimeError(f"Nextcloud's {key} setting could not be read ({exc}); nothing was changed") from None
+        raise RuntimeError(filled(NOT_READ, key=technical(key), why=str(exc))) from None
     except ValueError:
-        raise RuntimeError(
-            f"Nextcloud's {key} setting could not be read (occ did not answer in JSON); nothing was changed. "
-            'Check that Nextcloud runs, then run setup again.'
-        ) from None
+        raise RuntimeError(filled(NOT_READ, key=technical(key), why='occ gave no answer setup can read.')) from None
 
 
 def trust_gateway_proxies(base, saved, wanted):
@@ -1430,11 +1490,15 @@ def cloud_proxies(compose):
     hop and would make http links behind the https gateways, which breaks signing in."""
     ids = command(compose + ['ps', '-q', 'nextcloud']).split()
     if len(ids) != 1:
-        raise RuntimeError('Nextcloud container not found')
+        raise RuntimeError(
+            'Nextcloud is not running, so setup could not set its address. Check it with  sudo docker ps -a , then run setup again.'
+        )
     try:
         info = json.loads(command(['docker', '--host', 'unix:///var/run/docker.sock', 'inspect', ids[0]]))[0]
     except (ValueError, IndexError, KeyError):
-        raise RuntimeError('Cannot inspect Nextcloud networks') from None
+        raise RuntimeError(
+            'Docker gave no answer setup can read about the network of Nextcloud, so its address is not set. Run setup again.'
+        ) from None
     out = []
     for network in (info.get('NetworkSettings', {}).get('Networks') or {}).values():
         try:
@@ -1444,6 +1508,6 @@ def cloud_proxies(compose):
         if gateway.is_private and str(gateway) not in out:
             out.append(str(gateway))
     if not out:
-        raise RuntimeError('Nextcloud has no private Docker network gateway')
+        raise RuntimeError('Nextcloud has no Docker network of its own, so its address is not set. Run setup again.')
     docker = ipaddress.ip_network(DOCKER_RANGE)
     return [DOCKER_RANGE, *(g for g in out if ipaddress.ip_address(g) not in docker)]

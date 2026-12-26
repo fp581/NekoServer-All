@@ -18,11 +18,17 @@ def credential_path(config):
     return safe_path(Path(config['data_mount']) / 'appdata/navidrome/nekoserver-client.json')
 
 
+DAMAGED = 'The saved login of the music account is damaged or cannot be read. Run setup again.'
+ODD_ANSWER = 'Navidrome gave an answer NekoServer cannot read. Check that Navidrome is up to date.'
+
+
 def credential(user, password):
     if not isinstance(user, str) or not user.strip() or len(user) > 128 or any(ord(c) < 32 for c in user):
-        raise RuntimeError('Invalid music listener username')
+        raise RuntimeError(
+            'That username cannot be used: it is empty, longer than 128 characters or has a character that cannot be typed.'
+        )
     if not password:
-        raise RuntimeError('A listener password is required')
+        raise RuntimeError('Type the password of the music account too.')
     salt = secrets.token_hex(16)
     # Token+salt MD5 is required by the Subsonic protocol, not a password-storage scheme.
     # nosemgrep: python.lang.security.audit.md5-used-as-password.md5-used-as-password - the Subsonic protocol requires this token; it is not password storage
@@ -32,12 +38,12 @@ def credential(user, password):
 
 def validate(value):
     if not isinstance(value, dict) or value.get('format') != FORMAT:
-        raise RuntimeError('Unknown music credential format')
+        raise RuntimeError(DAMAGED)
     user = value.get('user')
     if not isinstance(user, str) or not user.strip() or len(user) > 128 or any(ord(c) < 32 for c in user):
-        raise RuntimeError('Invalid listener identity')
+        raise RuntimeError(DAMAGED)
     if any(not isinstance(value.get(k), str) or not re.fullmatch(r'[a-f0-9]{32}', value[k]) for k in ('salt', 'token')):
-        raise RuntimeError('Invalid private music token')
+        raise RuntimeError(DAMAGED)
 
 
 # Navidrome on this server, and nowhere else: plain http on the server's own address.
@@ -66,30 +72,34 @@ def inspect(value, base=NAVIDROME):
             with opener.open(url, timeout=8) as response:
                 data = response.read(64001)
             if len(data) > 64000:
-                raise RuntimeError('Music response exceeds the expected size')
+                raise RuntimeError(ODD_ANSWER)
             result = json.loads(data).get('subsonic-response', {})
             if result.get('status') != 'ok':
-                raise RuntimeError('Music authentication or API check failed')
+                raise RuntimeError(
+                    'Navidrome did not accept the saved login of the music account. Check its password in Navidrome.'
+                )
             return result
         except (OSError, ValueError, AttributeError):
-            raise RuntimeError('Local music API unavailable; check Navidrome and the listener account') from None
+            raise RuntimeError('Navidrome does not answer. Check that it runs.') from None
 
     call('ping')
 
     def mapping(value):
         if not isinstance(value, dict):
-            raise RuntimeError('Unexpected music response structure')
+            raise RuntimeError(ODD_ANSWER)
         return value
 
     user = mapping(call('getUser', username=value['user']).get('user', {}))
     if user.get('username') != value['user'] or user.get('adminRole') is not False:
-        raise RuntimeError('Create a non-administrator listener account for clients and checks')
+        raise RuntimeError(
+            'The saved music account is an administrator in Navidrome. Music apps and checks need an ordinary account.'
+        )
     folders = mapping(call('getMusicFolders').get('musicFolders', {})).get('musicFolder', [])
     if not isinstance(folders, list) or not folders:
-        raise RuntimeError('Navidrome has no configured music library')
+        raise RuntimeError('Navidrome has no music library this account may play.')
     albums = mapping(call('getAlbumList2', type='newest', size=1).get('albumList2', {})).get('album', [])
     if not isinstance(albums, list):
-        raise RuntimeError('Unexpected music catalogue response')
+        raise RuntimeError(ODD_ANSWER)
     return {
         'status': 'pass',
         'authenticated': True,
@@ -110,22 +120,22 @@ def check(config):
     if not os.path.exists(path):
         return {
             'status': 'needs_setup',
-            'reason': 'Create a non-admin Navidrome listener and run music-setup.py --configure',
+            'reason': 'No music account for phones and checks is saved yet. Run setup again: its accounts step makes one.',
         }
     try:
         info = os.stat(path)
         if info.st_uid != 0 or info.st_mode & 0o077 or info.st_size > 64000:
-            raise RuntimeError('Music monitor credential must be private and root-owned')
+            raise RuntimeError('The file with the login of the music account can be read by other accounts.')
         with open(path) as stream:
             result = inspect(json.loads(stream.read()))
     except RuntimeError as exc:
         # inspect's own words (an administrator used, no music library, a wrong password,
         # Navidrome not answering) say what to change; they hold no secret.
-        return {'status': 'fail', 'reason': f'Authenticated music catalogue check failed: {exc}'}
+        return {'status': 'fail', 'reason': f'The music check did not work. {exc}'}
     except (OSError, ValueError):
         return {
             'status': 'fail',
-            'reason': 'Authenticated music catalogue check failed; inspect the local service/account',
+            'reason': f'The music check did not work. {DAMAGED}',
         }
     return result
 

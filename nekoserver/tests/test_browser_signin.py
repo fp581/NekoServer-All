@@ -267,7 +267,7 @@ class DesktopStepTests(unittest.TestCase):
         report = self.step(sign_in_all)
         self.assertEqual(set(report['apps'].values()), {'not_signed_in'})
         # During setup Firefox is open (the setup window is in it); a job finishes it.
-        self.assertIn('It is done by itself as soon as Firefox is closed for a minute', self.log[0])
+        self.assertIn('NekoServer does it by itself once Firefox has been closed for a minute', self.log[0])
         self.assertEqual(report['tries'], 0)  # nothing was tried
 
     def test_an_open_firefox_is_known_by_its_code_whatever_its_words(self):
@@ -280,7 +280,7 @@ class DesktopStepTests(unittest.TestCase):
         report = self.step(firefox_open)
         self.assertEqual(report['tries'], 0)
         self.assertEqual(set(report['reason_codes'].values()), {browser_signin.FIREFOX_OPEN})
-        self.assertIn('It is done by itself as soon as Firefox is closed for a minute', self.log[0])
+        self.assertIn('NekoServer does it by itself once Firefox has been closed for a minute', self.log[0])
         self.assertEqual(
             finish_states.browser({'browser': report}, 'jellyfin')['reason'], 'browser_waits_for_firefox_closed'
         )

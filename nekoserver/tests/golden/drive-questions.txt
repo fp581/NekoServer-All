@@ -1,5 +1,5 @@
 ===== A first run: the list, then the apps drive, the media and backups drive and the offline backup drive =====
-Everything connected to this PC:
+Everything connected to this server:
   1) WD SN770, 477 GB NVMe SSD - the system drive (the drive Linux runs from)
        Can be the apps drive or the media and backups drive.
        Details: nvme0n1
@@ -35,7 +35,7 @@ Now choose the drive for your apps, your photos and your music (the apps drive).
   4) SanDisk Ultra, 29 GB USB drive, named "BACKUP"  - not this one: it is formatted exFAT, which Linux apps can't keep their files on
   5) Cruzer Blade, 15 GB USB drive, named "stick", about 3 % full  - not this one: it is too small: the apps drive needs a drive of at least 22 GB (20 GB free once formatted)
   6) ST1000DM010, 932 GB HDD  - not this one: it has no filesystem yet
-  7) Synology LUN, 3.6 TB network disk (iSCSI), named "nas-media"  - not this one: it is on the NAS, and the apps drive must be connected to this PC (by USB 3, or inside it): it holds the databases and is what makes the apps fast
+  7) Synology LUN, 3.6 TB network disk (iSCSI), named "nas-media"  - not this one: it is on the NAS, and the apps drive must be connected to this server (by USB 3, or inside it): it holds the databases and is what makes the apps fast
   8) KINGSTON SNV2S250G, 233 GB NVMe SSD
   9) Crucial MX500, 238 GB SSD, named "Windows"  - not this one: it is formatted NTFS (Windows), which Linux apps can't keep their files on
 Number of the drive for your apps, your photos and your music (the apps drive) (Enter for 2, the recommended one): [5]
@@ -74,7 +74,7 @@ Last time you chose drive 2 (Samsung SSD 870, 466 GB SSD, named "apps") as the a
 Last time you chose drive 3 (WDC WD20EZRZ, 1.8 TB HDD, named "media") as the media and backups drive. It is used again.
 
 ===== A PC with one drive: the system drive holds the apps, the media and the backups =====
-Everything connected to this PC:
+Everything connected to this server:
   1) WD SN770, 477 GB NVMe SSD - the system drive (the drive Linux runs from)
        Can be the apps drive or the media and backups drive.
        Details: nvme0n1

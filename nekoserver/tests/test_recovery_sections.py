@@ -531,7 +531,7 @@ class AppVersionTests(Server, unittest.TestCase):
         self.assertNotIn('--load-images', ran)
         self.looked.assert_called_once_with(sorted(self.ids))
         said = self.said()
-        self.assertIn('all 3 app versions this snapshot was made with are on this PC already', said)
+        self.assertIn('all 3 app versions this snapshot was made with are on this server already', said)
         self.assertNotIn('Put the app versions saved in this snapshot back', said)
 
     def test_versions_missing_here_are_a_real_choice_shown_in_the_review(self):
@@ -540,7 +540,7 @@ class AppVersionTests(Server, unittest.TestCase):
         self.assertIn('--load-images', ran)
         said = self.said()
         self.assertIn('Put the app versions saved in this snapshot back on this PC too?', said)
-        self.assertIn('2 of the 3 app versions this snapshot was made with are not on this PC.', said)
+        self.assertIn('2 of the 3 app versions this snapshot was made with are not on this server.', said)
         self.assertIn('  App versions: put back too (', said)
         self.assertLess(said.index('Put the app versions'), said.index('Review this restore'))
         self.out.clear()
@@ -552,7 +552,7 @@ class AppVersionTests(Server, unittest.TestCase):
         self.saved()
         ran = self.restore('1', '1', 'yes', missing=lambda ids: None)
         self.assertNotIn('--load-images', ran)
-        self.assertIn('(Docker) is not installed or not running on this PC', self.said())
+        self.assertIn('(Docker) is not installed or not running on this server', self.said())
 
     def test_a_snapshot_without_saved_versions_asks_nothing(self):
         ran = self.restore('1', '1', 'yes', missing=mock.Mock(side_effect=AssertionError))

@@ -120,7 +120,7 @@ class RecoveryMessageTests(unittest.TestCase):
         not only where it was handed."""
         config, problem = recover.read_settings('/srv/../etc/passwd.json')
         self.assertIsNone(config)
-        self.assertIn('can not be used', problem)
+        self.assertIn('cannot be used', problem)
 
     def test_a_missing_folder_is_named_with_what_to_do(self):
         code, text = self.run_main(['check'], FileNotFoundError(2, 'No such file or directory', '/mnt/x/restored'))

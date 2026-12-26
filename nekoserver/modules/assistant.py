@@ -35,7 +35,7 @@ import setup_progress
 import importlib.util
 from finish_states import BROKEN_STEP
 from neko_common import (
-    without_stop,
+    NEEDS_ROOT,
     ASSISTANT,
     OLLAMA_PORT,
     atomic_json,
@@ -49,7 +49,7 @@ from neko_common import (
 )
 
 DEPENDENCIES = ['docker']
-DESCRIPTION = 'Optional AI assistant (Ollama) for the dashboard, in its own project within set limits'
+DESCRIPTION = 'Install the optional AI assistant for the dashboard (Ask Neko)'
 
 TITLE = 'AI assistant'
 # The dashboard PIN (wizard.PIN_FILE): asking Neko is an app action, so it needs one.
@@ -110,12 +110,12 @@ MACHINES = {'x86_64': 'x86_64', 'amd64': 'x86_64', 'aarch64': 'aarch64', 'arm64'
 # How long Ollama may take to answer after a start.
 START_WAIT = 120
 EXPLAIN = (
-    'A private assistant inside the dashboard ("Ask Neko"): it explains what the dashboard shows,',
-    'reads the logs of a problem with passwords and keys taken out, and can suggest a fix from a short',
-    'list that runs only when you press Run this fix. Its model runs on this server, not at an outside service.',
+    'Ask Neko is an assistant on the dashboard. It explains what the dashboard shows, reads the logs of a problem (with',
+    'known passwords and keys taken out), and can suggest a fix from a short list. A fix runs only when you press Run',
+    'this fix. The assistant runs on this server, not at an outside service.',
     'Your other apps come first: it has a memory limit and the lowest priority, and everything works without it.',
-    'The model is downloaded from the Ollama library during setup (so it needs the internet) and kept on the',
-    'app SSD (appdata/assistant/models). NekoServer itself and its backups never contain it.',
+    'Setup downloads its model from the Ollama library on the internet and stores it on the apps drive. The backups do',
+    'not include the model.',
 )
 
 
@@ -130,10 +130,15 @@ def run(ctx):
     try:
         return _run(ctx)
     except NotHere as exc:
-        ctx.log(f'{TITLE}: not set up: {exc}')
+        ctx.log(filled('{title}: not set up. {why}', title=TITLE, why=str(exc)))
         return {'status': 'unavailable', 'reason': str(exc)}
     except Exception as exc:  # noqa: BLE001 - nothing here may fail setup
-        reason = f'{TITLE} needs a look: {without_stop(exc)}. Everything else works without it; run setup again once that is fixed'
+        reason = filled(
+            '{title}: not set up, because of a problem. Everything else works without it. Run setup again to try once more. '
+            '{why}',
+            title=TITLE,
+            why=str(exc),
+        )
         ctx.log(reason)
         return {'status': 'needs_setup', 'reason': reason}
 
@@ -141,17 +146,17 @@ def run(ctx):
 def _run(ctx):
     opts = options(ctx.config)
     if not ctx.apply:
-        ctx.log(f'{TITLE}: optional; asked during apply')
+        ctx.log(f'{TITLE}: optional. This run only looked, so nothing was asked.')
         return None
     if opts.get('wanted') is False:
         stop(ctx.config, ctx.log)
         return None
     chosen = opts.get('wanted') is True and opts.get('model', 'auto') != 'auto'
     if not chosen and not guided_setup.interactive(ctx):
-        ctx.log(f'{TITLE}: not asked (nobody at the terminal); run  sudo bash install.sh  to choose')
+        ctx.log(f'{TITLE}: not chosen yet. Run  sudo bash install.sh  in a terminal on the server to choose.')
         return None
     if os.geteuid() != 0:
-        raise RuntimeError('setup must run as root (sudo)')
+        raise RuntimeError(NEEDS_ROOT)
     verify_storage(ctx.config)
     try:
         processor_ok()
@@ -193,10 +198,12 @@ def need_pin(ctx, ask=None):
     dashboard = dashboard_step()
     binary = dashboard.runtime_binary()
     if not binary.exists():
-        raise NotHere('Ask Neko is part of the dashboard, which is not set up yet. Set up the dashboard first')
+        raise NotHere(
+            'Ask Neko is part of the dashboard, and the dashboard is not set up yet. Finish the dashboard step first, then run setup again.'
+        )
     if not guided_setup.interactive(ctx):
         raise NotHere(NO_PIN)
-    print('\nAsk Neko needs a dashboard PIN; choose one now (the same PIN restarts apps from the dashboard).')
+    print('\nAsk Neko needs a dashboard PIN. Choose one now. The same PIN is used to change apps on the dashboard.')
     chosen = dashboard.choose_pin(binary, ctx.log, ask) if ask else dashboard.choose_pin(binary, ctx.log)
     if not chosen:
         raise NotHere(NO_PIN)
@@ -228,12 +235,19 @@ def options(config):
     """The assistant's settings ("assistant" in my-config.json), checked."""
     opts = config.get(ASSISTANT, {})
     if not isinstance(opts, dict):
-        raise RuntimeError('"assistant" in the settings must be an object')
+        raise RuntimeError(
+            '"assistant" in my-config.json must be a group of settings, {...}. Correct it, then run setup again.'
+        )
     if 'wanted' in opts and type(opts['wanted']) is not bool:
-        raise RuntimeError('"wanted" under "assistant" must be true or false')
+        raise RuntimeError(
+            '"wanted" under "assistant" in my-config.json must be true or false. Correct it, then run setup again.'
+        )
     model = opts.get('model', 'auto')
     if not isinstance(model, str) or (model != 'auto' and not MODEL_NAME.fullmatch(model)):
-        raise RuntimeError('"model" under "assistant" must be "auto" or a model name such as qwen3.5:4b')
+        raise RuntimeError(
+            '"model" under "assistant" in my-config.json must be "auto" or a model name such as qwen3.5:4b. Correct it, then '
+            'run setup again.'
+        )
     return opts
 
 
@@ -245,9 +259,11 @@ def processor_ok(machine=platform.machine, cpuinfo='/proc/cpuinfo'):
     (every one made since about 2010), or 64-bit ARM."""
     kind = MACHINES.get(machine().lower())
     if kind is None:
-        raise NotHere(f'Ollama runs on 64-bit Intel, AMD or ARM processors, and this one is {machine()}')
+        raise NotHere(
+            f'The assistant needs a 64-bit Intel, AMD or ARM processor, and this server has another kind ({machine()}).'
+        )
     if kind == 'x86_64' and 'sse4_2' not in cpu_flags(cpuinfo):
-        raise NotHere('this processor lacks SSE4.2, which Ollama needs')
+        raise NotHere("This server's processor is too old for the assistant: it lacks SSE4.2, which Ollama needs.")
     return kind
 
 
@@ -271,8 +287,8 @@ def port_free_for_us(config, connect=socket.create_connection):
     except OSError:
         return
     raise NotHere(
-        f'port {OLLAMA_PORT} on this PC is used by another program (an Ollama of your own, perhaps), '
-        'so NekoServer installs no assistant beside it'
+        f'Another program on this server uses port {OLLAMA_PORT}, which the assistant needs (perhaps an Ollama of your own). '
+        'NekoServer leaves that program alone. To use Ask Neko, stop it, then run setup again.'
     )
 
 
@@ -413,7 +429,8 @@ def check_space(config, model, size, usage=shutil.disk_usage):
         shares.append(filled('{amount} GB left free for everything else', amount=SPARE_GB))
         raise NotHere(
             filled(
-                'it needs {needed} GB free on the apps drive ({shares}), and there are {free} GB',
+                'It needs {needed} GB free on the apps drive ({shares}), and there are only {free} GB. Free up space there, '
+                'then run setup again.',
                 needed=needed,
                 shares=listing(shares, 'plain'),
                 free=f'{free:.0f}',
@@ -436,7 +453,7 @@ def choices(total, room, cores):
     usable = fits(room)
     cpus = max(1, (cores or 1) // 2)
     lines = [
-        f'This PC has {total:.0f} GB of memory: {room_said(total, room)}.',
+        f'This server has {total:.0f} GB of memory: {room_said(total, room)}.',
         '  0) No assistant',
     ]
     answers = {'0': 'none', '': 'none'}
@@ -444,13 +461,15 @@ def choices(total, room, cores):
         mark = ' (recommended)' if number == len(usable) else ''
         lines += [
             f'  {number}) {model}{mark}: {answers_like}.',
-            f'     Downloads {download} GB. While it answers it uses about {need} GB of your {total:.0f} GB',
-            f'     (its limit), and up to {cpus} of your {cores or 1} processor cores, so a film Jellyfin converts or',
-            f'     new photos in Immich go slower meanwhile. {IDLE_MINUTES} minutes after the last question its memory is free again.',
+            f'     The download is {download} GB. While it answers, it uses up to {need} GB of your {total:.0f} GB of memory',
+            f'     and up to {cpus} of your {cores or 1} processor cores, so converting a film in Jellyfin or adding new photos',
+            f'     in Immich is slower then. {IDLE_MINUTES} minutes after the last question, its memory is free again.',
         ]
         answers[str(number)] = model
     for model, _, need, _ in MODELS[len(usable) :]:
-        lines.append(f'  Not possible here: {model} needs about {need} GB; this PC has {room_said(total, room)}.')
+        lines.append(
+            f'  Not possible here: {model}. It needs about {need} GB, and this server has {room_said(total, room)}.'
+        )
     return lines, answers
 
 
@@ -520,7 +539,10 @@ def fitting(config, total, room):
 
 
 def not_enough(total, room, need, model='a model'):
-    return f'there is not enough free memory: {model} needs about {need} GB, and this PC has {room_said(total, room)}'
+    return (
+        f'There is not enough free memory. The assistant needs about {need} GB for {model}, and this server has '
+        f'{room_said(total, room)}.'
+    )
 
 
 # ---- installing it ----------------------------------------------------------------------
@@ -531,7 +553,10 @@ def render(template, values):
 
     def value(match):
         if match.group(1) not in values:
-            raise RuntimeError(f'the assistant template has no value for {match.group(1)}')
+            raise RuntimeError(
+                f'The settings file of the assistant (compose/assistant.yaml) asks for {match.group(1)}, which setup does not '
+                'know. Download this NekoServer release again, then run setup again.'
+            )
         return values[match.group(1)]
 
     return re.sub(r'\$\{NEKO_([A-Z_]+)(?::-[^}]*)?\}', value, template)
@@ -558,10 +583,12 @@ def install(ctx, model, memory):
     for folder in (project, models):
         checked = os.path.realpath(folder)
         if not checked.startswith(data + os.sep):
-            raise RuntimeError(f'refusing a folder outside the app SSD: {folder}')
+            raise RuntimeError(
+                f'The folder {folder} is not on the apps drive, because a link leads away from it. Replace the link with a real folder.'
+            )
         safe_path(folder)
         if folder.is_symlink():
-            raise RuntimeError(f'refusing a linked folder: {folder}')
+            raise RuntimeError(f'The folder {folder} is a link to another place. Replace it with a real folder.')
         ensure_directory(checked, 0o700)
     share = cpus(os.cpu_count())
     template = (Path(__file__).resolve().parents[1] / 'compose' / 'assistant.yaml').read_text(encoding='utf-8')
@@ -578,8 +605,8 @@ def install(ctx, model, memory):
     )
     tell_dashboard()
     ctx.log(
-        f'{TITLE}: running with {model} (at most {share} processor cores and {memory} of memory, below every '
-        'other app). Ask it on the dashboard\'s Ask Neko page.'
+        f'{TITLE}: running with {model}. It uses at most {share} processor cores and {memory} of memory, and every other app '
+        "goes first. You find it on the dashboard's Ask Neko page."
     )
 
 
@@ -603,7 +630,9 @@ def wait_until_answering(opener=urllib.request.urlopen, sleep=time.sleep, clock=
         except (OSError, ValueError, AttributeError):
             pass
         if clock() >= deadline:
-            raise RuntimeError(f'Ollama did not answer within {wait // 60} minutes')
+            raise RuntimeError(
+                f'Ollama, the program that runs the assistant, did not answer within {wait // 60} minutes.'
+            )
         sleep(5)
 
 
@@ -625,7 +654,8 @@ def fetch_model(base, model, log, run=checked_run):
             return 'ready', fields[1] if len(fields) > 1 else None
     run([*base, 'exec', '-d', '-T', 'ollama', 'ollama', 'pull', model], 60, f'{TITLE} (ollama pull)')
     log(
-        f'{TITLE}: downloading the model {model} from the Ollama library in the background; Ask Neko answers once it is in'
+        f'{TITLE}: the model {model} is being downloaded from the Ollama library. Setup goes on meanwhile, and Ask Neko '
+        'answers when the download is done.'
     )
     return 'downloading', None
 
@@ -639,4 +669,4 @@ def stop(config, log, run=checked_run):
     run([*compose(manifest), 'down'], 300, f'{TITLE} (docker compose down)')
     manifest.rename(manifest.with_name('compose.yaml.stopped'))
     report(config, {'model': None, 'stopped': True})
-    log(f'{TITLE}: stopped; its model stays on the SSD (choose it in setup again to start it)')
+    log(f'{TITLE}: stopped. Its model stays on the apps drive. To start it again, choose the assistant in setup.')
