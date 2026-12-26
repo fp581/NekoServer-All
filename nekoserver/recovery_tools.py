@@ -60,7 +60,7 @@ def command_problem(name, why, timeout=60):
     look = LOOK_AT.get(name, 'sudo journalctl -n 50')
     if why == 'missing':
         return (
-            f'The program "{name}" is not installed on this PC, so this step cannot run yet. '
+            f'The program "{name}" is not installed on this server, so this step cannot run yet. '
             + (
                 'Setup installs Docker:  sudo bash install.sh  (after replacing Linux, install it with '
                 'recover.py install-docker --apply instead: RECOVERY.md, step 4). '
@@ -1158,7 +1158,7 @@ def isolate_host(bridge, run=None):
         except RuntimeError as exc:
             raise RuntimeError(
                 f'The restore test was not started: the firewall rule that keeps the restored app from reaching '
-                f'this PC and the network could not be added ({exc}). Docker must manage the firewall with iptables '
+                f'this server and the network could not be added ({exc}). Docker must manage the firewall with iptables '
                 '(its DOCKER-USER chain).'
             ) from None
     # An older rule for this network (within_passes=False) also dropped the traffic between

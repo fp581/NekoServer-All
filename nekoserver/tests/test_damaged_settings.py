@@ -70,7 +70,7 @@ class CutSettingsTests(unittest.TestCase):
                         done = self.run_command(command, settings)
                         said = done.stdout + done.stderr
                         self.assertNotIn('Traceback', said)
-                        self.assertIn(f'{settings} is damaged: "{key}" should be', said)
+                        self.assertIn(f'"{key}" in {settings} must be', said)
             settings.write_text(json.dumps(template))
             self.assertEqual(neko_common.read_settings(settings), template)
 

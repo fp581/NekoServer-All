@@ -243,7 +243,7 @@ class SubvolumeCheckTests(unittest.TestCase):
         said = 'NekoServer runtime failed: Drive check failed: two drives look the same. No success recorded.'
         with self.assertRaisesRegex(RuntimeError, r'^Drive check failed: two drives look the same\.$'):
             neko_common.verify_storage(self.CONFIG, ask=lambda *a: (1, said))
-        with self.assertRaisesRegex(RuntimeError, 'exit 2'):
+        with self.assertRaisesRegex(RuntimeError, 'Exit code 2'):
             neko_common.verify_storage(self.CONFIG, ask=lambda *a: (2, ''))
 
     def test_a_drive_not_connected_names_its_fix_by_its_id(self):

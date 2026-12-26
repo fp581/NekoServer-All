@@ -73,9 +73,10 @@ class OfflineDriveTests(unittest.TestCase):
         self.assertEqual(waiting['status'], 'needs_setup')  # no "Retry this step now?"
         self.assertIs(waiting['later'], True)
         # Without Immich or Nextcloud, the reason names only what the copy takes here.
-        self.assertIn('weekly copy of the password list and the app settings waits', waiting['reason'])
+        self.assertIn('there is no weekly copy of the password list and the app settings', waiting['reason'])
         self.assertEqual(
-            said, ['Offline backup drive: No eligible backup drive: connect it first. The weekly copy waits for it.']
+            said,
+            ['Offline backup: No eligible backup drive: connect it first. Until then there is no weekly copy.'],
         )
 
     def test_none_for_now_says_how_to_add_one_without_editing_settings(self):

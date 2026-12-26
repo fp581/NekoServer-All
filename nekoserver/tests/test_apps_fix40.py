@@ -254,14 +254,16 @@ class OddFileNameTests(unittest.TestCase):
         import source_import as si
 
         one = si.with_skipped({}, ['Album/bad.flac'])['reason']
-        self.assertTrue(one.startswith('1 file was not copied because its name could not be used (rename it,'), one)
+        self.assertTrue(
+            one.startswith('1 file was not copied, because its name cannot be used in the library. Rename it,'), one
+        )
         many = si.with_conflicts({}, [f'Show/e{n}.mkv' for n in range(12)])['reason']
         self.assertTrue(many.startswith('12 files were left out'), many)
         self.assertTrue(many.endswith('Show/e9.mkv and 2 more'), many)
         busy = si.with_downloading({}, ['Film.mkv'])['reason']
         self.assertTrue(
             busy.startswith(
-                '1 file was still being downloaded (or written) and was not copied: Film.mkv. '
+                '1 file was not copied, because it was still being downloaded or written: Film.mkv. '
                 'When it has finished, copy it with'
             ),
             busy,
@@ -305,7 +307,7 @@ class NetworkShareTypeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(si, 'findmnt', return_value='autofs'):
             row = si.import_one(self.source(d), Path(d), True, (None, None), None, {}, again=True)
             self.assertEqual(row['status'], 'needs_setup')
-            self.assertIn('not mounted yet', row['reason'])
+            self.assertIn('The shared folder did not connect', row['reason'])
             finished = {si.source_key(self.source(d)): 'movies'}
             row = si.import_one(self.source(d), Path(d), True, (None, None), None, finished, again=True)
             self.assertEqual(row['status'], 'imported_earlier')

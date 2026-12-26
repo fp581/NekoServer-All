@@ -45,7 +45,7 @@ class OddTailscaleAnswers(unittest.TestCase):
             '{"BackendState": "Running", "Self": {"DNSName": null}}',
         ):
             with self.subTest(text=text), answering(text):
-                with self.assertRaisesRegex(RuntimeError, 'Authenticate Tailscale'):
+                with self.assertRaisesRegex(RuntimeError, 'not signed in to Tailscale'):
                     gateway_tools.tailnode()
 
     def test_addresses_of_another_type_are_no_address(self):

@@ -1281,7 +1281,7 @@ class ReviewFixTests(unittest.TestCase):
         journal.write_text('{"version": "0.39.5"}')
         with mock.patch('neko_common.maintenance_running', return_value=False):
             blocked, held = uninstaller.busy(locks=(), journal=journal)
-        self.assertIn('did not finish', blocked)
+        self.assertIn('stopped half way', blocked)
         self.assertIn('Nothing was removed', blocked)
         with mock.patch('neko_common.maintenance_running', return_value=True):
             blocked, _ = uninstaller.busy(locks=(), journal=Path(self.tmp.name) / 'none.json')
@@ -1785,7 +1785,7 @@ class ExclusionTests(unittest.TestCase):
             mock.patch('builtins.print', side_effect=lambda *a, **k: shown.append(' '.join(map(str, a)))),
         ):
             self.assertEqual(uninstaller.main([]), 1)
-        self.assertIn('did not finish', '\n'.join(shown))
+        self.assertIn('stopped half way', '\n'.join(shown))
         self.assert_nothing_deleted()
         self.assertTrue(self.at(self.MAINTENANCE).exists())
         self.assertFalse(

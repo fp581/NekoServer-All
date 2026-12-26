@@ -28,13 +28,19 @@ from translatable import as_given, counted, filled, listed, technical
 NEEDS_ROOT = 'This part of setup needs administrator rights. Run  sudo bash install.sh .'
 
 
+NEEDS_CURL = (
+    'The program curl, which sends messages to services outside your home, is not installed, so this is not set up. Install '
+    "curl and ca-certificates with your Linux's package manager, then run setup again."
+)
+
+
 def command_failed(argv, said):
     """The words for a command a setup step needs and that did not work: its name and first
     word only (the rest may hold private values), and its own words last."""
     return filled(
         'A command setup needs did not work: {command}. Run setup again. If this comes back, a helper needs what '
         '{program} said: {said}',
-        command=technical(' '.join(str(word) for word in argv[:2])),
+        command=technical(' '.join(str(word) for word in argv[:2] if not str(word).startswith('-'))),
         program=technical(argv[0]),
         said=technical(said or 'nothing'),
     )
@@ -157,10 +163,22 @@ def host_timezone(config):
         # Not knowable: night-time jobs then run at UTC times (the setup log says so).
         value = 'UTC'
     if not isinstance(value, str) or not TIMEZONE_PATTERN.fullmatch(value):
-        raise RuntimeError('timezone must be an IANA zone such as Europe/London')
+        raise RuntimeError(
+            '"timezone" in my-config.json must be a time zone such as Europe/London, or "auto". Setup stops until it is fixed.'
+        )
     if ZONEINFO.is_dir() and not (ZONEINFO / value).is_file():
         raise RuntimeError(unknown_zone(value))
     return value
+
+
+UNKNOWN_ZONE = (
+    '"timezone" in my-config.json is {value}, which is not a time zone this server knows. Setup stops until it is fixed. Write '
+    'it as in the full list (timedatectl list-timezones), such as Europe/London, or "auto" for the server\'s own.'
+)
+UNKNOWN_ZONE_MEANT = (
+    '"timezone" in my-config.json is {value}, which is not a time zone this server knows. Did you mean {meant}? Setup stops '
+    'until it is fixed. Write it as in the full list (timedatectl list-timezones), or "auto" for the server\'s own.'
+)
 
 
 def unknown_zone(value):
@@ -173,11 +191,7 @@ def unknown_zone(value):
     known = sorted(zoneinfo.available_timezones())
     meant = next((zone for zone in known if zone.lower() == value.lower()), None)
     meant = meant or next(iter(difflib.get_close_matches(value, known, n=1, cutoff=0.8)), None)
-    guess = f' did you mean {meant}?' if meant else ''
-    return (
-        f'timezone {value} is not a time zone this PC knows:{guess} Write it as in the full list '
-        '(timedatectl list-timezones), such as Europe/London, or "auto" for this PC\'s own'
-    )
+    return filled(UNKNOWN_ZONE_MEANT if meant else UNKNOWN_ZONE, value=technical(value), meant=technical(meant))
 
 
 # The facts setup shares with the runtime (runtime/src/shared.json, built into it): one
@@ -242,6 +256,11 @@ RELEASE_IN_PATH = re.compile(r'/v(\d{1,6}\.\d{1,6}\.\d{1,6}(?:-(?:beta|rc)\.\d{1
 # list the installer, checks, dashboard and runtime take names and ports from.
 APPS = {app['id']: (app['name'], app['role'], app['port']) for app in SHARED['apps']}
 MEDIA_APPS = tuple(app['id'] for app in SHARED['apps'] if app['media'])
+
+
+def app_named(app):
+    """An app's own name ("Immich") for its id, or the id of one NekoServer does not list."""
+    return APPS[app][0] if app in APPS else app
 
 
 def app_port(app):
@@ -360,13 +379,28 @@ RESUME_TIMEOUT = '3h30min'
 DOCKER_STORAGE_DROPIN = SYSTEMD_UNITS / 'docker.service.d/10-nekoserver-storage.conf'
 
 
+# A systemd unit with one of NekoServer's names that NekoServer did not write.
+NOT_OURS = (
+    '{file} in /etc/systemd/system was not written by NekoServer, so setup leaves it as it is and this part of setup stops here. Move that file '
+    'away if you do not need it, then run setup again.'
+)
+NOT_OURS_FOR = (
+    '{file} in /etc/systemd/system was not written by NekoServer, which needs that name for its own service ({what}). Setup '
+    'leaves the file as it is and this part of setup stops here. Move it away if you do not need it, then run setup again.'
+)
+
+
+def not_ours(path):
+    return filled(NOT_OURS, file=technical(Path(path).name))
+
+
 def check_units(names, what):
     """Refuse to replace a systemd unit NekoServer didn't write (checked before any
     change is made)."""
     for name in names:
         path = safe_path(SYSTEMD_UNITS / name)
         if path.exists() and not path.read_text().startswith(MANAGED_UNIT):
-            raise RuntimeError(f'Unmanaged {what} unit preserved')
+            raise RuntimeError(filled(NOT_OURS_FOR, file=technical(path.name), what=what))
 
 
 # systemd's record of when a persistent timer (Persistent=true) last ran. A record left
@@ -412,7 +446,7 @@ SETUP_LOCK = Path(SHARED['setup_lock'])
 # terminal. In /run: a restart lets it go. OPERATION_BUSY is said when it is held.
 OPERATION_LOCK = Path(SHARED['operation_lock'])
 OPERATION_BUSY = (
-    'Another job that changes the server is at work (adding an app, a Drives page or Media folders change, '
+    'Another task that changes this server is running (adding an app, a Drives page or Media folders change, '
     'a drive check, a drive move or an upgrade)'
 )
 
@@ -521,6 +555,14 @@ def maintenance_running(run=subprocess.run):
     return bool({'activating', 'deactivating'} & set(result.stdout.split()))
 
 
+# An app cannot be switched off while an update that stopped half way would start it again.
+UPDATE_HALF_WAY = (
+    'An app update stopped half way, and finishing or undoing it starts {app} again, so setup did not switch {app} off. '
+    'Let the update finish with  sudo systemctl start nekoserver-maintenance-resume.service , then run  '
+    'sudo bash install.sh  again.'
+)
+
+
 def pending_maintenance(journal=MAINTENANCE_JOURNAL, outcome='Nothing was changed.', running=None):
     """Why setup must not run yet, or None. An unfinished monthly update must be finished
     (or rolled back) before anything else touches the apps: another version would
@@ -542,12 +584,11 @@ def pending_maintenance(journal=MAINTENANCE_JOURNAL, outcome='Nothing was change
             f'Then run  sudo bash install.sh  again. {outcome}'
         )
     return (
-        f'A monthly update started by {which} did not finish, so some apps may still be stopped. '
-        'Let it finish (or roll back) before running setup:\n'
+        f'An app update started by {which} stopped half way, so some apps may still be stopped. Setup waits until that '
+        'update is finished or undone. Start that with:\n'
         '  sudo systemctl start nekoserver-maintenance-resume.service\n'
-        'When that has finished (sudo systemctl status nekoserver-maintenance-resume.service shows it '
-        f'exited successfully), run  sudo bash install.sh  again. {outcome}\n'
-        'If it keeps failing, this release can finish it instead (it changes nothing else):\n'
+        f'When the command has ended without an error, run  sudo bash install.sh  again. {outcome}\n'
+        'If it keeps failing, this release can finish the update instead (it changes nothing else):\n'
         '  sudo bash install.sh --finish-update'
     )
 
@@ -569,13 +610,13 @@ def nas_disk_wwn(saved, seen, label, choose):
     `choose` says how to pick the drive again."""
     if not seen:
         raise RuntimeError(
-            f'The {label} is on a NAS disk that Linux shows no WWN for, so a copy of that disk could not be '
-            'told apart from it. Turn on the LUN\'s identifier (WWN/NAA) on the NAS, then run setup again.'
+            f'The {label} is on a NAS disk without an identifier of its own (WWN), so setup could not tell it from a copy of '
+            'that disk and this part of setup stops here. On the NAS, switch on the identifier of the LUN (WWN or NAA), then run setup again.'
         )
     if saved and seen != saved:
         raise RuntimeError(
-            f'The {label} has its UUID, but it is on another NAS disk than before ({seen}, not {saved}): a '
-            f'restored or copied LUN, most likely. {choose} Nothing was changed.'
+            f'The {label} has the right UUID, but it is on another NAS disk than before ({seen}, not {saved}). Most likely it '
+            f'is a restored or copied LUN, so this part of setup stops here. {choose} Nothing was changed.'
         )
     return seen
 
@@ -623,6 +664,13 @@ def without_stop(reason):
     return text[:-1] if text.endswith('.') and not text.endswith('..') else text
 
 
+def with_stop(reason):
+    """A reason with a full stop, for a line that quotes it while another sentence follows
+    ("The error: connection lost. Setup stops here."): a program often gives only words."""
+    text = str(reason).strip()
+    return text if text.endswith(('.', '!', '?')) else text + '.'
+
+
 def whole_number(opts, group, key, default, low, high):
     """The whole number `key` under `group` in the settings (`opts` is that group), from
     `low` to `high`; anything else refused with the setting, the file and the range named,
@@ -655,10 +703,15 @@ def look_alike_letters(text):
 def safe_path(path):
     path = Path(path)
     if '..' in path.parts:
-        raise RuntimeError('Parent traversal is not allowed')
+        raise RuntimeError(
+            f'The path {path} has ".." in it, which NekoServer does not follow. Write the full path without it.'
+        )
     for item in (path, *path.parents):
         if item.is_symlink():
-            raise RuntimeError(f'Refusing symlink path: {item}')
+            raise RuntimeError(
+                f'{item} is a link to another place, and NekoServer never follows a link here. Replace it with a real file or '
+                'folder, then try again.'
+            )
     return path
 
 
@@ -738,7 +791,9 @@ def systemd_arg(value):
     stay part of it ("Neko Server/recover.py" is one argument, not two)."""
     text = str(value)
     if any(c in text for c in '\n\r\0'):
-        raise RuntimeError('This path cannot be used in a system service: ' + repr(text))
+        raise RuntimeError(
+            f'The path {text!r} has a line break in it, so NekoServer cannot use it. Rename that folder.'
+        )
     return '"' + text.replace('\\', '\\\\').replace('"', '\\"').replace('%', '%%').replace('$', '$$') + '"'
 
 
@@ -908,7 +963,9 @@ def _ledger_rows(path, rest):
     members (format, retired) are put into `rest`. A ledger with any unsafe path or
     malformed entry is not trusted at all."""
     if path.is_symlink() or not path.is_file():
-        raise RuntimeError(f'The checksum ledger {path} is not a regular file')
+        raise RuntimeError(
+            f'The list of checksums, {path}, is a link or a folder, not a file, so NekoServer does not use it.'
+        )
     entries = False
     try:
         with path.open(encoding='utf-8') as handle:
@@ -925,7 +982,9 @@ def _ledger_rows(path, rest):
         entries = False
     # The format comes after the entries in the file: judged once it is all read.
     if not entries or rest.get('format') != 'neko-ledger-v1':
-        raise RuntimeError(f'The checksum ledger {path} is unreadable')
+        raise RuntimeError(
+            f'NekoServer cannot read the list of checksums, {path}, so it cannot tell which copy is good.'
+        )
 
 
 def _checked_entries(reader, path):
@@ -935,7 +994,9 @@ def _checked_entries(reader, path):
         row = reader.value()
         sha = row.get('sha256') if isinstance(row, dict) else None
         if not valid_ledger_path(rel) or not (isinstance(sha, str) and re.fullmatch(r'[0-9a-f]{64}', sha)):
-            raise RuntimeError(f'The checksum ledger {path} has an invalid entry; it is not trusted')
+            raise RuntimeError(
+                f'The list of checksums, {path}, is damaged, so NekoServer does not use it to tell which copy is good.'
+            )
         yield rel, row
 
 
@@ -984,12 +1045,14 @@ def record_ledger(root, entries, how, replace=(), retire=None):
     root = safe_path(Path(root))
     for rel, sha in entries.items():
         if not valid_ledger_path(rel) or not re.fullmatch(r'[0-9a-f]{64}', sha):
-            raise RuntimeError('Refusing an invalid checksum ledger entry')
+            raise RuntimeError(
+                'NekoServer did not note a checksum, because it is not a whole one. The list of checksums stays as it was.'
+            )
     with open(root / '.neko-ledger.lock', 'a') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise RuntimeError('A backup job is using this backup right now; try again when it has finished') from None
+            raise RuntimeError('A backup task is using this backup now. Try again when it has finished.') from None
         path = root / LEDGER_NAME
         temp = root / f'{LEDGER_NAME}.{uuid.uuid4()}.tmp'
         try:
@@ -1016,7 +1079,9 @@ def _write_other_members(out, path, rest, retired):
     (those of before with `retired` added), then whatever else the ledger had."""
     before = rest.pop('retired', {})
     if not isinstance(before, dict):
-        raise RuntimeError(f'The checksum ledger {path} is unreadable')
+        raise RuntimeError(
+            f'NekoServer cannot read the list of checksums, {path}, so it cannot tell which copy is good.'
+        )
     rest['format'] = 'neko-ledger-v1'
     if before or retired:
         rest['retired'] = {**before, **retired}
@@ -1134,7 +1199,7 @@ def file_entry(path, problems):
         return None
     if stat.S_ISREG(info.st_mode):
         return path, info.st_size
-    problems.append((path, 'symlink' if stat.S_ISLNK(info.st_mode) else 'not a regular file'))
+    problems.append((path, 'a link' if stat.S_ISLNK(info.st_mode) else 'not a normal file'))
     return None
 
 
@@ -1171,10 +1236,14 @@ def plain_folder(value):
     system's own folders."""
     text = str(value)
     if '\x00' in text or '..' in Path(text).parts or not Path(text).is_absolute():
-        raise RuntimeError('A folder to read must be a plain absolute path: ' + text)
+        raise RuntimeError(
+            f'"{text}" is not a full folder path. Write it from the start, beginning with / and without "..".'
+        )
     real = os.path.realpath(text)
     if real == '/' or (any(inside(real, system) for system in SYSTEM_FOLDERS) and not inside(real, DESKTOP_DRIVES)):
-        raise RuntimeError('NekoServer does not read the system\'s own folders: ' + text)
+        raise RuntimeError(
+            f'"{text}" is one of the folders of Linux itself, which NekoServer does not read. Choose another folder.'
+        )
     safe_path(Path(text))  # no symlinks along the way, so the resolved path is the same folder
     return Path(real)
 
@@ -1194,7 +1263,7 @@ def strict_files(root, skip=None, skip_dirs=()):
         here = Path(folder)
         if here == root:
             dirs[:] = [d for d in dirs if d not in skip_dirs]
-        problems.extend((here / d, 'symlink') for d in dirs if (here / d).is_symlink())
+        problems.extend((here / d, 'a link') for d in dirs if (here / d).is_symlink())
         wanted = (name for name in files if not (skip and skip(here, name)))
         out.extend(entry for entry in (file_entry(here / name, problems) for name in wanted) if entry)
     if problems:
@@ -1234,7 +1303,10 @@ def backup_files(root, tree_root=None):
         )
     except UnreadableEntries as exc:
         raise RuntimeError(
-            'Some backup files could not be read; nothing was restored from a partial list: ' + exc.listed
+            filled(
+                'NekoServer could not read every file of this backup, so nothing was restored. Not read: {files}',
+                files=exc.listed,
+            )
         ) from None
 
 
@@ -1278,7 +1350,10 @@ def copy_checked_into(src, folder, name, expected=None, what=None):
             out.seek(0)
             landed = hashlib.file_digest(out, 'sha256').hexdigest()
         if landed != stream.hexdigest():
-            raise RuntimeError(f'Restoring {what} failed: the copy written to disk does not match what was read')
+            raise RuntimeError(
+                f'Restoring {what} did not work: the file written does not match the backup, so it was taken away again. Check the '
+                'drive you restore to, then try again.'
+            )
     except (OSError, RuntimeError):
         # A copy cut off part-way (the drive filled up, a read error) or written wrong is
         # never left under the file's own name, where it would pass for a good restored file.
@@ -1286,7 +1361,7 @@ def copy_checked_into(src, folder, name, expected=None, what=None):
             os.unlink(name, dir_fd=folder)
         raise
     if expected is not None and landed != expected:
-        raise BackupDamaged(f'{what} is damaged on the backup (it no longer matches its recorded checksum)')
+        raise BackupDamaged(f'{what} is damaged in the backup: it no longer matches its checksum.')
     return landed
 
 
@@ -1295,10 +1370,10 @@ def settings_path(value):
     a .json file name, made absolute, with no '..' and no symlinks along the way."""
     text = str(value)
     if '\x00' in text or '..' in Path(text).parts:
-        raise RuntimeError('Settings file path must not contain ".."')
+        raise RuntimeError(f'The settings file {value} cannot be used, because its path has ".." in it.')
     path = Path(text).absolute()
     if path.suffix != '.json':
-        raise RuntimeError('Settings file must be a .json file: ' + str(path))
+        raise RuntimeError(f'The settings file must be a .json file, and {path} is not one.')
     return safe_path(path)
 
 
@@ -1306,35 +1381,34 @@ def read_settings(value):
     """The settings file (--config) as a dict, read through settings_path. Whatever is
     wrong with it (a cut-off file, say) is a RuntimeError naming the file in plain words,
     never a Python traceback."""
-    try:
-        path = settings_path(value)
-    except RuntimeError as exc:
-        raise RuntimeError(f'{value} can not be used as the settings file: {exc}') from None
+    path = settings_path(value)
     try:
         config = json.loads(path.read_text(encoding='utf-8'))
     except FileNotFoundError:
         raise RuntimeError(
             f'{path} is not there. Name your settings file with --config, or run  '
-            'sudo bash install.sh  without it (the guided setup makes my-config.json)'
+            'sudo bash install.sh  without it: setup then makes my-config.json.'
         ) from None
     except OSError as exc:
-        raise RuntimeError(f'{path} could not be read ({exc.strerror})') from None
+        raise RuntimeError(f'The settings file {path} could not be read. The error: {exc.strerror}') from None
     except ValueError as exc:  # UnicodeError too
         where = f' (line {exc.lineno}, column {exc.colno})' if isinstance(exc, json.JSONDecodeError) else ''
         raise RuntimeError(
-            f'{path} is not valid JSON{where}: it is damaged, or not a settings file. '
-            'Fix it, or name another with --config'
+            f'{path} is not a settings file NekoServer can read (it is not valid JSON{where}). It may be damaged. Correct it, '
+            'or name another one with --config.'
         ) from None
     if not isinstance(config, dict):
-        raise RuntimeError(f'{path} is not a settings file (no settings in it)')
+        raise RuntimeError(
+            f'{path} is not a settings file: there are no settings in it. Name another one with --config.'
+        )
     template = settings_template()
     wrong = next((k for k, v in config.items() if k in template and type(v) is not type(template[k])), None)
     if wrong:
         # A setting of the wrong kind ("media": null, "data_mount": []) is said here, once,
         # in words, instead of every tool that reads it stopping with a Python traceback.
         raise RuntimeError(
-            f'{path} is damaged: "{wrong}" should be {KIND_WORDS[type(template[wrong])]}, as in the '
-            f'{SETTINGS_TEMPLATE} that came with NekoServer. Fix it, or name another with --config'
+            f'"{wrong}" in {path} must be {KIND_WORDS[type(template[wrong])]}, as in the {SETTINGS_TEMPLATE} that came with '
+            'NekoServer. Correct it, or name another settings file with --config.'
         )
     return config
 
@@ -1540,10 +1614,7 @@ def current_places(config, record=None):
     if same_places:
         # Only the folders differ: said as that, the places left as they are.
         count = sum(len(kept) for kept in folders.values())
-        line = (
-            "This server's folders of films, shows and music were changed on the dashboard; using them as they "
-            f'are there: {count} of yours connected' + f' (from {record}).'
-        )
+        line = counted(count, CHANGED_FOLDERS, record=technical(str(record)))
         return new, line
     storage = new['storage'] if isinstance(new.get('storage'), dict) else {}
     for name in extra_drives(new):
@@ -1567,10 +1638,22 @@ def current_places(config, record=None):
 
 
 # Setup takes the places the dashboard moved this server's data to ({record}: the dashboard's note of them).
-MOVED_PLACES = "This server's data was moved from the dashboard; using its current places: {places} (from {record})."
+CHANGED_FOLDERS = {
+    'one': (
+        'Your media folders were changed on the dashboard, so NekoServer uses them as they are there: {count} folder of yours '
+        'is connected. (Noted in {record}.)'
+    ),
+    'other': (
+        'Your media folders were changed on the dashboard, so NekoServer uses them as they are there: {count} folders of '
+        'yours are connected. (Noted in {record}.)'
+    ),
+}
+MOVED_PLACES = (
+    'Your files were moved on the dashboard, so NekoServer uses them where they are now: {places}. (Noted in {record}.)'
+)
 MOVED_EVERYTHING = (
-    "This server's data was moved from the dashboard; using its current places: everything on the apps and media "
-    'drives (from {record}).'
+    'Your files were moved on the dashboard, so NekoServer uses them where they are now: everything is on the apps drive and '
+    'the media drive. (Noted in {record}.)'
 )
 EXTRA_DRIVES_NAMED = {
     'one': 'The note names Extra drive {names}.',
@@ -1619,13 +1702,17 @@ def take_places(config, paths=(), out=print, record=None):
         except (OSError, ValueError, RuntimeError) as error:
             failed.append(
                 filled(
-                    '{file} could not be brought up to date ({error}); the places above are used anyway.',
+                    '{file} could not be brought up to date, but NekoServer uses the places above all the same. The error: {error}',
                     file=technical(str(path)),
                     error=error,
                 )
             )
     # One line: what is used, and only what was really written (a --dry-run writes none).
-    done = [filled('{files} brought up to date.', files=listed([technical(f) for f in written]))] if written else []
+    done = (
+        [filled('NekoServer wrote them into {files} too.', files=listed([technical(f) for f in written]))]
+        if written
+        else []
+    )
     out(' '.join([line, *done, *failed]))
     return True
 
@@ -1700,9 +1787,9 @@ def not_a_drive(config, drive):
         return (
             f'"{drive}" under "storage" in my-config.json is not a name a drive can have: setup names them '
             'd3, d4 and so on (a small letter, then small letters or digits, 16 at most). Run  sudo bash '
-            'install.sh  to choose that drive again'
+            'install.sh  to choose that drive again.'
         )
-    return f'"{drive}" is not a drive under "storage" in my-config.json'
+    return f'"{drive}" is not a drive under "storage" in my-config.json. Setup stops until it is fixed.'
 
 
 def drive_folder(config, drive):
@@ -1849,16 +1936,19 @@ def mount_path(value):
         or '..' in path.parts
         or not re.fullmatch(r'/[A-Za-z0-9_./-]+', str(value))
     ):
-        raise RuntimeError(f'Unsafe mount path: {value}')
+        raise RuntimeError(
+            f'A drive cannot open at "{value}". Write the full path of a folder of its own, such as /srv/nekoserver, with only '
+            'the letters A to Z, digits and . _ - / in it.'
+        )
     written = os.path.normpath(str(value))
     if written.startswith('//'):
         # Linux keeps two slashes at the start as written, but the drive's real folder has
         # one, so later checks would take it for a link and stop setup partway.
-        raise RuntimeError(f'Write the drive folder with one "/" at the start, as {written[1:]}: {value}')
+        raise RuntimeError(f'The drive folder {value} must have only one "/" at its start: write {written[1:]}.')
     if any(path == Path(top) or Path(top) in path.parents for top in HIDDEN_FROM_SERVICES):
         raise RuntimeError(
-            f'Drives cannot be mounted under /home, /root or /run/user ({value}): NekoServer\'s services '
-            'cannot see those folders. Mount it under /srv or /mnt instead, for example /srv/nekoserver'
+            f'A drive cannot open at {value}: NekoServer\'s services cannot see folders under /home, /root or /run/user. '
+            'Choose a folder under /srv or /mnt instead, such as /srv/nekoserver.'
         )
     return path
 
@@ -1871,7 +1961,10 @@ def relative_path(value):
         or str(path) == '.'
         or not re.fullmatch(r'[A-Za-z0-9_./-]+', str(value))
     ):
-        raise RuntimeError(f'Unsafe relative path: {value}')
+        raise RuntimeError(
+            f'"{value}" in my-config.json must be a folder inside the drive: written without / at its start and without "..", '
+            'with only the letters A to Z, digits and . _ - / in it. Setup stops until it is fixed.'
+        )
     return path
 
 
@@ -1906,8 +1999,8 @@ def fetch(url, what, limit, timeout=30, opener=None, headers=None):
         # too long to be a web site's (LineTooLong, a proxy's page, say) came out in
         # Python's words ("got more than 65536 bytes when reading header line").
         raise RuntimeError(
-            f'{what}: the answer from {url} was cut off or was not a web site\'s answer ({type(exc).__name__}); '
-            'try again later'
+            f'{what} did not work: the answer from {url} was cut off or was not a web page. Run setup again later. The error: '
+            f'{type(exc).__name__}'
         ) from None
     except urllib.error.HTTPError as exc:
         if exc.code in (403, 429) and 'api.github.com' in url:
@@ -1915,10 +2008,12 @@ def fetch(url, what, limit, timeout=30, opener=None, headers=None):
             if tag:
                 return json.dumps({'tag_name': tag}).encode()
             raise RuntimeError(
-                f'{what}: GitHub is limiting requests from this address right now (HTTP {exc.code}); '
-                'wait an hour and run setup again'
+                f'{what} did not work: GitHub limits how often one address may ask, and that limit is reached. Wait an hour, '
+                f'then run setup again. (HTTP {exc.code})'
             ) from None
-        raise RuntimeError(f'{what}: {url} answered HTTP {exc.code}; try again later') from None
+        raise RuntimeError(
+            f'{what} did not work: {url} answered with an error (HTTP {exc.code}). Run setup again later.'
+        ) from None
     except OSError as exc:
         raise RuntimeError(_not_downloaded(exc, url, what)) from None
 
@@ -1952,7 +2047,9 @@ def _whole_answer(response, url, what, limit, timeout):
     read = getattr(response, 'read1', response.read)
     while len(data) <= limit:
         if time.monotonic() > deadline:
-            raise RuntimeError(f'{what}: {url} answered too slowly (not within {timeout} seconds); try again later')
+            raise RuntimeError(
+                f'{what} did not work: {url} did not answer in full within {timeout} seconds. Run setup again later.'
+            )
         chunk = read(min(65536, limit + 1 - len(data)))
         if not chunk:
             break
@@ -1961,7 +2058,9 @@ def _whole_answer(response, url, what, limit, timeout):
     # short must never be used as if it were whole.
     promised = getattr(response, 'headers', {}).get('Content-Length')
     if len(data) > limit:
-        raise RuntimeError(f'{what}: the answer from {url} is larger than expected; try again later')
+        raise RuntimeError(
+            f'{what} did not work: the answer from {url} is much larger than expected, so setup did not use it. Run setup again later.'
+        )
     if isinstance(promised, str) and promised.isdecimal() and len(data) < int(promised):
         raise http.client.IncompleteRead(data, int(promised) - len(data))
     return data
@@ -1973,13 +2072,13 @@ def _not_downloaded(exc, url, what):
     reason = str(getattr(exc, 'reason', exc))
     if re.search(r'not yet valid|certificate has expired', reason, re.IGNORECASE):
         return (
-            f'{what}: could not download {url} ({reason}). This PC\'s clock looks wrong (check '
-            'the date and time with  timedatectl): let the network set it (sudo timedatectl '
-            'set-ntp true), wait a minute, then run setup again'
+            f"{what} did not work, and the error looks like this server's clock is wrong. Check the date and time with  "
+            'timedatectl , let the network set them with  sudo timedatectl set-ntp true , wait a minute, then run setup again. '
+            f'The error for {url}: {reason}'
         )
     return (
-        f'{what}: could not download {url} ({reason}). Check that this PC '
-        'is connected to the internet, then run setup again'
+        f'{what} did not work: this server could not reach {url}. Check that it is connected to the internet, then run setup '
+        f'again. The error: {reason}'
     )
 
 
@@ -2018,11 +2117,11 @@ IMAGE_DAMAGED = {
 }
 IMAGE_STILL_DAMAGED = {
     'one': (
-        '{app}: {containers} still cannot start after its image was downloaded again, so setup stops here. Check the '
+        '{app}: {containers} still cannot start after its image was downloaded again, so this part of setup stops here. Check the '
         'drive the images are on (sudo dmesg | tail), then run setup again.'
     ),
     'other': (
-        '{app}: {containers} still cannot start after their images were downloaded again, so setup stops here. Check '
+        '{app}: {containers} still cannot start after their images were downloaded again, so this part of setup stops here. Check '
         'the drive the images are on (sudo dmesg | tail), then run setup again.'
     ),
 }
@@ -2051,7 +2150,7 @@ def compose_up(base, what, log=None, timeout=900):
     named = services_to_pull(base, what, services)
     if named:
         if log:
-            log(f'{what}: downloading its images (this can take a while on a slow connection)')
+            log(f'{what}: downloading the app. This can take a while on a slow connection.')
         pull_images([*base, 'pull', '--quiet', *named], what, log)
     result = checked_run([*base, 'up', '-d'], timeout, f'{what} (docker compose up)')
     lost = without_network(base, what)
@@ -2166,7 +2265,9 @@ def compose_services(base, what):
     try:
         return json.loads(shown.stdout or '{}').get('services') or {}
     except ValueError:
-        raise RuntimeError(f'{what}: docker compose config gave no readable answer') from None
+        raise RuntimeError(
+            f'{what}: Docker gave no answer setup can read about its settings files. Run setup again.'
+        ) from None
 
 
 def port_taken(ip, port, protocol='tcp'):
@@ -2319,9 +2420,9 @@ def services_to_pull(base, what, services=None, present=None):
         if image.startswith('sha256:'):
             if not present(image):
                 raise RuntimeError(
-                    f'{what}: the image the monthly update pinned for {name} ({image[:19]}...) is not on this PC '
-                    'any more. Run the monthly update again (sudo systemctl start nekoserver-maintenance.service), '
-                    'or take the pin out of maintenance-images.json next to its compose.yaml'
+                    f'{what} cannot start: the version an app update chose for {name} ({image[:19]}...) is no longer on this '
+                    'server. Run the monthly check again with  sudo systemctl start nekoserver-maintenance.service , or take '
+                    f'"{name}" out of maintenance-images.json beside its compose.yaml, then run setup again.'
                 )
         elif not image or not present(image):
             named.append(name)
@@ -2365,8 +2466,8 @@ def pull_images(argv, what, log=None, waits=PULL_RETRY_WAITS, sleep=time.sleep):
             if log:
                 reason = next((line.strip() for line in reversed(str(exc).splitlines()) if line.strip()), '')
                 log(
-                    f'{what}: the download was refused for now (the registry is busy or the '
-                    f'connection dropped: {reason[-160:]}); trying again in {wait} seconds ({attempt + 1} of {len(waits)})'
+                    f'{what}: the download did not go through. The download site is busy, or the connection dropped. Setup '
+                    f'tries again in {wait} seconds (attempt {attempt + 1} of {len(waits)}). The error: {reason[-160:]}'
                 )
             sleep(wait)
 
@@ -2524,7 +2625,14 @@ def checked_run(argv, timeout, what=None):
     own last words, so the setup log says why (not just "exit status 1")."""
     result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
     if result.returncode:
-        raise RuntimeError(f'{what or argv[0]} failed: {last_words(result.stderr or result.stdout)}')
+        raise RuntimeError(
+            filled(
+                '{what} did not work. Run setup again. If this comes back, a helper needs what {program} said: {said}',
+                what=what or technical(argv[0]),
+                program=technical(argv[0]),
+                said=technical(last_words(result.stderr or result.stdout)),
+            )
+        )
     return result
 
 
@@ -3029,7 +3137,8 @@ def backup_times(config):
         return None
     if not isinstance(chosen, dict):
         raise RuntimeError(
-            '"backup_times" in the settings must be an object with daily, weekly_day, weekly and monthly'
+            '"backup_times" in my-config.json must be a group of settings with "daily", "weekly_day", "weekly" and "monthly". '
+            'Setup stops until it is fixed.'
         )
     times = {
         'daily': chosen.get('daily', DAILY_DEFAULT),
@@ -3062,7 +3171,9 @@ def _own_time(config, section, key, default):
     """A job's time from its own setting (older settings files without "backup_times")."""
     value = config.get(section, {}).get(key, default) if isinstance(config.get(section, {}), dict) else default
     if not valid_time(value):
-        raise RuntimeError(f'{section}.{key} must be HH:MM')
+        raise RuntimeError(
+            f'"{key}" under "{section}" in my-config.json must be a time of day as HH:MM. Setup stops until it is fixed.'
+        )
     return value
 
 
@@ -3141,7 +3252,7 @@ def refresh_settings(target, wanted, log, label):
     if current == wanted:
         return False
     atomic_json(target, wanted)
-    log(f'{label}: settings brought up to date')
+    log(f'{label}: brought up to date.')
     return True
 
 
@@ -3152,7 +3263,9 @@ def rename_no_replace(source, target):
     libc = ctypes.CDLL(None, use_errno=True)
     rename = getattr(libc, 'renameat2', None)
     if rename is None:
-        raise RuntimeError('Linux renameat2 is needed to move folders safely')
+        raise RuntimeError(
+            'This Linux is too old for NekoServer to move folders safely (it lacks renameat2), so nothing was moved.'
+        )
     rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
     rename.restype = ctypes.c_int
     if rename(-100, os.fsencode(source), -100, os.fsencode(target), 1) != 0:  # RENAME_NOREPLACE
@@ -3201,7 +3314,9 @@ def ensure_directory(path, mode=0o755, uid=None, gid=None):
         missing.append(parent)
         parent = parent.parent
     if not parent.is_dir():
-        raise RuntimeError('Directory parent is not a directory')
+        raise RuntimeError(
+            f'NekoServer cannot make the folder {path}, because {parent} is a file, not a folder. Move that file away, then try again.'
+        )
     for directory in reversed(missing):
         made_whole(directory, mode, uid, gid)
     if not path.is_dir():
@@ -3267,7 +3382,9 @@ def verify_storage(config, keys=('data_ssd', 'media_hdd'), ask=None, writable=Fa
         )
         code, said = (ask or native_runtime.ask_runtime)(Path(__file__).resolve().parent, config, args)
     if code != 0:
-        reason = native_runtime.reason_of(said, f'the drive check stopped (exit {code})')
+        reason = native_runtime.reason_of(
+            said, f'The check of the drives stopped before it was done. Run setup again. (Exit code {code}.)'
+        )
         found = known_fixes.known(native_runtime.reason_id_of(said))
         # A drive not connected names its fix by its id (the runtime says it on a line
         # of its own), so setup finds the fix whatever the words.
@@ -3288,7 +3405,7 @@ def compose_image_override(manifest):
             raise RuntimeError(
                 filled(
                     "The extra Compose file {file} must belong to root and be readable by root only, so setup does not "
-                    'use it and stops here. Fix it with  sudo chown root: {file}  and  sudo chmod 600 {file} , then run '
+                    'use it and this part of setup stops here. Fix it with  sudo chown root: {file}  and  sudo chmod 600 {file} , then run '
                     'setup again.',
                     file=technical(str(path)),
                 )
@@ -3316,9 +3433,9 @@ def ensure_room(folder, need, what='This restore'):
     reserve = room_to_keep(usage)
     if need + reserve > usage.free:
         raise RuntimeError(
-            f'not enough free space: {what.lower()} needs {size_said(need)}, and the drive must keep '
-            f'{size_said(reserve)} free (5 GB or 5% of it), but only {size_said(usage.free)} is free on it. '
-            'Free some space or choose a folder on another drive.'
+            f'There is not enough free space. {what} needs {size_said(need)}, and the drive must keep {size_said(reserve)} '
+            f'free (5 GB, or 5% of it), but it has only {size_said(usage.free)} free. Free up space on it, or choose a folder '
+            'on another drive.'
         )
 
 
@@ -3338,6 +3455,12 @@ def file_count(count):
 
 
 FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+OTHER_DRIVE_INSIDE = (
+    'The folder "{folder}" in {path} is on another drive now, so the restore stops there. Close the drive that is open in that '
+    'folder, then restore into a new folder.'
+)
 
 
 class DestinationGone(RuntimeError):
@@ -3371,9 +3494,9 @@ class Destination:
         """Before a write: DestinationGone, saying how far the restore got, once it moved."""
         if not self.same():
             raise DestinationGone(
-                f'The restore stopped after {file_count(done)}: {self.path} is not the folder it began in any more '
-                '(its drive was disconnected, or another drive is mounted there now). Nothing more was written. '
-                'The files restored so far stay on that drive; connect it again and restore into a new folder.'
+                f'The restore stopped after {file_count(done)}, because {self.path} is no longer the folder it began in: '
+                'its drive was disconnected, or another drive is open there now. Nothing more was written. The files '
+                'restored so far stay on that drive. Connect it again, then restore into a new folder.'
             )
 
     def folder(self, parts):
@@ -3388,7 +3511,9 @@ class Destination:
                 os.close(fd)
                 fd = found
                 if os.fstat(fd).st_dev != self.held[0]:
-                    raise DestinationGone(f'"{part}" in {self.path} is on another drive (one mounted there)')
+                    raise DestinationGone(
+                        filled(OTHER_DRIVE_INSIDE, folder=technical(part), path=technical(str(self.path)))
+                    )
         except BaseException:
             os.close(fd)
             raise
@@ -3408,7 +3533,9 @@ class Destination:
                 os.close(fd)
                 fd = found
                 if os.fstat(fd).st_dev != self.held[0]:
-                    raise DestinationGone(f'"{part}" in {self.path} is on another drive (one mounted there)')
+                    raise DestinationGone(
+                        filled(OTHER_DRIVE_INSIDE, folder=technical(part), path=technical(str(self.path)))
+                    )
         except BaseException:
             os.close(fd)
             raise

@@ -72,24 +72,29 @@ SOURCE_CHANGED = 'Source changed during import'
 NETWORK_TYPES = ('cifs', 'smb3', 'nfs', 'nfs4')
 
 
+LIST_DAMAGED = (
+    'Setup cannot read its list of your media folders, {file}. It is damaged or was changed by hand. Move that file away, then '
+    'run setup again and choose the folders anew.'
+)
+
+
 def source_list(path):
     """The sources in the source list file (config/media-sources.json, which the source
     wizard writes). A file that is not such a list (damaged, or changed by hand) is
     ValueError in words, never a traceback, and nothing is written over it."""
-    fix = f'fix the file {path} or move it away, then run setup again'
     # The path comes from the command line or the settings: checked where it is read.
     # Only a .json file is read, by its real path, never through a link.
     real = os.path.realpath(safe_path(path))
     if not (real.startswith(os.sep) and real.endswith('.json')) or '\x00' in real:
-        raise ValueError(f'The list of your media sources must be a .json file; {path} is not one')
+        raise ValueError(f'The list of your media folders must be a .json file, and {path} is not one.')
     try:
         with open(real, encoding='utf-8') as handle:
             value = json.loads(handle.read())
     except ValueError:
-        raise ValueError(f'The list of your media sources is damaged (it is not valid JSON); {fix}') from None
+        raise ValueError(filled(LIST_DAMAGED, file=technical(str(path)))) from None
     sources = value.get('sources', []) if isinstance(value, dict) else None
     if not isinstance(sources, list) or not all(isinstance(source, dict) for source in sources):
-        raise ValueError(f'The list of your media sources is not in the form setup writes; {fix}')
+        raise ValueError(filled(LIST_DAMAGED, file=technical(str(path))))
     return sources
 
 
@@ -106,24 +111,24 @@ def source_folder(source):
         value = source.get('mounted_path')
         if not value:
             raise Said(
-                'This network share is only noted: it has no folder on this PC yet. Mount it here, then add it '
-                'again in the source wizard with the folder it is mounted on'
+                'This shared folder is on your list, but this server has no folder where it opens. Open (mount) it on the server, '
+                'then add it again with that folder.'
             )
         path = safe_path(value)
         kind = share_type(path)
         if kind == 'autofs':
-            raise NotMountedYet('The network share is not mounted yet')
+            raise NotMountedYet('The shared folder is not open yet')
         if kind not in NETWORK_TYPES:
             # The share is not mounted there now (unmounted after its import, the NAS off):
             # the folder is then an empty one on this PC, never copied from. Gone, like an
             # unplugged drive, so a finished import is not reported as a step left to do.
-            raise SourceGone('Remote folder is not on a mounted SMB/NFS share')
+            raise SourceGone('The shared folder is not open on this server')
     elif source.get('type') == 'local':
         path = safe_path(source['path'])
     else:
         raise RuntimeError('Unknown source type')
     if not path.is_absolute() or not path.is_dir():
-        raise SourceGone('Source folder is not accessible')
+        raise SourceGone('The folder cannot be opened')
     return path
 
 
@@ -194,7 +199,7 @@ class DriveGuard:
         self.root = Path(root)
         self.mount = mount_id(self.root)
         if self.mount is None:
-            raise DriveGone('Destination drive is not mounted')
+            raise DriveGone('The library drive is not open on this server.')
         self.device = None  # the drive's own device number, from the first folder checked
 
     def check(self, path):
@@ -221,7 +226,7 @@ class DriveGuard:
 
     def same(self, device):
         if mount_id(self.root) != self.mount or device is None or device != self.device:
-            raise DriveGone('The destination drive is no longer mounted; the import stopped before writing more')
+            raise DriveGone('The library drive is no longer connected.')
 
 
 class IncompleteSource(RuntimeError):
@@ -246,7 +251,9 @@ def rename_at(folder, old, new):
     libc = ctypes.CDLL(None, use_errno=True)
     rename = getattr(libc, 'renameat2', None)
     if rename is None:
-        raise RuntimeError('Linux renameat2 is needed to publish files safely')
+        raise RuntimeError(
+            'This Linux is too old for NekoServer to put files in the library safely (it lacks renameat2).'
+        )
     rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
     rename.restype = ctypes.c_int
     if rename(folder, os.fsencode(old), folder, os.fsencode(new), 1) != 0:  # RENAME_NOREPLACE
@@ -449,7 +456,9 @@ def import_target(folder, media, category):
     managed = target.resolve()
     here = folder.resolve()
     if here == managed or managed in here.parents or here in managed.parents:
-        raise Said('This folder is inside the NekoServer library (or holds it), so it cannot be copied into it')
+        raise Said(
+            'This folder is inside the NekoServer library, or has the library in it, so it cannot be copied there.'
+        )
     return target
 
 
@@ -698,12 +707,14 @@ def configured_folder(source):
 # Folders of an earlier import that could not be moved up, by their number.
 LEGACY_LEFT = {
     'one': (
-        'An earlier import of this source is in {folder} in the library; this folder could not be moved up because '
-        'the library already has a folder of that name: {names}. Compare and merge them by hand, then run setup again.'
+        'An earlier copy of this folder is in {folder} in the library. One folder in it could not be moved to its place, '
+        'because the library already has one with that name: {names}. Compare the two and move the files by hand, then run '
+        'setup again.'
     ),
     'other': (
-        'An earlier import of this source is in {folder} in the library; these folders could not be moved up because '
-        'the library already has a folder of that name: {names}. Compare and merge them by hand, then run setup again.'
+        'An earlier copy of this folder is in {folder} in the library. {count} folders in it could not be moved to their '
+        'place, because the library already has folders with those names: {names}. Compare them and move the files by hand, '
+        'then run setup again.'
     ),
 }
 
@@ -734,7 +745,11 @@ def copy_source(source, media, apply=False, uid=None, gid=None, guard=None, prog
             return earlier
         raise
     if folder is None:
-        return {'status': 'reference_only', 'copied': 0, 'reason': 'Configure this indexer through Prowlarr'}
+        return {
+            'status': 'reference_only',
+            'copied': 0,
+            'reason': 'This is a download source, not a folder. You set it up in Prowlarr.',
+        }
     target = import_target(folder, media, category)
     left = move_legacy(folder, media, category, guard) if apply else []
     if left:
@@ -774,9 +789,9 @@ def room_checked(media, entries, links, linkable):
     if required > free:
         raise Said(
             # Says how much is missing: rounded, both sizes could read "1.5 GB".
-            f'Nothing was copied: it needs {size_words(required)} and the library drive has {size_words(free)} free '
-            f'besides the 5 GB or 5% it keeps free ({size_words(required - free)} too little). Free some room or take '
-            'this folder out of the source list'
+            f'Nothing was copied, because there is not enough room: the files need {size_words(required)}, and the library '
+            f'drive has {size_words(free)} for them ({size_words(required - free)} too little). It always keeps 5 GB, or 5%, '
+            'free. Free up space on that drive, or take this folder off the list, then run setup again.'
         )
     return required
 
@@ -846,9 +861,8 @@ def room_for_one_more(folder, size):
     free = shutil.disk_usage(folder).free
     if size > free:
         raise Said(
-            f'Copying stopped: the library drive does not take hard links, so a file the source holds under two '
-            f'names needs {size_words(size)} more and the drive has {size_words(free)} free. The files before it '
-            'were copied. Free some room, then copy again'
+            f'Copying stopped part-way, because the library drive is full: the next file needs {size_words(size)}, and there '
+            f'are {size_words(free)} free. The files before it were copied. Free up space on that drive, then copy again.'
         )
 
 
@@ -857,32 +871,32 @@ AND_MORE = {'one': '{shown} and {count} more', 'other': '{shown} and {count} mor
 # Files left out, by their number: {count} the number, {names} the first ten.
 SKIPPED = {
     'one': (
-        '{count} file was not copied because its name could not be used (rename it, then copy again with '
-        '--again): {names}'
+        '{count} file was not copied, because its name cannot be used in the library. Rename it, then copy again with '
+        '--again: {names}'
     ),
     'other': (
-        '{count} files were not copied because their names could not be used (rename them, then copy again with '
-        '--again): {names}'
+        '{count} files were not copied, because their names cannot be used in the library. Rename them, then copy again with '
+        '--again: {names}'
     ),
 }
 STILL_DOWNLOADING = {
     'one': (
-        '{count} file was still being downloaded (or written) and was not copied: {names}. When it has finished, '
-        'copy it with  {again}  (in the NekoServer folder)'
+        '{count} file was not copied, because it was still being downloaded or written: {names}. When it has finished, copy '
+        'it with this command in the NekoServer folder:  {again} .'
     ),
     'other': (
-        '{count} files were still being downloaded (or written) and were not copied: {names}. When they have '
-        'finished, copy them with  {again}  (in the NekoServer folder)'
+        '{count} files were not copied, because they were still being downloaded or written: {names}. When they have '
+        'finished, copy them with this command in the NekoServer folder:  {again} .'
     ),
 }
 CONFLICTS = {
     'one': (
-        '{count} file was left out because the library already has a different file at that place (kept as it '
-        'is): {names}'
+        '{count} file was left out, because the library already has a different file with that name, which stays as it is: '
+        '{names}'
     ),
     'other': (
-        '{count} files were left out because the library already has a different file at that place (kept as '
-        'they are): {names}'
+        '{count} files were left out, because the library already has different files with those names, which stay as they '
+        'are: {names}'
     ),
 }
 
@@ -932,12 +946,30 @@ def with_leftovers(result, leftovers):
         with_said(
             result,
             filled(
-                "Left out, as a download program's own files and no films, shows or music (qBittorrent's .parts): "
-                '{names}',
+                "Left out, because these are a download program's own files, not films, shows or music: {names}",
                 names=first_ten(leftovers),
             ),
         )
     return result
+
+
+# Files the folder holds under two names (hard links, as download programs and Sonarr or Radarr make them).
+KEPT_ONCE = {
+    'one': '{count} file has two names in your folder. The library has both names too, and the file takes up space only once.',
+    'other': (
+        '{count} files have two names in your folder. The library has both names too, and each file takes up space only once.'
+    ),
+}
+COPIED_TWICE = {
+    'one': (
+        '{count} file has two names in your folder. The library drive cannot give one file two names, so it was copied twice '
+        'and takes up {room} more.'
+    ),
+    'other': (
+        '{count} files have two names in your folder. The library drive cannot give one file two names, so each was copied '
+        'twice, and they take up {room} more.'
+    ),
+}
 
 
 def with_links(result, links, copied_again=()):
@@ -949,22 +981,17 @@ def with_links(result, links, copied_again=()):
     result['hard_links'] = len(links) - len(copied_again)
     said = []
     if len(links) > len(copied_again):
-        count = neko_common.file_count(len(links) - len(copied_again))
-        said.append(
-            f'Kept once in the library: {count} that the source holds under a second name (hard links, as download '
-            'programs and Sonarr or Radarr make them). Each second name is a link there too and takes no room of its own'
-        )
+        said.append(counted(len(links) - len(copied_again), KEPT_ONCE))
     if copied_again:
         result['copied_twice'] = len(copied_again)
-        count = neko_common.file_count(len(copied_again))
         room = size_words(sum(stat.st_size for stat in copied_again))
-        said.append(
-            f'Copied again: {count} that the source holds under a second name, because the library drive does not '
-            f'take hard links. Each second name is a copy of its own and takes room ({room} in all, counted above)'
-        )
+        said.append(counted(len(copied_again), COPIED_TWICE, room=room))
     for line in said:
-        result['reason'] = result['reason'] + '. ' + line if result.get('reason') else line
+        with_said(result, line)
     return result
+
+
+COPIED_BEFORE = 'This folder is not connected now. Its files were copied before.'
 
 
 def while_unplugged(source, media, category, apply, guard):
@@ -980,7 +1007,7 @@ def while_unplugged(source, media, category, apply, guard):
     return {
         'status': 'imported_earlier',
         'copied': 0,
-        'reason': 'Source not connected now; its files were copied before',
+        'reason': COPIED_BEFORE,
     }
 
 
@@ -994,8 +1021,8 @@ def with_conflicts(result, conflicts):
 
 # A source whose folders or files could not be read, by their number.
 UNREADABLE = {
-    'one': 'Nothing was copied: {count} folder or file could not be read: {paths}',
-    'other': 'Nothing was copied: {count} folders or files could not be read: {paths}',
+    'one': 'Nothing was copied, because {count} folder or file could not be read: {paths}',
+    'other': 'Nothing was copied, because {count} folders or files could not be read: {paths}',
 }
 
 
@@ -1035,11 +1062,11 @@ def gone(source, finished):
         return {
             'status': 'imported_earlier',
             'copied': 0,
-            'reason': 'Source not connected now; its files were copied before',
+            'reason': COPIED_BEFORE,
         }
     return {
         'status': 'needs_setup',
-        'reason': 'Source folder not found: connect the drive, or take it out of the source list',
+        'reason': 'The folder is not there. Connect its drive, then run setup again. Or take the folder off the list.',
     }
 
 
@@ -1050,8 +1077,8 @@ def not_mounted_yet(source, finished):
         return gone(source, finished)
     return {
         'status': 'needs_setup',
-        'reason': 'The network share is not mounted yet: it did not connect when the import '
-        'opened it. Check that the NAS is on and the share works (open the folder), then run setup again',
+        'reason': 'The shared folder did not connect, so nothing was copied from it. Check that the NAS is on and that you can '
+        'open the folder on this server, then run setup again.',
     }
 
 
@@ -1065,7 +1092,7 @@ def import_one(source, root, apply, owner, guard, finished, again=False, progres
         return {
             'status': 'imported_earlier',
             'copied': 0,
-            'reason': f'Copied before; not copied again (to copy what is new in it, in the NekoServer folder: {AGAIN})',
+            'reason': f'Copied before, so not copied again. To copy what is new in it, run this in the NekoServer folder:  {AGAIN} .',
         }
     files = {} if files is None else files
     known = set(files.get(source_key(source)) or ())
@@ -1079,8 +1106,8 @@ def import_one(source, root, apply, owner, guard, finished, again=False, progres
         return {
             'status': 'needs_setup',
             'reason': filled(
-                'A file changed while it was being copied (another program may still be writing it): {file}. The '
-                'files before it were copied; run setup again when it is finished.',
+                'Copying stopped part-way, because a file changed while it was copied: {file}. Another program may still be '
+                'writing it. The files before it were copied. Run setup again when that program is done.',
                 file=str(exc),
             ),
         }
@@ -1099,12 +1126,13 @@ def import_one(source, root, apply, owner, guard, finished, again=False, progres
             # The library drive filled up while it copied (downloads write there too).
             return {
                 'status': 'needs_setup',
-                'reason': 'The library drive is full, so copying stopped part-way; the files before it were '
-                'copied. Free some room on it, then copy again',
+                'reason': 'Copying stopped part-way, because the library drive is full. The files before that were copied. Free '
+                'up space on it, then copy again.',
             }
         return {
             'status': 'needs_setup',
-            'reason': 'Source inaccessible, unmounted, overlapping, changed, unsafe or conflicting; inspect source before retry',
+            'reason': 'This folder could not be copied, or not all of it. Check that it is connected, that it is not inside the '
+            'NekoServer library, and that no other program is changing its files. Then run setup again.',
         }
     if apply and result['status'] in ('copied', 'imported_earlier'):
         finished[source_key(source)] = source.get('category')
@@ -1112,16 +1140,24 @@ def import_one(source, root, apply, owner, guard, finished, again=False, progres
     return result
 
 
+class AfterCopying(RuntimeError):
+    """The folders were gone through (files may have been copied), and what comes after
+    failed: the drives' check, or the record of what was copied."""
+
+
 def run(config, sources, apply=False, verify=None, again=False, progress=None):
     media = neko_common.mount_path(config['media_mount'])
     data = neko_common.mount_path(config['data_mount'])
     if not mounted_here(media) or not mounted_here(data):
-        raise RuntimeError('Mounted data SSD and media HDD required')
+        raise RuntimeError(
+            'The apps drive or the media drive is not open. Check that both are connected, then run setup again: its drives '
+            'step opens them.'
+        )
     uid, gid = int(config['media'].get('uid', 1000)), int(config['media'].get('gid', 1000))
     if apply and (uid <= 0 or gid <= 0):
-        raise RuntimeError('Positive media UID/GID required')
+        raise RuntimeError('"uid" and "gid" under "media" in my-config.json must be numbers above 0.')
     if apply and os.geteuid() != 0:
-        raise RuntimeError('Use sudo to create media owned by the configured UID/GID')
+        raise RuntimeError('Copying needs administrator rights. Run the same command with sudo.')
     rows = []
     record_path = data / RECORD
     finished, files = finished_imports(record_path), copied_files(record_path)
@@ -1137,11 +1173,14 @@ def run(config, sources, apply=False, verify=None, again=False, progress=None):
         result = import_one(source, root, apply, owner, guards.get(root), finished, again, progress, files)
         # Inventory may contain private URLs; reports never serialize source entries.
         rows.append(dict(source_number=index + 1, category=source.get('category'), **result))
-    if verify:
-        verify()
-    if apply:
-        save_finished(record_path, finished, files)
-    atomic_json(data / 'reports' / 'source-import.json', {'apply': apply, 'sources': rows})
+    try:
+        if verify:
+            verify()
+        if apply:
+            save_finished(record_path, finished, files)
+        atomic_json(data / 'reports' / 'source-import.json', {'apply': apply, 'sources': rows})
+    except (OSError, RuntimeError) as exc:
+        raise AfterCopying(stop_reason(exc)) from exc
     return 1 if any(r['status'] == 'needs_setup' for r in rows) else 0
 
 
@@ -1155,10 +1194,12 @@ def main(argv=None):
     parser.add_argument(
         '--selected-only',
         action='store_true',
-        help='Copy only inventory entries explicitly selected in the source wizard',
+        help='Copy only the folders chosen for the library in setup',
     )
     parser.add_argument(
-        '--again', action='store_true', help='Copy what is new in sources copied before (they are skipped otherwise)'
+        '--again',
+        action='store_true',
+        help='Also copy what is new in folders that were copied before (without this they are left out)',
     )
     args = parser.parse_args(argv)
     try:
@@ -1166,7 +1207,7 @@ def main(argv=None):
         # only as a .json file, by its real path, never through a link.
         real = os.path.realpath(safe_path(args.config))
         if not (real.startswith(os.sep) and real.endswith('.json')) or '\x00' in real:
-            raise RuntimeError(f'the settings file must be a .json file; {args.config} is not one')
+            raise RuntimeError(f'The settings file must be a .json file, and {args.config} is not one.')
         with open(real, encoding='utf-8') as handle:
             config = json.loads(handle.read())
         if args.data_root:
@@ -1187,24 +1228,38 @@ def main(argv=None):
             again=args.again,
         )
         if result:
-            outcome = 'incomplete; check source-import report'
+            print(
+                'Copying your media: not everything was copied. reports/source-import.json on the apps drive says why.'
+            )
         elif args.apply:
-            outcome = 'complete'
+            print('Copying your media: done.')
         else:
-            outcome = 'preview complete'
-        print('Source import:', outcome)
+            print('Copying your media: this run only looked. Add --apply to copy.')
         return result
     except DriveGone as exc:
         print(
             filled(
-                'Source import stopped: {why}. Connect the drive again (or restart the computer), then run it again.',
+                'Copying your media stopped, because a drive went away. The files copied before that stay. Connect the drive '
+                'again or restart the server, then run this again. {why}',
+                why=str(exc),
+            ),
+            file=sys.stderr,
+        )
+        return 2
+    except AfterCopying as exc:
+        print(
+            filled(
+                'The files were copied, but NekoServer could not finish afterwards. The copied files stay in the library. '
+                'Check that both drives are connected, then run this again. {why}',
                 why=str(exc),
             ),
             file=sys.stderr,
         )
         return 2
     except (OSError, RuntimeError, ValueError, KeyError) as exc:
-        print(filled('Source import stopped: {why}. Nothing was copied.', why=stop_reason(exc)), file=sys.stderr)
+        print(
+            filled('Copying your media did not start. Nothing was copied. {why}', why=stop_reason(exc)), file=sys.stderr
+        )
         return 2
 
 
@@ -1212,7 +1267,7 @@ def stop_reason(exc):
     """Why the import could not run, in words: a missing setting named as one (str() of a
     KeyError is the key alone), a system error with the file it was about."""
     if isinstance(exc, KeyError):
-        return f'the setting {exc} is missing'
+        return f'The setting {exc} is missing in my-config.json.'
     if isinstance(exc, OSError) and exc.strerror:
         return exc.strerror + (f' ({exc.filename})' if exc.filename else '')
     return str(exc) or type(exc).__name__

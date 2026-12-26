@@ -17,6 +17,7 @@ import known_fixes
 from translatable import counted, filled, listed, technical
 from neko_common import (
     NEEDS_ROOT,
+    app_named,
     command_failed,
     without_stop,
     in_english,
@@ -2014,13 +2015,6 @@ def lost_drive_asked(apps, uuid):
     import questions
 
     return questions.yes_no('install_drive_lost', apps=apps, uuid=uuid) is True
-
-
-def app_named(app):
-    """An app's own name ("Immich") for its id."""
-    from neko_common import APPS
-
-    return APPS[app][0] if app in APPS else app
 
 
 def kept_words(app, source, target, drive):

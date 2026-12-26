@@ -4,7 +4,7 @@
 import argparse, hashlib, json, os, re, ssl
 from pathlib import Path
 import recovery_tools
-from neko_common import SETTINGS_HELP, safe_path, checked_settings, default_settings, mount_path
+from neko_common import SETTINGS_HELP, safe_path, checked_settings, default_settings, mount_path, without_stop
 
 # The system's own folders: never a place for the exported copy.
 SYSTEM_FOLDERS = ('/boot', '/dev', '/etc', '/proc', '/run', '/sys', '/usr', '/var')
@@ -17,9 +17,11 @@ def export_target(destination):
     if not re.fullmatch(r'[A-Za-z0-9_.-]+\.(crt|pem|cer)', target.name) or any(
         top == target or top in target.parents for top in map(Path, SYSTEM_FOLDERS)
     ):
-        raise RuntimeError('The export destination must be a new .crt, .pem or .cer file in an ordinary folder')
+        raise RuntimeError(
+            f'The certificate cannot be saved as {target}. Name a new file that ends in .crt, .pem or .cer, in a folder of your own.'
+        )
     if not target.parent.is_dir():
-        raise RuntimeError('The export destination folder does not exist')
+        raise RuntimeError(f'The folder {target.parent} is not there. Name a folder that is.')
     return target
 
 
@@ -28,7 +30,9 @@ def export(config, destination):
     source = safe_path(mount_path(config['data_mount']) / 'gateway/caddy-state/caddy/pki/authorities/local/root.crt')
     payload = source.read_bytes()
     if b'PRIVATE KEY' in payload or len(payload) > 32000:
-        raise RuntimeError('Invalid public certificate')
+        raise RuntimeError(
+            'The certificate of the home addresses is damaged or is not the public one, so it was not saved. Run setup again.'
+        )
     der = ssl.PEM_cert_to_DER_cert(payload.decode())
     target = export_target(destination)
     # A public certificate: the folder's default mode (usually readable by all) is right.
@@ -56,8 +60,9 @@ def main():
     a = p.parse_args()
     settings = safe_path(Path(a.config).absolute())
     if settings.suffix != '.json' or not settings.is_file():
-        raise RuntimeError('--config names a settings file (my-config.json)')
-    print('Public CA certificate exported. SHA-256 fingerprint: ' + export(json.loads(settings.read_text()), a.export))
+        raise RuntimeError(f'{settings} is not a settings file. Name your my-config.json with --config.')
+    digest = export(json.loads(settings.read_text()), a.export)
+    print(f'The certificate of the home addresses is saved as {a.export}. Its SHA-256 fingerprint: {digest}')
 
 
 def reason(exc):
@@ -66,7 +71,7 @@ def reason(exc):
     if isinstance(exc, OSError) and exc.strerror:
         return f'{exc.strerror}: {exc.filename}' if exc.filename else exc.strerror
     if isinstance(exc, KeyError):
-        return f'the settings have no {exc}'
+        return f'The settings have no {exc}'
     return str(exc) or type(exc).__name__
 
 
@@ -76,4 +81,4 @@ if __name__ == '__main__':
     except Exception as exc:
         # Say the real reason, not one sentence for every failure: a generic message would
         # hide "the destination must be a new .crt file" or a settings file missing a line.
-        raise SystemExit(f'Certificate export failed: {reason(exc)}. No private key is exported.') from None
+        raise SystemExit(f'The certificate was not saved. {without_stop(reason(exc))}.') from None

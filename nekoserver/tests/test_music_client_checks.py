@@ -37,7 +37,7 @@ class LocalServerOnly(unittest.TestCase):
         opener.open.side_effect = OSError('nothing listens')
         with (
             mock.patch.object(music_client, 'local_opener', return_value=opener),
-            self.assertRaisesRegex(RuntimeError, 'Local music API unavailable'),
+            self.assertRaisesRegex(RuntimeError, 'Navidrome does not answer'),
         ):
             music_client.inspect(GOOD, 'http://127.0.0.1:4533')
         self.assertTrue(opener.open.call_args[0][0].startswith('http://127.0.0.1:4533/rest/ping.view?'))
@@ -79,7 +79,7 @@ class CredentialOnTheSsd(unittest.TestCase):
         self.addCleanup(elsewhere.cleanup)
         (self.data / 'appdata').mkdir()
         os.symlink(elsewhere.name, self.data / 'appdata/navidrome')
-        with self.assertRaisesRegex(RuntimeError, 'symlink'):
+        with self.assertRaisesRegex(RuntimeError, 'is a link to another place'):
             music_client.check(self.config)
 
 

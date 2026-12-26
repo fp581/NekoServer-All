@@ -325,7 +325,9 @@ class ImmichReleaseTests(unittest.TestCase):
             with self.subTest(body=body[:30]), self.assertRaises(RuntimeError) as said:
                 self.answer(body)
             self.assertEqual(
-                str(said.exception), 'GitHub did not answer with a stable Immich release. Run setup again later'
+                str(said.exception),
+                'Setup could not find out which Immich release to install, because GitHub gave no usable answer. Run setup '
+                'again later.',
             )
 
     def test_a_newer_major_than_nekoserver_supports_installs_the_newest_supported_one(self):
@@ -343,14 +345,16 @@ class ImmichReleaseTests(unittest.TestCase):
         self.assertEqual(photos.IMMICH_MAJOR, 3)
         self.assertEqual(photos.resolve_immich_version('auto', github, said.append), 'v3.4.10')
         self.assertEqual(asked, ['releases/latest', 'git/matching-refs/tags/v3.'])
-        self.assertIn('Immich v4.0.0 is out, but NekoServer supports Immich 3 so far: this installs v3.4.10', said[0])
+        self.assertIn(
+            'Immich v4.0.0 is out, but this NekoServer release supports Immich 3, so setup installs v3.4.10', said[0]
+        )
         # The latest within the supported major: one question only, nothing said.
         asked.clear()
         latest = lambda request, timeout: asked.append(1) or io.BytesIO(b'{"tag_name": "v3.4.3"}')
         self.assertEqual(photos.resolve_immich_version('auto', latest, said.append), 'v3.4.3')
         self.assertEqual((asked, len(said)), ([1], 1))
         # A release pinned by hand of a major NekoServer does not support is refused in words.
-        with self.assertRaisesRegex(RuntimeError, 'NekoServer does not support Immich 4 yet'):
+        with self.assertRaisesRegex(RuntimeError, 'asks for Immich 4 .* does not support yet'):
             photos.resolve_immich_version('v4.0.0')
 
 
@@ -447,7 +451,7 @@ class ImmichFoldersAfterANewDriveTests(unittest.TestCase):
             self.assertRaises(RuntimeError) as said,
         ):
             photos._run(SimpleNamespace(config=config, apply=True, log=self.said.append))
-        self.assertIn('Expected distinct mounted filesystem', str(said.exception))
+        self.assertIn('is not open, so', str(said.exception))
         self.assertEqual(sorted(p.name for p in self.library.iterdir()), ['library', 'upload'])
 
     def test_setup_makes_them_after_the_drives_are_checked_and_before_immich_starts(self):

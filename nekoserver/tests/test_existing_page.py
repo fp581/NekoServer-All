@@ -183,7 +183,7 @@ class PageTests(unittest.TestCase):
             )
         self.assertEqual(found['path'], '/mnt/tank/films')
         self.assertIn(str(refused), said)
-        self.assertIn('/mnt/tank/films is not a folder on this PC.', str(refused))
+        self.assertIn('/mnt/tank/films is not a folder on this server.', str(refused))
         # Three folders that cannot be used: none is taken, and that is said.
         with mock.patch.object(existing_media, 'check', side_effect=refused):
             self.assertIsNone(
@@ -412,7 +412,7 @@ class CopyTests(unittest.TestCase):
             mock.patch.object(existing_media, 'copy_now', side_effect=AssertionError('copied')),
         ):
             self.assertEqual(existing_page.copy(ctx), wanted)  # the step goes on
-        self.assertIn('was not copied: /mnt/tank/films is not a folder on this PC.', ctx.logs[0])
+        self.assertIn('was not copied: /mnt/tank/films is not a folder on this server.', ctx.logs[0])
         self.assertEqual(ctx.config[existing_page.COPIES], wanted)
         # Nothing chosen: nothing looked at.
         self.assertEqual(existing_page.copy(context()), [])
@@ -513,9 +513,9 @@ class MusicTests(unittest.TestCase):
         """With Lidarr taken out, the step does not say "Lidarr imports into the same
         folder"."""
         _, _, ctx = self.music_step([])
-        self.assertTrue([line for line in ctx.logs if 'Lidarr imports into the same folder' in line])
+        self.assertTrue([line for line in ctx.logs if 'Lidarr puts new music in it' in line])
         _, _, ctx = self.music_step([], music_downloads=False)
-        said = [line for line in ctx.logs if line.startswith('Music uses ')]
+        said = [line for line in ctx.logs if line.startswith('Navidrome plays the music in ')]
         self.assertEqual(len(said), 1)
         self.assertNotIn('Lidarr', said[0])
 
@@ -540,7 +540,7 @@ class MusicTests(unittest.TestCase):
             [{'check': 'navidrome:existing:music', 'status': 'needs_setup', 'reason': why}]
         )
         self.assertEqual(result['status'], 'needs_setup')
-        self.assertIn('Your own music folder is not in Navidrome yet: ' + why, result['reason'])
+        self.assertIn('Your own music folder is not in Navidrome yet. ' + why, result['reason'])
 
 
 class TableTests(unittest.TestCase):
@@ -617,7 +617,7 @@ class SetupTests(unittest.TestCase):
         # The apps that see /data/existing; not the ones that don't, nor one that failed to start.
         self.assertEqual(done, ['jellyfin', 'radarr'])
         self.assertEqual(restarted[0][-3:], ['-p', 'neko-jellyfin', 'restart'])
-        self.assertIn('these apps were restarted to see them as they are now', ctx.logs[-1])
+        self.assertIn('setup restarted the apps that use them', ctx.logs[-1])
         # Nothing changed: nothing is restarted.
         with (
             mock.patch.object(existing_media, 'folder_answers', return_value=False),

@@ -180,7 +180,7 @@ class AutostartTests(unittest.TestCase):
         self.run_step(False)
         self.assertTrue(self.autostart.is_symlink())
         self.assertEqual(elsewhere.read_text(), OURS)
-        with self.assertRaisesRegex(RuntimeError, 'symlink'):
+        with self.assertRaisesRegex(RuntimeError, 'is a link to another place'):
             self.run_step(True)
         self.assertTrue(self.autostart.is_symlink())
         # A link on the way there (the autostart folder itself) is refused too.
@@ -188,7 +188,7 @@ class AutostartTests(unittest.TestCase):
         self.autostart.parent.rmdir()
         (self.home / 'theirs').mkdir()
         self.autostart.parent.symlink_to(self.home / 'theirs')
-        with self.assertRaisesRegex(RuntimeError, 'symlink'):
+        with self.assertRaisesRegex(RuntimeError, 'is a link to another place'):
             self.run_step(True)
         self.assertEqual(list((self.home / 'theirs').iterdir()), [])
 

@@ -1,5 +1,5 @@
 acceptance.py
-    {asked}, or Enter to leave it not tested yet:
+    {asked}, or Enter to leave it untested:
 account-setup.py
     Press Enter to hide it (the screen is cleared).
     Type a number to show that login (press Enter to stop):
@@ -54,7 +54,7 @@ modules/capacity.py
     drive_space
 modules/dashboard.py
     PIN:
-    Same PIN again:
+    Confirm PIN:
 modules/family_nest.py
     nest_switch_off
     nest_kit_where

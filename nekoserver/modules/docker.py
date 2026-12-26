@@ -71,7 +71,7 @@ def already_used(where, target):
     """Docker was already set up on this PC: NekoServer never moves or deletes its data."""
     return RuntimeError(
         f'Docker is already used on this server and keeps its data in {where}. NekoServer needs Docker to keep its '
-        f'data on the apps drive ({target}), and setup never moves or deletes Docker data that is already there, so it '
+        f'data on the apps drive ({target}), and setup never moves or deletes Docker data that is already there, so this part of setup '
         'stops here. STORAGE.md says what you can do, under "If Docker is already used on this PC". Then run setup '
         'again.'
     )
@@ -79,7 +79,7 @@ def already_used(where, target):
 
 CONTAINERD_STORE = (
     'Docker on this server keeps its images in the containerd image store, which NekoServer does not support. Setup never '
-    'switches the store by itself, because Docker then no longer shows what is in the old one, so it stops here. If you '
+    'switches the store by itself, because Docker then no longer shows what is in the old one, so this part of setup stops here. If you '
     'need nothing in it, set "containerd-snapshotter" to false and take "containerd-migration" out, both under '
     '"features" in /etc/docker/daemon.json. Restart Docker, then run setup again.'
 )
@@ -91,7 +91,7 @@ def prepare_daemon_config(path, target):
     if not isinstance(content, dict):
         raise RuntimeError(
             "Docker's settings file, /etc/docker/daemon.json, is not one JSON object ({...}), so setup cannot add to it "
-            'and stops here. Correct the file, then run setup again.'
+            'and this part of setup stops here. Correct the file, then run setup again.'
         )
     existing = content.get('data-root')
     if existing and existing != str(target):
@@ -159,7 +159,7 @@ def validate_daemon(content, run=subprocess.run):
             filled(
                 "Docker's service already sets {flags} on its command line (a drop-in in "
                 '/etc/systemd/system/docker.service.d, for example), and NekoServer sets it in /etc/docker/daemon.json. '
-                'Docker refuses to start with both, so setup stops here. Take the flag out of the service, then run '
+                'Docker refuses to start with both, so this part of setup stops here. Take the flag out of the service, then run '
                 'setup again.',
                 flags=listed([technical(flag) for flag in conflicts]),
             )
@@ -183,7 +183,7 @@ def validate_daemon(content, run=subprocess.run):
     if checked.returncode and 'unknown flag' not in said:
         raise RuntimeError(
             filled(
-                "Docker does not accept the settings setup wants to give it, so setup stops here. Docker's settings were "
+                "Docker does not accept the settings setup wants to give it, so this part of setup stops here. Docker's settings were "
                 'not changed. Correct what Docker names in /etc/docker/daemon.json, then run setup again. Docker said: '
                 '{said}',
                 said=technical(said[-300:]),
@@ -205,7 +205,7 @@ def bound_logs(content):
     if not isinstance(opts, dict):
         raise RuntimeError(
             '"log-opts" in /etc/docker/daemon.json must be a group of settings, {...}, so setup cannot add to it and '
-            'stops here. Correct the file, then run setup again.'
+            'this part of setup stops here. Correct the file, then run setup again.'
         )
     for key, value in LOG_LIMITS.items():
         opts.setdefault(key, value)
@@ -260,7 +260,7 @@ def check_existing_docker(target):
             )
         raise RuntimeError(
             f'The folder {target} on the apps drive already holds Docker data that this setup did not make. Setup never '
-            'takes over or deletes such data, so it stops here. If you need nothing in it, move that folder away, then '
+            'takes over or deletes such data, so this part of setup stops here. If you need nothing in it, move that folder away, then '
             'run setup again.'
         )
 
@@ -277,7 +277,7 @@ def verify_classic_store():
         json.loads(status)
     except ValueError:
         raise RuntimeError(
-            'Setup could not read how Docker stores its images, so it stops here. Restart Docker with  sudo systemctl '
+            'Setup could not read how Docker stores its images, so this part of setup stops here. Restart Docker with  sudo systemctl '
             'restart docker , then run setup again.'
         ) from None
 
@@ -323,14 +323,14 @@ def install_storage_guard(config):
     if override.exists() and not safe_path(override).read_text().startswith(OWN_FILE_MARK + '\n'):
         raise RuntimeError(
             f'{override}, a settings file of Docker\'s service, was not written by NekoServer, so setup does not overwrite '
-            'it and stops here. Move the file away if you do not need it, then run setup again.'
+            'it and this part of setup stops here. Move the file away if you do not need it, then run setup again.'
         )
     write_atomic(override, desired)
     call(['systemctl', 'daemon-reload'])
 
 
 NOT_INSTALLED = (
-    '{program} is not installed, and my-config.json tells setup not to install it, so setup stops here. To let setup '
+    '{program} is not installed, and my-config.json tells setup not to install it, so this part of setup stops here. To let setup '
     'install it, set "install_engine" to true under "docker" in my-config.json, then run setup again.'
 )
 
@@ -415,7 +415,7 @@ def keep_running(context, settings, daemon_file, daemon, target, root):
     again, and the containers it runs are not restarted."""
     if not daemon_file.exists() or json.loads(daemon_file.read_text()).get('data-root') != str(target):
         raise RuntimeError(
-            'Docker keeps its data in the right folder, but /etc/docker/daemon.json does not say so, so setup stops here: '
+            'Docker keeps its data in the right folder, but /etc/docker/daemon.json does not say so, so this part of setup stops here: '
             f'at the next start Docker might use another folder. Put "data-root": "{target}" in that file, then run '
             'setup again.'
         )
@@ -448,7 +448,7 @@ def check_stopped_store(daemon_file, target):
         and json.loads(daemon_file.read_text()).get('features', {}).get('containerd-snapshotter') is not False
     ):
         raise RuntimeError(
-            'Docker is stopped, so setup cannot check how it stores its images, and stops here. Start it with  sudo '
+            'Docker is stopped, so setup cannot check how it stores its images, and this part of setup stops here. Start it with  sudo '
             'systemctl start docker , then run setup again.'
         )
 

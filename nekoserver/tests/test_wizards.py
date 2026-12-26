@@ -1164,7 +1164,7 @@ class RecoveryWizardTests(unittest.TestCase):
         # A place that cannot be looked into is said, never a traceback.
         with mock.patch.object(Path, 'lstat', side_effect=PermissionError(13, 'Permission denied')):
             said = recovery_wizard.folder_problem(self.root / 'nas/restored')
-        self.assertIn('cannot be opened from this PC (Permission denied)', said)
+        self.assertIn('cannot be opened from this server (Permission denied)', said)
 
     def test_nextcloud_restore_lists_users_from_the_usb(self):
         usb = self.root / 'usb'
@@ -1458,7 +1458,7 @@ class RecoveryWizardTests(unittest.TestCase):
     def test_an_unreadable_or_odd_backup_entry_stops_the_restore(self):
         self.write('usb/nextcloud/alice/files/a.txt', b'a')
         os.symlink('/etc/passwd', self.root / 'usb/nextcloud/alice/files/escape')
-        with self.assertRaisesRegex(RuntimeError, 'could not be read'):
+        with self.assertRaisesRegex(RuntimeError, 'could not read every file'):
             self.restore_cloud('1', '2', '1', 'yes')
         self.assertFalse((self.media / 'restored').exists() and any((self.media / 'restored').iterdir()))
 
@@ -1471,7 +1471,7 @@ class RecoveryWizardTests(unittest.TestCase):
                 {'format': 'neko-ledger-v1', 'entries': {'../../etc/shadow': {'sha256': 'a' * 64, 'size': 1}}}
             ).encode(),
         )
-        with self.assertRaisesRegex(RuntimeError, 'not trusted'):
+        with self.assertRaisesRegex(RuntimeError, 'does not use it to tell which copy is good'):
             read_ledger(self.root / 'usb/nextcloud')
 
     def test_repair_fixes_each_case_from_a_copy_that_matches_its_checksum(self):
@@ -2677,7 +2677,7 @@ class RecoveryWizardTests(unittest.TestCase):
         ):
             self.assertEqual(recovery_wizard.run(answers('1', '1', '0', '0'), out.append), 2)
         said = '\n'.join(out)
-        self.assertIn('No settings of a server set up on this PC were found', said)
+        self.assertIn('No NekoServer settings were found on this server', said)
         self.assertIn('my-config.json', said)
         self.assertNotIn('Connect it', said)
 

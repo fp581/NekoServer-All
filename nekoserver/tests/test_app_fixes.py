@@ -407,7 +407,7 @@ class UnmountedShareTests(unittest.TestCase):
             with mock.patch.object(si, 'findmnt', return_value='ext4'):
                 row = si.import_one(source, media, True, (None, None), None, {}, again=True)
                 self.assertEqual(row['status'], 'needs_setup')
-                self.assertIn('not found', row['reason'])
+                self.assertIn('The folder is not there', row['reason'])
                 row = si.import_one(
                     source, media, True, (None, None), None, {si.source_key(source): 'movies'}, again=True
                 )
@@ -637,7 +637,7 @@ class OnboardingReasonTests(unittest.TestCase):
             cmd[1:], ['/r/media-connect.py', '--config', '/r/config.json', '--indexers', '--no-picker', '--apply']
         )
         self.assertEqual(stdin, onboarding.subprocess.DEVNULL)
-        self.assertIn('run  sudo bash install.sh  again', logs[0])
+        self.assertIn('Run  sudo bash install.sh  again', logs[0])
 
     def test_without_a_terminal_failed_download_sources_leave_the_step_unfinished(self):
         """The check passes and the apps were connected before, but the download sources

@@ -15,7 +15,8 @@ import sys
 from pathlib import Path
 from neko_common import (
     NEEDS_ROOT,
-    without_stop,
+    app_named,
+    command_failed,
     Fact,
     APP_PORTS,
     SUBTITLES,
@@ -38,25 +39,31 @@ from neko_common import (
 
 
 DEPENDENCIES = ['docker', 'account_credentials']  # its logins are chosen before it first starts
-DESCRIPTION = 'Guarded deployment of nine independent media Compose projects (requires --apply)'
+DESCRIPTION = 'Install the apps for films, shows and music'
 SERVICES = ('jellyfin', 'navidrome', 'sonarr', 'radarr', 'bazarr', 'lidarr', 'prowlarr', 'seerr', 'qbittorrent')
+
+
+OPEN_THE_DRIVES = 'Check that the drive is connected, then run setup again: its drives step opens it.'
 
 
 def check_mount(path):
     if not shutil.which('findmnt'):
-        raise RuntimeError('findmnt required')
+        raise RuntimeError(
+            'The program findmnt, which setup needs to check the drives, is not installed. Install util-linux, then run '
+            'setup again.'
+        )
     p = Path(path)
     if not p.is_absolute() or not p.is_dir() or p.is_symlink():
-        raise RuntimeError(f'Expected existing non-symlink absolute mount directory: {p}')
+        raise RuntimeError(f'The folder {p}, where a drive opens, is not there or is a link. {OPEN_THE_DRIVES}')
     if findmnt('TARGET', p) != str(p):
-        raise RuntimeError(f'Dedicated filesystem must be mounted at {p}; refusing to deploy')
+        raise RuntimeError(f'The drive for {p} is not open, so setup does not start the apps. {OPEN_THE_DRIVES}')
     return findmnt('SOURCE', p)
 
 
 def run_cmd(cmd, timeout=120):
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
     if result.returncode:
-        raise RuntimeError(f'{" ".join(cmd[:4])} failed: {result.stderr[-500:]}')
+        raise RuntimeError(command_failed(cmd, result.stderr[-500:].strip()))
     return result.stdout.strip()
 
 
@@ -86,13 +93,22 @@ VPN_TARGETS = {
 }
 
 
+TEMPLATE_CHANGED = (
+    'The file {file} in the NekoServer folder is not the one this release came with, so setup cannot set up qBittorrent with '
+    'it. Download this NekoServer release again, then run setup again.'
+)
+
+
 def torrent_port(settings):
     """Optional qBittorrent peer port (``media.torrent_port``); None keeps it closed."""
     port = settings.get('torrent_port')
     if port is None:
         return None
     if type(port) is not int or not 1024 <= port <= 65535 or port in RESERVED_PORTS:
-        raise RuntimeError('media.torrent_port must be an unused port from 1024 to 65535, or null')
+        raise RuntimeError(
+            '"torrent_port" under "media" in my-config.json must be null or a port from 1024 to 65535 that nothing else on '
+            'the server uses. Setup stops until it is fixed.'
+        )
     return port
 
 
@@ -121,7 +137,7 @@ def vpn_service(gluetun, data, vpn):
             for key in ('user', 'password'):
                 binds += vpn_bind(files / download_vpn.FACTS[key], VPN_TARGETS[key])
     if VPN_ENV_MARK not in block or VPN_FILE_MARK not in block:
-        raise RuntimeError('The VPN template changed; cannot add the VPN file')
+        raise RuntimeError(filled(TEMPLATE_CHANGED, file=technical('compose/gluetun.yaml')))
     return block.replace(VPN_ENV_MARK, env).replace(VPN_FILE_MARK, binds)
 
 
@@ -130,7 +146,7 @@ def behind_vpn(text, service):
     network (no port or network of its own: gluetun publishes its page), and gluetun's
     `service` is put beside it."""
     if QBIT_ENV_LINE + QBIT_PORTS not in text or QBIT_NETWORKS not in text or text.count(TOP_NETWORKS) != 1:
-        raise RuntimeError('qBittorrent template changed; cannot send it through the VPN')
+        raise RuntimeError(filled(TEMPLATE_CHANGED, file=technical('compose/qbittorrent.yaml')))
     text = text.replace(QBIT_PORTS, '').replace(QBIT_NETWORKS, BEHIND_VPN)
     return text.replace(TOP_NETWORKS, '\n' + service + 'networks:\n')
 
@@ -163,7 +179,7 @@ def adapt_to_host(name, text, gpu_present=None, peer_port=None, vpn=None):
         return behind_vpn(text, vpn)
     if name == 'qbittorrent' and peer_port is not None:
         if QBIT_WEBUI_LINE not in text or QBIT_ENV_LINE not in text:
-            raise RuntimeError('qBittorrent template changed; cannot add the peer port')
+            raise RuntimeError(filled(TEMPLATE_CHANGED, file=technical('compose/qbittorrent.yaml')))
         text = text.replace(QBIT_ENV_LINE, QBIT_ENV_LINE + f'      TORRENTING_PORT: "{peer_port}"\n')
         text = text.replace(
             QBIT_WEBUI_LINE,
@@ -213,8 +229,9 @@ def same_user(current, rendered):
     before, after = app_user(current), app_user(rendered)
     if before != after:
         raise RuntimeError(
-            f'media.uid/gid changed from {before} to {after}, but the apps\' settings and library '
-            f'files belong to {before}. Put media.uid and media.gid back in my-config.json'
+            f'my-config.json tells the apps to run as account {after}, but their settings and library belong to {before}, so '
+            'they could not read them. This part of setup stops here. Put "uid" and "gid" under "media" back as they were in '
+            'my-config.json, then run setup again.'
         )
 
 
@@ -237,14 +254,15 @@ def replacement(dest, rendered):
         same_user(current, rendered)
     elif not same_but_host(current, rendered):
         raise RuntimeError(
-            f'{dest} was changed by hand, so setup leaves it alone. To let setup write a fresh one '
-            f'(with your current settings), rename it, for example to compose.mine.yaml, and run '
-            f'setup again. Your copy stays next to it'
+            f'{dest} was changed by hand, so setup leaves it as it is and this part of setup stops here. To let setup write a new one from '
+            'your settings, rename that file, for example to compose.mine.yaml, and run setup again. Your copy stays '
+            'beside it.'
         )
     backup = safe_path(dest.parent / f'compose.before-{int(time.time())}.yaml')
     if backup.exists() and backup.read_text() != current:
         raise RuntimeError(
-            f'An earlier saved copy, {backup}, differs from this file. Setup leaves both as they are: look at them, then run setup again'
+            f'Setup keeps a copy of {dest} before it changes it, but another copy, {backup}, already has that name. It leaves '
+            'both as they are and this part of setup stops here. Run setup again.'
         )
     return backup, current
 
@@ -265,7 +283,10 @@ def render(template, data, media, uid, gid, tz, bind, music=None):
     for key, value in substitutions.items():
         output = output.replace('${NEKO_' + key + '}', value)
     if re.search(r'\$\{NEKO_', output):
-        raise RuntimeError('Unresolved template variable')
+        raise RuntimeError(
+            'A settings file of an app in the NekoServer folder (compose) asks for a value setup does not know, so the app '
+            'cannot be set up. Download this NekoServer release again, then run setup again.'
+        )
     return output
 
 
@@ -301,7 +322,13 @@ def library_folder(target, uid, gid, log=print, root=0):
         # Group write and setgid added (as setup makes these folders); the rest kept as Docker made it.
         # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions - group write and setgid on a library folder handed to the apps' group, as setup makes them
         os.chmod(target, S_IMODE(target.lstat().st_mode) | S_IRWXG | S_ISGID)
-        log(f'{target} was made by Docker, closed to the apps: it is the apps\' now')
+        log(f'{target} was closed to the apps, because Docker had made it. Setup opened it to them.')
+
+
+SAME_DRIVE = (
+    'The apps drive and the media and backups drive are open as one and the same, so this part of setup stops here. Check that both are '
+    'connected and that "data_mount" and "media_mount" in my-config.json name two folders, then run setup again.'
+)
 
 
 def mounts_checked(context, data, media):
@@ -313,9 +340,9 @@ def mounts_checked(context, data, media):
 
     existing_page.mount(context)
     if src_data == src_media:
-        raise RuntimeError('Data and media appear to share the same filesystem')
+        raise RuntimeError(SAME_DRIVE)
     verify_storage(context.config)
-    context.log(f'Dedicated mounts verified: SSD={src_data}, HDD={src_media}')
+    context.log(f'The apps drive ({src_data}) and the media and backups drive ({src_media}) are open.')
 
 
 def checked_ids(config, settings):
@@ -323,10 +350,22 @@ def checked_ids(config, settings):
     uid, gid = int(settings.get('uid', 1000)), int(settings.get('gid', 1000))
     tz, bind = host_timezone(config), settings.get('bind_ip', '127.0.0.1')
     if uid <= 0 or gid <= 0 or not re.fullmatch(r'[A-Za-z0-9_+./-]+', tz):
-        raise RuntimeError('Invalid uid, gid, or timezone')
+        raise RuntimeError(
+            '"uid" and "gid" under "media" in my-config.json must be numbers above 0, and "timezone" a time zone such as '
+            'Europe/London. Setup stops until they are fixed.'
+        )
     if bind != '127.0.0.1':
-        raise RuntimeError('Media UIs must stay localhost-only behind the configured gateway')
+        raise RuntimeError(
+            '"bind_ip" under "media" in my-config.json must be 127.0.0.1. Setup stops until it is fixed. (Your phones and '
+            'computers reach the apps through the secure addresses NekoServer makes.)'
+        )
     return uid, gid, tz, bind
+
+
+IS_A_LINK = (
+    '{path} is a link to another place, and setup never writes through a link, so this part of setup stops here. Replace the link with a '
+    'real file or folder, then run setup again.'
+)
 
 
 def template(name):
@@ -350,7 +389,7 @@ def prepared_manifests(selected, compose_dir, values, settings, vpn=None):
         dest = compose_dir / name / 'compose.yaml'
         safe_path(dest)
         if dest.is_symlink():
-            raise RuntimeError(f'Refusing symlink manifest: {dest}')
+            raise RuntimeError(filled(IS_A_LINK, path=technical(str(dest))))
         rendered = render(template(name), *values)
         desired = adapt_to_host(name, rendered, peer_port=torrent_port(settings), vpn=gluetun)
         if dest.exists() and dest.read_text(encoding='utf-8') != desired:
@@ -366,7 +405,7 @@ def refuse_linked_folders(selected, configs, compose_dir):
         for path in (configs / name, compose_dir / name):
             safe_path(path)
             if path.is_symlink():
-                raise RuntimeError(f'Refusing symlink path: {path}')
+                raise RuntimeError(filled(IS_A_LINK, path=technical(str(path))))
 
 
 def library_folders(context, drives, uid, gid):
@@ -387,7 +426,7 @@ def library_folders(context, drives, uid, gid):
         target = films / 'library' / folder
         safe_path(target)
         if target.is_symlink():
-            raise RuntimeError(f'Refusing symlink media directory: {target}')
+            raise RuntimeError(filled(IS_A_LINK, path=technical(str(target))))
         library_folder(target, uid, gid, context.log)
 
 
@@ -399,7 +438,7 @@ def app_folders(selected, configs, uid, gid, log):
         app_folder(configs, target, uid, gid)
         safe_path(target)
         if target.is_symlink():
-            raise RuntimeError(f'Refusing symlink appdata: {target}')
+            raise RuntimeError(filled(IS_A_LINK, path=technical(str(target))))
         if name == 'seerr':
             adopt_seerr_folder(target, uid, gid, log)
         if name == SUBTITLE_APP and bazarr_setup.seed(target, uid, gid):
@@ -411,7 +450,13 @@ def chosen_services(config, settings):
     be empty (photos alone, or no media group at all), and then nothing is set up."""
     asked = settings.get('services', list(SERVICES))
     if not isinstance(asked, list) or any(x not in SERVICES for x in asked):
-        raise RuntimeError('media.services must be a list of known services')
+        raise RuntimeError(
+            filled(
+                '"services" under "media" in my-config.json must be a list of apps NekoServer has: {apps}. Setup stops until '
+                'it is fixed.',
+                apps=listed([technical(app) for app in SERVICES]),
+            )
+        )
     return media_services({**config, 'media': {**settings, 'services': asked}})
 
 
@@ -420,10 +465,12 @@ def checked_host(context):
     data = Path(context.config['data_mount'])
     media = Path(context.config['media_mount'])
     if data == media or str(data) == '/' or str(media) == '/':
-        raise RuntimeError('Data and media must be distinct dedicated mounts')
+        raise RuntimeError(SAME_DRIVE)
     mounts_checked(context, data, media)
     if not shutil.which('docker'):
-        raise RuntimeError('Docker missing')
+        raise RuntimeError(
+            'Docker, which runs the apps, is not installed. Run setup again: its Docker step installs it.'
+        )
     # Docker gets up to two minutes to answer, as the photos step gives it: a PC still busy
     # right after building the runtime (a small VM, say) can take longer than 20 seconds.
     run_cmd(['docker', 'info', '--format', '{{.ServerVersion}}'], timeout=120)
@@ -469,22 +516,22 @@ def download_vpn_settled(context, data, manifests, failed):
             restarted(context, 'qbittorrent', manifests['qbittorrent'][0])
             waits = False
         except (RuntimeError, subprocess.SubprocessError) as exc:
-            failed['qbittorrent'] = f'qbittorrent: not restarted with the new VPN file: {exc}'
+            failed['qbittorrent'] = f'qBittorrent did not restart, so it still uses the VPN file from before. {exc}'
     # Failed, the connecting step that sets Prowlarr's proxy does not run: it is set here.
     said = download_vpn.prowlarr_proxy(context.config, on, context.log) if failed else ''
     pending = download_vpn.prowlarr_waits(said)
     if waits:
         # The report keeps the change waiting, so the next setup run restarts the VPN.
         # A failed start may have taken qBittorrent and its VPN down: neither is said to run.
-        not_read = 'qBittorrent did not start with the new VPN file, so that file is not in use yet; press Try again'
-        said = f'{download_vpn.NOTHING_CHANGED} yet: {not_read}. {said}'.strip()
+        not_read = 'qBittorrent did not start with the new VPN file, so that file is not in use yet. Press Retry.'
+        said = f'{download_vpn.NOTHING_CHANGED} yet: {not_read} {said}'.strip()
     download_vpn.report(context.config, on, said, unchanged=waits, prowlarr_pending=pending)
 
 
 def _run(context):
     settings = context.config.get('media', {})
     if not context.apply:
-        context.log('Media is available but inactive: use --module media --apply to deploy.')
+        context.log('This run only looked: no app was installed or changed.')
         return
     if os.geteuid() != 0:
         raise RuntimeError(NEEDS_ROOT)
@@ -508,7 +555,7 @@ def _run(context):
     vpn = download_vpn.for_setup(context.config, context.log) if 'qbittorrent' in selected else None
     manifests, migrations = prepared_manifests(selected, compose_dir, values, settings, vpn)
     refuse_linked_folders(selected, configs, compose_dir)
-    context.log('Prepared all media Compose manifests without touching existing projects')
+    context.log('The settings files of the apps are ready.')
     library_folders(context, (films, music), uid, gid)
     # Folders the person chose to copy into the library: now that its folders are there.
     # Only at a terminal: a big copy can take hours, and an unattended run (an upgrade, the
@@ -518,7 +565,10 @@ def _run(context):
     if sys.stdin.isatty():
         existing_page.copy(context)
     elif context.config.get(existing_page.COPIES):
-        context.log('The folders waiting to be copied into the library are copied at the next setup run in a terminal')
+        context.log(
+            'The folders you chose to copy into the library are not copied yet. Setup copies them the next time you run it '
+            'in a terminal on the server.'
+        )
     app_folders(selected, configs, uid, gid, context.log)
     subtitles_settled(context, selected, data)
     # The download sources NekoServer adds to Prowlarr's catalogue (Torrentio), in its
@@ -531,9 +581,7 @@ def _run(context):
         download_vpn_settled(context, data, manifests, failed)
     if failed:
         raise RuntimeError(not_started(failed))
-    context.log(
-        'Media stack deployed. Run the onboarding module to connect accounts, libraries and API keys; verify actual playback.'
-    )
+    context.log('The apps for films, shows and music are running. The next steps connect them to each other.')
 
 
 def subtitles_settled(context, selected, data, run=None):
@@ -552,7 +600,7 @@ def subtitles_settled(context, selected, data, run=None):
             filled(
                 LANGUAGES_SAVED,
                 languages=languages,
-                setting=technical('subtitles.languages'),
+                setting=technical('"languages" under "subtitles"'),
                 guide=technical('SUBTITLES.md'),
             )
         )
@@ -561,11 +609,11 @@ def subtitles_settled(context, selected, data, run=None):
 
 # Said once the subtitle languages are chosen and saved in the settings.
 LANGUAGES_SAVED = (
-    'Subtitles: Bazarr looks for {languages} subtitles. To change the languages, change {setting} in the '
-    'settings file; {guide} says how.'
+    'Subtitles: Bazarr looks for {languages} subtitles. To change the languages, change {setting} in my-config.json. '
+    '{guide} says how.'
 )
 # Said when Bazarr's settings file is written before its first start.
-SEEDED = 'Bazarr: its settings file was written with its API key before its first start.'
+SEEDED = 'Bazarr: setup made its settings file and its API key.'
 
 
 def redeploy(context, name, vpn, run=None):
@@ -595,7 +643,7 @@ def restarted(context, name, dest, run=None):
         ['docker', 'compose', '-f', str(dest), '-p', f'neko-{name}', *compose_image_override(dest), 'restart'],
         timeout=300,
     )
-    context.log(f'{name}: restarted with the VPN file kept now')
+    context.log(f'{app_named(name)} restarted with the VPN file you saved.')
 
 
 def vpn_changed(previous, content):
@@ -624,7 +672,10 @@ def stopped_before_change(context, name, dest, content, run=None):
     run(
         ['docker', 'compose', '-f', str(dest), '-p', f'neko-{name}', *compose_image_override(dest), 'down'], timeout=300
     )
-    context.log(f'{name}: stopped to be set up again {"with" if with_vpn else "without"} the download VPN')
+    words = '{app} is stopped, and starts again with the download VPN.'
+    if not with_vpn:
+        words = '{app} is stopped, and starts again without the download VPN.'
+    context.log(filled(words, app=app_named(name)))
 
 
 def without_vpn_pin(folder):
@@ -656,7 +707,7 @@ def deployed(context, name, manifest, migration, new_definitions):
             try:
                 stopped_before_change(context, name, dest, content)
             except RuntimeError as exc:
-                return f'{name}: {exc}'
+                return f'{app_named(name)}: {exc}'
         atomic_write(dest, content, 0o640)
     if not dest.exists():
         atomic_write(dest, content, 0o640)
@@ -684,25 +735,29 @@ def deployed(context, name, manifest, migration, new_definitions):
         if name == 'prowlarr' and new_definitions:
             # Already running from an earlier run: it sees a new definition only after a restart.
             run_cmd([*base, 'restart'], timeout=120)
-        context.log(f'Deployed {name} (localhost only); project neko-{name}')
+        context.log(f'{app_named(name)} is running.')
     except Exception as exc:
-        context.log(f'{name} failed: {without_stop(exc)}. Manifest preserved: {dest}; others will continue.')
-        return str(exc) if str(exc).startswith(name) else f'{name}: {exc}'
+        context.log(f'{app_named(name)} did not start. Setup goes on with the other apps. {exc}')
+        said = str(exc)
+        return said if said.startswith((name, app_named(name))) else f'{app_named(name)}: {said}'
     return None
 
 
 def not_started(failed):
     """Why some apps did not start ({app: reason}), for the finishing screen too, not only
     the log."""
-    reasons = ' | '.join(failed.values())
-    if 'run setup again' not in reasons:
-        reasons += '. Fix that, then run setup again'
-    return f'Some apps did not start. {reasons} (the apps that started keep running)'
+    return filled(
+        'Some apps did not start. The other apps keep running. Fix the problem named here, then run setup again. {reasons}',
+        reasons=' | '.join(failed.values()),
+    )
 
 
 # The place in the apps where the person's own folders are seen (existing_media.CONTAINER).
 OWN_FOLDERS = '/data/existing'
-NOT_RESTARTED = '{name}: not restarted ({why}); it sees your own folders as they are only after a restart'
+NOT_RESTARTED = (
+    '{app} did not restart, so it does not see the change to your own folders yet. Restart it on the Apps page of the '
+    'dashboard. {why}'
+)
 
 
 def restart_for_own_folders(manifests, failed, log, run=None):
@@ -722,15 +777,15 @@ def restart_for_own_folders(manifests, failed, log, run=None):
         try:
             run([*base, 'restart'], timeout=300)
         except RuntimeError as exc:
-            log(Fact(Fact.NOT_RESTARTED, NOT_RESTARTED.format(name=name, why=exc)))
+            log(Fact(Fact.NOT_RESTARTED, filled(NOT_RESTARTED, app=app_named(name), why=str(exc))))
             continue
         restarted.append(name)
     if restarted:
         log(
             filled(
-                'Your own folders changed, so these apps were restarted to see them as they are now (read-only unless '
-                'new files are saved there): {apps}',
-                apps=listed([technical(app) for app in restarted]),
+                'Your own folders changed, so setup restarted the apps that use them: {apps}. The apps can change files '
+                'only in a folder where new files are saved.',
+                apps=listed([app_named(app) for app in restarted]),
             )
         )
     return restarted
@@ -744,19 +799,18 @@ def left_out(context, run=None):
     stopped = stop_unselected(compose_dir, [], context.log, run, LEFT_OUT)
     bazarr_setup.drop_guard(run or subprocess.run, context.log)
     if not stopped:
-        context.log('Media apps: left out (none of them is switched on); nothing was set up')
+        context.log('Films, shows and music: switched off, and none of their apps is installed.')
 
 
 # What the log says of an app stopped because the media apps were left out.
 LEFT_OUT = (
-    '{name}: stopped and its containers removed, as its group is switched off; its settings, data and media '
-    'stay. To start it again, '
-    'run  sudo bash install.sh , answer yes to asking the questions again and yes to its group'
+    '{app} is stopped, because its group of apps is switched off. Its settings, its data and your files stay. To start it '
+    "again, run  sudo bash install.sh  and switch the group on again on setup's first page."
 )
 # ... and of one taken out of media.services.
 TAKEN_OUT = (
-    '{name}: not among your apps any more (its group is switched off, or it was taken out of media.services), '
-    'so it is stopped and its containers removed; its settings and data stay (switch it back on to start it again)'
+    '{app} is stopped, because it is no longer one of your apps: its group is switched off, or it was taken out of '
+    '"services" under "media" in my-config.json. Its settings, its data and your files stay. Switch it on again to start it.'
 )
 
 
@@ -776,7 +830,7 @@ def stop_unselected(compose_dir, selected, log, run=None, said=TAKEN_OUT):
             ['docker', 'compose', '-f', str(dest), '-p', f'neko-{name}', *compose_image_override(dest), 'down'],
             timeout=300,
         )
-        log(said.format(name=name))
+        log(filled(said, app=app_named(name)))
         stopped.append(name)
     return stopped
 
@@ -795,7 +849,7 @@ def adopt_seerr_folder(folder, uid, gid, log=print):
             if path.lstat().st_uid == 1000:
                 os.chown(path, uid, gid, follow_symlinks=False)
     os.chown(folder, uid, gid, follow_symlinks=False)
-    log(f'Seerr settings folder handed to {uid}:{gid}, the user Seerr runs as')
+    log(f'Seerr: its settings folder now belongs to the account it runs as ({uid}:{gid}).')
     return True
 
 

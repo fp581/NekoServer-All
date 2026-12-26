@@ -649,7 +649,7 @@ def pins_kept(data, base, run, log):
         return True
     pins.unlink()
     log(
-        'Nextcloud: the app versions its monthly update had pinned are not on this PC (Docker kept them on the old '
+        'Nextcloud: the app versions its monthly update had pinned are not on this server (Docker kept them on the old '
         'SSD); the versions its settings name are downloaded instead, and the monthly update pins them again'
     )
     return False

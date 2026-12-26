@@ -22,7 +22,7 @@ class UnreadableEntriesTests(unittest.TestCase):
                 neko_common.backup_files('/b')
         self.assertEqual(
             str(said.exception),
-            'Some backup files could not be read; nothing was restored from a partial list: '
+            'NekoServer could not read every file of this backup, so nothing was restored. Not read: '
             '/b/photos/a.jpg: Permission denied',
         )
 

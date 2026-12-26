@@ -1,6 +1,6 @@
 """Check drive space right after the drives are chosen, before anything is installed."""
 
-from translatable import counted, listed
+from translatable import counted, filled, listed
 import datetime as dt
 import fcntl
 import glob
@@ -19,7 +19,7 @@ import setup_progress
 from neko_common import cloud_files, photo_library, regular_files, sha256_file, usb_mount_command, version_parts
 
 DEPENDENCIES = ['storage']
-DESCRIPTION = 'Check there is enough space on the drives before installing'
+DESCRIPTION = 'Check that the drives have enough free space before the apps are installed'
 
 GIB = 1024**3
 # (hard minimum, recommended) free space in GiB.
@@ -298,6 +298,39 @@ def gib(value):
     return f'{amount:.0f} GB' if round(amount) <= amount else f'{amount:.1f} GB'
 
 
+# A drive with less room than NekoServer needs (setup stops), and one with less than is
+# recommended (asked about), by what the drive is for: the apps, the media and backups, or
+# both on one drive.
+TOO_LITTLE = {
+    'apps': (
+        'The apps drive has only {free} free, and NekoServer needs at least {least} GB there for {purpose}. Free up space on '
+        'it, or choose a bigger drive.'
+    ),
+    'media': (
+        'The media and backups drive has only {free} free, and NekoServer needs at least {least} GB there for {purpose}. '
+        'Free up space on it, or choose a bigger drive.'
+    ),
+    'one': (
+        'The one drive of this server has only {free} free, and NekoServer needs at least {least} GB there for the apps, your '
+        'files and the backups together. Free up space on it, or add a second drive.'
+    ),
+}
+LESS_ROOM = {
+    'apps': (
+        'The apps drive has {free} free. That is more than the {least} GB NekoServer needs, but it may fill up soon: a drive '
+        'of {better} GB or more is recommended for {purpose}.'
+    ),
+    'media': (
+        'The media and backups drive has {free} free. That is more than the {least} GB NekoServer needs, but it may fill up '
+        'soon: a drive of {better} GB or more is recommended for {purpose}.'
+    ),
+    'one': (
+        'The one drive of this server has {free} free. That is more than the {least} GB NekoServer needs, but it may fill up '
+        'soon: a drive of {better} GB or more is recommended for the apps, your files and the backups together.'
+    ),
+}
+
+
 def assess(
     config,
     free=free_bytes,
@@ -321,36 +354,23 @@ def assess(
 
     # Only what each drive holds on this server.
     checks = (
-        ('apps drive', data, SSD, drive_holds(config, 'data_ssd')),
-        ('media and backups drive', media, HDD, drive_holds(config, 'media_hdd')),
+        ('apps', data, SSD, drive_holds(config, 'data_ssd')),
+        ('media', media, HDD, drive_holds(config, 'media_hdd')),
     )
     if (same or same_filesystem)(data, media):
         # Both kept on one filesystem (the disk Linux runs from): its room is
         # counted once, against what both need together.
         both = (SSD[0] + HDD[0], SSD[1] + HDD[1])
-        checks = (
-            (
-                'disk that holds both the apps and the media',
-                data,
-                both,
-                'the apps, your files and the backups together',
-            ),
-        )
+        checks = (('one', data, both, ''),)
     for name, path, (minimum, recommended), purpose in checks:
         space = free(path)
         if space < minimum * GIB:
-            stop.append(
-                f'The {name} has only {gib(space)} free. NekoServer needs at least '
-                f'{minimum} GB there for {purpose}. Free up space or choose a bigger drive.'
-            )
+            stop.append(filled(TOO_LITTLE[name], free=gib(space), least=minimum, purpose=purpose))
         # The recommendation is a drive size as sold (500 GB is 465 GiB, less once
         # formatted): an empty drive of that size passes, so a new "500 GB" HDD is never
         # warned about as too small.
         elif space < recommended * SOLD_AS_FREE:
-            warn.append(
-                f'The {name} has {gib(space)} free. That meets the minimum of {minimum} GB free, but a drive of '
-                f'{recommended} GB or more is recommended for {purpose}; it will fill up sooner.'
-            )
+            warn.append(filled(LESS_ROOM[name], free=gib(space), least=minimum, better=recommended, purpose=purpose))
             named.append(name)
     stop += installed_elsewhere(config, free)
     # The archive also keeps photos deleted from Immich and earlier versions.
@@ -370,9 +390,8 @@ def assess(
         if free_now < needed:
             warn.append(
                 f'The offline backup drive has {gib(free_now)} free. The next weekly copy still has to add '
-                f'{gib(pending)} ({usb_pending_words(config)}); '
-                f'{gib(needed)} or more free is recommended so it fits and has room to grow. '
-                'Free up space on it or use a bigger one.'
+                f'{gib(pending)} ({usb_pending_words(config)}), and {gib(needed)} or more free is recommended so there is '
+                'room for later copies too. Use a bigger drive for it, or free up space on it.'
             )
             named.append('offline backup drive')
     return stop, warn
@@ -385,9 +404,7 @@ def usb_pending_words(config):
     photos = immich_wanted(config)
     cloud = nextcloud_enabled(config)
     return listed(
-        ['photos and versions from the HDD archive', 'photos not archived yet'] * photos
-        + ['Nextcloud files'] * cloud
-        + ['a database copy'] * photos
+        ['photos not on that drive yet'] * photos + ['Nextcloud files'] * cloud + ['a database copy'] * photos
     )
 
 
@@ -442,8 +459,8 @@ def installed(config):
 
 
 MEASURING = (
-    'Drive space: adding up your photos and Nextcloud files. With many of them, on a hard disk, this takes a few '
-    'minutes; setup is at work, and nothing needs to be pressed.'
+    'Drive space: setup adds up the size of your photos and Nextcloud files. With many files this can take a few minutes. '
+    'You do not need to press anything.'
 )
 
 
@@ -581,7 +598,7 @@ def accepted_ahead(config, named):
 
 def run(ctx, prompt=input, output=print):
     if not ctx.apply:
-        ctx.log('Capacity check runs after the drives are chosen')
+        ctx.log('Drive space: setup checks it once the drives are chosen.')
         return
     rerun = installed(ctx.config)
     said_measuring(ctx)
@@ -593,17 +610,17 @@ def run(ctx, prompt=input, output=print):
         for line in stop + warn:
             ctx.log('Drive space: ' + line)
         if not (stop or warn):
-            ctx.log('Drive space: enough on every drive')
+            ctx.log('Drive space: every drive has enough.')
         return
     if stop:
         raise RuntimeError(' '.join(stop))
     if not warn:
-        ctx.log('Drive space: enough on every drive')
+        ctx.log('Drive space: every drive has enough.')
         return
     for line in warn:
         ctx.log('Drive space: ' + line)
     if accepted_ahead(ctx.config, named):
-        ctx.log('Drive space: you chose to go on with this on the storage page, before the install started')
+        ctx.log('Drive space: you chose on the storage page to go on with this.')
         return
     if not guided_setup.interactive(ctx):
         return
@@ -611,5 +628,5 @@ def run(ctx, prompt=input, output=print):
         return
     return {
         'status': 'needs_setup',
-        'reason': 'Setup stopped at the drive space check. Free up space or choose bigger drives, then run setup again',
+        'reason': 'You chose to stop at the drive space check. Free up space or choose bigger drives, then run setup again.',
     }

@@ -196,7 +196,9 @@ class JobTimesTests(unittest.TestCase):
             job_times({'backup_times': 'early'})
         with self.assertRaises(RuntimeError) as caught:
             job_times({'app_backup': {'time': 'noon'}})
-        self.assertIn('app_backup.time must be HH:MM', str(caught.exception))
+        self.assertIn(
+            '"time" under "app_backup" in my-config.json must be a time of day as HH:MM', str(caught.exception)
+        )
         with self.assertRaises(RuntimeError):
             job_times({'photos': {'backup_weekday': 'Fun'}})
 

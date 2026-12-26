@@ -403,7 +403,7 @@ class MediaFoldersTests(unittest.TestCase):
         self.assertEqual(answer['state'], 'refused')
         self.assertIn("The apps' account", answer['message'])
         self.assertIn('cannot read', answer['message'])
-        self.assertIn('On the NAS, give this PC', answer['message'])
+        self.assertIn('On the NAS, give this server', answer['message'])
         self.assertNotIn('placement', self.pc.settings())
         self.assertNotIn(existing_media.BEGIN, self.pc.fstab.read_text())
         self.assertEqual(self.pc.calls(), [c for c in self.pc.calls() if c.startswith('findmnt')])
@@ -631,7 +631,7 @@ class MediaFoldersTests(unittest.TestCase):
         music.assert_called_once()  # the nightly music copy follows the settings too
         page.assert_called_once()  # the dashboard's own copy too (a drive it now watches)
         waited.assert_called_once()  # and the drives drive-return waits for
-        self.assertIn('Backups: settings brought up to date', out['log'])
+        self.assertIn('Backups: brought up to date.', out['log'])
 
     def test_the_hourly_media_check_gets_the_new_folders_at_once(self):
         """The hourly check of the apps gets the new settings at once; with its own old copy
@@ -657,7 +657,7 @@ class MediaFoldersTests(unittest.TestCase):
         ):
             media_locations.jobs(config, out)
         self.assertEqual(json.loads(monitor.read_text()), config)
-        self.assertIn('Media monitor: settings brought up to date', out['log'])
+        self.assertIn('App connection checks: brought up to date.', out['log'])
 
     def test_a_drive_holding_only_a_made_folder_is_one_the_jobs_and_the_dashboard_watch(self):
         """An Extra drive with only a films folder on it is watched: pulled and plugged in
@@ -799,8 +799,8 @@ class MediaFoldersTests(unittest.TestCase):
         self.assertEqual(
             answer['next'],
             [
-                "Jellyfin's library was not updated: Jellyfin did not answer (HTTP 503). Check that Jellyfin runs "
-                '(Your apps), then run setup again.'
+                "Jellyfin's library was not updated. Check that Jellyfin runs on the Apps "
+                'page, then run setup again. The error: Jellyfin did not answer (HTTP 503)'
             ],
         )
         self.assertEqual(answer['failed'], ['jellyfin'])
@@ -861,8 +861,8 @@ class MediaFoldersTests(unittest.TestCase):
         self.assertEqual(
             out['next'],
             [
-                "Jellyfin's library was not updated: Library API/path check failed. Check that Jellyfin runs "
-                '(Your apps), then run setup again.',
+                "Jellyfin's library was not updated. Check that Jellyfin runs on the Apps "
+                'page, then run setup again. The error: Library API/path check failed',
                 'Jellyfin: Remove "Shows (your folder)"',
             ],
         )
@@ -1031,7 +1031,7 @@ class MediaFoldersTests(unittest.TestCase):
         # Said where the page shows the next steps, not only in the log.
         (step,) = answer['next']
         self.assertIn('still connected', step)
-        self.assertIn('Restart the PC', step)
+        self.assertIn('Restart the server', step)
         # Closed to new files meanwhile: nothing more is saved in a folder taken away.
         self.assertIn([self.pc.point(), 'remount,bind,ro'], self.pc.load_state()['remounts'])
 
@@ -1454,7 +1454,7 @@ class DriveFolderTests(unittest.TestCase):
             self.assertEqual(media_locations.run(self.pc.kept, request, self.pc.own, quiet=True), 0)
         said = json.loads((self.pc.control / 'result.json').read_text())
         self.assertEqual(said['state'], 'partial')
-        self.assertIn('the switch to the extra room waits while a change on the Drives page', said['message'])
+        self.assertIn('A change on the Drives page is not finished yet', said['message'])
         self.assertEqual(self.pc.settings(), before)
         self.assertEqual([c for c in self.pc.calls() if c.startswith('docker compose')], restarts)
 
@@ -1487,7 +1487,7 @@ class DriveFolderTests(unittest.TestCase):
         self.assertTrue(answer['message'].startswith('An app update or the monthly check is not finished'), answer)
         said = json.loads((self.pc.control / 'result.json').read_text())
         self.assertEqual(said['state'], 'partial', said)
-        self.assertIn('the switch to the extra room waits while an app update', said['message'])
+        self.assertIn('An app update or the monthly check is not finished yet', said['message'])
         self.assertEqual(self.pc.settings(), before)
 
     def test_the_timers_run_refused_leaves_the_persons_last_answer_on_the_page(self):

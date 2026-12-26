@@ -35,7 +35,7 @@ from recovery_tools import lock
 # account_credentials: Nextcloud's administrator password is chosen there before it
 # is installed (the other apps get their accounts afterwards, in the accounts step).
 DEPENDENCIES = ['docker', 'recovery', 'account_credentials']
-DESCRIPTION = 'Personal cloud with SSD application state and HDD files'
+DESCRIPTION = 'Install Nextcloud: your own cloud for files, calendars and contacts'
 HTML, POSTGRES = 'appdata/nextcloud/html', 'appdata/nextcloud/postgres'  # under the data SSD
 ROOT_UID = 0  # setup files must belong to root (tests run as a normal user)
 
@@ -43,26 +43,41 @@ ROOT_UID = 0  # setup files must belong to root (tests run as a normal user)
 def options(config):
     opts = config.get('nextcloud', {})
     if not isinstance(opts, dict) or type(opts.get('enabled', True)) is not bool:
-        raise RuntimeError('Invalid Nextcloud options')
+        raise RuntimeError(
+            '"nextcloud" in my-config.json must be a group of settings, {...}, and its "enabled" true or false. Setup stops '
+            'until it is fixed.'
+        )
     image = opts.get('image', 'auto')
     if image != 'auto' and (
         not isinstance(image, str) or not re.fullmatch(r'nextcloud:[1-9]\d(?:\.\d+){0,2}-apache', image)
     ):
-        raise RuntimeError('Use auto or a versioned nextcloud Apache image')
+        raise RuntimeError(
+            '"image" under "nextcloud" in my-config.json must be "auto" or an Apache image with its version, such as '
+            '"nextcloud:31-apache". Setup stops until it is fixed.'
+        )
     hosts = opts.get('trusted_hosts', ['localhost', '127.0.0.1'])
     if (
         not isinstance(hosts, list)
         or not hosts
         or any(not isinstance(h, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.-]*(?::\d{1,5})?', h) for h in hosts)
     ):
-        raise RuntimeError('Explicit Nextcloud trusted hosts required; no wildcard')
+        raise RuntimeError(
+            '"trusted_hosts" under "nextcloud" in my-config.json must be a list of names or addresses, such as '
+            '["localhost", "127.0.0.1"], without * . Setup stops until it is fixed.'
+        )
     url = opts.get('public_url', '')
     if url and (not isinstance(url, str) or not re.fullmatch(r'https://[A-Za-z0-9][A-Za-z0-9.-]*(?::\d{1,5})?', url)):
-        raise RuntimeError('Nextcloud public_url must be an HTTPS origin')
+        raise RuntimeError(
+            '"public_url" under "nextcloud" in my-config.json must be an address such as https://cloud.example.com, with '
+            'nothing after the name (a port may follow). Setup stops until it is fixed.'
+        )
     if not isinstance(opts.get('admin_user', 'admin'), str) or not re.fullmatch(
         r'[A-Za-z][A-Za-z0-9_-]{0,31}', opts.get('admin_user', 'admin')
     ):
-        raise RuntimeError('Invalid Nextcloud administrator name')
+        raise RuntimeError(
+            '"admin_user" under "nextcloud" in my-config.json must start with a letter and have at most 32 letters, digits, '
+            '_ or -. Setup stops until it is fixed.'
+        )
     return opts
 
 
@@ -87,7 +102,9 @@ def image_for_release(release):
     Docker image can lag the GitHub release by days, which would fail the install."""
     match = re.fullmatch(r'v(\d+)\.(\d+)\.(\d+)', release.get('tag_name', ''))
     if not match or release.get('prerelease') or release.get('draft'):
-        raise RuntimeError('GitHub did not answer with a stable Nextcloud release. Run setup again later')
+        raise RuntimeError(
+            'Setup could not find out which Nextcloud release is current, because GitHub gave no usable answer. Run setup again later.'
+        )
     major, minor, patch = (int(x) for x in match.groups())
     if minor == 0 and patch < 2:
         major -= 1
@@ -130,8 +147,8 @@ def adopt_admin(opts, owned, chosen, persist, log):
     opts['admin_user'] = installed
     persist()
     log(
-        'Nextcloud: the administrator\'s name in my-config.json was taken from the installed Nextcloud '
-        '(the settings were made anew or for an earlier server; the SSD was kept)'
+        "Nextcloud: my-config.json did not name the administrator of the Nextcloud on the apps drive. Setup put that name "
+        'in it.'
     )
     return True
 
@@ -175,9 +192,9 @@ def files_folder_given_back(config, log, note=None):
         os.chown(files / marker, WWW_DATA, WWW_DATA, follow_symlinks=False)
     os.chown(files, WWW_DATA, WWW_DATA, follow_symlinks=False)
     log(
-        'Nextcloud: its files folder on the HDD was empty (a new HDD?): made Nextcloud\'s own again, so it '
-        'starts with no files. Get them back with  sudo bash install.sh --recover  (Nextcloud files, from '
-        'the USB drive), then upload them again in Nextcloud.'
+        'Nextcloud: its files folder on the media drive was empty, as on a new drive. Setup made it Nextcloud\'s own '
+        'again, so Nextcloud starts with no files. To get yours back, run  sudo bash install.sh --recover  and choose '
+        '"Nextcloud files", then upload them again in Nextcloud.'
     )
     return True
 
@@ -198,8 +215,8 @@ def recovery_pending(config, note, log):
         note.unlink()
         return False
     log(
-        'Nextcloud: an earlier setup gave its files folder back on this HDD but stopped before making its '
-        'accounts\' folders; finishing that now'
+        "Nextcloud: an earlier setup stopped before it had made the accounts' folders on the new media drive. Setup "
+        'finishes that now.'
     )
     return True
 
@@ -240,15 +257,23 @@ FOLDERS_NOT_READY = {
         'refused: {accounts}. Run  sudo bash install.sh  again: it tries them again.'
     ),
 }
+FOLDERS_MADE = {
+    'one': 'Nextcloud: the folder of its {count} account is on the new drive again, so uploads work.',
+    'other': 'Nextcloud: the folders of its {count} accounts are on the new drive again, so uploads work.',
+}
+MISSING_FOLDERS_MADE = {
+    'one': 'Nextcloud: {count} account had no folder on the drive. Setup made it, so uploads to that account work.',
+    'other': 'Nextcloud: {count} accounts had no folder on the drive. Setup made them, so uploads to those accounts work.',
+}
 # Nextcloud's first-start install ran out of time, by its minutes.
 INSTALL_TOO_LONG = {
     'one': (
-        'Nextcloud did not finish installing within {count} minute, so setup stops here. Its log:  sudo docker '
-        'logs neko-nextcloud-nextcloud-1'
+        'Nextcloud did not finish installing within {count} minute, so this part of setup stops here. It may only be slow: run setup '
+        'again in a few minutes. If this comes back, its log says why:  sudo docker logs neko-nextcloud-nextcloud-1'
     ),
     'other': (
-        'Nextcloud did not finish installing within {count} minutes, so setup stops here. Its log:  sudo docker '
-        'logs neko-nextcloud-nextcloud-1'
+        'Nextcloud did not finish installing within {count} minutes, so this part of setup stops here. It may only be slow: run setup '
+        'again in a few minutes. If this comes back, its log says why:  sudo docker logs neko-nextcloud-nextcloud-1'
     ),
 }
 UNLISTED = (
@@ -343,10 +368,7 @@ def account_folders_given_back(base, files, log, run=subprocess.run):
     (naming the accounts left) otherwise, so the recovery note stays for the next run."""
     named = listed_accounts(base, run)
     folders_made(base, files, named, run)
-    log(
-        f'Nextcloud: the folders of its {len(named)} account(s) were made on the new drive and its file list '
-        'refreshed, so uploads work again'
-    )
+    log(counted(len(named), FOLDERS_MADE))
     return len(named)
 
 
@@ -366,13 +388,16 @@ def account_folders_missing(base, files, log, run=subprocess.run):
         if missing:
             folders_made(base, files, missing, run)
     except RuntimeError as error:
-        log(f'Nextcloud: could not check that every account has its folder on the drive. {error}')
+        log(
+            filled(
+                'Nextcloud: setup could not check that every account has its folder on the drive, so uploads to one may '
+                'be refused. Run setup again to check once more. {error}',
+                error=str(error),
+            )
+        )
         return 0
     if missing:
-        log(
-            f'Nextcloud: {len(missing)} account(s) its database lists had no folder on the drive (a database '
-            'copy put back?): made and their file lists refreshed, so their uploads work'
-        )
+        log(counted(len(missing), MISSING_FOLDERS_MADE))
     return len(missing)
 
 
@@ -403,6 +428,9 @@ def account_folders(base, config, folder, fresh, given_back, log):
         account_folders_missing(base, safe_path(cloud_files(config)), log)
 
 
+SCAN_ERRORS = {'one': 'its file scan found {count} error', 'other': 'its file scan found {count} errors'}
+
+
 def scanned(base, name, run=subprocess.run):
     """Why refreshing the file list of the account `name` did not work, or None."""
     argv = base + ['exec', '-T', '-u', 'www-data', 'nextcloud', 'php', 'occ', 'files:scan', '--', name]
@@ -415,7 +443,7 @@ def scanned(base, name, run=subprocess.run):
     errors = scan_errors(done.stdout or '')
     if errors is None:
         return 'its file scan did not say how it went'
-    return f'its file scan found {errors} error(s)' if errors else None
+    return counted(errors, SCAN_ERRORS) if errors else None
 
 
 def settings_changed(recorded, wanted):
@@ -446,7 +474,7 @@ def after_drives_move(config, recorded, log):
     moved = storage_jobs.moved_here(config, 'cloud')
     if not moved or recorded.get('media_mount') != str(moved[0]) or str(files_root(config, 'cloud')) != str(moved[1]):
         return recorded
-    log(f'Nextcloud: its files are on {moved[1]} now (moved from the Drives page)')
+    log(f'Nextcloud: its files are on {moved[1]} now, moved there on the Drives page.')
     return {**recorded, 'media_mount': str(moved[1])}
 
 
@@ -626,7 +654,7 @@ def finish_install(base, log, run=subprocess.run, wait=900, sleep=time.sleep, no
         if now() > deadline:
             raise RuntimeError(counted(wait // 60, INSTALL_TOO_LONG))
         sleep(10)
-    log('Nextcloud: its first-start install did not finish (its database was out of reach then); finishing it now')
+    log('Nextcloud: its installation did not finish at its first start. Setup finishes it now.')
     checked_run(
         base + ['exec', '-T', '-u', 'www-data', 'nextcloud', 'sh', '-c', INSTALL],
         1800,
@@ -635,8 +663,8 @@ def finish_install(base, log, run=subprocess.run, wait=900, sleep=time.sleep, no
     found = status(base, run)
     if not (found and found.get('installed')):
         raise RuntimeError(
-            'Nextcloud still reports "not installed" after finishing its install. Its log:  '
-            'sudo docker logs neko-nextcloud-nextcloud-1'
+            'Nextcloud could not finish its installation, so it does not work yet and this part of setup stops here. Run setup again. '
+            'If this comes back, its log says why:  sudo docker logs neko-nextcloud-nextcloud-1'
         )
     return True
 
@@ -655,19 +683,17 @@ def stop_installed(ctx, run_command=None, hold=None, journal=None):
     folder = Path(ctx.config['data_mount']) / 'compose/nextcloud'
     manifest, env = folder / 'compose.yaml', folder / '.env'
     if not manifest.is_file():
-        ctx.log('Nextcloud: turned off and not installed; nothing to do')
+        ctx.log('Nextcloud: switched off, and not installed.')
         return
     if not ctx.apply:
-        ctx.log('Nextcloud: turned off; --apply stops its containers and keeps its data')
+        ctx.log(
+            'Nextcloud: switched off. This run only looked: when setup installs, it stops Nextcloud and keeps its files.'
+        )
         return
     journal = Path(journal or MAINTENANCE_JOURNAL)  # looked up now (tests point it elsewhere)
     with (hold or lock)(ctx.config):
         if journal.exists():
-            raise RuntimeError(
-                'A monthly update stopped half way. The next monthly maintenance finishes it (or undoes '
-                'it), and that starts Nextcloud again. Run  sudo bash install.sh  again after it has '
-                'finished to turn Nextcloud off.'
-            )
+            raise RuntimeError(filled(neko_common.UPDATE_HALF_WAY, app='Nextcloud'))
         base = [
             'docker',
             '--host',
@@ -684,28 +710,35 @@ def stop_installed(ctx, run_command=None, hold=None, journal=None):
     try:
         folder = cloud_files(ctx.config)
     except (KeyError, RuntimeError):
-        folder = 'their folder on the drive chosen for them'  # settings without the drives: said in words
-    ctx.log(TURNED_OFF.format(folder=folder))
+        ctx.log(TURNED_OFF_NO_DRIVES)  # settings without the drives
+        return
+    ctx.log(filled(TURNED_OFF, folder=technical(str(folder))))
 
 
 # What switching Nextcloud off keeps and what stops: the person is told where the files
 # are now and that the weekly USB copy stops taking them.
+SWITCHED_BACK_ON = (
+    ' The weekly USB copy no longer copies Nextcloud files. To start Nextcloud again as it was, run  sudo bash install.sh  '
+    "and switch Personal files on again on setup's first page."
+)
 TURNED_OFF = (
-    'Nextcloud: turned off. Its containers are stopped. Kept: your files (in {folder}), its database, '
-    'and the copies already on the USB drive (the recovery menu still restores them). The weekly USB copy no '
-    'longer copies Nextcloud files. To start it again as it was, switch Personal files back on on setup\'s '
-    'first page and run  sudo bash install.sh.'
+    'Nextcloud is switched off and stopped. Your files (in {folder}), its database and the copies already on the USB drive '
+    'stay, and the recovery menu can still restore those copies.' + SWITCHED_BACK_ON
+)
+TURNED_OFF_NO_DRIVES = (
+    'Nextcloud is switched off and stopped. Your files, its database and the copies already on the USB drive stay, and the '
+    'recovery menu can still restore those copies.' + SWITCHED_BACK_ON
 )
 
 
 # A folder a new Nextcloud would use holds something already (another install's files or
 # database): it is never written over nor made Nextcloud's without you.
 EARLIER_DATA = (
-    'Nextcloud is not set up yet, but {folder} already holds files (from another or an earlier Nextcloud, '
-    'say). Setup never writes over them. To start a new, empty Nextcloud, move that folder away (sudo mv '
-    '{folder} {folder}.before), run setup again, and copy your files into Nextcloud afterwards. To bring '
-    'back this server\'s own Nextcloud after a new SSD instead, run  sudo bash install.sh  yourself: setup '
-    'offers it when this server\'s backup is on the HDD (RECOVERY.md, "The SSD or the HDD broke")'
+    'Nextcloud is not set up yet, but the folder {folder} already holds files, perhaps from an earlier Nextcloud. Setup '
+    'never writes over them, so this part of setup stops here. To start with a new, empty Nextcloud, move that folder away with  sudo mv '
+    "{folder} {folder}.before , run setup again, and upload your files in Nextcloud afterwards. To bring back this server's "
+    'own Nextcloud after a new apps drive, run  sudo bash install.sh  in a terminal on the server: setup offers it when '
+    "it finds this server's backup on the media drive (RECOVERY.md, \"The SSD or the HDD broke\")."
 )
 
 
@@ -716,11 +749,13 @@ def start_cut_off_setup_again(ctx, data, partial):
     for existing in (data / HTML, data / POSTGRES):
         if existing.exists() and any(safe_path(existing).iterdir()):
             raise RuntimeError(
-                'Nextcloud\'s install stopped half way, and it already has data. Setup leaves it as it is, so you can look at it first'
+                f'Setting up Nextcloud stopped half way earlier, and its folder {existing} already holds data, so this part of setup '
+                'stops here and leaves it as it is. If you need nothing in that folder, move it away, then run setup '
+                'again: setup then installs Nextcloud anew.'
             )
     for leftover in partial:
         safe_path(leftover).unlink()
-    ctx.log('Nextcloud: finishing a setup that was interrupted')
+    ctx.log('Nextcloud: an earlier setup stopped half way. Setup finishes it now.')
 
 
 def first_install(ctx, opts, chosen, image, paths, found=None):
@@ -737,8 +772,10 @@ def first_install(ctx, opts, chosen, image, paths, found=None):
     for existing in (data / HTML, data / POSTGRES, cloud_files(config)):
         safe_path(existing)
         if existing.exists() and any(existing.iterdir()):
-            said = f'. {found}' if found and existing == cloud_files(config) else ''
-            raise RuntimeError(EARLIER_DATA.format(folder=existing) + said)
+            said = [filled(EARLIER_DATA, folder=technical(str(existing)))]
+            if found and existing == cloud_files(config):
+                said.append(found)
+            raise RuntimeError(' '.join(said))
     image = resolve_image(image)
     payload = json.dumps(model(config, image), indent=2) + '\n'
     for target, mode in (
@@ -782,7 +819,13 @@ def refuse_shared_env(env):
     """Nextcloud's .env holds its passwords: it must be root's own and closed to others."""
     safe_path(env)
     if env.stat().st_uid != ROOT_UID or env.stat().st_mode & 0o077:
-        raise RuntimeError('Nextcloud credentials must be private and root-owned')
+        raise RuntimeError(
+            filled(
+                "Nextcloud's file with its passwords, {file}, can be read or changed by other accounts, so this part of setup stops "
+                'here. Close it with  sudo chown root:root {file} && sudo chmod 600 {file} , then run setup again.',
+                file=technical(str(env)),
+            )
+        )
 
 
 def brought_up_to_date(ctx, owned, image, files):
@@ -795,17 +838,17 @@ def brought_up_to_date(ctx, owned, image, files):
     changed = settings_changed(after_drives_move(config, settings_of(owned), ctx.log), settings(config, image))
     if changed:
         raise RuntimeError(
-            f'Nextcloud\'s settings in my-config.json changed since it was installed ({changed}), and a '
-            'running Nextcloud is never reconfigured on a guess. Put the earlier values back, or change them '
-            'inside Nextcloud (occ config:system:set); the gateway steps set trusted hosts and the address '
-            'themselves, and the administrator\'s name cannot change after the install'
+            f"Nextcloud's settings in my-config.json changed since it was installed ({changed}). Setup does not change "
+            'an installed Nextcloud that way, so this part of setup stops here. Put the earlier values back in my-config.json, then run '
+            "setup again. (Setup sets Nextcloud's address and trusted hosts itself, and the administrator's name cannot "
+            'change after the installation.)'
         )
     if json.loads(manifest.read_text()) != model(config, image) or owned['model'] != model(config, image):
         # Same settings, another definition: this release changed how Nextcloud is run
         # (a container option, say). compose up applies it to the running containers.
         atomic_json(managed, {**owned, 'model': model(config, image), 'settings': settings(config, image)})
         atomic_write(manifest, json.dumps(model(config, image), indent=2) + '\n', 0o600)
-        ctx.log('Nextcloud: its container definition was brought up to date by this release (settings unchanged)')
+        ctx.log('Nextcloud: brought up to date with this NekoServer release. Your settings stay the same.')
 
 
 def compose_base(manifest, env):
@@ -853,7 +896,7 @@ def run(ctx):
     if not opts.get('enabled', True):
         return stop_installed(ctx)
     if not ctx.apply:
-        ctx.log('Nextcloud: private localhost:8088, SSD database/application, HDD cloud files')
+        ctx.log('This run only looked: Nextcloud was not changed.')
         return
     config = ctx.config
     verify_storage(config)
@@ -868,7 +911,10 @@ def run(ctx):
         image = opts.get('image', 'auto')
         chosen = account_store.get(config, 'nextcloud') if account_store.enabled(config) else None
         if account_store.enabled(config) and chosen is None:
-            raise RuntimeError('Complete the account_credentials prompts before Nextcloud setup')
+            raise RuntimeError(
+                'The login for Nextcloud is not chosen yet, so setup cannot install it. Run  sudo bash install.sh  in a '
+                'terminal on the server to choose it.'
+            )
         fresh = not manifest.exists()
         if fresh:
             # Only the SSD replaced: setup offers to bring this server's own Nextcloud back
@@ -896,5 +942,6 @@ def run(ctx):
             config['nextcloud']['image'] = image
             ctx.persist_config()
         ctx.log(
-            'Nextcloud started at localhost:8088. Administrator credentials are in the private account inventory when account setup is enabled. Configure trusted hosts/public_url for the chosen gateway before remote access.'
+            'Nextcloud is running. On this server it opens at http://localhost:8088 . Later steps set up its address for '
+            'your phones and other computers.'
         )

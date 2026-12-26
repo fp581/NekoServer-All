@@ -2054,7 +2054,7 @@ class SambaShareTests(unittest.TestCase):
 
         self.assertEqual(samba.validate_share('Media', 'library/My Movies'), Path('library/My Movies'))
         for bad in ('library\n   root preexec = /bin/sh -c x', 'library/%U', 'a\\b'):
-            with self.assertRaisesRegex(RuntimeError, 'may use only'):
+            with self.assertRaisesRegex(RuntimeError, 'its name may have only'):
                 samba.validate_share('Media', bad)
 
     def test_samba_shares_exactly_the_folders_named(self):

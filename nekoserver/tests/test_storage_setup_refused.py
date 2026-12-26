@@ -1,7 +1,7 @@
 """A move whose setup run refuses the new place.
 
 When photos are moved to an Extra drive and the settings switched, setup must not refuse
-because Immich's .env still names the old folder ("Existing Immich paths differ"): that
+because Immich's .env still names the old folder ("in other folders than my-config.json names"): that
 would leave the job half done (the settings and the copy on the new drive, Immich on the
 old folder) with a journal nothing clears. So:
 
@@ -35,7 +35,7 @@ import storage_jobs  # noqa: E402
 from modules import dashboard, nextcloud, photos, storage  # noqa: E402
 from tests.test_storage_jobs import ID, Jobs, last_result, saved_journal  # noqa: E402
 
-REFUSED = 'FAILED photos: Existing Immich paths differ'
+REFUSED = 'FAILED photos: in other folders than my-config.json names'
 # How a setup step ends the reason it refuses with (modules/storage.py and others): its own
 # promise, which a Drives job quoting it may not make for the job (Said.quoted).
 STEP_PROMISE = ' Nothing was changed.'
@@ -255,7 +255,7 @@ class UnswitchTests(Jobs):
             (self.root / f'state/setup-{ID}.log').write_text(setup_log(*lines, finished=finished))
             return storage_jobs.refused_place(job, kind)
 
-        self.assertTrue(refused('photos', 'PASS storage', 'FAILED photos: Existing Immich paths differ'))
+        self.assertTrue(refused('photos', 'PASS storage', 'FAILED photos: in other folders than my-config.json names'))
         self.assertTrue(refused('movies', 'FAILED gateway_lan: x', 'FAILED media: y'))
         self.assertTrue(refused('cloud', 'FAILED storage: the drive is not mounted'))
         self.assertTrue(refused('music', 'PASS storage', 'PASS media', finished=False))
@@ -366,20 +366,20 @@ class MovedHereTests(unittest.TestCase):
                 self.assertIn(f'UPLOAD_LOCATION={self.drive(to)}/photos/immich-library', content.splitlines())
                 self.assertIn('IMMICH_VERSION=v2.1.0', content.splitlines())
                 self.assertEqual(env.stat().st_mode & 0o777, 0o600)
-                self.assertIn('moved from the Drives page', said[0])
+                self.assertIn('moved there on the Drives page', said[0])
 
     def test_immich_still_refuses_settings_changed_by_hand(self):
         env, db = self.env(self.drive('ssd') / 'photos/immich-library')
         self.config['locations']['photos'] = 'd3'
-        with self.assertRaisesRegex(RuntimeError, 'Existing Immich paths differ'):
+        with self.assertRaisesRegex(RuntimeError, 'in other folders than my-config.json names'):
             self.immich_check(env, db, [])
         # A move of another kind, or one from another folder than the .env names: refused too.
         self.moving('music', 'ssd', 'd3')
-        with self.assertRaisesRegex(RuntimeError, 'Existing Immich paths differ'):
+        with self.assertRaisesRegex(RuntimeError, 'in other folders than my-config.json names'):
             self.immich_check(env, db, [])
         env, db = self.env(self.root / 'elsewhere/immich-library')
         self.moving('photos', 'ssd', 'd3')
-        with self.assertRaisesRegex(RuntimeError, 'Existing Immich paths differ'):
+        with self.assertRaisesRegex(RuntimeError, 'in other folders than my-config.json names'):
             self.immich_check(env, db, [])
 
     # ---- Nextcloud: its recorded settings name the drive ---------------------------------------
@@ -408,7 +408,7 @@ class MovedHereTests(unittest.TestCase):
         written, said = self.nextcloud_check('media')
         self.assertEqual(written['settings']['media_mount'], str(self.drive('d3')))
         self.assertEqual(written['model'], nextcloud.model(self.config, 'nextcloud:31.0.0-apache'))
-        self.assertTrue(any('moved from the Drives page' in line for line in said))
+        self.assertTrue(any('moved there on the Drives page' in line for line in said))
 
     def test_nextcloud_still_refuses_settings_changed_by_hand(self):
         self.config['locations']['cloud'] = 'd3'

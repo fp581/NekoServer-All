@@ -11,7 +11,7 @@ from neko_common import VERSION, safe_path, atomic_write, atomic_json, plain_fol
 from neko_common import mounted_here
 
 DEPENDENCIES = ['storage', 'capacity']
-DESCRIPTION = 'Preserve installer, templates and current configuration on the application SSD'
+DESCRIPTION = 'Keep a copy of NekoServer and your settings on the apps drive, for recovery'
 
 
 def bundle_files(project):
@@ -83,8 +83,8 @@ def set_aside(dest, log, new):
     dest.rename(aside)
     new.rename(dest)
     log(
-        f'The copy of NekoServer {VERSION} kept on the SSD was from other sources than this one (the same version, built or '
-        f'downloaded again): it is set aside at {aside} and this one takes its place'
+        f'The apps drive had another copy of NekoServer {VERSION}. This one takes its place, and the earlier one is at '
+        f'{aside}.'
     )
     return aside
 
@@ -139,11 +139,15 @@ def preserve(data, project, config, log=print):
     data = safe_path(data)
     project = safe_path(project)
     if not mounted_here(data):
-        raise RuntimeError('Mounted data SSD required for installer preservation')
+        raise RuntimeError(
+            f'The apps drive is not open at {data}, so setup cannot keep its recovery copy there and this part of setup stops here. Check that '
+            'the drive is connected, then run setup again: its drives step opens it.'
+        )
     dest = safe_path(data / 'installer' / 'releases' / ('v' + VERSION))
     if not (project / 'runtime/bin/nekoserver-runtime').is_file() or not (project / 'runtime/build.json').is_file():
         raise RuntimeError(
-            'The runtime is not built yet (runtime/bin, runtime/build.json): run  sudo bash install.sh, which builds it, then setup again'
+            "NekoServer's background program is not built yet (runtime/bin, runtime/build.json). Run  sudo bash install.sh : it "
+            'builds the program, then runs setup.'
         )
     files = bundle_files(project)
     payloads = {str(file.relative_to(project)): safe_path(file).read_bytes() for file in files}
@@ -156,9 +160,9 @@ def preserve(data, project, config, log=print):
     if differing:
         if not own_untouched(dest):
             raise RuntimeError(
-                f'The copy of NekoServer {VERSION} saved on the apps drive differs from this one ({differing[0]}) and is not '
-                f'as NekoServer wrote it (changed since, or without its manifest). If this one is the newer download, '
-                f'move the old copy away (sudo mv {dest} {dest}.old) and run setup again. A copy you changed yourself stays as it is'
+                f'The copy of NekoServer {VERSION} on the apps drive was changed after NekoServer saved it, and it differs '
+                f'from this one (in {differing[0]}). Setup does not overwrite it, so this part of setup stops here. If you do not need your '
+                f'changes, move that copy away with  sudo mv {dest} {dest}.old , then run setup again.'
             )
         new = dest.with_name(dest.name + INCOMING)
         if new.exists():
@@ -214,14 +218,14 @@ def keep_previous(saved, config, log=print, now=None):
     kept = sorted(folder.glob('config.previous-*.json'), key=lambda p: p.stat().st_mtime_ns)
     for old in kept[1 : -(PREVIOUS_KEPT - 1)] if len(kept) > PREVIOUS_KEPT else []:
         old.unlink()
-    log(f'The settings kept on the SSD were different; the earlier ones are kept at {previous}')
+    log(f'The copy of your settings on the apps drive is brought up to date. The one from before is at {previous}.')
 
 
 def run(ctx):
     if not ctx.apply:
-        ctx.log('Installer preservation available with --apply')
+        ctx.log('This run only looked: no recovery copy was made.')
         return
     dest = preserve(Path(ctx.config['data_mount']), Path(__file__).resolve().parents[1], ctx.config, ctx.log)
-    ctx.log(f'Installer preserved: {dest}/install.sh; config: {dest}/config.json')
+    ctx.log(f'A copy of NekoServer and of your settings is on the apps drive, for recovery: {dest}')
     # Future modules and retries use the persistent configuration copy.
     ctx.config_path = dest / SETTINGS_FILE

@@ -249,7 +249,7 @@ def private_https(status, addresses, routes, probe=gateway_tools.https_answers, 
             'https',
             FAIL,
             'The certificate is there, but the address of ' + ', '.join(silent) + ' does not answer.',
-            f'Open the app on this PC to see that it runs. {SETUP_AGAIN} if it does not.',
+            f'Open the app on this server to see that it runs. {SETUP_AGAIN} if it does not.',
             **parts,
         )
     waiting = [gateway_tools.APPS[app][0] for app, answer in parts['answers'].items() if answer == UNKNOWN]
@@ -261,7 +261,7 @@ def private_https(status, addresses, routes, probe=gateway_tools.https_answers, 
             'See each app below for why its address is off.',
             **parts,
         )
-    return row('https', PASS, "Every selected app's private HTTPS address answers from this PC.", **parts)
+    return row('https', PASS, "Every selected app's private HTTPS address answers from this server.", **parts)
 
 
 def _tailscale_says():
@@ -418,7 +418,7 @@ def app_row(more, login_reason, answer):
         step = f'{SETUP_AGAIN}: its phone step switches the address on.'
         return row('app:' + app, FAIL, why, step, route_reason=why, **more)
     if answer == FAIL:
-        why = f'The address of {title} is on, but does not answer from this PC.'
+        why = f'The address of {title} is on, but does not answer from this server.'
         return row('app:' + app, FAIL, why, 'See "private HTTPS addresses" above.', route_reason='', **more)
     why = f'{title}: login verified, address on' + (' and answering.' if answer == PASS else '.')
     return row('app:' + app, PASS, why, route_reason='', **more)

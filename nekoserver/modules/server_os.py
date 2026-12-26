@@ -515,7 +515,7 @@ def run(context):
 # A sleep setting of someone else's, which setup does not overwrite.
 OWN_SLEEP_SETTING = (
     'This server has a sleep setting of its own that setup does not overwrite, so it cannot switch sleep off and '
-    'stops here: {file}. Move it aside, then run setup again.'
+    'this part of setup stops here: {file}. Move it aside, then run setup again.'
 )
 
 
@@ -529,7 +529,7 @@ def refuse_files_of_others(definitions):
             raise RuntimeError(
                 filled(
                     'A settings file that setup would write is already there and is not NekoServer\'s, so setup leaves it '
-                    'as it is and stops here: {file}. Move it aside, then run setup again.',
+                    'as it is and this part of setup stops here: {file}. Move it aside, then run setup again.',
                     file=technical(str(path)),
                 )
             )
@@ -552,7 +552,7 @@ def hdd_policy_off(context):
             raise RuntimeError(
                 filled(
                     'A service for the media drive\'s power setting is there and is not NekoServer\'s, so setup leaves '
-                    'it as it is and stops here: {file}. Move it aside, then run setup again.',
+                    'it as it is and this part of setup stops here: {file}. Move it aside, then run setup again.',
                     file=technical(str(previous)),
                 )
             )

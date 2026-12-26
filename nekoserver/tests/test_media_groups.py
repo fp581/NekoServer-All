@@ -365,7 +365,7 @@ class StepTests(unittest.TestCase):
             mounts.assert_not_called()
         # A list that names something else is still refused.
         wrong = context({**settings(), 'media': {'services': ['plex']}})
-        with self.assertRaisesRegex(RuntimeError, 'media.services must be a list of known services'):
+        with self.assertRaisesRegex(RuntimeError, '"services" under "media" in my-config.json must be a list'):
             media._run(wrong)
 
     def test_only_the_logins_it_signs_in_with_hold_up_connecting(self):
@@ -404,7 +404,7 @@ class StepTests(unittest.TestCase):
         ctx = context(config)
         self.assertIsNone(onboarding.run(ctx))
         self.assertIn(
-            'Connecting the apps: Movies and shows and the downloads are switched off, so there is nothing to connect',
+            'Connecting the apps: films and shows and the downloads are switched off, so there is nothing to connect.',
             ctx.logs,
         )
         with mock.patch('modules._schedules.retire') as retire:
@@ -427,7 +427,7 @@ class StepTests(unittest.TestCase):
         off = settings(**only('photos', 'movies'))
         ctx = context(off)
         self.assertIsNone(music.run(ctx))
-        self.assertIn('Music: switched off (Music (Navidrome) in setup); no music player to set up', ctx.logs)
+        self.assertIn('Music: switched off, so there is no music player to set up.', ctx.logs)
         with mock.patch('modules._schedules.retire') as retire:
             music_backup.run(context(off))
         self.assertIn('nekoserver-music-backup.timer', [Path(p).name for p in retire.call_args.args[0]])

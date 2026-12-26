@@ -107,7 +107,7 @@ class ComposeTests(unittest.TestCase):
                 family_library.run(SimpleNamespace(config=config('jellyfin'), apply=True, log=said.append))
             start.assert_not_called()
             stop.assert_called_once()
-            self.assertIn('waits for Tailscale', said[0])
+            self.assertIn('waiting for Tailscale', said[0])
 
 
 if __name__ == '__main__':

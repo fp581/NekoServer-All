@@ -43,6 +43,7 @@ from neko_common import (
     app_port,
     atomic_json,
     atomic_write,
+    command_failed,
     extra_drives,
     files_root,
     findmnt,
@@ -103,21 +104,21 @@ class Away(RuntimeError):
 
 
 REFUSALS = {
-    'not_a_folder': '{path} is not a folder on this PC. Type the folder as this PC sees it (for a NAS: where its '
-    'shared folder is opened here, not its network address).',
+    'not_a_folder': '{path} is not a folder on this server. Type the folder as this server sees it (for a NAS: the '
+    'folder where its shared folder is opened here, not its network address).',
     'unsafe': '{path} cannot be used: {why}.',
     'own': '{path} is inside NekoServer\'s own folders ({inside}). Those are used already; choose a folder of yours.',
     'holds_own': '{path} holds NekoServer\'s own folders ({inside}: {what}), which are used already. Choose a folder '
     'of yours inside it, beside them.',
-    'not_mounted': 'No drive or share is open at {mount} now, so {path} is an empty folder on this PC, not your '
-    '{what}. Switch the NAS or the drive on (or open it: mount it), then try again. Nothing was changed.',
+    'not_mounted': 'No drive or share is open at {mount} now, so {path} is an empty folder on this server, not '
+    'your {what}. Switch on the NAS or connect the drive, open (mount) it, then try again. Nothing was changed.',
     'bare_mount_folder': '{path} is a folder on the system drive (the drive Linux runs from), in the place where '
     'drives and shares are opened, and nothing is open there now. Open the drive or the share first, then try again.',
     'not_permanent': '{mount} is connected only until the next restart (it is not in /etc/fstab), so the apps would '
     'lose {path} then. Make it permanent first (Disks: "Mount at system startup", or a line in /etc/fstab), then '
     'try again.',
-    'unreadable': 'The apps\' account ({uid}:{gid}) cannot read {path} ({said}). NekoServer never changes the '
-    'permissions of your folder. {fix}',
+    'unreadable': 'The apps\' account ({uid}:{gid}) cannot read {path}, so the apps could not show your files. '
+    'NekoServer never changes the permissions of your folder. {fix} The reason given: {said}.',
     'whitespace_share': 'The shared folder {share} is opened at a folder with a space in its name ({mount}). '
     'NekoServer cannot write that into /etc/fstab. Open it at a folder without spaces, then try again.',
     'nekoserver_drive': '{path} is on the drive you chose as {role}. Setup opens that drive itself, at {base}, so '
@@ -134,12 +135,12 @@ NO_NEW_FILES = {
     'changes the permissions of your folder. {fix} Or choose another folder for new {what}.',
     'owner': 'A file the apps\' account ({uid}:{gid}) wrote to {path} belongs to {said} there: the NAS maps every '
     'account to one of its own, and the apps could not change their own files later. Switch that mapping off '
-    'for this PC on the NAS, or choose another folder for new {what}.',
+    'for this server on the NAS, or choose another folder for new {what}.',
     # A drive from Windows or a camera: see FIX_WINDOWS.
     'windows': 'A file the apps\' account ({uid}:{gid}) wrote to {path} belongs to {said} there, so the apps '
     'could not change their own files later. {fix} Or choose another folder for new {what}.',
 }
-FIX_ON_NAS = 'On the NAS, give this PC (or the account {uid}:{gid}) access to the shared folder.'
+FIX_ON_NAS = 'On the NAS, give this server (or the account {uid}:{gid}) access to the shared folder.'
 FIX_LOCAL = 'Give the account {uid}:{gid} access to it yourself (for example add it to the folder\'s group).'
 # A drive from Windows or a camera (NTFS, exFAT, FAT) keeps no Linux owners or
 # permissions: whoever mounted it owns every file, and chown, chmod or a group change
@@ -148,7 +149,7 @@ FIX_LOCAL = 'Give the account {uid}:{gid} access to it yourself (for example add
 FIX_WINDOWS = (
     'The drive is formatted for Windows (NTFS, exFAT or FAT), which keeps no Linux owners: its owner is set when '
     'it is mounted. Add  uid={uid},gid={gid}  to its mount options (Disks: "Edit Mount Options", or its line in '
-    '/etc/fstab), restart the PC, then try again.'
+    '/etc/fstab), restart the server, then try again.'
 )
 # How such a drive shows when mounted (ntfs-3g and exFAT's FUSE driver show as fuseblk).
 WINDOWS_STYLE = ('ntfs', 'ntfs3', 'exfat', 'vfat', 'msdos', 'fuseblk')
@@ -916,7 +917,7 @@ FSTAB_UNENDED = (
     + BEGIN
     + ') but not the line that ends that part ('
     + END
-    + '), so setup cannot tell which lines below it are its own. Nothing was changed. Put the end line back '
+    + '), so setup cannot tell which lines below it are its own and did not change the file. Put the end line back '
     "after NekoServer's lines (or delete NekoServer's lines), then run setup again."
 )
 
@@ -1049,12 +1050,12 @@ def written_there(closed):
 
 
 STILL_CONNECTED = (
-    'The folder chosen before is still connected at {point} (an app has it open), so it was left. {written} '
-    'Restart the PC, then run setup again.'
+    'The folder chosen before is still connected at {point}, because an app has a file in it open. {written} '
+    'Restart the server, then run setup again.'
 )
 OTHER_FOLDER = (
-    'Your {what} were changed to {path}, but the folder chosen before is still connected to the library '
-    '(an app has it open). {written} Restart the PC, then run setup again.'
+    'Your {what} were changed to {path}, but the folder chosen before is still connected to the library, '
+    'because an app has a file in it open. {written} Restart the server, then run setup again.'
 )
 
 
@@ -1112,7 +1113,7 @@ def away_words(entry):
 def must_run(argv, timeout):
     done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
     if done.returncode:
-        raise RuntimeError(f'{" ".join(argv[:3])} failed: {(done.stderr or done.stdout)[-300:].strip()}')
+        raise RuntimeError(command_failed(argv, (done.stderr or done.stdout)[-300:].strip()))
     return done.stdout
 
 
@@ -1135,7 +1136,7 @@ def available(config, find=findmnt, kind=source_import.share_type, mounted=sourc
             written = written_there(not takes_new_files(point))
             reason = OTHER_FOLDER.format(what=WHAT[entry['holds']], path=entry['path'], written=written)
         elif not bound:
-            reason = f'{entry["path"]} is there, but not connected to the library yet; run setup again (or restart)'
+            reason = f'{entry["path"]} is there, but not connected to the library yet. Run setup again, or restart the server.'
         rows.append(
             {
                 'holds': entry['holds'],
@@ -1162,17 +1163,30 @@ def guard(config, category, **how):
 # ---- the libraries in the apps -------------------------------------------------------------
 
 
-NAME_TAKEN = '{app} already has a library called "{name}" for another folder; rename it in {app}, then run setup again'
+NAME_TAKEN = (
+    '{app} already has a library called "{name}" for another folder, so setup did not add yours. Rename that library '
+    'in {app}, then run setup again.'
+)
 WRONG_KIND = (
-    'Jellyfin has your folder {path} in the library "{name}", which is for {has}, not for {what}: they would not '
-    'be shown properly. In Jellyfin open Dashboard, Libraries and remove "{name}" (this deletes no files), then '
-    'run setup again; it makes the right library'
+    'Jellyfin has your folder {path} in the library "{name}", which is for {has}, not for {what}, so they would '
+    'not be shown properly. In Jellyfin open Dashboard, Libraries and remove "{name}" (this deletes no files), then '
+    'run setup again: it makes the right library.'
 )
-API_FAILED = 'Library API/path check failed; existing settings preserved'
+API_FAILED = (
+    'Setup could not check or add the library, because the app did not answer as expected. Check that the app runs, '
+    'then run setup again.'
+)
+NOT_ADDED_YET = 'This library is not there yet. Run setup again to add it.'
+NOT_ADMIN = (
+    "The login saved for Navidrome is not an administrator's, so setup cannot add your music folder. Give that account "
+    'administrator rights in Navidrome (Settings, Users), then run setup again.'
+)
+NO_ADMIN_YET = (
+    'Navidrome has no saved administrator login yet, so setup cannot add your music folder. Run setup again: its '
+    'accounts step makes one.'
+)
 NAVIDROME_LIBRARIES = '/api/library'  # Navidrome's list of libraries, read and added to
-TOO_OLD = (
-    'This Navidrome cannot have a second music folder (it needs version 0.58 or newer); update it, then run setup again'
-)
+TOO_OLD = 'This Navidrome cannot have a second music folder (it needs version 0.58 or newer). Update it, then run setup again.'
 
 
 YOUR_FOLDER = '(your folder)'  # how a library of the person's own folder ends
@@ -1268,7 +1282,7 @@ def jellyfin_library(client, config, entry, kind, apply, how):
     if any(str(x.get('Name', '')).casefold() == name.casefold() for x in values):
         raise media_libraries.SetupRequired(NAME_TAKEN.format(app='Jellyfin', name=name))
     if not apply:
-        return media_libraries.row(check_name, 'needs_setup', 'Preview: library would be created')
+        return media_libraries.row(check_name, 'needs_setup', NOT_ADDED_YET)
     asked = {'name': name, 'collectionType': kind, 'paths': path, 'refreshLibrary': 'true'}
     client.call(
         '/Library/VirtualFolders?' + urllib.parse.urlencode(asked), 'POST', media_libraries.new_library_options()
@@ -1377,7 +1391,7 @@ def navidrome_listed(call, endpoint=NAVIDROME_LIBRARIES):
 NAVIDROME_USERS = '/api/user'  # Navidrome's users; <this>/<id>/library: the libraries one may play
 NOT_SHARED = (
     'Your own music folder is in Navidrome, but the login "{user}" could not be allowed to play it. In Navidrome '
-    'open Settings, Users, "{user}", tick the library "{name}" and save; then run setup again'
+    'open Settings, Users, "{user}", tick the library "{name}" and save, then run setup again.'
 )
 
 
@@ -1491,10 +1505,11 @@ def navidrome_api(username, password, base=NAVIDROME, opener=None):
         signed = navidrome_send(opener, base + '/auth/login', 'POST', login, {})
     except (RuntimeError, LookupError):
         raise media_libraries.SetupRequired(
-            'Navidrome did not accept its administrator login; run setup again once the saved login works'
+            "Navidrome did not accept its saved administrator login, so setup could not add your music folder. Run setup "
+            'again: its accounts step checks the login and says what to change.'
         ) from None
     if not isinstance(signed, dict) or not signed.get('token') or signed.get('isAdmin') is not True:
-        raise media_libraries.SetupRequired('Navidrome\'s saved login is not an administrator\'s; a library needs one')
+        raise media_libraries.SetupRequired(NOT_ADMIN)
     token = {'X-ND-Authorization': 'Bearer ' + str(signed['token'])}
     return lambda method, endpoint, payload=None: navidrome_send(opener, base + endpoint, method, payload, token)
 
@@ -1508,7 +1523,7 @@ def music_libraries(config, apply=False, api=navidrome_api, **how):
     saved = account_store.get(config, 'navidrome', verified=True)
     try:
         if not saved:
-            raise media_libraries.SetupRequired('Navidrome\'s administrator login is not set up yet')
+            raise media_libraries.SetupRequired(NO_ADMIN_YET)
         call = api(saved['username'], saved['password'])
     except media_libraries.SetupRequired as exc:
         return [media_libraries.row('navidrome:existing:music', 'needs_setup', str(exc))]

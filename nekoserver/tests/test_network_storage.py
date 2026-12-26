@@ -666,11 +666,11 @@ class DriveStepTests(unittest.TestCase):
 
         for record in ({'uuid': 'nas-1', 'network': {'transport': 'iscsi', 'wwn': '0xaaa'}}, {'uuid': 'nas-1'}):
             with self.assertRaisesRegex(
-                RuntimeError, 'The media and backups drive is on a NAS disk that Linux shows no WWN for'
+                RuntimeError, 'The media and backups drive is on a NAS disk without an identifier of its own'
             ):
                 storage.same_nas_disk(record, {'network': True, 'wwn': ''}, 'the media and backups drive')
         for photos in ({'external_backup_network': {'wwn': '0x6001'}}, {}):
-            with self.assertRaisesRegex(RuntimeError, 'shows no WWN for'):
+            with self.assertRaisesRegex(RuntimeError, 'without an identifier of its own'):
                 photo_backup.same_nas_disk(photos, '')
 
     def test_a_nas_disk_is_mounted_once_the_network_and_the_login_are_up(self):
@@ -957,7 +957,7 @@ class ReadOnlyCheckTests(unittest.TestCase):
                     self.check([], action=action)
                     self.assertEqual(self.order(), ['findmnt'])
                     said = '\n'.join(self.said)
-                    self.assertIn('never checks or repairs a shared folder from this PC', said)
+                    self.assertIn('never checks or repairs a shared folder from this server', said)
                     self.assertIn('Nothing was changed', self.said[-1])
 
     def test_a_check_that_finds_damage_changes_nothing_and_keeps_the_apps_stopped(self):

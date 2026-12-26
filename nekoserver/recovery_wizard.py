@@ -368,7 +368,7 @@ def folder_problem(path, avoid=(), refuse=(), made_later=None):
         pass
     except OSError as exc:
         # A place this PC may not look into (a NAS folder that refuses root, say): said, not a crash.
-        return f'That folder cannot be opened from this PC ({exc.strerror or exc}). Pick a folder on one of its own drives.'
+        return f'That folder cannot be opened from this server ({exc.strerror or exc}). Pick a folder on one of its own drives.'
     if not path.parent.is_dir() and path.parent != made_later:
         return 'The folder it would be in does not exist. Pick another.'
     return None
@@ -513,7 +513,7 @@ ACCEPTED_NOT_RESTORED = {
     'one': 'Not restored ({count} file): you accepted it as lost when fixing damaged backup copies.',
     'other': 'Not restored ({count} files): you accepted them as lost when fixing damaged backup copies.',
 }
-LEDGER_UNUSABLE = "This backup's checksum list could not be used ({problem}), so no file was checked."
+LEDGER_UNUSABLE = "This backup's checksum list could not be used, so no file was checked. {problem}"
 OTHER_BACKUP = 'Get them from {other}, if it has them.'
 FIX_LISTED = 'They are now listed for {fix}, which replaces them with a copy that still matches.'
 FIX_OFFERED = '{fix} replaces damaged or missing copies with a copy that still matches.'
@@ -1646,7 +1646,7 @@ class Usb:
         except subprocess.TimeoutExpired:
             raise RuntimeError(
                 filled(
-                    'this PC did not say within 30 seconds whether the USB drive is open at {folder}. Check that the '
+                    'this server did not say within 30 seconds whether the USB drive is open at {folder}. Check that the '
                     'drive is plugged in, then try again',
                     folder=technical(str(self.mount)),
                 )
@@ -1678,7 +1678,7 @@ class Usb:
         if not private_mount_options(found[1], self.fstype):
             raise RuntimeError(
                 filled(
-                    'the USB drive is open in a way that lets other accounts on this computer read it. Close it '
+                    'the USB drive is open in a way that lets other accounts on this server read it. Close it '
                     '(sudo umount {folder}) and try again. NekoServer then opens it privately',
                     folder=technical(str(self.mount)),
                 )
@@ -2674,18 +2674,18 @@ def app_versions(run, prompt, output):
     gone = versions_missing(ids or [])
     if gone is None:
         return False, (
-            'not put back: the program that runs the apps (Docker) is not installed or not running on this PC. '
+            'not put back: the program that runs the apps (Docker) is not installed or not running on this server. '
             'To put them back, install NekoServer first (sudo bash install.sh), then restore this snapshot again'
         )
     if ids is not None and not gone:
         return (
             False,
-            f'all {len(ids)} app versions this snapshot was made with are on this PC already, so none is put back',
+            f'all {len(ids)} app versions this snapshot was made with are on this server already, so none is put back',
         )
     found = (
-        'Which of the app versions in this snapshot are already on this PC could not be told.'
+        'Which of the app versions in this snapshot are already on this server could not be told.'
         if ids is None
-        else f'{len(gone)} of the {len(ids)} app versions this snapshot was made with are not on this PC.'
+        else f'{len(gone)} of the {len(ids)} app versions this snapshot was made with are not on this server.'
     )
     size = size_words(archive.stat().st_size)
     if asked('restore_app_versions', prompt, output, found=found, size=size):
@@ -3403,7 +3403,7 @@ def drive_facts(name, folder, found, config, writes, errors):
 
 
 SHARED_FOLDER = (
-    'NekoServer never checks or repairs a shared folder from this PC: the drive behind it belongs to the '
+    'NekoServer never checks or repairs a shared folder from this server: the drive behind it belongs to the '
     'network storage box (NAS), and only the NAS can check it.'
 )
 
@@ -3465,7 +3465,7 @@ def checked_drive(config, prompt, output, run, writes, errors, action=CHECK):
             ),
             SHARED_FOLDER,
             'On the NAS, check that its disks are healthy, that the volume is not full or read-only,',
-            'and that this PC still has read and write access to the shared folder.',
+            'and that this server still has read and write access to the shared folder.',
             'The apps start again by themselves once it takes new files. Nothing was changed.',
         )
         return
@@ -3926,7 +3926,7 @@ def stop_on_sigterm():
 
 
 NO_SETTINGS = (
-    'No settings of a server set up on this PC were found: there is no my-config.json next to install.sh, and '
+    'No NekoServer settings were found on this server: there is no my-config.json next to install.sh, and '
     'no copy of it on the apps drive (on a new Linux the apps drive is not open yet). Without them this menu does not know '
     'your drives, so it cannot find their backups. Put your saved settings file next to install.sh as '
     'my-config.json, or take setup\'s copy from the apps drive as RECOVERY.md says ("Replace the OS and reattach the '

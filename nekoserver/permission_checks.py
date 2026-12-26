@@ -9,6 +9,7 @@ from pathlib import Path
 import pwd
 
 from neko_common import files_root, media_services, music_downloads, safe_path
+from translatable import filled, technical
 
 
 def mode_shift(stat, uid, groups):
@@ -28,7 +29,7 @@ def access(path, uid, groups, mask, bind_root=False):
     # that is the path asked for (a link on the way is refused, as safe_path refuses it).
     real = os.path.realpath(path)
     if not real.startswith(os.sep) or real != os.path.abspath(path):
-        raise RuntimeError(f'Refusing symlink path: {path}')
+        raise RuntimeError(f'{path} is reached through a link, and NekoServer never follows a link here.')
     path = Path(real)
     for item in (path,) if bind_root else (*reversed(path.parents), path):
         stat = item.stat()
@@ -40,6 +41,13 @@ def access(path, uid, groups, mask, bind_root=False):
     return path.is_dir()
 
 
+CAN_USE = 'The account that needs {folder} can use it.'
+CANNOT_USE = (
+    'The account that needs {folder} cannot use it, or the folder is missing. Run setup again. If this comes back, look at the '
+    'owner and the permissions of that folder.'
+)
+
+
 def inspected(name, path, owner, groups, writable, bind_root=False):
     """The row for one folder: whether the account may reach it and use it as asked."""
     try:
@@ -48,9 +56,9 @@ def inspected(name, path, owner, groups, writable, bind_root=False):
         good = False
     return {
         'id': 'permission:' + name,
-        'name': name + ' filesystem access',
+        'name': filled('Access to a folder: {name}', name=technical(name)),
         'status': 'pass' if good else 'needs_setup',
-        'detail': 'Bound-root access for appdata, or full host traversal for shares/libraries, and requested Unix mode-bit access checked; existing ownership and permissions are preserved. Verify actual container/ACL/client access on the server.',
+        'detail': filled(CAN_USE if good else CANNOT_USE, folder=technical(str(path))),
     }
 
 
@@ -82,9 +90,9 @@ def samba_rows(config):
         return [
             {
                 'id': 'permission:samba:user',
-                'name': 'Samba account access',
+                'name': 'Account of the shared folders',
                 'status': 'needs_setup',
-                'detail': 'Configure the intended non-root Samba account and verify authenticated client access.',
+                'detail': 'The account that opens the shared folders is not on this server. Run setup again from your own login.',
             }
         ]
     settings = config['networking']

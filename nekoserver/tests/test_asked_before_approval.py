@@ -199,7 +199,7 @@ class BackupKeyStepTests(unittest.TestCase):
         ):
             maintenance.backup_key(self.ctx)
         asked.assert_not_called()
-        self.assertIn('Backup key not set up: until you run', self.logs[-1])
+        self.assertIn('There is no backup password yet', self.logs[-1])
 
 
 class PinLeftEmptyTests(unittest.TestCase):
@@ -308,7 +308,7 @@ class DriveSpaceAheadTests(unittest.TestCase):
         self.assertTrue(self.ask('yes'))
         self.assertIn('\n=== Drive space ===', self.said)
         self.assertTrue(any('The apps drive has 60 GB free' in line for line in self.said), self.said)
-        self.assertEqual(capacity.ACCEPTED['warned'], {'apps drive'})
+        self.assertEqual(capacity.ACCEPTED['warned'], {'apps'})
 
     def test_stop_shows_the_drives_again_and_nothing_is_kept(self):
         self.assertFalse(self.ask('no'))
@@ -346,7 +346,7 @@ class DriveSpaceAheadTests(unittest.TestCase):
         free = {config['data_mount']: 59 * GIB, config['media_mount']: 2000 * GIB}
         result, logs, _ = self.run_step(config, free)
         self.assertIsNone(result)
-        self.assertIn('Drive space: you chose to go on with this on the storage page, before the install started', logs)
+        self.assertIn('Drive space: you chose on the storage page to go on with this.', logs)
 
     def test_the_run_asks_when_nothing_was_answered_ahead_or_something_else_is_found(self):
         config = ahead_settings(self.folder)
@@ -372,7 +372,7 @@ class DriveSpaceAheadTests(unittest.TestCase):
         config['storage']['media_hdd']['uuid'] = 'ssd-1'
         named = []
         warn = capacity.warnings_ahead(config, named, {'ssd-1': 300 * GIB}.get)
-        self.assertEqual(named, ['disk that holds both the apps and the media'])
+        self.assertEqual(named, ['one'])
         self.assertEqual(len(warn), 1)
 
     def test_free_space_is_read_without_opening_the_drive(self):

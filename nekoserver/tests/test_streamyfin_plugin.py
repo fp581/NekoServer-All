@@ -79,7 +79,7 @@ class StreamyfinTests(unittest.TestCase):
         jellyfin = Jellyfin(installed=False)
         [row] = self.connect(jellyfin)
         self.assertEqual((row['check'], row['status']), ('jellyfin:streamyfin', 'pass'))
-        self.assertIn('once the private addresses are made', row['reason'])
+        self.assertIn('once the secure addresses are made', row['reason'])
         # The person's own repository is kept beside it.
         self.assertEqual(
             [r['Url'] for r in jellyfin.repositories], ['https://example.org/m.json', streamyfin_plugin.REPOSITORY]
@@ -123,7 +123,7 @@ class StreamyfinTests(unittest.TestCase):
                 Jellyfin(installed=False, builds=False), self.root, True, True, True
             )
         self.assertEqual(row['status'], 'needs_setup')
-        self.assertIn('found no Streamyfin for this Jellyfin version', row['reason'])
+        self.assertIn('found no Streamyfin for its own version', row['reason'])
         [row] = media_libraries.streamyfin_rows(Jellyfin(status='NotSupported'), self.root, True, True, True)
         self.assertEqual(row['status'], 'needs_setup')
         self.assertIn('The Streamyfin plugin is NotSupported', row['reason'])
@@ -164,7 +164,7 @@ class StreamyfinTests(unittest.TestCase):
             broken = Jellyfin(keeps=False)
             broken.config['settings'] = {}
             self.assertIsNone(streamyfin_plugin.give_address(config, self.said.append, factory=lambda app: broken))
-        self.assertIn('could not be given to its plugin yet', self.said[-1])
+        self.assertIn('its plugin does not have Seerr's address yet', self.said[-1])
 
     def test_it_never_holds_setup_up(self):
         self.assertIn(streamyfin_plugin.CHECK, media_readiness.REPORTED_ONLY)

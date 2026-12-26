@@ -29,7 +29,7 @@ REPOSITORY = 'https://raw.githubusercontent.com/streamyfin/jellyfin-plugin-strea
 CHECK = 'jellyfin:streamyfin'
 # The plugin's setting for Seerr's address, as it stores it (the app reads this name).
 SEERR_URL = 'jellyseerrServerUrl'
-WAITS = 'Streamyfin on a phone plays films as before; its search for films you do not have waits'
+WAITS = 'Until then you cannot search in Streamyfin for films you do not have. It plays your own films as before'
 # Where the private addresses are kept once they are made (modules/gateway_tailnet.py).
 ADDRESSES = 'reports/gateway-tailnet.json'
 
@@ -73,8 +73,8 @@ def set_address(client, address, log=print):
     # The plugin takes its whole settings as one YAML document; JSON is YAML.
     answer = client.call('/streamyfin/config/yaml', 'POST', {'Value': json.dumps({**config, 'settings': settings})})
     if not isinstance(answer, dict) or answer.get('Error') is not False or address_kept(stored(client)) != address:
-        raise RuntimeError('Streamyfin did not keep Seerr\'s address')
-    log('jellyfin: Streamyfin on your phones now finds Seerr by itself (search, then "Discover")')
+        raise RuntimeError("Jellyfin did not keep Seerr's address for its Streamyfin plugin. Run setup again.")
+    log('Jellyfin: Streamyfin on your phones finds Seerr by itself now. Search there, then choose "Discover".')
     return True
 
 
@@ -83,15 +83,16 @@ def connect(client, root, apply, wanted=True, with_seerr=True, log=print, clock=
     `with_seerr`: Seerr is one of this server's apps."""
     clock, sleep = clock or time.monotonic, sleep or time.sleep
     if not wanted:
-        return [row(CHECK, 'pass', 'Switched off (onboarding.streamyfin)')]
+        return [row(CHECK, 'pass', 'Switched off in my-config.json ("streamyfin" under "onboarding").')]
     plugin = jellyfin_requests.installed(client, GUID)
     if plugin is None:
         if not apply:
-            return [row(CHECK, 'needs_setup', 'Preview: the Streamyfin plugin would be installed in Jellyfin')]
+            return [row(CHECK, 'needs_setup', 'Not installed yet. Setup installs the Streamyfin plugin in Jellyfin.')]
         plugin = jellyfin_requests.install(client, log, clock, sleep, NAME, GUID, REPOSITORY, WAITS)
     if plugin.get('Status') != 'Active':
         raise SetupRequired(
-            f'The Streamyfin plugin is {plugin.get("Status") or "not active"} in Jellyfin (Dashboard, Plugins): {WAITS}'
+            f'The Streamyfin plugin is not active in Jellyfin. {WAITS}. In Jellyfin, open Dashboard, Plugins to see why, then '
+            f'run setup again. (Its state there: {plugin.get("Status") or "none"}.)'
         )
     if not with_seerr:
         return [row(CHECK, 'pass')]
@@ -99,10 +100,10 @@ def connect(client, root, apply, wanted=True, with_seerr=True, log=print, clock=
     if not address:
         # A first setup: the private addresses are made after the apps are connected
         # (modules/gateway_tailnet.py gives the plugin the address then).
-        return [row(CHECK, 'pass', 'Installed; Seerr\'s address is added once the private addresses are made')]
+        return [row(CHECK, 'pass', "Installed. Setup adds Seerr's address once the secure addresses are made.")]
     if address_kept(stored(client)) != address:
         if not apply:
-            return [row(CHECK, 'needs_setup', 'Preview: Streamyfin would be given Seerr\'s address')]
+            return [row(CHECK, 'needs_setup', "Setup gives Streamyfin Seerr's address.")]
         set_address(client, address, log)
     return [row(CHECK, 'pass')]
 
@@ -131,7 +132,7 @@ def give_address(config, log=print, factory=None):
             return None  # installed by the step that connects the apps, with the address
         return set_address(client, address, log)
     except (RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:
-        log(f'Streamyfin: Seerr\'s address could not be given to its plugin yet ({exc}); setup tries again next time')
+        log(f"Streamyfin: its plugin does not have Seerr's address yet. Setup tries again the next time it runs. {exc}")
         return None
     finally:
         if client is not None:

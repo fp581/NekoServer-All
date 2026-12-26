@@ -70,7 +70,7 @@ def previous_user(config):
 
 
 CHOOSE_TV_USER = (
-    'Put the name you log in to this PC\'s desktop with under "user" in "tv" in the settings, then run setup again'
+    'Put the name you log in to this server\'s desktop with under "user" in "tv" in the settings, then run setup again'
 )
 
 
@@ -81,7 +81,7 @@ def account(name=None, uid=None):
         return pwd.getpwnam(name) if name is not None else pwd.getpwuid(uid)
     except KeyError:
         shown = f'"{name}"' if name is not None else f'number {uid}'
-        raise RuntimeError(f'There is no account {shown} on this PC for the TV. {CHOOSE_TV_USER}') from None
+        raise RuntimeError(f'There is no account {shown} on this server for the TV. {CHOOSE_TV_USER}') from None
 
 
 def desktop_user(config):

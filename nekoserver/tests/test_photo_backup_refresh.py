@@ -111,7 +111,12 @@ class RefreshTests(unittest.TestCase):
         # It failing is said, and setup goes on (the USB copy reports itself incomplete).
         self.calls.return_value = mock.Mock(returncode=1, stdout='', stderr='Drive check failed')
         self.refresh()
-        self.assertTrue(any('Password list: not made (Drive check failed)' in line for line in self.logged))
+        self.assertTrue(
+            any(
+                'could not make the encrypted password list' in line and 'Drive check failed' in line
+                for line in self.logged
+            )
+        )
 
     def test_a_switched_off_timer_is_switched_on_again(self):
         """With the copy itself unchanged, a refresh switches the timer on again (one
@@ -147,7 +152,7 @@ class RefreshTests(unittest.TestCase):
         self.assertNotIn('--source', text)
         self.assertNotIn('--cloud', text)
         self.assertEqual(
-            self.logged[-1], 'USB backup: the weekly copy now takes the password list and the app settings'
+            self.logged[-1], 'USB backup: the weekly copy now takes the password list and the app settings.'
         )
 
     def test_the_step_asks_for_a_drive_with_neither_immich_nor_nextcloud(self):

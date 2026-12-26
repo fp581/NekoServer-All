@@ -21,7 +21,7 @@ class DockerDownTests(unittest.TestCase):
         down = mock.Mock(return_value=SimpleNamespace(returncode=1, stdout='', stderr='Cannot connect'))
         with self.assertRaises(RuntimeError) as stopped:
             onboarding.docker_running(down)
-        self.assertEqual(known_fixes.fix_for(str(stopped.exception))['id'], 'docker_down')
+        self.assertEqual(stopped.exception.reason_id, 'docker_down')
         missing = mock.Mock(side_effect=FileNotFoundError('docker'))
         with self.assertRaises(RuntimeError):
             onboarding.docker_running(missing)

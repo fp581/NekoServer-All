@@ -30,7 +30,8 @@ class SettingsFileTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(
             said.getvalue().strip(),
-            f'Source import stopped: the settings file must be a .json file; {wrong} is not one. Nothing was copied.',
+            'Copying your media did not start. Nothing was copied. The settings file must be a .json file, and '
+            f'{wrong} is not one.',
         )
 
 

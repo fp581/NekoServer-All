@@ -66,8 +66,8 @@ class CountTests(unittest.TestCase):
                 with self.subTest(group=group, keep=keep), self.assertRaises(RuntimeError) as refused:
                     backup_plan.count(config, group)
                 said = str(refused.exception)
-                self.assertIn(f'"keep_snapshots" under "{group}" in my-config.json is {keep!r}.', said)
-                self.assertIn('write a whole number from 1 to 7 there (a new server keeps 3)', said)
+                self.assertIn(f'"keep_snapshots" under "{group}" in my-config.json is {keep!r}, but', said)
+                self.assertIn('Write a whole number from 1 to 7 there (a new server keeps 3)', said)
 
     def test_the_jobs_own_settings_refuse_it_too(self):
         config = template()
@@ -149,8 +149,8 @@ class UpgradeTests(unittest.TestCase):
             'This server keeps the newest 14 nightly app backups. New servers keep 3, and the most that can be '
             'chosen from now on is 7. There are 14 now. If you change it to 3, the 11 oldest are removed, but only '
             'after the next backup that succeeds. Nothing is removed now, and the newest backup always stays. A '
-            'backup that fails removes nothing, with one exception: when the HDD is too full for the next backup, '
-            'the oldest ones are removed first to make room (never the newest, and none when that would not make '
+            'backup that fails removes nothing, with one exception: when the media and backups drive is too full for the next backup, '
+            'the oldest ones are deleted first to make room (never the newest, and none when that would not make '
             'enough room). Your photos, videos, films and music are not touched by this number.'
             '\nKeep the newest 3 nightly app backups from now on?',
         )
@@ -158,7 +158,7 @@ class UpgradeTests(unittest.TestCase):
         self.assertIn('A backup that fails removes nothing. Your photos', asked[1])
         self.assertIn(
             'not the newest 14 nightly app backups. An older one is removed only after a new backup has succeeded, '
-            'with one exception: when the HDD is too full',
+            'with one exception: when the media and backups drive is too full',
             lines[0],
         )
         self.assertIn('the newest 30 nightly settings backups stay kept, as before', lines[1])
@@ -173,7 +173,7 @@ class UpgradeTests(unittest.TestCase):
         installer.review_backup_counts(config, ask=None)
         config['app_backup']['keep_snapshots'] = 30  # typed into my-config.json afterwards
         self.assertFalse(backup_plan.note_earlier(config))
-        with self.assertRaisesRegex(RuntimeError, 'is 30. NekoServer keeps from 1 to 7'):
+        with self.assertRaisesRegex(RuntimeError, 'is 30, but NekoServer keeps from 1 to 7'):
             app_backup.keep_snapshots(config)
 
     def test_setup_never_removes_a_backup(self):
@@ -240,9 +240,7 @@ class ReviewTests(unittest.TestCase):
 
         config = template()
         app, host = (backup_plan.count_field(config, group) for group in ('app_backup', 'host_backup'))
-        exception = (
-            'with one exception: when the HDD is too full for the next backup, the oldest ones are removed first'
-        )
+        exception = 'with one exception: when the media and backups drive is too full for the next backup, the oldest ones are deleted first'
         self.assertIn(exception, app['rule'])
         self.assertEqual(host['rule'], 'An older one is removed only after a new backup has succeeded.')
         said = []
@@ -252,7 +250,7 @@ class ReviewTests(unittest.TestCase):
         self.assertIn(host['rule'], said[4])
         self.assertNotIn('exception', said[4])
         for keep in (0, 3):
-            self.assertIn('One exception: when the HDD is too full', app_backup.retention(keep))
+            self.assertIn('One exception: when the media and backups drive is too full', app_backup.retention(keep))
         self.assertNotIn('automatically', app_backup.retention(0))
         # The window shows the same sentences (count.said, guided_setup.count_said), not words of its own.
         self.assertIn(app['rule'], guided_setup.count_said(app))

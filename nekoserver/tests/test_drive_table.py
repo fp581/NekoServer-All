@@ -858,7 +858,7 @@ class StoragePageTests(DriveListCase):
                 ):
                     result = photo_backup.run(step)
         self.assertEqual(result['status'], 'unavailable')
-        self.assertIn('Left out by choice', result['reason'])
+        self.assertIn('Off, as you chose', result['reason'])
         off.assert_called_once()
         # The dashboard's settings carry the choice (the collector shows the job as switched off).
         from modules import dashboard

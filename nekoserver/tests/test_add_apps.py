@@ -927,7 +927,7 @@ class WithoutAKeyboardTests(unittest.TestCase):
             found = download_vpn.for_setup({'data_mount': '/srv/nekoserver'}, said.append, interactive=False)
         self.assertIsNone(found)
         choose.assert_called_once_with('/srv/nekoserver', False)
-        self.assertIn('Downloads through a VPN card', said[0])
+        self.assertIn('on the card Downloads through a VPN', said[0])
 
     def test_alerts_and_outage_warnings_wait_for_setup_in_a_terminal(self):
         ctx = SimpleNamespace(apply=True, config={'notifications': {'wanted': True}}, log=print)

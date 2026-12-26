@@ -201,7 +201,9 @@ class StreamingTests(unittest.TestCase):
         jellyfin = Jellyfin(settings={**FRESH, 'TmdbApiKey': 'saved'})
         self.connect(jellyfin)
         self.assertEqual(jellyfin.calls.count(('POST', '/Library/Refresh')), 1)
-        self.assertIn('jellyfin: scanning the libraries, so what you find and stream appears in them', self.said)
+        self.assertIn(
+            'Jellyfin: it looks through its libraries now, so what you find and stream appears in them.', self.said
+        )
         # Made and listing their titles: never scanned again.
         self.connect(jellyfin)
         self.assertEqual(jellyfin.calls.count(('POST', '/Library/Refresh')), 1)
@@ -292,7 +294,7 @@ class RefreshTests(unittest.TestCase):
                 mock.patch.object(media_libraries, 'sign_in', side_effect=RuntimeError('jellyfin: HTTP 401')),
             ):
                 p2p_stream.refresh_sources(config, said.append, factory=lambda app: jellyfin)
-            self.assertIn('could not be set up yet', said[-1])
+            self.assertIn('is not set up yet', said[-1])
 
     def test_a_dashboard_answer_does_not_install_the_plugin(self):
         with tempfile.TemporaryDirectory() as d:
@@ -490,7 +492,7 @@ class DashboardKeyTests(unittest.TestCase):
         said = []
         self.assertEqual(self.give(jellyfin, said, checked=p2p_stream.UNCHECKED), 0)
         self.assertEqual(jellyfin.settings['TmdbApiKey'], '0123456789abcdef0123456789abcdef')
-        self.assertTrue(any('without being checked' in line for line in said), said)
+        self.assertTrue(any('saved, but not checked' in line for line in said), said)
 
     def test_no_key_is_said_to_the_dashboard_and_the_pasted_one_reaches_the_plugin(self):
         jellyfin = Jellyfin()
@@ -519,7 +521,7 @@ class DashboardKeyTests(unittest.TestCase):
         self.assertIn('could not take the key yet', said[-1])
         why = json.loads(self.needed.read_text())['why']
         self.assertIn("Jellyfin's login is not saved yet", why)
-        self.assertIn('It is kept', why)
+        self.assertIn('The key is saved', why)
 
     def test_a_key_kept_while_jellyfin_was_busy_is_given_by_the_next_setup(self):
         self.waiting.parent.mkdir(parents=True)
