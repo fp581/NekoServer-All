@@ -178,22 +178,27 @@ pub fn unfinished_job(journals: &[&Path]) -> Option<String> {
     // is said as itself.
     let job = if first + at == 0 {
         let journal = common::json(path, 2_000_000);
-        if journal["kind"] == "audit" {
-            return Some(filled(
-                "{job} {how}",
-                &[("job", &MONTHLY_CHECK), ("how", &ON_ITS_OWN)],
-            ));
-        }
         let apps: Vec<&str> = journal["models"]
             .as_object()
             .into_iter()
             .flat_map(|m| m.keys())
             .map(|app| app_name(app))
             .collect();
-        match apps.is_empty() {
-            true => APP_UPDATE.to_string(),
-            false => filled(APP_UPDATE_OF, &[("apps", &listed(&apps, How::And))]),
+        let audit = journal["kind"] == "audit";
+        let sentence = match (audit, apps.is_empty()) {
+            (true, true) => MONTHLY_CHECK,
+            (true, false) => MONTHLY_CHECK_OF,
+            (false, true) => APP_UPDATE,
+            (false, false) => APP_UPDATE_OF,
+        };
+        let job = filled(sentence, &[("apps", &listed(&apps, How::And))]);
+        if audit {
+            return Some(filled(
+                "{job} {how}",
+                &[("job", &job), ("how", &ON_ITS_OWN)],
+            ));
         }
+        job
     } else {
         job.to_string()
     };
@@ -204,6 +209,7 @@ pub fn unfinished_job(journals: &[&Path]) -> Option<String> {
 const APP_UPDATE: &str = "An app update (the update night, Update now or the monthly check) is still running, or stopped half way.";
 const APP_UPDATE_OF: &str = "An app update of {apps} (the update night, Update now or the monthly check) is still running, or stopped half way.";
 const MONTHLY_CHECK: &str = "The monthly check is still running, or stopped half way.";
+const MONTHLY_CHECK_OF: &str = "The monthly check of {apps} is still running, or stopped half way.";
 /// A kind of change that may have to wait for another job (see `waits_for`).
 #[derive(Clone, Copy)]
 pub enum Change<'a> {
@@ -1012,7 +1018,7 @@ mod tests {
         fs::write(&files[0], r#"{"kind":"audit","models":{"jellyfin":{}}}"#).unwrap();
         assert_eq!(
             said(),
-            "The monthly check of Jellyfin is still running, or stopped half way. NekoServer finishes it on its own"
+            "The monthly check of Jellyfin is still running, or stopped half way. NekoServer finishes it on its own."
         );
         let _ = fs::remove_dir_all(root);
         // The same records the jobs themselves write.

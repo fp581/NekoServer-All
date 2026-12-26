@@ -7047,7 +7047,7 @@ mod os_tests {
         let shown = alerts(&json!({"tailscale": never}));
         assert_eq!(
             (shown[0]["level"].as_str(), shown[0]["title"].as_str()),
-            (Some("warning"), Some("Phone access is not set up yet"))
+            (Some("warning"), Some("Phone access is not set up"))
         );
         // The phone's words for both are true for both: never "signed out" to a server
         // that was never signed in.
@@ -8909,7 +8909,7 @@ mod user_panel_tests {
         assert_eq!(shown[0]["level"], "warning");
         assert_eq!(
             shown[0]["title"],
-            "Weekly app updates: an update was undone, and everything runs as before"
+            "Weekly app updates: an update was undone, and the app runs as before"
         );
     }
     /// A reason the report cut at 300 characters ends at a whole sentence or word, and the
@@ -9296,7 +9296,7 @@ mod round_two_tests {
         assert!(said.starts_with("2 files were not copied"), "{said}");
         assert!(
             said.contains(
-                "not copied. 2 are too big for the room left on the USB drive. Use a bigger USB drive"
+                "not copied. 2 are too big for the space left on the USB drive. Use a bigger USB drive"
             ),
             "{said}"
         );
