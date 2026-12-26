@@ -684,6 +684,13 @@ _plain = {'input': _real_input, 'getpass': _real_getpass}  # how to ask without 
 _watching = False
 
 
+# Said when a question went unanswered for FINISH_WAIT (waiting_at_most_an_hour).
+NO_ANSWER_FOR_AN_HOUR = (
+    '\nNo answer for an hour, so setup stops waiting: upgrades, Add apps and reconnecting a drive wait while '
+    'setup runs.'
+)
+
+
 @contextlib.contextmanager
 def waiting_at_most_an_hour(output):
     """Setup's lock holds up upgrades, Add apps and drive returns while setup waits for
@@ -698,7 +705,7 @@ def waiting_at_most_an_hour(output):
     def waited_enough(*_):
         global unanswered
         unanswered = True
-        output('\nNo answer for an hour: setup waits no longer, as upgrades, Add apps and drive returns wait for it.')
+        output(NO_ANSWER_FOR_AN_HOUR)
         raise EOFError
 
     before = signal.signal(signal.SIGALRM, waited_enough)

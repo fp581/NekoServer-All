@@ -800,14 +800,6 @@
    "spliced value": 1
   }
  },
- "setup_gui.py": {
-  "_steps": {
-   "case change": 1
-  },
-  "step_title": {
-   "case change": 1
-  }
- },
  "snapshot_restore.py": {
   "main": {
    "spliced value": 1

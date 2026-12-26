@@ -30,6 +30,7 @@ import setup_progress
 import setup_stages
 import neko_common
 from neko_common import VERSION, atomic_json, find_program, settings_path
+from translatable import technical
 
 ROOT = Path(__file__).resolve().parent
 FILES = ROOT / 'setup-gui'
@@ -171,9 +172,14 @@ def log_file():
     return (setup_progress.last('log') or {}).get('path', '')
 
 
+# The titles of steps that are not in wizard.STEPS (a step another one needs, run with it).
+UNLISTED_TITLES = {'music_backup': 'Music backup'}
+
+
 def step_title(name):
-    """A step's name in words when it has no title of its own (music_backup: Music backup)."""
-    return name.replace('_', ' ').capitalize()
+    """A step's title when wizard.STEPS has none: its own here, else its id as it is (a
+    step of a newer release that this one has no title for)."""
+    return UNLISTED_TITLES.get(name) or technical(name)
 
 
 def family_packages():
@@ -261,12 +267,12 @@ UNREADABLE = object()
 # choose() with start: the choices are not the ones the review on the screen was made from.
 CHANGED = object()
 CHANGED_SAID = (
-    'Your choices changed after this review appeared, so setup did not start. Check the review again, '
-    'then press the button.'
+    "Your choices changed after this review appeared, so setup didn't start. Check the review, then start "
+    'setup again.'
 )
 UNREADABLE_SAID = (
     'Setup can\'t read your settings file right now. There may be a mistake in it, such as a comma. Your switch '
-    'was not saved, and the file is unchanged. Fix the file (my-config.json), then press the switch again.'
+    'was not saved, and the file is unchanged. Fix the file (my-config.json), then change the switch again.'
 )
 
 
@@ -404,7 +410,7 @@ class Window:
         steps = [
             {
                 'id': name,
-                'title': self.title(name),
+                'title': self.step_name(name),
                 'explanation': explanations.STEP_EXPLANATIONS.get(name, ''),
                 'status': states[name].get('status', 'pending'),
                 'reason': states[name].get('reason', ''),
@@ -427,7 +433,7 @@ class Window:
 
         return [title(name) for name in waited_for(record)]
 
-    def title(self, name):
+    def step_name(self, name):
         return self.titles.get(name) or step_title(name)
 
     def _card(self, step, states, ran, plan, tried_out):
@@ -439,7 +445,7 @@ class Window:
             step['id'],
             states[step['id']],
             states,
-            self.title,
+            self.step_name,
             needs=(ran or {}).get('needs') or {},
             plan=plan,
             log_path=log_file(),
@@ -1035,7 +1041,7 @@ def session(title, config, output=print, opener=None):
 
 STOPPED_TITLE = 'Setup stopped before it began'
 STOP_WAIT = 30  # seconds the window may take to open and show it
-NOTHING_TOUCHED = 'Nothing on your drives was touched.'
+NOTHING_TOUCHED = 'Nothing on your drives was changed.'
 # The command that runs setup, as the reasons quote it: a command, never reworded or translated.
 SETUP_COMMAND = 'install.sh'
 AGAIN = f'Once that is fixed, run  sudo bash {SETUP_COMMAND}  again.'
