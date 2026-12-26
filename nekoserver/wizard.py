@@ -1031,8 +1031,13 @@ REASONS = {
     'browser_not_tried_here': "setup didn't sign in this PC's Firefox",
 }
 # A reason whose words say the whole state: a test put off ("Test later") is not tested
-# yet, and nothing implies that anyone is reminded of it.
-WHOLE_STATES = {'you_chose_later': 'not tested yet'}
+# yet, and nothing implies that anyone is reminded of it; a step that waits for the person
+# is "action required", and one that waits for another step is not called that.
+WHOLE_STATES = {
+    'you_chose_later': 'not tested yet',
+    'step_waits_for_you': 'action required (only you can finish it)',
+    'step_waits_for_another': 'waiting for another step to finish (it then runs automatically)',
+}
 TEST_TITLES = {
     'play_video': 'Play a video in Jellyfin',
     'play_song': 'Play a song in Navidrome',
