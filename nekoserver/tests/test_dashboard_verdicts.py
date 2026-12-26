@@ -46,24 +46,24 @@ def run(code):
     return json.loads(subprocess.run([NODE, '-e', prelude + code], capture_output=True, text=True, check=True).stdout)
 
 
+def file_check_code():
+    """The page's own code for a copy's file check and for the tile that sums them up."""
+    functions = ('integrityBad', 'checkDated', 'checkOverdue', 'sentences', 'localTime', 'usbCheckWhen')
+    standings = APP[APP.index('/* Where one copy') : APP.index('/* Each backup row names the witnessed')]
+    return '\n'.join(
+        [
+            pieces(('numeric', 'count', 'text', 'INTEGRITY_MAX_AGE'), ('LABELS',), functions),
+            standings,
+            pieces(objects=('FILE_CHECK_RESULTS',), functions=('integrityResult',)).removeprefix(words_block()),
+        ]
+    )
+
+
 @unittest.skipUnless(NODE, 'node is not installed')
 class ChecksumVerdictTests(unittest.TestCase):
     def verdicts(self, row):
-        code = pieces(
-            consts=('numeric', 'count', 'text', 'INTEGRITY_MAX_AGE'),
-            functions=(
-                'firstOf',
-                'integrityBad',
-                'checkDated',
-                'checkOverdue',
-                'filesIntact',
-                'localTime',
-                'usbCheckWhen',
-                'integrityResult',
-            ),
-        )
         return run(
-            code
+            file_check_code()
             + f'\nconst row = {json.dumps(row)};\nconsole.log(JSON.stringify([filesIntact([row]), integrityResult(row).label]));'
         )
 
@@ -96,25 +96,18 @@ class ChecksumVerdictTests(unittest.TestCase):
             'unverified': 0,
         }
         self.assertEqual(self.verdicts(row), [['pass', 'All checked files match'], 'Passed'])
+        # One that passed beside one never checked: the tile says how many, not "none yet".
+        code = file_check_code() + f'\nconst row = {json.dumps(row)};\nconst never = {{...row, full_at: null}};'
+        both = run(code + '\nconsole.log(JSON.stringify(filesIntact([row, never])));')
+        self.assertEqual(both, ['unknown', '1 of 2 copies passed'])
         # A fresh quick run does not hide that the last full check is two months old.
         row['full_at'] = now - 60 * 86400
         self.assertEqual(self.verdicts(row)[0][0], 'stale')
 
     def words(self, row, monthly_at):
-        code = pieces(
-            consts=('numeric', 'count', 'text', 'INTEGRITY_MAX_AGE'),
-            functions=(
-                'firstOf',
-                'integrityBad',
-                'checkDated',
-                'checkOverdue',
-                'localTime',
-                'usbCheckWhen',
-                'integrityResult',
-            ),
-        )
         return run(
-            code + f'\nconsole.log(JSON.stringify(integrityResult({json.dumps(row)}, {json.dumps(monthly_at)}).words));'
+            file_check_code()
+            + f'\nconsole.log(JSON.stringify(integrityResult({json.dumps(row)}, {json.dumps(monthly_at)}).words));'
         )
 
     def test_a_usb_drive_plugged_in_only_for_the_weekly_copy_is_told_when_to_plug_it_in(self):
@@ -128,9 +121,7 @@ class ChecksumVerdictTests(unittest.TestCase):
         said = self.words(row, at)
         self.assertNotIn('night of the 1st', said)
         expected = run(pieces(functions=('localTime',)) + f'\nconsole.log(JSON.stringify(localTime({at})));')
-        self.assertIn(
-            'have the drive connected when the monthly check runs. The next one is on ' + expected + '.', said
-        )
+        self.assertIn('only if it is connected when the monthly check runs. The next one is on ' + expected + '.', said)
         # No timer to read: the day and part of the day are said.
         self.assertIn('early on the 1st of each month.', self.words(row, None))
         # Never checked yet: the same advice. The HDD's own copy needs none.
@@ -167,7 +158,7 @@ class ServerCheckIssueTests(unittest.TestCase):
 @unittest.skipUnless(NODE, 'node is not installed')
 class AppIssueTests(unittest.TestCase):
     def test_an_unanswered_reading_or_a_starting_app_needs_no_look(self):
-        code = pieces(consts=('APP_OK',), functions=('appState', 'heldByDrive', 'appIssues'))
+        code = pieces(consts=('APP_OK',), functions=('appState', 'appStateLabel', 'heldByDrive', 'appIssues'))
         stubs = (
             "const text = (v, d) => v || d; const LABELS = {}; const severity = c => c;\n"
             'const serverApps = s => s.apps; const appSpec = (id, app) => ({name: app.name});\n'

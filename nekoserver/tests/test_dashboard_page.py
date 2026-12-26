@@ -140,7 +140,9 @@ class DashboardPageTests(unittest.TestCase):
             ('updateCard', {'app': 'jellyfin', 'installed': '10.11.2', 'waiting': [waiting], 'history': {}}),
         )
         self.assertIn('Tailscale (Family Nest’s machines)', part)
-        self.assertIn('Install at the next update night', part)
+        # Waited long enough: it installs that night anyway, so that choice is not offered again.
+        self.assertNotIn('Install at the next update night', part)
+        self.assertNotIn('Install at the next update night', app)
         self.assertNotIn('Update now', part)
         self.assertNotIn('snapshot', part)
         self.assertIn('Update now', app)
@@ -241,7 +243,7 @@ class DashboardPageTests(unittest.TestCase):
             ({}, 'unknown'),
             ({'state': 'running', 'health': 'unhealthy'}, 'unhealthy'),
             ({'state': 'running', 'health': 'starting'}, 'starting'),
-            ({'state': 'running', 'responding': False}, 'unhealthy'),
+            ({'state': 'running', 'responding': False}, 'unresponsive'),
             ({'state': 'running', 'health': 'healthy'}, 'healthy'),
             ({'state': 'running', 'responding': True}, 'healthy'),
             ({'state': 'running'}, 'running'),
@@ -267,10 +269,10 @@ class DashboardPageTests(unittest.TestCase):
                 ['unknown', 'Not checked yet'],
                 ['pass', 'All checked files match'],
                 ['fail', '3 files failed the check'],
-                ['unknown', 'No full file check yet'],
+                ['unknown', '1 of 2 copies passed'],
                 ['stale', 'File check overdue'],
                 ['unknown', '4 files still need checking'],
-                ['unknown', 'No full file check yet'],
+                ['unknown', 'Not checked yet'],
             ],
         )
 
@@ -309,7 +311,9 @@ class DashboardPageTests(unittest.TestCase):
         self.assertEqual(next(i for i in issues if i['id'] == 'job:weekly')['title'], 'Weekly copy failed')
         # A switched-off backup, a working app and a finished server check need nothing.
         self.assertFalse([i for i in ids if 'music' in i or 'immich' in i or i == 'acceptance'], ids)
-        self.assertEqual(next(i for i in issues if i['id'] == 'app:jellyfin')['title'], 'Jellyfin · Not responding')
+        self.assertEqual(
+            next(i for i in issues if i['id'] == 'app:jellyfin')['title'], 'Jellyfin · Health check failed'
+        )
 
     def test_the_upgrade_has_no_schedule_to_be_off(self):
         """The upgrade runs only when you choose it ("scheduled": false), so it is never
@@ -522,7 +526,9 @@ class DashboardPageTests(unittest.TestCase):
         self.assertIn('the list of app passwords', comes_back)
         self.assertIn('open with your backup password', comes_back)
         # The copy is as old as its last good run: the card says so, before anyone unplugs the drive.
-        self.assertEqual(newer, 'Photos and files added since the last good backup are not on the USB drive yet.')
+        self.assertEqual(
+            newer, 'Photos and files added since the last good backup are not on the USB backup drive yet.'
+        )
         self.assertEqual(nightly, [])
 
     def test_once_backups_have_run_the_one_still_to_run_is_no_first_run(self):
@@ -744,7 +750,7 @@ class UserPanelFindingsTests(unittest.TestCase):
         )
         self.assertEqual(summary, '3 backups can’t run: a drive is not connected')
         self.assertEqual(recent, ['warning', summary])
-        self.assertEqual(intact, ['warning', 'Connect the drive to check its files'])
+        self.assertEqual(intact, ['warning', '1 of 2 copies passed'])
         self.assertEqual((archive['state'], archive['label']), ('warning', 'Drive not connected'))
         self.assertEqual(archive['words'], scene['integrity'][0]['blocked'], 'the warning is the missing drive')
         self.assertEqual(usb['label'], 'Passed', 'the USB copy is on its own drive')
@@ -902,8 +908,8 @@ class UserPanelFindingsTests(unittest.TestCase):
         )
         self.assertIn('Jellyfin and Immich are not set up yet', issues[0]['detail'])
         self.assertNotIn('Try opening the app', issues[0]['detail'])
-        self.assertEqual(summary, 'Not set up yet')
-        self.assertEqual(partly, '1 of 1 running · 1 not set up yet')
+        self.assertEqual(summary, 'Not set up')
+        self.assertEqual(partly, '1 of 1 running · 1 not set up')
 
 
 @unittest.skipUnless(NODE, 'node is not installed')
@@ -1043,15 +1049,10 @@ class CatCompanionTests(unittest.TestCase):
         """Each page names one cat, on its own route, in the section the package says: Home
         does not borrow the cats of panels it shares, and every page has one."""
         html = (ROOT / 'dashboard/index.html').read_text()
-        named = dict(
-            re.findall(
-                r'data-cat="([a-z]+)">\s*<div>\s*(?:<span class="eyebrow">[^<]*</span>\s*)?<h2>([^<]*)</h2>', html
-            )
-        )
+        named = dict(re.findall(r'data-cat="([a-z]+)">\s*<div>\s*(?:<h2[^>]*>([^<]*)</h2>)?', html))
         self.assertEqual(sorted(named), sorted(self.PACKAGE))
         self.assertEqual(named['health'], 'Health checks')
-        self.assertEqual(named['updates'], 'Updates')
-        self.assertEqual(named['help'], 'Help')
+        self.assertEqual(named['help'], 'Guides')
         self.assertLessEqual(set(named), set(re.findall(r'data-route="([a-z]+)"', html)))
         app = (ROOT / 'dashboard/app.js').read_text()
         draw = app[app.index('function renderCats()') : app.index('/* ---------- apps ---------- */')]
@@ -1366,7 +1367,7 @@ class CatCompanionTests(unittest.TestCase):
                 {
                     'title': 'Music - Navidrome',
                     'status': 'running',
-                    'step': {'index': 9, 'count': 35, 'title': 'Movie, TV and music apps'},
+                    'step': {'index': 9, 'count': 35, 'title': 'Media apps'},
                     'log': ['[..] START media'],
                     'links': [{'label': 'x', 'url': 'javascript:alert(1)'}],
                 },
@@ -1386,7 +1387,7 @@ class CatCompanionTests(unittest.TestCase):
             ('addProgress', None),
         )
         self.assertEqual(running['heading'], 'Adding Music - Navidrome')
-        self.assertEqual(running['step'], 'Step 9 of 35: Movie, TV and music apps')
+        self.assertEqual(running['step'], 'Step 9 of 35: Media apps')
         self.assertEqual(running['percent'], 100 * 8 // 35)
         self.assertEqual(running['log'], ['[..] START media'])
         self.assertEqual(running['links'], [])  # only https links

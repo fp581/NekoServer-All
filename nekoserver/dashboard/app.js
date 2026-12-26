@@ -122,6 +122,11 @@ function joined(parts) {
 function sentences(...said) {
   return said.filter(Boolean).join(' ');
 }
+/* A reason the server gave, without its last full stop, for a sentence that quotes it and
+ * ends or goes on after it ("Still to do: {what}."). An ellipsis stays. */
+function withoutStop(reason) {
+  return reason.replace(/(?<!\.)\.$/, '');
+}
 /* ---------- words for people ----------
  * So that every sentence can be translated as one whole (WRITING.md, "Writing for
  * translation"; plans/wording-overhaul/helpers.md shows each helper with an example). The
@@ -336,28 +341,28 @@ const LABELS = {
   pass: 'Passed',
   fail: 'Failed',
   critical: 'Urgent',
-  warning: 'Needs a look',
+  warning: 'Needs attention',
   unknown: 'Not checked yet',
-  needs_setup: 'Setup needed',
+  needs_setup: 'Action required',
   stale: 'Overdue',
   partial: 'Incomplete',
   running: 'Running',
   starting: 'Starting',
-  unhealthy: 'Not responding',
+  unhealthy: 'Health check failed',
+  unresponsive: 'Not responding',
   healthy: 'Healthy',
-  missing: 'Not installed',
+  missing: 'Not found in Docker',
   exited: 'Stopped',
   paused: 'Paused',
   created: 'Not started',
   restarting: 'Restarting',
   dead: 'Stopped',
-  ambiguous: 'Check setup',
-  docker_down: 'Docker down',
-  disabled: 'Checks off',
-  complete: 'All checked',
+  ambiguous: 'Status unknown',
+  docker_down: 'Docker not responding',
+  disabled: 'Off',
   pending: 'Not finished',
   outdated: 'Out of date',
-  not_set_up: 'Not set up yet'
+  not_set_up: 'Not set up'
 };
 const ROUTES = {
   home: 'Home',
@@ -832,11 +837,16 @@ function appState(app) {
     return app.health;
   }
   if (app.responding === false) {
-    return 'unhealthy';
+    return 'unresponsive';
   }
   return app.health === 'healthy' || app.responding === true ? 'healthy' : 'running';
 }
 const APP_OK = new Set(['running', 'healthy']);
+/* An app's state in words. Docker did not answer about it ("unknown"): its state is not
+ * known, which is not the same as a check that has not run yet (LABELS.unknown). */
+function appStateLabel(st) {
+  return (st !== 'unknown' && LABELS[st]) || LABELS.ambiguous;
+}
 function serverApps(s) {
   return list(s?.applications).filter(a => Object.hasOwn(CATALOG, a.id) && !CATALOG[a.id].shortcut);
 }
@@ -954,10 +964,10 @@ function appIssues(s, add) {
     if (!APP_OK.has(st) && !['not_set_up', 'unknown', 'starting'].includes(st) && !heldByDrive(app)) {
       add(
         'app:' + app.id,
-        filled('{app} · {state}', { app: asGiven(appSpec(app.id, app).name), state: LABELS[st] || 'Status unknown' }),
+        filled('{app} · {state}', { app: asGiven(appSpec(app.id, app).name), state: appStateLabel(st) }),
         'Try opening the app. An app can be running and still not work.',
         'apps',
-        severity(['unhealthy', 'exited', 'dead'].includes(st))
+        severity(['unhealthy', 'unresponsive', 'exited', 'dead'].includes(st))
       );
     }
   }
@@ -983,8 +993,8 @@ const ARRAY_BADGES = {
   rebuilding: ['warning', 'Rebuilding'],
   degraded: ['fail', 'Drive lost'],
   failing: ['fail', 'Drive failing'],
-  warning: ['warning', 'Needs a look'],
-  unknown: ['unknown', 'Not checked']
+  warning: ['warning', LABELS.warning],
+  unknown: ['unknown', LABELS.unknown]
 };
 function arrayShown(a) {
   const names = words(a.holds_names)
@@ -1340,6 +1350,7 @@ const STATUS_OLD = 'Status out of date';
 // A badge on a reading that is out of date: what it showed can no longer be vouched for.
 const STATUS_UNAVAILABLE = 'Status unavailable';
 const ALL_GOOD = 'All good';
+const NO_ALERTS = 'No active alerts';
 /* The server's overall state for the sidebar: [dot level, words]. Old readings first (they
  * can't vouch for anything), then the alerts, then a feed this page lost. */
 function overall(code, s) {
@@ -1587,15 +1598,15 @@ function appsSummary(s) {
     running = apps.filter(a => APP_OK.has(appState(a))).length;
   const notSetUp = apps.filter(a => appState(a) === 'not_set_up').length;
   if (apps.length && notSetUp === apps.length) {
-    return 'Not set up yet';
+    return LABELS.not_set_up;
   }
   const named = { running, notSetUp };
   return notSetUp
     ? counted(
         apps.length - notSetUp,
         {
-          one: '{running} of {count} running · {notSetUp} not set up yet',
-          other: '{running} of {count} running · {notSetUp} not set up yet'
+          one: '{running} of {count} running · {notSetUp} not set up',
+          other: '{running} of {count} running · {notSetUp} not set up'
         },
         named
       )
@@ -1631,6 +1642,10 @@ function glanceMemory(s) {
     : 'Waiting for a reading';
   return stat('Memory', pct(percent), detail, meter(percent, percent >= 90 ? 'hot' : ''));
 }
+/* Why a card has no live reading to show. */
+function liveMissing() {
+  return state.liveError ? codeLine(state.liveError) : 'Waiting for live data';
+}
 function processorTemperature(s) {
   const temps = list(currentLive()?.sensors)
     .filter(x => x.kind === 'temperature' && sensorGroup(x) === 'cpu')
@@ -1640,7 +1655,8 @@ function processorTemperature(s) {
 function glanceTemperature(s) {
   const t = processorTemperature(s);
   if (!numeric(t)) {
-    return stat('CPU temperature', '—', 'No CPU temperature sensor found');
+    // "None found" only once the server has reported its sensors; until then it is not known.
+    return stat('CPU temperature', '—', currentLive() ? 'No CPU temperature sensor found' : liveMissing());
   }
   return stat(
     'CPU temperature',
@@ -1653,12 +1669,7 @@ function glanceNetwork() {
   const h = state.history,
     last = h.at(-1);
   if (!last || !liveFresh()) {
-    return stat(
-      'Network',
-      '—',
-      state.liveError ? codeLine(state.liveError) : 'Waiting for live data',
-      spark([], 0, 'alt')
-    );
+    return stat('Network', '—', liveMissing(), spark([], 0, 'alt'));
   }
   return stat(
     'Network',
@@ -1676,6 +1687,8 @@ function renderHome() {
   if (!s) {
     return;
   }
+  // The count of the alerts. With none, the words beside it say how the server is already.
+  $('overall').hidden = !state.issues.length;
   setBadge('overall', ...heroStatus());
   $('updated').textContent = lastUpdated(s);
   renderSummaries(s);
@@ -1881,7 +1894,7 @@ const COMPANION = {
     VIEW_BACKUPS,
     '#backups'
   ],
-  resting: () => ['All well', 'No active alerts', '', 'View server health', '#health']
+  resting: () => ['All well', NO_ALERTS, '', 'View server health', '#health']
 };
 /* Still pictures instead of animations: the setting, or the device's "reduce motion". */
 function stillCats() {
@@ -2131,7 +2144,7 @@ function appCard(app, old) {
           [action?.state === 'running', badge('restarting', 'Restarting…')],
           [old, badge('unknown', STATUS_UNAVAILABLE)]
         ],
-        badge(st, LABELS[st])
+        badge(st, appStateLabel(st))
       )
     );
   }
@@ -2384,7 +2397,7 @@ function renderApps() {
   const menu = shown.some(app => !CATALOG[app.id]?.shortcut && appState(app) !== 'not_set_up');
   $('app-access-note').textContent = sentences(
     LOCAL
-      ? 'Apps open on this computer. Favourites and settings are saved in this browser.'
+      ? 'Apps open on this server. Favourites and settings are saved in this browser.'
       : 'Everyday apps open through Tailscale. Management apps open on your server itself.',
     menu ? APP_MENU_HOW : ''
   );
@@ -2469,18 +2482,30 @@ function issueRow(issue) {
   );
   return row;
 }
+/* The Alerts page with none: said of now, or of the last status when that is old. */
+function noAlerts() {
+  const calm = el('div', 'calm');
+  calm.append(
+    ...(readingsOld()
+      ? [el('div', '', filled('There were no alerts {time}.', { time: ago(state.status.generated_at) }))]
+      : [el('span', '', '✓'), el('div', '', NO_ALERTS)])
+  );
+  return calm;
+}
 function renderAttention() {
   if (!state.status) {
+    $('attention-panel').hidden = state.route === 'home';
     put('attention-list', [empty('Waiting for your server’s status.')]);
     return;
   }
   const all = state.issues,
     onHome = state.route === 'home',
     shown = onHome ? all.slice(0, 3) : all;
+  $('attention-count').textContent = alertsCount(all)?.[1] ?? '';
+  // On Home the status above says that there are none, or that it is too old to tell.
+  $('attention-panel').hidden = onHome && !all.length;
   if (!shown.length) {
-    const calm = el('div', 'calm');
-    calm.append(el('span', '', '✓'), el('div', '', 'No active alerts'));
-    put('attention-list', [calm]);
+    put('attention-list', [noAlerts()]);
     return;
   }
   put('attention-list', shown.map(issueRow));
@@ -2939,29 +2964,61 @@ function checkDated(check) {
 function checkOverdue(check) {
   return nowSeconds() - check.full_at > INTEGRITY_MAX_AGE;
 }
+/* Where one copy's file check stands: the first of these that holds of it, else "passed".
+ * The File check tile and each copy's own row both go by it, so they cannot disagree. */
+const FILE_CHECK_STANDINGS = [
+  ['damaged', check => integrityBad(check) > 0],
+  ['blocked', check => !!check.blocked],
+  ['undated', check => !checkDated(check)],
+  ['overdue', checkOverdue],
+  ['unverified', check => count(check.unverified) > 0]
+];
+function fileCheckStanding(check) {
+  return FILE_CHECK_STANDINGS.find(([, holds]) => holds(check))?.[0] ?? 'passed';
+}
+/* The File check tile when not one copy passed, by the first trouble found: a copy that
+ * cannot be read first. */
+const NO_COPY_PASSED = {
+  blocked: () => ['warning', 'Connect the drive to check its files'],
+  undated: () => ['unknown', LABELS.unknown],
+  overdue: () => ['stale', 'File check overdue'],
+  unverified: checks => {
+    const left = checks.reduce((n, c) => n + count(c.unverified), 0);
+    return [
+      'unknown',
+      counted(left, { one: '{count} file still needs checking', other: '{count} files still need checking' })
+    ];
+  }
+};
+/* How the copies' file checks stand together: [badge level, words]. Damaged files are said
+ * first; a copy that passed never speaks for one that did not. */
 function filesIntact(checks) {
-  const damaged = checks.reduce((n, c) => n + integrityBad(c), 0),
-    unverified = checks.reduce((n, c) => n + count(c.unverified), 0);
-  return firstOf(
-    [
-      [
-        damaged,
-        ['fail', counted(damaged, { one: '{count} file failed the check', other: '{count} files failed the check' })]
-      ],
-      [checks.some(c => c.blocked), ['warning', 'Connect the drive to check its files']],
-      [checks.some(c => !checkDated(c)), ['unknown', 'No full file check yet']],
-      [checks.some(checkOverdue), ['stale', 'File check overdue']],
-      [
-        unverified,
-        [
-          'unknown',
-          counted(unverified, { one: '{count} file still needs checking', other: '{count} files still need checking' })
-        ]
-      ],
-      [checks.length, ['pass', 'All checked files match']]
-    ],
-    ['unknown', 'Not checked yet']
-  );
+  if (!checks.length) {
+    return ['unknown', LABELS.unknown];
+  }
+  const standings = checks.map(fileCheckStanding),
+    passed = standings.filter(standing => standing === 'passed').length;
+  if (standings.includes('damaged')) {
+    const damaged = checks.reduce((n, c) => n + integrityBad(c), 0);
+    return [
+      'fail',
+      counted(damaged, { one: '{count} file failed the check', other: '{count} files failed the check' })
+    ];
+  }
+  if (passed === checks.length) {
+    return ['pass', 'All checked files match'];
+  }
+  const [level, words] = NO_COPY_PASSED[Object.keys(NO_COPY_PASSED).find(s => standings.includes(s))](checks);
+  return [
+    level,
+    passed
+      ? counted(
+          checks.length,
+          { one: '{passed} of {count} copy passed', other: '{passed} of {count} copies passed' },
+          { passed }
+        )
+      : words
+  ];
 }
 /* Each backup row names the witnessed restore tests of what it holds (collect.rs
  * restore_tests): photos, Nextcloud files, music, app state, host settings. */
@@ -3105,7 +3162,7 @@ function renderProtection(s, fresh) {
     files = filesIntact(s.integrity);
   const latestWords = 'Whether the last run of each scheduled backup completed. Each backup has its own card below.',
     filesWords =
-      'Once a month, NekoServer checks that every backed-up file still matches its fingerprint (SHA-256 checksum).';
+      'Once a month, NekoServer reads every backed-up file and checks that it still matches what was saved (SHA-256 checksums).';
   put('protection', [
     protectionItem(
       'Latest backup',
@@ -3141,7 +3198,7 @@ function backupBadge(job, fresh) {
   // The weekly copy found the USB drive away (collect.rs usb_was_away): its alert is a
   // warning saying so, and the card agrees instead of an urgent "Failed".
   if (job.usb_away === true) {
-    return badge('warning', 'USB drive not connected');
+    return badge('warning', 'USB backup drive not connected');
   }
   return badge(job.status, notSetUp ? 'Not set up' : jobLabel(job));
 }
@@ -3179,11 +3236,11 @@ function blockedNext(job) {
 /* What the weekly USB copy brings back when the server's own drives are both lost (the
  * app settings too, encrypted like the password list). */
 const USB_COMES_BACK =
-  'If you lose both the apps drive and the media drive, the USB drive brings back the photos and Nextcloud files it copies. ' +
+  'If you lose both the apps drive and the media drive, the USB backup drive brings back the photos and Nextcloud files it copies. ' +
   'It also brings back the list of app passwords and the newest app settings. Those two open with your backup password.';
 /* The USB copy is as old as its last good run: said on its card, so nobody unplugs the drive
  * believing it holds this week's photos. */
-const USB_NOT_YET = 'Photos and files added since the last good backup are not on the USB drive yet.';
+const USB_NOT_YET = 'Photos and files added since the last good backup are not on the USB backup drive yet.';
 /* Lines under a backup's card saying what it holds, where that is not plain from its name. */
 function backupHolds(job) {
   return job?.id === 'external' ? [USB_NOT_YET, USB_COMES_BACK] : [];
@@ -3246,64 +3303,50 @@ function usbCheckWhen(check, monthlyAt) {
     return '';
   }
   return numeric(monthlyAt) && monthlyAt > 0
-    ? ' ' +
-        filled('For the USB backup, have the drive connected when the monthly check runs. The next one is on {when}.', {
-          when: localTime(monthlyAt)
-        })
-    : ' For the USB backup, have the drive connected when the monthly check runs, early on the 1st of each month.';
+    ? filled(
+        'The USB backup drive is checked only if it is connected when the monthly check runs. The next one is on {when}.',
+        { when: localTime(monthlyAt) }
+      )
+    : 'The USB backup drive is checked only if it is connected when the monthly check runs, early on the 1st of each month.';
 }
 /* The next run of the monthly check, from its timer on the Backups page. */
 function monthlyNext(s) {
   const job = list(s.backups).find(j => j.id === 'maintenance');
   return job ? object(job.timer).next_run_at : null;
 }
+/* What a copy's row says of its file check, by where it stands (fileCheckStanding). */
+const FILE_CHECK_RESULTS = {
+  damaged: check => ({
+    state: 'fail',
+    label: LABELS.fail,
+    words: counted(integrityBad(check), {
+      one: '{count} file is damaged or missing. The repair guide says what to do.',
+      other: '{count} files are damaged or missing. The repair guide says what to do.'
+    })
+  }),
+  blocked: check => ({ state: 'warning', label: 'Drive not connected', words: text(check.blocked) }),
+  undated: (check, when) => ({
+    state: 'unknown',
+    label: LABELS.unknown,
+    words: sentences('The monthly file check has not compared every file of this copy yet.', when)
+  }),
+  overdue: (check, when) => ({
+    state: 'stale',
+    label: LABELS.stale,
+    words: sentences('The last full check is more than a month old, so this result may be out of date.', when)
+  }),
+  unverified: check => ({
+    state: 'warning',
+    label: 'Some files unchecked',
+    words: counted(count(check.unverified), {
+      one: '{count} file not checked yet.',
+      other: '{count} files not checked yet.'
+    })
+  }),
+  passed: () => ({ state: 'pass', label: LABELS.pass, words: 'Every file passed the check.' })
+};
 function integrityResult(check, monthlyAt) {
-  const damaged = integrityBad(check),
-    unverified = count(check.unverified),
-    when = usbCheckWhen(check, monthlyAt);
-  return firstOf(
-    [
-      [
-        damaged,
-        {
-          state: 'fail',
-          label: 'Failed',
-          words: counted(damaged, {
-            one: '{count} file is damaged or missing. The repair guide says what to do.',
-            other: '{count} files are damaged or missing. The repair guide says what to do.'
-          })
-        }
-      ],
-      [check.blocked, { state: 'warning', label: 'Drive not connected', words: text(check.blocked) }],
-      [
-        !checkDated(check),
-        {
-          state: 'unknown',
-          label: 'Not checked yet',
-          words:
-            'No monthly check has compared every file of this backup with its fingerprint yet. A USB drive is checked only if it is connected then.' +
-            when
-        }
-      ],
-      [
-        checkOverdue(check),
-        {
-          state: 'stale',
-          label: 'Overdue',
-          words: 'The last full check is more than a month old, so this result may be out of date.' + when
-        }
-      ],
-      [
-        unverified,
-        {
-          state: 'warning',
-          label: 'Some files unchecked',
-          words: counted(unverified, { one: '{count} file not checked yet.', other: '{count} files not checked yet.' })
-        }
-      ]
-    ],
-    { state: 'pass', label: 'Passed', words: 'Every file matched its fingerprint.' }
-  );
+  return FILE_CHECK_RESULTS[fileCheckStanding(check)](check, usbCheckWhen(check, monthlyAt));
 }
 function integrityRow(check, fresh, monthlyAt) {
   const row = el('div', 'row'),
@@ -3335,11 +3378,14 @@ function integrityRow(check, fresh, monthlyAt) {
   row.append(body, fresh ? badge(result.state, result.label) : badge(...BADGE_UNAVAILABLE));
   return row;
 }
+/* The server check's result, by its status (collect.rs acceptance): an old complete check
+ * still passed, and its age is said beside it. */
+const SERVER_CHECK = { complete: LABELS.pass, stale: LABELS.pass, failed: LABELS.fail, unknown: 'Not run yet' };
 function restoreBox(s) {
   const box = el('div', 'callout');
-  const shown = s.acceptance.status === 'stale' ? 'All checked' : LABELS[s.acceptance.status];
+  const shown = SERVER_CHECK[s.acceptance.status] || LABELS[s.acceptance.status] || SERVER_CHECK.unknown;
   box.append(
-    el('strong', '', filled('Server check: {result}', { result: shown || 'Not run yet' })),
+    el('strong', '', filled('Server check: {result}', { result: shown })),
     el(
       'p',
       '',
@@ -4424,7 +4470,7 @@ function slotSize(n) {
 function nestBackupCard(c) {
   const status = object(c.status),
     nest = object(c.nest);
-  const [level, words] = NEST_STATES[status.state] || NEST_STATES.idle;
+  const stands = Object.hasOwn(NEST_STATES, status.state) ? status.state : 'idle';
   const card = el('article', 'card');
   const held = object(c.pairing).old_points === 'held';
   card.id = nestCardId('backups', c);
@@ -4432,28 +4478,28 @@ function nestBackupCard(c) {
     cardHeading(
       filled('Backups to {name}', { name: nameOr(nest.from, 'the family nest') }),
       marked(
-        held ? badge('warning', 'Waiting for you') : badge(level, words),
+        held ? badge('needs_setup') : badge(...NEST_STATES[stands]),
         'nest-state:' + (held ? 'held' : text(status.state, 'idle'))
       )
     )
   );
   card.append(...nestHeldBox(c));
-  // The job's own words; without them, only a nest never backed up to says so.
-  const said = text(status.message, ['idle', undefined].includes(status.state) ? 'No backup has run yet.' : '');
-  if (said) {
-    card.append(el('p', '', said));
+  if (text(status.message)) {
+    card.append(el('p', '', status.message));
   }
   card.append(...nestStatusLines(status));
   const lastAt = object(status.last_success).at;
-  card.append(
-    el(
-      'p',
-      '',
-      numeric(lastAt) && lastAt > 0
-        ? filled('Last completed backup: {when}', { when: when(lastAt) })
-        : 'No backup has completed yet.'
-    )
-  );
+  const completed = numeric(lastAt) && lastAt > 0;
+  // The badge of a nest never backed up to says "No backup yet" already.
+  if (completed || held || stands !== 'idle') {
+    card.append(
+      el(
+        'p',
+        '',
+        completed ? filled('Last completed backup: {when}', { when: when(lastAt) }) : 'No backup has completed yet.'
+      )
+    );
+  }
   const saved = object(status.always_saved);
   if (numeric(saved.at) && saved.at > (lastAt || 0)) {
     card.append(
@@ -6287,7 +6333,7 @@ function libraryCards() {
   if (!lib) {
     return [];
   }
-  const nodes = [el('h3', '', 'Share your library')];
+  const nodes = [el('h2', '', 'Share your library')];
   if (lib.refused) {
     return [...nodes, el('p', 'reason', text(lib.refused)), button('Refresh library', () => void lookAtLibrary())];
   }
@@ -6323,7 +6369,7 @@ function nestTypingIn() {
 /* This home's side of Family Nest: its backup cards for each nest it backs up to, or the
    card that pairs it with a first one. */
 function nestClientNodes(c) {
-  const nodes = [el('h3', '', 'Your home’s backups')];
+  const nodes = [el('h2', '', 'Your home’s backups')];
   if (c.paired) {
     nodes.push(nestBackupCard(c), nestSettingsCard(c), nestRestoreCard(c), nestKitCard(c), nestPairCard(c));
   } else {
@@ -6333,7 +6379,7 @@ function nestClientNodes(c) {
   const more = list(NEST.answer.more_nests);
   for (const m of more.filter(m => m.paired)) {
     nodes.push(
-      el('h3', '', filled('Also backing up to {name}', { name: nameOr(object(m.nest).from, 'another nest') })),
+      el('h2', '', filled('Also backing up to {name}', { name: nameOr(object(m.nest).from, 'another nest') })),
       nestBackupCard(m),
       nestSettingsCard(m),
       nestRestoreCard(m),
@@ -6397,7 +6443,7 @@ function renderNest() {
   const nodes = c ? nestClientNodes(c) : [];
   if (h) {
     nodes.push(
-      el('h3', '', 'Family backups stored here'),
+      el('h2', '', 'Family backups stored here'),
       nestMachineCard(h),
       nestNewSlotCard(h),
       ...list(h.slots).map(slot => nestSlotCard(h, slot)),
@@ -6881,8 +6927,9 @@ function pinRefusalWords(answer, now) {
   if (Number.isInteger(tries) && tries > 0) {
     return counted(tries, PIN_TRIES);
   }
-  const said = text(answer.message, ERRORS[code]?.[0] || 'Something went wrong').replace(/\.$/, '');
-  return wait ? filled('{said} (until {time}).', { said, time: waitEnds(wait, now) }) : filled('{said}.', { said });
+  const said = text(answer.message, ERRORS[code]?.[0] || 'Something went wrong');
+  const named = { said: withoutStop(said), time: wait ? waitEnds(wait, now) : '' };
+  return filled(wait ? '{said} (until {time}).' : '{said}.', named);
 }
 function pinRefusal(answer, now = Date.now()) {
   return filled('{words} ({code})', {
@@ -6892,7 +6939,8 @@ function pinRefusal(answer, now = Date.now()) {
 }
 function controlMessage(answer) {
   const code = text(answer.error, 'E01');
-  return code + ' · ' + text(answer.message, ERRORS[code]?.[0] || 'Something went wrong');
+  const said = text(answer.message, ERRORS[code]?.[0] || 'Something went wrong').trim();
+  return filled(/[.!?…]$/.test(said) ? '{said} ({code})' : '{said}. ({code})', { said, code: technical(code) });
 }
 /* Send a change; a refused PIN opens the unlock dialog. True when it was accepted. */
 async function change(op, body) {
@@ -8055,7 +8103,7 @@ function startDetect() {
     el(
       'p',
       '',
-      'NekoServer sets every fan to full speed, then slows one output at a time to see which fan follows. It takes about 10 seconds per output, and the computer is loud while it runs.'
+      'NekoServer sets every fan to full speed, then slows one output at a time to see which fan follows. It takes about 10 seconds per output, and the server is loud while it runs.'
     ),
     el(
       'p',
@@ -8378,7 +8426,7 @@ const LIGHT_STATES = {
   none_reported: [
     'unknown',
     'None found',
-    'OpenRGB is running but found no lights. Memory and motherboard lights may need the computer to restart once after setup (see Help, “Lights don’t change”).'
+    'OpenRGB is running but found no lights. Memory and motherboard lights may need the server to restart once after setup (see Help, “Lights don’t change”).'
   ],
   disabled: [
     'neutral',
@@ -8665,7 +8713,7 @@ function appMenu(app) {
     st === 'not_set_up'
       ? { label: 'Restart app', detail: 'Not set up yet. Run setup again first', disabled: true }
       : restartItem(app.id);
-  return { title: appSpec(app.id, app).name, subtitle: LABELS[st] || 'Status unknown', items: [restart] };
+  return { title: appSpec(app.id, app).name, subtitle: appStateLabel(st), items: [restart] };
 }
 /* A program started from another app (Firefox from a terminal, say) belongs to that
  * app's group: closing goes to the whole group, so the menu says so. */
@@ -9137,19 +9185,38 @@ function startupRow(u) {
   row.append(body, startupBadge(u));
   return row;
 }
-const MONITOR_RESULTS = {
-  pass: 'The last check-in succeeded.',
-  fail: 'The last check-in failed.',
-  stale: 'No check-in lately.'
+/* The two warnings that reach you away from the dashboard, by their guide: the card's title,
+ * and what it says beside its badge ("Not set up", "Off", or its last result). */
+const MONITORS = {
+  heartbeat: {
+    title: 'Outage warnings',
+    not_set_up:
+      'Optional. An outside service can warn you when your server goes offline. The guide shows how to set it up.',
+    off: 'The check-ins with the outside service are off, so it cannot warn you when your server goes offline.',
+    pass: 'The last check-in with the outside service worked.',
+    fail: 'The last check-in with the outside service did not work.',
+    stale: 'There has been no check-in with the outside service lately.',
+    waiting: 'Set up. Waiting for the first check-in with the outside service.'
+  },
+  notifications: {
+    title: 'Phone alerts',
+    not_set_up:
+      'Optional. Your phone can get a message when a backup or an app fails. The guide shows how to set it up.',
+    off: 'Phone alerts are off, so your phone gets no message when something fails.',
+    pass: 'The last check for alerts to send worked.',
+    fail: 'The last check for alerts to send did not work.',
+    stale: 'There has been no check for alerts to send lately.',
+    waiting: 'Set up. Waiting for the first check for alerts to send.'
+  }
 };
-function monitorMessage(v) {
+function monitorMessage(said, v) {
   const timer = object(v.timer);
   return firstOf(
     [
-      [!timer.installed, 'Not set up. This is optional.'],
-      [!timer.active && timer.known !== false, 'Off.']
+      [!timer.installed, said.not_set_up],
+      [!timer.active && timer.known !== false, said.off]
     ],
-    MONITOR_RESULTS[v.status] || 'Set up. Waiting for its first check-in.'
+    (['pass', 'fail', 'stale'].includes(v.status) && said[v.status]) || said.waiting
   );
 }
 /* The badge of a check-in service: its last result, but "Not set up" or "Off" once its
@@ -9161,16 +9228,17 @@ function monitorBadge(v, old) {
     return ['unknown'];
   }
   if (!timer.installed) {
-    return ['neutral', 'Not set up'];
+    return ['neutral', LABELS.not_set_up];
   }
   return timer.active || timer.known === false ? [v.status] : ['neutral', 'Off'];
 }
-function monitorCard(title, value, guide, old) {
+function monitorCard(guide, value, old) {
   const card = el('article', 'card'),
+    said = MONITORS[guide],
     v = object(value);
   card.append(
-    cardHeading(title, badge(...monitorBadge(v, old))),
-    el('p', '', monitorMessage(v)),
+    cardHeading(said.title, badge(...monitorBadge(v, old))),
+    el('p', '', monitorMessage(said, v)),
     keyed(
       button('View setup guide', () => showGuide(guide), 'text-button'),
       'monitor-' + guide
@@ -9275,30 +9343,41 @@ function confirmUpdateNow(app, name, version, sig) {
     )
   );
 }
-/* When a version waiting installs by itself, as the update night chooses (updates.rs
+/* Where a version waiting stands (WAITING_SAID): when it installs by itself, as the update night chooses (updates.rs
  * `due`): the one you chose; else the newest that has waited long enough and is no new
  * major version. */
-function waitingWhen(w, waiting, now = nowSeconds()) {
+function waitingState(w, waiting, now = nowSeconds()) {
   if (w.approved) {
-    return 'installs at the next update night (you chose it)';
+    return 'chosen';
   }
   if (waiting.some(o => o.approved)) {
-    return 'won’t install automatically (you chose another version for the next update night)';
+    return 'other_chosen';
   }
   if (w.major) {
-    return 'a new major version: it installs only when you choose it (read What changed first)';
+    return 'major';
   }
   if (!(numeric(w.installs_from) && w.installs_from <= now)) {
-    return filled('installs from {day}', { day: day(w.installs_from) });
+    return 'waits';
   }
   const settled = waiting.filter(o => !o.major && numeric(o.installs_from) && o.installs_from <= now);
   const newest = settled.reduce((a, o) => (numeric(o.first_seen) && o.first_seen > a.first_seen ? o : a), settled[0]);
-  return newest === w
-    ? 'has waited long enough: installs at the next update night'
-    : 'a newer version that has waited long enough installs instead';
+  return newest === w ? 'next_night' : 'superseded';
+}
+const WAITING_SAID = {
+  chosen: 'installs at the next update night (you chose it)',
+  other_chosen: 'won’t install automatically (you chose another version for the next update night)',
+  major: 'a new major version: it installs only when you choose it (read What changed first)',
+  waits: 'installs from {day}',
+  next_night: 'has waited long enough: installs at the next update night',
+  superseded: 'a newer version that has waited long enough installs instead'
+};
+/* The versions the update night installs anyway: choosing them for it would change nothing. */
+const INSTALLS_NEXT = ['chosen', 'next_night'];
+function waitingWhen(w, waiting, now = nowSeconds()) {
+  return filled(WAITING_SAID[waitingState(w, waiting, now)], { day: day(w.installs_from) });
 }
 function waitingRow(app, name, w, waiting = [w]) {
-  const row = el('div', 'row');
+  const row = el('div', 'row update-row');
   const when = waitingWhen(w, waiting);
   row.append(
     el('span', '', joined([text(w.version, 'new version'), filled('found {day}', { day: day(w.first_seen) }), when]))
@@ -9312,7 +9391,7 @@ function waitingRow(app, name, w, waiting = [w]) {
       )
     );
   }
-  if (!w.approved) {
+  if (!INSTALLS_NEXT.includes(waitingState(w, waiting))) {
     actions.append(
       button('Install at the next update night', () =>
         withPin(() =>
@@ -9857,10 +9936,10 @@ function systemTab(s) {
     );
   }
   if (sys.unsupported) {
-    nodes.push(el('p', 'callout', filled('{said}.', { said: text(sys.unsupported) })));
+    nodes.push(el('p', 'callout', filled('{said}.', { said: withoutStop(text(sys.unsupported)) })));
   }
   if (sys.security_note) {
-    nodes.push(el('p', 'section-note', filled('{said}.', { said: text(sys.security_note) })));
+    nodes.push(el('p', 'section-note', filled('{said}.', { said: withoutStop(text(sys.security_note)) })));
   }
   if (numeric(sys.count)) {
     nodes.push(
@@ -9877,7 +9956,11 @@ function systemTab(s) {
     nodes.push(rows);
   } else if (sys.note) {
     nodes.push(
-      el('p', '', filled('NekoServer cannot tell which updates are waiting: {why}.', { why: text(sys.note) }))
+      el(
+        'p',
+        '',
+        filled('NekoServer cannot tell which updates are waiting: {why}.', { why: withoutStop(text(sys.note)) })
+      )
     );
   }
   nodes.push(el('p', 'section-note', systemUpdatesNote(sys)));
@@ -9916,10 +9999,7 @@ function renderHealth() {
     'startup',
     s.startup.length ? s.startup.map(startupRow) : [empty('The startup check runs with the next status update.')]
   );
-  put('monitoring', [
-    monitorCard('Outside heartbeat', s.heartbeat, 'heartbeat', old),
-    monitorCard('Phone alerts', s.notifications, 'notifications', old)
-  ]);
+  put('monitoring', [monitorCard('heartbeat', s.heartbeat, old), monitorCard('notifications', s.notifications, old)]);
   put('readiness', [el('p', 'section-note', readinessNote(media)), ...media.checks.map(c => readinessRow(c, trusted))]);
 }
 
@@ -10050,7 +10130,7 @@ const GUIDES = {
   integrity: {
     title: 'Repair a damaged or missing copy',
     intro:
-      'When a backup copy no longer matches its fingerprint (checksum), you need a copy that still matches. Never delete the other copies.',
+      'When a backup copy fails the file check (its SHA-256 checksum no longer matches), you need another copy that still passes. Never delete the other copies.',
     steps: [
       'Connect the USB backup drive if you have one, so both copies are checked.',
       filled('Start the recovery helper below and choose “{menu}”, then “{choice}”.', {
@@ -10077,8 +10157,8 @@ const GUIDES = {
     title: 'A drive is wearing out or failing',
     intro: 'When a drive’s health check warns, the drive can stop working any day. Act while it still works.',
     steps: [
-      'Open Backups and check that every backup shows a recent good copy. Plug in the USB drive if it is not connected.',
-      'Get a new drive at least as big. Connect it next to the old one and format it yourself, because NekoServer never formats a drive.',
+      'Open Backups and check that every backup shows a recent good copy. Connect the USB backup drive if it is not connected.',
+      'Get a new drive at least as big. Connect it next to the old one and format it yourself first, because the move below never formats a drive.',
       'For the apps drive or the media drive, run the first command below in the NekoServer folder. It lists where each drive can move. Then move it with the second command (STORAGE.md, “Moving to a bigger drive”). The old drive stays as it is.',
       'For the system drive, follow RECOVERY.md, “Replace the OS and reattach the existing store”.'
     ],
@@ -10104,20 +10184,20 @@ const GUIDES = {
     ]
   },
   heartbeat: {
-    title: 'Outside heartbeat',
-    intro: 'An outside service notices when your whole server goes quiet. This is optional.',
+    title: MONITORS.heartbeat.title,
+    intro: 'An outside service notices when your whole server goes offline, and warns you. This is optional.',
     steps: [
       filled(
         'To set it up, run  {command}  on the server and switch on “Warn me if the server stops checking in”. HEARTBEAT.md has the steps. The outside service must run somewhere other than this server.',
         { command: technical(SETUP_COMMAND) }
       ),
-      'Check the heartbeat service below.',
+      'Check the service below, which checks in with the outside one.',
       'Test it once. You should get an alert when it stops, and another when it is back.'
     ],
     unit: 'nekoserver-heartbeat.service'
   },
   notifications: {
-    title: 'Phone alerts',
+    title: MONITORS.notifications.title,
     intro:
       'Phone alerts come from your server even when no dashboard page is open. Browser alerts appear only while this page is open in a browser.',
     steps: [
@@ -10406,7 +10486,7 @@ function installHelp() {
   }
   if (!window.isSecureContext) {
     box.append(
-      hint('To install it, open the dashboard at its secure Tailscale address (https://…), or on this computer itself.')
+      hint('To install it, open the dashboard at its secure Tailscale address (https://…), or on the server itself.')
     );
   }
   return box;
@@ -12885,7 +12965,7 @@ const SAME_DRIVE_WORDS =
   'Its backup is on this same drive. That backup protects you from a mistake, but not from losing the drive.';
 // The weekly USB copy holds the photos, not the music (backup_plan.offline_row).
 const SAME_DRIVE_LAST = {
-  photos: ' Only the weekly copy on the USB drive is on a different drive.',
+  photos: ' Only the weekly USB copy is on a different drive.',
   music: ' Music is not in the weekly USB copy.'
 };
 function kindPlace(k) {
@@ -13225,7 +13305,7 @@ function drivesLocked() {
 }
 function drivesSection(title, nodes) {
   const section = el('section', 'drive-section');
-  section.append(el('h3', 'drive-section-title', title), ...nodes);
+  section.append(el('h2', 'drive-section-title', title), ...nodes);
   return section;
 }
 /* Signed in: storage-state asked for when the page opens and every minute it stays open;
@@ -13395,7 +13475,7 @@ function addOffer(item, state, busy) {
     added ? { kind: 'add', again, label: again ? 'Retry' : 'Add', disabled: busy, words: '' } : null;
   const yourApps = { kind: 'open', label: 'Open Apps', href: '#apps', disabled: false };
   if (state === 'needs_you') {
-    lines.push(filled('Still to do: {what}.', { what: text(item.reason, 'something only you can do') }));
+    lines.push(filled('Still to do: {what}.', { what: withoutStop(text(item.reason, 'something only you can do')) }));
     // Once that is done, Retry finishes it from here.
     action = add(true);
   } else if (state === 'unfinished') {
@@ -13423,7 +13503,9 @@ function addOffer(item, state, busy) {
     }
   } else if (state === 'not_here') {
     lines.push(
-      filled('You can’t add it on this server: {why}.', { why: text(item.reason, 'your server can’t run it') })
+      filled('You can’t add it on this server: {why}.', {
+        why: withoutStop(text(item.reason, 'your server can’t run it'))
+      })
     );
   } else if (state === 'terminal') {
     lines.push(
@@ -13634,7 +13716,7 @@ function renderAddApps() {
   ]) {
     const grid = el('div', 'card-grid two');
     grid.append(...items.filter(i => i.part === part && !i.under).map(i => addCardNode(i, items, s, busy)));
-    nodes.push(el('h3', 'add-heading', heading), grid);
+    nodes.push(el('h2', 'add-heading', heading), grid);
   }
   nodes.push(el('p', 'section-note', text(s.add_apps.remove, 'To remove an app, run setup again.')));
   put('add-apps', nodes);
